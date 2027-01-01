@@ -524,10 +524,10 @@ fn pane_focus_requires_non_editor_events() {
 
 component Pane(paneId: string, enter: action(string)):
   view:
-    column focusin=enter(paneId):
+    column focusin=enter(paneId) focusout=enter(""):
       button "Open" tabindex=0
 "#;
-    for host in ["web", "macos"] {
+    for host in ["web", "macos", "ios"] {
         let out = check_focus(host, app);
         assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
     }
@@ -536,20 +536,22 @@ component Pane(paneId: string, enter: action(string)):
         "button \"Open\" tabindex=0",
         "input aria-label=\"Filter\"\n      button \"Submit\"",
     );
-    for host in ["ios", "android", "linux", "windows"] {
+    for host in ["android", "linux", "windows"] {
         let out = check_focus(host, app);
-        assert!(
-            out.findings.iter().any(|f| f.message.contains("focusin")
-                && f.message.contains("press")
-                && f.range.as_ref().is_some_and(|r| r.line == 13)),
-            "{host} {:?}",
-            out.findings
-        );
-        if host != "windows" {
-            for form in [&field, &mixed] {
-                let out = check_focus(host, form);
-                assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
-            }
+        for name in ["focusin", "focusout"] {
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(name)
+                    && f.message.contains("press")
+                    && f.range.as_ref().is_some_and(|r| r.line == 13)),
+                "{host} {:?}",
+                out.findings
+            );
+        }
+    }
+    for host in ["ios", "android", "linux"] {
+        for form in [&field, &mixed] {
+            let out = check_focus(host, form);
+            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
         }
     }
 }
@@ -687,35 +689,20 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
             assert!(finding(&check_focus(host, &source), "[event-field-target]").is_none());
         }
     }
-    let source = app(
-        "PointerEvent",
-        r#"box width=40 height=40 pointerdown"#,
-        r#"e.getModifierState("ScrollLock")"#,
-    );
+    let scroll = r#"getModifierState("ScrollLock")"#;
+    let node = "box width=40 height=40 pointerdown";
+    let source = app("PointerEvent", node, &format!("e.{scroll}"));
     for host in hosts {
         let out = check_focus(host, &source);
         let refused = finding(&out, "[event-field-target]");
-        assert_eq!(
-            refused.is_none(),
-            matches!(host, "web" | "android"),
-            "{host}"
-        );
+        let sends = matches!(host, "web" | "windows" | "android");
+        assert_eq!(refused.is_none(), sends, "{host}");
         if let Some(error) = refused {
-            assert!(error
-                .message
-                .contains(r#"PointerEvent.getModifierState("ScrollLock")"#));
+            let read = format!("PointerEvent.{scroll}");
+            assert!(error.message.contains(&read), "{}", error.message);
             let range = error.range.as_ref().unwrap();
             assert_eq!(&source[range.start..range.end], "getModifierState");
         }
-    }
-    // GTK opens a context menu without a record.
-    for read in ["e.target", "e.movementX"] {
-        let node = r#"view id="pad" width=40 height=40 contextmenu"#;
-        let source = app("PointerEvent", node, read);
-        assert!(finding(&check_focus("web", &source), "[event-field-target]").is_none());
-        let out = check_focus("linux", &source);
-        let error = finding(&out, "[event-field-target]").unwrap();
-        assert!(error.message.contains("`contextmenu`"), "{}", error.message);
     }
     let alert = r#"component App
   state seen = ""

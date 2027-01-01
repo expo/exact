@@ -65,11 +65,22 @@ required-features = ["koma"]
 name = "app_code"
 required-features = ["app-code-direct-http"]
 
+[[test]]
+name = "desktop_services"
+required-features = ["app-code-services"]
+
 [features]
 # Compiled app code (`app.rs`, `app.c`) loaded as a DLL (LLP 1279), without HTTP or a JS engine.
-app-code = ["display/app-code"]
+app-code = ["display/app-code", "windows-sys/Win32_Graphics_Dwm"]
 # Pooled WinHTTP outbound HTTP for compiled app code under `net.fetch` grants, without a JS engine.
 app-code-http = ["app-code", "display/app-code-http"]
+# Step 5d per-service Windows backends for compiled app code (P9: pay for what you use).
+app-code-timers = ["app-code", "display/app-code-timers"]
+app-code-life = ["app-code", "display/app-code-life"]
+app-code-secrets = ["app-code", "display/app-code-secrets"]
+app-code-files = ["app-code", "display/app-code-files"]
+app-code-background = ["app-code", "display/app-code-background"]
+app-code-services = ["app-code", "display/app-code-services"]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.
 app-code-direct = ["app-code", "script-http", "display/app-code-direct"]
 app-code-direct-http = ["app-code-direct", "app-code-http"]
@@ -82,6 +93,7 @@ shell = [
     "display/clear-ground",
     "display/dialogs",
     "display/pointing",
+    "display/scroll-rests",
     "display/sized-buttons",
     "windows-sys/Win32_Graphics_Dwm",
     "windows-sys/Win32_UI_Controls",
@@ -111,6 +123,8 @@ semantics = [
     "windows/Win32_UI_Accessibility",
 ]
 local-chat = ["button-access", "follow-end", "dep:exact-core-link", "script-file", "local-stream", "text-export", "range-text", "before-unload", "post-attention", "titlebar"]
+# `refresh` and `refreshing` from a finger, a touchpad and F5.
+pull-refresh = ["shell", "toggles", "display/pull-refresh", "windows-sys/Win32_System_SystemServices", "windows-sys/Win32_UI_Input", "windows-sys/Win32_UI_Input_Touch"]
 post-attention = ["local-form", "display/post-attention"]
 local-stream = ["local-form", "display/loopback-stream", "windows-sys/Win32_System_IO"]
 local-form = ["fields", "loopback", "display/loopback-post"]
@@ -129,7 +143,7 @@ uniform = [
     "forms",
     "motion",
     "display/drawn-elsewhere",
-    "dep:exact-core-engine",
+    "exact-core-engine/uniform",
     "dep:exact-core-layout",
     "dep:exact-uniform",
     "dep:exact-uniform-windows",
@@ -172,7 +186,17 @@ modules = [
 ]
 taskbar-badge = ["modules", "tray", "display/reminders", "windows/Win32_UI_Shell", "windows/Win32_UI_WindowsAndMessaging"]
 # Local reminders as toasts (LLP 1271.008 D14).
-reminders = ["modules", "tray", "display/reminder-clicks", "dep:sha2", "windows/Data_Xml_Dom", "windows/Foundation_Collections", "windows/UI_Notifications"]
+reminders = ["modules", "tray", "display/reminder-clicks", "dep:sha2", "windows-sys/Win32_System_RemoteDesktop", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time", "windows/Data_Xml_Dom", "windows/Foundation_Collections", "windows/UI_Notifications"]
+toast-identity = ["reminders", "windows-sys/Win32_Storage_Packaging_Appx"]
+toast-activation = [
+    "toast-identity",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:getrandom",
+    "dep:windows-core",
+    "windows/Win32_UI_Notifications",
+    "windows/Win32_System_Com",
+]
 # Pictures that an app's own module saved (LLP 1271.003 D1).
 provider-images = ["modules", "own-pictures", "display/provider-images", "dep:exact-core-engine", "exact-uniform?/reduced-pictures"]
 own-pictures = ["artwork", "dep:exact-fs"]
@@ -183,9 +207,26 @@ motion = ["dep:exact-linux-api", "scales", "appearance", "dep:exact-schema", "di
 # The date, zone and locale (LLP 1271.004 D2).
 place = ["display/place", "windows/Globalization", "windows/Foundation_Collections", "windows/System_UserProfile", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time"]
 # Give the embedding the app's writes, sample rows and saved values to store.
-storage = ["reads", "display/web-writes", "display/saved-state"]
+storage = ["reads", "display/web-writes", "display/saved-state", "dep:exact-kept-store"]
 # What an app hands to the rest of the computer (LLP 1271.005 D3).
 outside = ["dep:exact-fs", "dep:tempfile", "windows/System", "windows/Storage_Streams", "windows/Win32_System_WinRT", "shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
+# The system's share panel, in the program of an app that shares (LLP 1069.003).
+share = ["outside", "display/share", "dep:windows-collections", "windows/ApplicationModel_DataTransfer", "windows/Foundation_Collections", "windows/Win32_UI_Shell"]
+# The declared sounds of the app (LLP 1096 D13).
+sounds = [
+    "display/sound-turns",
+    "exact-core-plan/window-sounds",
+    "dep:exact-sounds",
+    "dep:windows-core",
+    "windows/Win32_Media_Audio",
+    "windows/Win32_Media_Multimedia",
+    "windows/Win32_Security",
+    "windows/Win32_System_Com",
+    "windows/Win32_System_Com_StructuredStorage",
+    "windows/Win32_System_Performance",
+    "windows/Win32_System_Threading",
+    "windows/Win32_System_Variant",
+]
 artwork = ["web-pictures", "system-codecs", "display/artwork", "dep:exact-vector", "dep:exact-windows-raster", "exact-core-link/desktop"]
 dialog-blur = ["shell", "appearance", "dep:image", "windows-sys/Win32_System_Power", "windows-sys/Win32_System_SystemServices"]
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
@@ -194,7 +235,7 @@ appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessib
 login-item = ["tray"]
 resident = ["appearance", "full-screen", "place", "shell", "display/full-screen", "display/kept-window"]
 # Icons in the notification area and the menu bar (LLP 1271.005 D7 and D8).
-tray = ["artwork", "dep:exact-schema", "forms", "outside", "resident", "semantics", "display/status-item", "windows-sys/Win32_Globalization"]
+tray = ["artwork", "dep:exact-schema", "forms", "outside", "resident", "semantics", "display/popover-actions", "display/status-item", "windows-sys/Win32_Globalization"]
 bitmap-wrap = ["display/bitmap-wrap"]
 system-theme = [
     "windows/UI_ViewManagement",
@@ -243,6 +284,7 @@ titlebar = ["button-access", "directwrite", "windows-sys/Win32_UI_Accessibility"
 video-feed = [
     "player", "artwork", "display/video-feed", "dep:windows-future",
     "windows/Media_Streaming_Adaptive", "windows/Web_Http",
+    "windows/Media_Editing", "windows/Media_MediaProperties", "dep:tempfile",
     "windows/Networking_Connectivity", "windows/Foundation_Collections",
 ]
 player = [
@@ -379,6 +421,7 @@ surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+exact-kept-store = { path = "../../engine/kept/store", optional = true }
 exact-uniform = { path = "../../uniform", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 tempfile = { version = "3", optional = true }
@@ -392,6 +435,7 @@ image = { version = "0.25.10", default-features = false, optional = true }
 exact-windows-editor = { path = "editor", optional = true }
 exact-windows-raster = { path = "raster", optional = true }
 exact-vector = { path = "../../vector", optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 sha2 = { version = "0.10", optional = true }
 exact-fs = { path = "../../fs", optional = true }
@@ -399,6 +443,7 @@ exact-grants = { path = "../../grants", optional = true }
 getrandom = { version = "0.4", optional = true }
 display = { package = "exact-linux", path = "../linux", features = ["text-cuts"] }
 exact-plan = { path = "../../plan" }
+exact-sounds = { path = "../../engine/sounds", features = ["player"], optional = true }
 exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema", optional = true }
 exact-core-link = { path = "../../engine/core-link" }
@@ -417,6 +462,7 @@ windows = { version = "0.62.2", optional = true, features = ["Win32_Graphics_Dir
 base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
+windows-collections = { version = "0.3.2", optional = true }
 windows-future = { version = "0.3.2", optional = true }
 exact-pkg-screen-capture = { path = "../../modules/packages/screen-capture", optional = true }
 webview2-com = { version = "0.39.1", optional = true }
@@ -478,11 +524,14 @@ windows = { version = "0.62.2", features = [
     "Win32_Media_Audio",
     "Win32_Media_MediaFoundation",
     "Win32_Security",
+    "Win32_Security_Credentials",
+    "Win32_Security_Cryptography",
     "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
     "Win32_System_JobObjects",
+    "Win32_System_Power",
     "Win32_System_StationsAndDesktops",
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",

@@ -5,6 +5,7 @@ pub(super) mod clipboard;
 mod dialog;
 mod disclosure;
 mod double_click;
+mod drawn_pictures;
 mod exercise;
 mod file_drop;
 mod fonts;
@@ -39,6 +40,7 @@ use inspector::exercise_inspector;
 use list_keys::exercise_keys;
 pub(super) use live::{live_bridge, live_entry, window_input};
 use scroll_actions::exercise_scroll_actions;
+pub(super) use selection::seed;
 
 fn fetch(store: &mut store::Store, split: usize, start: usize) -> Vec<Value> {
     let args = Value::list(vec![

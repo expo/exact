@@ -866,6 +866,106 @@ fn an_appkit_origin_acknowledges_a_popover_and_its_toggle_handler() {
     }
 }
 
+#[cfg(all(feature = "app-modules", exact_host_appkit))]
+#[test]
+fn a_due_timer_cannot_borrow_the_press_in_the_same_settle() {
+    use super::modules::exact_origin_modules_take;
+    type Calls = Vec<(String, bool)>;
+    unsafe extern "C" fn receive(
+        owner: *mut c_void,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        gesture: bool,
+        _: u32,
+        _: u32,
+        name: *const u8,
+        len: usize,
+        _: *const u8,
+        _: usize,
+    ) {
+        let name = std::str::from_utf8(slice::from_raw_parts(name, len)).unwrap();
+        (*owner.cast::<Calls>()).push((name.rsplit('.').next().unwrap().into(), gesture));
+    }
+    extern "C" fn cancel(_: *mut c_void, _: u64) {}
+
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/login-item/tests/notes");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(fixture.join("app.json"), dir.path().join("app.json")).unwrap();
+    let entry = dir.path().join("app.contract");
+    let notes = std::fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let import = notes
+        .lines()
+        .next()
+        .unwrap()
+        .replace("use loginItem,", "use openLoginItemSettings,");
+    let app = CLOCK_FIXTURE.replace(
+        "  action sample:\n    sampled = performanceNow()",
+        r#"  mutation settings as shape bool
+  mutation saved as shape LoginItem
+  state fired = false
+  task timer when !fired:
+    after(250, review)
+  action review:
+    fired = true
+    send settings = openLoginItemSettings()
+  action sample:
+    send saved = setLoginItem(enabled=true)"#,
+    );
+    std::fs::write(&entry, format!("{import}\n{app}")).unwrap();
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!("expected the notes collection")
+    };
+    for opening in [false, true] {
+        let (raw, _directory, wakes) = mounted_with_wakes(&app);
+        host_clock!(now, 0., 0.);
+        let mut calls = Calls::new();
+        unsafe {
+            assert!(exact_origin_view_live_clock(raw, now));
+            open(raw, true);
+            let wait_for_store = || {
+                let presentation = &mut *raw.cast::<Presentation>();
+                while presentation.started.engine.0.collection_opening() {
+                    wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+                    presentation.pump();
+                }
+            };
+            if !opening {
+                wait_for_store();
+            }
+            let frame = Box::from_raw(exact_origin_view_take(raw).cast::<Revision>());
+            let toggle = target(raw, &frame, "sample");
+            let h = frame.header;
+            assert!(exact_origin_view_acknowledge(
+                raw,
+                &Acknowledgement::new(h.session, h.revision, h.generation)
+            ));
+            set_host!(250.);
+            assert!(exact_origin_view_press(raw, &toggle));
+            assert!(exact_origin_view_run(raw));
+            let owner = ptr::from_mut(&mut calls).cast();
+            exact_origin_modules_take(raw, owner, true, receive, cancel);
+            if opening {
+                assert!(calls.is_empty());
+                wait_for_store();
+                exact_origin_modules_take(raw, owner, false, receive, cancel);
+            }
+            exact_origin_view_free(raw);
+        }
+        assert_eq!(
+            calls,
+            [
+                ("openLoginItemSettings".into(), false),
+                ("setLoginItem".into(), true)
+            ]
+        );
+    }
+}
+
 #[cfg(feature = "app-modules")]
 #[test]
 fn collection_call_turn_releases_its_history_and_starts_the_transport() {
@@ -921,7 +1021,7 @@ fn collection_call_turn_releases_its_history_and_starts_the_transport() {
             exact_origin_modules_take(raw, owner, false, receive, cancel);
         }
         let sample =
-            br#"{"kind":"incoming","id":"1","displayName":"Office","video":false,"token":""}"#;
+            br#"{"kind":"incoming","id":"1","displayName":"Office","video":false,"token":"","registration":""}"#;
         let mut take = false;
         assert!(exact_origin_modules_publish(
             raw,
@@ -935,7 +1035,7 @@ fn collection_call_turn_releases_its_history_and_starts_the_transport() {
         exact_origin_modules_take(raw, owner, false, receive, cancel);
         assert_ne!(ticket, reader);
         let session = &mut *raw.cast::<Presentation>();
-        assert!(session.modules.take_ordinary().is_empty());
+        assert!(session.modules.pending.take_ordinary().is_empty());
         assert_eq!(session.started.engine.0.unsaved(), 1);
         assert_eq!(session.started.engine.0.turns(0).len(), 1);
         exact_origin_view_free(raw);

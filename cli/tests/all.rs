@@ -1,10 +1,14 @@
 // Explicit paths let each suite resolve sibling modules and #[path] helpers identically to standalone targets.
 #[path = "app_code_langs.rs"]
 mod app_code_langs;
+#[path = "app_code_mixed.rs"]
+mod app_code_mixed;
 #[path = "app_code_services.rs"]
 mod app_code_services;
 #[path = "app_code_suite.rs"]
 mod app_code_suite;
+#[path = "app_code_suite_step5c.rs"]
+mod app_code_suite_step5c;
 #[path = "app_code_swift_kotlin.rs"]
 mod app_code_swift_kotlin;
 #[path = "build_ios.rs"]

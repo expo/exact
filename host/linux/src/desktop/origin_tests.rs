@@ -2,6 +2,9 @@ use super::*;
 use crate::desktop::wait_tests::wait;
 use futures_channel::mpsc::UnboundedReceiver;
 
+#[cfg(feature = "script-actor")]
+#[path = "origin_tests/actor.rs"]
+mod actor;
 #[cfg(all(feature = "clipboard", feature = "clipboard-rich"))]
 #[path = "origin_tests/clipboard.rs"]
 pub(in crate::desktop) mod clipboard;
@@ -97,9 +100,13 @@ pub(in crate::desktop) fn channels(
         commands,
         #[cfg(feature = "commands")]
         port: None,
+        #[cfg(feature = "app-code")]
+        platform_main: None,
         frames,
         input,
         events,
+        #[cfg(feature = "sounds")]
+        speaker: Default::default(),
     };
     (channels, pages)
 }
@@ -203,11 +210,34 @@ fn start(
     entry.check(envelope.plan()).unwrap();
     #[cfg(feature = "commands")]
     let commands = app.provider(envelope.plan()) != api::Provider::Origin;
-    let (channels, pages) = channels(
+    let channels = channels(
         entry,
         #[cfg(feature = "commands")]
         commands,
     );
+    open_window(
+        root,
+        app,
+        envelope,
+        channels,
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+        calls,
+    )
+}
+
+pub(in crate::desktop) fn open_window(
+    root: &std::path::Path,
+    app: api::App,
+    envelope: exact_plan::collection::CollectionPlan,
+    (channels, pages): (worker::Channels, Pages),
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))] calls: Option<
+        script::Connect,
+    >,
+) -> (
+    Sender<Action>,
+    Pages,
+    std::thread::JoinHandle<Result<(), String>>,
+) {
     let input = channels.input.clone();
     let store = root.join("data");
     let drawings = vector::decode(&app).unwrap();
@@ -1363,4 +1393,38 @@ fn seeded_a_status_row_presses_only_the_button_that_it_showed() {
     }
     shown.input(status(shown.find("Again").unwrap()));
     assert!(shown.find("Pressed keep").is_some());
+}
+
+#[cfg(feature = "gtk-refresh")]
+#[test]
+fn a_pull_refreshes_a_page_that_shows_a_collection_once() {
+    let project = tempfile::tempdir().unwrap();
+    let source = with_controls(
+        "  state asked = 0\n  state busy = false\n  action reload:\n    asked = asked + 1\n    busy = true",
+        r#"text `Asked ${asked}`
+        scroll height=40 testId="feed" refresh=reload refreshing=busy"#,
+    );
+    device(
+        project.path(),
+        &source,
+        LaunchUrl::default(),
+        |input, pages| {
+            let feed = |f: &Frame| {
+                let mut all = f.controls.iter();
+                let feed = all.find(|c| c.meta.test_id.as_deref() == Some("feed"));
+                feed.and_then(|c| Some((c.target, c.port.as_ref()?.end.pull)))
+            };
+            let list = wait_for(input, pages, |f| target(f, "Asked 0").is_some());
+            input.send(Action::Presented(list.receipt.id)).unwrap();
+            let (at, pull) = feed(&list).unwrap();
+            assert!(pull.pulls && !pull.busy);
+            // The second asks a page that already refreshes.
+            for _ in 0..2 {
+                input.send(Action::Refresh(at)).unwrap();
+            }
+            let next = wait_for(input, pages, |f| target(f, "Asked 1").is_some());
+            let (_, pull) = feed(&next).unwrap();
+            assert!(pull.busy && !pull.pulls);
+        },
+    );
 }

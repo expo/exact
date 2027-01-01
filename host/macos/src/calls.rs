@@ -94,10 +94,14 @@ pub(crate) fn compile_mapped(
     widgets: Option<&exact_apple_tool::mac_widgets::MacWidgets>,
 ) -> Result<Provider, MacosAdmissionRefusal> {
     use exact_apple_tool::build::native_views::local;
+    if map.is_some_and(|m| m.preview_launch().is_some()) && !exact_core_plan::has_app_sources(plan)
+    {
+        return Ok(Provider::default());
+    }
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
         "Use Browser in a standalone app without collections.");
-    reject_if!(origin && local::has_calls(plan) =>
+    reject_if!(origin && !local::runs_beside_collection(plan) =>
         "macOS Origin collections cannot run app-owned Swift calls yet");
     let account_actor = origin
         && map
@@ -257,6 +261,9 @@ pub(crate) fn compile_mapped(
     reject_if!(id.as_str().is_none_or(|id| id.trim().is_empty()) && calls::imports_secrets(dir) =>
         "exact:secrets needs an app identity, because macOS keeps each secret under it. Set app.id and app.name in app.json beside app.contract.");
     manifest.declare_actor_reads(signatures, &mut types);
+    if let Some(map) = map {
+        map.declare_stream_reads(signatures, &mut types);
+    }
     let actor = manifest.data_actor();
     // The account door keeps its own secrets. `exact:secrets` keeps the other names.
     let reserved = calls::Reservations {
@@ -277,7 +284,7 @@ pub(crate) fn compile_mapped(
         &types,
         &sources,
         release,
-        &env,
+        &env.with_system_locale(),
         &actor,
         &reserved,
         direct_surface.as_ref(),
@@ -285,6 +292,9 @@ pub(crate) fn compile_mapped(
     .map_err(|error| app_refusal(dir, error))?;
     exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved)
         .map_err(|why| format!("app.ts: {why}"))?;
+    if release && !actor.is_empty() {
+        exact_apple_tool::build::admit_release_sockets(&dir.join("app.ts"), &bytes)?;
+    }
     if account_actor {
         exact_apple_tool::build::admit_account_actor(&bytes)?;
     }
@@ -478,8 +488,12 @@ void exact_mac_calls_close(void *);
     } else {
         swift.push_str(exact_apple_tool::build::APP_HTTP_STUB);
     }
+    let library_transfers = library_http && archive.app_services.transfers;
     if library_http {
         header.push_str(exact_apple_tool::build::LIBRARY_HTTP_HEADER);
+        if !library_transfers {
+            swift.push_str(exact_apple_tool::build::LIBRARY_TRANSFERS_STUB);
+        }
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_HTTP_STUB);
     }
@@ -502,11 +516,12 @@ void exact_mac_calls_close(void *);
             "@inline(__always) func exactLibraryAppGroupId() -> String? {{ {group} }}"
         );
         if archive.app_services.background {
-            let http_run = if library_http {
-                "var httpHooks = ExactAppleHttpHooks(open: openLibraryHTTP, start: startLibraryHTTP, read_next: readNextLibraryHTTP, push_body: pushBodyLibraryHTTP, cancel: cancelLibraryHTTP, close: closeLibraryHTTP)\n      var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        withUnsafePointer(to: &httpHooks) { httpPtr in\n          nameCopy.withUTF8 { n in\n            exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, httpPtr, nil, nil)\n          }\n        }\n      }"
-            } else {
-                "var nameCopy = src\n      _ = exactWithAppleFolders(appGroupId: exactLibraryAppGroupId()) { folders in\n        nameCopy.withUTF8 { n in\n          exact_library_background_run(planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0, nil, nil, nil)\n        }\n      }"
-            };
+            let bg_call = exact_apple_tool::build::emit_library_background_run_call(
+                library_http,
+                library_sockets,
+                "planPtr, planLen, libs, n.baseAddress, n.count, nil, 0, budgetMs, cancel.pointer, folders, nil, 0",
+                "nil, nil",
+            );
             let _ = write!(
                 swift,
                 "func exactLibraryBackgroundOp(\n\
@@ -519,7 +534,10 @@ void exact_mac_calls_close(void *);
                  \x20   guard let libs = loadAppCodeLibraries() else {{ return }}\n\
                  \x20   var planLen = 0\n\
                  \x20   let planPtr = exactMacBundledPlan(&planLen)?.assumingMemoryBound(to: UInt8.self)\n\
-                 \x20   {http_run}\n\
+                 \x20   var nameCopy = src\n\
+                 \x20   _ = nameCopy.withUTF8 {{ n -> Int32 in\n\
+                 {bg_call}\n\
+                 \x20   }}\n\
                  \x20 }}\n\
                  }}\n"
             );
@@ -528,6 +546,12 @@ void exact_mac_calls_close(void *);
         }
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_SERVICES_STUB);
+    }
+    let library_streams = archive.app_code && archive.app_services.streams;
+    if library_streams {
+        header.push_str(exact_apple_tool::build::LIBRARY_STREAMS_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_STREAMS_STUB);
     }
     if archive.app_code {
         header.push_str(app_code::HEADER);
@@ -578,7 +602,7 @@ void exact_mac_calls_close(void *);
     (host.callsStorage as? MacCalls)?.pump(host)
   }
 }
-"#] else "func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n";
+"#] else "@MainActor func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n";
     }
 }
 

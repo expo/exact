@@ -22,7 +22,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Load libraries, decode the plan and run layout and network work off the UI thread (LLP 1207 Q2).
-open class ExactActivity : SourcePictureActivity() {
+open class ExactActivity : IconActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -116,6 +116,8 @@ open class ExactActivity : SourcePictureActivity() {
         if (LIVE_UPDATES) liveUpdateHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
 
     private val keptPage: PageSlot? = if (APP_CODE_DEV) keptPage(this) else null
+    internal val appCodeStreams: AppCodeStreamSlot? =
+        if (APP_CODE) appCodeStreamPacer(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
 
     private var streams: StreamSlot? = null
 
@@ -157,6 +159,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (OWNS_APP && appHost == null) {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }
         }
+        if (KEPT_MUTATIONS) check(appHost != null) { "Kept mutations require an ExactAppHost that calls bindKeptMutations" }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         if (EXACT_WALL_CLOCK) wallClock?.register()
         if (LIVE_UPDATES) liveUpdates?.listen()
@@ -169,6 +172,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         if (POINTERS) watchPointers(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         bootStartMs = SystemClock.elapsedRealtime()
+        if (KEPT_MUTATIONS) watchKeptTime()
 
         // Only a UI launch can start these workers. Neither needs window geometry.
         httpTransport = if (appHost != null) {
@@ -262,6 +266,7 @@ open class ExactActivity : SourcePictureActivity() {
                     else -> 0L
                 }
                 appHandle = sharedApp
+                if (sharedApp != 0L) padAhead(sharedApp, initialWindow)
                 if (EVENT_STREAMS) declareStreams(sharedApp, assets)
                 if (COLLECTION) bindCollection(sharedApp)
                 val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
@@ -284,17 +289,10 @@ open class ExactActivity : SourcePictureActivity() {
                 // `run` keeps the captures in the order of their first use, which R8 packs best.
                 run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
-                syncViewportFit(h)
+                if (!syncViewportFit(h) && inSafeArea) resizeSession(h)
                 if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
                 if (POINTERS) sendPointers(h, nowMs())
                 themeState.bootSession(h, bootPalette)
-                val initialWorld = worldHost.latestRecord()
-                if (initialWorld != null) {
-                    try {
-                        Native.setSurfaceRecord(h, "world", initialWorld)
-                    } catch (_: UnsatisfiedLinkError) {
-                    }
-                }
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
@@ -303,7 +301,10 @@ open class ExactActivity : SourcePictureActivity() {
                 if (LIBRARY_SERVICES && !owner.isClosed()) {
                     libraryServices = installLibraryServices(h, this@ExactActivity)
                 }
-                if (APP_CODE && !owner.isClosed()) installAppCode(h, this@ExactActivity, waker, nowMs())
+                if (APP_CODE && !owner.isClosed()) {
+                    installAppCode(h, this@ExactActivity, waker, nowMs())
+                    appCodeStreams?.scheduleIfPending(h)
+                }
                 if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
                 drainOwner()
@@ -347,6 +348,8 @@ open class ExactActivity : SourcePictureActivity() {
             },
             onLocalScroll = { syncOverlays(scrolled = true) },
         )
+        // The uniform renderer has its first page later then, and the pictures no sooner (LLP 1240.003 D3.6).
+        if (!UNIFORM && isPrimaryWindow && !isRootedWindow) images.expect()
         if (TRACK_OVERFLOW) scene.trackScrollMotion { node ->
             val canvas = canvasOf(node)
             canvas.personScrolls(node.id) != null || canvas.movingScroll == node.id
@@ -427,7 +430,7 @@ open class ExactActivity : SourcePictureActivity() {
             },
             onWake = {
                 owner.execute {
-                    if (sessionHandle != 0L && worldPostQueue.isNotEmpty()) {
+                    if (sessionHandle != 0L) {
                         drainOwner()
                     }
                 }
@@ -545,15 +548,14 @@ open class ExactActivity : SourcePictureActivity() {
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
-            hideLateSplash(window) { splashExit.hasPage }
+            hideLateSplash(window, splashExit)
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView
                 splashExit.handoff(separateWindow) {
                     view.remove()
                     // Android 12 restores the appearance saved at attachment, before any theme change.
                     if (Build.VERSION.SDK_INT <= 32) {
-                        window.applySystemBarAppearance(darkMode)
-                        if (STATUS_BAR_STYLE) canvasView.invalidate()
+                        if (STATUS_BAR_STYLE) canvasView.invalidate() else window.applySystemBarAppearance(darkMode)
                     }
                 }
                 if (view.parent == null) return@setOnExitAnimationListener
@@ -697,6 +699,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (EXACT_LOCAL_CALLS) localCalls?.pauseCalls()
         if (WIDGET_VALUES) owner.execute { saveWidgetValues(this, sessionHandle) }
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onPauseNativeViewHost()
+        if (APP_CODE) appCodeStreams?.onPause()
         worldHost.onPause()
         super.onPause()
     }
@@ -717,6 +720,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (::videoHost.isInitialized) videoHost.onResume()
         if (EXACT_LOCAL_CALLS) localCalls?.resumeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onResumeNativeViewHost()
+        if (APP_CODE) appCodeStreams?.onResume()
         worldHost.onResume()
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
@@ -905,6 +909,7 @@ open class ExactActivity : SourcePictureActivity() {
     private fun syncBackCallback() {
         if (Build.VERSION.SDK_INT < 33) return
         val shouldIntercept = !activityPaused && scene.predictiveBackEnabled()
+        if (ICON_BACK) syncIconBack(first = !activityPaused && !shouldIntercept)
         if (shouldIntercept && !backCallbackRegistered) {
             val gen = ++backCallbackGen
             val cb = createBackCallback(gen)
@@ -957,7 +962,7 @@ open class ExactActivity : SourcePictureActivity() {
             dialogHost.onThemeChanged(nextDark, syncingDialogs)
         }
         if (NATIVE_SLOTS) scene.eachSlot { it.canvas.invalidate() }
-        if (darkChanged) window.applySystemBarAppearance(nextDark)
+        if (darkChanged && !STATUS_BAR_STYLE) window.applySystemBarAppearance(nextDark)
         windowInsets.padded?.let(::padSafeArea)
     }
 
@@ -1019,7 +1024,6 @@ open class ExactActivity : SourcePictureActivity() {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
         if (EVENT_STREAMS) streams?.drain(h, nowMs())
-        if (worldHost.answerMotion(h)) owner.scheduleDrain { drainOwner() }
         val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
             if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
         }
@@ -1090,6 +1094,7 @@ open class ExactActivity : SourcePictureActivity() {
                 }
             }
         }
+        if (worldHost.answerMotion(h)) owner.scheduleDrain { drainOwner() }
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
         if (APP_CODE_DEV && delta != null && isPrimaryWindow) keptPage?.write(h)
         deadlineWake.syncOnOwner(h)
@@ -1386,6 +1391,7 @@ open class ExactActivity : SourcePictureActivity() {
         // A view can still use a shared service as it goes. closeCalls closes the services.
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
         if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
+        if (APP_CODE) appCodeStreams?.onDestroy()
         if (::videoHost.isInitialized) {
             if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener(null)
             if (WEB_FRAMES) scene.frames?.clear(true)

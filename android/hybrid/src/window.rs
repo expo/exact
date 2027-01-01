@@ -16,6 +16,8 @@ pub(crate) mod settings;
 
 #[derive(Clone)]
 pub struct AndroidApp {
+    #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+    kept_bound: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(any(test, exact_android_delivery))]
     pub(crate) release_sequence: u64,
     /// Why the device last refused an update, and the refused sequence.
@@ -32,9 +34,25 @@ pub struct AndroidApp {
 }
 
 impl AndroidApp {
+    #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+    pub fn set_kept_folder(&self, folder: impl AsRef<std::path::Path>) {
+        if self.app.plan().has_kept_mutations() {
+            self.app.set_kept_folder(folder);
+            self.kept_bound
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+    pub fn release_kept(&self) {
+        self.app.release_kept();
+    }
+
     pub fn from_bytes(plan_bytes: &[u8]) -> Result<Self, String> {
         let plan = crate::core_engine::decode(plan_bytes)?;
         Ok(Self {
+            #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+            kept_bound: Default::default(),
             app: exact_core_engine::ExactApp::new(plan),
             #[cfg(any(test, exact_android_delivery))]
             release_sequence: 0,
@@ -64,6 +82,16 @@ impl AndroidApp {
     }
 }
 
+/// The part of the window that its bars leave.
+#[cfg(any(test, exact_native, target_os = "android", exact_android_open_url))]
+pub(crate) fn inside(window: Viewport, bars: SafeAreaInsets) -> Viewport {
+    Viewport {
+        width: window.width - (bars.left + bars.right),
+        height: window.height - (bars.top + bars.bottom),
+        ..window
+    }
+}
+
 /// A refused URL as a refusal names it: its RFC 3986 scheme, lowercased (a
 /// letter, then letters, digits, `+`, `-` or `.`), after the leading C0
 /// controls and spaces a URL parser strips, of at most 64 characters, or
@@ -90,6 +118,10 @@ pub(crate) fn url_scheme(url: &str) -> Option<&str> {
 #[cfg(test)]
 #[path = "window_url_tests.rs"]
 mod url_tests;
+
+#[cfg(all(test, not(exact_core_product)))]
+#[path = "window/kept_tests.rs"]
+mod kept_tests;
 
 #[cfg(all(feature = "tier2-text", exact_tier2_text))]
 fn tier2_hook(
@@ -147,9 +179,23 @@ macro_rules! window_constructor {
     (@hook $app:ident, $bridge:ident) => { tier2_hook($app, $bridge) };
 }
 
-#[cfg(any(test, exact_screen_turn))]
+#[cfg(any(test, exact_screen_turn, exact_android_large_text))]
+pub(super) const SCREEN_SAMPLE: u32 =
+    exact_plan::orientation::SCREEN | exact_core_plan::viewport_data::ANDROID_LARGE_TEXT;
+
+#[cfg(any(test, exact_screen_turn, exact_android_large_text))]
 pub(super) fn screen_bits(turn: u32) -> u32 {
-    exact_plan::orientation::screen(turn, turn & 4 != 0)
+    // The low three bits report rotation and natural orientation. Bit 3 is font scale.
+    let large = if cfg!(any(test, exact_android_large_text)) && turn & 8 != 0 {
+        exact_core_plan::viewport_data::ANDROID_LARGE_TEXT
+    } else {
+        0
+    };
+    if cfg!(any(test, exact_screen_turn)) {
+        exact_plan::orientation::screen(turn, turn & 4 != 0) | large
+    } else {
+        large
+    }
 }
 
 impl Session {
@@ -185,9 +231,8 @@ impl Session {
         }
     }
 
-    /// Take the position of the screen for the next resize, so that one commit carries both.
-    /// `turn` is `Display.getRotation`, plus 4 for a display that is naturally landscape.
-    #[cfg(any(test, exact_screen_turn))]
+    /// Commit the screen preferences with the window size that goes with them.
+    #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
     pub(crate) fn set_screen_turn(&mut self, turn: u32) {
         self.screen_turn = screen_bits(turn);
     }
@@ -228,8 +273,7 @@ impl Session {
         let mut viewport = window;
         let mut edges = bars;
         if safe {
-            viewport.width -= bars.left + bars.right;
-            viewport.height -= bars.top + bottom;
+            viewport = inside(window, SafeAreaInsets { bottom, ..bars });
             edges = SafeAreaInsets::default();
         } else if policy.is_none() {
             edges.bottom = bottom;
@@ -246,9 +290,9 @@ impl Session {
         sample.font = viewport.font;
         sample.safe_area = edges;
         sample.keyboard_height = keyboard;
-        #[cfg(any(test, exact_screen_turn))]
+        #[cfg(any(test, exact_screen_turn, exact_android_large_text))]
         {
-            sample.preferences &= !exact_plan::orientation::SCREEN;
+            sample.preferences &= !SCREEN_SAMPLE;
             sample.preferences |= self.screen_turn;
         }
         // Without a policy, the page or its bottom safe area already ends at the keyboard.
@@ -306,6 +350,15 @@ impl Session {
         wake: impl Fn() + Send + Sync + 'static,
         before_open: impl FnOnce(&mut crate::core_engine::CoreEngine) -> Result<(), String>,
     ) -> Result<Self, String> {
+        #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+        if app.app.plan().has_kept_mutations()
+            && !app.kept_bound.load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(
+                "Kept mutations require the host to call bindKeptMutations before opening a window"
+                    .into(),
+            );
+        }
         #[cfg(all(feature = "ibex-carrier", any(test, exact_android_delivery)))]
         if let (1.., Some(ibc)) = (app.release_sequence, inputs.ibc.as_deref()) {
             exact_core_engine::ibex_carrier::IbexAppCarrier::verify_update_load::<
@@ -314,6 +367,17 @@ impl Session {
             >(ibc)
             .map_err(|error| format!("Cannot load the update's app.ts: {error}"))?;
         }
+        #[cfg(all(feature = "data-actor", exact_local_calls))]
+        let wake = {
+            let callback = std::sync::Arc::new(wake);
+            if let Some(names) = option_env!("EXACT_ANDROID_ACTOR") {
+                inputs.data_actor = Some((
+                    names.split(',').map(String::from).collect(),
+                    callback.clone(),
+                ));
+            }
+            move || callback()
+        };
         let mut engine = crate::core_engine::boot_in_app(
             app,
             session_id,
@@ -468,11 +532,25 @@ impl Session {
             self.pump_loader(now_ms);
         }
         #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
-        if self.engine.take_answers() {
+        let answered = self.engine.take_answers();
+        #[cfg(not(any(exact_collection, not(any(target_os = "android", exact_core_product)))))]
+        let answered = false;
+        #[cfg(all(feature = "data-actor", exact_local_calls))]
+        let answered = self
+            .data_actor
+            .as_mut()
+            .is_some_and(|actor| actor.drain(&mut self.engine))
+            || answered;
+        if answered {
+            self.pump_loader(now_ms);
+        }
+        #[cfg(any(exact_kept_mutations, not(exact_core_product)))]
+        if self.engine.plan().has_kept_mutations() {
+            self.run_due(now_ms);
             self.pump_loader(now_ms);
             return true;
         }
-        fenced || adopted
+        fenced || adopted || answered
     }
 
     /// Drain pending outbound multi-window intents (`Open` / `Close`).
@@ -602,6 +680,8 @@ pub(crate) fn push_page(
 
 #[cfg(test)]
 mod boot_tests;
+#[cfg(all(test, exact_native))]
+mod opening_tests;
 
 #[cfg(test)]
 mod tests {

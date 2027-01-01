@@ -196,7 +196,7 @@ fn word(text: &str, i: usize) -> (usize, usize) {
 
 impl Control {
     pub(super) fn interactive(&self) -> bool {
-        matches!(self.kind, Kind::Button | Kind::Field | Kind::Pressable)
+        matches!(self.kind, Kind::Button | Kind::Field | Kind::Pressable) || self.pressed_box()
     }
 }
 
@@ -706,6 +706,12 @@ impl Model {
             .iter()
             .any(|c| hit == Hit::Control(c.target) && c.state & (EXPANDED | COLLAPSED) != 0)
     }
+    /// Whether it is a box with a press and the role `link`, which Space does not press.
+    fn is_boxed_link(&self, hit: Hit) -> bool {
+        let mut controls = self.frame.controls.iter();
+        let link = |c: &Control| c.pressed_box() && c.role == exact_scene::Role::Link;
+        controls.any(|c| hit == Hit::Control(c.target) && link(c))
+    }
     pub fn activate(&mut self, hit: Hit) {
         self.clicks = Default::default();
         match hit {
@@ -1019,8 +1025,20 @@ impl Model {
         self.moved = true;
         self.show_bar(t);
     }
-    /// Scroll the innermost port under the pointer that can still move.
+    #[cfg(test)]
     pub fn scroll_by(&mut self, x: f32, y: f32, amount: Amount) -> Option<Target> {
+        self.scroll_held(x, y, amount, None)
+    }
+
+    /// Scroll the innermost port under the pointer that can still move, or only the port that has
+    /// the gesture.
+    pub fn scroll_held(
+        &mut self,
+        x: f32,
+        y: f32,
+        amount: Amount,
+        held: Option<Target>,
+    ) -> Option<Target> {
         let under = |p: &&Placed| {
             let c = &self.frame.controls[p.index];
             inside(p.clip, x, y) && (!c.passive || c.port.is_some()) && !c.meta.pointer_ignored
@@ -1034,6 +1052,9 @@ impl Model {
         };
         let (target, to) = self.lineage(top).flat_map(ports).find_map(|c| {
             let port = c.port.as_ref()?;
+            if held.is_some_and(|held| held != c.target) {
+                return None;
+            }
             let delta = match amount {
                 Amount::Pixels(dy) => f64::from(dy),
                 Amount::Notches(n) => f64::from(n) * f64::from(c.rect.h).powf(2. / 3.),
@@ -1041,7 +1062,7 @@ impl Model {
             let from = self.offsets[&c.target];
             let end = f64::from((port.extent.1 - c.rect.h).max(0));
             let to = (from + delta).clamp(0., end);
-            (to != from).then_some((c.target, to))
+            (to != from || port.end.contains).then_some((c.target, to))
         })?;
         self.scroll_to(target, to);
         Some(target)
@@ -1259,7 +1280,10 @@ impl Model {
                     && self.choose_beside(k.symbol >= 0xff53) => {}
             0xff09 | 0xfe20 => return self.step(k.shift || k.symbol == 0xfe20),
             0xff0d | 0xff8d | 0x20 if k.symbol != 0x20 || self.editor.is_none() => {
-                if let Some(h) = self.focused.filter(|h| !repeat || !self.discloses(*h)) {
+                let presses = |h: &Hit| {
+                    !(repeat && self.discloses(*h) || k.symbol == 0x20 && self.is_boxed_link(*h))
+                };
+                if let Some(h) = self.focused.filter(presses) {
                     self.activate(h)
                 }
                 return;

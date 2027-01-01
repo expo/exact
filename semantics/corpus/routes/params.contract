@@ -1,15 +1,15 @@
 // Parameters: path() encodes each argument (numbers through toString),
-// refuses an empty or dot-only one; matching decodes; params() lists the
+// refuses text outside one segment; matching decodes; params() lists the
 // stack's non-empty values; searchParam reads the query, form-decoded;
 // locations are canonicalized before matching.
 routes nav:
   tab home "/":
     item "/item/:id":
       part "/item/:id/part/:part"
-  find "/find"
+  find "/find" ?id: string identity & z: string identity
 
 component App:
-  state text = "a b/c?d%e"
+  state text = "a b%2Fc?d%e"
   state n = 2.5
   state empty = ""
   state dots = ".."
@@ -22,6 +22,8 @@ component App:
   derive bom = searchParam(current, "\uFEFFkey")
   action pushItem:
     nav = push(nav, path("item", text))
+  action findItem:
+    nav = push(nav, path("find", z="1", id=text))
   action pushNumber:
     nav = push(nav, path("part", n, n * 2))
   action pushEmpty:
@@ -44,6 +46,10 @@ component App:
       text bom testId="bom-query"
       text path("part", "x y", 3) testId="path"
       button "x" press=pushItem testId="push-item"
+      button "x" press=set("a/b") testId="slash"
+      button "x" press=set("a\\b") testId="backslash"
+      button "x" press=set("a\u0000b") testId="nul"
+      button "x" press=findItem testId="find"
       button "x" press=pushNumber testId="push-number"
       button "x" press=pushEmpty testId="push-empty"
       button "x" press=pushDot testId="push-dot"
@@ -66,6 +72,7 @@ component App:
 test "path encodes and matching decodes":
   tap "push-item"
   expect text "name" == "item"
+  expect text "params" == "a b%2Fc?d%e|"
   tap "push-number"
   tap "set-unicode"
   tap "push-item"
@@ -101,3 +108,24 @@ test "queries and canonical locations":
   tap "push-quote"
   tap "push-encoded-dots"
   tap "push-trailing-dot"
+
+test "slash belongs in a query":
+  tap "slash"
+  tap "find"
+  expect text "url" == "/find?id=a%2Fb&z=1"
+  tap "push-item"
+  expect text "url" == "/find?id=a%2Fb&z=1"
+
+test "backslash belongs in a query":
+  tap "backslash"
+  tap "find"
+  expect text "url" == "/find?id=a%5Cb&z=1"
+  tap "push-item"
+  expect text "url" == "/find?id=a%5Cb&z=1"
+
+test "nul belongs in a query":
+  tap "nul"
+  tap "find"
+  expect text "url" == "/find?id=a%00b&z=1"
+  tap "push-item"
+  expect text "url" == "/find?id=a%00b&z=1"

@@ -72,7 +72,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn settle(
         &mut self,
         context: &Context<Value>,
-        writes: impl FnOnce(&Plan, &State) -> Result<ActionIntents, ActionError>,
+        writes: impl FnOnce(&Plan, &State, &mut Turn<'_>) -> Result<ActionIntents, ActionError>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.settle_with_reply(
@@ -90,7 +90,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn settle_with_reply(
         &mut self,
         context: &Context<Value>,
-        writes: impl FnOnce(&Plan, &State) -> Result<ActionIntents, ActionError>,
+        writes: impl FnOnce(&Plan, &State, &mut Turn<'_>) -> Result<ActionIntents, ActionError>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
@@ -104,9 +104,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut before_settlement = Some(before_settlement);
         self.settle_turn(
             context,
-            &mut |plan, state| {
+            &mut |plan, state, turn| {
                 let writes = writes.take().ok_or(ActionError::MissingRouter)?;
-                writes(plan, state)
+                writes(plan, state, turn)
             },
             &mut |turn, state| {
                 let before = before_settlement.take().ok_or(CoreFault::InvalidPlan)?;
@@ -124,13 +124,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     fn settle_turn(
         &mut self,
         context: &Context<Value>,
-        writes: &mut dyn FnMut(&Plan, &State) -> Result<ActionIntents, ActionError>,
+        writes: &mut dyn FnMut(&Plan, &State, &mut Turn<'_>) -> Result<ActionIntents, ActionError>,
         before_settlement: &mut dyn FnMut(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
         overlays: Vec<(usize, Value)>,
         #[cfg(feature = "app-modules")] samples: &mut dyn Iterator<Item = (usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        let mut kept_intents = Vec::new();
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        let collecting_kept = !self.kept_mutations.projecting;
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        let kept_owners: BTreeMap<_, _> = self
+            .plan
+            .kept_mutations
+            .iter()
+            .map(|r| (r.mutation.0 as usize, self.kept_owner(r.owner)))
+            .collect();
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
         #[cfg(exact_locale_choice)]
         let mut previous_locale = None;
@@ -238,6 +249,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 mut locals,
                 #[cfg(exact_list_selection)]
                 opened,
+                #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+                kept_flags,
+                #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+                kept_order,
                 mut writes,
                 #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
                     forgotten: removed,
@@ -258,7 +273,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 result,
                 did_reset: action_did_reset,
                 fenced,
-            } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
+            } = writes(&self.plan, state, turn).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
             {
                 forgotten = removed;
@@ -286,6 +301,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if state.sent.is_some() {
                 staged_sends.extend(sends.iter().map(|s| (s.source.0, s.args.clone())));
             }
+            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+            let sends = kept_mutations::collect(
+                &self.plan,
+                sends,
+                &writes,
+                collecting_kept,
+                kept_order,
+                &kept_owners,
+                &mut kept_intents,
+            );
             let mutation_changes = if DATA {
                 state
                     .data
@@ -401,6 +426,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
                 staging.mutations::<SELECT>(turn, mutations, &observing, context, &mut locals)?;
+            }
+            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+            for (index, pending) in kept_flags {
+                staging.stage(
+                    turn,
+                    data::mutation_cell(state.mutation_start, index, false),
+                    Value::Bool(pending),
+                )?;
             }
             if DATA {
                 if did_reset {
@@ -649,6 +682,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                     _ => false,
                                 } =>
                         {
+                            #[cfg(all(
+                                not(exact_core_no_std),
+                                any(not(exact_core_product), exact_core_dynamic)
+                            ))]
+                            if let Destination::Property(node, field, _) = binding.target {
+                                let site = self
+                                    .mounted
+                                    .node(node)
+                                    .map(|id| id.0)
+                                    .or_else(|| turn.declaration(node))
+                                    .unwrap_or(node.slot);
+                                e.report_unset_href(&self.plan, field, site);
+                            }
                             (None, 0)
                         }
                         other => {
@@ -1382,6 +1428,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         #[cfg(exact_dials)]
         crate::dials::refill(&mut self.styles, &self.core);
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        self.kept_mutations.intents.extend(kept_intents);
         let written = self.rested(written);
         if DATA {
             self.ask_guards(turn_did_reset, &turn_asked);

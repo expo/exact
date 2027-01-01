@@ -97,6 +97,7 @@ impl StyledPlatform for PlainPlatform {
 pub(crate) fn http(reply: Reply) -> Result<Outcome, String> {
     let kind = |kind| match kind {
         FailureKind::Network => RunnerFailure::Network,
+        FailureKind::Unsent => RunnerFailure::Unsent,
         FailureKind::Timeout => RunnerFailure::Timeout,
         FailureKind::Refused => RunnerFailure::Refused,
         FailureKind::Status | FailureKind::Decode => RunnerFailure::Unsupported,

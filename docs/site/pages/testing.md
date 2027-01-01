@@ -85,7 +85,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
 | `defer call "search"`, `release call "search"` | Keeps replies to the source or package operation `search` pending, then [delivers them](#check-the-screen-while-a-read-is-pending). |
 | `defer fetch "url" method GET`, `release fetch "url" method GET` | [Keeps replies to matching requests pending](#deliver-an-old-reply-late), then delivers them. |
-| `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. `clock data` runs no timers. `clock settle` also runs the ones that are due now. |
+| `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. `clock data` runs no timers. `clock settle` also runs the ones that are due now. Time that passes also ends the motions that [an action waits for](#test-what-follows-a-motion). |
 | `expect text "id" == "…"` | Checks the text the node shows. |
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
 | `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
@@ -94,13 +94,16 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
 | `expect sound has "assets/kick.wav" at 0 gain 0.8`, `expect sound missing "assets/kick.wav"` | Checks that the app played or scheduled a declared sound, or did not. [More clauses](../../@main/contract/reference/docs/contract-grammar.md#check-a-sound) read its end, rate and pan. Only a hostless test runs this step. |
 | `answer events "message" with [at 100 {"text":"Hi"}]` | Supplies [events on a subscription](#answer-a-stream) at offsets in milliseconds. |
-| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Plays the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts` opens. |
+| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Plays the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts`, [`app.rs`](rust.md#websockets) or `app.c` opens. |
+| `answer socket "wss://example.com/" with convex {}` | [Answers Convex queries and mutations](#test-a-convex-deployment) in memory. |
 | `expect fetch "https://api.example.com/" times == 1` | Counts requests with this URL prefix since the test began, including across reloads. Add `method GET` before `times` to count only GETs. |
 | `expect fetch "https://notes.example/" method PATCH has header "Content-Type"` | Checks the last matching request for that header name, ignoring case. Omit `method PATCH` to include every method. |
 | `expect request GET "https://api.example.com/meal"` | Requires a batch of exactly one request. Match its method and full URL, then its JSON body if present. |
 | `expect request PUT "https://uploads.example.com/part" file "photo.jpg" bytes 0 1024` | Requires a batch of exactly one request, whose body is these bytes of a file under the test file's directory. The second number is exclusive. Leave out `bytes` to compare the whole file. |
 | `expect no requests` | Checks that the latest batch is empty. |
-| `fail fetch "url" times 1` | Fails the next matching request, as a lost connection does. |
+| `fail fetch "url" times 1` | Fails the next matching request as a lost connection. A declared HTTP source gives `unknown` to a mutation and `offline` to a resource; app code decides what it lets through. |
+| `fail fetch "url" as unsent times 1` | Supplies `Unsent` to the next matching request. A declared HTTP source gives `offline`; app code decides what it lets through. |
+| `fail fetch "url" as timeout times 1` | Fails the next matching request with `timeout`. The other kinds are `refused`, `status` and `decode`. |
 
 In a hostless test, type `"true"`, `"on"` or `"1"` to turn a checkbox or switch on, and `"false"`, `"off"` or `"0"` to turn it off. These values ignore case and surrounding whitespace.
 
@@ -190,6 +193,50 @@ test "A search shows its skeleton":
 - A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies. A call that `app.ts` makes to a package isn't held.
 - These steps run in `exact test`, `exact verify` and `exact test web`.
 
+## Test what follows a motion
+
+An action can [wait for a motion](motion.md#run-an-action-when-a-motion-ends) with `motion("id", then=action)`. A hostless test draws nothing, but its clock times the motion. Here a panel takes input once it has faded in.
+
+```contract
+component App:
+  state open = false
+  state entering = false
+  action show:
+    open = true
+    entering = true
+    motion("panel", then=ready)
+  action ready:
+    entering = false
+  action close:
+    open = false
+  view:
+    column:
+      if open:
+        column id="panel" animation="fade 220ms ease-in-out" inert=entering:
+          button "Continue" testId="continue" press=close
+      else:
+        button "Show" testId="show" press=show
+
+keyframes fade:
+  from opacity=0
+  to opacity=1
+```
+
+```contract-test
+test "The panel takes input after its fade":
+  tap "show"
+  clock +219
+  expect state entering == true
+  clock +1
+  tap "continue"
+  expect tree has "show"
+```
+
+- `ready` runs when the clock reaches the end of the longest motion that the action started on that element. That includes its entrance, its `-exact-exit-animation`, a layout change and a spring coming to rest. `clock +5000` stops there on the way, so a timer or another motion that `ready` starts also has its time.
+- If nothing plays, `ready` runs right after the step, and the test needs no `clock`. With `prefer prefers-reduced-motion reduce`, that is so for `--target ios`, `macos`, `android`, `linux` and `windows`. Web tests, and tests without `--target`, still wait, because a browser keeps the time of CSS transitions and keyframes.
+- If a later step turns the motion around, or removes the element, `ready` never runs.
+- `exact test web` runs in a browser, which plays CSS in its own time. `clock` does not end a motion there.
+
 ## Answer a source or module
 
 In `exact test`, use the source or operation's exported name, even when
@@ -207,6 +254,10 @@ test "Look up a label":
 ```
 
 To check what the app passed to an operation, add the argument's name after `.0`, as in `expect sent normalize.0.value == "bar"`.
+
+A source with a `url` or in an `api` block sends a request instead. Answer
+that with [`answer fetch`](#answer-requests), as in [Answer the server of
+an `api`](#answer-the-server-of-an-api).
 
 These steps answer one-shot calls that Contract or `app.ts` makes. In an
 app with a [collection](data.md#keep-records-in-a-collection), run the test
@@ -453,13 +504,13 @@ names. Use `exact test` without a browser or device for both secret steps.
 
 If `exact verify` reports `requests` as unknown and asks for a named
 failure view, give each failed call its own visible message and test ID.
-In release Notes, add these two guards inside the outer `column`, before
-the sign-in button. The verifier can then replay each failure and check
-that its message appears.
+The release Notes editor uses these guards before the sign-in button.
+The verifier replays each failure and checks that its message appears.
 
 ```text
 if failed(account):
   text "Account unavailable" role="status" testId="account-failed"
+  button "Retry" press=retryAccount testId="retry-account"
 if failed(signInAttempt):
   text "Sign-in unavailable" role="status" testId="sign-in-failed"
 ```
@@ -667,6 +718,75 @@ test "A reply that is no picture":
 
 The file is a PNG, JPEG, GIF or WebP. In a hostless test `src` is that path, and `width` and `height` are the picture's size. In `exact test web` the page receives the file's bytes. Any other body fails the resource, as it does in the app.
 
+### Answer the server of an `api`
+
+For a source of an `api` block, answer the block's `url` followed by the path of the source's `get` or `post` line. Give every field that the reply's type declares, except those with a default. An optional field with no value is `null`. For an enum, use one of its words.
+
+Snapback 7 generates such a block, and each of its replies has a `kind`:
+
+| Reply | `kind` | Other fields |
+| --- | --- | --- |
+| `open` | `"Opened"` | `scope`: any text except `""`, because the app waits for one |
+| A list | `"Page"` | `rows`, and `next`, which is `null` on the last page |
+| One record | `"Point"`, or `"Empty"` if there is none | `value`, which is `null` for `"Empty"` |
+| An accepted write | `"Accepted"` | |
+| A refused write | `"Refused"` | `code`: the word that the server refuses with |
+
+This app loads a list from a server and adds to it:
+
+```contract
+enum Kind = *"" | "Accepted" | "Refused" | "Page" | "Busy"
+type Decision = { kind: Kind, code: string = "" }
+type NotesRow = { id: string, text: string }
+type NotesAnswer = { kind: Kind, rows: NotesRow[40]?, next: string? }
+
+api sb7:
+  url "https://notes.example.com"
+  body json
+  refusal "error"
+  source notes(cursor: string?) -> NotesAnswer:
+    post "/sb7/1/data/query/notes"
+    readonly
+  source addNote(text: string) -> Decision:
+    post "/sb7/1/data/call/addNote"
+
+component App:
+  state why = ""
+  resource notes = sb7.notes(none)
+  mutation sent as shape Decision refreshes notes
+    then landed
+    on failed(e):
+      why = "No connection"
+  action add():
+    send sent = sb7.addNote("Milk")
+  action landed():
+    why = sent?.code ?? ""
+  view:
+    column:
+      for n in notes.rows ?? [] key=n.id:
+        text n.text testId=`note-${n.id}`
+      button "Add" press=add testId="add"
+      text why testId="why"
+```
+
+```contract-test
+answer fetch "https://notes.example.com/sb7/1/data/query/notes" with 200 {"kind": "Page", "rows": [{"id": "n1", "text": "Bread"}], "next": null}
+
+test "Adding a note shows it":
+  answer fetch "https://notes.example.com/sb7/1/data/call/addNote" with 200 {"kind": "Accepted"}
+  expect text "note-n1" == "Bread"
+  answer fetch "https://notes.example.com/sb7/1/data/query/notes" with 200 {"kind": "Page", "rows": [{"id": "n1", "text": "Bread"}, {"id": "n2", "text": "Milk"}], "next": null}
+  tap "add"
+  clock settle
+  expect text "note-n2" == "Milk"
+
+test "A refused note says why":
+  answer fetch "https://notes.example.com/sb7/1/data/call/addNote" with 200 {"kind": "Refused", "code": "FULL"}
+  tap "add"
+  clock settle
+  expect text "why" == "FULL"
+```
+
 ### Tell requests to one URL apart
 
 An app can send several requests to one address and say in the body what it wants, such as the parts of a long list. Put `body` and what the request's JSON has to hold before `with`:
@@ -790,6 +910,8 @@ In `exact test`, `app.ts` has no global `fetch`. A test of a function that calls
 In `exact test`:
 
 - HTTP requests that compiled code sends under `net.fetch` grants use the same `answer fetch`, `fail fetch`, `pass fetch`, `defer fetch`, `release fetch`, `expect request`, `expect no requests` and `expect fetch` steps as `app.ts`.
+- To give a reply in parts to `app.rs` or `app.c` code that reads it as it arrives, write `answer fetch "https://api.example.com/stream" with 200 parts [at 0 "one-", at 50 "two"]`. Each `at` is a time in milliseconds from the start of the reply, so `clock +50` delivers the second part. To interrupt the reply, add `error at 80` after the list.
+- [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a WebSocket that `app.rs` or `app.c` opens under a `net.websocket` grant. `expect sent "wss://chat.example.com/" == "hello"` checks the last message that the app sent to an address with this prefix.
 - An unanswered request fails the test and names its method and URL. A request that `grants` in `app.json` does not allow is refused before it leaves the app.
 - Unlike ordinary `app.ts`, compiled code can send HTTP from a resource as well as an action, and a call that waits for a held reply does not block the app’s other calls.
 - Dropping a call cancels its request. A `reload`, a sign-in or sign-out, and the end of a test close the library, so the next call starts with fresh state. `nav = reset(…)` closes it too, but not in `exact test web`.
@@ -817,10 +939,10 @@ test "Two callers share a refresh":
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
 - `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` keeps the real time.
 - [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a `WebSocket`.
-- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app or a standalone iOS or macOS development app.
+- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, or in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account).
 - The actor can [keep a secret](typescript.md#keep-a-secret). A `reload` starts a new module and keeps the store, so a test can check that a sign-in outlives the app. `stored secret` seeds a token before launch.
 - `expect no failures` allows every caller of a request to fail with it.
-- For an [iOS or macOS account app](sign-in.md#keep-records-per-account) with `dataActor`, pass `--target ios` or `--target macos`, because `exact test` without a target refuses it.
+- For an [iOS or macOS account app](sign-in.md#keep-records-per-account) with `dataActor`, pass `--target ios` or `--target macos`, because `exact test` without a target refuses it. For a Linux app with `dataActor` and a collection on the device, pass `--target linux`.
 
 ### Answer a WebSocket from TypeScript
 
@@ -841,6 +963,63 @@ test "The screen shows the last price":
 - `expect sent "<prefix>" times == N` counts the messages that the app sent since the test began. `expect sent "<prefix>" == …` compares the last one, as text or as JSON.
 - Each new socket starts the schedule again. A new `answer socket` for the same prefix during the test also gives the sockets that are already open the new schedule, counted from that step.
 - A test that opens a socket without a matching `answer socket` fails and names the address.
+
+### Test a Convex deployment
+
+Use the [messages app](typescript.md#use-convex) with `CONVEX_URL=https://happy-animal-123.convex.cloud`. Put these tests in `app.test.contract`. Run `exact test` and `exact test web`. Each test gets a fresh deployment in memory.
+
+```contract-test
+test "A write from another client, then a lost reply":
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "tables": {"messages": [{"channel":"general","body":"First"}]},
+    "queries": {"messages:list": {"table":"messages","field":"body"}},
+    "mutations": {"messages:send": {"insert":"messages","set":{"body":"Hello"}}}
+  }
+  expect state list == ["First"]
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "mutation":"messages:send","args":{"channel":"general"}
+  }
+  expect text "messages" == "Messages: 2"
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {"dropAfter":"messages:send"}
+  tap "send"
+  expect state sent == none
+  clock +3000
+  expect state sent == "ok"
+  expect state list == ["First","Hello","Hello"]
+
+test "The deployment refuses the write":
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "queries": {"messages:list": {"table":"messages","field":"body"}},
+    "mutations": {"messages:send": {"error":"Read only"}}
+  }
+  tap "send"
+  expect text "failure" == "Could not send"
+  expect state list == []
+```
+
+The first `with convex` at each URL prefix declares the deployment. The app’s own Convex client sends its usual frames. The test runner answers them without opening a port or contacting your server. It answers only sockets that `app.ts` opens. This tests the client and the screen. Run the backend’s functions separately to test their logic.
+
+- **Queries** read a table in insertion order. Each argument must match the same field of a row, so a write to another channel stays out of this list. An absent table starts empty. Omit `field` to return whole rows.
+- **Mutations** can `insert` the arguments as a row. `set` adds or replaces fields. Give `result` for the reply, which defaults to `null`. Give `error` to refuse the write. An optional `args` object requires those exact arguments. Missing functions and mismatched arguments fail the test.
+- **Another client** can write between steps. Give its `mutation` and `args` as above. Name a mutation without `error`. Every open client sees the new results. A `reload` keeps the deployment and opens fresh connections.
+- **A lost write** takes `dropBefore` to lose the request or `dropAfter` to commit it and lose the reply. Each applies once to the named mutation. Advance the test clock through the client’s retry. The test fails if the client never sends the write or retries without the original session and request ID.
+- **Sign-in** uses synthetic tokens. Give `tokens` as a map from token to user ID. Set `"private":true` on a query to read only rows whose `owner` is that user. A signed-in insert sets `owner`. For another client, supply `identity` alongside `mutation`. To exercise refresh, declare both tokens, arrange the replies from your sign-in and refresh functions and send `{"expire":"first-token"}` with the same prefix once that token is in use. This sends Convex’s `AuthError` and retires the token. Use only test values. Keep real credentials out of test files.
+
+For the [file example](typescript.md#send-a-file-to-convex), put a small `photo.png` beside the test. The first mutation returns a URL. The HTTP reply supplies the ID that the second mutation must receive.
+
+```contract-test
+test "Save a file":
+  answer socket "wss://happy-animal-123.convex.cloud/" with convex {
+    "mutations": {
+      "files:generateUploadUrl":{"result":"https://happy-animal-123.convex.cloud/upload"},
+      "files:save":{"args":{"storageId":"photo1"}}
+    }
+  }
+  answer fetch "https://happy-animal-123.convex.cloud/upload" method POST with 200 {"storageId":"photo1"}
+  pick "picture" "photo.png"
+  expect request POST "https://happy-animal-123.convex.cloud/upload" file "photo.png"
+  expect state attached == "ok"
+```
 
 ### Pass a reply to TypeScript
 
@@ -988,7 +1167,11 @@ Add `--json` for each test's file, inputs, failures, injected replies and checkp
 
 On Windows, run `exact test windows` in the app folder. Each test without `on` or with `windows` in its list opens a real window on a private desktop. Each test starts with fresh app storage. Install the [Windows build tools](platforms/windows.md#install-the-tools) and the matching Windows host source. Exact builds a test program for the app.
 
-If a step cannot find its target, the failure lists up to 12 painted test IDs in order and counts any others. It also tells you if the target is mounted without a visible box and gives the last failed app call’s message, if any. Password fields stay out of the list.
+If a step cannot find its target, the failure lists up to 12 painted test IDs and counts any others. It gives the last failed app call’s message, if any. Password fields stay out of the list.
+
+For example, if `type "words" "Ink"` fails after a drag, look for `The page has no element with this testId.` That means the field was absent at the last presentation. If it was mounted, the message explains why it had no visible box.
+
+Check the route, window visibility, minimized state and content size in logical and physical pixels. The message lists each resize or DPI change since the previous step. Even a page without test IDs can show text. Exact quotes up to three short samples, skipping fields and protected regions. If no element has a painted box, it reports an empty page and counts the mounted elements.
 
 For an overlay that calls [`captureScreens()`](platforms/windows.md#take-a-picture-of-every-display), put a PNG beside the test file. Give the answer first so the app can capture at startup. Use the installed `local/screen-capture` interface. The test can name `captureScreens` or the alias the app uses for it. The PNG can be up to 32 MiB, with at most 8192 pixels per side and 16,777,216 pixels in total.
 
@@ -1012,12 +1195,17 @@ A tap waits for the window to present after pointer down and again after release
 
 Use `type` to replace a writable field’s text. Add `append` to write at the end. For a Rust canvas with `inputmode="text"`, omit `append`. The canvas receives one `Edit::Commit` at its cursor and decides how to insert the text. Exact taps the target first if it needs focus. It refuses read-only fields before tapping. Password fields stay out of the test.
 
+If `expect focused "field"` passes and Windows refuses the next edit, compare the page focus with the keyboard focus in the failure message. The first tells you which element the page selected. The second tells you where Windows would send a key. The message compares the last frame Exact read with the moment the input arrived, including the page revision and whether the window was active.
+
+Check whether the field was still mounted, shown and enabled, and whether the edit fit its limit in UTF-16 units. After a drag, look for `Pointer captured=true`. The message also reports open menus, dialogs and unfinished IME drafts. It omits the contents of the field and the edit.
+
 Keys go to the focused field or the app window. They cannot reach a page inside an `iframe`. For example, suppose an input updates an echo as you type. Its `submit` action removes the field and disables the Close button. Check both sides of Enter in the same window.
 
 ```contract-test
 test "Enter closes the editor":
   expect enabled "close"
   tap "field"
+  expect focused "field"
   type "field" "Ink"
   expect focused "field"
   expect text "echo" == "Ink"
@@ -1044,9 +1232,21 @@ test "A tap leaves the bar alone" on windows:
 
 To see that the test can fail, add `tap "high"` before the last line. The bar then covers the crop.
 
-The [offsets, sizes and `within N`](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) are those of `exact test web`. At a display scale such as 150%, Exact compares every physical pixel of the crop and names the first difference in CSS pixels. The picture includes native fields, so keep the caret outside the crop. Exact waits until each canvas in the crop shows its latest arguments and input. A canvas in the crop that draws on every display frame makes the test `unknown` after 15 seconds. One that draws at later times, such as a clock, is compared as it looks in between. If a canvas starts to draw later by itself, for example after it has read a file, first wait with `expect text` for something it reports.
+The [offsets, sizes, `within N` and `except P%`](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) are those of `exact test web`. At a display scale such as 150%, Exact compares every physical pixel of the crop and names the first difference in CSS pixels. The picture includes native fields, so keep the caret outside the crop. Exact waits until each canvas in the crop shows its latest arguments and input. A canvas in the crop that draws on every display frame makes the test `unknown` after 15 seconds. One that draws at later times, such as a clock, is compared as it looks in between. If a canvas starts to draw later by itself, for example after it has read a file, first wait with `expect text` for something it reports.
 
 Windows gives no picture of an `iframe` on the private desktop. A crop over one makes the test `unknown`, as does a crop over a password field.
+
+A field and a canvas can draw the same letters with different edges. Allow a share of the pixels to differ with `except`. For example, if a failure reports `218 of 810 pixels differ (26.92%)` for letters in the right place, and 251 or more differ once the drawing moves by one pixel, a limit of 28% accepts the first and refuses the second:
+
+```contract-test
+test "Enter keeps the lettering in place" on windows:
+  type "field" "Ink"
+  remember screenshot "stage" at 8 8 size 30 27 as typed
+  type "field" key "Enter"
+  expect screenshot "stage" at 8 8 size 30 27 matches typed except 28%
+```
+
+Measure both at the display scale that runs the test, because the share changes with the scale.
 
 The Windows driver supports these steps. It reports a test for other hosts or a test with an unsupported step as `unknown` before opening the window. Use `exact test --target windows` to exercise Windows branches without opening a window.
 
@@ -1165,8 +1365,9 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `epoch "2026-03-08T06:59:59Z"`, `time-zone "America/New_York"`, `locale "fr-FR"` | Set the instant at clock zero, time zone and language. The defaults are Unix time zero, UTC and `en-US`. |
 | `stored draft "unfinished"` | Restore a root state declared with `persist` or `restore` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a `restore` state or one in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
 | `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
-| `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. The page receives the response or the lost connection from the browser’s network, and nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` or compiled app code makes](#answer-the-requests-of-appts-in-a-browser). |
+| `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. Responses use the browser’s network; scripted failures keep their kind. Nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` or compiled app code makes](#answer-the-requests-of-appts-in-a-browser). |
 | `answer events "message" with [at 100 {…}]` | [Give a stream its events](#answer-a-stream) as in a hostless test, for a resource in `event_streams` that reads server-sent events, NDJSON or a WebSocket. The page gets each one at its time on the test’s clock. An `idle_ms` in `app.json` runs on that clock too, so give a silent stream an event before it ends. A stream of a local module or a standard package runs the module’s own browser code, and this step on one gives `unknown`. |
+| `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Play the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts`, [`app.rs`](rust.md#websockets) or `app.c` opens. The messages arrive on the test’s clock, and `expect sent "wss://feed.example.com/" == "…"` checks the last message that the app sent. Unlike in a hostless test, a new `answer socket` applies only to sockets that open after it, and a `reload` discards the sent messages that no `expect sent` has read. |
 | `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. `as error "busy"` gives a module call the code `busy`. Without a code it has `refused`, as in the published page. |
 | `defer send saved`, `defer fetch "url"`, `defer call "name"` and their `release` steps | [Hold a send](#press-save-while-a-send-is-pending), [the replies to matching requests](#deliver-an-old-reply-late) or [those to a source](#check-the-screen-while-a-read-is-pending) as in a hostless test. |
 | `expect fetch`, `expect request`, `expect no requests` | Check the app’s requests as in a hostless test. |
@@ -1225,7 +1426,7 @@ The page’s clock starts at zero and moves only with `clock`. It drives `task �
 
 The app’s HTTP requests stay in the page until the test answers them. After the launch, each input and each `resize`, Exact answers the new requests in order, then those that a reply leads to. A request without a reply stays pending, and if any `answer fetch` rule is active it fails the test. Name a request to the page’s own origin by its path, such as `"/api/note"`. A stream declared in `event_streams` counts as a request and stays open without events until `answer events` gives it some. An app with [web sign-in](sign-in.md#sign-in-on-the-web) opens signed out, a sign-in is cancelled, and these requests are not counted. To open it signed in, use `answer call "exactAccount"`, as in a [hostless test](#test-an-account-collection). After a sign-in the page asks for the account again, and `fail call "exactAccount"` gives an account whose state is `"error"`. In a hostless test the account keeps its first answer, and the failure makes the resource `Failed`.
 
-For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, try `within N` and verify that moving the drawing one pixel still fails.
+For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, allow a share of the pixels to differ, such as `matches typed except 28%`. The failure reports the share that differs. Choose a limit between that of the aligned drawing and that of the drawing moved by one pixel, and verify that each move still fails.
 
 Every other step makes the whole case `unknown`. This includes `mediasession`, `midi`, `expect sound`, `emit`, also in a `burst`, a drag that reads `tree`, `layout`, `state`, `logs` or `screenshot` in `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
@@ -1322,6 +1523,24 @@ Other commands that name `ios`, such as `open`, `clock`, `reopen`, `answer`, `re
 
 This works for an app that runs in the prebuilt host of `exact dev ios`, when the `exact dev` terminal says that `exact show ios` reads the app. If the app uses something that this host lacks, such as a Swift or Rust provider (including one from a standard package) or [`keep-mounted`](platforms/ios.md#link-the-whole-app-from-a-checkout), `exact dev ios` links the whole app. It then prints that `exact show ios` and `exact press ios` cannot reach the app, and those commands refuse with the same reason. Use the app by hand, and run `xcrun simctl io booted screenshot screen.png` for a picture. For commands that read and press, run the app in a browser with `exact open web /`, `exact show web` and `exact press web`.
 
+### Measure scrolling in the iOS Simulator
+
+`exact record ios --frames` times the frames of a list while it scrolls. Give the list a `testId`, here `letters`, and open the app with `--live`, so that it runs in real time:
+
+```sh
+exact open ios / --live
+exact record ios scroll-letters --frames start --scroll letters
+exact scroll ios letters --by 120 --drag-ms 300
+exact record ios scroll-letters --frames stop --json
+exact close ios
+```
+
+With `--drag-ms`, `exact scroll` drags the list as a finger does. In the result, `scroll_late_share` is the share of late frames while the list was dragged or coasting, and `scroll_worst_ms` is the longest time between two of them. A frame is late if it took more than 1.5 times as long as the display allows.
+
+- If `scroll_frames` is 0, no drag reached the list and the two values are `null`. Record again. `exact scroll` then says `UIKit did not finish a pan`, which can happen on a busy Mac.
+- The numbers are for the Simulator on your Mac. A phone can be slower.
+- `exact open ios / --live` refuses an app with a gesture such as `pan`, or with a drag handle. Measure a copy of the app without them, or install the app on an iPhone and use the Animation Hitches template of Xcode's Instruments.
+
 ### Look inside the Mac app
 
 Open the app with `exact dev macos`, or press `m` in the `exact dev` terminal. In a second terminal in the same folder, these commands read the app without bringing it forward. They read the window you are using, or the app's main window while another app is in front.
@@ -1347,22 +1566,29 @@ exact type macos search "Milk"
 
 ## Walk the app with exact verify
 
-`exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each request, and delivers replies late, twice and out of order. It prints one claim for each fact:
+`exact verify` opens the app at every route its walk reaches, presses each control, scrolls each list and goes Back. In separate runs it fails each ordinary request, and delivers replies late, twice and out of order. It prints one claim for each fact:
 
 - `no-runtime-error`: no input made the engine fail.
 - `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit. The number of pages in `routes` is no limit either, because each `push` adds a visit, as when two pages open each other. So an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
 - `urls`: each state the walk reached matches a cold open at its URL. It compares the screens in the router, not what they show, so it does not find a screen that [reads its item from an ordinary state](contract.md#keep-the-item-in-the-route). When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
 - `reachability`: the walk or a passing test in `app.test.contract` reached every declared route. The walk types nothing and gets no answers, so it cannot sign in with a form. In an app with a [guard](sign-in.md#show-screens-only-to-signed-in-people), write a test that signs in and opens each page behind it. Until then the claim is `unknown` and names the pages that are left. One of them can be the not-found page: open an address that no route has.
 - `controls`: every control has a role and a name.
-- `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.
+- `requests`: each ordinary request the walk reaches fails once in a separate run, with each kind of failure. Requests of a kept mutation belong to `kept-interruptions` instead. A lost connection leaves that mutation pending.
+- `kept-interruptions`, one claim for each kept mutation, named by `mutation` in JSON: a press that sends it runs through an interruption grid. That is the first one the walk reaches, or else the one in the first passing test of `app.test.contract` that sends it. The claim counts the cells. It checks work at most once per admitted send, records at release and until the app clears the outcome, owner isolation, and the proof for each mutation handler that runs. The grid interrupts saves, requests and replies with connection loss, late attempts, relaunches, source changes and rollbacks, owner changes, another window, and a failed save. Impossible combinations are omitted. The claim is `unknown` when neither the walk nor a test reaches a sending press, when a state cannot be replayed, or when the budget leaves cells unrun.
 - `single-results`: replies arrive late, twice and newer first.
 
 Each claim has one of four outcomes:
 
 - `held`: the claim names its evidence.
-- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`.
+- `false`: the claim carries a counterexample, which is the inputs from launch and a failing test you can add to `app.test.contract`. An interruption that authored steps cannot express carries its exact boundary trace instead.
 - `unknown`: the claim names what would decide it, such as a limit on a list or a reply for a request.
 - `not proven`: the analysis cannot decide the claim, and no edit of the app changes that. The claim gives the reason. JSON spells it `not-proven`.
+
+The grid counts each admitted `send`, including several in an action or a handler. A disabled or replaced control sends nothing, and a prefix that its outcome replaces stops replaying. The grid reads the disk when a request leaves, with a storage reply held back. It takes an app clear from its `none` or another admitted send. A proved failure needs no outcome record. Each `then` needs the server's saved answer; each `on failed` needs a refusal, a closed id, or proof that no attempt can arrive. Working cells wait for a real repeat answered 409 before the model finishes its work. Worked cells with connection loss or a relaunch check answers and refusals.
+
+For every mutation with `for`, the grid sets the value of that expression itself, including when it reads `""`. The value changes in every window of the shared runtime. This checks owner isolation for expressions such as `account.subject`, a resource or a record field. It does not test the app's sign-in flow or credentials.
+
+The interruption grid assumes that the app's server claims an operation id before work, commits the answer with the work, repeats answers and refusals, closes ids, and remembers them for `within`. It tests a model of that server with generated answers of the declared type. It builds the replay plans once per walk, takes each cell from the walk's budget, and checks for cancellation between cells. A fault keeps its trace even if the operation then fails to settle. Without `closes`, the model remembers ids for `keep` plus 60 s and refuses older ids. The grid does not test the app's server, a device's storage durability, or a real process being killed. An app without `keep` runs no grid and gets no additional claim.
 
 A false or unknown claim makes the command exit with status 1. Otherwise the verdict is `verified (hostless)`. A claim that is not proven does not fail the command, but it is no proof: the verdict counts it, as in `verified (hostless): 6 held, 0 false, 0 unknown, 1 not proven`.
 
@@ -1374,7 +1600,7 @@ Each run compiles the app again with the settings of the command you run: its en
 
 The walk also does not run a command that needs a host, such as `saveFile` or `share`. It runs the rest of the action and adds a `host-commands` claim that is `not proven` and names each command. An app that uses another construct the walk cannot run gets `verify.incomplete` and no walk.
 
-The walk stops at 6 inputs after an open and 400 states. Change those bounds with `--depth` and `--states`.
+The walk stops at 6 inputs after an open and a budget of 400 states and interruption cells. Change those bounds with `--depth` and `--states`.
 
 `exact verify` waits for the verdict. Every five seconds it prints the walk’s handle and elapsed time to stderr. Pressing Ctrl-C stops the command and leaves the walk running. Use `exact handles` to find its handle.
 

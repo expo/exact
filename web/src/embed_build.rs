@@ -7,6 +7,8 @@
 //! light-DOM `instPrefix` ID/IDREF isolation, `composedPath()` click interception +
 //! cancelable `exact-navigate` events, and deterministic `AbortController` teardown.
 
+use std::sync::Arc;
+
 use exact_op::Envelope;
 
 use crate::{
@@ -18,6 +20,65 @@ use crate::{
     route_embed::{embed_adapter, light_scope_css, shadow_css, EmbedBuild, HistoryMode},
     Build, ColdEntries,
 };
+
+/// Stands for the folder of `index.js` in the address of a published file, until [`beside_module`].
+const BESIDE: &str = "/{beside}/";
+
+/// What a script finds by its bare name in its own window. A host in a frame has another window.
+const WINDOW: &[&str] = &[
+    "Animation",
+    "devicePixelRatio",
+    "getSelection",
+    "innerHeight",
+    "innerWidth",
+    "scrollTo",
+    "scrollX",
+    "scrollY",
+    "visualViewport",
+];
+
+/// What the address of a published file starts with.
+pub(crate) fn root(plan: &Plan) -> &'static str {
+    if plan.facts.route_options.embedded {
+        BESIDE
+    } else {
+        "/"
+    }
+}
+
+/// The fonts of an embedded app. Their rules stand in the document, because a browser ignores
+/// `@font-face` in a shadow root.
+#[derive(Clone, Default)]
+pub(crate) struct Faces {
+    /// Follows the name of each family, and is another one for other files or another folder.
+    /// WebKit does not try a second address for one name when the first gave no font.
+    pub(crate) mark: String,
+    rules: String,
+}
+
+/// Name the families after `fonts`, the rules with the names that the app wrote.
+pub(crate) fn own_faces(
+    plan: &mut Plan,
+    assets: &crate::assets::Cache,
+    fonts: &str,
+) -> Result<(), String> {
+    let mark = format!("{} {BESIDE}", &digest(&[fonts])[..8]);
+    let mut faces = Faces {
+        mark,
+        ..Default::default()
+    };
+    plan.facts.embedded_faces = Some(Arc::new(faces.clone()));
+    faces.rules = crate::projection::styles::font_faces(plan, assets)?;
+    plan.facts.embedded_faces = Some(Arc::new(faces));
+    Ok(())
+}
+
+pub(crate) fn digest(parts: &[&str]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    parts.iter().for_each(|part| hasher.update(part));
+    format!("{:x}", hasher.finalize())
+}
 
 /// Validates an HTML custom-element tag name per the HTML Living Standard.
 pub fn valid_custom_element_tag(tag: &str) -> bool {
@@ -134,6 +195,9 @@ fn sanitize_embed_body(
         ("new ResizeObserver(", "new __RO("),
         ("new MutationObserver(", "new __MO("),
         ("new IntersectionObserver(", "__io("),
+        // The motion runtime lands a spring at the change of the page's own query. That of a frame
+        // can still have the old answer then.
+        ("lessMotion=matchMedia(", "lessMotion=globalThis.matchMedia("),
         ("matchMedia(", "__media("),
         ("new BroadcastChannel(", "new __BC("),
     ];
@@ -184,21 +248,55 @@ fn sanitize_embed_body(
     rewrite_code(raw_js, &rules)
 }
 
+/// Put the folder of the module where a string has [`BESIDE`]. The page around the module can be in
+/// another folder or on another origin.
+fn beside_module(js: String) -> Result<String, String> {
+    use oxc_parser::Kind;
+
+    if !js.contains(BESIDE) {
+        return Ok(js);
+    }
+    let arena = oxc_allocator::Allocator::default();
+    // HTML attributes and an unquoted `url()` in CSS take the address as it is. A script without
+    // an address of its own, as in a bundle of another format, keeps the root of the page.
+    let mut out = String::from(
+        "const __BESIDE=(()=>{try{return new URL('.',import.meta.url).href.replace(/[&'()]/g,c=>'%'+c.charCodeAt().toString(16));}catch{return '/';}})();\n",
+    );
+    let mut copied = 0;
+    for token in &parse(&arena, &js)?.tokens {
+        let (start, end) = (token.start() as usize, token.end() as usize);
+        let text = &js[start..end];
+        if !text.contains(BESIDE) {
+            continue;
+        }
+        out.push_str(&js[copied..start]);
+        copied = end;
+        match token.kind() {
+            Kind::Str => {
+                let quote = &text[..1];
+                let parts = text.replace(BESIDE, &format!("{quote}+__BESIDE+{quote}"));
+                let empty = format!("{quote}{quote}");
+                let parts = parts.strip_prefix(&format!("{empty}+")).unwrap_or(&parts);
+                let parts = parts.strip_suffix(&format!("+{empty}")).unwrap_or(parts);
+                out.push_str(&format!("({parts})"));
+            }
+            Kind::NoSubstitutionTemplate
+            | Kind::TemplateHead
+            | Kind::TemplateMiddle
+            | Kind::TemplateTail => out.push_str(&text.replace(BESIDE, "${__BESIDE}")),
+            _ => return Err(format!("A file address is outside a string: {text}")),
+        }
+    }
+    out.push_str(&js[copied..]);
+    Ok(out)
+}
+
 /// Replace the first rule that starts at each code token. Strings and comments stay.
 fn rewrite_code(raw_js: &str, rules: &[(&str, &str)]) -> Result<String, String> {
-    use oxc_parser::{config::TokensParserConfig, Kind, ParseOptions, Parser};
+    use oxc_parser::Kind;
 
     let arena = oxc_allocator::Allocator::default();
-    let parsed = Parser::new(&arena, raw_js, oxc_span::SourceType::mjs())
-        .with_config(TokensParserConfig)
-        .with_options(ParseOptions {
-            allow_return_outside_function: true,
-            ..Default::default()
-        })
-        .parse();
-    if let Some(error) = parsed.diagnostics.first() {
-        return Err(format!("Cannot parse the embedded activation: {error:?}"));
-    }
+    let parsed = parse(&arena, raw_js)?;
 
     let mut js = String::with_capacity(raw_js.len());
     let mut copied = 0;
@@ -230,6 +328,68 @@ fn rewrite_code(raw_js: &str, rules: &[(&str, &str)]) -> Result<String, String> 
     Ok(js)
 }
 
+/// Read what belongs to one window from that of the host. A name that the code declares is its own.
+fn of_host_window(js: &str) -> Result<String, String> {
+    use oxc_ast::AstKind;
+    use oxc_span::GetSpan;
+
+    let arena = oxc_allocator::Allocator::default();
+    let parsed = parse(&arena, js)?;
+    let semantic = oxc_semantic::SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&parsed.program)
+        .semantic;
+    let (scopes, nodes) = (semantic.scoping(), semantic.nodes());
+    let mut edits = Vec::new();
+    for (name, uses) in scopes.root_unresolved_references() {
+        let name = name.as_str();
+        for id in uses {
+            let node = scopes.get_reference(*id).node_id();
+            let (read, text) = match nodes.parent_kind(node) {
+                AstKind::StaticMemberExpression(member) if name == "globalThis" => {
+                    (member.property.name.as_str(), "window".into())
+                }
+                AstKind::ObjectProperty(property) if property.shorthand => {
+                    (name, format!("{name}:window.{name}"))
+                }
+                _ => (name, format!("window.{name}")),
+            };
+            if WINDOW.contains(&read) {
+                edits.push((nodes.kind(node).span(), text));
+            }
+        }
+    }
+    edits.sort_by_key(|(span, _)| span.start);
+    let mut out = String::with_capacity(js.len());
+    let mut copied = 0;
+    for (span, text) in edits {
+        out.push_str(&js[copied..span.start as usize]);
+        out.push_str(&text);
+        copied = span.end as usize;
+    }
+    out.push_str(&js[copied..]);
+    Ok(out)
+}
+
+fn parse<'a>(
+    arena: &'a oxc_allocator::Allocator,
+    js: &'a str,
+) -> Result<oxc_parser::ParserReturn<'a>, String> {
+    use oxc_parser::{config::TokensParserConfig, ParseOptions, Parser};
+
+    let parsed = Parser::new(arena, js, oxc_span::SourceType::mjs())
+        .with_config(TokensParserConfig)
+        .with_options(ParseOptions {
+            allow_return_outside_function: true,
+            ..Default::default()
+        })
+        .parse();
+    match parsed.diagnostics.first() {
+        Some(error) => Err(format!("Cannot parse the embedded activation: {error:?}")),
+        None => Ok(parsed),
+    }
+}
+
 // A script running inside a shadow tree has no document.currentScript.
 pub(crate) fn fragment_root(id: &str) -> String {
     let host = crate::resource::quote(id);
@@ -242,6 +402,10 @@ pub(crate) fn script_root(fragment: Option<&str>) -> String {
         fragment_root,
     )
 }
+
+/// The element that holds a fragment, which is the host of a shadow root. It carries what the
+/// app's script writes for the whole view.
+pub(crate) const FRAGMENT_HOST: &str = "(r.host??r)";
 
 /// The document reports the shadow host while a field inside it has focus.
 /// Outside the fragment, keep the document's distinction between the body and another control.
@@ -269,13 +433,9 @@ pub(crate) fn fragment_focus(html: &mut String) -> Result<(), String> {
     Ok(())
 }
 
-/// Format a `--fragment` HTML snippet with its scoped stylesheet.
-pub(crate) fn fragment_document(
-    root: &str,
-    scheme: Option<&str>,
-    layout_css: &str,
-    page_html: &str,
-) -> String {
+/// Format a `--fragment` HTML snippet with its scoped stylesheet. `@scope` without a root takes
+/// the parent of the sheet, or the host when that parent is a shadow root.
+pub(crate) fn fragment_document(scheme: Option<&str>, layout_css: &str, page_html: &str) -> String {
     // The page around a fixed scheme may have the other one, and its ink with it.
     let scheme = match scheme {
         Some(scheme @ ("light" | "dark")) => format!(";color-scheme:{scheme};color:CanvasText"),
@@ -283,7 +443,7 @@ pub(crate) fn fragment_document(
         None => String::new(),
     };
     let style_body = crate::sanitize::escape_inline_style(&format!(
-        "@scope (#{root}){{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
+        "@scope{{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
     ));
     // Only a script that moves or removes the mount's rows looks for the mark.
     let mark = crate::control_emission::pick(
@@ -301,7 +461,13 @@ pub(crate) fn bundle_module(
     embed: &EmbedBuild,
     app_id: Option<&str>,
 ) -> Result<String, String> {
-    let app_hash = crate::route_window::app_id_hash(plan, app_id);
+    // Two versions of an app on one page each find their own sheet by it.
+    let app_hash = digest(&[&crate::route_window::app_id_hash(plan, app_id), root_css]);
+    let mut app_hash = app_hash[..16].to_owned();
+    if plan.facts.embedded_faces.is_some() {
+        // The sheet names the fonts of its folder.
+        app_hash.push_str(BESIDE);
+    }
     let shadow_sheet = shadow_css(root_css);
     let light_sheet = light_scope_css(&app_hash, root_css);
     let markup_len = page.html.len().saturating_sub(page.shape_data.len());
@@ -313,9 +479,9 @@ pub(crate) fn bundle_module(
 
     let mut raw_body = std::borrow::Cow::Borrowed(unwrap_script(&page.activation));
     if let Some(retry) = page.retry_masks() {
-        raw_body
-            .to_mut()
-            .push_str(&crate::projection::props::artwork::mask_retry(retry));
+        let script = crate::projection::props::artwork::mask_retry(retry);
+        let script = script.replace("/assets/", &format!("{BESIDE}assets/"));
+        raw_body.to_mut().push_str(&script);
     }
     let [page_port, page_bar] = crate::page_scroll::embed_scripts(plan);
     raw_body.to_mut().push_str(&page_bar);
@@ -351,6 +517,35 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         mode => embed_adapter(mode, "/"),
     };
 
+    let faces = plan.facts.embedded_faces.as_ref().map(|faces| {
+        // A mount that throws returns nothing to destroy, so it ends itself.
+        adapter.push_str(
+            "try{__faces(document,routeEmbedAc.signal);",
+        );
+        let rules = crate::resource::quote(&faces.rules);
+        // A page can mount the app in the document of a frame too, which has fonts of its own.
+        format!(
+            "const __faceSheets=new WeakMap();\n\
+function __faces(doc,signal){{\n\
+  let st=__faceSheets.get(doc);\n\
+  if(!st){{\n\
+    st=doc.createElement('style');\n\
+    st.textContent={rules};\n\
+    st.mounts=0;\n\
+    (doc.head||doc.documentElement).append(st);\n\
+    __faceSheets.set(doc,st);\n\
+  }}\n\
+  st.mounts++;\n\
+  signal.addEventListener('abort',()=>{{if(!--st.mounts){{st.remove();__faceSheets.delete(doc);}}}},{{once:true}});\n\
+}}\n"
+        )
+    });
+    let fail = crate::control_emission::pick(
+        faces.is_some(),
+        "  }catch(e){routeEmbedAc.abort();throw e;}\n",
+    );
+    let faces = faces.unwrap_or_default();
+
     if page.command_key {
         adapter.push_str(&crate::shortcuts::init("r"));
     }
@@ -368,12 +563,13 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
         crate::scroll_zoom::SCRIPT,
         crate::image_fade::SCRIPT,
         crate::orientation_lock::SCRIPT,
+        crate::wakelock::SCRIPT,
         crate::swipes::SCRIPT,
         crate::text_fit::SCRIPT,
         crate::view_that_fits::SCRIPT,
     ] {
         if script.selected(plan) {
-            adapter.push_str(&script.embedded());
+            adapter.push_str(&script.embedded(plan));
         }
     }
     if page.boot.widget_press {
@@ -440,26 +636,71 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     // A media query outlives the mount, so its listeners end with it.
     let queries = crate::control_emission::pick(
         sanitized_body.contains("__media("),
-        "const __media=q=>{const m=globalThis.matchMedia(q),add=m.addEventListener.bind(m);m.addEventListener=(t,f,o)=>add(t,f,{...Object(o),signal:__sig(o?.signal)});return m;};\n  ",
+        "const __media=q=>{const m=window.matchMedia(q),add=m.addEventListener.bind(m);m.addEventListener=(t,f,o)=>add(t,f,{...Object(o),signal:__sig(o?.signal)});return m;};\n  ",
     );
     // The root of this mount has the window's mode, as `body` has in a page of its own.
     let mode = crate::control_emission::optional(!page.root_mode.is_empty(), || {
         let words = crate::resource::quote(&page.root_mode);
         format!("r.dataset.exactMode={words};")
     });
+    // A frame has classes of its own, and its elements belong to those.
+    let mut classes = String::new();
+    for name in [
+        "CSSAnimation",
+        "CSSStyleSheet",
+        "CSSTransition",
+        "Element",
+        "Event",
+        "HTMLAnchorElement",
+        "HTMLDialogElement",
+        "HTMLFormElement",
+        "Highlight",
+        "Node",
+        "SVGElement",
+    ] {
+        let uses = [format!("instanceof {name}"), format!("new {name}(")];
+        if [&sanitized_body, &adapter]
+            .iter()
+            .any(|code| uses.iter().any(|form| code.contains(form)))
+        {
+            classes.push_str(&format!(",{name}=window.{name}"));
+        }
+    }
+    if sanitized_body.contains("CSS.highlights") {
+        classes.push_str(",CSS=window.CSS");
+    }
+    // The address is that of the page that imports the module, and so are its events.
+    let target = crate::control_emission::choose(
+        embed.history != HistoryMode::Memory
+            && ["'popstate'", "'hashchange'"]
+                .iter()
+                .any(|event| sanitized_body.contains(event)),
+        "/^(pop|hash)/.test(t)?globalThis:window",
+        "window",
+    );
+    // The names of anchors are those of the whole tree, so the mount is a scope as a row is one.
+    let anchors = crate::control_emission::pick(
+        crate::css_sheet::named_positions(plan),
+        "container.dataset.exactAnchorRow='';container.style.anchorScope='all';",
+    );
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
+    // The host can stand in a frame, so `document` and `window` are its own in the whole mount.
+    // Another module on the page counts its mounts too, so each starts at a place of its own. The
+    // ids keep the form that `idref` reserves, `ex` and digits.
     let mut out = format!(
         "// Exact3 embedded Web module (LLP 1212.002 D4)\n\
-let __exactInstSeq=0;\n\
+let __exactInstSeq=Math.trunc(Math.random()*1e15);\n\
 const __SHADOW_CSS={shadow_css_json};\n\
 const __LIGHT_CSS={light_css_json};\n\
 const __INITIAL_HTML={initial_html_json};\n\
 const __APP_HASH={app_hash_json};\n\
+{faces}\
 const __IDREF_ATTRS=new Set(['aria-actions','aria-details','aria-controls','aria-labelledby','aria-describedby','aria-activedescendant','popovertarget','commandfor','for','data-transformdragfor'{form_ref}]);\n\
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
   if(signal?.aborted)return {{url:{unopened},navigate(){{}},destroy(){{}}}};\n\
+  const document=host.ownerDocument,window=document.defaultView??globalThis{classes};\n\
   const routeEmbedInitUrl=String(initialUrl||'/');\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
@@ -477,7 +718,7 @@ export function mount(host,opts={{}}){{\n\
     sr.appendChild(container);\n\
   }}else{{\n\
     const rootNode=host.getRootNode();\n\
-    const styleHost=rootNode instanceof ShadowRoot?rootNode:(rootNode.querySelector?.('head')||host);\n\
+    const styleHost=rootNode.host?rootNode:(rootNode.querySelector?.('head')||host);\n\
     if(styleHost&&!styleHost.querySelector?.('style[data-exact-scope=\"'+__APP_HASH+'\"]')){{\n\
       const st=document.createElement('style');\n\
       st.setAttribute('data-exact-scope',__APP_HASH);\n\
@@ -487,7 +728,7 @@ export function mount(host,opts={{}}){{\n\
     container=document.createElement('div');\n\
     container.dataset.exactApp=__APP_HASH;\n\
     container.dataset.exactInst=instId;\n\
-    host.appendChild(container);\n\
+    host.appendChild(container);{anchors}\n\
   }}\n\
   const r=container;{mode}\n\
   r.innerHTML=__INITIAL_HTML;\n\
@@ -522,7 +763,7 @@ export function mount(host,opts={{}}){{\n\
   const __sig=s=>{{if(!s)return routeEmbedAc.signal;if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.any==='function')return AbortSignal.any([routeEmbedAc.signal,s]);const ac=new AbortController(),end=e=>ac.abort(e?.target?.reason);if(routeEmbedAc.signal.aborted||s.aborted)ac.abort(routeEmbedAc.signal.aborted?routeEmbedAc.signal.reason:s.reason);else{{routeEmbedAc.signal.addEventListener('abort',end,{{once:true,signal:ac.signal}});s.addEventListener('abort',end,{{once:true,signal:ac.signal}});}}return ac.signal;}};\n\
   const __on=(t,ev,fn,opt)=>t?.addEventListener?.(ev,fn,typeof opt==='object'&&opt?{{...opt,signal:__sig(opt.signal)}}:{{capture:!!opt,signal:routeEmbedAc.signal}});\n\
   // What the app ends when its page closes, it ends when its mount does.\n\
-  const addEventListener=(t,fn,opt)=>{{if(t==='pagehide')__ends.push(fn);__on(window,t,fn,opt);}};\n\
+  const addEventListener=(t,fn,opt)=>{{if(t==='pagehide')__ends.push(fn);__on({target},t,fn,opt);}};\n\
   const setTimeout=(fn,ms,...a)=>{{const id=globalThis.setTimeout(()=>{{__timers.delete(id);fn(...a);}},ms);__timers.add(id);return id;}};\n\
   const setInterval=(fn,ms,...a)=>{{const id=globalThis.setInterval(fn,ms,...a);__timers.add(id);return id;}};\n\
   const clearTimeout=id=>{{__timers.delete(id);globalThis.clearTimeout(id);}};\n\
@@ -549,7 +790,7 @@ export function mount(host,opts={{}}){{\n\
   function navigate(url){{{navigate_body}}}\n\
   function destroy(){{__retire();__baseDestroy?.();if(shadow&&host.shadowRoot)host.shadowRoot.textContent='';else r.remove();}}\n\
   return {{destroy,navigate,get url(){{{url_getter}}}}};\n\
-}}\n"
+{fail}}}\n"
     );
 
     if let Some(tag) = &embed.custom_element {
@@ -566,5 +807,9 @@ export function mount(host,opts={{}}){{\n\
         ));
     }
 
-    Ok(out)
+    beside_module(of_host_window(&out)?)
 }
+
+#[cfg(test)]
+#[path = "embed_build_tests.rs"]
+mod tests;

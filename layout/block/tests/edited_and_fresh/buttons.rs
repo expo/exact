@@ -173,3 +173,25 @@ fn a_button_over_the_limit_of_its_page_follows_its_least_width() {
         assert_fresh_in(space.clone(), page, &edits);
     }
 }
+
+/// A grid that fits its content sizes its columns again once it knows its rows, for an item of
+/// vertical text whose margins follow the width of its column. It does so after an edit too.
+#[test]
+fn a_grid_button_fits_a_vertical_image_after_an_edit() {
+    let mut button = button(Display::Grid);
+    button.size[1] = px(80.);
+    let mut image = style(Display::Block);
+    image.writing.mode = WritingMode::VerticalRl;
+    image.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    image.align_self = AlignSelf::Stretch;
+    image.margin = [LengthValue::Percent(0.1); 4];
+    let row = || {
+        let image = Node(image.clone(), images::loaded(6, 4), vec![]);
+        node(button.clone(), vec![image])
+    };
+    let list = node(style(Display::Block), (0..3).map(|_| row()).collect());
+    let edits = [(6, 3), (3, 6), (6, 4)].map(|(w, h)| Edit::Text(4, images::loaded(w, h)));
+    assert_fresh(list, &edits);
+}

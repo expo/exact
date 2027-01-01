@@ -4,6 +4,9 @@ use super::*;
 
 const BUNDLED_PLAN: &str = include_str!("../../../swift/BundledPlan.swift");
 
+/// The frameworks of the inline text.
+pub(super) const TEXT: [&str; 2] = ["CoreText", "CoreFoundation"];
+
 #[path = "watch_state.rs"]
 mod watch_state;
 #[path = "widgets/values.rs"]
@@ -239,14 +242,22 @@ impl Selected {
         self.embedded || self.module_host || matches!(self.own, Some(Own::Core | Own::Tier2))
     }
 
+    pub(super) fn supports_worker(&self) -> bool {
+        self.is_core()
+            && !self.has_companions()
+            && !self.packages.selected()
+            && !self.config.native_measure
+    }
+
     /// Whether the product links only its plan's record.
     pub(super) fn is_record(&self) -> bool {
         self.own == Some(Own::Core) && !self.module_host
     }
 
-    /// Whether the product selects the Tier-2 inline text stack (`LLP 1186.003` D4).
+    /// Whether the product selects the Tier-2 inline text stack (`LLP 1186.003` D4). The uniform
+    /// renderer draws its lines, in a development host too.
     pub(super) fn is_tier2(&self) -> bool {
-        self.own == Some(Own::Tier2)
+        self.own == Some(Own::Tier2) || self.config.uniform
     }
 
     fn uses_local_provider(&self, plan: &exact_plan::Plan) -> bool {
@@ -273,6 +284,7 @@ impl Selected {
         manifest: &serde_json::Value,
         standalone: bool,
     ) -> std::result::Result<(), String> {
+        self.config.kept_mutations = plan.has_kept_mutations();
         self.select_vector_features(plan);
         self.config.uikit.push_wakes = crate::admit::push_wakes(plan, standalone)?;
         self.config.module_emissions = exact_core_plan::host_facts::foreground_events(plan);
@@ -282,11 +294,13 @@ impl Selected {
         self.config.uikit.pointer_titles = selection::pointer_titles(plan);
         self.config.access_options = exact_core_plan::access_options(plan);
         self.config.list_rotors = exact_core_plan::list_rotors(plan);
+        self.config.mac_combobox = selection::combobox(plan);
+        self.config.glass_unions = exact_core_plan::glass_unions(plan);
         self.config.window_rotors = exact_core_plan::window_rotors(plan);
         self.config.accessibility_actions = exact_core_plan::accessibility_actions(plan);
         self.config.uikit.access_focus = selection::accessibility_focus(plan);
         self.config.focus_pairs = plan.reads_focus_pairs();
-        self.config.uikit.access_disabled = selection::access_disabled(plan);
+        self.config.access_disabled = selection::access_disabled(plan);
         self.config.show_picker = super::sharing::uses_show_picker(plan);
         self.config.url_results = exact_apple_stamp::classify::url_results(plan);
         reject_if!(standalone && self.own == Some(Own::Seed) && self.config.url_results =>
@@ -388,6 +402,7 @@ impl Selected {
             && !self.config.sounds
             && !self.config.reader
             && !self.config.document_commands
+            && !self.config.kept_mutations
             && !(per_app && self.config.timer_delays)
             && !(per_app && self.config.confirm_leave)
             && !self.config.uikit.button_metrics
@@ -424,10 +439,18 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.native_measure = self.packages.measures_native_views();
         self.config.uikit.control_focus =
             self.links_every_reader(resident) || selection::keyboard_controls(plan, false);
+        self.config.uikit.control_events =
+            self.links_every_reader(resident) || selection::control_events(plan);
+        self.config.choice_keys = self.links_every_reader(resident) || selection::choice_keys(plan);
         self.config.apple_backdrop =
             super::scene_headers::holds_backdrops(plan, self.links_every_reader(resident));
+        self.config.backdrop_colour = self.links_every_reader(resident)
+            || exact_core_plan::backdrops::names_colour(plan, "ios");
+        self.config.platform_paint =
+            self.links_every_reader(resident) || exact_core_plan::uses_platform_paint(plan, "ios");
         self.config.popover_side =
             resident || self.is_dynamic_core() || selection::popover_side(plan);
         self.config.modal_panels =
@@ -471,6 +494,13 @@ impl Selected {
         self.config.confirm_leave = uikit && (self.links_every_reader(resident) || confirms_leave);
         let choice = exact_apple_stamp::classify::unlinked_pane_choice(plan);
         self.config.pane_choice = resident || self.is_dynamic_core() || choice.is_some();
+        if !uikit {
+            if let Some((_, message)) = exact_apple_stamp::classify::unlinked_visible_visits(plan) {
+                return Err(message.into());
+            }
+        }
+        self.config.visible_visits = self.links_every_reader(resident)
+            || exact_core_plan::host_facts::reads_visible_visits(plan);
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
         self.config.glass_availability =
             self.links_every_reader(resident) || selection::glass_availability(plan);
@@ -516,6 +546,10 @@ impl Selected {
         }
         self.select_app_providers(plan, manifest, standalone)
             .map_err(Into::into)
+    }
+
+    pub(super) fn separate_image_events(&self, origin: bool) -> bool {
+        self.is_record() && !origin && !self.development && !self.config.uikit.delivery_check
     }
 
     pub(super) fn native_inputs(&self, native_hints: bool, worker: bool) -> bool {
@@ -607,7 +641,7 @@ impl Selected {
     /// (`CoreText` for Tier-2 text; `_exact_snapshot_admits_canvas` for Canvas/World).
     pub(super) fn link_frameworks(&self, canvas: bool, has_engine: bool, args: &mut Vec<String>) {
         if self.is_tier2() {
-            args.extend(swift_args("-framework", ["CoreText", "CoreFoundation"]));
+            args.extend(swift_args("-framework", TEXT));
         }
         if has_engine && (canvas || self.config.worlds) {
             args.extend(swift_args(
@@ -750,7 +784,13 @@ impl Selected {
         registry: &mut String,
     ) -> Result<()> {
         self.config.switch_control = exact_core_plan::needs_switch(plan);
+        self.config.kept_mutations = plan.has_kept_mutations();
         self.config.system_spacing = exact_core_plan::needs_system_spacing(plan);
+        let kept_protection = if self.config.kept_mutations {
+            include_str!("../../../transport/KeptProtection.swift")
+        } else {
+            ""
+        };
         self.config.lossless_changes = exact_core_plan::lossless_changes(plan);
         self.config.shared_streams = exact_core_plan::shares_streams(plan);
         self.config.frame_counts = exact_core_plan::host_facts::reads_frames(plan);
@@ -763,6 +803,8 @@ impl Selected {
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);
         self.config.uikit.section_rows = exact_core_plan::lists::windows_sections(plan);
         if !self.text_root && !self.is_core() && !self.is_dynamic_core() {
+            header.push_str(&self.text_header());
+            registry.push_str(kept_protection);
             return Ok(());
         }
         self.config.images = images;
@@ -789,10 +831,13 @@ impl Selected {
             self.config.root_settings = plan.root_settings_required();
             self.config.shared_settings =
                 self.config.root_settings && publication::supports_multiple_scenes(plan);
+            // Use the large-table validation threshold as a proxy for launch work (LLP 1277 D8).
+            self.config.uikit.large_binding_table = plan.bindings.len() >= 65_536;
             self.config.uikit.later_rows = exact_core_plan::lists::opens_long_pages(plan);
             if self.embedded {
                 // The host supplies its own session. Its images live in the primary scene.
                 *registry += image_shims;
+                registry.push_str(kept_protection);
                 return Ok(());
             }
             let mut gaps = exact_core_link::ProductGaps::default();
@@ -814,22 +859,13 @@ impl Selected {
                 self.delivery = Some(delivery::LinkedValues::collect(plan, images, any)?);
             }
         }
-        header.clear();
-        if self.is_tier2() {
-            header.push_str(swift_hooks::TIER2_TEXT_C_HEADER);
-            if self.config.uniform {
-                header.push_str("#include \"Uniform.h\"\n");
-            }
-            if self.has_tier2_stress_lab() {
-                header.push_str(swift_hooks::TIER2_STRESS_LAB_C_HEADER);
-            }
-        }
+        *header = self.text_header();
         let entries = if router {
             ""
         } else {
             "extension SessionView { func presentEntries() throws {} }\n"
         };
-        *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}");
+        *registry = format!("import UIKit\n{OPENS}\n{entries}{image_shims}{kept_protection}");
         // A fixed label has no commands, callbacks or changing links.
         if self.text_root {
             registry.push_str(
@@ -844,6 +880,17 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
             );
         }
         Ok(())
+    }
+
+    /// The C of the inline text and of the renderer that draws it.
+    fn text_header(&self) -> String {
+        let (lab, uniform) = (self.has_tier2_stress_lab(), self.config.uniform);
+        selected([
+            (self.is_tier2(), swift_hooks::TIER2_TEXT_C_HEADER),
+            (uniform, "#include \"Uniform.h\"\n"),
+            (lab, swift_hooks::TIER2_STRESS_LAB_C_HEADER),
+        ])
+        .collect()
     }
 
     pub(super) fn emit_wall_clock(
@@ -914,14 +961,22 @@ func initialPublication(_: SessionView.Type) -> FixedTextPublication { .init() }
         out: &Path,
         options: Options,
         (catalogue, target, piece): (&str, Option<&str>, &str),
+        resident: Option<&prebuilt::Recipe>,
         minimum_os: &str,
     ) -> Result<Option<PathBuf>> {
         let Some(target) = target.filter(|_| self.config.uniform) else {
             return Ok(None);
         };
-        let plan = self.ios_plan(options.development, (catalogue, target, piece), false);
+        let recipe = if let Some(resident) = resident {
+            // Its Swift reads the archive's copy of the scene that has pictures.
+            let pictures = "'exact_canvas_images'".to_owned();
+            vec![resident.rust_flags(options.development, None), pictures]
+        } else {
+            let plan = self.ios_plan(options.development, (catalogue, target, piece), false);
+            core_archive_recipe("out", &plan, Some("links.rs"))?
+        };
         let release = !options.development;
-        super::uniform_archive(&plan, minimum_os, release, out).map(Some)
+        super::uniform_archive(target, &recipe, minimum_os, release, out).map(Some)
     }
 
     /// The archive the product links: its own session archive, built in its directory, or
@@ -998,6 +1053,8 @@ pub fn link_wall_clock(header: &mut String, swift: &mut String, worker: bool, or
 #[cfg(test)]
 #[path = "core_product_tests.rs"]
 mod tests;
+#[cfg(all(test, target_os = "macos"))]
+pub(super) use tests::recipes::dynamic_recipe_compiles_the_engine_on_the_host;
 #[cfg(test)]
 pub(super) use tests::{command, registered_product};
 

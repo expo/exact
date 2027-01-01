@@ -463,8 +463,12 @@ fn minimized(window: &Window) -> bool {
 
 /// The choices of this menu for a control that can open, with the title of its dialog, and for others.
 const PICKERS: &str = r##"component App:
+  state here = true
   action pick(id: string):
     showPicker(id)
+  action once:
+    here = false
+    showPicker("day")
   action ask:
     showModal("ask")
   action over:
@@ -484,6 +488,8 @@ const PICKERS: &str = r##"component App:
       button -exact-menu="status" aria-label="Pickers" popovertarget="tools":
         image "symbol:star-fill" width=16 height=16
       column id="tools" popover="auto" role="menu" position="absolute":
+        if here:
+          button "once" press=once popovertarget="tools" popovertargetaction="hide"
         button "day" press=pick("day") popovertarget="tools" popovertargetaction="hide"
         button "tint" press=pick("tint") popovertarget="tools" popovertargetaction="hide"
         button "fixed" press=pick("fixed") popovertarget="tools" popovertargetaction="hide"
@@ -555,6 +561,14 @@ fn choose(context: &glib::MainContext) {
             panel.rest();
         }
     }
+    panel.until("hidden window", |_| !hide());
+    panel.until("no window", |_| shown() == 0);
+    // This choice removes its own row.
+    panel.click("once");
+    panel.until("once", |_| dialog(false).as_deref() == Some("Choose date"));
+    dialog(true);
+    panel.until("the end of the dialog", |_| shown() == 1);
+    panel.rest();
     panel.until("hidden window", |_| !hide());
     panel.until("no window", |_| shown() == 0);
     let mut raised = vec![];

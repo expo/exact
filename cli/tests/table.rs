@@ -41,6 +41,8 @@ mod migration;
 mod mobile;
 #[path = "table/modes.rs"]
 mod modes;
+#[path = "table/persisted_records.rs"]
+mod persisted_records;
 #[path = "table/platform.rs"]
 mod platform;
 #[path = "table/recipes.rs"]

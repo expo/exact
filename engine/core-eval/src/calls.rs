@@ -789,7 +789,8 @@ impl Args<'_> {
         let (locale, key, pairs) = (self.text(0)?, self.text(1)?, self.items(2)?);
         let text = self
             .plan
-            .localized(locale, key)
+            .checked_localized(locale, key)
+            .map_err(|tag| Trap::InvalidCatalog(tag.to_owned()))?
             .ok_or_else(|| self.mismatch())?;
         let mut values = alloc::collections::BTreeMap::new();
         for pair in pairs.chunks(2) {

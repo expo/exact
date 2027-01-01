@@ -61,6 +61,26 @@ fn info(
         "WKRunsIndependentlyOfCompanionApp": independent,
     });
     publication::declare_languages(&mut info, phone);
+    if let Ok(extra) =
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "watchos", "infoPlist")
+    {
+        if let Some(obj) = info.as_object_mut() {
+            for (k, v) in extra {
+                match (obj.get_mut(&k), v) {
+                    (Some(Value::Array(dst)), Value::Array(src)) => {
+                        for item in src {
+                            if !dst.contains(&item) {
+                                dst.push(item);
+                            }
+                        }
+                    }
+                    (_, v) => {
+                        obj.insert(k, v);
+                    }
+                }
+            }
+        }
+    }
     info
 }
 
@@ -143,6 +163,24 @@ fn session(platform: &Platform, product: &Product) -> Result<PathBuf> {
     }
     if product.app_code {
         dir += "-app";
+        if product.services.timers {
+            dir += "-t";
+        }
+        if product.services.life {
+            dir += "-l";
+        }
+        if product.services.secrets {
+            dir += "-s";
+        }
+        if product.services.files {
+            dir += "-f";
+        }
+        if product.services.background {
+            dir += "-b";
+        }
+        if product.services.sockets {
+            dir += "-w";
+        }
     }
     if product.app_http {
         dir += "-http";
@@ -242,6 +280,7 @@ pub struct Product {
     pub(crate) plan: exact_plan::Plan,
     pub(crate) app_code: bool,
     pub(crate) app_http: bool,
+    pub(crate) services: exact_library_build::ServicesNeed,
 }
 
 impl Product {
@@ -253,6 +292,24 @@ impl Product {
         let mut flags = Vec::new();
         if self.app_code {
             flags.extend(["--cfg", "exact_app_library"]);
+            if self.services.timers {
+                flags.extend(["--cfg", "exact_app_timers"]);
+            }
+            if self.services.life {
+                flags.extend(["--cfg", "exact_app_life"]);
+            }
+            if self.services.secrets {
+                flags.extend(["--cfg", "exact_app_library_secrets"]);
+            }
+            if self.services.files {
+                flags.extend(["--cfg", "exact_app_files"]);
+            }
+            if self.services.background {
+                flags.extend(["--cfg", "exact_app_background"]);
+            }
+            if self.services.sockets {
+                flags.extend(["--cfg", "exact_app_sockets"]);
+            }
         }
         if self.app_http {
             flags.extend(["--cfg", "exact_app_http"]);
@@ -328,6 +385,7 @@ pub fn compile(
     let mut script_module = None;
     let mut app_code = false;
     let mut app_http = false;
+    let mut services = exact_library_build::ServicesNeed::default();
     contract::watch::compile_with_providers(
         app,
         entry,
@@ -356,6 +414,11 @@ pub fn compile(
             };
             let file = lang.file_name();
             exact_library_build::grants(&manifest.json)?;
+            exact_library_build::check_service_grants(
+                app,
+                &manifest.json,
+                Some(app_code::Host::Watchos),
+            )?;
             let needed = exact_core_plan::app_sources(plan);
             let exported: Vec<String> = app_code::check_all_sources(app, &needed)?
                 .into_iter()
@@ -368,6 +431,7 @@ pub fn compile(
             }
             app_code = true;
             app_http = app_code::sends(&manifest.json);
+            services = exact_library_build::services_need(app, &manifest.json);
             Ok(())
         },
         |plan, id| modules.select(app, plan, id),
@@ -378,6 +442,7 @@ pub fn compile(
         plan,
         app_code,
         app_http,
+        services,
         modules,
     })
 }
@@ -457,6 +522,10 @@ impl Watch<'_> {
             phone,
             ..
         } = self;
+        exact_apple_stamp::plist::swift_code_dict(&self.manifest.json, "watchos", "infoPlist")
+            .map_err(Failure::check)?;
+        exact_apple_stamp::plist::swift_code_dict(&self.manifest.json, "watchos", "entitlements")
+            .map_err(Failure::check)?;
         let platform = platform(self.simulator);
         let Product { plan, modules, .. } = product;
         let archive = session(&platform, product)?;
@@ -466,6 +535,14 @@ impl Watch<'_> {
         }
         publication::prepare_extension(bundle, &properties)?;
         fs::write(bundle.join("watch.plan"), plan.encode())?;
+        if product.app_code && product.services.files {
+            if let Some(app_dir) = self.app_dir {
+                let assets_src = app_dir.join("assets");
+                if assets_src.is_dir() {
+                    copy_dir_all(&assets_src, &bundle.join("assets"))?;
+                }
+            }
+        }
         if let Some(script) = &product.script {
             fs::write(bundle.join("watch.ibc"), &script.bytes)?;
         }
@@ -525,10 +602,14 @@ impl Watch<'_> {
         modules.link(work, swift_cache_root, &sdk, &triple, &mut args)?;
         let header = work.join("Watch.h");
         let mut declarations = product.declarations(&mut args)?;
+        let app_services = product.app_code && product.services.any();
         if product.app_code {
             declarations.push_str(app_code::HEADER);
             if product.app_http {
                 declarations.push_str(http_links::LIBRARY_HTTP_HEADER);
+            }
+            if app_services {
+                declarations.push_str(http_links::LIBRARY_SERVICES_HEADER);
             }
         }
         if product.app_http && product.script.is_some() {
@@ -559,6 +640,12 @@ impl Watch<'_> {
         if product.app_http {
             args.extend(strings(&["-D", "WATCH_APP_HTTP"]));
         }
+        if app_services {
+            args.extend(strings(&["-D", "WATCH_APP_SERVICES"]));
+            if product.services.background {
+                args.extend(strings(&["-D", "WATCH_APP_BACKGROUND"]));
+            }
+        }
         if entry.syncs() {
             args.extend(strings(&["-D", "WATCH_SYNC"]));
             sources.push("PhoneLink");
@@ -577,6 +664,12 @@ impl Watch<'_> {
         if product.app_code && product.app_http {
             args.push(
                 root()
+                    .join("apple/transport/RequestProof.swift")
+                    .display()
+                    .to_string(),
+            );
+            args.push(
+                root()
                     .join("apple/native-views/LibraryHttp.swift")
                     .display()
                     .to_string(),
@@ -584,6 +677,14 @@ impl Watch<'_> {
             args.push(
                 root()
                     .join("apple/native-views/LibraryHttpTransfers.swift")
+                    .display()
+                    .to_string(),
+            );
+        }
+        if app_services {
+            args.push(
+                root()
+                    .join("apple/native-views/LibraryServices.swift")
                     .display()
                     .to_string(),
             );
@@ -614,10 +715,10 @@ impl Watch<'_> {
             false,
         );
         let phone_entitlements = self.entitlements.unwrap_or(&default_entitlements);
-        let sections = if self.simulator && !modules.purposes.is_empty() {
-            let manifest = contract::Manifest::default();
+        let sections = if self.simulator {
+            let empty_manifest = contract::Manifest::default();
             let mut watch = exact_apple_stamp::plist::Entitlements::new(
-                &manifest,
+                &empty_manifest,
                 &phone.bundle_id,
                 exact_apple_stamp::SdkTarget::Simulator,
                 false,
@@ -625,14 +726,30 @@ impl Watch<'_> {
                 false,
             )
             .watch_app(self.manifest);
+            if product.services.secrets {
+                let own = watch.application_identifier.clone();
+                if !watch.keychain_access_groups.contains(&own) {
+                    watch.keychain_access_groups.push(own);
+                }
+            }
             sign_health(bundle, &mut watch)?;
             // Keep the linker's input files outside the signed phone bundle.
-            Some(swift_link::entitle_simulator(
-                &mut args,
-                &work.join("Watch.app"),
-                true,
-                &watch,
-            )?)
+            if !modules.purposes.is_empty()
+                || !watch.devices.is_empty()
+                || !watch.application_groups.is_empty()
+                || !watch.associated_domains.is_empty()
+                || !watch.keychain_access_groups.is_empty()
+                || watch.aps_environment.is_some()
+            {
+                Some(swift_link::entitle_simulator(
+                    &mut args,
+                    &work.join("Watch.app"),
+                    true,
+                    &watch,
+                )?)
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -664,6 +781,20 @@ impl Watch<'_> {
     }
 }
 
+fn copy_dir_all(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let dest_path = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_all(&entry.path(), &dest_path)?;
+        } else {
+            fs::copy(entry.path(), dest_path)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "watch_tests.rs"]
 mod tests;
@@ -671,3 +802,7 @@ mod tests;
 #[cfg(test)]
 #[path = "watch_langs_tests.rs"]
 mod langs_tests;
+
+#[cfg(test)]
+#[path = "watch_services_tests.rs"]
+mod services_tests;

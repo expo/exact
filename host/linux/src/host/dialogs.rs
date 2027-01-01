@@ -8,7 +8,7 @@ pub(super) struct Dialogs {
     open: Vec<Opening>,
     serial: u64,
     /// The dialog that the current press began outside.
-    outside: Option<String>,
+    pub(super) outside: Option<String>,
     /// The dialogs that actions closed since the last frame, by `id`.
     pub(super) closed: Vec<String>,
     /// The box that holds the topmost alert's buttons.

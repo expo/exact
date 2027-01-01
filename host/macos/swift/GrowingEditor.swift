@@ -48,10 +48,8 @@ class MacGrowingArea: MacGrowingBase {
     return NSSize(width: size.width, height: height)
   }
 
-  // Layout already owns the frame. TextKit owns the document and scrolls
-  // inside it when the author limits the available height. An editor of a fixed height takes
-  // only its letter spacing here, and the lines of a font with a line gap.
-  func applyGrowingEditor(_ style: ExactSceneTextStyle?, grows: Bool = true) {
+  // Layout owns the frame. TextKit owns the document and scrolls inside the frame.
+  func applyGrowingEditor(_ style: ExactSceneTextStyle?, grows: Bool = true, size: CGFloat = 0) {
     guard !hasMarkedText() else { return }
     defer { selectionWatch.refresh() }
     let authored = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
@@ -59,17 +57,28 @@ class MacGrowingArea: MacGrowingBase {
     let own = formatting == nil ? (authoredStyle?.font).flatMap { normalLine($0) } : nil
     let leading = authoredStyle.flatMap { macLeading(authored, $0.font) }
     let fixed = leading?.line ?? fixedLine(authored)
-    let line = fixed == nil && (grows || authored == nil) ? own : nil
-    let height = fixed ?? line?.height ?? 0
-    editorFallback(textLayoutManager, grows && line != nil)
-    omitsLineGap(self, own != nil && height > 0)
+    let fallback = formatting == nil && fixed == nil && (grows || authored == nil)
+    let line = fallback ? own : nil
+    // Keep ordinary lines at the same height when an edit adds a non-ASCII character.
+    let height: CGFloat
+    if fallback, line == nil, let font = authoredStyle?.font {
+      height = naturalEditorHeight(font as CTFont)
+    } else {
+      height = fixed ?? line?.height ?? 0
+    }
+    editorFallback(textLayoutManager, fallback)
+    resizeEditorLines(textLayoutManager)
+    let leadingEnabled = !fallback && !(own != nil && height > 0)
+    if textLayoutManager?.usesFontLeading != leadingEnabled {
+      textLayoutManager?.usesFontLeading = leadingEnabled
+    }
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = leading?.spacing ?? lineRoom(authored)
     paragraph.minimumLineHeight = height
     // A Markdown heading can be taller than a body line.
     if formatting == nil { paragraph.maximumLineHeight = height }
     paragraph.alignment = alignment
-    let styled = grows || line != nil
+    let styled = grows || fallback
     if styled, defaultParagraphStyle != paragraph {
       defaultParagraphStyle = paragraph
       formatting?.refresh()
@@ -101,7 +110,16 @@ class MacGrowingArea: MacGrowingBase {
     }
     if let prompt = placeholderField, prompt.superview != nil, prompt.layer?.opacity == 1 {
       let label = NSMutableAttributedString(attributedString: prompt.attributedStringValue)
-      for (key, value) in attributes { apply(key, value, to: label) }
+      if size > 0 && size != authoredStyle?.font.pointSize {
+        // A fixed editor line can clip a larger hint or lower a smaller one.
+        let hint = NSMutableParagraphStyle()
+        hint.alignment = alignment
+        apply(.paragraphStyle, hint, to: label)
+        apply(.baselineOffset, nil, to: label)
+        apply(.kern, kern, to: label)
+      } else {
+        for (key, value) in attributes { apply(key, value, to: label) }
+      }
       if prompt.attributedStringValue != label { prompt.attributedStringValue = label }
     }
   }

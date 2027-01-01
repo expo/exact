@@ -120,6 +120,67 @@ fn a_client_shell_splits_with_a_press_command_a_mode_media_motion_or_a_module() 
     }
 }
 
+/// A test of the route can go through a derive or wait for the state as well.
+#[test]
+fn a_client_shell_splits_the_views_of_derived_and_joined_tests() {
+    let shell = |lines: &str, test: &str| {
+        let app = local_routes(true, 48);
+        shell_with(&app, serde_json::json!({}), ["", lines, ""]);
+        let path = app.path().join("app.contract");
+        let mut source = std::fs::read_to_string(&path).unwrap();
+        for i in 1..8 {
+            let direct = format!("if top(nav).name == \"page{i}\":");
+            source = source.replace(
+                &direct,
+                &format!("if {}:", test.replace('#', &i.to_string())),
+            );
+        }
+        std::fs::write(path, source).unwrap();
+        app
+    };
+    let shown: String = (1..8)
+        .map(|i| format!("  derive shown{i} = page == \"page{i}\" && wide\n"))
+        .collect();
+    let page = "  derive entry = top(nav)\n  derive page = entry.name\n";
+    for (lines, test) in [
+        ("  derive page = top(nav).name\n", "page == \"page#\""),
+        (page, "page == \"page#\""),
+        ("", "top(nav).name == \"page#\" && !open"),
+        ("", "open && top(nav).name == \"page#\""),
+        ("", "open ? false : top(nav).name.endsWith(\"e#\")"),
+        ("", "\"page#x\".startsWith(top(nav).name) && !open"),
+        (
+            &format!("  derive page = top(nav).name\n  derive wide = !open\n{shown}"),
+            "shown#",
+        ),
+    ] {
+        let app = shell(&format!("  state open = false\n{lines}"), test);
+        let (regions, files) = published(app.path(), Default::default());
+        let read = |url: &str| std::str::from_utf8(&files[Path::new(url)]).unwrap();
+        assert!(!regions.is_null(), "{test}");
+        let runtime = read(&regions["continuation"].as_str().unwrap()[1..]);
+        assert!(
+            !read("index.html").contains("Screen ") && !runtime.contains("Screen "),
+            "{test}"
+        );
+        for i in 1..8 {
+            let view = regions["templates"][format!("page{i}")].as_str().unwrap();
+            assert!(
+                read(&view[1..]).contains(&format!("Screen {i} row 47")),
+                "{test}"
+            );
+        }
+    }
+    // Each of these can pass on every route, so no route owns the view.
+    for test in [
+        "open || top(nav).name == \"page#\"",
+        "open ? true : top(nav).name == \"page#\"",
+        "top(nav).name != \"page#\" || count == #",
+    ] {
+        assert_cached_session(shell("  state open = false\n", test).path());
+    }
+}
+
 /// The document asks for a view by its address only where no guard can refuse the page.
 #[test]
 fn a_client_shell_with_guards_splits_and_asks_only_for_views_no_guard_refuses() {
@@ -191,6 +252,53 @@ fn a_client_shell_with_tabs_starts_with_the_tabs_that_it_draws() {
         let html = std::str::from_utf8(&files[Path::new("index.html")]).unwrap();
         assert_eq!(html.contains(r#"names.push("page1");"#), roots, "{role}");
     }
+}
+
+/// A peer opens without the first screen of its tab, so the shell does not ask for that view.
+#[test]
+fn a_client_shell_starts_a_peer_without_the_view_of_its_tab() {
+    let app = local_routes(true, 48);
+    let path = app.path().join("app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let source = source
+        .replace("  home \"", "  tab home \"")
+        .replace(
+            "  page1 \"/page1\" render=client\n",
+            "  tab page1 \"/page1\" render=client:\n",
+        )
+        .replace(
+            "  page2 \"/page2\" render=client\n",
+            "    page2 \"/page2\" peer render=client:\n",
+        )
+        .replace("  page3 \"/page3\"", "      page3 \"/page3\"")
+        .replace("  page4 \"/page4\"", "    page4 \"/page4\"");
+    let at = source.find("      if top(nav).name").unwrap();
+    let (head, views) = source.split_at(at);
+    let views = views.replace("top(nav).name", "e.name");
+    let views = views.lines().map(|line| format!("    {line}\n"));
+    let views: String = views.collect();
+    let stack = "      for e in stack(nav) key=e.id:\n        column:\n";
+    std::fs::write(&path, format!("{head}{stack}{views}")).unwrap();
+    let (regions, files) = published(app.path(), Default::default());
+    assert!(regions["client_shell"] == true);
+    let html = std::str::from_utf8(&files[Path::new("index.html")]).unwrap();
+    let from = html.find("const codec=").unwrap();
+    let to = html.find("return names};").unwrap() + "return names};".len();
+    let js = format!(
+        "let location;const document={{currentScript:{{parentElement:{{}}}}}};{}\nconst at=pathname=>(location={{pathname,search:''}},opening());\n\
+         require('node:assert/strict').deepEqual(['/page1','/page2','/page3','/page4'].map(at),\
+         [['page1'],['page2'],['page3','page2'],['page4','page1']])",
+        &html[from..to]
+    );
+    let run = std::process::Command::new("node")
+        .args(["-e", &js])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
 
 /// The compiler writes a `notfound` route for an app that draws its stack. The report lists only

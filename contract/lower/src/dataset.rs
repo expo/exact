@@ -423,7 +423,8 @@ pub const EDITOR_FIND: &str = "-exact-find";
 pub const BLOCK_HANDLES: &str = "-exact-block-handles";
 /// Reserved dataset key for the editor upgrade.
 pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
-/// The part of an element's box where its layout pan can start.
+/// The part of an element's box where its layout pan can start. On an element inside that box,
+/// `none` keeps the pan from starting there.
 pub const PAN_START: &str = "-exact-pan-start";
 /// Reserved dataset key for the start of a layout pan.
 pub const PAN_START_KEY: &str = "exact-pan-start";
@@ -493,7 +494,7 @@ pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
         "exact-slider-thumb-transition",
         "transition",
     ),
-    (HINT_SIZE, "exact-placeholder-size", "font-size"),
+    (HINT_SIZE, HINT_SIZE_KEY, "font-size"),
     ("::slider-thumb width", "exact-slider-thumb-size", "width"),
     (
         "::slider-thumb background-color",
@@ -536,6 +537,8 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
     })
 }
 
+/// Dataset key for the size of a text field's hint.
+pub const HINT_SIZE_KEY: &str = "exact-placeholder-size";
 pub(crate) const HINT_SIZE: &str = "::placeholder font-size";
 
 /// Use the field font's parser and relative units without changing its metrics.
@@ -580,7 +583,7 @@ pub fn part_value(property: &str, value: &str) -> bool {
         "font-size" => hint_size(value).is_some(),
         BLOCK_HANDLES | EDITOR_FIND => value == "true",
         MAXLENGTH_BOUNDARY => value == "grapheme",
-        PAN_START => value == "auto" || pan_start_band(value),
+        PAN_START => pan_start_inside(value) || pan_start_band(value),
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
             use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
@@ -615,6 +618,16 @@ pub fn part_value(property: &str, value: &str) -> bool {
             }),
         _ => false,
     }
+}
+
+/// Whether a `pan` around the element can start in it.
+fn pan_start_inside(value: &str) -> bool {
+    matches!(value, "auto" | "none")
+}
+
+/// Whether every choice of `value` is one that an element without a `pan` can have.
+pub(crate) fn bounds_outer_pan(value: &Expr) -> bool {
+    literals(value, pan_start_inside)
 }
 
 /// A side of the box, a space and a positive length in pixels.
@@ -661,24 +674,127 @@ pub(crate) fn paint_part(name: &str) -> bool {
         || crate::route_parts::declares(name)
 }
 
+fn hint_choices(a: &Attr) -> bool {
+    a.name == "placeholder" && matches!(a.value, Expr::List(..))
+}
+
 impl Lowerer<'_> {
-    pub(crate) fn check_hint_size(&mut self, attr: &Attr) -> bool {
-        let (id, message) = if !self.cx.web_target || self.profile == crate::Profile::Terminal {
-            ("lower-attr-tag", "`::placeholder font-size` requires the web. Remove it to use the field's font size.")
-        } else {
-            // Check the original type before the dataset turns numbers into strings.
-            let valid = match &attr.value {
-                Expr::Str(text, _) => hint_css(StyleValue::Text(text.as_str().into())).is_some(),
-                Expr::Number(n, _) => hint_css(StyleValue::Number(*n)).is_some(),
-                _ => false,
-            };
-            if valid {
-                return true;
-            }
-            (
+    pub(crate) fn placeholder_choices(
+        &self,
+        tag: &str,
+        attrs: &[Attr],
+        a: &Attr,
+    ) -> Result<Option<Attr>, LowerError> {
+        if !matches!(tag, "input" | "textarea") || !hint_choices(a) {
+            return Ok(None);
+        }
+        if self.profile == crate::Profile::Terminal
+            || !matches!(self.cx.named_host, None | Some("ios"))
+        {
+            return err("lower-attr-tag", "A list of `placeholder` alternatives needs iOS. Use one placeholder string on this host.", a.span);
+        }
+        if tag != "input"
+            || !crate::controls::sized_input(tag, attrs)
+            || contract_syntax::input_control(tag, attrs).is_some()
+            || self.in_header
+            || self.bottom_toolbar_parent
+            || self.menu_parent == Some(crate::menu_rows::Parent::Alert)
+            || attrs.iter().any(|a| {
+                a.name == "-exact-text-axis"
+                    || a.name == "field-sizing"
+                        && !matches!(&a.value, Expr::Str(v, _) if v == "fixed")
+            })
+        {
+            return err("lower-attr-tag", "Use a list of `placeholder` alternatives on a fixed single-line input in the page, or use one placeholder string.", a.span);
+        }
+        let Expr::List(items, span) = &a.value else {
+            unreachable!()
+        };
+        let choices = items
+            .iter()
+            .map(|item| match item {
+                Expr::Str(value, _) if !value.is_empty() && !value.contains(['\r', '\n']) => {
+                    Some(value.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(choices) = choices.filter(|list| !list.is_empty()) else {
+            return err(
                 "lower-attr-value",
-                r#"Use a literal `::placeholder font-size` such as 16, "0.9rem" or "-exact-body"."#,
-            )
+                "Give `placeholder` at least one single-line string literal. Each string must contain text.",
+                a.span,
+            );
+        };
+        Ok(Some(Attr {
+            value: Expr::Str(choices.join("\n"), *span),
+            ..a.clone()
+        }))
+    }
+
+    // Resolve fixed lengths before the dataset loses the distinction between
+    // numbers and text. The browser can then use the same rules for every arm.
+    fn resolve_hint_size(&self, value: &mut Expr, from_class: bool) -> Option<()> {
+        match value {
+            // An absent class leaves the hint at the editor's size.
+            Expr::None(_) if from_class => {}
+            Expr::Ternary(_, yes, no, _) => {
+                self.resolve_hint_size(yes, from_class)?;
+                self.resolve_hint_size(no, from_class)?;
+            }
+            Expr::Str(text, _) => {
+                if let Some((kind, values)) = crate::theme::measure_values(&self.cx, text) {
+                    let (exact_forma::Kind::Length, [length]) = (kind, values.as_slice()) else {
+                        return None;
+                    };
+                    text.clone_from(length);
+                }
+                hint_css(StyleValue::Text(text.as_str().into()))?;
+            }
+            Expr::Number(n, _) => {
+                hint_css(StyleValue::Number(*n))?;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
+        let native = self.cx.android_target
+            || matches!(
+                self.cx.named_host,
+                Some("ios" | "macos" | "linux" | "windows")
+            );
+        let (id, message) = if !(native || self.cx.web_target)
+            || self.profile == crate::Profile::Terminal
+        {
+            ("lower-attr-tag", "`::placeholder font-size` requires the web, iOS, macOS, Linux, Windows or Android. Remove it to use the field's font size.")
+        } else {
+            let mut resolved = attr.clone();
+            if self
+                .resolve_hint_size(&mut resolved.value, from_class)
+                .is_some()
+            {
+                if !native {
+                    return Some(resolved);
+                }
+                let pixels = match &resolved.value {
+                    Expr::Number(n, _) => Some(*n),
+                    Expr::Str(s, _) => s.strip_suffix("px").and_then(|v| v.parse().ok()),
+                    _ => None,
+                };
+                if let Some(size) = pixels.filter(|n| (1.0..=127.0).contains(n) && n.fract() == 0.0)
+                {
+                    resolved.value = Expr::Str(size.to_string(), attr.span);
+                    return Some(resolved);
+                }
+            }
+            let remedy = if native {
+                "On iOS, macOS, Linux, Windows and Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16."
+            } else {
+                r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#
+            };
+            ("lower-attr-value", remedy)
         };
         let error = LowerError {
             id,
@@ -689,7 +805,7 @@ impl Lowerer<'_> {
         if !self.errors.contains(&error) {
             self.errors.push(error);
         }
-        false
+        None
     }
 
     fn check_custom(&self, attr: &Attr, scope: &Scope) -> Result<(), LowerError> {
@@ -720,6 +836,7 @@ impl Lowerer<'_> {
         &mut self,
         tag: &str,
         attrs: &[Attr],
+        class_len: usize,
         scope: &Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -790,7 +907,12 @@ impl Lowerer<'_> {
         if let (Some(sites), "dialog") = (&mut self.sites, tag) {
             sites.backdrops.extend(crate::sites::Backdrop::of(attrs));
         }
-        for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+        let mut hint_size = None;
+        for (index, a) in attrs
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| paint_part(&a.name))
+        {
             if a.name == MAXLENGTH_BOUNDARY {
                 let attr = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
                 let field = tag == "textarea"
@@ -880,7 +1002,15 @@ impl Lowerer<'_> {
                 if !literals(&a.value, |start| part_value(PAN_START, start)) {
                     self.errors.push(LowerError {
                         id: "lower-attr-value",
-                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. Write a literal or a choice between literals."#.into(),
+                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. On an element inside the one with `pan`, `none` keeps the pan from starting there. Write a literal or a choice between literals."#.into(),
+                        span: a.span,
+                    });
+                } else if attrs.iter().any(|a| a.name == "pan")
+                    && !literals(&a.value, |start| start != "none")
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: "`-exact-pan-start=\"none\"` goes on an element inside the one with `pan`. To turn off the pan of this element, write `pan=(off ? none : action)`.".into(),
                         span: a.span,
                     });
                 } else if !literals(&a.value, |start| start == "auto") {
@@ -933,14 +1063,40 @@ impl Lowerer<'_> {
                 continue;
             }
             if a.name == HINT_SIZE {
-                if tag != "textarea" && !crate::fields::field(tag, attrs) {
+                let apple = matches!(self.cx.named_host, Some("ios" | "macos"));
+                if apple
+                    && (self.in_header || self.bottom_toolbar_parent)
+                    && crate::search::is_search(tag, attrs)
+                {
                     self.errors.push(LowerError {
                         id: "lower-attr-tag",
-                        message: "`::placeholder font-size` styles a text field's hint. Use a text `input` or a `textarea`.".into(),
+                        message: "A system search bar sets its own hint size. Remove `::placeholder font-size` or put the search field in the page.".into(),
                         span: a.span,
                     });
-                } else if self.check_hint_size(a) {
-                    words.push(a);
+                    continue;
+                }
+                if (apple || self.cx.android_target)
+                    && attrs.iter().any(|a| {
+                        a.name == "-exact-text-axis"
+                            || a.name == "field-sizing"
+                                && !matches!(&a.value, Expr::Str(v, _) if v == "fixed")
+                    })
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "On iOS, macOS and Android, a field sized from its content measures the hint in the editor’s font. Remove `::placeholder font-size` or use a fixed field.".into(),
+                        span: a.span,
+                    });
+                    continue;
+                }
+                if let Some(message) = crate::fields::placeholder_refusal(&a.name, tag, attrs) {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message,
+                        span: a.span,
+                    });
+                } else {
+                    hint_size = self.check_hint_size(a, index < class_len);
                 }
                 continue;
             }
@@ -987,6 +1143,17 @@ impl Lowerer<'_> {
                 words.push(g);
             }
         }
+        words.extend(hint_size.as_ref());
+        let choices = attrs
+            .iter()
+            .find(|a| tag == "input" && hint_choices(a))
+            .map(|a| Attr {
+                name: "exact-placeholder-choices".into(),
+                value: Expr::Str("true".into(), a.span),
+                span: a.span,
+                written: false,
+            });
+        words.extend(choices.as_ref());
         if words.is_empty() {
             return;
         }

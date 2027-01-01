@@ -62,10 +62,11 @@ pub(super) fn compile_loaded_once(
     if let Some(target @ ("ios" | "macos" | "android" | "linux" | "web" | "windows")) = host {
         if matches!(target, "linux" | "web") || file.collections().is_empty() {
             exact_module_schema::local::bind_native_calls(&mut file, target);
-        } else if target == "ios" {
+        } else {
+            use exact_module_schema::local;
             for module in &mut file.modules {
-                if module.package == exact_module_schema::local::calls::PACKAGE_ID {
-                    exact_module_schema::local::bind_provider(module);
+                if local::runs_beside_collection(&module.package, target) {
+                    local::bind_provider(module);
                 }
             }
         }
@@ -98,7 +99,7 @@ pub(super) fn compile_loaded_once(
         sources.manifest_bytes = bytes;
     }
     if sources.watch_entry {
-        sources.manifest = sources.manifest.as_ref().map(Manifest::without_renderer);
+        sources.manifest = sources.manifest.as_ref().map(Manifest::outside_window);
     }
     let manifest = sources
         .manifest
@@ -145,9 +146,11 @@ pub(super) fn compile_loaded_once(
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
     let checking = holes_out.is_some();
     // An untargeted check validates the common plan before checking each named host.
-    let account_actor =
-        matches!(requested_host, Some("ios" | "macos")) || (requested_host.is_none() && checking);
+    let common = requested_host.is_none() && checking;
+    let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
+    let device_actor = common || requested_host == Some("linux");
     let streams = manifest.json.get("event_streams").is_some();
+    let non_web = requested_host.is_some_and(|host| host != "web");
     let native = matches!(
         requested_host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
@@ -163,6 +166,22 @@ pub(super) fn compile_loaded_once(
                 .into(),
             &app_root.join("app.json"),
         ));
+    }
+    let rows = manifest.json.get("event_streams");
+    if let (Some(rows), Some(root)) = (rows, file.components.first()) {
+        let split = |name: &str| {
+            let first = format!("{name}@first");
+            root.resources.iter().find(|r| r.name == first)
+        };
+        let mut names = rows.as_object().into_iter().flatten().map(|(name, _)| name);
+        if let Some((name, r)) = names.find_map(|name| Some((name, split(name)?))) {
+            let error = contract_lower::LowerError {
+                id: "source-line",
+                message: format!("Event stream `{name}` has a second source after `else`, which a stream cannot use. Write `else empty()`, and read the second source in a resource of its own."),
+                span: r.span,
+            };
+            return Err(vec![sources.resolve(error.into())]);
+        }
     }
     if streams && native {
         manifest
@@ -318,6 +337,13 @@ pub(super) fn compile_loaded_once(
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
+        if tests {
+            if let Some(error) =
+                crate::module_targets::kept_mutation_refusal(plan, "hostless tests", None)
+            {
+                return Err(vec![sources.resolve(error)]);
+            }
+        }
         if plan.publishes_handoff() {
             if host.is_some_and(|target| target != "ios") || account {
                 return Err(invalid_manifest(
@@ -347,6 +373,24 @@ pub(super) fn compile_loaded_once(
             contract_lower::native_palette(plan);
         }
         if let Some(routes) = &file.routes {
+            for row in &routes.rows {
+                let Some(field) = row.fields.iter().find(|f| f.name == "lang") else {
+                    continue;
+                };
+                let why = if non_web {
+                    "Use `lang=` on web only. Remove it to follow the device language"
+                } else if manifest.json["web_routes"]["client_shell"] == true {
+                    "Remove `client_shell` to publish separate documents with `lang=`"
+                } else {
+                    continue;
+                };
+                let err = contract_lower::LowerError {
+                    id: "lower-route-field",
+                    message: format!("{why} (route `{}`)", row.name),
+                    span: field.span,
+                };
+                return Err(vec![sources.resolve(err.into())]);
+            }
             let options = &manifest.json["web_routes"];
             if sources.allow_web_options {
                 let invalid =
@@ -472,7 +516,7 @@ pub(super) fn compile_loaded_once(
             plan,
             manifest,
             &sources,
-            account && account_actor,
+            if account { account_actor } else { device_actor },
         )
     };
     let mut finalization_errors = None;
@@ -588,6 +632,7 @@ pub(super) fn compile_loaded_once(
         }
         finish(plan, false)
     };
+    let _phase = progress::phase("finish", || []);
     let mut sites = sites;
     if let Some((plan, _)) = sites.as_mut().and_then(|s| s.unpruned.as_deref_mut()) {
         finish_without_account(plan)?;
@@ -629,6 +674,18 @@ pub(super) fn compile_loaded_once(
     ))
 }
 
+/// A plan that a compile changed and its collection envelope no longer holds.
+pub(super) fn envelope_error(path: &Path, e: exact_plan::collection::Error) -> CompileError {
+    CompileError {
+        pass: "lower",
+        id: "lower-collection-envelope".into(),
+        message: format!("{e:?}"),
+        span: Span::default(),
+        file: Some(path.into()),
+        related: Box::new([]),
+    }
+}
+
 /// The collection envelope of `plan`, which the checks after lowering changed.
 fn enveloped(
     path: &Path,
@@ -636,14 +693,7 @@ fn enveloped(
     collection: &CollectionPlan,
     original: Vec<u8>,
 ) -> Result<LoweredPlan, Vec<CompileError>> {
-    let refused = |e: exact_plan::collection::Error| CompileError {
-        pass: "lower",
-        id: "lower-collection-envelope".into(),
-        message: format!("{e:?}"),
-        span: Span::default(),
-        file: Some(path.into()),
-        related: Box::new([]),
-    };
+    let refused = |e| envelope_error(path, e);
     let declaration = collection.declaration();
     if original.get(4..12) == Some(&SERVED_PAGED_DIGEST.to_le_bytes()) {
         let (_, paging) =

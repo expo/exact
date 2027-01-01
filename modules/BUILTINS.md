@@ -16,11 +16,11 @@ nothing.
 | Built-in | Web | iOS | Android | macOS | Linux | Windows |
 |---|---|---|---|---|---|---|
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes | Yes |
-| `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes | No |
+| `exactDelivery` | Build fields | Yes | Build fields | Yes | Yes | No |
 | [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
 | `canOpenURL` | No | Standalone only | No | Standalone only | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
-| `share` | Yes | Yes | Standalone only | Yes | No | No |
+| `share` | Yes | Yes | Standalone only | Yes | No | Yes |
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with `worlds` or a `canvas` drawer | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection`, `worlds` or a `canvas` drawer | No | Not with a `collection` | No | No |
@@ -29,11 +29,11 @@ nothing.
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
 | `haptic` | Yes | Yes | Yes | Yes | Accepted | Accepted |
-| `wakelock` attribute | No | Yes | Yes | Yes | No | No |
+| [`wakelock`](#keep-the-screen-on) attribute | Yes | Yes | Yes | Yes | No | No |
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
 | [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
-| `video` element | Yes | Yes | Yes | Yes | [Files of the app and web addresses](../docs/site/pages/platforms/linux.md#play-a-video) | [MP4 and HLS](../docs/site/pages/platforms/windows.md#play-part-of-a-video) |
+| `video` element | Yes | Yes | Yes | Yes | [Files of the app and web addresses](../docs/site/pages/platforms/linux.md#play-a-video) | [Bundled MP4, remote MP4 and HLS](../docs/site/pages/platforms/windows.md#play-part-of-a-video) |
 | `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
 | Live activities | No | [Built from source](#show-a-live-activity) | Accepted | [As a notification](#show-a-live-activity-on-android) | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
@@ -140,15 +140,15 @@ together. See [how to keep a date selected when the week moves](../docs/site/pag
 | `width`, `height` | `number` | All | |
 | `safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, `safeAreaLeft` | `number` | Web, iOS, Android, macOS | 0 |
 | [`keyboardHeight`](../docs/site/pages/styles.md#safe-areas-and-layout-regions) | `number` | Web, iOS, Android | 0 |
-| `prefersColorScheme` | `string` | Web, iOS, macOS, Linux | `"light"` |
-| `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux | `false` |
+| `prefersColorScheme` | `string` | Web, iOS, macOS, Android, Linux | `"light"` |
+| `prefersReducedMotion` | `bool` | Web, iOS, macOS, Android, Linux, Windows | `false` |
 | `prefersReducedResourceUsage` | `bool` | iOS 27 or later with the iOS 27 SDK or later | `false` on earlier iOS versions or SDKs. Other hosts refuse it |
 | `prefersReducedTransparency` | `bool` | Web, iOS, macOS | `false` |
 | `prefersContrast` | `string` | Web, iOS, macOS | `"no-preference"` |
 | `differentiateWithoutColor` | `bool` | iOS, macOS | `false` |
 | `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
-| `accessibilityTextSize` | `bool` | iOS | `false` |
+| `accessibilityTextSize` | `bool` | iOS, Android | `false` |
 | `liquidGlassAvailable` | `bool` | Standalone iOS and macOS apps on OS 26 or later | `false` on older systems and other platforms |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
@@ -292,8 +292,8 @@ component App:
 | `platform` | `string` | All | |
 | `visibilityState` | `string` | Web, iOS, Android, macOS, Windows, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)) | `"visible"` |
 | `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
-| `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
-| `canShareFiles` | `bool` | iOS, Android, macOS, Web | `false` |
+| `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android or Windows app that calls `share`. `false` elsewhere |
+| `canShareFiles` | `bool` | iOS, Android, macOS, Windows, Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS, on macOS and in an Android app that links picture sharing. `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
 | [`screenCaptured`](#keep-a-screen-out-of-screenshots) | `bool` | iOS 17 and later, in a standalone app | `false`. An iOS app that is not standalone refuses it |
@@ -501,7 +501,7 @@ including a preview installed on a phone, returns `false`. The flag works
 without `delivery.json` and stays the same across updates. Android, macOS
 and Linux refuse a shape that names `production`.
 
-On iOS, add a signed [`delivery.json`](../toolchain/guides/app.md) beside
+On iOS and macOS, add a signed [`delivery.json`](../toolchain/guides/app.md) beside
 `app.contract` to use `deliveryCheck()` or read `checkStatus`. The app
 checks automatically after its first frame. Check Now uses the same
 origin and joins any check in progress. A verified update runs on the
@@ -519,7 +519,7 @@ component App:
       button "Check Now" press=check
       text release.checkStatus
       if release.staged:
-        text "Update ready on next launch"
+        text "Restart to update"
 ```
 
 `checkStatus` starts at `"idle"`, becomes `"checking"`, then reports
@@ -530,7 +530,11 @@ leaves any earlier selection in place. `staged` tells you whether a
 different release is selected. `seq` identifies the running release,
 with zero for the embedded app.
 
-Android and macOS refuse `deliveryCheck()`. On Android, macOS and iOS, `deliveryActivate()` has no effect. The following example uses Linux live updates.
+On a standalone Mac app with `delivery.json`, call [`relaunch()`](../toolchain/guides/app.md#sign-a-mac-update)
+when `staged` is true. The app can cancel the quit. If it approves, the
+installed app opens the selected release and restores its windows.
+
+Android refuses `deliveryCheck()`. On Android, macOS and iOS, `deliveryActivate()` has no effect. The following example uses Linux live updates.
 
 ```contract
 type Delivery = {
@@ -619,9 +623,9 @@ release reaches the app.
 |---|---|---|---|
 | `version`, `buildNumber` | `string` | The installed app or web publication | |
 | `production` | `bool` | Whether this is a release build | Android, macOS, Linux |
-| `checkStatus` | `string` | Progress of `deliveryCheck()` on iOS, `"idle"` on Linux. Built Android and macOS apps refuse it at launch even though `exact check` accepts it | Web, and iOS without `delivery.json` |
-| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS with the refusal reader. Otherwise `false`, including on the web | |
-| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS without the refusal reader | Web |
+| `checkStatus` | `string` | Progress of automatic and manual checks on iOS and macOS, `"idle"` on Linux. Built Android apps refuse it at launch even though `exact check` accepts it | Web, and iOS or macOS without `delivery.json` |
+| `staged` | `bool` | Whether another release is ready on iOS, Linux and macOS. Otherwise `false`, including on the web | |
+| `seq` | `number` | Sequence of the running update. 0 for the embedded app and on macOS unless the app also reads `staged`, `checkStatus`, `refusedReason` or `refusedSeq`, or calls `deliveryCheck()` | Web |
 | `refusedReason` | `string` | Why the device last refused an update | Web |
 | `refusedSeq` | `number` | Sequence of the refused update, or 0 if unknown | Web |
 | `stream` | `string` | `"<channel>/<target>"` with Linux live updates. `"embedded"` otherwise | Web |
@@ -703,14 +707,13 @@ component App:
 In this example both elements must be on screen. On iOS and macOS, a column can be the
 picture or the preview even without a background. The report includes its
 12 points of transparent padding. The Share button sits outside the report,
-so it stays out of the picture. The web and Android refuse `preview=` in
+so it stays out of the picture. The web, Android and Windows refuse `preview=` in
 a call that can run there.
 
 In a standalone iOS or macOS app without a collection, either ID can name a
 [`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-a-file-or-a-picture-of-an-element)
 outside the window. On iOS, the app must be built from source and cannot have
-`surfaces`, `worlds`, a shader canvas or a Canvas drawer. On macOS, it needs
-the default AppKit renderer. For example,
+`surfaces`, `worlds`, a shader canvas or a Canvas drawer. For example,
 `template id="report" width=360 scale=2:` around a report component produces a
 picture 720 pixels wide at the full height of its content. Other hosts require
 a visible element for a picture.
@@ -720,7 +723,7 @@ on Android, including inside `if page.canSharePictures`. An app that shares
 only text or links has `canShare` set to true and `canSharePictures` set
 to false.
 
-The web accepts a picture only in a branch that cannot run there, such as
+The web and Windows accept a picture only in a branch that cannot run there, such as
 `if page.canSharePictures`, or a comparison of `page.platform` with a literal
 name.
 
@@ -748,7 +751,7 @@ out of view, or if a text field, video, frame or native view that the canvas
 cannot draw is visible in the picture. The app sends none of the
 accompanying text either.
 
-In an **Android** app, or a standalone **iOS or macOS** app, share an export by its path. Add
+In an **Android** or **Windows** app, or a standalone **iOS or macOS** app, share an export by its path. Add
 `"grants": ["fs.read app:/data/words.csv"]` to `app.json` and finish writing
 the CSV before enabling the button. A grant for `app:/data` covers the whole
 folder.
@@ -770,12 +773,12 @@ component App:
 The receiver gets `words.csv` with the type indicated by `.csv`. Exact
 copies the file before opening the sheet, so edits and replacements leave
 the export intact. On iOS and macOS it keeps the copy until the activity or
-service finishes, fails or is cancelled. Android does not report when the other
-app has finished, so the copy stays for a day or more. A later share or
-`showFile` removes copies older than a day. List up to 20 files totalling at most 16 MiB.
-You can put `"#id"` pictures between them.
+service finishes, fails or is cancelled. Android and Windows do not report when the other
+app has finished, so the copy stays for a day or more. A later share of a file, or
+`showFile` on Android, removes copies older than a day. List up to 20 files totalling at most 16 MiB.
+Except on Windows, you can put `"#id"` pictures between them.
 
-Use regular files under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS and macOS a Swift
+Use regular files under `app:/data/`, `app:/cache/` or `app:/tmp/`. Windows reads only `app:/data/`. On iOS and macOS a Swift
 provider can write the export as follows, passing the app's bundle identifier
 on macOS and `nil` on iOS. [`local/storage`](AUTHORING.md#keep-files-between-launches)
 keeps its files in a separate folder. Write the export to the app’s data folder.
@@ -797,25 +800,26 @@ func saveWords(_ csv: String, macBundleID: String?) throws {
 `canShareFiles` is true when the app links file sharing and has an app file
 read grant. On iOS and macOS, apps with a collection cannot share app files. `exact check` checks literal paths.
 Exact checks every file again when you share. A missing file, a link or an
-ungranted path keeps the whole sheet closed, including any text. Linux and Windows have no share sheet.
+ungranted path keeps the whole sheet closed, including any text. Linux has no share sheet.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-On iOS, macOS and the web, declare `mutation outcome as shape string` and
+On iOS, macOS, Windows and the web, declare `mutation outcome as shape string` and
 write `send outcome = share(url=link)` in the action. Leave out `preview=`.
 On iOS and macOS the activity or service reports `"completed"` or
-`"cancelled"`. On the [web](../web/DATA.md#read-how-a-share-ended) the
+`"cancelled"`. [Windows](../docs/site/pages/platforms/windows.md#share-text-a-link-or-a-file)
+also gives `"handoff"` when the chosen app does not say how it ended. On the [web](../web/DATA.md#read-how-a-share-ended) the
 browser reports `"handoff"` or `"cancelled"`. A refusal or error sets
 `failed(outcome)`.
 
-`exact check` refuses this `send` for Android, Linux and Windows, even in
+`exact check` refuses this `send` for Android and Linux, even in
 a platform guard. Choose a file [by platform](../docs/site/pages/contract.md#use-another-file-on-one-platform).
-On Android call `share` without `send`. On Linux and Windows use `copyText`.
+On Android call `share` without `send`. On Linux use `copyText`.
 
-This example runs on the web, iOS, Android and macOS.
+This example runs on the web, iOS, Android, macOS and Windows.
 
 ```contract
 component App:
@@ -930,8 +934,9 @@ reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
 `collection`. With `app.ts` it can have no HTTP
 requests or remote images. It can also have a `collection`, but then no HTTP
 requests of its own, remote images or `local/*` modules. `exact check linux`
-refuses `copyText` beside motion, `openWindow`, live activities,
-signed updates and games, and `exactPage()` in an app with a `collection`.
+refuses `copyText` beside motion, live activities, signed updates and games,
+and `exactPage()` and `openWindow` in an app with a `collection`. It also
+refuses `openWindow` in an app with reminders.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
@@ -1112,6 +1117,12 @@ component App:
     column wakelock="screen":
       text "Recipe step 3"
 ```
+
+On the web, a visible page asks for one screen lock through the
+[Screen Wake Lock API](https://www.w3.org/TR/screen-wake-lock/). Serve the
+page over HTTPS. Hiding the page or its last requesting element releases
+the lock. When the page becomes visible again it asks again if needed.
+The app keeps working if the browser lacks the API or declines the request.
 
 On macOS, a visible window can keep the display awake even when another
 app has focus. Hiding, fully covering or minimizing the window withdraws
@@ -1316,11 +1327,10 @@ component App:
 Android and Linux keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
-On the web, in a standalone iOS or Mac app, on Android and in a Linux
-app, a `video` reports `play`, `playing`, `pause`, `ended`, `error`,
+On the web, in a standalone iOS or Mac app, on Android, Linux and
+Windows, a `video` reports `play`, `playing`, `pause`, `ended`, `error`,
 `timeupdate` and `durationchange`. They also fire when the viewer uses
-the playback controls, which [Linux does not
-draw](../docs/site/pages/platforms/linux.md#play-a-video):
+the playback controls. On Linux and Windows, supply your own buttons.
 
 ```contract
 component App:
@@ -1382,7 +1392,9 @@ The same enter and leave events tell you when the window opens and closes.
 
 On iOS, include `"host": { "ios": { "backgroundModes": ["audio"] } }` in
 `app.json`. The viewer can turn off automatic entry in system settings.
-On macOS and the web, omit the attribute and
+On the web, the attribute works in
+[Chrome on desktop](../web/INTERACTIONS.md#float-a-video-when-the-viewer-leaves-the-page).
+On macOS, omit it and
 [float the video from a press](../web/INTERACTIONS.md#float-a-video).
 
 ```contract
@@ -1426,7 +1438,8 @@ component App:
 `startTime` and `endTime` play one part of a video on the web, in a
 standalone iOS, Mac or Android app, and in a Linux or
 [Windows app](../docs/site/pages/platforms/windows.md#play-part-of-a-video).
-A character can keep all its moves in one file and go from one to the next.
+In this eight-second clip, the character waits from 0 to 2.5 seconds and
+waves from 5 to 8 seconds.
 
 ```contract
 component App:
@@ -1438,23 +1451,35 @@ component App:
     to = 2.5
     repeats = true
   action wave:
-    from = 2.5
-    to = 5
+    from = 5
+    to = 8
     repeats = false
   view:
     column:
-      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle
+      video "assets/character.mp4" muted=true autoplay=true startTime=from endTime=to loop=repeats ended=idle width=320 height=80
       button "Wave" press=wave
 ```
 
-The wave starts when the idle part ends. `ended` fires then, and the
-action sets the idle part as the next one, so the character never stops.
+Press Wave while the character waits. At the end of that pass, the player
+skips to second 5 and sends `ended`. The `idle` action queues the return
+to second 0 while the wave plays.
 
-Both are positions in the file, in seconds. The part starts with the
-picture that the file shows at `startTime` and ends with the last one
-before `endTime`. Without `startTime` the part starts with the file, and
-without `endTime` it ends with it. Do not add `controls`, because they
-show the whole file.
+On the web, set the next part early. For one file the browser can load
+its first picture while the current part plays. For an HTTPS URL, serve
+the file with byte ranges and put a key frame at each start. If the
+picture is ready and the browser allows playback, the player switches
+without seeking at the join. A late change or a slow download can still
+leave the last picture on screen. If the browser refuses sound on the
+second element, the first one seeks to the new part and resumes.
+A video with `source` children or picture-in-picture events,
+and a page with picture-in-picture commands or a video with
+`canStartPictureInPictureAutomaticallyFromInline`, use the same player
+for both parts and seek at a jump.
+
+`startTime` and `endTime` are positions in the file, in seconds.
+The first picture is the one at `startTime`. The last is the one just
+before `endTime`. Omit either bound to use the start or end of the file.
+Leave out `controls` because they show the whole file.
 
 Use finite times with `0 <= startTime < endTime`. The web reports
 `invalid-value` for a negative start or an end at or before the start.
@@ -1468,8 +1493,12 @@ if the start is negative or the resulting part is empty.
 
 - While the video plays, a new part starts when the current one ends. A
   part that starts where the last one ended goes on without a cut.
-  Before any other part, the last frame can stay for a frame or two. On
-  Android it stays until the player has found the new place, also in a loop.
+  For a jump in a local file, standalone iOS and Mac apps prepare the
+  next part while this one plays. Choose it early enough for the player
+  to decode its first picture. A late choice, a repeat or a jump in a
+  network video can hold the last frame while the player seeks.
+  On the web the last frame can stay for a frame or two. On Android it
+  stays until the player has found the new place, also in a loop.
   Linux goes on without a cut, unless you set the part in the last quarter
   second of a loop.
 - To start the new part at once, also call `fastSeek` with a time in it.
@@ -1477,6 +1506,63 @@ if the start is negative or the resulting part is empty.
 - `ended` fires each time a part ends and does not repeat. If no other
   part is set by then, the video first pauses on the last frame. It goes
   on when you set a new part.
+
+Use `-exact-video-cuts` to preview several parts of a local file on the web,
+on Android, Linux or Windows, or in a standalone iOS or macOS app. The player
+prepares picture and sound together so it can skip a section without stopping
+to seek.
+
+Bind the list to a string to edit the preview. Each pair gives a start and an
+exclusive end in seconds. Use increasing, non-overlapping parts within the file.
+Leave out `startTime`, `endTime`, `loop`, `controls`, `metadata` and
+`-exact-video-start`.
+
+```contract
+component App:
+  state cuts = "0:1,2:4,5:6"
+  action trim:
+    cuts = "0:0.5,2:4,5:6"
+  action removeMiddle:
+    cuts = "0:0.5,5:6"
+  view:
+    column:
+      video "assets/character.mp4" -exact-video-cuts=cuts autoplay=true width=320 height=180
+      button "Trim first cut" press=trim
+      button "Remove middle cut" press=removeMiddle
+```
+
+On the web, Android, iOS and macOS, editing the list keeps your place in the
+file. At 3 seconds, trimming the first cut leaves the picture at 3 seconds.
+Removing the middle cut moves it to the start of the next cut at 5 seconds.
+Changing `currentTime` in the same action chooses the new position.
+On [Linux](../docs/site/pages/platforms/linux.md#preview-a-list-of-cuts) and
+Windows, a new list starts at `currentTime` or at the first cut if you omit it.
+
+On [Windows](../docs/site/pages/platforms/windows.md#play-part-of-a-video),
+use an MP4 under `assets/`. The player keeps a temporary copy of that file
+while the preview is open.
+
+On Android, use a local MP4 without B-frames. Put a keyframe within
+one microsecond of each start, at 0, 2 and 5 seconds in this example.
+The player copies the selected samples before playback, so allow cache
+space for the preview. If an edit removes everything after the playhead,
+the player stops at the new end and reports it once the seek lands.
+
+Each cut sends `ended`. A join needs no new `playing` or `seeked`.
+`timeupdate`, `playing`, `currentTime` and `fastSeek` use seconds in the
+original file. `durationchange` gives the length of that file. A seek into
+a gap lands at the next cut. A seek to or past the last end reports that
+end and shows the last frame of the cut. A list from data that the player
+cannot use sends `error`. On the web the video then keeps the last list
+that it could use for this file, or stays paused until it gets one.
+
+On the web, one `video` element plays a cut while another one gets ready
+for the next. If the next one is not ready in time, for example in a cut
+shorter than the browser needs to load it, the video seeks and the last
+frame stays until the new one comes. It also seeks where the browser lets
+only an element that a person started play with sound. Such a video cannot
+float above other apps, and `exact check` refuses the picture-in-picture
+actions and events on it.
 
 A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
 other apps on the web, iOS and macOS.
@@ -1590,7 +1676,7 @@ four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
 web, on Android and in standalone iOS and macOS apps, `fastSeek` moves
 an `audio` or a `video` each time it runs and leaves a paused one paused.
-On Linux, `fastSeek` does the same for a `video`.
+On Linux and Windows, `fastSeek` does the same for a `video`.
 
 ```contract
 component App:

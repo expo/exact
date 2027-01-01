@@ -330,3 +330,111 @@ fn shared_component_body_outlet_refuses_duplicate_alert_and_unique_body_admits()
         unique_admit.refused
     );
 }
+
+/// UIKit resolves a popover, its control and its source in one body, so a component that this
+/// needs in place is copied although its action or its content could share.
+#[test]
+fn a_shareable_component_with_a_part_of_a_popover_is_admitted_like_its_copies() {
+    let page = |calls: &str, open: &str, components: &str| {
+        format!(
+            r#"component App:
+  state gone = ""
+  action open:
+    {open}
+  action drop(id: string):
+    gone = id
+  view:
+    column:
+{calls}
+      button "Open" press=open appearance="none"
+      column id="menu-one" popover="manual":
+        text "First"
+      column id="menu-two" popover="manual":
+        text "Second"
+{components}"#
+        )
+    };
+    let item = |body: &str, part: &str| {
+        format!("component Item(name: string):\n{body}\n      button \"More\" {part} appearance=\"none\"\n")
+    };
+    let copies = "  action copy:\n    copyText(name)\n  view:\n    column:\n      button \"Copy\" press=copy appearance=\"none\"";
+    let status = "  view:\n    column:\n      text name role=\"status\"";
+    let list = "component Item:\n  slot:\n  view:\n    list height=90:\n      children\n";
+    let calls = "      Item(name=\"one\")\n      Item(name=\"two\")";
+    let wrapped = calls.replace("Item", "Outer");
+    let outer = "component Outer(name: string):\n  view:\n    row:\n      Item(name=name)\n";
+    let fill = |rows: &str| format!("      Item():\n{rows}\n      Item():\n{rows}");
+    let deletes =
+        "        for i in [\"a\", \"b\"] key=i:\n          row delete=drop(i):\n            text i";
+    let section = "        section:\n          text \"Last\"";
+    let more = "\n        button \"More\" popovertarget=\"menu-one\" appearance=\"none\"";
+    let more_in = more.replace("\n        ", "\n          ");
+    let target = "popovertarget=`menu-${name}`";
+    let source = "id=`field-${name}`";
+    let both = "showPopover(\"menu-one\")\n    showPopover(\"menu-two\")";
+    let beside = "showPopover(\"menu-one\", source=\"field-one\")\n    showPopover(\"menu-two\")";
+    for source in [
+        page(calls, "blur()", &item(copies, target)),
+        page(calls, both, &item(copies, "popovertarget=\"menu-one\"")),
+        page(
+            &wrapped,
+            "blur()",
+            &(outer.to_owned() + &item(copies, target)),
+        ),
+        page(calls, beside, &item(copies, source)),
+        page(calls, "blur()", &item(status, target)),
+        page(calls, beside, &item(status, source)),
+        page(&fill(&format!("{deletes}{more}")), both, list),
+        page(&fill(&format!("{section}{more_in}")), both, list),
+    ] {
+        for plan in [
+            contract::compile(&source),
+            contract::compile_inline(&source),
+        ] {
+            let found = inspect(&plan.unwrap(), |_, _| false);
+            assert!(
+                !found.invalid_command && found.refused.is_empty(),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn popover_ids_folded_from_local_constants_survive_repeated_calls() {
+    let page = r#"component App:
+  view:
+    column:
+      text "Beside" id="field"
+      Item(label="First")
+      Item(label="Second")
+      column id="menu-one" popover="manual":
+        text "Menu"
+component Item(label: string):
+  derive prefix = "menu"
+  derive panel = "menu-one"
+  derive anchor = "field"
+  action open:
+    showPopover(panel)
+  view:
+    button label press=open appearance="none"
+"#;
+    for command in [
+        "showPopover(panel)",
+        "showPopover(`${prefix}-one`)",
+        r#"showPopover("menu-one", source=anchor)"#,
+        "showPopover(\"menu-one\")\n    hidePopover(panel)",
+    ] {
+        let source = page.replace("showPopover(panel)", command);
+        for plan in [
+            contract::compile_inline(&source),
+            contract::compile(&source),
+        ] {
+            let found = inspect(&plan.unwrap(), |_, _| false);
+            assert!(
+                !found.invalid_command && found.refused.is_empty(),
+                "{command}"
+            );
+        }
+    }
+}

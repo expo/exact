@@ -1,18 +1,30 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.cpp`, `app.zig`,
-//! `app.lsr`, `app.blood`, `app.swift`, `app.kt`) beside `app.contract` (LLP 1279 D2, D5, D6).
+//! `app.lsr`, `app.blood`, `app.swift`, `app.kt`, `app.aln`) beside `app.contract` (LLP 1279 D2, D5, D6).
+mod alien;
+mod apple;
 mod blood;
 mod c;
 pub mod capabilities;
 mod cargo_toml;
 pub mod code_config;
+mod code_text;
+pub use apple::{apple_target, apple_triple, xcrun_sdk_path, AppleTarget};
 pub use code_config::drawing_only_module;
 pub mod codegen;
+pub mod codegen_alien;
+mod codegen_alien_entry;
+pub mod codegen_alien_packages;
+mod codegen_alien_table;
 pub mod codegen_blood;
 pub mod codegen_c;
 pub mod codegen_cpp;
 pub mod codegen_kotlin;
 mod codegen_kotlin_jni;
+mod codegen_kotlin_table;
 pub mod codegen_laser;
+pub mod codegen_packages;
+pub mod codegen_packages_kotlin;
+pub mod codegen_packages_swift;
 mod codegen_schema_c;
 pub mod codegen_swift;
 pub mod codegen_zig;
@@ -20,6 +32,7 @@ mod cpp;
 pub mod delivery;
 pub mod desktop;
 pub mod direct;
+mod direct_alien;
 mod direct_blood;
 mod direct_c;
 mod direct_cpp;
@@ -45,6 +58,18 @@ mod swift_pkg_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod typed_alien_direct_ret_tests;
+#[cfg(test)]
+mod typed_alien_faults2_tests;
+#[cfg(test)]
+mod typed_alien_faults_tests;
+#[cfg(test)]
+mod typed_alien_pass3_tests;
+#[cfg(test)]
+mod typed_alien_step5c_tests;
+#[cfg(test)]
+mod typed_alien_tests;
+#[cfg(test)]
 mod typed_blood_tests;
 #[cfg(test)]
 mod typed_c_tests;
@@ -62,6 +87,9 @@ mod typed_tests;
 mod typed_zig_tests;
 mod zig;
 
+pub use alien::{
+    alien_types_source, find_alien, rewrite_wasm_exact_imports, REQUIRED_ALIEN_VERSION,
+};
 pub use blood::{blood_types_source, find_blood, REQUIRED_BLOOD_VERSION};
 pub use c::{c_headers, c_types_source};
 pub use capabilities::Host;
@@ -75,6 +103,7 @@ pub use host_test::{build_host_libraries, BuiltHostLibrary};
 pub use kotlin::{
     check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
 };
+pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
 pub use services::{check_service_grants, services_need, ServicesNeed};
 pub use swift::swift_types_source;
@@ -103,15 +132,7 @@ pub enum Language {
     Blood,
     Swift,
     Kotlin,
-}
-
-struct ExportForm {
-    prefix: &'static str,
-    form: &'static str,
-    example: &'static str,
-    after_colon: bool,
-    skip_leading: usize,
-    quoted: bool,
+    Alien,
 }
 
 /// Whether a test can use the compiler of `language`. A machine without it says so and skips the
@@ -122,6 +143,7 @@ pub fn test_compiler(language: Language) -> bool {
         Language::Zig => find_zig(&[]).map(|_| ()),
         Language::Laser => find_laser(&[]).map(|_| ()),
         Language::Blood => find_blood(&[]).map(|_| ()),
+        Language::Alien => find_alien(&[]).map(|_| ()),
         Language::Swift => {
             if cfg!(target_os = "macos") {
                 Ok(())
@@ -142,7 +164,7 @@ pub fn test_compiler(language: Language) -> bool {
 }
 
 impl Language {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Rust,
         Self::C,
         Self::Cpp,
@@ -151,6 +173,7 @@ impl Language {
         Self::Blood,
         Self::Swift,
         Self::Kotlin,
+        Self::Alien,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -163,6 +186,7 @@ impl Language {
             Self::Blood => "blood",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
+            Self::Alien => "alien",
         }
     }
 
@@ -176,6 +200,7 @@ impl Language {
             Self::Blood => "app.blood",
             Self::Swift => "app.swift",
             Self::Kotlin => "app.kt",
+            Self::Alien => "app.aln",
         }
     }
 
@@ -189,6 +214,7 @@ impl Language {
             Self::Blood => "exact_library_blood",
             Self::Swift => "exact_library_swift",
             Self::Kotlin => "exact_library_kotlin",
+            Self::Alien => "exact_library_alien",
         }
     }
 
@@ -203,6 +229,7 @@ impl Language {
                 | Self::Blood
                 | Self::Swift
                 | Self::Kotlin
+                | Self::Alien
         )
     }
 
@@ -217,7 +244,32 @@ impl Language {
                 | Self::Blood
                 | Self::Swift
                 | Self::Kotlin
+                | Self::Alien
         )
+    }
+
+    /// Whether this language carries its own large runtime / collector (LLP 1279 D6).
+    /// An app may carry at most one large-runtime library alongside small-runtime ones.
+    pub const fn has_large_runtime(self) -> bool {
+        matches!(self, Self::Kotlin | Self::Alien)
+    }
+
+    /// Refuses any app that combines two large-runtime languages by name (LLP 1279 D6).
+    pub fn check_large_runtimes(langs: &[(Self, PathBuf)]) -> Result<(), String> {
+        let mut first: Option<Self> = None;
+        for &(lang, _) in langs {
+            if lang.has_large_runtime() {
+                if let Some(prev) = first {
+                    return Err(format!(
+                        "{} and {} both carry a large runtime (collector); an app can use at most one large-runtime language beside small-runtime ones (LLP 1279 D6). Remove one of them.",
+                        prev.file_name(),
+                        lang.file_name()
+                    ));
+                }
+                first = Some(lang);
+            }
+        }
+        Ok(())
     }
 
     pub const fn work_subdir(self) -> &'static str {
@@ -230,6 +282,7 @@ impl Language {
             Self::Blood => "blood",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
+            Self::Alien => "alien",
         }
     }
 
@@ -241,75 +294,7 @@ impl Language {
             Self::Laser => "const EXACT_SOURCES",
             Self::Blood => "pub const EXACT_SOURCES",
             Self::Swift | Self::Kotlin => "exactExport",
-        }
-    }
-
-    const fn export_form(self) -> ExportForm {
-        match self {
-            Self::Rust => ExportForm {
-                prefix: "exact_app::export!(",
-                form: "exact_app::export!",
-                example: "app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);",
-                after_colon: true,
-                skip_leading: 0,
-                quoted: false,
-            },
-            Self::C => ExportForm {
-                prefix: "EXACT_EXPORT(",
-                form: "EXACT_EXPORT",
-                example: "app.c names its sources in a line starting with EXACT_EXPORT(App, notes, addNote); (or EXACT_EXPORT_DIRECT(total); for direct functions).",
-                after_colon: false,
-                skip_leading: 1,
-                quoted: false,
-            },
-            Self::Cpp => ExportForm {
-                prefix: "EXACT_EXPORT(",
-                form: "EXACT_EXPORT",
-                example: "app.cpp names its sources in a line starting with EXACT_EXPORT(App, notes, addNote); (or EXACT_EXPORT_DIRECT(total); for direct functions).",
-                after_colon: false,
-                skip_leading: 1,
-                quoted: false,
-            },
-            Self::Zig => ExportForm {
-                prefix: "pub const exact_sources = .{",
-                form: "pub const exact_sources",
-                example: "app.zig names its sources in a line starting with `pub const exact_sources = .{ \"notes\", \"addNote\" };`.",
-                after_colon: false,
-                skip_leading: 0,
-                quoted: true,
-            },
-            Self::Laser => ExportForm {
-                prefix: "const EXACT_SOURCES =",
-                form: "const EXACT_SOURCES",
-                example: "app.lsr names its sources in a line starting with `const EXACT_SOURCES = \"notes, addNote\"`.",
-                after_colon: false,
-                skip_leading: 0,
-                quoted: true,
-            },
-            Self::Blood => ExportForm {
-                prefix: "pub const EXACT_SOURCES",
-                form: "pub const EXACT_SOURCES",
-                example: "app.blood names its sources in a line starting with `pub const EXACT_SOURCES: str = \"notes, addNote\"`.",
-                after_colon: false,
-                skip_leading: 0,
-                quoted: true,
-            },
-            Self::Swift => ExportForm {
-                prefix: "let exactApp = exactExport(",
-                form: "exactExport",
-                example: "app.swift names its sources in a line `let exactApp = exactExport(Notes.self, \"notes\", \"addNote\")`.",
-                after_colon: false,
-                skip_leading: 1,
-                quoted: true,
-            },
-            Self::Kotlin => ExportForm {
-                prefix: "val exactApp = exactExport(",
-                form: "exactExport",
-                example: "app.kt names its sources in a line `val exactApp = exactExport(::Notes, \"notes\", \"addNote\")`.",
-                after_colon: false,
-                skip_leading: 1,
-                quoted: true,
-            },
+            Self::Alien => "(def exact-sources ...)",
         }
     }
 
@@ -322,188 +307,18 @@ impl Language {
     /// The exported source names declared in the text of this language's app file. The export
     /// line must start in column 0 and appear exactly once.
     pub fn sources_in(self, text: &str) -> Result<Vec<String>, String> {
-        if self == Self::Rust {
-            return Ok(direct::parse_export_header(text)?.sources);
+        match self {
+            Self::Rust => Ok(direct::parse_export_header(text)?.sources),
+            Self::C => Ok(direct_c::parse_c_export_header(text)?.sources),
+            Self::Cpp => Ok(direct_cpp::parse_cpp_export_header(text)?.sources),
+            Self::Zig => Ok(direct_zig::parse_zig_export_header(text)?.sources),
+            Self::Laser => Ok(direct_laser::parse_laser_export_header(text)?.sources),
+            Self::Blood => Ok(direct_blood::parse_blood_export_header(text)?.sources),
+            Self::Swift => Ok(direct_swift::parse_swift_export_header(text)?.sources),
+            Self::Kotlin => Ok(direct_kotlin::parse_kotlin_export_header(text)?.sources),
+            Self::Alien => Ok(direct_alien::parse_alien_export_header(text)?.sources),
         }
-        if self == Self::C {
-            return Ok(direct_c::parse_c_export_header(text)?.sources);
-        }
-        if self == Self::Cpp {
-            return Ok(direct_cpp::parse_cpp_export_header(text)?.sources);
-        }
-        if self == Self::Zig {
-            return Ok(direct_zig::parse_zig_export_header(text)?.sources);
-        }
-        if self == Self::Laser {
-            return Ok(direct_laser::parse_laser_export_header(text)?.sources);
-        }
-        if self == Self::Blood {
-            return Ok(direct_blood::parse_blood_export_header(text)?.sources);
-        }
-        if self == Self::Swift {
-            return Ok(direct_swift::parse_swift_export_header(text)?.sources);
-        }
-        if self == Self::Kotlin {
-            return Ok(direct_kotlin::parse_kotlin_export_header(text)?.sources);
-        }
-        let form = self.export_form();
-        let file = self.file_name();
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        if self == Self::Kotlin && text.lines().any(|line| line.starts_with("package ")) {
-            return Err("app.kt cannot declare a package; remove the `package` line.".into());
-        }
-
-        let mut start = None;
-        let mut offset = 0;
-        for line in text.split_inclusive('\n') {
-            if line.starts_with(form.prefix) {
-                if start.is_some() {
-                    return Err(format!(
-                        "{file} has more than one {} line starting in column 1; keep only one (indent or remove any other, including in comments).",
-                        form.form
-                    ));
-                }
-                start = Some(offset + form.prefix.len());
-            }
-            offset += line.len();
-        }
-        let Some(body_start) = start else {
-            return Err(form.example.into());
-        };
-        let Some(mut items) = scan_call_items(&text[body_start..], form.after_colon) else {
-            return Err(form.example.into());
-        };
-        if items.len() == 1 && items[0].is_empty() {
-            items.clear();
-        } else if items.len() > 1 && items.last().is_some_and(String::is_empty) {
-            items.pop();
-        }
-        if items.iter().any(String::is_empty) {
-            return Err(format!(
-                "{file} has an empty slot in {}. Remove the extra comma.",
-                form.form
-            ));
-        }
-
-        if !form.after_colon {
-            if items.len() < form.skip_leading
-                || (self == Language::C && items[..4].iter().any(|arg| !is_ident(arg)))
-            {
-                return Err(form.example.into());
-            }
-            items.drain(..form.skip_leading);
-        }
-
-        if items.is_empty() {
-            return Err(format!(
-                "{file} exports no source. Name one in {}, or remove {file}.",
-                form.form
-            ));
-        }
-
-        let mut sources: Vec<String> = Vec::with_capacity(items.len());
-        for item in &items {
-            let name = if form.quoted {
-                let Some(inner) = item.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
-                    return Err(format!(
-                        "{file} must name each source in {} as a plain quoted string, not `{item}`.",
-                        form.form
-                    ));
-                };
-                if inner.is_empty() || inner.contains(['\\', '"']) {
-                    return Err(format!(
-                        "{file} has an invalid source name {item} in {}.",
-                        form.form
-                    ));
-                }
-                inner
-            } else {
-                if !is_ident(item) {
-                    return Err(format!(
-                        "{file} has an invalid source name `{item}` in {}.",
-                        form.form
-                    ));
-                }
-                item.as_str()
-            };
-            if sources.iter().any(|existing| existing == name) {
-                return Err(format!(
-                    "{file} names `{name}` twice in {}. Name each source once.",
-                    form.form
-                ));
-            }
-            sources.push(name.to_owned());
-        }
-        Ok(sources)
     }
-}
-
-/// Scans one export call up to its closing `)`, stripping `//` and `/* ... */` comments and
-/// splitting top-level comma-separated items. When `after_colon` is set (Rust `export!(T: a, b)`),
-/// returns items after the last top-level `:`.
-fn scan_call_items(rest: &str, after_colon: bool) -> Option<Vec<String>> {
-    let bytes = rest.as_bytes();
-    let (mut items, mut cur, mut i, mut depth, mut in_str) =
-        (Vec::new(), String::new(), 0, 1usize, false);
-    let mut saw_colon = !after_colon;
-    while i < bytes.len() {
-        if !in_str && bytes[i] == b'/' && i + 1 < bytes.len() {
-            if bytes[i + 1] == b'/' {
-                i = rest[i + 2..].find('\n').map_or(bytes.len(), |n| i + 2 + n);
-                continue;
-            }
-            if bytes[i + 1] == b'*' {
-                i = i + 2 + rest[i + 2..].find("*/")? + 2;
-                cur.push(' ');
-                continue;
-            }
-        }
-        let ch = rest[i..].chars().next()?;
-        i += ch.len_utf8();
-        if in_str {
-            cur.push(ch);
-            if ch == '\\' && i < bytes.len() {
-                let esc = rest[i..].chars().next()?;
-                cur.push(esc);
-                i += esc.len_utf8();
-            } else if ch == '"' {
-                in_str = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_str = true,
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    if ch != ')' || !saw_colon {
-                        return None;
-                    }
-                    items.push(cur.trim().to_owned());
-                    return Some(items);
-                }
-            }
-            ':' if after_colon && depth == 1 && bytes.get(i) != Some(&b':') => {
-                if cur.ends_with(':') {
-                    cur.push(':');
-                    continue;
-                }
-                items.clear();
-                cur.clear();
-                saw_colon = true;
-                continue;
-            }
-            ',' if depth == 1 && saw_colon => {
-                items.push(cur.trim().to_owned());
-                cur.clear();
-                continue;
-            }
-            _ => {}
-        }
-        cur.push(ch);
-    }
-    None
 }
 
 pub(crate) fn is_ident(arg: &str) -> bool {
@@ -515,13 +330,16 @@ pub(crate) fn is_ident(arg: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Finds every compiled app code file present beside `app.contract` in deterministic order.
+/// Finds every compiled app code file present beside `app.contract` in deterministic order,
+/// refusing apps that mix more than one large-runtime language (LLP 1279 D6).
 pub fn detect_all(app: &Path) -> Result<Vec<(Language, PathBuf)>, String> {
-    Ok(Language::ALL
+    let found: Vec<(Language, PathBuf)> = Language::ALL
         .into_iter()
         .map(|lang| (lang, app.join(lang.file_name())))
         .filter(|(_, path)| path.is_file())
-        .collect())
+        .collect();
+    Language::check_large_runtimes(&found)?;
+    Ok(found)
 }
 
 /// Finds every compiled app code file in `app` and checks that `host` supports each one.
@@ -913,88 +731,6 @@ pub fn has_background_tasks(manifest: &serde_json::Value) -> bool {
             })
 }
 
-/// Shared Apple target decomposition for C, Swift, and Apple host linking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AppleTarget {
-    pub sdk: &'static str,
-    pub clang_system: &'static str,
-    pub swift_system: &'static str,
-    pub min_env: &'static str,
-    pub default_min: &'static str,
-    pub simulator: &'static str,
-}
-
-pub fn apple_target(target: &str) -> Result<AppleTarget, String> {
-    match target {
-        t if t.ends_with("-darwin") => Ok(AppleTarget {
-            sdk: "macosx",
-            clang_system: "macosx",
-            swift_system: "macos",
-            min_env: "MACOSX_DEPLOYMENT_TARGET",
-            default_min: "14.0",
-            simulator: "",
-        }),
-        t if t.ends_with("-ios-sim") => Ok(AppleTarget {
-            sdk: "iphonesimulator",
-            clang_system: "ios",
-            swift_system: "ios",
-            min_env: "IPHONEOS_DEPLOYMENT_TARGET",
-            default_min: "16.0",
-            simulator: "-simulator",
-        }),
-        t if t.ends_with("-ios") => Ok(AppleTarget {
-            sdk: "iphoneos",
-            clang_system: "ios",
-            swift_system: "ios",
-            min_env: "IPHONEOS_DEPLOYMENT_TARGET",
-            default_min: "16.0",
-            simulator: "",
-        }),
-        t if t.ends_with("-watchos-sim") => Ok(AppleTarget {
-            sdk: "watchsimulator",
-            clang_system: "watchos",
-            swift_system: "watchos",
-            min_env: "WATCHOS_DEPLOYMENT_TARGET",
-            default_min: "26.0",
-            simulator: "-simulator",
-        }),
-        t if t.ends_with("-watchos") => Ok(AppleTarget {
-            sdk: "watchos",
-            clang_system: "watchos",
-            swift_system: "watchos",
-            min_env: "WATCHOS_DEPLOYMENT_TARGET",
-            default_min: "26.0",
-            simulator: "",
-        }),
-        other => Err(format!("compiled app code does not target {other}")),
-    }
-}
-
-pub fn apple_triple(target: &str, system: &str, minimum: &str, simulator: &str) -> String {
-    let arch = target
-        .split('-')
-        .next()
-        .unwrap_or_default()
-        .replace("aarch64", "arm64");
-    format!("{arch}-apple-{system}{minimum}{simulator}")
-}
-
-pub fn xcrun_sdk_path(sdk: &str) -> Result<PathBuf, String> {
-    let output = Command::new("xcrun")
-        .args(["--sdk", sdk, "--show-sdk-path"])
-        .output()
-        .map_err(|e| format!("xcrun --sdk {sdk} --show-sdk-path: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "xcrun --sdk {sdk} --show-sdk-path:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    Ok(PathBuf::from(
-        String::from_utf8_lossy(&output.stdout).trim(),
-    ))
-}
-
 /// Computes a 64-bit FNV-1a stamp over string keys, file metadata (`path`, canonical path, size,
 /// mtime — without reading large binaries or spawning subprocesses), and source file bytes.
 pub(crate) fn fingerprint(
@@ -1182,6 +918,10 @@ pub struct Built {
     pub files: Vec<PathBuf>,
     /// Extra linker flags (e.g. `-framework Accelerate`, `-lm`) requested in `app.json`.
     pub link_flags: Vec<String>,
+    /// SwiftPM resource `.bundle` directories to copy into the app bundle.
+    pub resource_bundles: Vec<PathBuf>,
+    /// Selected `.framework` slices from SwiftPM `.xcframework` binary targets.
+    pub frameworks: Vec<PathBuf>,
 }
 
 struct PreparedRust {
@@ -1222,6 +962,7 @@ impl Package<'_> {
             Language::Blood => self.build_blood(&source, release),
             Language::Swift => self.build_swift(release, &source),
             Language::Kotlin => self.build_kotlin(release, &source),
+            Language::Alien => self.build_alien(&source, release),
         }
     }
 
@@ -1303,6 +1044,9 @@ impl Package<'_> {
                 Language::Kotlin => {
                     self.check_kotlin(&source, release)?;
                 }
+                Language::Alien => {
+                    self.check_alien(&source)?;
+                }
             }
         }
         Ok(())
@@ -1345,6 +1089,7 @@ impl Package<'_> {
         )?;
         let types_src = codegen::render_types_crate(plans, &decl, &direct_surface)?;
         write_changed(&types_dir.join("src/lib.rs"), &types_src)?;
+        codegen_packages::prepare_rust_crate(&package, &app, &sdk_path, plans)?;
 
         // Validate and merge optional `<app>/Cargo.toml` and sync `<app>/Cargo.lock`.
         let author = cargo_toml::load(&app)?;
@@ -1461,6 +1206,8 @@ impl Package<'_> {
             library,
             files,
             link_flags: Vec::new(),
+            resource_bundles: Vec::new(),
+            frameworks: Vec::new(),
         })
     }
 }

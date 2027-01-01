@@ -54,6 +54,10 @@ impl SourceMap {
         selected: bool,
     ) -> Result<(), Vec<CompileError>> {
         let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
+        if let Some(error) = crate::module_targets::kept_mutation_refusal(plan, target, Some(self))
+        {
+            return Err(vec![error]);
+        }
         let sites = &map.sites;
         let mut errors = image_refusals(full, target, Some(map));
         errors.extend(crate::dials::refusals(full, target, Some(map)));
@@ -67,6 +71,11 @@ impl SourceMap {
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
         errors.extend(crate::surface_colors::refusals(full, target, Some(map)));
         if selected {
+            errors.extend(crate::module_targets::visible_visits_refusal(
+                plan,
+                target,
+                Some(self),
+            ));
             check_tilts(plan, target, Some(self), &mut errors);
             check_window_placement(plan, target, Some(self), &mut errors);
             check_sidebar(plan, target, Some(self), &mut errors);
@@ -86,7 +95,7 @@ impl SourceMap {
         {
             errors.push(Self::return_default_error(target, span));
         }
-        errors.extend(crate::module_targets::detent_change_refusal(
+        errors.extend(crate::module_targets::event_target_refusal(
             full,
             target,
             Some(map),
@@ -249,7 +258,21 @@ impl SourceMap {
         if target == "web" {
             return self.resolve_refusals(errors);
         }
-        if matches!(target, "ios" | "macos" | "android") {
+        if target == "windows" {
+            for (&call, &span) in &sites.share_pictures {
+                if !skips_share(full, call, target, !reads.is_empty()) {
+                    errors.push(refusal(
+                        "share-file-target",
+                        span,
+                        "`windows` cannot share a picture of an element yet. Share it only where \
+                         the `canSharePictures` field of `exactPage()` is true, or share an app \
+                         file or text."
+                            .into(),
+                    ));
+                }
+            }
+        }
+        if matches!(target, "ios" | "macos" | "android" | "windows") {
             let mut unavailable = BTreeSet::new();
             let mut denied = BTreeSet::new();
             for (&call, paths) in &sites.share_files {
@@ -260,7 +283,9 @@ impl SourceMap {
                     unavailable.extend(paths.iter().map(|(span, _)| *span));
                 } else {
                     for (span, path) in paths {
-                        if !crate::grants::share_permitted(&reads, path) {
+                        if !crate::grants::share_permitted(&reads, path)
+                            || target == "windows" && !path.starts_with("app:/data/")
+                        {
                             denied.insert(*span);
                         }
                     }
@@ -277,12 +302,16 @@ impl SourceMap {
                     ),
                 ));
             }
+            let roots = match target {
+                "windows" => "`app:/data`",
+                _ => "`app:/data`, `app:/cache` or `app:/tmp`",
+            };
             for span in denied {
                 errors.push(refusal(
                     "share-file-target",
                     span,
                     format!(
-                        "`{target}` needs an app file under `app:/data`, `app:/cache` or `app:/tmp` \
+                        "`{target}` needs an app file under {roots} \
                          with a matching `fs.read` grant in app.json. Add a line such as \
                          `fs.read app:/data` to `grants`, or share the contents with `text=`."
                     ),
@@ -478,7 +507,7 @@ impl SourceMap {
             ));
         }
         use exact_plan::EventKind::{Focusin, Focusout, Press};
-        if target != "macos"
+        if !matches!(target, "macos" | "ios")
             && plan
                 .handlers
                 .iter()
@@ -521,7 +550,7 @@ impl SourceMap {
                         .or_else(|| self.node(index).map(|(_, (s, _))| s))
                     {
                         errors.push(refusal("lower-attr-tag", span, format!(
-                                "`{target}` cannot deliver `{name}` from a non-field control. Select the pane explicitly with `press` or target macOS or web."
+                                "`{target}` cannot deliver `{name}` from a non-field control. Select the pane explicitly with `press` or target iOS, macOS or web."
                             )));
                     }
                 }

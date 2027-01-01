@@ -84,10 +84,12 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
-        self.state_only_scene = (!navigation || self.account_view) && plan.has_restoration_state();
+        self.state_only_scene = (self.local_collection && navigation)
+            || (!navigation || self.account_view) && plan.has_restoration_state();
         self.handoff = plan.publishes_handoff();
         self.restoration_lookup = navigation
             && !self.account_view
+            && !self.local_collection
             && exact_core_plan::native_tables::restoration_resources(plan)
                 .next()
                 .is_some();
@@ -113,6 +115,8 @@ impl SwiftHooks {
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
         self.alert_default = reloadable || selection::alert_default(plan);
+        self.shortcut_only = reloadable
+            || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut");
         self.menu_commands = reloadable || selection::menu_commands(plan);
         self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.icon_rows = reloadable || selection::icon_rows(plan);
@@ -122,6 +126,8 @@ impl SwiftHooks {
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
+        self.combobox = reloadable || selection::combobox(plan);
+        self.glass_unions = reloadable || exact_core_plan::glass_unions(plan);
         self.window_rotors = reloadable || exact_core_plan::window_rotors(plan);
         self.select_system_actions(plan, reloadable);
         self.access_focus = reloadable || selection::accessibility_focus(plan);
@@ -157,8 +163,11 @@ impl SwiftHooks {
         self.sheet_stops = self.live_routes()
             || sheets && exact_core_plan::native_tables::limits_sheet_stops(plan);
         self.route_sheet_sizes = plan.sheet_sizes().collect();
-        self.window_split_acceptance =
-            navigation && development && self.route_split && !self.account_view;
+        self.window_split_acceptance = navigation
+            && development
+            && self.route_split
+            && !self.account_view
+            && !self.local_collection;
         self.menu_interactions |= dynamic_core;
     }
 
@@ -176,10 +185,27 @@ impl SwiftHooks {
         self.window_host && self.route_split && self.pane_choice
     }
 
+    pub(crate) fn attach_scene_fixture(
+        &self,
+        app: &str,
+        simulator_checks: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        sources.swift(
+            app == "notebook-scenes"
+                && simulator_checks
+                && self.local_collection
+                && self.account_windows
+                && self.test_identifiers,
+            "tool/tests/origin/Scenes",
+        );
+    }
+
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
         sources.swift(
-            self.state_only_scene || (self.window_host && !self.account_view),
+            self.state_only_scene
+                || (self.window_host && !self.account_view && !self.local_collection),
             "restoration/SceneRecord",
         );
         sources.swift(
@@ -195,8 +221,16 @@ impl SwiftHooks {
                 "swift",
                 &["Navigation", "BackStack", "ModalPresent", "PageOrigin"],
             );
+            sources.swift(self.local_collection, "origin/OriginLinks");
             sources.swift(self.back_history, "swift/HistoryPop");
-            sources.swift(!self.account_view, "swift/WindowHost");
+            sources.swift(
+                !self.account_view && !self.local_collection,
+                "swift/WindowHost",
+            );
+            sources.swift(
+                self.local_collection && self.account_windows,
+                "origin/OriginScenes",
+            );
             if self.restoration_lookup {
                 sources.group(
                     "restoration",
@@ -287,6 +321,11 @@ impl SwiftHooks {
             || self.native_tab_bar && selection::tab_menus(plan)
             || self.context_events && selection::context_menu_actions(plan);
         self.select_menus(out, sources, chrome, menus, contexts);
+        if menus && self.images {
+            out.push_str(super::super::images::menu_picture_swift(
+                reloadable || selection::menu_pictures(plan),
+            ));
+        }
         self.list_menus =
             menus && contexts && (reloadable || exact_core_plan::lists::uses_menu(plan));
         if self.list_menus {
@@ -490,6 +529,10 @@ impl SwiftHooks {
         sources.swift(
             simulator && development && app == "keyboard-focus",
             "tool/tests/accessibility/KeyboardFocus",
+        );
+        sources.swift(
+            simulator && matches!(app, "combobox-palette" | "combobox-probe"),
+            "tool/tests/accessibility/ComboWitness",
         );
         let accessibility_fixture = matches!(
             app,

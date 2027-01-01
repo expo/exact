@@ -1,5 +1,44 @@
 use super::*;
 
+pub(in crate::desktop) struct Channels {
+    pub open_web: Box<dyn Fn(String) + Send>,
+    pub opening: Option<exact_core_plan::lists::program::Handoff>,
+    pub scale: i32,
+    /// The presenter draws every box, so the ground stays one colour.
+    pub whole: bool,
+    pub drain_on_close: bool,
+    #[cfg(feature = "event-streams")]
+    pub streams: String,
+    pub settings: Option<settings::Store>,
+    pub seen: appearance::Seen,
+    /// Where to ask how the display is turned. A window without GTK takes no app that reads it.
+    pub turns: Option<turn::Door>,
+    pub entry: LaunchUrl,
+    #[cfg(feature = "commands")]
+    pub commands: bool,
+    #[cfg(feature = "commands")]
+    pub port: Option<windows::Port>,
+    #[cfg(feature = "app-code")]
+    pub platform_main: Option<crate::app_code::DesktopPlatformMainHook>,
+    pub input: Sender<Action>,
+    pub events: Receiver<Action>,
+    pub frames: UnboundedSender<Result<Frame, String>>,
+    #[cfg(feature = "sounds")]
+    pub speaker: sound::Speaker,
+}
+
+impl Channels {
+    /// Follow the turns of the display for an app whose plan reads them, and only then connect to
+    /// its server. Call this before the first page opens, so that its first requests know the turn.
+    pub fn follow_turns(&mut self, plan: &exact_plan::Plan) {
+        if exact_core_plan::plan_reads_orientation(plan) {
+            if let Some(door) = self.turns.take() {
+                self.seen.turn = door.follow();
+            }
+        }
+    }
+}
+
 pub(in crate::desktop) const PIXEL_LIMIT: i32 = 16_777_216;
 
 pub(in crate::desktop) fn dimensions(w: i32, h: i32) -> Result<(u32, u32), String> {
@@ -44,8 +83,14 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     #[cfg(feature = "facts")] installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
     #[cfg(feature = "activities")] activities: Option<Box<activity::Service>>,
 ) -> Result<(), String> {
+    #[cfg(feature = "app-code")]
+    if let Some(hook) = channels.platform_main.take() {
+        calls.attach_platform_main(hook);
+    }
     #[cfg(feature = "commands")]
     let mut focused = (channels.commands && api::reads_page(&plan)).then_some(false);
+    #[cfg(all(not(feature = "commands"), feature = "app-code-life"))]
+    let mut focused: Option<bool> = None;
     #[cfg(feature = "commands")]
     let mut early = Vec::new();
     // Resolve fonts and fixed image reductions while GTK opens the window.
@@ -63,7 +108,7 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
             Ok(action @ (Action::Appearance(_) | Action::Screen(_))) => {
                 channels.seen.hear(&action);
             }
-            #[cfg(feature = "commands")]
+            #[cfg(any(feature = "commands", feature = "app-code-life"))]
             Ok(Action::Active(value)) => focused = Some(value),
             #[cfg(feature = "commands")]
             Ok(Action::Open(epoch, url)) => early.push((epoch, url)),
@@ -93,6 +138,13 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
         // Attach after installing the store so the engine can share it across windows.
         if let Some(store) = &channels.settings {
             engine.set_root_settings(store.clone());
+            if let Some(app) = &store.kept {
+                let input = channels.input.clone();
+                app.register_window(id, None, move || {
+                    let _ = input.send(Action::Wake);
+                });
+                engine.share_kept(app.clone());
+            }
         }
         // The first requests can depend on what the window reports.
         let now = engine.viewport_sample().preferences;
@@ -150,6 +202,20 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     else {
         return Ok(());
     };
+    #[cfg(feature = "app-code-life")]
+    let mut calls = calls;
+    #[cfg(feature = "app-code-life")]
+    {
+        #[cfg(feature = "tray")]
+        let starts_hidden = channels.entry.at_login() && api::status_item(&plan);
+        #[cfg(not(feature = "tray"))]
+        let starts_hidden = false;
+        if starts_hidden {
+            calls.window_active(false);
+        } else if let Some(active) = focused {
+            calls.window_active(active);
+        }
+    }
     let mut host: Host<_, H> = Host::start_measured(
         plan,
         start,

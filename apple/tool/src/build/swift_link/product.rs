@@ -187,18 +187,25 @@ pub(super) fn link_and_finalize(
     }
     if let Some(object) = &ctx.uniform {
         args.push(object.display().to_string());
-        let frameworks = ["Metal", "MetalPerformanceShaders", "Accelerate"];
-        args.extend(swift_args("-framework", frameworks));
+        args.extend(swift_args("-framework", uniform::FRAMEWORKS));
     }
     let symbols_out = device_symbols(&mut args, ctx.options, action.dsym());
     let linked_app_code = app_code_build(ctx);
     if !ctx.hooks.app_code_loaded {
         if let Some(code) = &linked_app_code {
-            let (objects, flags) = code
-                .objects_with_debug(!development, symbols_out.is_some())
+            let linked = code
+                .objects_with_assets_and_debug(!development, symbols_out.is_some())
                 .map_err(Failure::check)?;
-            args.extend(objects.iter().map(|path| path.display().to_string()));
-            args.extend(flags);
+            args.extend(linked.objects.iter().map(|path| path.display().to_string()));
+            args.extend(linked.link_flags);
+            code.stage_assets(
+                &linked.resource_bundles,
+                &linked.frameworks,
+                ctx.bundle,
+                ctx.triple,
+                &mut args,
+            )
+            .map_err(Failure::check)?;
         }
     }
     sdui::link_if_selected(&root(), ctx.hooks.sdui, simulator, ctx.out, &mut args)?;
@@ -317,6 +324,7 @@ pub(super) fn link_and_finalize(
         hooks.resident, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
         hooks.app_http && (hooks.ibex_carrier || !hooks.app_code) && hooks.has_script_background_tasks(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_code && hooks.app_services.any(), "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
+        hooks.app_code && hooks.app_services.streams, "compiled app streams", "StreamFramePacer.swift" => ["ExactStreamFramePacer", "exact_mac_calls_pump_frame"];
         hooks.app_code && hooks.app_services.transfers, "compiled app background transfers", "LibraryHttpTransfers.swift" => ["LibraryBackgroundTransferManager", "exactHandleLibraryBackgroundURLSession"];
         hooks.app_code && hooks.app_services.sockets, "compiled app WebSockets", "LibrarySockets.swift" => ["LibrarySocketsPool", "exact_library_sockets_install"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
@@ -326,11 +334,13 @@ pub(super) fn link_and_finalize(
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];
         hooks.widget_back, "a native bar with navigationBack and widget history", "WidgetBack.swift" => ["WidgetBack"];
         hooks.material, "glass/materials", "GlassHost.swift" => ["GlassHost"];
+        hooks.glass_unions, "-exact-glass-union", "GlassUnions.swift" => ["GlassUnions", "exact_snapshot_glass_union"];
         hooks.progressive_blur, "a progressive blur", "ProgressiveBlur.swift" => ["ProgressiveBlur"];
         hooks.box_shadow, "shadows", "BoxShadowHost.swift" => ["BoxShadowHost"];
         hooks.alpha_shadow, "alpha shadows", "AlphaShadows.swift" => ["alphaShadow", "AlphaShadow.update"];
         hooks.transform, "box transforms", "TransformHost.swift" => ["TransformHost"];
         hooks.box_transforms, "a box transform list", "BoxList.swift and ListHit.swift" => ["boxListMatrix", "boxPoint"];
+        hooks.box_tilts, "a tilt in a transform list", "BoxTilt.swift" => ["collapsedProjection"];
         hooks.list_transitions, "a transition of a transform list", "ListTransition.swift" => ["transitionList", "ListPath"];
         hooks.scroll_edge, "scroll-edge effects", "ScrollEdgeHost.swift" => ["ScrollEdgeHost"];
         ctx.own.config.list_selection, "list selection", "ListSelection.swift" => [SELECTION_GESTURE];
@@ -384,17 +394,20 @@ pub(super) fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
-    if ctx.own.config.app_services.secrets {
-        if let Some(desc) = ctx
+    if ctx.hooks.app_code || ctx.own.config.app_services.any() {
+        if let Some(perms) = ctx
             .manifest
             .json
-            .pointer("/apple/permissions/NSFaceIDUsageDescription")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
+            .pointer("/apple/permissions")
+            .and_then(|v| v.as_object())
         {
-            opts.usage_descriptions
-                .entry("NSFaceIDUsageDescription".into())
-                .or_insert_with(|| desc.to_owned());
+            for (key, value) in perms {
+                if let Some(desc) = value.as_str().filter(|s| !s.trim().is_empty()) {
+                    opts.usage_descriptions
+                        .entry(key.clone())
+                        .or_insert_with(|| desc.to_owned());
+                }
+            }
         }
     }
     widgets::package(ctx, &mut opts, &entitlements)?;
@@ -423,7 +436,6 @@ pub(super) fn link_and_finalize(
     if ctx.manifest.json.get("share_target").is_some() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
-    extensions::package(ctx)?;
     watch::package(ctx, &opts, &entitlements)?;
     let product = publication::finalize_bundle(
         ctx.out,
@@ -436,6 +448,7 @@ pub(super) fn link_and_finalize(
             _ if simulator => publication::Signing::Simulator,
             _ => publication::Signing::External((entitlements, ctx.manifest, reads)),
         },
+        ctx.staged,
         exported_hooks,
         linked_app_code
             .as_ref()
@@ -507,9 +520,7 @@ pub(in crate::build) fn entitle_simulator(
             || !entitlements.associated_domains.is_empty()
             || entitlements.aps_environment.is_some()
             || !entitlements.application_groups.is_empty()
-            || entitlements
-                .devices
-                .contains_key("com.apple.developer.healthkit")
+            || !entitlements.devices.is_empty()
             || entitlements.mail_client)
     {
         account_origin::entitle(args, bundle, entitlements)?;

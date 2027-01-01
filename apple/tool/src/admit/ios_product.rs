@@ -1,5 +1,10 @@
 use super::*;
 
+pub(crate) const COLLECTION_CALL_WINDOW: (&str, &str) = (
+    "A collection with callEvents requires one iOS window.",
+    "Remove openWindow and links that open new windows, or remove callEvents.",
+);
+
 pub(crate) const CONFIRM_LEAVE_REFUSAL: (&str, &str) = (
     "`-exact-confirm-leave` needs a standalone UIKit session.",
     "Keep the pending move in root state and apply it on Discard.",
@@ -66,6 +71,15 @@ pub fn check_ios_bundles(
     })?;
     let manifest = manifest.for_ios();
     let mut refusals = Vec::new();
+    if manifest.json["renderer"] == "uniform" {
+        if let Some(message) = uniform_stroke_refusal(plan) {
+            refusals.push(app_error(
+                Some("style.text_stroke".into()),
+                message.into(),
+                None,
+            ));
+        }
+    }
     if let Err(message) = fresh_entry(plan, &manifest.json) {
         refusals.push(app_error(
             Some("start_url".into()),
@@ -227,18 +241,19 @@ pub fn check_ios_bundles(
         check(classify::unlinked_atom_faces(plan));
         check(classify::unlinked_orientationlock(plan));
         check(classify::unlinked_pane_choice(plan));
+        check(classify::unlinked_visible_visits(plan));
         check(classify::unlinked_inspector_width(plan));
         check(classify::unlinked_sidebar(plan));
         check(classify::unlinked_reader(plan));
     }
-    if account
+    if is_origin
         && links_incoming_calls(plan)
         && exact_apple_stamp::plist::supports_multiple_scenes(plan)
     {
         refusals.push(app_error(
             Some("modules.send".into()),
-            "Account callEvents requires one iOS window.".into(),
-            Some("Remove openWindow or remove callEvents.".into()),
+            COLLECTION_CALL_WINDOW.0.into(),
+            Some(COLLECTION_CALL_WINDOW.1.into()),
         ));
     }
     if is_origin {
@@ -356,10 +371,14 @@ pub fn check_ios_bundles(
         });
     }
     let mut advice = PurposeAdvice {
-        unused: manifest.json["apple"]["permissions"]
-            .as_object()
-            .map(|entries| entries.keys().cloned().collect())
-            .unwrap_or_default(),
+        unused: if exact_library_build::file(app_dir).is_some() {
+            Vec::new()
+        } else {
+            manifest.json["apple"]["permissions"]
+                .as_object()
+                .map(|entries| entries.keys().cloned().collect())
+                .unwrap_or_default()
+        },
         short: Vec::new(),
     };
     let mut requests = local::legacy_requests(plan, exact_module_schema::Target::Ios);
@@ -385,6 +404,7 @@ pub fn check_ios_bundles(
         refusals.extend(
             classify::unlinked_video_poster(plan)
                 .into_iter()
+                .chain(classify::unlinked_video_cuts(plan))
                 .chain(classify::unlinked_automatic_picture(plan))
                 .map(|(key, m)| app_error(Some(key.into()), m.into(), Some(m.into()))),
         );
@@ -409,10 +429,27 @@ pub fn check_ios_bundles(
     }
     .filter(is_new);
     let info_keys = exact_apple_stamp::plist::ios_info_keys(&manifest.json);
+    let swift_entitlements =
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "ios", "entitlements");
+    let has_watch = manifest.watch().ok().flatten().is_some()
+        || manifest.json["code"]["swift"].get("watchos").is_some();
+    let watch_info_err = if has_watch {
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "watchos", "infoPlist").err()
+    } else {
+        None
+    };
+    let watch_entitlements_err = if has_watch {
+        exact_apple_stamp::plist::swift_code_dict(&manifest.json, "watchos", "entitlements").err()
+    } else {
+        None
+    };
     let mut transport = None;
     let invalid = [
         ("host.ios.backgroundModes", mode_error),
         ("host.ios.infoPlist", info_keys.err()),
+        ("code.swift.entitlements", swift_entitlements.err()),
+        ("code.swift.watchos.infoPlist", watch_info_err),
+        ("code.swift.watchos.entitlements", watch_entitlements_err),
     ];
     if invalid.iter().any(|(_, message)| message.is_some()) {
         for (key, message) in invalid {

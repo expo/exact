@@ -10,11 +10,21 @@ func installLibraryServices(_ raw: UnsafeMutableRawPointer, _ presenter: AnyObje
   NSNull()
 }
 func closeLibraryServices(_ services: AnyObject?) {}
+func makeLibraryStreamPacer(_ presenter: AnyObject?) -> AnyObject? { nil }
+func scheduleLibraryStreamFrame(
+  _ pacer: AnyObject?, _ worker: UnsafeMutableRawPointer, _ flush: @escaping @MainActor () -> Bool
+) {}
+func cancelLibraryStreamFrame(_ pacer: AnyObject?) {}
+func pumpLibraryStreamFrame(_ worker: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer)
+  -> Bool
+{ true }
+func hasPendingLibraryLatestStream(_ worker: UnsafeMutableRawPointer) -> Bool { false }
 func installIbexSockets(_ raw: UnsafeMutableRawPointer) {}
 let hasAppCode = false
 func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }
 
 final class SessionView: UIView {
+  var session: UnsafeMutableRawPointer? { nil }
   func transferIbexImports(_: UnsafeMutableRawPointer?) -> Bool { false }
   func dispatchIbexImports() {}
   func refuse(_ reason: String) { fatalError(reason) }

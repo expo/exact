@@ -232,6 +232,7 @@ preview "Sample"(setup="probe/seed:memory"):
         "dev.exact.probe".into(),
         "<plist/>",
         publication::Signing::External((entitlements, &Default::default(), false)),
+        &Default::default(),
         &hooks,
         None,
     )
@@ -482,6 +483,7 @@ import Foundation
     let mut swiftc = strings(&["swiftc", "-parse-as-library", "-swift-version", "5", "-I"]);
     swiftc.extend([path(dir), "-I".into(), path(&include)]);
     swiftc.extend(["-import-objc-header".into(), path(&bridge), path(&carrier)]);
+    swiftc.push(path(&apple.join("transport/RequestProof.swift")));
     swiftc.extend([path(&harness), path(&stub_o), "-o".into(), bin.clone()]);
     run("xcrun", &swiftc).unwrap();
     let out = run(&bin, &[path(dir)]).unwrap();
@@ -684,6 +686,7 @@ fn run_by_device_recipe(command: &str) {
 #[test]
 #[ignore = "compiles the engine by the device recipe and reads retired instructions; run alone"]
 fn the_shipping_engine_keeps_its_deciding_bounds() {
+    core_product::dynamic_recipe_compiles_the_engine_on_the_host();
     run_by_device_recipe(
         "cargo test --locked --release -p exact-core-cost --test deciding -- --ignored --skip hold_for_profile --test-threads=1 --nocapture",
     );

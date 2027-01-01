@@ -25,6 +25,8 @@ pub(super) use surfaces::SurfaceCommand;
 pub struct Capability {
     pub(super) record: WorkCapability,
     pub picture: Option<Picture>,
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    pub(super) kept_mutation: bool,
     info: CapabilityInfo,
     stamp: reply_authority::ReplyStamp,
 }
@@ -34,9 +36,32 @@ impl Capability {
         self.record.ticket()
     }
 
+    /// Only a machine Start mints a kept mutation attempt.
+    pub fn is_kept_mutation(&self) -> bool {
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        return self.kept_mutation;
+        #[cfg(not(all(exact_kept_mutations, not(exact_core_no_std))))]
+        false
+    }
+
+    #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+    pub(super) fn same_issue(&self, other: &Self) -> bool {
+        self.record == other.record && self.info == other.info && self.stamp == other.stamp
+    }
+
     pub fn info(&self) -> CapabilityInfo {
         self.info.clone()
     }
+}
+
+/// What the renderer of a document asks about the reads of its engine.
+#[cfg(feature = "ssr")]
+#[derive(Default)]
+pub struct DocumentReads {
+    /// Why the last reply gave no value, with the message that the page does not show.
+    pub failure: Option<exact_core_plan::WorkFailure>,
+    /// The requests with an argument that is not finite.
+    non_finite: BTreeSet<Ticket>,
 }
 
 /// A committed clipboard text.
@@ -91,6 +116,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The milliseconds the source of `cap`'s live request allows, for a host that would
     /// otherwise stop the transfer sooner. The engine ends the request itself.
     pub fn request_limit(&self, cap: &Capability) -> Option<u32> {
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if let Some(limit) = self.kept_limit(cap.ticket()) {
+            return self.check_reply_admitted(cap).ok().map(|_| limit);
+        }
         if !self.plan.has_timeouts() {
             return None;
         }
@@ -134,6 +163,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         verdict
     }
 
+    /// Whether a released request has only finite arguments. A document must fail any other.
+    #[cfg(feature = "ssr")]
+    pub fn asks_finite(&self, cap: &Capability) -> bool {
+        let document = self.document.as_ref();
+        document.is_none_or(|document| !document.non_finite.contains(&cap.info.ticket))
+    }
+
     #[cfg(feature = "ssr")]
     pub fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict {
         if !DATA {
@@ -164,6 +200,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         self.check_reply_admitted(cap).ok()?;
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if cap.is_kept_mutation() {
+            let epoch = self.reply_epoch.as_ref()?;
+            if epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
+                Some((ticket, Verdict::Queued))
+            }) != Verdict::Queued
+            {
+                return None;
+            }
+            return self.kept_source(cap.ticket()).map(HttpOwner::Mutation);
+        }
         let session = self.session.as_ref()?;
         if !session.is_http(cap.record) {
             return None;
@@ -202,6 +249,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         for mut issued in work {
             let mut cap = self.capability(issued.capability);
             cap.picture = issued.work.picture();
+            #[cfg(feature = "ssr")]
+            if let Some(document) = self.document.as_mut().filter(|_| !issued.work.finite) {
+                document.non_finite.insert(cap.info.ticket);
+            }
             if !issued.work.forced && issued.work.request.method == "GET" {
                 self.attach_validators(&cap, &mut issued.work.request.headers);
             }
@@ -218,6 +269,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_live_streams)]
             self.divert_stream(&mut out);
         }
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        out.extend(self.kept_work());
         out
     }
 
@@ -388,12 +441,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         let session = self.session.as_ref()?;
-        let (at_ms, _) = session.due_for_clock(self.timing.clock.is_some())?;
-        Some(Deadline {
-            at_ms,
-            now_ms: session.now(),
-            tolerance_ms: 0.,
-        })
+        let deadline = session
+            .due_for_clock(self.timing.clock.is_some())
+            .map(|(at_ms, _)| Deadline {
+                at_ms,
+                now_ms: session.now(),
+                tolerance_ms: 0.,
+            });
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        return self
+            .kept_deadline()
+            .into_iter()
+            .chain(deadline)
+            .min_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
+        #[cfg(not(all(exact_kept_mutations, not(exact_core_no_std))))]
+        deadline
     }
 
     pub fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
@@ -640,6 +702,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     *through = at;
                     halted = true;
                 }
+                // So is the end of an awaited motion that a timer starts.
+                #[cfg(all(exact_engine_development, exact_motion_results))]
+                if seek.is_some() && engine.next_motion_end().is_some_and(|end| end < *through) {
+                    *through = at;
+                    halted = true;
+                }
                 #[cfg(exact_engine_development)]
                 if let Some((old, handler)) = details {
                     let input = Detail {
@@ -740,6 +808,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .expect("selected data carrier")
             .issue_for_owner(self.view.scene.session(), record.ticket(), record.ticket());
         Capability {
+            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+            kept_mutation: false,
             picture: None,
             record,
             info,
@@ -762,6 +832,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (Some(session), Some(epoch)) = (&self.session, &self.reply_epoch) else {
             return Err(Verdict::StaleGeneration);
         };
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if !self.retired && self.kept_admits(cap) {
+            return Ok(());
+        }
         let verdict = epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
             let verdict = match stream.unwrap_or_else(|| session.work_state(cap.record)) {
                 TicketState::Live => Verdict::Queued,
@@ -877,6 +951,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Err(verdict) = self.admit(cap, None) {
             return empty(verdict);
         }
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        if self.kept_limit(cap.ticket()).is_some() {
+            if let Some(reply) = reply {
+                self.end_kept(cap.ticket(), reply);
+            }
+            self.poll_kept();
+            return empty(Verdict::Accepted);
+        }
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         let Some(session) = self.session.as_mut() else {
@@ -938,6 +1020,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .as_mut()
             .map(|r| core::mem::take(&mut r.decoder))
             .unwrap_or_default();
+        #[cfg(feature = "ssr")]
+        let status = http
+            && matches!(&reply, Some(Reply::Response { status, .. }) if !(200..300).contains(status));
         let answer = match (http, reply) {
             (true, Some(Reply::Response { status, body, .. })) if (200..300).contains(&status) => {
                 session.http_answer(cap.record, &body)
@@ -962,15 +1047,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .map_or_else(String::new, |failure| {
                             (failure.http_reason)(&self.plan, row, &body)
                         });
-                    let message = format!("{source}: HTTP {status} from {origin}");
-                    let mut failure = WorkFailure::new("error", &message, &reason);
+                    let named = exact_plan::authored_source(source);
+                    let message = format!("{named}: HTTP {status} from {origin}");
+                    let code = if matches!(target, WorkTarget::Mutation { .. })
+                        && matches!(status, 502 | 504)
+                        && reason.is_empty()
+                    {
+                        "unknown"
+                    } else {
+                        "error"
+                    };
+                    let mut failure = WorkFailure::new(code, &message, &reason);
                     failure.1 = refused;
                     Err(failure)
                 }
             }
             (true, Some(Reply::Failed { kind, message })) => {
                 let code = match kind {
-                    FailureKind::Network => "offline",
+                    FailureKind::Network if matches!(target, WorkTarget::Mutation { .. }) => {
+                        "unknown"
+                    }
+                    FailureKind::Network | FailureKind::Unsent => "offline",
                     FailureKind::Timeout => "timeout",
                     FailureKind::Refused => "refused",
                     FailureKind::Status | FailureKind::Decode => "error",
@@ -1086,10 +1183,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(WorkFailure::new("error", &why, ""))
             }
         };
+        // A message can name parts of the server. The browser builds the one of an HTTP status
+        // itself, from the declared source.
         #[cfg(feature = "ssr")]
-        {
-            self.reply_failure = answer.as_ref().err().cloned();
-        }
+        let answer = match &mut self.document {
+            Some(document) => {
+                document.failure = answer.as_ref().err().cloned();
+                answer.map_err(|failure| {
+                    if status {
+                        failure
+                    } else {
+                        failure.without_message()
+                    }
+                })
+            }
+            None => answer,
+        };
         #[cfg(exact_live_reads)]
         if let Some(reading) = &mut reading {
             let answer = answer.as_ref().ok();

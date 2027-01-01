@@ -49,7 +49,7 @@ use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 use symbols::{check_dynamic_colour_symbols, exports, parse_nm_symbol_line};
 pub(crate) use symbols::{no_naga_symbols, no_wgsl_payload};
-pub(crate) use version::adaptive_icon;
+pub(crate) use version::{adaptive_icon, stage_play_icons};
 pub use version::{draws_uniformly, hybrid_settings, record_icons, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
@@ -486,7 +486,7 @@ fn valid_asset_path(rel: &str, extensions: &[&str]) -> bool {
 #[cfg(any(windows, test))]
 pub(crate) mod package;
 
-/// Sign a plain hybrid stage with a fresh test key and publish only after verification.
+/// Sign a plain hybrid stage with the user's test key and publish only after verification.
 #[cfg(windows)]
 pub use package::{check_resource_plan, package_hybrid, package_hybrid_to};
 
@@ -668,7 +668,7 @@ fn verify_folder(
                 sizes.resources += len;
                 continue;
             }
-            KEEP => {
+            KEEP | crate::app_code_aars::RECEIPT_ASSET => {
                 item.stored_asset("aapt2 -0 .json")?;
                 sizes.resources += len;
                 continue;
@@ -866,7 +866,6 @@ fn verify_folder(
     let resource_inventory = payload(INVENTORY);
     let vectors_bytes = payload(HYBRID_VECTORS);
     let ibc_bytes = payload(HYBRID_IBC);
-    resources.verify(resource_inventory, modules)?;
 
     // Validate canonical contiguous DEX numbering (classes.dex, classes2.dex, ...) and every DEX
     // entry up front, collecting all defined classes (P13 fail-closed).
@@ -875,6 +874,14 @@ fn verify_folder(
     for &(_, dex) in &dex_entries {
         game::collect_dex_classes(dex, &mut dex_classes)?;
     }
+    let kotlin_aars = crate::app_code_aars::parse_and_verify_resources(
+        payload(crate::app_code_aars::RECEIPT_ASSET),
+        options.app_dir.as_deref(),
+        &dex_classes,
+        resources,
+        resource_inventory,
+        modules,
+    )?;
 
     #[cfg(any(windows, test))]
     if options.precompiled_host || options.from_host_jars {
@@ -917,6 +924,9 @@ fn verify_folder(
         ])
     })?;
     let mut recorded = native_views::push::recorded(&decoded_plan);
+    if dex_classes.contains(native_views::sharing::TARGET_CLASS) {
+        recorded.insert(native_views::sharing::TARGET_ID);
+    }
     // Without app.json the APK's release record identifies the optional provider.
     let google = local::uses_sign_in(&decoded_plan, "google");
     if let Some(app) = options.app_dir.as_deref() {
@@ -1107,10 +1117,12 @@ fn verify_folder(
     // Dynamic NEEDED and packaged `.dynsym` JNI export checks on stored ELF libraries.
     let android_dyn = tools.needed(HYBRID_LIB, android_lib)?;
     check_platform_needed(HYBRID_LIB, &android_dyn)?;
-    assets::check(library_assets, payload(KEEP), |item, hash| {
+    let kaars_assets = kotlin_aars.as_ref().map(|k| &k.assets);
+    let kaars_natives = kotlin_aars.as_ref().map(|k| &k.natives);
+    assets::check_with_extra(library_assets, payload(KEEP), kaars_assets, |item, hash| {
         item.extract(hash)
     })?;
-    native::check(&natives, payload(KEEP), |name, data| {
+    native::check_with_extra(&natives, payload(KEEP), kaars_natives, |name, data| {
         tools.needed(name, data)
     })?;
     let android_dynsym = tools.dynamic_symbols(HYBRID_LIB, android_lib)?;
@@ -1326,7 +1338,6 @@ fn verify_folder(
         options.apk_version(manifest)?.verify(&tree)?;
     }
     native_extraction(&tree)?;
-    check_cleartext(&tree, expected.allow_cleartext)?;
     if draws {
         // An app whose library draws only shaders runs without Vulkan too.
         check_vulkan(
@@ -1340,12 +1351,14 @@ fn verify_folder(
         entries.contains_key(crate::activity::LOCALES),
         tools,
     )?;
-    native_views::wear::verify(&tree, expected.manifest.as_ref())?;
+    let manifest = expected.manifest.as_ref();
+    native_views::backup::verify(&tree, &entries, manifest, options.app_dir.as_deref(), tools)?;
+    native_views::wear::verify(&tree, manifest)?;
     let messaging = native_views::car::verify(
         &tree,
         entries.contains_key(native_views::car::FILE),
         resource_inventory.is_some(),
-        expected.manifest.as_ref(),
+        manifest,
         || {
             Ok((
                 tools.resource_table()?,
@@ -1360,11 +1373,11 @@ fn verify_folder(
     } else {
         tree
     };
-    let app_code_plain_http = match (options.app_dir.as_deref(), expected.manifest.as_ref()) {
+    let app_code_plain_http = match (options.app_dir.as_deref(), manifest) {
         (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
         _ => exact_grants::PlainHttp::NONE,
     };
-    native_views::network::verify_with_app_code(
+    crate::app_code_aars::verify_cleartext_and_network(
         &tree,
         &entries,
         ibc_bytes,
@@ -1373,6 +1386,8 @@ fn verify_folder(
             exact_core_plan::native_tables::video_start(&decoded_plan),
         ),
         expected.allow_cleartext,
+        options.app_dir.as_deref(),
+        kotlin_aars.as_ref(),
         |file| tools.compiled_xml(file),
     )?;
     let apk = delivery::Apk {
@@ -1387,24 +1402,15 @@ fn verify_folder(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
-    uniform::check(
-        expected.manifest.as_ref(),
-        &entries,
-        &android_exports,
-        tools,
-    )?;
+    uniform::check(manifest, &entries, &android_exports, tools)?;
     if !options.all_features || exact_core_plan::sounds_required(&decoded_plan) {
         sounds::check(&decoded_plan, &entries, tools)?;
     }
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
-    let tree = television_tree(
-        &tree,
-        &badge,
-        expected.manifest.as_ref().map(|m| m.television()),
-    )?;
+    let tree = television_tree(&tree, &badge, manifest.map(|m| m.television()))?;
     let service = dex_classes.contains("exact.android.PlaybackService");
     let background = |session| exact_core_link::android_background_playback(&decoded_plan, session);
-    let playback = background(match &expected.manifest {
+    let playback = background(match manifest {
         Some(manifest) => manifest.json["audio_session"].as_str(),
         // Only the app's folder tells the session. Without it, a plan that works without a service may lack one.
         None => (service || background(None).is_err()).then_some("playback"),
@@ -1419,7 +1425,7 @@ fn verify_folder(
     let tree = app_code::check_services(
         tree,
         &dex_classes,
-        expected.manifest.as_ref().map(|manifest| &manifest.json),
+        manifest.map(|manifest| &manifest.json),
         options.app_dir.as_deref(),
     )?;
     let tree = if rtl_locale(&decoded_plan) {
@@ -1427,17 +1433,11 @@ fn verify_folder(
     } else {
         tree
     };
-    let tree = widgets::check(
-        &tree,
-        &entries,
-        &dex_classes,
-        expected.manifest.as_ref(),
-        tools,
-    )?;
+    let tree = widgets::check(&tree, &entries, &dex_classes, manifest, tools)?;
     let (components, host, aliases) = component_tree(&tree);
     reject_if!(aliases != usize::from(local::notification_clicks(&decoded_plan)) =>
         "The private reminder tap entry must match notificationclick. Rebuild the APK.");
-    native_views::check_release_class(
+    crate::app_code_aars::verify_components_and_services(
         &dex_classes,
         modules,
         resource_inventory,
@@ -1445,6 +1445,7 @@ fn verify_folder(
         components,
         &services,
         payload(KEEP),
+        kotlin_aars.as_ref(),
     )?;
     protocol::verify(&host, HYBRID_ACTIVITY, &routes, &web, document, pushes)?;
 

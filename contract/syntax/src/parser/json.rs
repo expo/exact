@@ -72,7 +72,8 @@ impl Parser<'_> {
     pub(super) fn answer_events(&mut self, span: Span) -> R<Step> {
         self.expect_word("events")?;
         let resource = self.launch_str("answer events", "the stream resource name")?;
-        let (events, _) = self.schedule(false)?;
+        self.expect_word("with")?;
+        let (events, _) = self.schedule_items(false, true)?;
         Ok(Step::AnswerEvents {
             resource,
             events,
@@ -80,23 +81,36 @@ impl Parser<'_> {
         })
     }
 
-    /// `answer socket "<prefix>" with [at MS MESSAGE, …] [close [CODE] at MS or error at MS]`.
+    /// A schedule or a deployment that answers the frames the client sends.
     pub(super) fn answer_socket(&mut self, span: Span) -> R<Step> {
         self.expect_word("socket")?;
         let prefix = self.launch_str("answer socket", "the start of the WebSocket URL")?;
-        let (events, code) = self.schedule(true)?;
+        self.expect_word("with")?;
+        let answer = if self.at_ident("convex") {
+            self.next();
+            if !self.at_punct("{") {
+                return self.err(
+                    "syntax-expected-step",
+                    "give the Convex deployment as a JSON object",
+                );
+            }
+            let json = self.json_value(true)?;
+            if json.len() > MAX_REPLY {
+                return self.err(
+                    "syntax-expected-step",
+                    "the Convex deployment takes at most 8 MiB",
+                );
+            }
+            crate::SocketAnswer::Convex(json)
+        } else {
+            let (events, code) = self.schedule_items(true, true)?;
+            crate::SocketAnswer::Schedule { events, code }
+        };
         Ok(Step::AnswerSocket {
             prefix,
-            events,
-            code,
+            answer,
             span,
         })
-    }
-
-    /// The deliveries after `with`, and the code that closes a socket. A socket also takes text.
-    fn schedule(&mut self, socket: bool) -> R<(Vec<(u32, crate::StreamEvent)>, u16)> {
-        self.expect_word("with")?;
-        self.schedule_items(socket, true)
     }
 
     /// Parses `[at MS ITEM, ...]` and an optional trailing `close [CODE] at MS` / `error at MS`.

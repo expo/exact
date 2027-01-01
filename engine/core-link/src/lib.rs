@@ -153,6 +153,8 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         route_results: plan.has_route_results(),
         shared_answers: plan.shares_answers(),
         send_keys: plan.has_send_keys(),
+        skipped_lists: plan.has_skipped_lists(),
+        code_shapes: plan.shares_code_shapes(),
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         font_leading: exact_core_plan::font_leading(plan),
@@ -161,12 +163,13 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         decoration_ink: exact_core_plan::decoration_ink(plan),
         numerals: plan
             .bindings
-            .iter()
+            .unique_iter()
             .any(|b| b.is_style(exact_kernel_style::StyleId::ContentTransition)),
         accent_roles: predicates::follows_accent(plan),
         theme_modes: changes_colours(plan),
         confirm_leave: exact_core_plan::confirms_leave(plan),
         visit_visible: plan.covered_slot().is_some(),
+        visit_status: plan.visit_status().next().is_some(),
         swipe_groups: authored_swipes(plan),
         dials: plan.has_dials(),
         action_calls: calls_actions(plan),
@@ -267,7 +270,7 @@ fn calls_actions(plan: &Plan) -> bool {
 
 fn authored_swipes(plan: &Plan) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| exact_core_plan::swipes::authored_swipe_group(plan, &b))
 }
 
@@ -339,6 +342,13 @@ fn link_product<const EMIT: bool>(
             &NativeTables::UIKIT_WINDOW
         });
         base_links = split_readers(base_links, false);
+    } else if host == AdmissionHost::AndroidCanvas
+        && exact_core_plan::host_facts::navigation_reader(p).is_some()
+    {
+        return Err(format!(
+            "Android {}",
+            exact_core_plan::host_facts::NAVIGATION_REMEDY
+        ));
     } else if p.reads_split() {
         return Err(Plan::SPLIT_REMEDY.into());
     } else if p.visits_follow_split() {
@@ -368,11 +378,8 @@ fn link_product<const EMIT: bool>(
     native::require_presenters(p, native_target)?;
     let any = matches!(reach, Reach::Expressions | Reach::Development);
     let visible = exact_core_plan::visibility::selected(used)
-        && match host {
-            AdmissionHost::UIKit | AdmissionHost::AppKit => apple_visibility(p),
-            AdmissionHost::AndroidCanvas => canvas_visibility(p),
-            _ => false,
-        };
+        && (android || matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && canvas_visibility(p);
     let session = visible
         || reach == Reach::Expressions
         || exact_core_plan::needs_session(p, used, base_links.opcodes);
@@ -380,8 +387,10 @@ fn link_product<const EMIT: bool>(
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
     }
-    let timed_panel = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+    let apple_panel = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
         && exact_core_plan::visibility::timed(p);
+    let timed_panel =
+        apple_panel || android && visible && exact_core_plan::visibility::has_changing_panel(p);
     if any || timed_panel && exact_core_plan::visibility::fades(p) {
         out.push_str(exact_plan::code_links::VISIBILITY_KEYFRAMES);
     }
@@ -418,7 +427,7 @@ fn link_product<const EMIT: bool>(
     if dialogs
         || p.router.is_some()
         || p.bindings
-            .iter()
+            .unique_iter()
             .any(|b| exact_core_plan::out_of_flow_binding(&b))
     {
         out.push_str(exact_plan::code_links::OUT_OF_FLOW);
@@ -431,6 +440,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
+    }
+    if any || has("style.text_transform") {
+        out.push_str(exact_plan::code_links::TEXT_TRANSFORM);
     }
     if any || host == AdmissionHost::UIKit && exact_core_plan::divides_words(p) {
         out.push_str(exact_plan::code_links::HYPHENS);
@@ -450,7 +462,7 @@ fn link_product<const EMIT: bool>(
     }
     if any
         || !p.keyframes.is_empty()
-        || p.bindings.iter().any(|b| {
+        || p.bindings.unique_iter().any(|b| {
             use exact_core_plan::BindingKey;
             b.style_id()
                 .and_then(|id| paint::field(id.name()))
@@ -481,6 +493,9 @@ fn link_product<const EMIT: bool>(
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
     }
+    if p.has_kept_mutations() {
+        out.push_str(exact_plan::code_links::KEPT_MUTATIONS);
+    }
     if p.has_restoration_state() {
         out.push_str(exact_plan::code_links::RESTORATION_STATE);
     }
@@ -496,7 +511,8 @@ fn link_product<const EMIT: bool>(
     {
         out.push_str(exact_plan::code_links::FONT_LEADING);
     }
-    if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
+    let places = labels || host == AdmissionHost::AndroidCanvas;
+    if labels && reach == Reach::Development || places && exact_core_plan::pads_runs(p) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
     }
     // Rows that no timer moves change once for each event, which a whole render can afford.
@@ -516,6 +532,9 @@ fn link_product<const EMIT: bool>(
     if any || p.covered_slot().is_some() {
         out.push_str(exact_plan::code_links::VISIT_VISIBLE);
     }
+    if any || p.visit_status().next().is_some() {
+        out.push_str(exact_plan::code_links::VISIT_STATUS);
+    }
     if any || has("table.route_results") {
         out.push_str(exact_plan::code_links::ROUTE_RESULTS);
     }
@@ -524,6 +543,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || has("table.send_keys") {
         out.push_str(exact_plan::code_links::SEND_KEYS);
+    }
+    if p.has_skipped_lists() {
+        out.push_str(exact_plan::code_links::SKIPPED_LISTS);
     }
     if any || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);
@@ -558,7 +580,7 @@ fn link_product<const EMIT: bool>(
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
     }
     if any
-        || p.bindings.iter().any(|b| {
+        || p.bindings.unique_iter().any(|b| {
             use exact_core_plan::BindingKey;
             b.style_id()
                 .and_then(style_operand)
@@ -950,12 +972,13 @@ fn link_product<const EMIT: bool>(
     Ok((out, uses_data, property_mask))
 }
 
-pub fn apple_visibility(plan: &Plan) -> bool {
-    exact_core_plan::visibility::fades(plan) || canvas_visibility(plan)
-}
+pub use canvas_visibility as apple_visibility;
 
 /// Literal measurement boxes already hide through the passive text projection.
 pub fn canvas_visibility(plan: &Plan) -> bool {
+    if exact_core_plan::visibility::fades(plan) {
+        return true;
+    }
     let mut index = Default::default();
     let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
     let leaf = exact_core_plan::leaf_test(plan);

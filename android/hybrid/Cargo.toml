@@ -29,11 +29,12 @@ back-to-first-tab = []
 material-tabs = []
 tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
 # The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
-uniform = ["tier2-text", "dep:exact-uniform-text"]
+uniform = ["tier2-text", "exact-core-engine/uniform", "dep:exact-uniform-text"]
 ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api", "dep:exact-js-ibex"]
 data-actor = ["ibex-carrier", "app-modules", "dep:sha2"]
 
 [dependencies]
+exact-service-http = { path = "../../services/http" }
 sha2 = { version = "0.10", optional = true }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
 exact-uniform-text = { path = "../../uniform/text", optional = true }
@@ -43,6 +44,7 @@ exact-js-api = { path = "../../js/api", optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
 exact-core = { path = "../../engine/core" }
 exact-core-engine = { path = "../../engine/core-engine" }
+exact-sounds = { path = "../../engine/sounds", features = ["engine"] }
 exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-fetch = { path = "../../engine/core-fetch" }
 exact-core-layout = { path = "../../engine/core-layout" }
@@ -87,13 +89,24 @@ exact-service-files = { path = "../../services/files" }
 exact-library-session = { path = "../../app-library/session", features = ["background"] }
 exact-pkg-background = { path = "../../modules/packages/background" }
 
+# Step 5c compiled app services on Android (packages, platform handles, streams, refresh; P9).
+[target.'cfg(all(exact_app_library, exact_app_packages))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["packages"] }
+
+[target.'cfg(all(exact_app_library, exact_app_platform))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["platform"] }
+
+[target.'cfg(all(exact_app_library, exact_app_streams))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["streams"] }
+exact-core-engine = { path = "../../engine/core-engine", features = ["app-modules"] }
+
+[target.'cfg(all(exact_app_library, exact_app_refresh))'.dependencies]
+exact-library-session = { path = "../../app-library/session", features = ["refresh"] }
+
 [target.'cfg(exact_app_direct)'.dependencies]
 exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 
-[target.'cfg(exact_app_http)'.dependencies]
-exact-service-http = { path = "../../services/http" }
-
-[target.'cfg(not(exact_core_product))'.dependencies]
+[target.'cfg(any(not(exact_core_product), exact_core_dynamic))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
 
 [target.'cfg(all(exact_vectors, not(exact_core_product)))'.dependencies]
@@ -145,6 +158,8 @@ exact-service-secrets = { path = "../../services/secrets" }
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+exact-kept = { path = "../../engine/kept" }
+exact-kept-store = { path = "../../engine/kept/store" }
 exact-engine-carrier = { path = "../../engine/carrier", features = ["files"] }
 exact-data-seam = { path = "../../data/seam" }
 base64 = "0.23"
@@ -159,11 +174,11 @@ exact-core-link = { path = "../../engine/core-link" }
 exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
-exact-service-http = { path = "../../services/http" }
 exact-service-timers = { path = "../../services/timers" }
 exact-service-secrets = { path = "../../services/secrets", features = ["memory-keys"] }
 exact-service-files = { path = "../../services/files" }
-exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background"] }
+exact-library-build = { path = "../../app-library/build" }
+exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background", "packages", "platform", "streams", "refresh", "host-load"] }
 serde_json = "1"
 tempfile = "3"
 
@@ -176,6 +191,7 @@ test = false
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(exact_kept_mutations)',
   'cfg(exact_native)',
   'cfg(exact_material_type)',
   'cfg(exact_typography)',
@@ -196,6 +212,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_image_sizes)',
   'cfg(exact_android_surfaces)',
   'cfg(exact_core_product)',
+  'cfg(exact_core_dynamic)',
   'cfg(exact_reminder_clicks)',
   'cfg(exact_activities)',
   'cfg(exact_app_secrets)',
@@ -235,6 +252,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_motion_tracks)',
   'cfg(exact_audio_level)',
   'cfg(exact_video_alpha)',
+  'cfg(exact_video_cuts)',
   'cfg(exact_video_part)',
   'cfg(exact_video_start)',
   'cfg(exact_video_poster)',
@@ -274,6 +292,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_selection)',
   'cfg(exact_android_groups)',
   'cfg(exact_selection_events)',
+  'cfg(exact_hint_size)',
   'cfg(exact_android_slider)',
   'cfg(exact_own_spinbutton)',
   'cfg(exact_vectors)',
@@ -300,6 +319,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_canvas)',
   'cfg(exact_android_pointer_facts)',
   'cfg(exact_android_world)',
+  'cfg(exact_world_models)',
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',
   'cfg(exact_forget)', 'cfg(exact_reveal_results)',
@@ -319,6 +339,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_native_slots)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
+  'cfg(exact_script_streams)',
   'cfg(exact_no_module_calls)',
   'cfg(exact_app_library)',
   'cfg(exact_app_direct)',
@@ -327,6 +348,10 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_app_library_secrets)',
   'cfg(exact_app_files)',
   'cfg(exact_app_background)',
+  'cfg(exact_app_packages)',
+  'cfg(exact_app_platform)',
+  'cfg(exact_app_streams)',
+  'cfg(exact_app_refresh)',
   'cfg(exact_app_sockets)',
   'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
@@ -353,6 +378,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_quiet_push)',
   'cfg(exact_reduced_motion)',
   'cfg(exact_display_corner)',
+  'cfg(exact_android_large_text)',
   'cfg(exact_screen_turn)',
   'cfg(exact_pointers)',
   'cfg(exact_geometry_observers)',
@@ -436,6 +462,18 @@ name = "orientation_requests"
 path = "tests/orientation_requests.rs"
 
 [[test]]
+name = "kotlin_packages_emulator"
+path = "tests/kotlin_packages_emulator.rs"
+
+[[test]]
+name = "kotlin_table_bench_emulator"
+path = "tests/kotlin_table_bench_emulator.rs"
+
+[[test]]
+name = "kotlin_phone_check_emulator"
+path = "tests/kotlin_phone_check_emulator.rs"
+
+[[test]]
 name = "phone_check_emulator"
 path = "tests/phone_check_emulator.rs"
 
@@ -456,5 +494,13 @@ name = "updates"
 path = "tests/updates.rs"
 
 [[test]]
+name = "core_product_ibex"
+path = "tests/core_product_ibex.rs"
+
+[[test]]
 name = "vectors"
 path = "tests/vectors.rs"
+
+[[test]]
+name = "writes_once"
+path = "tests/writes_once.rs"

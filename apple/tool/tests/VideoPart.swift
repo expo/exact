@@ -7,6 +7,13 @@ enum SceneNativeEvent {
 let videoReturns: Notification.Name? = nil
 @MainActor func pausedByLeaving(_: AVPlayer?) -> Bool { false }
 
+func pendingItem(_ asset: AVURLAsset) -> AVPlayerItem {
+  if asset.url.lastPathComponent == "failure.mp4" {
+    return AVPlayerItem(url: asset.url.appendingPathExtension("missing"))
+  }
+  return AVPlayerItem(asset: asset)
+}
+
 /// Plays `numbers.mp4`, whose frames hold their own number as eight black or white fields.
 @MainActor final class VideoPartProbe {
   let view = SceneVideoView(frame: CGRect(x: 0, y: 0, width: 128, height: 32))
@@ -18,17 +25,22 @@ let videoReturns: Notification.Name? = nil
 
   var player: AVPlayer { view.player! }
 
+  func sample(_ item: AVPlayerItem) -> AVPlayerItemVideoOutput {
+    for case let frames as AVPlayerItemVideoOutput in item.outputs { return frames }
+    let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+    let frames = AVPlayerItemVideoOutput(pixelBufferAttributes: format)
+    item.add(frames)
+    return frames
+  }
+
   func look() {
     guard let item = view.player?.currentItem else { return }
-    if output?.item !== item {
-      let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-      output = (item, AVPlayerItemVideoOutput(pixelBufferAttributes: format))
-      item.add(output!.frames)
-    }
+    if output?.item !== item { output = (item, sample(item)) }
     let now = CACurrentMediaTime()
     let time = output!.frames.itemTime(forHostTime: now)
+    var display = CMTime.invalid
     guard output!.frames.hasNewPixelBuffer(forItemTime: time),
-      let picture = output!.frames.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil)
+      let picture = output!.frames.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: &display)
     else { return }
     CVPixelBufferLockBaseAddress(picture, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
@@ -37,7 +49,11 @@ let videoReturns: Notification.Name? = nil
     let row = CVPixelBufferGetHeight(picture) / 2 * CVPixelBufferGetBytesPerRow(picture)
     let number =
       (0..<8).reduce(0) { $0 * 2 + (bytes[row + ($1 * field + field / 2) * 4] > 127 ? 1 : 0) } - 1
-    if number >= 0, frames.last?.number != number { frames.append((number, now)) }
+    precondition(number >= 0, "black frame")
+    if frames.last?.number != number {
+      // At normal speed the picture was due this far before the poll.
+      frames.append((number, now - (time - display).seconds))
+    }
   }
 
   func run(_ seconds: Double) {
@@ -113,10 +129,91 @@ let videoReturns: Notification.Name? = nil
     wait("no frame \(number)") { frames.contains { $0.number >= number } }
   }
 
+  /// Keep the main queue busy past both ends. The decoder still runs on its own clock.
+  func delayedJump(failure: Bool, loop: Bool) {
+    let name = failure ? "failure" : "numbers"
+    author(0, 1, name)
+    past(5)
+    let queue = view.player!
+    let original = queue.currentItem!
+    if failure { past(20) }
+    let end = failure ? 3.5 : 91.0 / 30
+    author(3, end, loop: loop, name)
+    let target = queue.items().last!
+    precondition(target !== original)
+    if !failure { past(20) }
+    let last = failure ? original : target
+    let deadline = CACurrentMediaTime() + 2
+    while last.currentTime() < last.forwardPlaybackEndTime, CACurrentMediaTime() < deadline {
+      usleep(2_000)
+    }
+    if loop {
+      wait("repeat after a delayed jump") { frames.last?.number == 90 && queue.rate != 0 }
+      precondition(log == ["play", "ended"], "\(log)")
+      author(3, end)
+    }
+    ended(2)
+    precondition(queue.currentItem === last, "lost the last picture")
+    precondition(frames.last?.number == (failure ? 104 : 90), "\(runs())")
+    precondition(log == ["play", "ended", "ended"], "\(log)")
+    (frames, log) = ([], [])
+  }
+
+  func checkPreparation() {
+    // The app can choose another move before the player knows the file's duration.
+    author(0, 1)
+    author(1.5658, 2.5)
+    past(5)
+    let queue = view.player!
+    precondition(queue.items().count == 2, "lost a choice during loading")
+    let target = queue.items().last!
+    precondition(target.currentTime().seconds >= 47.0 / 30, "prepared frame 46")
+    ended(2)
+    precondition(queue.currentItem === target)
+    expect([[0, 29], [47, 74]], ["play", "ended", "ended"], "early choice")
+
+    play(0, 1)
+    past(5)
+    author(3, 4)
+    let item = queue.currentItem!
+    author(3, 4, paused: true)
+    wait("pause before a jump") { log.last == "pause" }
+    var scrubbed = false
+    player.seek(
+      to: CMTime(seconds: 1, preferredTimescale: 600), toleranceBefore: .zero,
+      toleranceAfter: .zero
+    ) { finished in
+      DispatchQueue.main.async { scrubbed = finished }
+    }
+    wait("scrub to the boundary") { scrubbed }
+    precondition(player.rate == 0 && queue.currentItem === item)
+    precondition(item.forwardPlaybackEndTime.seconds == 0.999, "lost the exclusive end")
+    author(3, 4)
+    ended(2)
+    precondition(log == ["play", "pause", "play", "ended", "ended"], "\(log)")
+    precondition(frames.last?.number == 119)
+    (frames, log) = ([], [])
+
+    author(0, 1, "failure")
+    past(5)
+    let original = player.currentItem
+    author(3, 4, "failure")
+    let failed = view.player!.items().last!
+    wait("failed item stayed queued") {
+      failed.status == .failed && view.player!.items().count == 1
+    }
+    author(3, 4, "failure")
+    precondition(view.player!.items().count == 1, "retried the same failed item")
+    ended(2)
+    precondition(player.currentItem === original && view.player!.items().count == 1)
+    expect([[0, 29], [90, 119]], ["play", "ended", "ended"], "seek after a failed preparation")
+  }
+
   func check() throws {
     let assets = Bundle.main.bundleURL.appendingPathComponent("assets")
     try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
     try Data(NUMBERS_BYTES).write(to: assets.appendingPathComponent("numbers.mp4"))
+    try Data(NUMBERS_BYTES).write(to: assets.appendingPathComponent("failure.mp4"))
     try Data(FAST_BYTES).write(to: assets.appendingPathComponent("fast.mp4"))
     let window = UIWindow(frame: view.bounds)
     window.rootViewController = UIViewController()
@@ -124,7 +221,10 @@ let videoReturns: Notification.Name? = nil
     window.isHidden = false
     var updates: [Double] = []
     var ends: [Double] = []
-    VideoReports.attach(view) { [self] event, seconds, _ in
+    var starts = 0
+    let record: (SceneNativeEvent, Double, String) -> Void = { [self] event, seconds, _ in
+      if event == .playing { starts += 1 }
+      if event == .seeked { return }
       if event == .timeupdate {
         updates.append(seconds)
         return
@@ -132,6 +232,15 @@ let videoReturns: Notification.Name? = nil
       if event == .ended { ends.append(updates.last ?? -1) }
       if event != .durationchange && event != .playing { log.append("\(event)") }
     }
+
+    VideoReports.attach(view, record)
+    checkPreparation()
+    for (failure, loop) in [(false, false), (true, false), (false, true)] {
+      ends = []
+      delayedJump(failure: failure, loop: loop)
+      precondition(ends == [1, failure ? 3.5 : 91.0 / 30], "delayed ends \(ends)")
+    }
+    updates = []
 
     // The system pauses a muted player in the background. On return it must keep repeating
     // the same frames without reporting an end.
@@ -209,8 +318,27 @@ let videoReturns: Notification.Name? = nil
       play(1, 2)
       past(40)
       ends = []
+      starts = 0
+      let queue = view.player!
+      precondition(queue.items().count == 1)
       author(next.0, next.1)
+      precondition(queue.items().count == 2, "no next picture prepared")
+      let prepared = queue.items()[1]
+      // Attach before the boundary so the first poll can read the opening picture.
+      _ = sample(prepared)
+      precondition(queue.currentItem!.forwardPlaybackEndTime.seconds < 2)
+      let opening = next.0 == 0 ? 0 : next.0 + 0.001
+      precondition(prepared.currentTime().seconds == opening, "wrong opening time")
       ended(2)
+      precondition(queue === player && queue.currentItem === prepared && queue.items().count == 1)
+      precondition(queue === view.playerLayer.player && starts == 0, "restarted between parts")
+      // Measure the scheduled interval only when we have both boundary pictures.
+      let index = frames.firstIndex { !(30...59).contains($0.number) }!
+      let first = frames[index]
+      let last = frames[index - 1]
+      precondition(last.number == 59 && first.number == shown[0], "missed the join \(runs())")
+      let interval = (first.at - last.at) * 30
+      precondition((0...2).contains(interval), "jump took \(interval) frames")
       precondition(ends == [2, next.1], "end times \(ends)")
       expect([[30, 59], shown], ["play", "ended", "ended"], "a part from elsewhere")
     }
@@ -230,7 +358,13 @@ let videoReturns: Notification.Name? = nil
     // The app changes its mind before the part ends.
     play(0, 1)
     past(5)
+    let queue = view.player!
+    for index in 0..<10 {
+      author(index.isMultiple(of: 2) ? 2 : 3, 4)
+      precondition(player === queue && queue.items().count == 2 && player.isMuted)
+    }
     author(1, 2)
+    precondition(queue.items().count == 1)
     author(0, 1)
     ended()
     expect([[0, 29]], ["play", "ended"], "a next part that was taken back")
@@ -238,21 +372,27 @@ let videoReturns: Notification.Name? = nil
     past(5)
     author(1, 2)
     author(3, 4)
+    ended(2)
+    expect([[0, 29], [90, 119]], ["play", "ended", "ended"], "a next part that was replaced")
+
+    // With no next part announced, the decoder must hold the last frame until the seek.
+    play(0, 1)
     past(20)
-    // Delay the end notification. The decoder must hold the last frame until the seek.
     let limit = Date(timeIntervalSinceNow: 2)
     while player.rate != 0, player.currentTime().seconds < 1.05, Date() < limit {
       usleep(2_000)
     }
     precondition(player.currentTime().seconds <= 1, "the player ran past the part")
+    author(3, 4)
     ended(2)
-    expect([[0, 29], [90, 119]], ["play", "ended", "ended"], "a next part that was replaced")
+    expect([[0, 29], [90, 119]], ["play", "ended", "ended"], "a late part")
 
     // A time in the next part starts it at once.
     play(0, 1)
     past(5)
     author(3, 4)
     view.seek(to: 3.5)
+    precondition(queue.items().count == 1)
     ended()
     precondition(runs().first![1] < 29, "the first part went on: \(runs())")
     frames = Array(frames.drop { $0.number < 90 })
@@ -265,6 +405,12 @@ let videoReturns: Notification.Name? = nil
     ended()
     precondition(frames.last?.number == 29 && player.rate == 0, "\(runs())")
     precondition(log == ["play", "ended"], "\(log)")
+    play(0, 1)
+    past(5)
+    author(3, 4)
+    view.seek(to: 1)
+    ended(2)
+    precondition(frames.last?.number == 119 && queue.items().count == 1, "seek at a queued end")
     play(0, 1)
     past(5)
     author(8, 9)
@@ -349,7 +495,127 @@ let videoReturns: Notification.Name? = nil
     precondition(player.currentItem === whole, "replaced the whole file")
     wait("the queued part") { frames.last.map { (30...59).contains($0.number) } == true }
     view.resetRecycledVideo()
+    checkCuts()
     print("video part passed")
+  }
+
+  func checkCuts() {
+    var ends: [Double] = []
+    var updates: [Double] = []
+    var durations: [Double] = []
+    var starts: [Double] = []
+    let record: (SceneNativeEvent, Double, String) -> Void = { [self] event, seconds, _ in
+      switch event {
+      case .timeupdate: updates.append(seconds)
+      case .durationchange: durations.append(seconds)
+      case .playing: starts.append(seconds)
+      case .seeked:
+        precondition(player.currentItem?.status == .readyToPlay, "seeked while loading")
+        log.append("seeked")
+      case .ended:
+        ends.append(updates.last ?? -1)
+        log.append("ended")
+      default: log.append("\(event)")
+      }
+    }
+    func preview(_ list: String, paused: Bool = true, position: Float = -1) {
+      view.configure(
+        source: "assets/numbers.mp4\0" + list, flags: 8192 | 16 | 4 | (paused ? 1 : 0),
+        fit: 0, label: "", position: position)
+    }
+    func seek(_ time: Double, to source: Double, at clock: Double) {
+      log = []
+      view.seek(to: time)
+      wait("seek to \(time)") { log.contains("seeked") }
+      precondition(log == ["seeked"] && updates.last == source, "\(log) \(updates)")
+      precondition(abs(player.currentTime().seconds - clock) < 0.0001)
+    }
+
+    (frames, log) = ([], [])
+    VideoReports.attach(view, record)
+    preview("0:1,2:3.5,3.6:4", paused: false)
+    view.seek(to: 2.75)
+    past(90)
+    let here = frames.last!.number
+    frames = []
+    log = []
+    preview("0:0.5,2:3.5,3.6:4", paused: false)
+    past(here + 2)
+    precondition((here...here + 2).contains(frames[0].number), "trim at \(here): \(runs())")
+    frames = []
+    preview("0:0.5,3.6:4", paused: false)
+    past(110)
+    precondition(frames[0].number == 108, "removed cut: \(runs())")
+    wait("end after editing") { log.contains("ended") && frames.last?.number == 119 }
+    precondition(log == ["ended"] && ends == [4], "edited preview: \(log) \(ends)")
+
+    // A second edit can arrive before the first composition is ready.
+    (frames, log) = ([], [])
+    preview("1:2,3:4", position: 1.5)
+    preview("1:1.75,3:4", position: 1.5)
+    wait("a paused edit during a seek") { log.contains("seeked") && !frames.isEmpty }
+    precondition(frames.map(\.number) == [45] && player.rate == 0, "\(runs())")
+    (frames, log) = ([], [])
+    preview("0:1,1.25:2", position: 1.5)
+    wait("a paused trim") { view.resumeAt == nil && !frames.isEmpty }
+    precondition(frames.map(\.number) == [45] && log.isEmpty, "\(runs()) \(log)")
+    preview("0:0.5,1.25:2", position: 0)
+    wait("a new position with the edit") { frames.last?.number == 0 && log == ["seeked"] }
+    view.stop()
+    VideoReports.attach(view, record)
+    (frames, log, ends, updates, durations) = ([], [], [], [], [])
+    let cuts = "0:0.5,1:1.5,3:4"
+    let leaving = SceneVideoView(frame: view.bounds)
+    leaving.configure(
+      source: "assets/numbers.mp4\0" + cuts, flags: 8192 | 16 | 4, fit: 0, label: "")
+    leaving.stop(keepingDisplay: true)
+    preview(cuts, paused: false)
+    ended(3)
+    precondition(leaving.player?.currentItem == nil, "installed a preview after dismissal")
+    precondition(ends == [0.5, 1.5, 4], "cut ends \(ends)")
+    precondition(durations == [4] && player.currentItem?.duration.seconds == 2)
+    precondition(
+      updates.allSatisfy { $0 <= 0.5 || (1...1.5).contains($0) || (3...4).contains($0) },
+      "updates \(updates)")
+    expect([[0, 14], [30, 44], [90, 119]], ["play", "ended", "ended", "ended"], "cuts")
+    seek(3.5, to: 3.5, at: 1.5)
+    wait("seek in source seconds") { frames.last?.number == 105 }
+    seek(2, to: 3, at: 1)
+    wait("gap") { frames.last?.number == 90 }
+    durations = []
+    preview("1:2,3:3.5")
+    wait("a shorter preview") { durations == [4] }
+    frames = []
+    seek(5, to: 3.5, at: 1.5)
+    wait("last frame of the preview") { (frames.last?.number ?? 0) >= 104 }
+    precondition(frames.last?.number == 104, "showed the exclusive end")
+    preview("1:2,3:3.5", paused: false)
+    wait("replay") { frames.last.map { (30...59).contains($0.number) } == true }
+
+    log = []
+    preview("0:2,1:3")
+    wait("overlapping cuts") { log.contains("mediaerror") }
+    precondition(player.currentItem == nil)
+    (log, frames, ends, starts) = ([], [], [], [])
+    preview(cuts, paused: false, position: 3.5)
+    wait("opening seek") { log.contains("seeked") && log.contains("ended") }
+    precondition(log.filter { $0 == "seeked" }.count == 1 && ends == [4])
+    precondition(starts.count == 1 && starts[0] >= 3.5, "\(starts)")
+    precondition(!frames.isEmpty && frames.allSatisfy { $0.number >= 105 }, "\(runs())")
+
+    log = []
+    preview("1:2,3:4", position: 3.98)
+    wait("last frame") { log.contains("seeked") }
+    precondition(player.currentTime().seconds == 1.98)
+    preview("1:2,3:4", paused: false, position: 3.98)
+    precondition(view.resumeAt == nil, "Play rewound the last frame")
+    wait("last cut") { log.contains("ended") }
+
+    view.stop()
+    preview("1:2,3:4")
+    precondition(view.player != nil, "the same preview after stop")
+    view.resetRecycledVideo()
+    precondition(!takeCuts(view, "", 0).1, "the recycled view kept its list")
   }
 }
 

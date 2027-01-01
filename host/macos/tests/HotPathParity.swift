@@ -62,6 +62,7 @@ struct MacBackground {
 }
 
 struct MacPointerTarget {
+  var stopsPan: Bool { false }
   var takesDrag = false
   var hits = false
 }
@@ -149,9 +150,16 @@ struct MacInlineRuns {
 }
 
 enum MacImageResults {
-  static func reset(_ h: SessionView, id: UInt32) {}
+  static func reset(_ h: SessionView, id: UInt32, stays: Bool) {}
 }
 
+struct MacPaintedSelection {}
+extension SceneTextView {
+  var paintsSelection: Bool { false }
+  func withdrawSelection() {}
+  func takesSelection(_: NSPoint) -> Bool { false }
+  func fillSelection(in _: CGContext) {}
+}
 enum MacParagraph {
   static func reader(_ view: SceneTextView) -> NSView? { view.subviews.first }
   static func configure(
@@ -177,7 +185,8 @@ final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   var backgroundTransition = MacBackground()
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
-    alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
+    alignment: NSTextAlignment, direction: NSWritingDirection, decoration: UInt32,
+    spacing: Float, lineHeight: CGFloat?,
     clamp: Int, ellipsis: Bool, keepsEnd: Bool, tightening: Bool?, whitespace: UInt32,
     paint: ExactScenePaint?,
     runs: MacInlineRuns, insets: NSEdgeInsets, smoothing: MacSmoothing, lineInk: TextLineInk,
@@ -209,6 +218,7 @@ final class SessionView: NSView {
   var snapshot: Snapshot?
   var textMounts = MacTextMounts()
   let accessActions = AccessProjection()
+  let comboboxes = AccessProjection()
   let accessDetails = AccessProjection()
   let spokenText = AccessProjection()
   var views: [UInt32: NSView] = [:]
@@ -245,6 +255,7 @@ final class SessionView: NSView {
   var idleTrim: Timer?
   var updateFonts = MacUpdateFonts()
   var batchRecycleAllowed: Bool?
+  let assistance = MacAssistance()
   var editorIdle = MacEditorIdle()
   var press = MacPress()
   var scrollGeometry = MacScrollGeometry()
@@ -378,10 +389,11 @@ func placeNewMacNativeView(_ v: NSView, _ f: CGRect, _ id: UInt32, _ s: Snapshot
 @MainActor func macScrollDocumentNode(_ v: NSView) -> UInt32? {
   (v as? FlippedDocumentView)?.scrollOwner?.nodeId
 }
+var menusReordered = false
 func syncAppMenuCommands(
   _ h: SessionView, _ s: Snapshot, _ r: Revision, whole: Bool, changed: Set<UInt32>,
   removed: [UInt32], reordered: Bool
-) {}
+) { menusReordered = reordered }
 func syncAppToolbarChrome(
   _ h: SessionView, _ s: Snapshot, _ r: Revision, whole: Bool, changed: Set<UInt32>,
   removed: [UInt32], reordered: Bool
@@ -510,7 +522,7 @@ func retintMacButtons(_ h: SessionView, _ s: Snapshot, _ r: Revision) {}
 struct MacButtonStack {
   var title: String { "" }
   init?(_ h: SessionView, _ s: Snapshot, _ id: UInt32, _ spec: MacButtonFaceSpec?) { return nil }
-  func show(_ f: MacButtonFace, _ s: Snapshot, _ fonts: inout MacUpdateFonts) {}
+  func show(_ f: MacButtonFace, _ h: SessionView, _ s: Snapshot, _ fonts: inout MacUpdateFonts) {}
 }
 func configureMacButtonSymbol(
   _ f: MacButtonFace, _ sym: UInt32?, leading: Bool, _ s: Snapshot, _ h: SessionView
@@ -931,6 +943,7 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
     scrollA.flippedDoc.subviews.map { ObjectIdentifier($0) }
       == [host.views[101]!, host.views[100]!, host.views[102]!].map { ObjectIdentifier($0) },
     "sibling swap must reorder scroll document subviews")
+  precondition(menusReordered, "a sibling swap must reach the menus")
   precondition(win.firstResponder === focused)
 
   // 3. Row height grows inside scrollA -> scrollExtent MUST recompute immediately.
@@ -961,6 +974,24 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
   }
   precondition(snap.scrollExtentCallCount == 1, "removing row must recompute scrollExtent")
   precondition(scrollA.flippedDoc.frame.size == CGSize(width: 544, height: 50))
+
+  // A row that leaves as another arrives keeps the order of the page, and its views are in order.
+  update { _, add in
+    add(31, .box, 0, 0, 0, 544, 100, [103, 100])
+    add(103, .box, SceneFlag.nativeHover, 0, 50, 544, 50, [])
+  }
+  update { rev, add in
+    add(31, .box, 0, 0, 0, 544, 100, [100, 104])
+    add(104, .box, SceneFlag.nativeHover, 0, 50, 544, 50, [])
+    rev.removals.append(ExactSceneRemoval(table: SceneTable.node.rawValue, key: 103))
+  }
+  precondition(!menusReordered, "a row in and a row out must not rebuild the menus")
+  precondition(
+    scrollA.flippedDoc.subviews == [host.views[100]!, host.views[104]!], "row out, row in: order")
+  update { rev, add in
+    add(31, .box, 0, 0, 0, 544, 50, [100])
+    rev.removals.append(ExactSceneRemoval(table: SceneTable.node.rawValue, key: 104))
+  }
 
   // 6. ClipRect added then removed on wrapper 31 (height 50, child 100 grows to 120):
   //    With ClipRect on 31, walk stops at 31 (extent 50); removing ClipRect exposes child (120).

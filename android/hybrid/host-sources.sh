@@ -53,7 +53,7 @@ for f in "$host_dir"/*.kt; do
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt" \
                     "$host_dir/uniform/KnownPictures.kt" "$host_dir/uniform/ControlPictures.kt" \
-                    "$host_dir/uniform/HostLetters.kt"
+                    "$host_dir/uniform/HostLetters.kt" "$host_dir/uniform/FirstPage.kt"
                 [ "$has_images" = 0 ] || set -- "$@" "$host_dir/uniform/PictureDecoder.kt"
                 f="$host_dir/uniform/Uniform.kt"
             }
@@ -62,6 +62,7 @@ for f in "$host_dir"/*.kt; do
         DisclosureStub.kt) [ "$has_disclosures" = 0 ] || f="$host_dir/fields/Disclosure.kt" ;;
         FocusPairsStub.kt) [ "$has_focus_pairs" = 0 ] || f="$host_dir/fields/FocusPairs.kt" ;;
         CompositionStub.kt) [ "$has_composition" = 0 ] || f="$host_dir/fields/Composition.kt" ;;
+        HintSizeStub.kt) [ "${has_hint_size:-0}" = 0 ] || f="$host_dir/fields/HintSize.kt" ;;
         CaretStub.kt) [ "$has_caret_color" = 0 ] || f="$host_dir/fields/Caret.kt" ;;
         WindowSchemeStub.kt) [ "$viewport_scheme" = 0 ] || f="$host_dir/scheme/WindowScheme.kt" ;;
         ExactDocumentActivityStub.kt) [ ! -f "$nv_stage/src/document-activity" ] || f="$host_dir/window/ExactDocumentActivity.kt" ;;
@@ -76,7 +77,21 @@ for f in "$host_dir"/*.kt; do
         KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
         DisplayCornerStub.kt) [ "$has_display_corner" = 0 ] || f="$host_dir/window/DisplayCorner.kt" ;;
         PointersStub.kt) [ "$has_pointers" = 0 ] || f="$host_dir/window/Pointers.kt" ;;
-        ScreenTurnStub.kt) [ "$has_screen_turn" = 0 ] || f="$host_dir/window/ScreenTurn.kt" ;;
+        ScreenTurnStub.kt)
+            if [ "$has_screen_sample" = 1 ]; then
+                f="$host_dir/window/ScreenTurn.kt"
+                reads="$host_dir/window/WindowReads.kt"
+                if [ "$has_screen_turn$has_large_text" != 11 ]; then
+                    reads="$stage/WindowReads.kt"
+                    cat > "$reads" <<EOF
+package exact.android
+internal const val READ_ROTATION = $has_screen_turn == 1
+internal const val READ_LARGE_TEXT = $has_large_text == 1
+EOF
+                fi
+                set -- "$@" "$reads"
+            fi
+            ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BorderPatternStub.kt) [ "$has_border_patterns" = 0 ] || f="$host_dir/paint/BorderPattern.kt" ;;
         ImageFadeStub.kt) [ "$has_image_fade" = 0 ] || f="$host_dir/paint/ImageFade.kt" ;;
@@ -111,6 +126,7 @@ for f in "$host_dir"/*.kt; do
         PointerFactsStub.kt) [ "$has_pointer_facts" = 0 ] || f="$host_dir/press/PointerFacts.kt" ;;
         PointerInputStub.kt) [ "$has_pointer_events" = 0 ] || f="$host_dir/press/PointerInput.kt" ;;
         SnapChangesStub.kt) [ "$has_snap_changes" = 0 ] || f="$host_dir/scroll/SnapChanges.kt" ;;
+        IconBackStub.kt) [ ! -f "$nv_stage/src/LauncherIcons.kt" ] || f="$host_dir/icons/IconBack.kt" ;;
         SourcePicturesStub.kt) [ "$has_source_pictures" = 0 ] || f="$host_dir/images/SourcePictures.kt" ;;
         LoadSizesStub.kt) [ "$has_load_sizes" = 0 ] || f="$host_dir/geometry/LoadSizes.kt" ;;
         PinchesStub.kt) [ "$has_pinch" = 0 ] || f="$host_dir/gestures/Pinches.kt" ;;
@@ -123,6 +139,7 @@ for f in "$host_dir"/*.kt; do
         LaunchQueueStub.kt) [ "$has_share_pictures$has_show_file" = 00 ] || f="$host_dir/url/LaunchQueue.kt" ;;
         SharePicturesStub.kt) [ "$has_share_pictures" = 0 ] || f="$host_dir/url/SharePictures.kt" ;;
         ListStripStub.kt) [ "$has_list_strip" = 0 ] || f="$host_dir/placement/ListStrip.kt" ;;
+        RtlStripStub.kt) [ "$has_rtl_strip" = 0 ] || f="$host_dir/placement/RtlStrip.kt" ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverAnchorStub.kt) [ "$has_popover_anchor" = 0 ] || f="$host_dir/dialogs/PopoverAnchor.kt" ;;
         DialogBackdropStub.kt) [ "$has_dialog_backdrop" = 0 ] || f="$host_dir/dialogs/DialogBackdrop.kt" ;;
@@ -202,6 +219,13 @@ for f in "$host_dir"/*.kt; do
     fi
     if [ "$base" = SettingsStub.kt ] && [ "$has_root_settings" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/settings/Settings.kt"
+    fi
+    if [ "$base" = KeptMutationsStub.kt ] && [ "$has_kept_mutations" = 1 ]; then
+        f="$host_dir/kept/KeptMutations.kt"
+        kept_development=false
+        [ "$development" = 0 ] || kept_development=true
+        printf 'package exact.android\ninternal const val KEPT_DEVELOPMENT = %s\n' "$kept_development" > "$stage/KeptBuild.kt"
+        set -- "$@" "$stage/KeptBuild.kt"
     fi
     if [ "$base" = WakeActivityStub.kt ] && [ "$has_wakelock" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/power/WakeActivity.kt"
@@ -300,6 +324,7 @@ for f in "$host_dir"/*.kt; do
         "$has_motion_transaction:motion/MotionTransaction.kt" \
         "$has_audio_level:audio/PlaybackLevel.kt" \
         "$has_video_alpha:video/VideoAlpha.kt" \
+        "$has_video_cuts:video/VideoCuts.kt" \
         "$has_video_part:video/VideoPart.kt" \
         "$has_video_picture:video/VideoPicture.kt" \
         "$has_video_poster:video/VideoPoster.kt" \

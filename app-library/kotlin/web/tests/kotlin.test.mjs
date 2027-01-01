@@ -26,6 +26,7 @@ describe.if(HAS_KOTLIN)('Kotlin/Wasm Careless SDK limits', () => {
     careless = await buildKotlinWasm(
       [
         'app-library/kotlin/fixture/src/Careless.kt',
+        'app-library/kotlin/fixture/src/Rules.kt',
         'app-library/kotlin/fixture/src/CarelessWasm.kt',
       ],
       'careless_kotlin',
@@ -260,7 +261,7 @@ package exact.many
 
 import exact.app.App
 import exact.app.Export
-import exact.app.Table
+import exact.app.RawTable
 import exact.app.Value
 import exact.app.WasmLibrary
 import kotlin.wasm.WasmExport
@@ -269,7 +270,7 @@ import kotlin.wasm.unsafe.Pointer
 private val DIGEST = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 private class ManyApp : App {
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
+    override suspend fun call(source: String, args: List<Value>, tables: List<RawTable>): Value =
         Value.Text(source)
 }
 
@@ -316,6 +317,7 @@ describe.if(HAS_KOTLIN)('Chrome timings beside Rust and C', () => {
   beforeAll(async () => {
     fixtures = await buildFixtures();
     const carrierFile = join(ROOT, 'app-library/web/carrier.mjs');
+    const abiFile = join(ROOT, 'app-library/web/abi.mjs');
     const servicesFile = join(ROOT, 'app-library/web/services.mjs');
     const netFile = join(ROOT, 'app-library/web/net.mjs');
     const kotlinAdapterFile = join(ROOT, 'app-library/kotlin/web/adapter.mjs');
@@ -454,6 +456,9 @@ window.measure = async (url, kind) => {
         if (path === '/carrier.mjs') {
           return new Response(Bun.file(carrierFile), { headers: headers('text/javascript') });
         }
+        if (path === '/abi.mjs') {
+          return new Response(Bun.file(abiFile), { headers: headers('text/javascript') });
+        }
         if (path === '/services.mjs') {
           return new Response(Bun.file(servicesFile), { headers: headers('text/javascript') });
         }
@@ -490,6 +495,36 @@ window.measure = async (url, kind) => {
   afterAll(async () => {
     await browser?.close();
     server?.stop(true);
+  });
+
+  test('a page that stays open reuses the memory of what it has sent', async () => {
+    let memory;
+    const session = openSession({
+      instantiate(imports) {
+        const instance = fixtures.kotlin.library.instantiate(imports);
+        memory = instance.exports.memory;
+        return instance;
+      },
+    });
+    let size = 1;
+    const postAtOnce = async (rounds) => {
+      for (let i = 0; i < rounds; i++) {
+        const asks = [];
+        for (let j = 0; j < 4; j++) {
+          size = (size * 48271) % 2147483647;
+          asks.push(session.ask('addNote', [text('a'.repeat(1 + (size % 20_000)))]));
+        }
+        for (let j = 0; j < 4; j++) {
+          const [token] = await session.sent();
+          session.replies.give(token, okReply(200, '{}'));
+        }
+        await Promise.all(asks);
+      }
+      return memory.buffer.byteLength;
+    };
+    const settled = await postAtOnce(200);
+    expect(await postAtOnce(600)).toBe(settled);
+    session.close();
   });
 
   test('measures Rust, C, and Kotlin/Wasm in real Chrome', async () => {

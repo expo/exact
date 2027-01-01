@@ -12,7 +12,7 @@ use std::{
     ffi::CString,
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -29,19 +29,58 @@ pub(super) struct SwiftHooks {
     pub(super) default: Hooks,
     pub(super) short_idle: Hooks,
     pub(super) transfers: ExactLibraryTransferHooks,
+    pub(super) test_bg_session_reopen:
+        unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const u8, usize) -> bool,
     pub(super) test_bg_session_wake:
         unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> bool,
 }
 
 pub(super) fn load_swift_hooks() -> SwiftHooks {
-    static LOADED: std::sync::OnceLock<SwiftHooks> = std::sync::OnceLock::new();
-    *LOADED.get_or_init(compile_and_load_swift_hooks)
+    let sources = [
+        "LibraryHttp.swift",
+        "../transport/RequestProof.swift",
+        "LibraryHttpTransfers.swift",
+    ];
+    let sym = crate::swift_test_library::load("library-http", &sources, compile_swift_hooks);
+    let http = ExactLibraryHttpHooks {
+        open: unsafe { std::mem::transmute(sym("test_library_http_open")) },
+        start: unsafe { std::mem::transmute(sym("test_library_http_start")) },
+        read_next: unsafe { std::mem::transmute(sym("test_library_http_read_next")) },
+        push_body: unsafe { std::mem::transmute(sym("test_library_http_push_body")) },
+        cancel: unsafe { std::mem::transmute(sym("test_library_http_cancel")) },
+        close: unsafe { std::mem::transmute(sym("test_library_http_close")) },
+    };
+    let short_http = ExactLibraryHttpHooks {
+        open: unsafe { std::mem::transmute(sym("test_library_http_open_short_idle")) },
+        ..http
+    };
+    let transfers = ExactLibraryTransferHooks {
+        open: unsafe { std::mem::transmute(sym("test_library_transfer_open")) },
+        start: unsafe { std::mem::transmute(sym("test_library_transfer_start")) },
+        list: unsafe { std::mem::transmute(sym("test_library_transfer_list")) },
+        status: unsafe { std::mem::transmute(sym("test_library_transfer_status")) },
+        cancel: unsafe { std::mem::transmute(sym("test_library_transfer_cancel")) },
+        forget: unsafe { std::mem::transmute(sym("test_library_transfer_forget")) },
+        close: unsafe { std::mem::transmute(sym("test_library_transfer_close")) },
+    };
+    let test_bg_session_wake: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> bool =
+        unsafe { std::mem::transmute(sym("test_bg_session_wake")) };
+    SwiftHooks {
+        default: Hooks {
+            http,
+            transfers: Some(transfers),
+        },
+        short_idle: Hooks {
+            http: short_http,
+            transfers: Some(transfers),
+        },
+        transfers,
+        test_bg_session_reopen: unsafe { std::mem::transmute(sym("test_bg_session_reopen")) },
+        test_bg_session_wake,
+    }
 }
 
-fn compile_and_load_swift_hooks() -> SwiftHooks {
-    let dir = std::env::temp_dir().join(format!("exact-library-http-test-{}", std::process::id(),));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn compile_swift_hooks(dir: &Path, sources: &[PathBuf], dylib: &Path) {
     let header = dir.join("Bridge.h");
     std::fs::write(
         &header,
@@ -223,27 +262,65 @@ public func testBgSessionWake(
       done()
     })
   _ = doneSem.wait(timeout: .now() + .seconds(5))
-  // Pump main queue briefly if needed; in CLI test binary DispatchQueue.main doesn't run a CFRunLoop,
-  // so verify wakeRan AND warm-attach behavior on a second manager.
-  let warmMgr = LibraryBackgroundTransferManager(
-    identifier: id + ".warm", storeDir: dir, context: nil, onUpdate: nil, release: nil)
-  host.register(warmMgr)
+  let warmId = id + ".warm"
+  let listen: LibraryBackgroundTransferManager.OnUpdate = { _, _, _ in }
+  let (warmMgr, window) = host.open(identifier: warmId, storeDir: dir, onUpdate: listen)
   var warmAttached = false
   host.handleBackgroundURLSession(
-    identifier: id + ".warm",
+    identifier: warmId,
     storeDir: dir,
     completionHandler: { warmAttached = true },
-    wakeLibrary: nil)
-  let foundWarm = host.existing(for: id + ".warm") === warmMgr
-  warmMgr.releaseOwner()
+    wakeLibrary: { _, _, _ in wakeRan = false })
+  let (again, other) = host.open(identifier: warmId, storeDir: dir)
+  let foundWarm = again === warmMgr
+  warmMgr.releaseOwner(listenerId: other)
+  warmMgr.releaseOwner(listenerId: window)
   _ = (completed, warmAttached)
   return wakeRan && foundWarm
+}
+
+/// Whether a second window can still start transfers after those of a closed window have ended.
+@_cdecl("test_bg_session_reopen")
+public func testBgSessionReopen(
+  _ idPtr: UnsafePointer<UInt8>?, _ idLen: Int,
+  _ dirPtr: UnsafePointer<UInt8>?, _ dirLen: Int,
+  _ urlPtr: UnsafePointer<UInt8>?, _ urlLen: Int
+) -> Bool {
+  let id = String(decoding: UnsafeBufferPointer(start: idPtr, count: idLen), as: UTF8.self)
+  let dir = String(decoding: UnsafeBufferPointer(start: dirPtr, count: dirLen), as: UTF8.self)
+  let url = String(decoding: UnsafeBufferPointer(start: urlPtr, count: urlLen), as: UTF8.self)
+  let host = ExactLibraryTransfersHost.attached(to: NSObject())
+  func started(_ name: String) -> (LibraryBackgroundTransferManager, UInt64)? {
+    let (manager, token) = host.open(identifier: id, storeDir: dir)
+    let outcome = manager.start(
+      id: name, direction: "download", method: "GET", url: url + name, headers: [],
+      filePath: dir + "/" + name)
+    guard case .ok = outcome else { return nil }
+    return (manager, token)
+  }
+  func finishes(_ manager: LibraryBackgroundTransferManager, _ name: String) -> Bool {
+    for _ in 0..<1000 {
+      let status = manager.statusJSON(id: name).map { String(decoding: $0, as: UTF8.self) }
+      if status?.contains("completed") == true { return true }
+      Thread.sleep(forTimeInterval: 0.01)
+    }
+    return false
+  }
+  guard let (first, token) = started("held") else { return false }
+  first.releaseOwner(listenerId: token)
+  guard let (second, token) = started("answered"), second.cancel(id: "held") else { return false }
+  defer { second.releaseOwner(listenerId: token) }
+  guard finishes(second, "answered") else { return false }
+  // A session that was closed becomes invalid on its own queue after its last transfer.
+  Thread.sleep(forTimeInterval: 0.3)
+  guard let (third, token) = started("later") else { return false }
+  defer { third.releaseOwner(listenerId: token) }
+  return finishes(third, "later")
 }
 "#,
     )
     .unwrap();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dylib = dir.join("library_http.dylib");
     let cache = manifest.join("../target/swift-cache");
     let out = Command::new("xcrun")
         .args([
@@ -260,16 +337,9 @@ public func testBgSessionWake(
             cache.to_str().unwrap(),
             "-o",
             dylib.to_str().unwrap(),
-            manifest
-                .join("native-views/LibraryHttp.swift")
-                .to_str()
-                .unwrap(),
-            manifest
-                .join("native-views/LibraryHttpTransfers.swift")
-                .to_str()
-                .unwrap(),
             bridge.to_str().unwrap(),
         ])
+        .args(sources)
         .output()
         .unwrap();
     assert!(
@@ -277,50 +347,6 @@ public func testBgSessionWake(
         "swiftc failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let path = CString::new(dylib.to_str().unwrap()).unwrap();
-    let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW) };
-    assert!(!handle.is_null(), "dlopen failed");
-    let sym = |name: &str| {
-        let c = CString::new(name).unwrap();
-        let ptr = unsafe { libc::dlsym(handle, c.as_ptr()) };
-        assert!(!ptr.is_null(), "missing symbol {name}");
-        ptr
-    };
-    let http = ExactLibraryHttpHooks {
-        open: unsafe { std::mem::transmute(sym("test_library_http_open")) },
-        start: unsafe { std::mem::transmute(sym("test_library_http_start")) },
-        read_next: unsafe { std::mem::transmute(sym("test_library_http_read_next")) },
-        push_body: unsafe { std::mem::transmute(sym("test_library_http_push_body")) },
-        cancel: unsafe { std::mem::transmute(sym("test_library_http_cancel")) },
-        close: unsafe { std::mem::transmute(sym("test_library_http_close")) },
-    };
-    let short_http = ExactLibraryHttpHooks {
-        open: unsafe { std::mem::transmute(sym("test_library_http_open_short_idle")) },
-        ..http
-    };
-    let transfers = ExactLibraryTransferHooks {
-        open: unsafe { std::mem::transmute(sym("test_library_transfer_open")) },
-        start: unsafe { std::mem::transmute(sym("test_library_transfer_start")) },
-        list: unsafe { std::mem::transmute(sym("test_library_transfer_list")) },
-        status: unsafe { std::mem::transmute(sym("test_library_transfer_status")) },
-        cancel: unsafe { std::mem::transmute(sym("test_library_transfer_cancel")) },
-        forget: unsafe { std::mem::transmute(sym("test_library_transfer_forget")) },
-        close: unsafe { std::mem::transmute(sym("test_library_transfer_close")) },
-    };
-    let test_bg_session_wake: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> bool =
-        unsafe { std::mem::transmute(sym("test_bg_session_wake")) };
-    SwiftHooks {
-        default: Hooks {
-            http,
-            transfers: Some(transfers),
-        },
-        short_idle: Hooks {
-            http: short_http,
-            transfers: Some(transfers),
-        },
-        transfers,
-        test_bg_session_wake,
-    }
 }
 
 pub(super) struct WholeReply {
@@ -376,6 +402,63 @@ pub(super) fn collect_hop(
             HopEvent::FileDone { .. } | HopEvent::BodyWant { .. } | HopEvent::Progress { .. } => {}
         }
     }
+}
+
+#[test]
+fn a_redirected_compiled_write_cannot_be_unsent() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let target = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let location = target.clone();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(HANG)).unwrap();
+        let mut reader = BufReader::new(stream);
+        let (method, _, _, body) = read_http_request(&mut reader).unwrap();
+        assert_eq!(method, "POST");
+        assert_eq!(body, b"payload");
+        write!(reader.get_mut(), "HTTP/1.1 307 Temporary Redirect\r\nLocation: {location}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    });
+    let policy = AppGrantPolicy {
+        app: GrantSet::parse(&format!("net.fetch {origin}\nnet.fetch {target}")).unwrap(),
+        ..AppGrantPolicy::empty()
+    }
+    .resolve(&Default::default())
+    .unwrap();
+    let mut exchange = HttpExchange::new(
+        CapSecSession::new(Arc::new(policy)),
+        exact_grants::policy::APP_PRINCIPAL,
+        format!("{origin}/"),
+        "POST",
+        vec![],
+        HopBody::from_bytes(b"payload".to_vec()),
+        HopDest::Stream,
+        None,
+        HopTimeout::Idle,
+    )
+    .unwrap();
+    let client = load_swift_hooks().default.open_client().unwrap();
+    let mut first = exchange.next_hop().unwrap();
+    let reply = collect_hop(&client, 1, first.request.clone(), HANG).unwrap();
+    assert_eq!(
+        exchange
+            .accept_head(&mut first, reply.status, reply.headers)
+            .unwrap(),
+        HeadOutcome::Redirect
+    );
+    let next = exchange.next_hop().unwrap();
+    let error = match collect_hop(&client, 2, next.request.clone(), HANG) {
+        Err(error) => error,
+        Ok(_) => panic!("the redirect target is closed"),
+    };
+    assert_eq!(error.kind, NetErrorKind::Unsent);
+    assert_eq!(
+        exchange.fail_hop(&next, error).0,
+        NetErrorKind::NoConnection
+    );
+    server.join().unwrap();
 }
 
 #[test]

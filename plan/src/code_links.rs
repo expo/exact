@@ -39,6 +39,12 @@ pub const ROUTE_RESULTS: &str = "// route results\n";
 /// Follow each parallel send by its local key.
 pub const SEND_KEYS: &str = "// send keys\n";
 
+/// Leave the items that do not match out of a marked list.
+pub const SKIPPED_LISTS: &str = "// skipped lists\n";
+
+/// Read bodies that share a shape. A plan that arrives later can have some.
+pub const CODE_SHAPES: &str = "// code shapes\n";
+
 /// Select coalesced HTTP reads for a fixed product or a session archive.
 pub const REREADS: &str = "// HTTP rereads\n";
 /// Marker after the optional live source marker in an archive.
@@ -104,6 +110,8 @@ pub struct Archive {
     pub shared_answers: bool,
     /// Follow each parallel send by its local key.
     pub send_keys: bool,
+    /// Leave the items that do not match out of a marked list.
+    pub skipped_lists: bool,
     /// Keep a repeatable result for later readers in the same pass.
     pub shared_derives: bool,
     /// Keep room beside the text of an element inside a paragraph.
@@ -126,18 +134,22 @@ pub struct Archive {
     pub dials: bool,
     /// List the visits that are not on screen.
     pub visit_visible: bool,
+    /// List the visits whose request is pending, failed or current.
+    pub visit_status: bool,
     /// Inset the content between the swipe buttons of a list row.
     pub swipe_groups: bool,
     /// Whether a routed editor can defer a user move.
     pub confirm_leave: bool,
     /// Run one action's body for several others.
     pub action_calls: bool,
-    /// A bottom bar reserves space on a sibling scroller.
+    /// A bottom bar reserves space on a named scroller.
     pub bottom_bar: bool,
+    /// Read bodies that share a shape.
+    pub code_shapes: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 29] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 32] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -165,9 +177,12 @@ impl Archive {
             (&mut self.dials, "+dials"),
             (&mut self.confirm_leave, "+confirm-leave"),
             (&mut self.visit_visible, "+visit-visible"),
+            (&mut self.visit_status, "+visit-status"),
             (&mut self.swipe_groups, "+swipe-groups"),
             (&mut self.action_calls, "+action-calls"),
             (&mut self.bottom_bar, "+bottom-bar"),
+            (&mut self.skipped_lists, "+skipped-lists"),
+            (&mut self.code_shapes, "+code-shapes"),
         ]
     }
 
@@ -207,10 +222,13 @@ impl Archive {
             THEME_MODES => self.theme_modes || self.dials,
             CONFIRM_LEAVE => self.confirm_leave,
             VISIT_VISIBLE => self.visit_visible,
+            VISIT_STATUS => self.visit_status,
             SWIPE_GROUPS => self.swipe_groups,
             DIALS => self.dials,
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
+            SKIPPED_LISTS => self.skipped_lists,
+            CODE_SHAPES => self.code_shapes,
             _ => true,
         }
     }
@@ -255,6 +273,12 @@ pub const NO_DIGEST: &str = "\n// Ibex prelude without digest\n";
 /// An ordinary fixed module uses only the raw IBC reader.
 pub const NO_STATELESS_PROFILE: &str = "\n// Ibex raw IBC only\n";
 
+/// A fixed program without Intl.DisplayNames omits localized name lookup.
+pub const NO_DISPLAY_NAMES: &str = "\n// Ibex prelude without Intl.DisplayNames\n";
+
+/// A fixed program without Intl.Locale omits likely subtag lookup.
+pub const NO_LOCALE: &str = "\n// Ibex prelude without Intl.Locale\n";
+
 /// A fixed program can omit `String.prototype.normalize` and its Unicode tables.
 /// A replaceable program keeps them.
 pub const NO_NORMALIZE: &str = "\n// Ibex prelude without normalize\n";
@@ -274,7 +298,7 @@ pub const ACTION_CALLS: &str = "op::call_action_prop";
 
 /// Cell insets follow the content of an authored swipe group.
 pub const SWIPE_GROUPS: &str = "// swipe groups\n";
-/// Add the bar’s measured height to its sibling’s scroll policy.
+/// Add the bar’s measured height to the target’s scroll policy.
 pub const BOTTOM_BAR: &str = "// bottom bar\n";
 
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
@@ -329,6 +353,8 @@ pub const NATIVE_SLOTS: &str = "// native slots\n";
 
 /// Fixed products only keep a size apart from the style when a text can shrink to its box.
 pub const TEXT_FIT: &str = "// shrinking text\n";
+/// Unicode case conversion for a declared `text-transform`.
+pub const TEXT_TRANSFORM: &str = "// text transform\n";
 
 /// Fixed products only divide words when a text has `hyphens="auto"`.
 pub const HYPHENS: &str = "// divided words\n";
@@ -371,12 +397,18 @@ pub const CONFIRM_LEAVE: &str = "// confirm leave\n";
 /// Only an app that calls `visitVisible()` lists the visits that are not on screen.
 pub const VISIT_VISIBLE: &str = "// visible visits\n";
 
+/// Only an app whose screens read the status of their own request lists the visits by status.
+pub const VISIT_STATUS: &str = "// visit status\n";
+
 /// Fixed products only compute colours when the design has a dial that changes while the app
 /// runs. Its links have [`THEME_MODES`] too, whose code holds and applies those colours.
 pub const DIALS: &str = "// dials\n";
 
 /// Root values carried in window restoration records.
 pub const RESTORATION_STATE: &str = "// restoration state\n";
+
+/// Fixed products decode kept operations only when their plan declares them.
+pub const KEPT_MUTATIONS: &str = "// kept mutations\n";
 
 /// Fixed products only read the colours of surface arguments when a canvas passes one.
 pub const SURFACE_COLORS: &str = "// surface colours\n";

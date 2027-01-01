@@ -4,14 +4,14 @@
 //! with an editor, and keeps the draft and undo history of the others.
 use super::{entry::INSTALL, keys, message_keys, Display, Message, Port};
 use crate::{
-    field::{Control, Face, FieldHost},
-    forms::{append, Active, Commands, Shown, MOST},
+    field::{Control, Copied, Face, FieldHost},
+    forms::{append, Active, Commands, Shown, Style, MOST},
     labels, Fonts,
 };
 use display::{EditorCommand, Rect};
 use exact_windows_editor::{
     draft::Draft,
-    tsf::{EditTarget, Line, Parked, Typeface},
+    tsf::{EditTarget, FontList, HintFace, Line, Parked, Typeface},
     Edit, Field, Top,
 };
 use std::{
@@ -114,6 +114,8 @@ pub(super) struct Editor {
     busy: Cell<bool>,
     /// The last press on the page, in case it gives a field the focus.
     click: Cell<Option<(i32, i32)>>,
+    /// What the next edit pastes, for a field that hears of it.
+    copied: RefCell<Option<Copied>>,
     /// The focused field and its selection when the Edit menu opened.
     #[cfg(feature = "tray")]
     target: Cell<Option<(HWND, EditTarget)>>,
@@ -136,10 +138,14 @@ fn worded(a: &Face, b: &Face) -> bool {
     words(a) == words(b) && a.label == b.label
 }
 
-fn typeface(line: &Line, active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<Typeface> {
-    let style = &active.style;
+/// A font of this style at `size`, and the packed fonts that draw it.
+fn font(
+    style: &Style,
+    size: f32,
+    fonts: &Option<Arc<Fonts>>,
+) -> Result<(labels::Face, Option<FontList>)> {
     let face = labels::Face {
-        size: style.size,
+        size,
         weight: style.weight,
         italic: style.italic,
         family: style.family,
@@ -151,6 +157,28 @@ fn typeface(line: &Line, active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<
         .as_ref()
         .map(|fonts| fonts.list(face.family, face.weight, face.italic, face.size))
         .transpose()?;
+    Ok((face, list))
+}
+
+/// The type of a hint with its own size, as the painter draws it over an idle field.
+fn hint_face(line: &Line, active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<Option<HintFace>> {
+    let hint = active.face.placeholder.as_ref();
+    let Some(size) = hint.and_then(|hint| hint.size) else {
+        return Ok(None);
+    };
+    let (face, list) = font(&active.style, size.into(), fonts)?;
+    let height = active.style.line_height;
+    let line_box = || labels::line_box(line.factory(), &face, height, list.as_ref());
+    Ok(Some(HintFace {
+        size: face.size,
+        line: active.face.multiline.then(line_box).transpose()?,
+        list,
+    }))
+}
+
+fn typeface(line: &Line, active: &Active, fonts: &Option<Arc<Fonts>>) -> Result<Typeface> {
+    let style = &active.style;
+    let (face, list) = font(style, style.size, fonts)?;
     let (height, baseline) =
         labels::line_box(line.factory(), &face, style.line_height, list.as_ref())?;
     Ok(Typeface {
@@ -284,33 +312,78 @@ impl Editor {
     }
 
     #[cfg(feature = "authored-tests")]
+    pub(super) fn test_field(
+        &self,
+        node: u32,
+        focus: super::HWND,
+        facts: &mut crate::authored::Native,
+    ) -> Option<crate::authored::Edit> {
+        let open = self.current()?;
+        let control = &open.control;
+        let private = control.is_private();
+        if control.hwnd.0 == focus {
+            if private {
+                facts.keyboard = "private";
+            } else {
+                facts.focused_editor = Some(control.id.node);
+            }
+        }
+        let store = control.store();
+        facts.composing = !private && store.is_composing();
+        if control.id.node != node {
+            return None;
+        }
+        if !private {
+            facts.limit = open.active.borrow().face.max_length;
+        }
+        Some(crate::authored::Edit {
+            private,
+            focused: facts.focused_editor == Some(node),
+            read_only: store.is_read_only(),
+            composing: facts.composing,
+            pending: store.has_pending_edits(),
+            writable: control.writable(),
+        })
+    }
+
+    #[cfg(feature = "authored-tests")]
     pub unsafe fn type_text(
         &self,
         port: &Port,
         node: u32,
+        field: crate::authored::Edit,
         text: String,
         append: bool,
-    ) -> Result<bool> {
-        let Some(open) = self.current() else {
-            return Ok(false);
-        };
+    ) -> std::result::Result<(), &'static str> {
+        field.check()?;
+        let open = self
+            .current()
+            .filter(|open| open.control.id.node == node)
+            .ok_or("No native editor was installed for the target.")?;
         let control = &open.control;
-        if control.id.node != node
-            || !control.writable()
-            || control.is_private()
-            || GetFocus() != control.hwnd
-        {
-            return Ok(false);
-        }
-        let end = control.store().value()?.encode_utf16().count() as u32;
+        let store = control.store();
+        let end = store
+            .value()
+            .map_err(|_| "The native editor could not read the draft.")?
+            .encode_utf16()
+            .count() as u32;
         let edit = display::TextReplacement {
             text,
             range: Some([if append { end } else { 0 }, end]),
             selection: display::ReplacementSelection::End,
         };
-        let replaced = control.replace_range(&Window { port, editor: self }, None, &edit)?;
-        self.finish_edit(port, &open)?;
-        Ok(replaced)
+        let replaced = control
+            .replace_range(&Window { port, editor: self }, None, &edit)
+            .map_err(|_| "The native editor could not apply the replacement.")?;
+        self.finish_edit(port, &open)
+            .map_err(|_| "The native editor could not finish the edit.")?;
+        if !replaced {
+            let limit = open.active.borrow().face.max_length.unwrap_or(MOST as u32);
+            return Err(crate::authored::Edit::replacement_failure(
+                end, append, &edit.text, limit,
+            ));
+        }
+        Ok(())
     }
 
     pub unsafe fn key(&self, port: &Port, msg: &super::MSG) -> Result<bool> {
@@ -535,6 +608,8 @@ impl Editor {
         control
             .store()
             .set_typeface(Some(typeface(&control.line, &active, &self.fonts)?))?;
+        let hint = hint_face(&control.line, &active, &self.fonts)?;
+        control.line.set_hint_face(hint);
         let hwnd = control.hwnd;
         let open = Rc::new(Open {
             control,
@@ -552,8 +627,9 @@ impl Editor {
                 top: None,
             });
             // Text that the app wrote since is shown from its start.
-            let written = kept.draft.serial() != open.active.borrow().published.serial;
-            let top = kept.top.filter(|_| !written);
+            let published = &open.active.borrow().published;
+            let stays = kept.draft.serial() == published.serial || kept.draft.restores(published);
+            let top = kept.top.filter(|_| stays);
             (kept.draft.text(), kept.parked.take(), top)
         };
         if face.secure {
@@ -634,9 +710,14 @@ impl Editor {
             None => None,
         };
         if let Some((written, typed)) = &mut written {
-            open.control.rewrite(&written.text, written.caret)?;
-            // The engine shows a written text from its start.
-            open.top.take();
+            match written.restored.take() {
+                Some(selection) => open.control.take_back(&written.text, selection)?,
+                None => {
+                    open.control.rewrite(&written.text, written.caret)?;
+                    // The engine shows a written text from its start.
+                    open.top.take();
+                }
+            }
             // The report that followed the edit has the old serial. The page stays
             // where it is when the app writes on its own.
             if *typed {
@@ -798,6 +879,9 @@ impl Open {
             control
                 .store()
                 .set_typeface(Some(typeface(&control.line, next, fonts)?))?;
+            control
+                .line
+                .set_hint_face(hint_face(&control.line, next, fonts)?);
         }
         if !placed || (now.face.area, now.clip, &now.covers) != (area, next.clip, &next.covers) {
             cut(hwnd, area, next.clip, &next.covers)?;
@@ -816,6 +900,18 @@ impl Open {
             control.invalidate(WM_SIZE)?;
         }
         Ok(())
+    }
+}
+
+impl Window<'_> {
+    /// Enter and a paste let the app copy text, as a press on its button does.
+    #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+    fn pressed(&self, mut message: Message) -> Message {
+        #[cfg(feature = "copy-text")]
+        {
+            message.press = Some(self.port.targets.copies.lock().unwrap().interval());
+        }
+        message
     }
 }
 
@@ -838,17 +934,40 @@ impl FieldHost for Window<'_> {
     }
 
     fn edit(&self, edit: Edit) -> Result<()> {
-        let composing = edit.composing;
+        let (field, composing) = (edit.field, edit.composing);
+        let copied = self.editor.copied.take();
         let sent = {
             let mut kept = self.editor.kept.borrow_mut();
-            let kept = kept.get_mut(&edit.field).ok_or(E_UNEXPECTED)?;
-            kept.draft.record(edit)
+            let kept = kept.get_mut(&field).ok_or(E_UNEXPECTED)?;
+            match copied {
+                Some(_) => kept.draft.paste(edit),
+                None => kept.draft.record(edit),
+            }
         };
         if let Some(open) = self.editor.current() {
             open.follow.set(true);
         }
-        self.port
-            .post_field(self.port.targets.field_input(sent, composing))
+        let targets = &self.port.targets;
+        self.port.post_field(match copied {
+            Some(copied) => self.pressed(targets.paste(field, copied, Some(sent))),
+            None => targets.field_input(sent, composing),
+        })
+    }
+
+    fn hears_paste(&self) -> Option<bool> {
+        self.editor.current()?.active.borrow().pastes
+    }
+
+    fn pasting(&self, copied: Copied) {
+        self.editor.copied.replace(Some(copied));
+    }
+
+    fn pasted(&self, field: Field) -> Result<()> {
+        let Some(copied) = self.editor.copied.take() else {
+            return Ok(());
+        };
+        let message = self.port.targets.paste(field, copied, None);
+        self.port.post_field(self.pressed(message))
     }
 
     fn submit(&self, field: Field, displayed: u64, _: u64) -> Result<()> {
@@ -856,18 +975,14 @@ impl FieldHost for Window<'_> {
             Some(kept) => kept.draft.submit(),
             None => return Ok(()),
         };
-        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message: Message = self.port.targets.submit(field, displayed, revision);
-        // Enter sends a form as a press on its button does.
-        #[cfg(feature = "copy-text")]
-        {
-            message.press = Some(self.port.targets.copies.lock().unwrap().interval());
-        }
-        self.port.post_field(message)
+        let message = self.port.targets.submit(field, displayed, revision);
+        self.port.post_field(self.pressed(message))
     }
 
     unsafe fn focused(&self, _: HWND) -> Result<()> {
         // The page gave this field the focus before the editor existed.
+        #[cfg(feature = "semantics")]
+        super::tree::entered(self.port);
         Ok(())
     }
 

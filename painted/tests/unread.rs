@@ -66,6 +66,24 @@ fn a_drawing_names_the_effect_it_cannot_hold() {
 
 #[cfg(exact_native)]
 #[test]
+fn a_box_is_in_its_place_until_its_exit_plays() {
+    let shown = |motion: &str| {
+        let page = support::source(&format!(
+            "keyframes fade:\n  to opacity=0\n\ncomponent Page:\n  view:\n    column width=200 height=200:\n      column width=20 height=20 {motion}=\"fade 1s\"\n"
+        ));
+        let read = read(page.snapshot()).unwrap();
+        let unread = read.display.iter().filter_map(|drawing| drawing.unread);
+        (
+            unread.collect::<Vec<_>>(),
+            exact_painted::movers(page.snapshot()).count(),
+        )
+    };
+    assert_eq!(shown("-exact-exit-animation"), (vec![], 0));
+    assert_eq!(shown("animation"), (vec!["an animation"], 1));
+}
+
+#[cfg(exact_native)]
+#[test]
 fn a_box_with_a_transition_moves_only_once_it_is_elsewhere() {
     let movers = |shown: &str| {
         let page = support::source(&format!(
@@ -101,6 +119,26 @@ fn a_drawing_knows_the_translucent_boxes_around_it() {
     assert_eq!(opacities("One"), [0.5]);
     assert_eq!(opacities("Two"), [0.25, 0.5]);
     assert_eq!(opacities("Three"), [0.; 0]);
+}
+
+/// Only the hosts that can share one have the row that says what it is.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_template_is_drawn_for_its_picture_and_on_no_page() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      text \"One\"\n      template id=\"report\" width=360 scale=2:\n        text \"Two\" testId=\"two\"\n",
+    );
+    let scene = page.snapshot();
+    let words = |read: Read| -> Vec<_> {
+        let drawn = read.display.into_iter().filter_map(|it| it.text);
+        drawn.map(|text| text.to_string()).collect()
+    };
+    assert_eq!(words(read(scene).unwrap()), ["One"]);
+    let part = Part {
+        top: scene.parent(page.find("two")),
+        ..Part::default()
+    };
+    assert_eq!(words(read_part(scene, part).unwrap()), ["Two"]);
 }
 
 /// The page of a host whose windows the uniform renderer draws.
@@ -435,12 +473,13 @@ fn the_view_of_a_part_moves_and_fades_it() {
         .all(|d| d.unread.is_none() && d.faded.is_none()));
 }
 
-/// The words of a run are in the glyph lines of its paragraph, whatever is behind them.
+/// The words of a run are in the glyph lines of its paragraph. The scene says apart where what is behind
+/// them is.
 #[cfg(exact_tier2_text)]
 #[test]
-fn a_run_with_a_background_is_named_and_its_words_stay_in_the_paragraph() {
+fn a_run_with_a_background_has_a_box_in_the_drawing_of_its_paragraph() {
     use exact_scene::exgl::{encode_base64, encode_v3, ExglDocument};
-    use exact_scene::{GlyphLines, Producer};
+    use exact_scene::{run_boxes, GlyphLines, Producer};
     let page = support::source(
         "component Page:\n  view:\n    column width=200 height=200:\n      text testId=\"whole\":\n        text \"Some \"\n        text \"marked\" background-color=\"#ffd60a\" testId=\"run\"\n        text \" words\"\n      text \"After\"\n",
     );
@@ -452,13 +491,43 @@ fn a_run_with_a_background_is_named_and_its_words_stay_in_the_paragraph() {
     }));
     let row = GlyphLines::new(whole, 0);
     tables.sides.glyph_lines.insert(whole.into(), (row, lines));
-    let mut scene = exact_scene::Snapshot::default();
-    let all = Producer::new(1, 1).unwrap().walked(tables);
-    scene.apply(&all.unwrap().unwrap()).unwrap();
-    let read = read(&scene).unwrap();
-    let named = read.display.iter().filter(|d| d.unread.is_some());
-    let named: Vec<_> = named.map(|d| (d.node, d.unread.unwrap())).collect();
-    assert_eq!(named, [(run, exact_painted::RUN)]);
+    let read = |tables| {
+        let mut scene = exact_scene::Snapshot::default();
+        let all = Producer::new(1, 1).unwrap().walked(tables);
+        scene.apply(&all.unwrap().unwrap()).unwrap();
+        read(&scene).unwrap()
+    };
+    let named = |read: &Read| {
+        let named = read.display.iter().filter(|d| d.unread.is_some());
+        named
+            .map(|d| (d.node, d.unread.unwrap()))
+            .collect::<Vec<_>>()
+    };
+    let without = read(tables.clone());
+    assert_eq!(named(&without), [(run, exact_painted::RUN)]);
+
+    // On two lines, the first with its start.
+    let pieces = vec![
+        [320, 0, 640, 1280, run_boxes::START],
+        [0, 1280, 96, 1280, run_boxes::END],
+    ];
+    let (_, wire) = tables.sides.glyph_lines.get_mut(&whole.into()).unwrap();
+    run_boxes::append(wire, &[(run, pieces)]);
+    let read = read(tables);
+    assert_eq!(named(&read), []);
+    let decor = read.display.iter().find_map(|d| d.decor.as_ref()).unwrap();
+    let [marked] = &decor.runs[..] else {
+        panic!("{decor:?}")
+    };
+    assert_eq!(
+        (marked.node, marked.paint.background_light),
+        (run, 0xffd60aff)
+    );
+    let places = [
+        ([5., 0., 10., 20.], [true, false]),
+        ([0., 20., 1.5, 20.], [false, true]),
+    ];
+    assert_eq!(marked.pieces, places);
     assert!(read.owned.contains(&(run, whole)));
     let texts = read.display.iter().filter_map(|d| d.glyphs.as_deref());
     let texts: Vec<_> = texts.map(|lines| lines.source_text.as_str()).collect();

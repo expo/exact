@@ -26,7 +26,7 @@ pub(crate) struct Presses {
     waiting: BTreeMap<usize, &'static str>,
     /// The start changes no loop and no condition, so each element stays what it is.
     still: bool,
-    /// An action of a kept press moves the focus.
+    /// A kept press targets an element with focus(id) or selectText(id).
     pub(crate) focuses: bool,
 }
 
@@ -78,7 +78,8 @@ fn sort(plan: &Plan) -> Presses {
                 if held && trip || routes(plan, codes.clone()) {
                     presses.routed.insert(site);
                 }
-                presses.focuses |= plan.any_instruction(codes, |i| i.op == Opcode::Command);
+                presses.focuses |=
+                    plan.any_instruction(codes, |i| i.op == Opcode::Command && i.args[1] != 0);
                 continue;
             }
         };
@@ -150,6 +151,7 @@ fn later(event: EventKind) -> bool {
             | Heightrelease
             | Reorderdrop
             | Hover
+            | Pointerdowncapture
             | Pointerdown
             | Pointermove
             | Pointerup
@@ -528,14 +530,14 @@ pub(super) fn deliver(picks: super::Picks, cold: ColdControls) -> String {
 }
 
 /// What a page outside admission does with a press before its script runs.
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub(crate) struct Report {
     kept: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     waiting: Vec<Waiting>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 struct Waiting {
     site: usize,
     why: &'static str,

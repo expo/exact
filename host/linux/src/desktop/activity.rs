@@ -467,8 +467,13 @@ pub fn installed_app_code<const HTTP: bool>() -> Result<(), String> {
     }
     entry.admit(&local.plan)?;
     let digest = code.digest_bytes()?;
-    let app_code =
-        crate::app_code::AppCode::open_file(&path, Some(digest), &local.plan, HTTP && code.http)?;
+    let app_code = crate::app_code::AppCode::open_file(
+        &path,
+        Some(digest),
+        &local.plan,
+        HTTP && code.http,
+        crate::app_code::AppIdentity::new(&local.id, local.dev),
+    )?;
     show(local, entry, dev, app_code)
 }
 
@@ -584,11 +589,13 @@ pub(super) fn show(
         activities: Some(display),
         hint_delays,
         ..super::Options::of(&plan)
-    };
+    }
+    .linked_motion(&plan);
+    let reorder = options.reorder;
     super::window(name, options, move |font, channels| {
-        super::worker::work_session::<false, _>(
+        super::worker::work_session::<{ super::LINKED_MOTION }, _>(
             plan,
-            false,
+            reorder,
             (calls, ()),
             Default::default(),
             images,

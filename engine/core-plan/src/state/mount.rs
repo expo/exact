@@ -92,6 +92,8 @@ pub(super) fn boot_admitted<const DATA: bool, const SELECT: u32, const CARRY: bo
         state: MountedState::default(),
         mounted: Sites::default(),
         pending_views: None,
+        #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+        kept_mutations: Default::default(),
     };
     let core = &mut session.core;
     if let Some(enable) = links.styles.and_then(|unit| unit.insets) {
@@ -325,6 +327,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             .data
             .and_then(|d| d.visit_inputs)
             .filter(|_| !p.visit_inputs.is_empty()),
+        #[cfg(exact_visit_status)]
+        visit_status: p.visit_status().collect(),
         schedule: DATA && SELECT & crate::SCHEDULED != 0 && links.data.is_some_and(|d| d.schedule),
         geometry,
         data,
@@ -343,11 +347,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         ..State::default()
     };
     #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
-    if let Some(columns) = links
-        .selected_columns::<SELECT>()
-        .filter(|c| c.projects_visibility())
-    {
-        if crate::visibility::selected(used) && crate::visibility::timed(p) {
+    if let Some(columns) = links.selected_columns::<SELECT>().filter(|c| {
+        c.projects_visibility()
+            || c.visibility()
+                && links.admission_host().presenter() == crate::AdmissionHost::AndroidCanvas
+    }) {
+        if crate::visibility::selected(used) && crate::visibility::has_changing_panel(p) {
             let times =
                 state.live_times.take().map(|t| *t).unwrap_or_else(|| {
                     crate::live_time::LiveTimes::new(columns, host_facts.as_ref())
@@ -915,6 +920,11 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     if e.refused()
                         && (field.unsets_on_refusal() || settlement::mode_pin(field)) =>
                 {
+                    #[cfg(all(
+                        not(exact_core_no_std),
+                        any(not(exact_core_product), exact_core_dynamic)
+                    ))]
+                    e.report_unset_href(p, field, id.0);
                     None
                 }
                 v => Some(v.map_err(|e| format!("binding {}: {e:?}", index.0))?),

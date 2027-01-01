@@ -1101,6 +1101,32 @@ pub(crate) fn picture(source: &str) -> Option<&str> {
         .then_some(name)
 }
 
+/// Follow only AtomFace.icon through list literals, state and action writes.
+pub(crate) fn atom_icons(plan: &Plan) -> BTreeSet<String> {
+    let seeds: Vec<_> = plan
+        .view_nodes()
+        .filter_map(|(_, node)| {
+            let faces = crate::plan::first_prop(plan, &node, PropId::AtomFaces)?;
+            if !crate::regions::emitted_node(plan, &node) {
+                return None;
+            }
+            Some((faces.expr, node.arm))
+        })
+        .collect();
+    if seeds.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut walker = AssetWalker::new(plan, &seeds);
+    let icon = exact_kernel_style::decorations::ATOM_FACE_FIELDS
+        .iter()
+        .position(|name| *name == "icon")
+        .expect("AtomFace has an icon field");
+    for (_, _, _, projection) in &mut walker.queue {
+        projection.path.push(icon as u16);
+    }
+    walker.run().into_iter().filter(|s| !s.is_empty()).collect()
+}
+
 /// The images that the markers of a map can show.
 pub(crate) fn map_images(plan: &Plan) -> Vec<String> {
     let map = |node: &_| crate::modules::native_view_tag(plan, node) == Some("exact-map");
@@ -1128,7 +1154,7 @@ pub(crate) fn collect(
 ) -> Result<Collected, String> {
     let mut result = Collected::default();
     let mut sources = Vec::new();
-    // Only an image reads a template name, which can look like a path. Its choices are
+    // An image or atom can read a template name that looks like a path. Image choices are
     // walked apart from those of a video.
     let template = |source: &str| templates.get(source).is_some();
     let mut computed = BTreeSet::new();
@@ -1183,6 +1209,14 @@ pub(crate) fn collect(
             );
         }
     }
+    sources.extend(
+        plan.facts
+            .replies
+            .icons
+            .iter()
+            .filter(|s| !template(s) && local_asset_literal(s))
+            .cloned(),
+    );
     for image in map_images(plan) {
         if image.starts_with("symbol:") {
             return Err(format!(
@@ -1354,7 +1388,12 @@ pub(crate) fn collect(
             .dims
             .flatten()
             .ok_or_else(|| format!("Image template {file} needs a width and height in pixels"))?;
-        let art = crate::projection::props::artwork::template(asset.published_path(), dims);
+        let url = format!(
+            "{}{}",
+            crate::embed_build::root(plan),
+            asset.published_path()
+        );
+        let art = crate::projection::props::artwork::template(&url, dims);
         result.templates.insert(name.clone(), art);
     }
     for file in icon_files(plan) {
@@ -1395,6 +1434,13 @@ pub(crate) fn fingerprint(digest: &mut Sha256, assets: &Cache, inputs: &BTreeMap
     }
 }
 
+pub(crate) fn encoded_path(path: &str) -> String {
+    url::form_urlencoded::byte_serialize(path.as_bytes())
+        .collect::<String>()
+        .replace("%2F", "/")
+        .replace('+', "%20")
+}
+
 /// Collected asset names are relative to the publication, independent of route depth.
 pub(crate) fn url(source: &str) -> std::borrow::Cow<'_, str> {
     if let Some((name, suffix)) = local_asset(source) {
@@ -1409,7 +1455,8 @@ pub(crate) fn url(source: &str) -> std::borrow::Cow<'_, str> {
 pub(crate) fn url_for<'a>(plan: &Plan, source: &'a str) -> std::borrow::Cow<'a, str> {
     if let Some((name, suffix)) = local_asset(source) {
         if let Some(published) = plan.facts.asset_urls.get(name) {
-            return format!("/{published}{suffix}").into();
+            let root = crate::embed_build::root(plan);
+            return format!("{root}{published}{suffix}").into();
         }
     }
     url(source)

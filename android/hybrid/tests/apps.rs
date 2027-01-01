@@ -803,7 +803,10 @@ fn notes_takes_the_safe_area_and_a_cover_plan_the_window() {
     };
     let mut notes = Session::boot(&plan("notes").unwrap(), 1, window, bars, FixedMeasure).unwrap();
     assert!(!notes.viewport_cover());
-    assert!(notes.resize(safe, SafeAreaInsets::default(), 0));
+    assert!(
+        !notes.resize(safe, SafeAreaInsets::default(), 0),
+        "the first layout already has the size inside the bars"
+    );
     let mut m = Mirror::default();
     let mut first = None;
     while let Some(bytes) = notes.take_and_acknowledge_delta() {
@@ -930,7 +933,8 @@ fn decode_requests(frame: &[u8]) -> Result<Vec<PendingHttp>, String> {
     for _ in 0..f.len()? {
         let id = u64::from_le_bytes(f.take(8)?.try_into().unwrap());
         let limit = f.len()? as u32;
-        let (picture, limit) = (limit >> 31 == 1, limit << 1 >> 1);
+        let (picture, write) = (limit >> 31 == 1, limit >> 30 & 1 == 1);
+        let limit = limit << 2 >> 2;
         let (method, url) = (f.text()?, f.text()?);
         let mut headers = Vec::new();
         for _ in 0..f.len()? {
@@ -942,6 +946,7 @@ fn decode_requests(frame: &[u8]) -> Result<Vec<PendingHttp>, String> {
             id,
             limit,
             picture,
+            write,
             method,
             url,
             headers,
@@ -961,6 +966,7 @@ fn http_requests_round_trip_through_their_frame_and_a_damaged_frame_is_refused()
             id: 7,
             limit: 60_000,
             picture: true,
+            write: false,
             method: "POST".into(),
             url: "https://shop.example/api?q=é".into(),
             headers: vec![
@@ -971,9 +977,10 @@ fn http_requests_round_trip_through_their_frame_and_a_damaged_frame_is_refused()
         },
         PendingHttp {
             id: u64::MAX,
-            limit: 0,
+            limit: (1 << 30) - 1,
             picture: false,
-            method: "GET".into(),
+            write: true,
+            method: "DELETE".into(),
             url: "https://notes.example/notes".into(),
             headers: Vec::new(),
             body: Vec::new(),

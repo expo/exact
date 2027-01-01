@@ -19,6 +19,8 @@ pub(super) struct SessionArchive {
     pub date_styles: bool,
     pub route_results: bool,
     pub send_keys: bool,
+    pub skipped_lists: bool,
+    pub code_shapes: bool,
     pub file_drops: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -32,6 +34,7 @@ pub(super) struct SessionArchive {
     pub app_code: bool,
     pub app_services: exact_library_build::ServicesNeed,
     pub app_direct: bool,
+    pub delivery_check: bool,
     pub update_script: bool,
     pub app_http: bool,
     pub app_upload: bool,
@@ -60,14 +63,20 @@ pub(super) struct SessionArchive {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub combobox: bool,
+    pub glass_unions: bool,
     pub window_rotors: bool,
     pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub focus_pairs: bool,
+    pub control_events: bool,
     pub access_disabled: bool,
+    pub choice_keys: bool,
     pub press_detail: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
+    pub platform_paint: bool,
     pub modal_panels: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -84,6 +93,7 @@ pub(super) struct SessionArchive {
     pub localized: bool,
     pub wall_clock: bool,
     pub page: bool,
+    pub visible_visits: bool,
     pub frame_counts: bool,
     pub activities: bool,
     pub markdown_runs: bool,
@@ -145,6 +155,9 @@ impl SessionArchive {
             date_styles: !plan.date_styles.is_empty(),
             route_results: plan.has_route_results(),
             send_keys: plan.has_send_keys(),
+            skipped_lists: plan.has_skipped_lists(),
+            // An edit can make bodies long enough to share.
+            code_shapes: development_app.is_some() || plan.shares_code_shapes(),
             file_drops: crate::selection::file_drops(plan),
             link_moves: crate::selection::link_moves(plan),
             drag_results: crate::selection::drag_results(plan),
@@ -156,6 +169,7 @@ impl SessionArchive {
             app_code,
             app_services: exact_library_build::ServicesNeed::default(),
             app_direct: false,
+            delivery_check: false,
             update_script: false,
             app_http: false,
             app_upload: false,
@@ -184,14 +198,20 @@ impl SessionArchive {
             pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            combobox: crate::selection::combobox(plan),
+            glass_unions: exact_core_plan::glass_unions(plan),
             window_rotors: exact_core_plan::window_rotors(plan),
             route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus: crate::selection::accessibility_focus(plan),
             focus_pairs: plan.reads_focus_pairs(),
+            control_events: crate::selection::control_events(plan),
             access_disabled: crate::selection::access_disabled(plan),
+            choice_keys: crate::selection::choice_keys(plan),
             press_detail: plan.needs_press_detail(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
+            backdrop_colour: exact_core_plan::backdrops::names_colour(plan, "ios"),
+            platform_paint: exact_core_plan::uses_platform_paint(plan, "ios"),
             modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
@@ -212,6 +232,7 @@ impl SessionArchive {
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: crate::selection::reads_wall_clock(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
+            visible_visits: exact_core_plan::host_facts::reads_visible_visits(plan),
             frame_counts: exact_core_plan::host_facts::reads_frames(plan),
             activities: exact_core_plan::uses_activities(plan),
         };
@@ -260,6 +281,8 @@ impl SessionArchive {
             self.route_results,
             self.shared_answers,
             self.send_keys,
+            self.skipped_lists,
+            self.code_shapes,
         ]);
         if self.date_styles {
             dir.push_str("-dates");
@@ -269,6 +292,12 @@ impl SessionArchive {
         }
         if self.send_keys {
             dir.push_str("-send-keys");
+        }
+        if self.skipped_lists {
+            dir.push_str("-skipped-lists");
+        }
+        if self.code_shapes {
+            dir.push_str("-code-shapes");
         }
         if self.functions {
             dir.push_str("-functions");
@@ -330,6 +359,8 @@ impl SessionArchive {
             (self.pointer_titles, "-titles", "exact_pointer_titles"),
             (self.access_options, "-access", "exact_access_options"),
             (self.list_rotors, "-list-rotors", "exact_list_rotors"),
+            (self.combobox, "-combobox", "exact_mac_combobox"),
+            (self.glass_unions, "-glass-unions", "exact_glass_unions"),
             (self.window_rotors, "-window-rotors", "exact_window_rotors"),
             (self.route_motion, "-route-motion", "exact_route_motion"),
             (
@@ -340,15 +371,31 @@ impl SessionArchive {
             (self.access_focus, "-access-focus", "exact_access_focus"),
             (self.focus_pairs, "-focus-pairs", "exact_focus_pairs"),
             (
+                self.control_events,
+                "-control-events",
+                "exact_control_events",
+            ),
+            (
                 self.access_disabled,
                 "-access-disabled",
                 "exact_access_disabled",
             ),
             (self.press_detail, "-press-detail", "exact_press_detail"),
+            (self.choice_keys, "-choices", "exact_choice_keys"),
             (
                 self.apple_backdrop,
                 "-apple-backdrop",
                 "exact_apple_backdrop",
+            ),
+            (
+                self.backdrop_colour,
+                "-backdrop-colour",
+                "exact_backdrop_colour",
+            ),
+            (
+                self.platform_paint,
+                "-platform-paint",
+                "exact_platform_paint",
             ),
             (self.modal_panels, "-modal-panels", "exact_popovers"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
@@ -374,18 +421,9 @@ impl SessionArchive {
                 "exact_background_layers",
             ),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
+            (self.delivery_check, "-delivery", "exact_delivery_check"),
             (self.update_script, "-update-script", "exact_update_script"),
             (self.app_code, "-app-code", "exact_app_library"),
-            (self.app_services.timers, "-timers", "exact_app_timers"),
-            (self.app_services.life, "-life", "exact_app_life"),
-            (
-                self.app_services.secrets,
-                "-lib-secrets",
-                "exact_app_library_secrets",
-            ),
-            (self.app_services.files, "-files", "exact_app_files"),
-            (self.app_services.background, "-bg", "exact_app_background"),
-            (self.app_services.sockets, "-sockets", "exact_app_sockets"),
             (self.app_direct, "-app-direct", "exact_app_direct"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
@@ -435,6 +473,11 @@ impl SessionArchive {
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
             (self.update_refusals, "-refusals", "exact_update_refusals"),
             (self.page || self.frame_counts, "-page", "exact_page"),
+            (
+                self.visible_visits,
+                "-visible-visits",
+                "exact_visible_visits",
+            ),
             (self.frame_counts, "-frame-counts", "exact_frame_counts"),
             (self.activities, "-activities", "exact_activities"),
         ] {
@@ -443,6 +486,8 @@ impl SessionArchive {
                 flags.extend(["--cfg", flag]);
             }
         }
+        dir.push_str(&self.app_services.folder_suffix());
+        flags.extend(self.app_services.cfgs().flat_map(|name| ["--cfg", name]));
         let package = format!("exact-apple-{}", piece.replace('_', "-"));
         let mut args = rust_archive_in(target, &dir, &package);
         if !features.is_empty() {

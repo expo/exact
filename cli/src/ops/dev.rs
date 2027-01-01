@@ -8,10 +8,12 @@ mod ios;
 mod macos;
 mod phone;
 mod preview;
+mod runs;
 pub(crate) mod server;
 mod sharing;
 mod simulators;
 mod terminal;
+mod views;
 pub(super) mod watch;
 
 use exact_apple_tool::build::app_code;
@@ -23,16 +25,19 @@ use exact_diag::{ids, Diagnostic};
 use exact_macos::build::{self, BuildError};
 use exact_op::{Next, Outcome, Request, Verdict};
 use serde_json::{json, Value};
+#[cfg(test)]
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::BTreeSet,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use macos::MacosRunner;
+use runs::{pid_alive, prune as prune_stale_runs, run_id};
 use server::DevServer;
 use sharing::Sharing;
 use simulators::{resolve_simulator, simulator_json, simulator_label};
@@ -65,6 +70,13 @@ pub fn run(request: &Request) -> Outcome {
     if preview.is_some() && !matches!(host, Some("ios" | "macos")) {
         return Outcome::refused(vec![refused(
             "To open a named preview, use exact dev macos --preview <name> or exact dev ios --preview <name>.",
+            None,
+        )]);
+    }
+    let release = request.flag("release");
+    if release && !matches!(host, None | Some("web")) {
+        return Outcome::refused(vec![refused(
+            "Use --release with exact dev web. It serves the web pages of a release build.",
             None,
         )]);
     }
@@ -128,10 +140,20 @@ pub fn run(request: &Request) -> Outcome {
         }
     }
 
-    let start_web = |inputs: &mut InputWatch| -> Result<DevServer, String> {
-        let mut server = DevServer::bind(app.clone(), port, lan)?;
-        let first = server.rebuild();
-        eprintln!("exact dev: serving {}", server.url());
+    let start_web = |inputs: &mut InputWatch, open: bool| -> Result<DevServer, String> {
+        let mut server = DevServer::bind(app.clone(), port, lan, release)?;
+        // The site of the last run is up while the first build confirms it.
+        let warm = server.serves();
+        if warm {
+            eprintln!("exact dev: serving {} from the last run", server.url());
+            if open {
+                open_browser(server.url());
+            }
+        }
+        let first = server.initial_build();
+        if !warm {
+            eprintln!("exact dev: serving {}", server.url());
+        }
         if lan {
             eprintln!(
                 "exact dev: on the LAN, use http://<this computer's IPv4 address>:{}/",
@@ -139,6 +161,9 @@ pub fn run(request: &Request) -> Outcome {
             );
         }
         report_build(inputs, first);
+        if open && !warm {
+            open_browser(server.url());
+        }
         Ok(server)
     };
 
@@ -153,7 +178,7 @@ pub fn run(request: &Request) -> Outcome {
     let mut server: Option<DevServer> = if native {
         None
     } else {
-        match start_web(&mut inputs) {
+        match start_web(&mut inputs, host == Some("web")) {
             Ok(server) => Some(server),
             Err(err) => return Outcome::refused(vec![refused(err, None)]),
         }
@@ -182,9 +207,6 @@ pub fn run(request: &Request) -> Outcome {
     if host == Some("macos") {
         macos.data_dir = data_dir;
         macos.preview = preview.map(str::to_owned);
-    }
-    if let (Some("web"), Some(s)) = (host, server.as_ref()) {
-        open_browser(s.url());
     }
     let launch = match host {
         Some("ios") => {
@@ -215,35 +237,35 @@ pub fn run(request: &Request) -> Outcome {
         print_keybar(phone.is_some());
     }
 
-    let idle = (!interactive).then(|| watch::idle(&app));
+    let idle = watch::idle(&app);
     let mut stdin = io::stdin();
     let mut byte = [0u8; 1];
 
     loop {
         let mut manual = false;
         let mut saved = false;
-        if let Some(wait) = &idle {
+        if !interactive {
             let left = interval.saturating_sub(last_poll.elapsed());
-            saved = !left.is_zero() && wait(left.min(Duration::from_millis(200)));
+            saved = !left.is_zero() && idle(left.min(Duration::from_millis(200)));
         } else {
             match stdin.read(&mut byte) {
                 Ok(0) => {
                     // Timeout from `stty min 0 time 1`; not EOF.
+                    saved = idle(Duration::ZERO);
                 }
                 Ok(_) if phone.is_some() && !phone::acts(byte[0]) => {}
                 Ok(_) => match byte[0] {
                     b'q' | 0x03 => break,
                     b'w' => {
-                        if server.is_none() {
-                            match start_web(&mut inputs) {
-                                Ok(s) => server = Some(s),
-                                Err(err) => eprintln!("exact dev (web): {err}"),
-                            }
-                        }
                         if let Some(s) = server.as_ref() {
                             let url = s.url();
                             eprintln!("exact dev: opening {url}");
                             open_browser(url);
+                        } else {
+                            match start_web(&mut inputs, true) {
+                                Ok(s) => server = Some(s),
+                                Err(err) => eprintln!("exact dev (web): {err}"),
+                            }
                         }
                     }
                     b'r' => manual = true,
@@ -294,28 +316,38 @@ pub fn run(request: &Request) -> Outcome {
         if saved || manual || last_poll.elapsed() >= interval {
             last_poll = Instant::now();
             let mut scan = last_poll;
-            inputs.rebuild(manual, |inputs| {
+            if let Some(server) = &mut server {
+                server.collect_ios(&mut inputs);
+            }
+            let admitted = inputs.rebuild(manual, |inputs| {
+                // A save during the build that a person asked for starts another, which is a save's.
+                let manual = inputs.changed().is_none();
                 // A log of this output can be one of the watched files.
                 if interactive || server.is_none() {
                     eprintln!("exact dev: rebuilding...");
                 }
                 if let Some(s) = server.as_mut() {
-                    let built = if manual { s.rebuild() } else { s.refresh() };
+                    let built = s.refresh_inputs(inputs);
+                    let superseded = built.superseded;
                     report_build(inputs, built);
+                    // The other hosts would build the same old sources.
+                    if superseded {
+                        return;
+                    }
                 }
                 if ios.active_sim.is_some() || phone.is_some() {
                     ios::observe(inputs, &ios);
                 }
                 if let Some(phone) = &mut phone {
                     ios.generation += 1;
-                    if let Err(error) = phone.reload(request, manual) {
+                    if let Err(error) = phone.reload(request, inputs) {
                         eprintln!("exact dev (iPhone): {error} Press r or restart the command to rebuild.");
                     }
                 }
                 if manual && ios.store.is_none() {
                     ios.running = None;
                 }
-                if let Err(err) = ios.reload(inputs.changed()) {
+                if let Err(err) = ios.reload(Some(inputs)) {
                     report_ios_error(request, err);
                 }
                 inputs.observe(SourceTarget::Ios, ios.code_files.clone(), false);
@@ -327,6 +359,9 @@ pub fn run(request: &Request) -> Outcome {
                 }
                 scan = Instant::now();
             });
+            if let Some(server) = &mut server {
+                server.advance_ios(admitted);
+            }
             interval = poll_interval(
                 server.is_some(),
                 macos.active || android.active || phone.is_some() || ios.active_sim.is_some(),
@@ -425,14 +460,6 @@ pub(crate) fn dev_cache(app: &Path, host: &str) -> PathBuf {
     app.join(".exact").join(contract::for_variant(host))
 }
 
-fn run_id() -> String {
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    format!("{}-{now_ms}", std::process::id())
-}
-
 fn run_once(request: &Request) -> Outcome {
     let app = request.cwd.as_path();
     let host = request.host;
@@ -491,7 +518,7 @@ fn run_once(request: &Request) -> Outcome {
     let request = exact_static_web::Build {
         app: app.to_path_buf(),
         out: out_dir.clone(),
-        development: true,
+        development: !request.flag("release"),
         fragment: None,
     };
     let mut session = exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile);
@@ -707,7 +734,8 @@ impl IosRunner {
         Ok(Some(host))
     }
 
-    fn reload(&mut self, changed: Option<&BTreeSet<PathBuf>>) -> exact_apple_tool::Result<()> {
+    /// Without `inputs`, a person asked for the build.
+    fn reload(&mut self, mut inputs: Option<&mut InputWatch>) -> exact_apple_tool::Result<()> {
         if self.active_sim.is_none() {
             return Ok(());
         }
@@ -719,7 +747,7 @@ impl IosRunner {
         {
             return Ok(());
         }
-        if let Some(result) = self.reload_app_code(changed) {
+        if let Some(result) = self.reload_app_code(inputs.as_deref_mut()) {
             return result;
         }
         let host = self.preflight(io::stderr());
@@ -727,19 +755,23 @@ impl IosRunner {
             self.installed = None;
         }
         let host = host?;
+        let changed = inputs.as_deref().and_then(InputWatch::changed);
         let reset = self.store.is_some() && changed.is_none();
-        self.stamp(Some(host), self.running.is_some(), reset)
+        let saved = inputs.filter(|_| self.running.is_some());
+        self.stamp(Some(host), saved, self.running.is_some(), reset)
     }
 
     /// Compiles `app.rs` alone if nothing else changed, puts the library into the installed app
     /// and starts that again at its page. `None` means that the app needs a whole build.
     fn reload_app_code(
         &mut self,
-        changed: Option<&BTreeSet<PathBuf>>,
+        inputs: Option<&mut InputWatch>,
     ) -> Option<exact_apple_tool::Result<()>> {
+        let inputs = inputs?;
+        let changed = inputs.changed()?;
         let (sim, installed) = (self.active_sim.clone()?, self.installed.as_ref()?);
-        let only_code = changed?.iter().all(|path| self.code_files.contains(path));
-        if !only_code || changed?.is_empty() || app_code::file(&self.app).is_none() {
+        let only_code = changed.iter().all(|path| self.code_files.contains(path));
+        if !only_code || changed.is_empty() || app_code::file(&self.app).is_none() {
             return None;
         }
         self.launched_pid.filter(|pid| pid_alive(*pid))?;
@@ -761,6 +793,10 @@ impl IosRunner {
             Err(why) => return refused(why),
         };
         let code = exact_toolchain::digest(&fs::read(&built.library).ok()?);
+        if inputs.superseded() {
+            self.code_files = built.files;
+            return Some(Ok(()));
+        }
         let same = code == installed.code;
         let (container, identifier) = (installed.container.clone(), installed.identifier.clone());
         // Without a full success below, the next build is a whole one.
@@ -807,12 +843,13 @@ impl IosRunner {
     }
 
     fn stamp_and_launch(&mut self, host: Option<InteractiveHost>) -> exact_apple_tool::Result<()> {
-        self.stamp(host, false, false)
+        self.stamp(host, None, false, false)
     }
 
     fn stamp(
         &mut self,
         host: Option<InteractiveHost>,
+        saved: Option<&mut InputWatch>,
         saving: bool,
         reset: bool,
     ) -> exact_apple_tool::Result<()> {
@@ -851,6 +888,9 @@ impl IosRunner {
                 (built.bundle, built.identifier, None, built.setup)
             }
         };
+        if saved.is_some_and(InputWatch::superseded) {
+            return Ok(());
+        }
         let mut candidate = preview::prepare(
             &self.app,
             setup.as_ref().map(|(name, _)| name.as_str()),
@@ -1395,46 +1435,6 @@ fn stamped_bundle_id(app: &Path) -> Option<String> {
         .or_else(|| value.get("id"))?
         .as_str()?;
     Some(format!("org.exact.skeleton.{id}.development.{DEV_SESSION}"))
-}
-
-fn prune_stale_runs(root: &Path) {
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let pid = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.strip_prefix("run-"))
-            .and_then(|rest| rest.split('-').next())
-            .and_then(|pid| pid.parse().ok());
-        if pid.is_some_and(|pid| pid != std::process::id() && !pid_alive(pid)) {
-            let _ = fs::remove_dir_all(&path);
-        }
-    }
-}
-
-fn pid_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        Command::new("/bin/kill")
-            .args(["-0", &pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    }
-    #[cfg(not(unix))]
-    {
-        let listed = Command::new("tasklist")
-            .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
-            .output();
-        // Keep the folder when nobody can say.
-        listed.map_or(true, |o| {
-            String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\""))
-        })
-    }
 }
 
 fn open_browser(url: &str) {

@@ -1,5 +1,84 @@
 use super::*;
 
+fn kept_app() -> tempfile::TempDir {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.orders","name":"Orders"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  mutation bought as shape string keep 5m\n  view:\n    text \"Orders\"\n",
+    )
+    .unwrap();
+    app
+}
+
+#[test]
+fn kept_app_takes_its_own_ios_host() {
+    let app = kept_app();
+    let message = Resident::preflight("orders", app.path())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("keep") && message.contains("exact dev ios"),
+        "{message}"
+    );
+    if links_whole_apps() {
+        let host = Resident::preflight_interactive("orders", app.path())
+            .unwrap()
+            .host;
+        assert!(matches!(host, InteractiveHost::Standalone(_)), "{host:?}");
+    }
+}
+
+#[test]
+fn prebuilt_ios_host_refuses_reload_that_adds_keep() {
+    let app = kept_app();
+    let output = tempfile::tempdir().unwrap();
+    let previous = publication::Publication::new(
+        Product {
+            bundle: output.path().into(),
+            executable: output.path().join("Orders"),
+            identifier: "org.example.orders".into(),
+            executable_bytes: 0,
+            bundle_bytes: 0,
+            ledger: Default::default(),
+        },
+        exact_session_host::BuildRecord {
+            target: "ios".into(),
+            key: "previous".into(),
+            previous_key: None,
+            steps: Vec::new(),
+            publication: None,
+        },
+        publication::Output::claim(output.path()).unwrap(),
+        app.path(),
+        read_manifest(app.path()).unwrap(),
+    );
+    let message = prebuilt::stamp_with(
+        "orders",
+        || Err("publication reached".into()),
+        &app.path().join("app.contract"),
+        app.path(),
+        prebuilt::Mode::Live(None),
+        |_| Ok(()),
+        Some(prebuilt::Edit {
+            previous: &previous,
+            compiler: None,
+            input: None,
+        }),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(
+        message.contains("keep") && message.contains("exact dev ios"),
+        "{message}"
+    );
+}
+
 fn check_canvas_colours(dir: &Path) {
     let source = |colour: &str| {
         contract::compile(&format!(
@@ -279,6 +358,32 @@ fn only_a_live_resident_with_a_grant_can_copy_text() {
     }
     fs::write(entry, "component App:\n  view:\n    text \"Diary\"\n").unwrap();
     Resident::preflight("copy", app.path()).unwrap();
+}
+
+#[test]
+fn a_field_with_atom_faces_needs_its_own_ios_host() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.pills","name":"Pills"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"atom mention prefix="@"
+component App:
+  view:
+    textarea value="hi @ada there" atoms="mention" atomFaces=[] aria-label="To"
+"#,
+    )
+    .unwrap();
+    let error = Resident::preflight("pills", dir).unwrap_err().to_string();
+    assert!(error.contains("atomFaces"), "{error}");
+    if links_whole_apps() {
+        let host = Resident::preflight_interactive("pills", dir).unwrap().host;
+        assert!(matches!(host, InteractiveHost::Standalone(_)), "{host:?}");
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -593,26 +698,53 @@ fn only_synced_watch_previews_need_the_phone_link() {
 }
 
 #[test]
-fn an_app_with_the_uniform_renderer_is_linked_whole() {
+fn an_app_with_the_uniform_renderer_has_a_prebuilt_host_unless_it_links_swift() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
-    let source = "component App:\n  view:\n    text \"Hi\"\npreview \"One\":\n  text \"One\"\n";
-    fs::write(dir.join("app.contract"), source).unwrap();
-    let host = |renderer: &str, preview| {
-        let manifest = serde_json::json!({
-            "app":{"id":"dev.exact.drawn","name":"Drawn"}, "renderer": renderer
-        });
-        fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "modules/meter/ios/Meter.swift",
+        "final class MeterModule {}\n",
+    );
+    let module = "module:\n  async read() -> string\n";
+    write("modules/meter/module.contract", module);
+    let plain = "component App:\n  view:\n    text \"Hi\"\npreview \"One\":\n  text \"One\"\n";
+    let swift = r#"use read from "local/meter"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read()
+  view:
+    button "Read" press=start
+"#;
+    let host = |source: &str, preview| {
+        let manifest = serde_json::json!({"app": {"id": "dev.exact.drawn", "name": "Drawn"},
+            "packages": ["local/meter"], "renderer": "uniform"});
+        write("app.json", &manifest.to_string());
+        write("app.contract", source);
         Resident::preflight_selection("drawn", dir, preview).map(|preview| preview.host)
     };
-    for (renderer, preview) in [("platform", None), ("uniform", Some("One"))] {
-        let host = host(renderer, preview).unwrap();
-        assert!(matches!(host, InteractiveHost::Resident), "{renderer}");
+    if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+        let why = host(plain, None).unwrap_err().to_string();
+        return assert!(why.contains("installed iOS host"), "{why}");
     }
-    let why = match host("uniform", None) {
+    let installed = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env("EXACT_TOOLCHAIN_ROOT", dir)
+        .status();
+    assert!(installed.unwrap().success());
+    for preview in [None, Some("One")] {
+        let host = host(plain, preview).unwrap();
+        assert!(matches!(host, InteractiveHost::Resident), "{host:?}");
+    }
+    let why = match host(swift, None) {
         Ok(InteractiveHost::Standalone(why)) if links_whole_apps() => why,
         Err(why) if !links_whole_apps() => why.to_string(),
-        other => panic!("{}", other.is_ok()),
+        other => panic!("{other:?}"),
     };
     assert!(why.contains("`renderer`"), "{why}");
 }
@@ -783,4 +915,33 @@ preview "Long title"(now=1799999999999, width=320, height=400, scheme="dark", te
             "width": 320.0, "height": 400.0, "scheme": "dark", "text-scale": 1.5, "reduced-motion": true
         })
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn only_a_script_that_reads_the_stream_needs_its_own_module_host() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let module = dir.join("modules/link");
+    fs::create_dir_all(module.join("rust")).unwrap();
+    fs::write(module.join("rust/lib.rs"), "").unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  stream frames: bytes lossless(2)\n  async size() -> number\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.link","name":"Link"},"packages":["local/link"]}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("app.contract"), "component App:\n  resource bytes = count() as shape number else empty()\n  view:\n    text bytes\n").unwrap();
+    for (script, reads) in [
+        ("import { size } from 'local/link'; export async function count() { return await size(); }", false),
+        ("import { frames } from 'local/link'; export async function* count() { for await (const f of frames()) yield f.length; }", true),
+    ] {
+        fs::write(dir.join("app.ts"), script).unwrap();
+        let plan = simulator_plan(dir, None).unwrap();
+        assert_eq!(plan.module_link, !reads, "{:?}", plan.native_reasons);
+    }
 }

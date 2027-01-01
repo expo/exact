@@ -120,12 +120,26 @@ impl<
         (calls, http): (C, H),
         size: (u32, u32),
     ) -> Self {
+        let mailbox = Arc::default();
+        #[cfg(feature = "reminders")]
+        let calls = {
+            let mut calls = calls;
+            calls.begin(
+                #[cfg(feature = "reminder-clicks")]
+                crate::providers::reminders::Opener::to(&mailbox),
+            );
+            calls
+        };
         let clicks = engine.plan().reads_mouse_record().then(Box::default);
         Self {
             #[cfg(feature = "status-item")]
             placed: status::uses(engine.plan()).then(Default::default),
             #[cfg(feature = "text-cuts")]
             cuts: exact_core_engine::Cuts::of(engine.plan()),
+            #[cfg(feature = "scroll-rests")]
+            rests: rests::Rests::of(engine.plan()),
+            #[cfg(feature = "pull-refresh")]
+            pulls: pull::Pulls::of(engine.plan()),
             #[cfg(feature = "contrast")]
             desktop: stage::WindowColours {
                 design: exact_core_link::app_accent(engine.plan()),
@@ -163,7 +177,7 @@ impl<
             export: None,
             #[cfg(feature = "desktop-audio")]
             seek: None,
-            mailbox: Arc::default(),
+            mailbox,
             #[cfg(feature = "paired-arrows")]
             defer_replies: false,
             asked: HashMap::new(),
@@ -175,6 +189,8 @@ impl<
             companion: TerminalCompanion::default(),
             sheet: None,
             menus: Default::default(),
+            #[cfg(feature = "popover-actions")]
+            popovers: Vec::new(),
             #[cfg(feature = "shortcut-menu")]
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]
@@ -213,6 +229,8 @@ impl<
             asks: Vec::new(),
             #[cfg(feature = "videos")]
             seeks: Vec::new(),
+            #[cfg(feature = "sound-turns")]
+            sounds: Default::default(),
             #[cfg(all(feature = "desktop", feature = "web-links"))]
             links: Vec::new(),
             #[cfg(feature = "pages")]

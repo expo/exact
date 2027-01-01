@@ -106,9 +106,13 @@ pub(super) fn run(
         commands: false,
         #[cfg(feature = "commands")]
         port: None,
+        #[cfg(feature = "app-code")]
+        platform_main: None,
         frames,
         input: input.clone(),
         events,
+        #[cfg(feature = "sounds")]
+        speaker: Default::default(),
     };
     let (go, ready) = mpsc::sync_channel(1);
     let defer = options.first.as_ref().is_some_and(|s| !s.table.live);

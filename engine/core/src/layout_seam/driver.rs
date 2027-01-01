@@ -3,7 +3,35 @@
 //! relayout boundaries and transactional rollback to a per-session `LayoutDriver`.
 use super::{Constraints, LayoutKind, OwnedTextRun, Rect, TextSource};
 use crate::{style_ir::ComputedStyle, CoreFault, SlotId};
-use alloc::boxed::Box;
+use alloc::{boxed::Box, vec::Vec};
+use core::ops::Range;
+
+/// The part of a run on one line, in CSS pixels from the top left corner of its paragraph's
+/// border box. Its height is that of the run's own font, whatever the line's is, and white space
+/// that hangs past the end of a line is not in it. The run's padding at its start and end is in
+/// it, and what stands beside the elements in the run. The run's own border is around it.
+///
+/// Not yet: padding above and below has no effect. A run that an ellipsis cuts goes on to the edge of
+/// the paragraph's content. A right-to-left line that ends in one and is centred or
+/// aligned to the left can stand up to a letter beside its words. A text with `text-fit`, and a
+/// line with its ellipsis in the middle, have no parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RunFragment {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Whether the run's start or end is on this part (`box-decoration-break: slice`). By the
+    /// run's own `direction`, a run from left to right starts at the left of its leftmost part on
+    /// its first line and ends at the right of its rightmost part on its last. One from right to
+    /// left starts at the right and ends at the left (CSS 2.2 §8.6).
+    pub start: bool,
+    pub end: bool,
+}
+
+/// Runs in tree order, each with its parts line by line and from left to right. Text in two
+/// directions can give a run several parts on one line.
+pub type PlacedRuns = Vec<(SlotId, Vec<RunFragment>)>;
 
 /// Margins, corner-adapted margins, readable content and its corner variant
 /// in target coordinates. Each group of four bits selects physical edges.
@@ -340,7 +368,7 @@ impl super::LayoutRow {
             {
                 flags |= (width as u8) << 4;
             }
-            #[cfg(exact_host_appkit)]
+            #[cfg(any(exact_host_appkit, target_os = "linux"))]
             if let Some(StyleValue::Keyword(value)) =
                 style.extension(StylePropId::OVERSCROLL_BEHAVIOR_Y)
             {
@@ -719,6 +747,16 @@ pub trait LayoutDriver: core::any::Any {
         _default_decorations: u8,
     ) -> Option<alloc::string::String> {
         self.glyph_lines(id)
+    }
+
+    /// Where runs of a paragraph stand on the lines of the inline engine. Each comes with the
+    /// numbers of its texts among those of `set_text_runs`.
+    fn run_fragments(
+        &self,
+        _paragraph: SlotId,
+        _runs: &[(SlotId, Range<usize>)],
+    ) -> Result<PlacedRuns, CoreFault> {
+        Ok(PlacedRuns::new())
     }
 
     /// Whether a line limit or an ellipsis leaves out part of this text in its settled box.

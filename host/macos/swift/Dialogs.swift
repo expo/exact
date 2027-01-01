@@ -363,11 +363,12 @@ final class MacDialogHost {
       guard let host else { return }
       host.liveRegions.applied(host)
       host.accessActions.applied(host)
+      host.comboboxes.applied(host)
     }
     pendingClose = pendingClose.filter { isOpenDialog($0.key) }
     var presented = stack.map(\.node)
     if let hint = host.interest.shown { presented.removeAll { $0 == hint } }
-    if !publishAppDialogStack(session, presented, host.snapshot) {
+    if !publishAppDialogStack(host, session, presented) {
       // Retry with the current stack if input filled the worker queue.
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self] in
         self?.reportPresentedStack()
@@ -637,7 +638,9 @@ final class MacDialogHost {
         if let view = status ?? host.views[id] {
           anchor = (view, view.bounds)
         } else {
-          guard let node = snapshot.node(id), snapshot.tier(node) == .nothing else { return }
+          guard let node = snapshot.node(id), host.macTier(snapshot, node) == .nothing else {
+            return
+          }
           let placement = host.placement(id, in: snapshot)
           anchor = (placement.parent, placement.frame)
         }

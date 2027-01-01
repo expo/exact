@@ -1,7 +1,7 @@
 //! What each `iframe` of a GTK window shows (LLP 1231.000 D20).
 use super::{App, Plan};
 use exact_core_link::reader::{self, Web};
-use exact_core_plan::{vocab::PropId, BindingKey};
+use exact_core_plan::{frame_veto, vocab::PropId, BindingKey};
 use exact_plan::EventKind::{Close, Load, Message, Navigate};
 use std::{collections::BTreeMap, path::Path};
 
@@ -13,6 +13,13 @@ const BYTES: usize = 4 * 1024 * 1024;
 /// Whether a plan has an `iframe`. Only some presenters link the code for it.
 pub fn iframe(plan: &Plan) -> bool {
     reader::selected(plan)
+}
+
+/// Whether the action of a web page answers its steps in this way: `Some(true)` refuses each of them,
+/// and `None` can refuse one once it has run.
+pub(super) fn answers(plan: &Plan, veto: Option<bool>) -> bool {
+    let mut nodes = plan.nodes.iter();
+    nodes.any(|node| reader::web_page(plan, &node) && frame_veto(plan, node) == veto)
 }
 
 /// Whether a page keeps cookies and storage, which the folder of the app holds.

@@ -40,12 +40,14 @@ pub mod members;
 mod midi;
 pub mod migrate;
 mod module_decl;
+mod nodes;
 mod normalize_vnext;
 mod notfound;
 pub mod params;
 pub mod parser;
 mod part;
 mod platform_arms;
+pub mod progress;
 pub mod same;
 pub mod scope;
 pub mod sequence;
@@ -72,10 +74,13 @@ pub use inline::{
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
+pub use nodes::Nodes;
+pub use normalize_vnext::fallback::{authored_message, copied_source, is_source_copy, other_copy};
 pub use normalize_vnext::sizing::{check_style_name, sized_components};
 pub use normalize_vnext::{
-    normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET, BOUND_DIALOG_VALUE,
-    COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_PROPS, STYLE_SHORTHANDS,
+    normalize_authored, normalize_merged, normalize_selected, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET,
+    BOUND_DIALOG_VALUE, COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_PROPS,
+    STYLE_SHORTHANDS,
 };
 pub use notfound::implicit_notfound;
 pub use parser::{
@@ -90,8 +95,8 @@ pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
 pub use test_steps::{
-    CallFailure, CallFailureKind, FetchFailure, SecretValue, SentFile, SocketCheck, StreamEvent,
-    LAYOUT_MEASURES,
+    CallFailure, CallFailureKind, FetchFailure, SecretValue, SentFile, SocketAnswer, SocketCheck,
+    StreamEvent, LAYOUT_MEASURES,
 };
 pub use walk::{Binds, ChildLists, ChildListsMut, ScopedChildLists, ScopedChildListsMut, Walk};
 

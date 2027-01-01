@@ -523,6 +523,26 @@ static inline int64_t exact_ref_dec_(volatile int64_t *p) {
 #endif
 }
 
+static inline void exact_flag_set_(volatile int32_t *p, int32_t v) {
+#if defined(__wasm__)
+    *p = v;
+#elif defined(_MSC_VER) && !defined(__clang__)
+    _InterlockedExchange((volatile long *)p, (long)v);
+#else
+    __atomic_store_n(p, v, __ATOMIC_RELEASE);
+#endif
+}
+
+static inline int32_t exact_flag_get_(const volatile int32_t *p) {
+#if defined(__wasm__)
+    return *p;
+#elif defined(_MSC_VER) && !defined(__clang__)
+    return (int32_t)_InterlockedCompareExchange((volatile long *)p, 0L, 0L);
+#else
+    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+#endif
+}
+
 typedef struct exact_slab_buf_ {
     volatile int64_t refs;
     size_t length;
@@ -609,6 +629,22 @@ static inline exact_view exact_slab_buf_into_direct_view_(exact_slab_buf_ *b) {
     v.bytes.data = b ? b->bytes : NULL;
     v.bytes.length = b ? b->length : 0u;
     return v;
+}
+
+static inline bool exact_str_into_direct_view_(exact_str s, exact_view *out) {
+    if (!out) return false;
+    if (s.len == 0) {
+        out->handle = 0;
+        out->bytes.data = NULL;
+        out->bytes.length = 0;
+        return true;
+    }
+    if (!s.data || !exact_utf8_valid_((const uint8_t *)s.data, s.len)) return false;
+    exact_slab_buf_ *buf = exact_slab_buf_alloc_(s.len);
+    if (!buf) return false;
+    memcpy(buf->bytes, s.data, s.len);
+    *out = exact_slab_buf_into_direct_view_(buf);
+    return true;
 }
 
 static inline void exact_drop_view_impl_(uint64_t handle) {

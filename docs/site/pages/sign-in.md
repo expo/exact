@@ -6,7 +6,7 @@ The sign-in flow depends on the host.
 
 - **iOS** signs in through a browser with PKCE or with a [password](#sign-in-with-a-password) in an app that keeps its records per account (see [Keep records per account](#keep-records-per-account)). The host stores the tokens in the Keychain.
 - **The web** can use a public OAuth client on a static site or a server-managed cookie session. The page never sees a token (see [Sign in on the web](#sign-in-on-the-web)).
-- **Linux** signs in to an app with an account-partitioned collection. Use an HTTPS origin as the issuer, or `http://127.0.0.1:<port>` for a local test provider, endpoints at that issuer and `<app.id>:/oauth` as the callback. The only API request allowed is a `GET` of one address at the issuer with `Authorization: Bearer {secret:<auth.secret>}`. It answers `{"subject": …}` for the signed-in person. The app can also open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream). Linux can also [sign in with a user name and password](#sign-in-with-a-password).
+- **Linux** signs in to an app with an account-partitioned collection. Use an HTTPS origin as the issuer, or `http://127.0.0.1:<port>` for a local test provider, endpoints at that issuer and `<app.id>:/oauth` as the callback. The only API request allowed is a `GET` of one address at the issuer with `Authorization: Bearer {secret:<auth.secret>}`. It answers `{"subject": …}` for the signed-in person. The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with that header and open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream). Linux can also [sign in with a user name and password](#sign-in-with-a-password).
 - **macOS** can build an [account app](#try-sign-in-on-macos) with browser or [password](#sign-in-with-a-password) sign-in. Its [windows share the sign-in](windows.md#share-an-account-between-windows). The AppKit flow is **unverified for distribution**.
 - **Android** can [sign in and read an account](#sign-in-on-android) using a browser Auth Tab.
 
@@ -345,7 +345,7 @@ Contract stays the same as with a browser. `exactSignIn()` opens a dialog that a
 - A refused password answers with the code `invalid_credentials`. Each `exactSignIn()` asks again.
 - The host sends the [standard form request](https://www.rfc-editor.org/rfc/rfc6749#section-4.3.2) with `grant_type=password`, `client_id`, `username`, `password` and any `scope`. The service must accept `grant_type=refresh_token` at the same endpoint, and its answers must name the [issuer and subject](#what-the-token-endpoint-returns). If the service expects another format, set [`tokenRequest`](#match-the-services-token-request).
 - To refuse a password or a refresh token, the service answers 400 or 401 with `{"error": "invalid_grant"}`. After any other refusal, `exactSignIn()` answers with the code `token_http`, and a refused refresh leaves the account signed in.
-- On Linux, the token endpoint is at the issuer, and the only API request is a `GET` of one address there, such as `<issuer>/api/me`, that answers `{"subject": …}`.
+- On Linux, the token endpoint is at the issuer, and the only API request besides [pictures](contract.md#show-a-picture-that-needs-a-header) is a `GET` of one address there, such as `<issuer>/api/me`, that answers `{"subject": …}`.
 - `exact check` refuses `"password"` for Android and Windows. A web build works if `auth.web` names a [cookie session](#use-an-account-server).
 
 #### Match the service's token request
@@ -643,7 +643,7 @@ offline data in the account collection. Use the declared request header
 for credentials. TypeScript receives only the arguments you pass it.
 Include both `origin.plan` and `app.ibc` when signing a release.
 
-In an iOS or macOS development build, a [data actor](typescript.md#share-typescript-state-across-calls) can keep a client per window for one login. Try this in `apps/notes/release` with the local provider running. Add this member to `app.json`.
+In a macOS build or an iOS development build, a [data actor](typescript.md#share-typescript-state-across-calls) can keep a client per window for one login. Try this in `apps/notes/release` with the local provider running. Add this member to `app.json`.
 
 ```json
 { "dataActor": { "scope": "session-reset", "sources": ["visit"] } }
@@ -679,7 +679,7 @@ To [follow a conversation](typescript.md#share-typescript-state-across-calls), r
 
 Use `exact:http` for complete HTTP responses and [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives) for a chat reply that grows as it arrives. Account actors cannot call `local/storage` or import `exact:secrets`. If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
 
-Use `exact test --target ios` or `exact test --target macos` for a collection app with `dataActor`. Without a target, `exact test` refuses this combination.
+Use `exact test --target ios` or `exact test --target macos` for a collection app with `dataActor`. Without a target, `exact test` refuses this combination. A source that returns an async iterator fails in this test, so try it in the built app.
 
 For files, run `exact module install storage` and add `storage.files` to
 `grants`. Call `local/storage` from `app.ts` while signed in. On this iOS
@@ -798,7 +798,7 @@ Run `exact check macos` in the app directory. Use one `input` handler per text f
 
 Try the [settings example](../../@main/host/macos/tests/account/controls.contract) in a copy of `apps/notes/release`. Replace `app.contract` with the example and keep `app.json`. The example shares your existing notes. Sign in, turn on Alerts, choose Date, select Archive and press Save. This adds a note with your choices. Reopen the app to see it alongside your other notes. Signing in with a different account opens that account’s rows.
 
-To [open another window](windows.md#share-an-account-between-windows) over the same account, use `openWindow` in a button action or an internal link with `target="_blank"`. The checker refuses document windows and features the account archive cannot serve, including gestures and dialogs. Leave out native stores and `delivery.json`. Use `app.ts` only with a development [account actor](#keep-records-per-account).
+To [open another window](windows.md#share-an-account-between-windows) over the same account, use `openWindow` in a button action or an internal link with `target="_blank"`. The checker refuses document windows and features the account archive cannot serve, including gestures and dialogs. Leave out native stores and `delivery.json`. Use `app.ts` with an [account actor](#keep-records-per-account) in macOS builds or iOS development builds.
 
 Run one copy of the app. A second process launched with `open -n` shares the login and the account directory. Each account has a single writer. If the first copy has the collection open, the second cannot open it. Quit the first copy before reopening the app.
 

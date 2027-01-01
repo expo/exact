@@ -7,6 +7,7 @@ use crate::{
     CompileError, Manifest,
 };
 use contract_lower::{CaptureSites, Sites};
+use contract_syntax::Nodes;
 use contract_syntax::{Attr, Binding, Expr, File, Node, Span, TypeExpr};
 use exact_plan::Plan;
 use serde_json::Value;
@@ -393,7 +394,7 @@ pub(crate) fn inspect_entries<T>(
     if widgets.is_empty() && activities.is_empty() && watch.is_none() {
         return Ok(BTreeMap::new());
     }
-    let manifest = &manifest.without_renderer();
+    let manifest = &manifest.outside_window();
     let root = app
         .canonicalize()
         .map_err(|e| refusal("snapshot-app", e.to_string(), Span::default()))?;
@@ -1017,7 +1018,7 @@ pub(super) fn compile_file(
                 written: true,
             })
             .collect(),
-        children: vec![],
+        children: Nodes::new(),
         span,
     }];
     // A component that injects `snapshot_viewport` reads the family's content

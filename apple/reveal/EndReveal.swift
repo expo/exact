@@ -4,6 +4,7 @@ import UIKit
 // through a burst of end reveals and let UIKit own the actual position.
 class EndRevealScroll: EndRevealScrollBase {
   private var link: CADisplayLink?
+  private weak var keyboardGesture: UIGestureRecognizer?
   private var destination: CGFloat = 0
   private var pinnedAt: CGFloat?
   var pixel: CGFloat { 1 / max(1, traitCollection.displayScale) }
@@ -51,17 +52,51 @@ class EndRevealScroll: EndRevealScrollBase {
     advanceEndReveal(by: frame.targetTimestamp - frame.timestamp)
   }
 
+  override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+    if revealing {
+      for press in presses where press.key != nil {
+        if let gesture = press.gestureRecognizers?.first(where: {
+          $0.view === self && ($0.state == .began || $0.state == .changed)
+        }) {
+          keyboardGesture = gesture
+          break
+        }
+      }
+    }
+    super.pressesBegan(presses, with: event)
+  }
+
+  // Writing a display-link frame cancels UIKit's pending keyboard scroll.
+  var waitingForInput: Bool {
+    if let gesture = keyboardGesture {
+      if gesture.state == .began || gesture.state == .changed { return true }
+      // UIKit can keep returning to the edge after key-up without decelerating.
+      if bounded(contentOffset) != contentOffset { return true }
+      keyboardGesture = nil
+    }
+    let pan = panGestureRecognizer
+    return pan.state == .began || pan.state == .changed
+  }
+
+  private func bounded(_ offset: CGPoint) -> CGPoint {
+    let inset = adjustedContentInset
+    return CGPoint(
+      x: max(-inset.left, min(offset.x, contentSize.width + inset.right - bounds.width)),
+      y: max(-inset.top, min(offset.y, end)))
+  }
+
+  func bounces(at point: CGPoint) -> Bool {
+    revealing && (waitingForInput || isDecelerating) && bounded(point) == bounded(contentOffset)
+  }
+
   func advanceEndReveal(by interval: TimeInterval) {
     guard link != nil else { return }
     guard !isHidden, window != nil else { return cancelEndReveal() }
+    guard !waitingForInput else { return }
     // A clamped gesture can outlast several appends. Check the old edge
     // again on release in case the last drag sample arrived between frames.
     if let pinnedAt, contentOffset.y < pinnedAt - pixel { return cancelEndReveal() }
-    if isDragging || isDecelerating {
-      if pinnedAt == nil { cancelEndReveal() }
-      return
-    }
-    guard !isTracking else { return }
+    guard !isDragging, !isDecelerating, !isTracking else { return }
     pinnedAt = nil
     let remaining = min(destination, end) - contentOffset.y
     guard remaining >= -pixel / 2 else { return cancelEndReveal() }
@@ -91,6 +126,7 @@ class EndRevealScroll: EndRevealScrollBase {
   func cancelEndReveal() {
     pinnedAt = nil
     guard let link else { return }
+    keyboardGesture = nil
     link.invalidate()
     self.link = nil
     revealPhaseChanged(self)
@@ -124,12 +160,12 @@ class EndRevealScroll: EndRevealScrollBase {
   override var contentOffset: CGPoint {
     willSet {
       guard !carriesOffset, link != nil || pinnedAt != nil else { return }
-      if newValue != contentOffset, !isDragging, !isDecelerating { cancelEndReveal() }
+      if newValue != contentOffset, !bounces(at: newValue) { cancelEndReveal() }
     }
   }
 
   override func setContentOffset(_ offset: CGPoint, animated: Bool) {
-    cancelEndReveal()
+    if !bounces(at: offset) { cancelEndReveal() }
     super.setContentOffset(offset, animated: animated)
   }
 
@@ -166,5 +202,7 @@ extension SessionView {
 }
 
 @MainActor func interruptEndReveal(_ scroll: UIScrollView) {
+  let pan = scroll.panGestureRecognizer
+  guard pan.state != .began && pan.state != .changed else { return }
   (scroll as? EndRevealScroll)?.cancelEndReveal()
 }

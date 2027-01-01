@@ -2,6 +2,9 @@ import UIKit
 
 @inline(__always) private func verticalPaste<T>(_ input: T) -> ((String) -> String)? { nil }
 
+@inline(__always) private func acceptsAtomSource<T>(_ input: T) -> Bool { false }
+@inline(__always) private func pillPasteRange<T>(_: T, _ range: NSRange) -> NSRange { range }
+
 // UIKit adds an Undo step for a whole paste even when the field refuses it or shortens it. That
 // step reaches past the end of the text, and Undo then ends the app. A field that can do either
 // inserts the pasted text itself, so the step names what was inserted.
@@ -17,7 +20,9 @@ extension SessionView: UITextPasteDelegate {
 
   func syncFieldPaste(_ input: TextInputView, _ flags: UInt32) {
     guard let field = input as? any UITextPasteConfigurationSupporting else { return }
-    let own = !permitsEdit(flags) || lengthLimit(input) != nil || verticalPaste(input) != nil
+    let own =
+      !permitsEdit(flags) || lengthLimit(input) != nil || verticalPaste(input) != nil
+      || acceptsAtomSource(input)
     if own != (field.pasteDelegate === self) { field.pasteDelegate = own ? self : nil }
   }
 
@@ -31,9 +36,10 @@ extension SessionView: UITextPasteDelegate {
     let end = max(location, input.offset(from: origin, to: range.end))
     let proposed = NSRange(location..<end)
     let corrected = settleFieldRange(input, proposed)
-    let edit = corrected ?? proposed
+    let edit = pillPasteRange(input, corrected ?? proposed)
     let (start, replaced) = (edit.location, edit.length)
-    let range = corrected.flatMap(input.textInputRange) ?? range
+    let moved = corrected != nil || edit != proposed
+    guard let target = moved ? input.textInputRange(edit) : range else { return range }
     let value = verticalPaste(input)?(text.string) ?? text.string
     let kept =
       lengthLimit(input).map {
@@ -41,7 +47,7 @@ extension SessionView: UITextPasteDelegate {
       } ?? value
     guard !kept.isEmpty || replaced > 0 else { return range }
     forgetFieldLength(input)
-    input.replace(range, withText: kept)
-    return input.textInputRange(NSRange(location: start, length: kept.utf16.count)) ?? range
+    input.replace(target, withText: kept)
+    return input.textInputRange(NSRange(location: start, length: kept.utf16.count)) ?? target
   }
 }

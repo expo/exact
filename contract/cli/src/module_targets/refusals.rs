@@ -44,6 +44,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "cannot offer a VoiceOver rotor. Remove `-exact-rotor` to keep ordinary row navigation",
     },
     AppleOnly {
+        hosts: APPLE,
+        used: exact_core_plan::glass_unions,
+        site: |sites| sites.glass_unions,
+        message: "cannot join the glass of buttons. Remove `-exact-glass-union`, and give the row around them the background",
+    },
+    AppleOnly {
         hosts: (&["macos"], "a macOS"),
         used: |plan| plan.nodes.iter().any(|node| {
             exact_core_plan::literal_text(plan, &node, PropId::TransferEffect) == Some("copyMove")
@@ -133,6 +139,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         used: exact_core_plan::tab_placement,
         site: |sites| sites.tab_placement,
         message: "cannot set a tab apart from the others. Remove `tabPlacement` outside iOS",
+    },
+    AppleOnly {
+        hosts: (&["android"], "an Android"),
+        used: exact_core_plan::navigation_icons,
+        site: |sites| sites.navigation_icons,
+        message: "cannot set Android navigation icons. Remove `-exact-navigation-bar-style`",
     },
     AppleOnly {
         hosts: IOS,
@@ -296,13 +308,6 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         site: |sites| sites.access_actions,
         message: "cannot offer another button's press on an element. Remove `aria-actions`. The buttons it names stay available on their own",
     },
-    // GTK tells AT-SPI of one action on a button, its click. The entry above refuses tvOS.
-    AppleOnly {
-        hosts: (&["web", "ios", "macos", "android", "windows", "tvos"], "a web, iOS, macOS, Android or Windows"),
-        used: exact_core_plan::pressed_access_actions,
-        site: |sites| sites.pressed_access_actions,
-        message: "cannot offer another button's press on an element that has its own `press` or `href`. Move `aria-actions` to a `text` or a merged group beside it",
-    },
     AppleOnly {
         hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::access_details,
@@ -418,8 +423,10 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     let actions = local::reminds_with(plan, local::REMINDER_ACTIONS);
     let message = if local::push_messages(plan) && target != "ios" {
         local::PUSH_MESSAGE_REFUSAL.into()
-    } else if actions && !matches!(target, "ios" | "macos" | "windows") {
-        format!("Remove actions from scheduleLocal on {target}. iOS, macOS and Windows support local reminder buttons.")
+    } else if actions && !matches!(target, "ios" | "macos" | "linux" | "windows") {
+        format!("Remove actions from scheduleLocal on {target}. iOS, macOS, Linux and Windows support local reminder buttons.")
+    } else if target == "linux" && local::reminds_with(plan, local::REMINDER_REPLIES) {
+        "Set `placeholder=none` in each ReminderAction on linux, and open a page with a text field from the button. Only iOS, macOS and Windows put a text field in a reminder.".into()
     } else if actions && !clicks {
         "Bind notificationclick on the root to receive scheduleLocal actions.".into()
     } else if clicks
@@ -450,10 +457,9 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
         format!("Remove tapUrl from scheduleLocal on {target}. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
-        let shows_at_once = matches!(target, "linux" | "windows" | "web");
         let mut times = local::REMINDER_TIMES.iter();
-        let time = times.find(|option| shows_at_once && local::reminds_with(plan, option))?;
-        format!("Remove `{time}` from scheduleLocal on {target}, or make the call under `if page.platform == \"ios\":`, where `page` is the resource `exactPage()`. On {target} a reminder shows when the call runs.")
+        let time = times.find(|option| target == "web" && local::reminds_with(plan, option))?;
+        format!("Remove `{time}` from scheduleLocal on {target}, or make the call under `if page.platform != \"web\":`, where `page` is the resource `exactPage()`. On {target} a reminder shows when the call runs.")
     };
     Some(name_error(
         "contract-module-target-unsupported",
@@ -713,6 +719,50 @@ pub(crate) fn list_selection_refusal(target: &str, span: Span) -> CompileError {
     }.into()
 }
 
+pub(crate) fn visible_visits_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    use exact_core_plan::host_facts;
+    if target == "web" {
+        return None;
+    }
+    let id = host_facts::navigation_reader(plan)?;
+    // The navigation root owns the back action. Only a visit ID can match a scene entry.
+    let mut root = false;
+    let mut pane = false;
+    for node in plan.nodes.iter() {
+        let has = |prop| exact_core_plan::node_bindings(plan, &node).any(|b| b.is_prop(prop));
+        if has(PropId::NavigationKey) {
+            if has(PropId::NavigationBack) {
+                root = true;
+            } else {
+                pane |= exact_core_plan::literal_text(plan, &node, PropId::NavigationKey)
+                    .is_none_or(|key| key.parse::<u64>().is_ok());
+            }
+        }
+    }
+    let message = if !matches!(target, "ios" | "macos") {
+        format!("{target} {}", host_facts::NAVIGATION_REMEDY)
+    } else if plan.router.is_none() || !root || !pane {
+        format!("On {target}, `exact.navigation` needs a routed pane. Use an `outlet` or give the root a `navigationKey` and bind each pane’s `navigationKey` to its visit ID.")
+    } else if !host_facts::validate_surface_record(
+        plan,
+        host_facts::NAVIGATION_SURFACE,
+        r#"{"entries":[{"id":"0","interactive":true,"width":320}]}"#,
+    ) {
+        "The shape of `exact.navigation` does not match its record. Declare `entries` as a list of `{ id: string, interactive: bool, width: number }`.".into()
+    } else {
+        return None;
+    };
+    let span = map
+        .and_then(|m| m.resource_source(id))
+        .map(|(_, span)| span)
+        .unwrap_or_default();
+    Some(name_error("route-split-target", message, span))
+}
+
 /// Only the Apple hosts hide a split's pane and hear the system hide it.
 pub(crate) fn pane_choice_refusal(target: &str, name: &str, span: Span) -> Option<CompileError> {
     let read = if can_read_split(target) {
@@ -785,4 +835,37 @@ pub(crate) fn refusal_for_calls<'a>(
 
 pub(crate) fn browser_refusal(target: &str) -> String {
     format!("`Browser` from `@exact/webview` is unavailable on `{target}`. Remove the view and its commands or build a standalone macOS app.")
+}
+
+/// A target accepts the words when its host can run them.
+pub(crate) fn kept_mutation_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    if !plan.has_kept_mutations()
+        && (plan
+            .slots
+            .iter()
+            .any(|s| plan.str(s.name).starts_with("@operation:"))
+            || plan.fetches.iter().any(|f| plan.fetch_uses_operation(f)))
+    {
+        return Some(name_error(
+            "lower-keep-plan",
+            "Rebuild this plan. An operation slot or marker requires a kept mutation row.".into(),
+            Span::point(1, 1),
+        ));
+    }
+    if matches!(
+        target,
+        "hostless tests" | "web" | "linux" | "ios" | "macos" | "windows" | "android"
+    ) {
+        return None;
+    }
+    let row = plan.kept_mutations.first()?;
+    let name = plan.str(plan.mutations[row.mutation.0 as usize].name);
+    let span = map
+        .and_then(|m| m.parts().0.slots.get(row.operation.0 as usize))
+        .map_or(Span::point(1, 1), |s| s.span);
+    Some(name_error("lower-keep-target", format!("Kept mutations are not supported on {target} yet. Remove `keep` from `{name}` and use a source without `{{operation}}`."), span))
 }

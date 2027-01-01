@@ -5,12 +5,13 @@ use crate::{
         HttpStreamEvent, NetWork, TransferEventWire, WsEventWire,
     },
     service_ops::{
-        decode_service_work, encode_clock_record, encode_service_reply, ClockSample,
-        FileChangeEvent, LifeEvent, ServiceReply, ServiceWork,
+        decode_service_work, encode_clock_record, encode_package_event, encode_service_reply,
+        ClockSample, FileChangeEvent, LifeEvent, PackageEvent, ServiceReply, ServiceWork,
+        StreamKind,
     },
-    Reply, Request, Table, Timeout,
+    Reply, ReplyFailure, Request, Table, Timeout,
 };
-use exact_library_abi::{self as abi, event, work};
+use exact_library_abi::{self as abi, event, stream_kind, work};
 use exact_plan::Value;
 
 /// Value tags in the plan's value encoding.
@@ -100,7 +101,7 @@ impl Events {
         self.whole(id);
     }
 
-    pub fn reply(&mut self, request: u64, reply: Result<Reply, String>, handle: u64) {
+    pub fn reply(&mut self, request: u64, reply: Result<Reply, ReplyFailure>, handle: u64) {
         match reply {
             Ok(Reply {
                 status,
@@ -118,10 +119,11 @@ impl Events {
                 }
                 self.view(handle, body);
             }
-            Err(reason) => {
-                self.begin(event::REPLY_FAILED, 2);
+            Err(ReplyFailure { kind, reason }) => {
+                self.begin(event::REPLY_FAILED, 3);
                 self.whole(request);
                 self.text(&reason);
+                self.whole(u64::from(kind));
             }
         }
     }
@@ -148,6 +150,23 @@ impl Events {
         self.whole(change.watch_id);
         self.whole(u64::from(change.kind));
         self.text(&change.path);
+    }
+
+    pub fn package_event(&mut self, ev: PackageEvent, last_handle: &mut u64) {
+        let mut add_view = |table: Table| {
+            *last_handle += 1;
+            let place = self.views.len() as u64;
+            self.views.push((*last_handle, table));
+            place
+        };
+        let encoded = encode_package_event(ev, &mut add_view);
+        self.push_encoded_record(&encoded);
+    }
+
+    pub fn stream_demand(&mut self, call: u64, credits: u32) {
+        self.begin(event::STREAM_DEMAND, 2);
+        self.whole(call);
+        self.whole(u64::from(credits));
     }
 
     pub fn service_reply(&mut self, request: u64, reply: ServiceReply, last_handle: &mut u64) {
@@ -258,6 +277,15 @@ pub(crate) enum Work {
     Release(u64),
     Again,
     Reopen,
+    StreamOpen {
+        call: u64,
+        kind: StreamKind,
+    },
+    StreamEmit(u64, Vec<u8>),
+    StreamEmitView(u64, Table, bool),
+    StreamEmitHandle(u64, u64, bool),
+    StreamEnd(u64),
+    Refresh(Vec<String>),
     Service(ServiceWork),
     Net(NetWork),
 }
@@ -266,8 +294,9 @@ pub(crate) enum Work {
 /// and borrows nonzero-handle views without copying until `drop_view(handle)` runs.
 ///
 /// Every nonzero-handle view in a valid `batch.views` array is wrapped in a `Table` even if a
-/// later field in the batch is invalid, so refusing a batch still calls `drop_view` once per
-/// nonzero handle and never leaks.
+/// later field in the batch is invalid, so refusing a batch still calls `drop_view` once for each
+/// of them and never leaks. Two views can share a handle: a library that counts references gives
+/// each view one.
 ///
 /// # Safety
 /// Each non-null address in `batch` holds as many bytes as it says, and any nonzero view handle
@@ -296,15 +325,10 @@ pub(crate) unsafe fn copied(
         error = Some("views without an address");
     } else if batch.view_count > 0 {
         views.reserve(batch.view_count);
-        let mut seen_handles = std::collections::BTreeSet::new();
         for at in 0..batch.view_count {
             // SAFETY: caller's `views` array is aligned and in bounds.
             let view = unsafe { &*batch.views.add(at) };
             if view.handle != 0 {
-                if !seen_handles.insert(view.handle) {
-                    error.get_or_insert("duplicate nonzero view handle in work batch");
-                    continue;
-                }
                 let Some(drop_fn) = drop_view else {
                     error.get_or_insert("a view in work with a handle without drop_view");
                     continue;
@@ -339,7 +363,7 @@ pub(crate) unsafe fn copied(
     }
 
     if let Some(why) = error {
-        // Dropping `views` here calls `drop_view` once for every nonzero handle seen above.
+        // Dropping `views` here calls `drop_view` once for every view with a handle.
         return Err(why);
     }
 
@@ -439,6 +463,40 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
         (work::RELEASE, [handle]) => Work::Release(whole(handle)?),
         (work::AGAIN, []) => Work::Again,
         (work::REOPEN, []) => Work::Reopen,
+        (work::STREAM_OPEN, [call, kind, capacity]) => {
+            let kind_u8 = u8::try_from(whole(kind)?).ok()?;
+            let cap = u32::try_from(whole(capacity)?).ok()?;
+            let kind = match kind_u8 {
+                stream_kind::LATEST => StreamKind::Latest,
+                stream_kind::EVERY => {
+                    if cap == 0 {
+                        return None;
+                    }
+                    StreamKind::Every { capacity: cap }
+                }
+                _ => return None,
+            };
+            Work::StreamOpen {
+                call: whole(call)?,
+                kind,
+            }
+        }
+        (work::STREAM_EMIT, [call, value]) => Work::StreamEmit(whole(call)?, value.to_bytes()),
+        (work::STREAM_EMIT_VIEW, [call, place, Value::Bool(is_bytes)]) => {
+            let table = views.get(usize::try_from(whole(place)?).ok()?)?.clone();
+            Work::StreamEmitView(whole(call)?, table, *is_bytes)
+        }
+        (work::STREAM_EMIT_HANDLE, [call, handle, Value::Bool(is_bytes)]) => {
+            Work::StreamEmitHandle(whole(call)?, whole(handle)?, *is_bytes)
+        }
+        (work::STREAM_END, [call]) => Work::StreamEnd(whole(call)?),
+        (work::REFRESH, [Value::List(names)]) => {
+            let mut list = Vec::with_capacity(names.len());
+            for item in names {
+                list.push(text(item)?);
+            }
+            Work::Refresh(list)
+        }
         (kind, fields) => {
             if let Some(svc) = decode_service_work(kind, fields, views) {
                 Work::Service(svc)
@@ -447,4 +505,43 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn release(handle: u64) {
+        // SAFETY: the test gives the address of a cell that it keeps alive.
+        let references = unsafe { &*(handle as usize as *const std::sync::atomic::AtomicUsize) };
+        references.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[test]
+    fn each_view_of_a_shared_table_is_released_once() {
+        let references = std::sync::atomic::AtomicUsize::new(2);
+        let bytes = abi::Bytes {
+            data: [1u8; 4].as_ptr(),
+            length: 4,
+        };
+        let view = || abi::View {
+            handle: std::ptr::from_ref(&references) as usize as u64,
+            bytes,
+        };
+        let views = [view(), view()];
+        let batch = abi::Batch {
+            records: abi::Bytes {
+                data: std::ptr::null(),
+                length: 0,
+            },
+            views: views.as_ptr(),
+            view_count: 2,
+        };
+        // SAFETY: the bytes and the cell outlive the tables.
+        let (_, mut tables) = unsafe { copied(&batch, Some(release)) }.unwrap();
+        tables.pop();
+        assert_eq!(references.load(std::sync::atomic::Ordering::SeqCst), 1);
+        tables.pop();
+        assert_eq!(references.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
 }

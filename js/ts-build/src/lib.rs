@@ -2,15 +2,19 @@
 #![forbid(unsafe_code)]
 
 mod admit;
+mod bindings;
+mod bun;
 pub mod calls;
 pub mod check;
 mod collected;
+mod common;
 mod define;
 pub mod direct;
 mod local;
 mod maps;
 pub use maps::{MapWriter, SourceMap};
 mod native;
+mod preload;
 pub use native::{
     actor_product, native_product, native_product_with_map, stateless_product_with_direct,
 };
@@ -19,6 +23,7 @@ mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use collected::check_collected_with_direct;
+pub use common::refuse_mixed;
 pub use define::{define_args, PublicEnv};
 use exact_js_admit::secrets;
 /// The names the account door keeps, which `exact:secrets` cannot take, and the refusal of a
@@ -28,7 +33,7 @@ pub use exact_js_admit::{
     app_grant_export, check_app_grants, GrantExport, GrantedCapabilities, CONVEX,
     CONVEX_NEEDS_ACTOR, CONVEX_NEEDS_MODULE,
 };
-pub use local::bundle_local_esm;
+pub use local::{bundle_local_esm, other_declaration};
 pub use snapshot::watch_hoisted_inputs;
 pub use web::{bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule};
 
@@ -76,14 +81,11 @@ impl Tools {
                 let bun = check::find(Path::new("bun")).map_err(|_| bad("Cannot find bun"))?;
                 Self::with_environment_checker(bun)
             }
-            Ok("") | Err(env::VarError::NotPresent) => Self::resolve_with_esbuild(),
+            Ok("") | Err(env::VarError::NotPresent) => {
+                Self::with_environment_checker(Self::esbuild(&Self::directory()?)?)
+            }
             _ => Err(bad("Unknown TypeScript bundler")),
         }
-    }
-
-    /// Browser adapters and factories need esbuild's injection and wrapper options.
-    pub fn resolve_with_esbuild() -> Result<Self, BuildError> {
-        Self::with_environment_checker(Self::esbuild(&Self::directory()?)?)
     }
 
     fn with_environment_checker(bundler: PathBuf) -> Result<Self, BuildError> {
@@ -123,7 +125,7 @@ impl Tools {
         checker: Option<&ToolDigest>,
         output: &ToolOutput<'_>,
     ) -> Result<ToolDigest, BuildError> {
-        if check::is_bun(&self.bundler) {
+        if self.bundles_with_bun() {
             if let Some(digest) = checker.filter(|_| self.bundler == self.checker) {
                 return Ok(digest.clone());
             }
@@ -131,6 +133,11 @@ impl Tools {
         } else {
             tool_digest("esbuild", &self.bundler, output)
         }
+    }
+
+    /// Whether `EXACT_TS_BUNDLER` selected Bun in place of esbuild.
+    pub fn bundles_with_bun(&self) -> bool {
+        check::is_bun(&self.bundler)
     }
 
     /// The native checker the build runs and digests.
@@ -181,6 +188,13 @@ impl Tools {
                 Path::new("bin/tsc"),
             ],
         )
+    }
+
+    /// Bundle with the program at `bundler`, a path or a name on `PATH`, instead of esbuild. A
+    /// program named `bun` runs `bun build`.
+    pub fn with_bundler(mut self, bundler: &Path) -> Result<Self, BuildError> {
+        self.bundler = check::find(bundler)?;
+        Ok(self)
     }
 
     /// Check with the program at `checker`, a path or a name on `PATH`, instead of
@@ -366,9 +380,12 @@ impl From<BuildError> for String {
     }
 }
 
+/// The code of a refusal by the file system.
+const IO_ERROR: &str = "contract-ts-io";
+
 impl From<std::io::Error> for BuildError {
     fn from(e: std::io::Error) -> Self {
-        Self::new("contract-ts-io", e.to_string())
+        Self::new(IO_ERROR, e.to_string())
     }
 }
 
@@ -503,6 +520,20 @@ pub fn build_app(req: &BuildRequest<'_>, env: &PublicEnv) -> Result<BuiltBundle,
     )
 }
 
+// Other entries can change whether a setting is used without changing this bundle's cache key.
+fn checked_snapshot(
+    req: &BuildRequest<'_>,
+    env: &PublicEnv,
+    roots: Option<&mut snapshot::PackageRoots>,
+) -> Result<snapshot::Snapshot, BuildError> {
+    let snapshot = match roots {
+        Some(roots) => snapshot::copy_hoisted(req, roots)?,
+        None => snapshot::copy(req)?,
+    };
+    env.check(req.app_dir, req.entry_file, &snapshot.work.env_reads)?;
+    Ok(snapshot)
+}
+
 fn build_snapshot(
     tools: &Tools,
     req: &BuildRequest<'_>,
@@ -510,10 +541,7 @@ fn build_snapshot(
     output: &ToolOutput<'_>,
     mut roots: Option<snapshot::PackageRoots>,
 ) -> Result<BuiltBundle, BuildError> {
-    let snapshot = match &mut roots {
-        Some(roots) => snapshot::copy_hoisted(req, roots)?,
-        None => snapshot::copy(req)?,
-    };
+    let snapshot = checked_snapshot(req, public_env, roots.as_mut())?;
     build_staged(
         tools,
         req,
@@ -567,8 +595,7 @@ fn build_staged(
         == (BuildMode::Development {
             skip_typecheck: true,
         });
-    let mut types =
-        public_env.declarations(req.app_dir, &snapshot.work.env_reads, req.contract_dts)?;
+    let mut types = public_env.declarations(req.contract_dts);
     if snapshot.work.reader {
         if !publication.actor() {
             return Err(BuildError::new(
@@ -877,8 +904,25 @@ fn compile_ibc(
 
 #[derive(Deserialize)]
 struct Metafile {
-    inputs: BTreeMap<String, serde::de::IgnoredAny>,
+    inputs: BTreeMap<String, Input>,
     outputs: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct Input {
+    #[serde(default)]
+    imports: Vec<InputImport>,
+}
+
+#[derive(Deserialize)]
+struct InputImport {
+    path: String,
+    #[serde(default)]
+    kind: String,
+    original: Option<String>,
+    /// The source of a lazy import. Bun gives its output file as `path`.
+    #[serde(rename = "entryPoint")]
+    entry_point: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -940,11 +984,24 @@ struct Contribution {
     bytes_in_output: u64,
 }
 
-fn checked_metafile(stage: &Path) -> Result<Metafile, BuildError> {
+fn checked_metafile(stage: &Path, bun: bool) -> Result<Metafile, BuildError> {
     let meta: Metafile = serde_json::from_slice(&fs::read(stage.join("meta.json"))?)
         .map_err(|e| bundle_error(format!("invalid metafile: {e}")))?;
-    for path in meta.inputs.keys() {
-        snapshot::input(stage, path)?;
+    for (path, input) in &meta.inputs {
+        // Bun gives a page its own copy of some modules of Node, and an empty one for `fs`.
+        let node = |i: &&InputImport| {
+            bun && (i.path.starts_with("node:") || matches!(&*i.path, "fs" | "fs/promises"))
+        };
+        if let Some(import) = input.imports.iter().find(node) {
+            return Err(bundle_error(format!(
+                "Could not resolve {:?} in {path}. This bundle does not run on Node",
+                import.original.as_ref().unwrap_or(&import.path)
+            )));
+        }
+        // esbuild lists a file that the `browser` field of a package turns off.
+        if !path.starts_with("(disabled):") {
+            common::refuse_mixed(path, &snapshot::input(stage, path)?)?;
+        }
     }
     Ok(meta)
 }
@@ -974,13 +1031,25 @@ fn run_bundler(
     allow_direct: bool,
 ) -> Result<(Metafile, Output), BuildError> {
     let stage = snapshot.path();
-    let bun = check::is_bun(&tools.bundler);
-    let mut command = Command::new(&tools.bundler);
+    let bun = tools.bundles_with_bun();
+    let mut bindings = bindings::Bindings::default();
+    if snapshot.work.reader {
+        bindings.alias.push(("exact:fetch", "__exact_fetch.mjs"));
+        bindings.inject.push("__exact_decoder.mjs");
+    }
+    if stage.join(ACTOR_GLOBALS).is_file() {
+        bindings.inject.push(ACTOR_GLOBALS);
+    }
     let defines = define_args(req.mode, public_env);
+    // Ibex binds virtual imports under the entry grants.
+    let external = [
+        HTTP_CAPABILITY,
+        secrets::IMPORT,
+        direct::APP_CAPABILITY,
+        direct::TABLE_CAPABILITY,
+    ];
+    let mut command;
     if bun {
-        if snapshot.work.reader || stage.join(ACTOR_GLOBALS).is_file() {
-            return Err(bundle_error("Session actors and the fetch reader need injected globals. Unset EXACT_TS_BUNDLER to use esbuild."));
-        }
         // Bun omits maps from its metafile. A second pass must supply its own files.
         for name in [BUNDLE_FILENAME, MAP, "meta.json"] {
             match fs::remove_file(stage.join(name)) {
@@ -988,28 +1057,13 @@ fn run_bundler(
                 _ => {}
             }
         }
-        // Keep a parent tsconfig from changing resolution or class field semantics.
-        fs::write(stage.join("tsconfig.json"), "{}")?;
+        command = bun::build(&tools.bundler, stage, defines)?;
         command
-            .args([
-                "build",
-                "--tsconfig-override=tsconfig.json",
-                "--no-macros",
-                "--env=disable",
-                "--target=browser",
-                "--outdir=.",
-                "--external=exact:http",
-                "--external=exact:secrets",
-                "--external=exact:app",
-                "--external=exact:table",
-            ])
+            .args(external.map(|id| format!("--external={id}")))
+            .arg("--outdir=.")
             .arg(format!("--entry-naming={BUNDLE_FILENAME}"));
-        for define in defines {
-            command
-                .arg("--define")
-                .arg(define.trim_start_matches("--define:"));
-        }
     } else {
+        command = Command::new(&tools.bundler);
         command
             .args([
                 "--bundle",
@@ -1020,39 +1074,24 @@ fn run_bundler(
                 "--main-fields=module,main",
                 "--sources-content=false",
                 "--tsconfig-raw={}",
-                // Ibex binds virtual imports under the entry grants.
-                "--external:exact:http",
-                "--external:exact:secrets",
-                "--external:exact:app",
-                "--external:exact:table",
+                "--format=esm",
             ])
-            .args(
-                snapshot
-                    .work
-                    .reader
-                    .then_some([
-                        "--alias:exact:fetch=./__exact_fetch.mjs",
-                        "--inject:./__exact_decoder.mjs",
-                    ])
-                    .into_iter()
-                    .flatten(),
-            )
-            .args(
-                stage
-                    .join(ACTOR_GLOBALS)
-                    .is_file()
-                    .then(|| format!("--inject:./{ACTOR_GLOBALS}")),
-            )
+            .args(external.map(|id| format!("--external:{id}")))
+            .args(bindings.esbuild_args())
             .args(defines)
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
             .arg(format!("--outfile={BUNDLE_FILENAME}"));
     }
+    let mut linked = if bun {
+        bindings.link(stage, snapshot.work.package_condition.get().is_none())?
+    } else {
+        Default::default()
+    };
     let out = output(
         command
             .arg(format!("./{entry}"))
             .args([
                 "--minify-syntax",
-                "--format=esm",
                 "--sourcemap=external",
                 "--metafile=meta.json",
             ])
@@ -1065,12 +1104,14 @@ fn run_bundler(
             )
             .env_remove("NODE_PATH")
             .current_dir(stage),
-    )
-    .map_err(|error| cannot_start(&tools.bundler, error))?;
+    );
+    linked.restore()?;
+    let out = out.map_err(|error| cannot_start(&tools.bundler, error))?;
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }
-    let mut meta = checked_metafile(stage)?;
+    let mut meta = checked_metafile(stage, bun)?;
+    linked.check(meta.inputs.keys())?;
     // Bun prefixes output paths with ./ and omits external maps from the metafile.
     if bun {
         for name in [BUNDLE_FILENAME, MAP] {
@@ -1081,6 +1122,7 @@ fn run_bundler(
             }
         }
         if stage.join(MAP).is_file() {
+            linked.finish_map(&stage.join(MAP), "")?;
             meta.outputs.entry(MAP.into()).or_default();
         }
     }
@@ -1093,6 +1135,8 @@ fn run_bundler(
     let mut out: Output = serde_json::from_value(meta.outputs.remove(BUNDLE_FILENAME).unwrap())
         .map_err(|e| bundle_error(format!("invalid bundle metadata: {e}")))?;
     if bun {
+        // Bun also lists the modules that tree shaking removed.
+        out.inputs.retain(|_, input| input.bytes_in_output > 0);
         // Bun lists external imports on inputs, even when tree shaking removes them.
         // Check the references the emitted module actually retains.
         let source = out.read_source(stage, exact_js_ibex_compile::max_bundle_source_bytes())?;
@@ -1273,6 +1317,7 @@ fn bundle(
         grants,
         &snapshot.work.mounts,
         publication,
+        public_env.system_locale,
     );
     let (bundle_mjs, uses_intl, counts) = match admitted {
         Ok(admitted) if reasons.is_empty() => admitted,
@@ -1311,7 +1356,7 @@ fn bundle(
     let manifest = BundleManifest {
         format_version: 1,
         // Bun targets an environment and preserves modern syntax for Ibex admission.
-        ecmascript_edition: if check::is_bun(&tools.bundler) {
+        ecmascript_edition: if tools.bundles_with_bun() {
             "esnext"
         } else {
             TARGET_ECMASCRIPT_EDITION
@@ -1371,6 +1416,20 @@ fn unnamed(mut error: BuildError, checked: &str) -> Option<BuildError> {
         let (line, file) = (place.next()?, place.next()?);
         Some(checked.contains(&format!("/{file}({line},{column}) TS")))
     };
+    // Bun ends each error with `at file:line:column` and a blank line.
+    let bun = |block: &&str| {
+        let place = || {
+            let mut place = block.trim_end().rsplit_once(['/', '\\'])?.1.splitn(3, ':');
+            let (file, line, column) = (place.next()?, place.next()?, place.next()?);
+            Some(checked.contains(&format!("/{file}({line},{column}) TS")))
+        };
+        block.contains("error: Could not resolve: ") && place() == Some(true)
+    };
+    let blocks = error.message.split("\n\n");
+    error.message = blocks
+        .filter(|block| !bun(block))
+        .collect::<Vec<_>>()
+        .join("\n\n");
     let lines: Vec<_> = error.message.lines().collect();
     let mut kept: Vec<&str> = Vec::new();
     let mut repeated = false;

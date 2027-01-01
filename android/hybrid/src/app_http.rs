@@ -1,9 +1,9 @@
 //! Calls of an app whose TypeScript imports `exact:http` (LLP 1209.001 D1) or whose compiled
 //! Rust library holds a `net.fetch` grant (LLP 1279).
 //!
-//! JavaScript waits in the call for each response. A mutation that an action sends therefore runs
-//! on a worker, with a carrier of its own. Every other call may not send a request and keeps its
-//! synchronous answer on the owner thread.
+//! A retained actor awaits replies on its own queue. A stateless mutation waits inside
+//! the call, so it runs on a separate worker. Other stateless calls run on the owner
+//! thread and cannot send requests.
 use crate::http::{decode_http_headers, encode_http_requests, PendingHttp};
 use crate::Session;
 use exact_core_engine::ibex_carrier::{IbexAppCarrier, LocalCall, LocalRequest};
@@ -101,7 +101,8 @@ impl JsHttpTransport for NoRequests {
     }
 }
 
-struct Sender<T: Send + Sync + 'static> {
+#[derive(Clone)]
+pub(crate) struct Sender<T: Send + Sync + 'static> {
     calls: Weak<HttpCalls<T>>,
     client: HttpClient,
     next: Arc<AtomicU64>,
@@ -131,6 +132,16 @@ impl<T: Send + Sync + 'static> Read for Body<T> {
             self.part = std::io::Cursor::new(part.ok_or_else(ended)?);
         }
         self.part.read(buf)
+    }
+}
+
+#[cfg(feature = "data-actor")]
+impl Sender<()> {
+    pub(crate) fn owned_by(&self, owner: &Arc<HttpCalls<()>>) -> Self {
+        Self {
+            calls: Arc::downgrade(owner),
+            ..self.clone()
+        }
     }
 }
 
@@ -183,6 +194,7 @@ impl<T: Send + Sync + 'static> HttpTransport for Sender<T> {
                 id,
                 limit: 0,
                 picture: false,
+                write: false,
                 method: request.method.as_str().into(),
                 url: request.url.clone(),
                 headers: request.headers.clone(),
@@ -244,9 +256,10 @@ enum Job {
 }
 
 #[cfg(all(feature = "ibex-carrier", exact_local_calls))]
-enum Event {
-    Reply(u64, Reply),
-    Modules(u64, Vec<LocalRequest>),
+struct Event {
+    ticket: u64,
+    requests: Vec<LocalRequest>,
+    reply: Option<Reply>,
 }
 
 /// The owner's end. Dropping it cancels each request and ends the worker.
@@ -331,7 +344,7 @@ impl AppHttp {
                         carrier.with_direct_libraries(direct)
                     }
                 });
-                let carrier = carrier.map(IbexAppCarrier::with_local_arrays);
+                let carrier = carrier.map(crate::local_calls::configure);
                 let Ok(carrier) = carrier else {
                     drop(events);
                     return wake();
@@ -368,7 +381,11 @@ fn work(
                 };
                 Calls::enter(calls, ticket);
                 if call.complete_reply(request, result).is_err() {
-                    post(Event::Reply(ticket, failed()));
+                    post(Event {
+                        ticket,
+                        requests: Vec::new(),
+                        reply: Some(failed()),
+                    });
                     continue;
                 }
                 (ticket, call)
@@ -379,14 +396,15 @@ fn work(
             }
         };
         let mut call = call;
-        let event = match call.take_reply() {
-            Some(reply) => Event::Reply(ticket, reply),
-            None => {
-                let requests = call.take_requests();
-                waiting.insert(ticket, call);
-                Event::Modules(ticket, requests)
-            }
+        // Send a final iterator close with its reply so the owner needs just one wake.
+        let event = Event {
+            ticket,
+            requests: call.take_requests(),
+            reply: call.take_reply(),
         };
+        if event.reply.is_none() {
+            waiting.insert(ticket, call);
+        }
         if !post(event) {
             return;
         }
@@ -397,6 +415,14 @@ impl Session {
     /// Give the calls that can send a request the host's client. `wake` runs on the worker, and
     /// the host then calls [`Session::wake_app_http`] on the owner thread.
     pub fn install_app_http(&mut self, client: HttpClient, wake: OwnerWake) {
+        #[cfg(feature = "data-actor")]
+        if let Some(actor) = &mut self.data_actor {
+            actor.install_http(Sender {
+                calls: Weak::new(),
+                client: client.clone(),
+                next: self.app_http.next.clone(),
+            });
+        }
         self.app_http.host = Some((client, wake));
         let next = self.app_http.next.clone();
         #[cfg(exact_app_direct)]
@@ -468,23 +494,27 @@ impl Session {
         loop {
             let http = &mut self.app_http;
             let (ticket, reply) = match http.events.try_recv() {
-                Ok(Event::Reply(ticket, reply)) => (ticket, reply),
-                Ok(Event::Modules(ticket, requests)) => {
+                Ok(Event {
+                    ticket,
+                    requests,
+                    reply,
+                }) => {
                     if let Some((cap, activation)) = http.issued.get_mut(&ticket) {
                         let activation = std::mem::take(activation);
                         for request in requests {
-                            let module = self.local_calls.issue(
-                                cap.clone(),
-                                &request.package,
-                                &request.operation,
-                                &request.args,
+                            if let Some(module) = self.local_calls.request(
+                                self.engine.plan(),
+                                cap,
+                                &request,
                                 activation,
-                            );
-                            http.modules.insert(module, (ticket, request.id));
+                            ) {
+                                http.modules.insert(module, (ticket, request.id));
+                            }
                         }
                         progressed = true;
                     }
-                    continue;
+                    let Some(reply) = reply else { continue };
+                    (ticket, reply)
                 }
                 Err(mpsc::TryRecvError::Empty) => return progressed,
                 Err(mpsc::TryRecvError::Disconnected) => match http.issued.keys().next() {

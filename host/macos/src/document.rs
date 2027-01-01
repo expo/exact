@@ -117,10 +117,11 @@ impl MacosAppConfig {
     pub(crate) fn admit_document(
         &self,
         plan: &Plan,
-        standalone: bool,
+        origin: bool,
+        use_pack: bool,
     ) -> Result<(), MacosAdmissionRefusal> {
         if !self.viewers.is_empty() {
-            reject_if!(!standalone => keyed("file_handlers", crate::admit::VIEWER_STANDALONE));
+            reject_if!(origin || use_pack => keyed("file_handlers", crate::admit::VIEWER_STANDALONE));
             let routes = exact_core_route::route_table(plan);
             for viewer in self.viewers.values() {
                 let path = &viewer.action;
@@ -131,7 +132,7 @@ impl MacosAppConfig {
                     keyed("file_handlers", format!("Set file_handlers.action {path:?} to a declared local route path without a query or fragment.")));
             }
         }
-        reject_if!(!self.documents.is_empty() && !local::has_calls(plan) && !local::has_views(plan) =>
+        reject_if!(!self.documents.is_empty() && (origin || !local::has_calls(plan) && !local::has_views(plan)) =>
             keyed(KEY, format!("{KEY} needs a Swift module that calls openDocument. Add one with `exact module new` and use it in app.contract, or remove the setting.")));
         Ok(())
     }

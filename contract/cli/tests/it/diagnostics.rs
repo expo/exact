@@ -362,8 +362,8 @@ fn unknown_type(name: &str, in_scope: &[&str]) -> String {
         "AtomEvent AtomFace CharacterRange ClipboardEvent CompositionEvent DOMRect DOMRectReadOnly DragDataItem
         DragEvent Failure FocusEvent FrameCapture FrameDownload FrameMessage FrameNavigation FrameNewWindow
         FrameUserPrompt Geometry Grapheme HistorySwipeEvent InputEvent IntersectionObserverEntry
-        KeyboardEvent KeyboardGeometryEvent ListActionEvent MIDIMessageEvent MarkdownSelection MediaMetadata
-        MediaSessionActionDetails MouseEvent Picked PointerEvent PointerSample RangeResult ReorderEvent ScrollDragEvent
+        KeyboardEvent KeyboardGeometryEvent ListActionEvent LoadedModel MIDIMessageEvent MarkdownSelection MediaMetadata
+        MediaSessionActionDetails ModelClip MouseEvent Picked PointerEvent PointerSample RangeResult ReorderEvent ScrollDragEvent
         ScrollEvent ScrollMetrics Selection SnapEvent SnapTarget TextDecorationSpan TextDecorations TextRange ToggleEvent WheelEvent";
     let mut names: Vec<_> = builtins.split_whitespace().collect();
     names.extend_from_slice(in_scope);
@@ -1088,13 +1088,13 @@ fn path_guidance_keeps_missing_table_literal_name_and_segment_errors_distinct() 
         contract::compile("component App\n  view\n    text path(\"home\")\n").unwrap_err();
     assert_eq!(missing.id, "route-unknown");
     assert_eq!(missing.message, "declare `routes` to use `path()`");
-    for value in ["", ".", ".."] {
+    for value in ["", ".", "..", "a/b", r"a\\b", r"a\u0000b"] {
         let expr = format!("path(\"post\", \"{value}\")");
         let error = contract::compile(&base.replace("EXPR", &expr)).unwrap_err();
         assert_eq!(error.id, "route-unknown");
         assert_eq!(
             error.message,
-            "a path parameter cannot be empty, `.` or `..`"
+            r"a path parameter cannot be empty, `.` or `..`, or contain `/`, `\` or NUL. Use two path parameters or `?id: string identity`"
         );
     }
     let bad_type = contract::compile(&base.replace("EXPR", "path(\"post\", true)")).unwrap_err();

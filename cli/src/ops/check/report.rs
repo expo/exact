@@ -101,8 +101,19 @@ pub(super) fn check_report(
         let compiled = session.check_target(&path, request.host, &mut report.files);
         let mut account = false;
         let (plan, map, is_origin) = match compiled {
-            Ok(Ordinary(plan, map)) if host == "ios" => {
-                match exact_apple_tool::build::admit_ordinary(&plan) {
+            Ok(compiled) if host == "tvos" => {
+                use exact_apple_tool::build::tvos;
+                let admitted = match compiled {
+                    Ordinary(plan, map) => tvos::admit(map.compiled_app_root(), &plan),
+                    Collection(_) => Err(tvos::COLLECTION.into()),
+                };
+                if let Err(reason) = admitted {
+                    target_findings.push(Diagnostic::new(ids::CHECK_FINDING, reason.to_string()));
+                }
+                None
+            }
+            Ok(Ordinary(mut plan, map)) if host == "ios" => {
+                match exact_apple_tool::build::admit_ordinary(&mut plan, &map) {
                     Ok(()) => Some((plan, map, false)),
                     Err(why) => {
                         target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
@@ -287,7 +298,6 @@ pub(super) fn check_report(
     if let Some((host, mut plan, ref map, is_origin, account)) = admission_plan {
         if !is_origin {
             match host {
-                "ios" => ios::select_scroll_views(&mut plan, map),
                 "macos" => exact_macos::admit::select_scroll_views(&mut plan, map),
                 "android" => map.select_native_scroll_views(&mut plan, host, |_, _| ()),
                 "linux" => linux::select_scroll_views(map, &mut plan),
@@ -360,6 +370,10 @@ pub(super) fn check_report(
             }
         }
         findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
+        let unused = settings.and_then(|m| contract::native::unused_share_target(m, host));
+        findings.extend(
+            unused.map(|why| Diagnostic::new(ids::CHECK_WARNING, why).actual("share_target")),
+        );
         if let Some(message) =
             exact_macos::admit::unsaved(&plan).filter(|_| host == "macos" && !is_origin)
         {
@@ -911,6 +925,7 @@ pub(super) fn check_report(
                 refuse(message, Some("command.copyText".into()), None, [].into());
             }
         }
+        admit::name_bar_buttons(&ctx, &mut ios_refusals);
         for r in ios_refusals {
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
@@ -1023,6 +1038,13 @@ pub(super) fn check_report(
             {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
             } else {
+                for warning in crate::ops::release::service_probes::app_machine_service_warnings(
+                    app_dir,
+                    &manifest_json,
+                    request.host.as_deref(),
+                ) {
+                    findings.push(Diagnostic::new(ids::CHECK_WARNING, warning));
+                }
                 // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
                 let release = request.flags.get("release") == Some(&true);
                 if let Err(message) = check_rust_app_code(app_dir, None, None, release) {

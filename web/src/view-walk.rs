@@ -85,6 +85,12 @@ pub(crate) fn view(
     let split = split::active(plan, census);
     scope.root_text =
         scope.flat && instances && !split && arm.is_none() && range_rows::root_text(plan);
+    // The outlet key has page scope. Lower it once so every arm reads the
+    // same expression and the page selects its helpers before any worker.
+    census.view_outlet = outlet_key(plan)
+        .map(|code| expr(plan, code))
+        .transpose()?
+        .map(Into::into);
     if parent.is_none() && arm.is_none() {
         crate::component_factories::parallel_preemit_defs(
             plan,
@@ -96,6 +102,7 @@ pub(crate) fn view(
             },
         )?;
     }
+    census.view_functions.by_content = census.dev_split && census.data_regions;
     let mut body = nested(plan, parent, arm, census, &scope, split)?;
     debug_assert!(
         census.preemitted_arms.is_empty(),
@@ -150,15 +157,15 @@ fn nodes(
         .map_err(Clone::clone)?;
     let prefix = census.fragment_mode.as_deref().unwrap_or("--exact-mode-");
     let ink = &format!("{prefix}c");
-    let outlet_code = outlet_key(plan);
-    let outlet_literal = outlet_code.and_then(|code| split::literal_value(plan, code));
-    let outlet = outlet_code.map_or(Ok(String::new()), |code| expr(plan, code))?;
+    let outlet_literal = outlet_key(plan).and_then(|code| split::literal_value(plan, code));
+    let outlet = census.view_outlet.clone();
+    let outlet = outlet.as_deref().unwrap_or_default();
     let document_root = crate::mode::dom_parent(plan, parent, arm).is_none();
     let context = NodeContext {
         view,
         ink_reach,
         ink,
-        outlet: &outlet,
+        outlet,
         outlet_literal,
         document_root,
     };
@@ -194,6 +201,6 @@ fn nodes(
     }
     Ok(scope
         .flat
-        .then(|| crate::list_window::lazy_parent(plan, parent, !outlet.is_empty()))
+        .then(|| crate::list_window::lazy_parent(plan, parent, arm, !outlet.is_empty()))
         .flatten())
 }

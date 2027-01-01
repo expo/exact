@@ -283,3 +283,170 @@ component App:
     }
     assert_eq!(vectors(&plan), BTreeSet::from([id]));
 }
+
+#[test]
+fn only_backdrops_naming_a_colour_for_this_host_link_the_lookup() {
+    for color in [
+        "#ff00ff",
+        "veil",
+        "-exact-platform-color(ios systemTealColor, #ff00ff)",
+    ] {
+        let plan = contract::compile(&format!(
+            r#"theme:
+  veil="-exact-platform-color(ios tintColor, #ff00ff)"
+component App:
+  view:
+    dialog aria-label="Grid":
+      ::backdrop:
+        background-color="{color}"
+      text "Grid"
+"#
+        ))
+        .unwrap();
+        for (mac, host) in [(true, "macos"), (false, "ios")] {
+            let named = exact_core_plan::backdrops::names_colour(&plan, host);
+            assert_eq!(named, !mac && color != "#ff00ff");
+            let mut swift = String::new();
+            if named {
+                emit_backdrop_colours(mac, &mut swift);
+            }
+            assert_eq!(swift.contains("exact_snapshot_backdrop_colour"), named);
+            assert_eq!(swift.contains("systemTealColor"), named);
+        }
+    }
+}
+
+#[test]
+fn platform_paint_links_only_the_host_and_properties_that_use_it() {
+    let plan = |view| {
+        contract::compile(&format!(
+            r#"theme:
+  dot="-exact-platform-color(ios systemTealColor, #ff00ff)"
+component Board:
+  view:
+    {view}
+"#
+        ))
+        .unwrap()
+    };
+    for (view, ios, mac) in [
+        (r##"text "Dot" color="#112233""##, false, false),
+        (r#"text "Dot" color="dot""#, true, false),
+        (r#"text "Dot" text-decoration="underline dot""#, true, false),
+        (r#"box background-color="dot""#, true, false),
+        (
+            r#"text "Grid" text-decoration-line="underline" text-decoration-color="dot""#,
+            true,
+            false,
+        ),
+        (
+            r#"box background-image="linear-gradient(dot, transparent)""#,
+            true,
+            false,
+        ),
+        (
+            r#"box background-image="radial-gradient(red, blue)""#,
+            false,
+            false,
+        ),
+        (
+            r#"box background-image="radial-gradient(-exact-platform-color(macos systemTealColor, red), blue)""#,
+            false,
+            true,
+        ),
+        (
+            r#"box background-color="-exact-platform-color(macos systemOrangeColor, #ff00ff)""#,
+            false,
+            true,
+        ),
+    ] {
+        let plan = plan(view);
+        for (host, expected) in [("ios", ios), ("macos", mac)] {
+            assert_eq!(
+                exact_core_plan::uses_platform_paint(&plan, host),
+                expected,
+                "{host}: {view}"
+            );
+        }
+    }
+    let mut swift = String::new();
+    emit_backdrop_colours(false, &mut swift);
+    emit_platform_paint(false, true, true, false, &mut swift);
+    assert_eq!(swift.matches("private let backdropClasses").count(), 1);
+    assert!(swift.contains("exact_snapshot_platform_paint"));
+    assert!(!swift.contains("exact_uniform_platform_paint"));
+}
+
+#[test]
+fn only_a_platform_gradient_links_the_mixer_in_apps_and_embedded_views() {
+    for (image, named, layers) in [
+        ("linear-gradient(dot, transparent)", true, false),
+        ("linear-gradient(red, blue)", false, false),
+        ("radial-gradient(0px 10px, red, dot)", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"theme:
+  dot="-exact-platform-color(ios systemTealColor, red)"
+component Board:
+  view:
+    box width=40 height=20 background-color="dot" background-image="{image}"
+"#
+        ))
+        .unwrap();
+        let embedded = crate::build::native_session::Host::default()
+            .appearance()
+            .visual_effects()
+            .native_hints()
+            .emit(&plan)
+            .unwrap();
+        let mut hooks = crate::build::swift_hooks::SwiftHooks {
+            platform_paint: true,
+            ..Default::default()
+        };
+        let mut app = Vec::new();
+        crate::build::swift_hooks::window_hooks::attach_effect_hosts(
+            &mut hooks, &plan, false, false, &mut app,
+        );
+        assert_eq!(
+            embedded
+                .required_sources
+                .iter()
+                .any(|p| p.ends_with("BackgroundLayers.swift")),
+            layers
+        );
+        for files in [embedded.required_sources, app] {
+            let has = |name: &str| files.iter().any(|p| p.ends_with(name));
+            assert_eq!(has("GradientPaint.swift"), named, "{image}");
+            assert!(
+                has("NativeGradient.swift") && has("UIKitGradient.swift"),
+                "{image}"
+            );
+        }
+        assert_eq!(
+            embedded.required_cfgs.contains(&"exact_background_layers"),
+            layers
+        );
+    }
+}
+
+#[test]
+fn a_balanced_paragraph_with_named_lines_links_the_run_reader() {
+    let plan = contract::compile(
+        r#"theme:
+  dot="-exact-platform-color(ios systemTealColor, magenta)"
+  edge="-exact-platform-color(ios systemOrangeColor, magenta)"
+component Board:
+  state swap = false
+  view:
+    text width=300 text-wrap-style="balance":
+      text "Grid "
+      text "colour" text-decoration-line="underline" text-decoration-color=(swap ? "edge" : "dot")
+"#,
+    )
+    .unwrap();
+    let (_, _, _, _, mut sources) = crate::build::core_product_tier2_plan_check(&plan);
+    crate::build::swift_link::text_sources(&mut sources, true, true, &plan, None);
+    for name in ["GlyphTextView.swift", "InlineParagraph.swift"] {
+        assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
+    }
+}

@@ -25,6 +25,8 @@ struct Request {
     source_map: bool,
     #[serde(default)]
     stateless_native: bool,
+    #[serde(default)]
+    system_locale: bool,
     /// The sources share the retained realm of a `dataActor`.
     #[serde(default)]
     actor: bool,
@@ -36,6 +38,9 @@ struct Request {
     reserved: Option<Reserved>,
     #[serde(default)]
     direct_hex: Option<String>,
+    /// The hash of the declaration that the caller has for each package of the app.
+    #[serde(default)]
+    packages: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +79,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if request.skip_typecheck && !request.dev {
         return Err("skipping type checking requires a development build".into());
     }
+    if let Some(package) = exact_js_ts_build::other_declaration(&request.packages) {
+        return Err(format!("this program was built with another declaration of {package}").into());
+    }
     let mode = if request.dev {
         BuildMode::Development {
             skip_typecheck: request.skip_typecheck,
@@ -91,6 +99,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode,
     };
     let env = PublicEnv::for_app(request.settings, request.contract_reads);
+    let env = if request.system_locale {
+        env.with_system_locale()
+    } else {
+        env
+    };
     let reserved = request.reserved.as_ref().map(|r| Reservations {
         auth: r.auth.clone(),
         headers: r.headers.iter().cloned().collect(),

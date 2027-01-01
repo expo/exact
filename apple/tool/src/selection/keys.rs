@@ -2,10 +2,11 @@ use super::{has_prop, listens, literal_string, names_role};
 use exact_apple_stamp::kinds::native_kind;
 use exact_core_plan::{handles, native_tables::listeners, node_bindings, BindingKey};
 use exact_plan::{EventKind, NodesRow, Plan};
+use exact_scene_images::Kind;
 use exact_schema::{NodeType, PropId};
 
-fn custom_control(plan: &Plan, node: &NodesRow, kind: Option<exact_scene_images::Kind>) -> bool {
-    use exact_scene_images::Kind;
+/// Whether UIKit mounts the node as a control because of what the app gave it.
+pub(super) fn custom_control(plan: &Plan, node: &NodesRow, kind: Option<Kind>) -> bool {
     kind == Some(Kind::Pressable)
         || has_prop(plan, node, PropId::Href)
         || matches!(kind, Some(Kind::Box | Kind::Text)) && handles(plan, node, EventKind::Press)
@@ -17,13 +18,41 @@ pub(crate) fn custom_controls(plan: &Plan) -> bool {
         .any(|node| custom_control(plan, &node, native_kind(plan, &node)))
 }
 
+fn keyboard_control(plan: &Plan, node: &NodesRow) -> bool {
+    let kind = native_kind(plan, node);
+    matches!(kind, Some(Kind::Button | Kind::Checkbox | Kind::Switch))
+        || custom_control(plan, node, kind)
+}
+
 pub(crate) fn keyboard_controls(plan: &Plan, named: bool) -> bool {
-    use exact_scene_images::Kind;
+    plan.nodes
+        .iter()
+        .any(|node| (!named || has_prop(plan, &node, PropId::Id)) && keyboard_control(plan, &node))
+}
+
+/// A listener on a field beside a button cannot hear the button. Follow
+/// component calls and slot fills just as the admission check does.
+pub(crate) fn control_events(plan: &Plan) -> bool {
+    use EventKind::{Blur, Focus, Focusin, Focusout};
+    if !plan
+        .handlers
+        .iter()
+        .any(|h| matches!(h.event, Focus | Blur | Focusin | Focusout))
+    {
+        return false;
+    }
+    let mut cache = Default::default();
+    let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut cache);
+    let bubbles = |node: &NodesRow| handles(plan, node, Focusin) || handles(plan, node, Focusout);
     plan.nodes.iter().any(|node| {
-        let kind = native_kind(plan, &node);
-        (!named || has_prop(plan, &node, PropId::Id))
-            && (matches!(kind, Some(Kind::Button | Kind::Checkbox | Kind::Switch))
-                || custom_control(plan, &node, kind))
+        keyboard_control(plan, &node)
+            && (handles(plan, &node, Focus)
+                || handles(plan, &node, Blur)
+                || bubbles(&node)
+                || mounts
+                    .ancestors(&node)
+                    .iter()
+                    .any(|&id| bubbles(&plan.node(id))))
     })
 }
 

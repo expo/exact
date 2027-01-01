@@ -4,7 +4,7 @@
 fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_calls() {
     let script = super::BUILD;
     let from = script.find(
-        "if [ \"$has_native_views$has_local_calls$has_event_streams\" != 000 ]; then\n    cargo_",
+        "if [ \"$has_native_views$has_local_calls$has_event_streams$app_code_streams\" != 0000 ]; then\n    cargo_",
     );
     let block = &script[from.unwrap()..];
     let block = &block[..block.find("\nfi\n").unwrap() + 4];
@@ -19,7 +19,7 @@ fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_cal
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &probe])
             .envs([("has_native_views", "1"), ("has_local_calls", "1")])
-            .env("has_event_streams", "0")
+            .envs([("has_event_streams", "0"), ("app_code_streams", "0")])
             .env("lossless_changes", if shares == "1" { "0" } else { "1" })
             .envs([("profile", profile), ("shared_streams", shares)])
             .output()
@@ -35,6 +35,56 @@ fn only_a_fixed_build_without_a_latest_value_stream_omits_the_sharing_of_its_cal
             omits,
             "{shares} {profile}"
         );
+    }
+}
+
+/// An iterator of `app.ts` and a stream of compiled app code both stay open.
+#[test]
+fn a_release_core_keeps_open_reads_for_the_apps_that_have_them() {
+    let block = "[ \"$has_data_actor${app_code_streams:-0}\" = 00 ] ||";
+    let line = (super::BUILD.lines()).find(|line| line.trim().starts_with(block));
+    for (actor, streams, keeps) in [("0", "0", false), ("1", "0", true), ("0", "1", true)] {
+        let output = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!("rustflags=\n{}\necho \"$rustflags\"", line.unwrap()),
+            ])
+            .envs([("has_data_actor", actor), ("app_code_streams", streams)])
+            .output()
+            .unwrap();
+        let flags = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            flags.contains("exact_data_actor"),
+            keeps,
+            "{actor} {streams}"
+        );
+    }
+}
+
+#[test]
+fn script_readers_need_both_bytecode_and_a_module_stream() {
+    let line = super::BUILD
+        .lines()
+        .find(|line| line.contains("--cfg exact_script_streams"))
+        .unwrap();
+    let probe = format!(
+        r#"set -eu
+provider_flag() {{ test "$1" = module_streams && echo "$streams"; }}
+rustflags=
+{line}
+echo "$rustflags""#
+    );
+    for (ibc, streams) in [("0", "1"), ("1", "0"), ("1", "1")] {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe])
+            .envs([("has_ibc", ibc), ("streams", streams)])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let flags = String::from_utf8(output.stdout).unwrap();
+        for flag in ["exact_script_streams", "exact_data_actor"] {
+            assert_eq!(flags.contains(flag), ibc == "1" && streams == "1");
+        }
     }
 }
 
@@ -152,4 +202,22 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
         assert!(output.status.success(), "{output:?}");
         assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), flags);
     }
+}
+
+#[test]
+fn actor_sources_change_the_compiled_host_key() {
+    let line = super::BUILD
+        .lines()
+        .find(|line| line.starts_with("compiled="))
+        .unwrap();
+    let key = |sources: &str| {
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-ec", &format!("{line}\necho \"$compiled\"")])
+            .env("EXACT_ANDROID_ACTOR", sources)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        out.stdout
+    };
+    assert_ne!(key("notes"), key("tasks"));
 }

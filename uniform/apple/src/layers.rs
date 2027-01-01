@@ -29,6 +29,8 @@ const IDLE: usize = 3;
 /// How long the window system can read a texture after the last layer showed it. It says for up to
 /// two seconds more that it uses one, as it keeps those that it has read.
 const READS: Duration = Duration::from_millis(250);
+/// How long a picture of a part of the page waits for the GPU.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 /// The GPU, with what every part of a view draws with and into.
 pub struct Gpu {
@@ -131,6 +133,11 @@ impl Gpu {
         }
     }
 
+    #[cfg(test)]
+    pub fn submitted(&self) -> u64 {
+        self.device.completion_serial().0
+    }
+
     /// Gives the memory of a picture to the texture that the next frame makes with this handle.
     pub fn lend(&mut self, texture: u32, lease: Lease) {
         self.device
@@ -175,6 +182,32 @@ impl Gpu {
         self.submit(commands);
     }
 
+    /// Draws once into memory of its own, and waits until that has the pixels. None when the GPU has not
+    /// drawn them in time, as in the background.
+    pub fn still(
+        &mut self,
+        size: Size,
+        draw: impl FnOnce(Handle<TextureView>) -> Frame,
+    ) -> Option<LayerMemory> {
+        let memory = LayerMemory::new([size.width, size.height]).ok()?;
+        let at = self.textures.next;
+        self.textures.next += 1;
+        self.device.draw_into(Handle::new(at, 1), &memory);
+        self.submit(target(at, size).into());
+        self.flush();
+        let frame = draw(Handle::new(at, 1));
+        self.submissions.submit(&mut self.device, &frame);
+        self.submit(display::end(at).into());
+        let (last, begun) = (self.device.completion_serial().0, Instant::now());
+        while self.poll() < last {
+            if begun.elapsed() > PATIENCE {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Some(memory)
+    }
+
     /// Ends the textures of a page that is gone.
     pub fn end(&mut self, views: &[Handle<TextureView>]) {
         let commands = views.iter().flat_map(|view| {
@@ -199,6 +232,7 @@ impl Gpu {
             let ended = self.display.rest();
             self.submit(ended);
         }
+        self.trim();
         self.flush();
         self.frame.bytes = vec![];
         // The GPU has nothing to do for a frame that only ends textures.
@@ -278,6 +312,21 @@ impl Textures {
     }
 }
 
+/// What makes the texture and the view of memory that is drawn into.
+fn target(at: u32, size: Size) -> [Command; 2] {
+    let desc = TextureDesc {
+        size,
+        format: Format::Bgra8Unorm,
+        usage: TextureUsage::RENDER_ATTACHMENT,
+        samples: SampleCount::One,
+        layers: 0,
+    };
+    [
+        Command::CreateTexture(Handle::new(at, 1), desc),
+        Command::CreateTextureView(Handle::new(at, 1), Handle::new(at, 1)),
+    ]
+}
+
 /// The textures during a plan, and what makes the new ones.
 struct Planning<'a> {
     textures: &'a mut Textures,
@@ -318,20 +367,8 @@ impl Memory for Planning<'_> {
             lent: false,
         };
         textures.held.insert(at, held);
-        let desc = TextureDesc {
-            size: Size {
-                width: size[0],
-                height: size[1],
-            },
-            format: Format::Bgra8Unorm,
-            usage: TextureUsage::RENDER_ATTACHMENT,
-            samples: SampleCount::One,
-            layers: 0,
-        };
-        self.made.extend([
-            Command::CreateTexture(Handle::new(at, 1), desc),
-            Command::CreateTextureView(Handle::new(at, 1), Handle::new(at, 1)),
-        ]);
+        let [width, height] = size;
+        self.made.extend(target(at, Size { width, height }));
         Handle::new(at, 1)
     }
 
@@ -432,6 +469,8 @@ pub struct Layers {
     panels: HashMap<LayerKey, Panel>,
     /// The plans whose frames the GPU has not done, the oldest first, each with the number of its work.
     flying: VecDeque<(u64, u64)>,
+    /// The textures that no layer shows once the last plan is shown.
+    freed: Vec<Handle<TextureView>>,
 }
 
 fn layer() -> Retained<CALayer> {
@@ -473,6 +512,7 @@ impl Layers {
             scale: 1.,
             panels: HashMap::new(),
             flying: VecDeque::new(),
+            freed: vec![],
         }
     }
 
@@ -523,20 +563,40 @@ impl Layers {
         ));
     }
 
-    /// Plans a refresh over `ground` and shows what is drawn. [`Gpu::flush`] draws what it asks for.
-    /// Gives the plan, whose layers are those shown. `carrier` gives the layer that a scroller's view
+    /// Shows the layers of the last plan over `ground`. `carrier` gives the layer that a scroller's view
     /// moves and clips its content with, if any, that of the whole view, and where that content begins in
     /// the root, in points. `parts` has the layer of the view of each of [`Page::apart`](exact_uniform::Page) that is shown.
-    pub fn refresh(
+    pub fn show(
+        &mut self,
+        gpu: &mut Gpu,
+        plan: &[Layer],
+        ground: Option<[u8; 3]>,
+        carrier: impl Fn(u32) -> Option<Carrier>,
+        parts: &[Option<Retained<CALayer>>],
+    ) {
+        self.put_all(gpu, plan, ground, carrier, parts);
+        self.let_go(gpu);
+    }
+
+    /// Gives back the tiles that no plan shows any more, once no layer does.
+    pub fn let_go(&mut self, gpu: &mut Gpu) {
+        for view in self.freed.drain(..) {
+            gpu.textures.idle.push(view.index);
+            gpu.textures.leaving.push((view.index, Instant::now()));
+        }
+        gpu.textures.let_go();
+    }
+
+    /// Plans a refresh over `ground`, on any thread. [`Gpu::flush`] draws what it asks for.
+    pub fn plan(
         &mut self,
         gpu: &mut Gpu,
         tiles: &mut Tiles,
         ground: Option<[u8; 3]>,
         scrolled: impl Fn(u32) -> [i32; 2],
-        carrier: impl Fn(u32) -> Option<Carrier>,
-        parts: &[Option<Retained<CALayer>>],
     ) -> Plan {
         self.hear(tiles, gpu.poll());
+        gpu.trim();
         while let Some(frame) = tiles.feed() {
             gpu.flush();
             gpu.submissions.submit(&mut gpu.device, &frame);
@@ -571,13 +631,7 @@ impl Layers {
             }
         }
         gpu.take_back(tiles.returned());
-        self.show(gpu, &plan.layers, ground, carrier, parts);
-        for view in &plan.free {
-            gpu.textures.idle.push(view.index);
-            gpu.textures.leaving.push((view.index, Instant::now()));
-        }
-        gpu.trim();
-        gpu.textures.let_go();
+        self.freed.extend(&plan.free);
         plan
     }
 
@@ -620,7 +674,7 @@ impl Layers {
         (panel.beside, panel.at) = (beside, None);
     }
 
-    fn show(
+    fn put_all(
         &mut self,
         gpu: &Gpu,
         layers: &[Layer],

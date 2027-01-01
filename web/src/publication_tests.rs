@@ -36,9 +36,13 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         fieldset: false,
         inert: Default::default(),
         dialogs: false,
+        returns: false,
         replace: false,
         menu_ends: false,
         widgets: false,
+        tree: false,
+        listbox: false,
+        popups: false,
         grid: false,
         own_grid: false,
         own_groups: false,
@@ -814,7 +818,7 @@ fn each_string_of_a_match_case_takes_one_test() {
 }
 
 #[test]
-fn only_a_design_with_an_accent_writes_one() {
+fn the_accent_is_written_where_the_app_or_its_design_sets_one() {
     let (_temp, mut request) = crate::regressions_tests::fixture(
         "component App\n  state on = true\n  action flip\n    on = !on\n  view\n    column accent-color=\"#224466\" color-scheme=\"dark\"\n      button press=flip\n        text on ? \"On\" : \"Off\" background-color=\"AccentColor\"\n",
     );
@@ -822,7 +826,23 @@ fn only_a_design_with_an_accent_writes_one() {
         let site = crate::prepare(request).unwrap();
         String::from_utf8(site.files["index.html"].clone()).unwrap()
     };
-    assert!(!page(&request).contains("--exact-accent:"));
+    // Without a design, text and fills in the role take the accent around them. An app that does not
+    // use both has no use for the variable.
+    let local = "accent-color:#224466ff;--exact-accent:#224466ff;";
+    assert!(page(&request).contains(local));
+    // A link keeps the accent of the page.
+    let link = ":root{--exact-linktext:var(--exact-accent, light-dark(#0b66d6ff, #68a5feff))}";
+    assert!(page(&request).contains(link));
+    let source = request.app.join("app.contract");
+    let both = std::fs::read_to_string(&source).unwrap();
+    for (used, other) in [("AccentColor", "Canvas"), (" accent-color=\"#224466\"", "")] {
+        assert!(both.contains(used));
+        std::fs::write(&source, both.replace(used, other)).unwrap();
+        let html = page(&request);
+        assert!(!html.contains("--exact-accent:"), "{used}");
+        assert!(!html.contains("--exact-linktext:"), "{used}");
+    }
+    std::fs::write(&source, both).unwrap();
     std::fs::write(
         request.app.join("app.forma"),
         "forma plain\ntheme\n  AccentColor = light-dark(#654321, #cba987)\n",
@@ -833,7 +853,7 @@ fn only_a_design_with_an_accent_writes_one() {
         ":root{--exact-accent:light-dark(#654321ff, #cba987ff);--exact-linktext:var(--exact-accent);",
         "html,body{accent-color:var(--exact-accent)}",
         "html{color-scheme:light dark}",
-        "accent-color:#224466ff;--exact-accent:#224466ff;",
+        local,
     ] {
         assert!(html.contains(rule), "{rule}\n{html}");
     }
@@ -845,7 +865,7 @@ fn only_a_design_with_an_accent_writes_one() {
     request.fragment = Some("host".into());
     let html = page(&request);
     for part in [
-        "<style data-exact-sheet>@scope (#host)",
+        "<style data-exact-sheet>@scope{",
         ":scope{accent-color:var(--exact-accent)}",
         "if(node!==sheet)",
     ] {

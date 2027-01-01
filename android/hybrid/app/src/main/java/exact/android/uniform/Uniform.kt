@@ -20,6 +20,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import exact.android.images.ImageStore
 import java.io.File
 import java.nio.ByteBuffer
@@ -29,6 +30,8 @@ import kotlin.math.roundToInt
 
 internal const val UNIFORM = true
 private const val REST_MS = 1000L
+/** How long the host still draws a page that the renderer has begun to draw, if that makes pictures for it. */
+private const val LACKS_MS = 500L
 
 /** How often the pixels of pictures are let go while pages are drawn. A scroll brings many, and each is a megabyte. */
 private const val PIXELS_MS = 250L
@@ -55,6 +58,7 @@ internal object UniformNative {
 
     @JvmStatic external fun apply(): Long
     @JvmStatic external fun prepare(cache: String)
+    @JvmStatic external fun compiled(view: Long): Boolean
     @JvmStatic external fun open(cache: String, density: Float, dark: Boolean, palette: IntArray?): Long
     @JvmStatic external fun close(view: Long)
     @JvmStatic external fun end(view: Long, top: Int)
@@ -76,6 +80,7 @@ internal object UniformNative {
     @JvmStatic external fun edges(view: Long, edges: FloatArray)
     @JvmStatic external fun scroll(view: Long, node: Int, x: Float, y: Float)
     @JvmStatic external fun place(view: Long, revision: Long, boxes: IntArray)
+    @JvmStatic external fun course(view: Long, now: Long, still: Boolean)
     @JvmStatic external fun refresh(
         view: Long, top: Int, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int,
         moves: IntArray,
@@ -208,6 +213,8 @@ internal class UniformPage {
     private val tiles = HashMap<Int, Bitmap>()
     /** What the last refresh shows of the page for 0 and of each dialog or sheet, and of the boxes that move in it. */
     private val shows = HashMap<Int, HashMap<Int, Shown>>()
+    /** The page and the dialogs whose views [begin] has taken. */
+    private val begun = HashSet<Int>()
     private var page: ExactCanvasView? = null
     /** What shows whole frames of the page, its surface, and whether the renderer has that. */
     private var screen: UniformScreen? = null
@@ -231,8 +238,15 @@ internal class UniformPage {
     private val ids = LinkedHashSet<Int>()
     /** Those of them that are where the scene has them, so that the host does nothing to them. */
     private val still = HashSet<Int>()
+    /** Those of them that the host blurs the page behind. */
+    private val blurred = HashSet<Int>()
+    /** How many others of them a whole frame can show. */
+    private var slid = 0
     /** What the renderer has of what a pointer changes in the page, for 0, and in each dialog or sheet. */
     private val looks = HashMap<Int, IntArray>()
+
+    /** Whether words are black or white. */
+    private var contrasts = false
     private val controls = ControlPictures()
     /** The boxes that the renderer has between two layouts. */
     private var placed = emptySet<Int>()
@@ -266,30 +280,136 @@ internal class UniformPage {
             screen?.fields?.rest()
             controls.rest()
             page?.fieldHost?.settle()
-            if (covered) screen?.freeWindow()
+            if (hosts) letHostGo() else if (covered) screen?.freeWindow()
         }
     }
 
     private var early: Thread? = null
 
     /** Whether the renderer draws the page. The host does where it cannot. */
-    val draws: Boolean get() = view != 0L
+    var draws = false
+        private set
+    /** Whether the renderer could take the page from the host, as it has its shaders. Null until that is known. */
+    private var canDraw: Boolean? = null
+    /** Until when the host draws a page that the renderer has no pictures for yet, or 0. */
+    private var lacks = 0L
+    /** Whether the host still holds the pictures that it drew before the renderer did. */
+    private var hosts = false
+    /** What the host draws until the renderer does: the page and what is open over it. */
+    private val hosted = LinkedHashSet<ExactCanvasView>()
+    /** The revision that the host was last asked about, and whether it draws that as the renderer does. */
+    private var asked = -1L
+    private var same = true
 
     /** Loads the library and opens the GPU while the session starts. The compiled shaders are kept in `cache`. */
     fun prepare(cache: File) {
-        early = thread(name = "uniform start") { UniformNative.prepare(shaders(cache)) }
+        early = thread(name = "uniform start") {
+            val shaders = shaders(cache)
+            // Android loads one library at a time, and the host draws first then, which needs the engine's.
+            if (!shaders.exists()) Native.ensureLoaded()
+            UniformNative.prepare(shaders.path)
+        }
     }
 
-    private fun shaders(cache: File) = File(cache, "uniform.pipelines").path
+    private fun shaders(cache: File) = File(cache, "uniform.pipelines")
 
     /** Takes the scenes of a session, before it gives the first, which is most likely to show like this. */
     fun join(session: Long, cache: File, density: Float, dark: Boolean, palette: IntArray?) {
         early?.join()
-        val opened = UniformNative.open(shaders(cache), density, dark, palette)
+        val shaders = shaders(cache)
+        val compiles = !shaders.exists()
+        val opened = UniformNative.open(shaders.path, density, dark, palette)
         if (opened != 0L) UniformScenes.join(session, opened, UniformNative.apply())
         coloured = palette
         view = opened
         DecoderNative.isHere = opened != 0L
+        draws = opened != 0L && !compiles
+        if (opened != 0L && compiles) thread(name = "uniform compiles") {
+            val can = UniformNative.compiled(opened)
+            main.post {
+                canDraw = can
+                if (can) begins.run() else {
+                    // The host takes back a page that waited for this.
+                    if (draws) page?.let(hosted::add)
+                    shows.clear()
+                    screen?.leave()
+                    turn(false)
+                }
+            }
+        }
+    }
+
+    private val first = FirstPage()
+
+    /** Has the renderer draw the page once it can take it from the host. */
+    private val begins = object : Runnable {
+        override fun run() {
+            // The first page runs this again.
+            if (drawn == 0L || view == 0L || draws) return
+            val now = SystemClock.uptimeMillis()
+            val wait = first.wait(now, drawn, page?.isScrolling == true)
+            if (wait > 0) {
+                // So that the renderer's first frame has no more than the last of a long scroll to read.
+                page?.scene?.let { giveFonts(it.tier2.renderer, it.revision) }
+                main.postDelayed(this, wait)
+                return
+            }
+            turn(true)
+        }
+    }
+
+    /** Has the renderer draw what the host drew, or the host what the renderer could not. One of them can be drawn `now`. */
+    private fun turn(renders: Boolean, now: ExactCanvasView? = null) {
+        draws = renders
+        if (renders && drawn != 0L) lacks = SystemClock.uptimeMillis() + LACKS_MS
+        for (host in hosted) {
+            host.fieldHost?.showBoxes()
+            if (host !== now) host.invalidate()
+        }
+        hosted.clear()
+    }
+
+    /**
+     * Whether the host draws a frame that the renderer does not draw yet. A first page that it draws differently waits for
+     * the renderer. A later one waits no longer than the shaders take, as a page that has shown would be gone until then.
+     */
+    private fun hostDraws(host: ExactCanvasView): Boolean {
+        if (view == 0L || canDraw == false || host.scene.revision == 0L) return true
+        if (asked != host.scene.revision) {
+            asked = host.scene.revision
+            same = host.scene.looksTheSame()
+        }
+        hosted += host
+        if (!same && (drawn == 0L || canDraw == true)) return false
+        if (drawn == 0L && canDraw == true) main.post(begins)
+        drawn = SystemClock.uptimeMillis()
+        return true
+    }
+
+    /** Whether the host draws this frame, as the renderer has just begun and still makes pictures for it. */
+    private fun lacks(host: ExactCanvasView, canvas: Canvas, news: Int): Boolean {
+        if (lacks == 0L) return false
+        if (news and 1 == 0 || SystemClock.uptimeMillis() > lacks) {
+            lacks = 0
+            hosts = true
+            return false
+        }
+        host.postInvalidateOnAnimation()
+        screen?.fill(canvas)
+        return true
+    }
+
+    /**
+     * Frees the pictures of the page that the host drew, and then what else a page at rest does without. Its shaders and
+     * recordings hold the pictures until they are collected, and the garbage collector does not count that memory.
+     */
+    private fun letHostGo() {
+        hosts = false
+        for (node in page?.scene?.nodes?.values.orEmpty()) node.forgetPictures()
+        thread(name = "uniform frees") {
+            Runtime.getRuntime().gc()
+            main.post(rest)
+        }
     }
 
     /** The host has a picture that it did not have before. */
@@ -307,15 +427,28 @@ internal class UniformPage {
         main.post {
             val open = view
             view = 0
+            draws = false
+            hosted.clear()
             if (open != 0L) UniformNative.close(open)
         }
     }
 
     /** Draws what the host shows over `ground`, or says that it cannot. */
     fun draw(host: ExactCanvasView, canvas: Canvas, ground: Int): Boolean {
+        // Earlier versions do not say. Android draws each window again when the setting changes.
+        if (Build.VERSION.SDK_INT >= 36 && view != 0L) {
+            val now = host.context.getSystemService(AccessibilityManager::class.java)?.isHighContrastTextEnabled == true
+            if (now != contrasts) {
+                contrasts = now
+                giveLooks()
+                screen?.fields?.forget(view)
+                redraws(host)
+            }
+        }
         val screen = screen?.takeIf { host === page }
         if (screen?.covers(canvas) == true) return true
-        if (view == 0L) {
+        if (!draws && !hostDraws(host)) turn(true, host)
+        if (!draws) {
             screen?.fill(canvas)
             return false
         }
@@ -327,7 +460,7 @@ internal class UniformPage {
         if (!opened) {
             opened = true
             // An app without vector drawings has no such file.
-            val drawings = runCatching { host.context.assets.open("vectors.bin").use { it.readBytes() } }
+            val drawings = runCatching { host.context.releaseFiles().open("vectors.bin").use { it.readBytes() } }
             drawings.getOrNull()?.let { UniformNative.drawings(view, it) }
         }
         val palette: IntArray? = host.themeState.roles
@@ -341,15 +474,20 @@ internal class UniformPage {
         val density = host.resources.displayMetrics.density
         giveLetters(host, fonts, density)
         val top = host.renderRootOverride
-        if (top !in shows) begin(host, top)
+        if (begun.add(top)) begin(host, top)
         if (KEYBOARD_MOTION) place(scene)
         val moves = moves(host)
         if (HOVER_LOOK) giveLooks(host, top)
         controls.renew(host, view, ids)
-        if (whole(host, canvas, ground, density, moves)) return true
+        if (BOUND_DASHES) {
+            val still = MOTION_TRANSACTION && scene.still || !ValueAnimator.areAnimatorsEnabled()
+            UniformNative.course(view, SystemClock.uptimeMillis(), still)
+        }
+        whole(host, canvas, ground, density, moves)?.let { return it }
         val news = withControls(host) {
             UniformNative.refresh(view, top, scene.revision, host.width, host.height, density, host.isDarkMode, ground, moves)
         }
+        if (lacks(host, canvas, news)) return false
         after(host, news)
         val shown = shows.getOrPut(top) { HashMap() }
         frame++
@@ -386,9 +524,9 @@ internal class UniformPage {
         return true
     }
 
-    /** Shows the page as a whole frame, or says that only the host can. */
-    private fun whole(host: ExactCanvasView, canvas: Canvas, ground: Int, density: Float, moves: IntArray): Boolean {
-        val screen = screen?.takeIf { host === page && it.takes(canvas) } ?: return false
+    /** Shows the page as a whole frame. False if the host draws this one, and null if the page is to be in parts. */
+    private fun whole(host: ExactCanvasView, canvas: Canvas, ground: Int, density: Float, moves: IntArray): Boolean? {
+        val screen = screen?.takeIf { host === page && it.takes(canvas) } ?: return null
         // While the splash screen goes, the window has a background of its own, which this is beneath.
         val colour = if (ground == 0) host.themeState.surfaceArgb(host.isDarkMode) else ground
         if (!windowed) UniformNative.window(view, window?.surface)
@@ -396,7 +534,7 @@ internal class UniformPage {
         screen.fields.give(view)
         val pulled = if (host.edges.active) host.activeScrollId else 0
         if (pulled != 0) screen.pull(pulled)
-        val news = if (ids.size > still.size) -1 else withControls(host) {
+        val news = if (ids.size > still.size + slid) -1 else withControls(host) {
             UniformNative.whole(
                 view, host.scene.revision, host.width, host.height, density, host.isDarkMode, colour, moves,
                 pulled, screen.pulledX, screen.pulledY, if (screen.shows) screen.due else 0, screen.by, screen.refresh,
@@ -406,8 +544,10 @@ internal class UniformPage {
             val drew = screen.shows
             screen.leave()
             // The window draws the page then.
-            return drew
+            return if (drew) true else null
         }
+        // It is beneath the window, which the host draws over it.
+        if (lacks(host, canvas, news)) return false
         screen.show()
         after(host, news)
         return true
@@ -465,30 +605,35 @@ internal class UniformPage {
     }
 
     /**
-     * Draws what is in a box that moves, from its left top, in the place of the host. The host has put
-     * the box in its place, turned and scaled it.
+     * Draws what is in a box that moves, that leaves or whose picture is shared, from its left top, in the place of the
+     * host. The host has put the box in its place, turned and scaled it.
      */
-    fun body(host: ExactCanvasView, canvas: Canvas, node: SceneNode): Boolean {
+    fun body(host: ExactCanvasView, canvas: Canvas, node: SceneNode, width: Float, height: Float): Boolean {
         if (IMAGE_FADES && host.scene.showsStandIn(node, known::shows)) return false
-        // The host cuts a hole for these, and draws the poster of a video.
-        if (node.kind == KIND_VIDEO || node.kind == KIND_FRAME || node.kind == KIND_NATIVE_VIEW) return false
         // The host draws an app's canvas, and this what is [inside] it.
         if (APP_SURFACES && node.kind == KIND_SURFACE) return false
-        if (node.isDrawnControl) return false
+        if (node.isHosts) return false
         val leaves = EXIT_MOTION && host.scene.exits.records(node)
-        if (leaves && view != 0L && find(node.id) == null) {
-            if (UniformNative.still(view, node.id, host.width, host.height)) {
+        val shares = canvas.isSharePicture
+        // The host refuses such a picture.
+        if (shares && holdsView(host.scene, node)) return false
+        val alone = (leaves || shares) && draws && find(node.id) == null
+        if (alone) {
+            // A picture can be larger than the screen.
+            val (across, down) = if (shares) canvas.width to canvas.height else host.width to host.height
+            if (UniformNative.still(view, node.id, across, down)) {
                 controls.give(host, view)
-                UniformNative.still(view, node.id, host.width, host.height)
+                UniformNative.still(view, node.id, across, down)
             }
             shows[node.id] = HashMap<Int, Shown>().also { collect(node.id, it) }
         }
         val shown = find(node.id) ?: return false
-        if (leaves) shows.remove(node.id)
+        if (alone) shows.remove(node.id)
         val opacity = if (leaves) 1f else host.gestureTransform(node.id).opacityOr(node.opacity)
         if (opacity <= 0f) return true
         val save = canvas.save()
         if (opacity < 0.999f) canvas.saveLayerAlpha(null, (opacity * 255f).roundToInt())
+        if (MATERIAL_BACKDROPS && node.id in blurred) host.primitives.drawColour(canvas, node, width, height, node.isRound)
         content(host, canvas, node, shown)
         canvas.restoreToCount(save)
         return true
@@ -508,9 +653,18 @@ internal class UniformPage {
         val whole = node.kind != KIND_TEXT
         val left = if (whole) shown.left - pastPixel(shown.left) else shown.left
         val top = if (whole) shown.top - pastPixel(shown.top) else shown.top
+        // What is selected shows beneath the words. A background of the text would cover it there.
+        val covered = TEXT_SELECTION &&
+            (node.bgColor != 0 || INLINE_PARAGRAPHS && host.scene.runBackgrounds(node) != null)
+        if (TEXT_SELECTION && !covered) host.scene.highlightBox(host, canvas, node)
         canvas.translate(-left, -top)
         paint(host, canvas, shown)
+        canvas.translate(left, top)
+        if (TEXT_SELECTION && covered) host.scene.highlightBox(host, canvas, node)
     }
+
+    private fun holdsView(scene: SceneState, node: SceneNode): Boolean =
+        node.isView || node.children.any { id -> scene.nodeById(id)?.let { holdsView(scene, it) } == true }
 
     private fun find(node: Int) = shows.values.firstNotNullOfOrNull { it[node] }
 
@@ -698,17 +852,19 @@ internal class UniformPage {
     }
 
     /**
-     * The boxes that move now, or whose picture the host may take at any time: for each its node, how far it is moved
-     * and its colour, which a press can change.
+     * The boxes that move now, whose place the host leaves empty because it draws them over the page, or whose picture
+     * it may take at any time: for each its node, how far it is moved and its colour, which a press can change.
      */
     internal fun moves(host: ExactCanvasView): IntArray {
         val scene = host.scene
         ids.clear()
         still.clear()
-        scene.transforms.addStickyTo(ids)
-        host.gestures.forEachMoved { ids.add(it) }
+        slid = 0
         if (HOVER_LOOK && host.hiddenReorderRowId() == 0) host.hover?.forEachMoved { ids.add(it) }
+        if (host.gestures.hiddenReorderRowId != 0) ids.add(host.gestures.hiddenReorderRowId)
+        if (SHARED_ELEMENTS) scene.shared.forEachHidden(scene) { ids.add(it) }
         if (PRESS_FEEDBACK) host.press?.forEachPressed { ids.add(it) }
+        if (TEXT_SELECTION) scene.forEachSelected(host) { ids.add(it.id) }
         // A control that moves by itself, or with a finger, is drawn by the host for each refresh.
         if (PROGRESS && ValueAnimator.areAnimatorsEnabled()) {
             val density = host.primitives.density
@@ -721,6 +877,17 @@ internal class UniformPage {
         if (TOGGLES) scene.forEachTurn { ids.add(it.id) }
         if (SLIDERS) scene.slides?.let { ids.add(it.id) }
         if (LAYOUT_MOTION) scene.layoutMotion.forEachNode { if (scene.nodes[it]?.animatingLayout == true) ids.add(it) }
+        if (MATERIAL_BACKDROPS) {
+            blurred.clear()
+            host.primitives.addBlurred(host, blurred)
+            ids.addAll(blurred)
+        }
+        val slides = { id: Int -> if (ids.add(id) && slides(host, id)) slid++ }
+        scene.transforms.forEachSticky(slides)
+        // The renderer gives a box with an animation a surface also while that rests.
+        if (KEYFRAMES) for (id in scene.motionIds) if (scene.nodes[id]?.hasKeyframes == true) slides(id)
+        if (EXIT_MOTION) scene.exits.forEachReturning(slides)
+        host.gestures.forEachMoved(slides)
         if (ExactPredictiveBack.ENABLED && host.renderRootOverride == 0) {
             val back = host.predictiveBack?.takeIf { it.isActive }
             for (entry in scene.entries) {
@@ -741,9 +908,17 @@ internal class UniformPage {
             moves[at++] = id
             moves[at++] = ((node.shownX - node.x + scene.transforms.dx(node) + (moved?.tx ?: 0f)) * density).roundToInt()
             moves[at++] = ((node.shownY - node.y + scene.transforms.dy(node, density) + (moved?.ty ?: 0f)) * density).roundToInt()
-            moves[at++] = node.bgColor
+            moves[at++] = if (MATERIAL_BACKDROPS && id in blurred) 0 else node.bgColor
         }
         return moves
+    }
+
+    /** Whether a box is where the layout has it, or only as far from there as it sticks to an edge of its scroller. */
+    private fun slides(host: ExactCanvasView, id: Int): Boolean {
+        val node = host.scene.nodes[id] ?: return false
+        val moved = host.gestureTransform(id)
+        return !node.isHosts && moved.drawnOpacity(node.opacity) >= 1f && !host.scene.transforms.hasAuthoredTransform(id) &&
+            (moved == null || moved.heightOverride.isNaN() && !moved.unfaded().hasNonIdentity())
     }
 
     /** Tells the renderer what colours a pointer changes. A box that [moves] gives has its background from there. */
@@ -755,7 +930,10 @@ internal class UniformPage {
         giveLooks()
     }
 
-    private fun giveLooks() = UniformNative.looks(view, looks.values.flatMap { it.asList() }.toIntArray())
+    private fun giveLooks() {
+        val contrast = if (contrasts) listOf(0, 64, 0, 0, 0, 0, 0, 0) else listOf()
+        UniformNative.looks(view, (looks.values.flatMap { it.asList() } + contrast).toIntArray())
+    }
 
     /** Tells the renderer, whose scene has only the layout, where the keyboard has boxes now. */
     private fun place(scene: SceneState) {
@@ -782,6 +960,7 @@ internal class UniformPage {
             override fun onViewAttachedToWindow(of: View) = Unit
             override fun onViewDetachedFromWindow(of: View) {
                 host.removeOnAttachStateChangeListener(this)
+                begun.remove(top)
                 shows.remove(top)
                 if (looks.remove(top) != null && view != 0L) giveLooks()
                 if (view != 0L) UniformNative.end(view, top)

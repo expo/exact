@@ -30,6 +30,16 @@ pub(crate) fn animates_list(p: &Plan) -> bool {
     })
 }
 
+pub fn has_tilt(plan: &Plan, binding: &BindingsRow) -> bool {
+    exact_core_plan::result_has(plan, binding.expr, |s| {
+        exact_kernel_style::style::space::Transform::tilt(s).is_some()
+    })
+}
+
+pub fn plan_uses_box_tilts(plan: &Plan) -> bool {
+    box_lists(plan).any(|i| has_tilt(plan, &plan.binding(exact_plan::BindingsId(i as u32))))
+}
+
 pub fn plan_uses_box_lists(p: &Plan) -> bool {
     box_lists(p).next().is_some() || animates_list(p)
 }
@@ -184,7 +194,9 @@ pub fn native_tabs(p: &Plan, photos: bool) -> NativeTabs {
 /// Follows the engine's projection. A bound value counts for every word it can take.
 pub fn select_tab_bars(p: &Plan, photos: bool, include: impl Fn(NodesId) -> bool) -> NativeTabs {
     let mut found = NativeTabs::default();
-    exact_core_plan::visit_native_tab_bars(p, photos, include, |_, remote| {
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(p, &mut index);
+    exact_core_plan::visit_native_tab_bars(&mounts, photos, include, |_, remote| {
         found.bar = true;
         found.remote_icons |= remote;
     });
@@ -258,7 +270,7 @@ pub fn plan_uses_prominent_glass(p: &Plan) -> bool {
 
 fn plan_uses_button_style(p: &Plan, matches: fn(&str) -> bool) -> bool {
     p.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_prop(PropId::ButtonStyle) && word_binding_active(p, &b, matches))
 }
 
@@ -312,7 +324,7 @@ pub fn plan_uses_android_palette(p: &Plan) -> bool {
         || exact_core_plan::needs_toggle(p)
         || exact_core_plan::needs_slider(p)
         || plan_uses_refresh(p)
-        || p.bindings.iter().any(|b| {
+        || p.bindings.unique_iter().any(|b| {
             b.is_style(StyleId::CaretColor) && crate::open_colours::caret_follows_host(p, &b)
                 || b.is_prop(PropId::ButtonStyle)
                     && word_binding_active(p, &b, |name| {
@@ -488,25 +500,27 @@ pub fn plan_uses_head(p: &Plan) -> bool {
 }
 
 pub fn plan_uses_status_bar_style(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| b.is_prop(PropId::StatusBarStyle))
+    p.bindings
+        .unique_iter()
+        .any(|b| b.is_prop(PropId::StatusBarStyle) || b.is_prop(PropId::NavigationBarStyle))
 }
 
 pub fn plan_uses_hit_slop(p: &Plan) -> bool {
     use exact_core_plan::presentation::slop_edge;
     p.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.style_id().and_then(slop_edge).is_some())
 }
 
 pub fn plan_uses_text_decoration(p: &Plan) -> bool {
     p.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_style(StyleId::TextDecorationLine) && word_binding_active(p, &b, active_text))
 }
 
 pub fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
     p.bindings
-        .iter()
+        .unique_iter()
         .any(|b| styles.iter().any(|&id| b.is_style(id)))
 }
 
@@ -718,7 +732,7 @@ fn plain_list_borders(p: &Plan) -> bool {
 
 /// An unresolved border style can draw a pattern after the initial paint.
 pub fn plan_uses_border_patterns(p: &Plan) -> bool {
-    p.bindings.iter().any(border_pattern(p))
+    p.bindings.unique_iter().any(border_pattern(p))
 }
 
 fn border_pattern(p: &Plan) -> impl FnMut(BindingsRow) -> bool + '_ {
@@ -815,7 +829,7 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
         parse_checked(b, v).is_some_and(|declared| declared.in_modes().iter().all(free))
     };
     let shadow = |b: &BindingsRow, v: &Value| parse_checked(b, v).is_some();
-    for b in p.bindings.iter() {
+    for b in p.bindings.unique_iter() {
         match b.style_id() {
             Some(K::BackgroundColor | K::TextColor | K::TintColor | K::Fill | K::Stroke) => {
                 if !all_closed::<0>(p, &b, true, &role_free) {
@@ -907,7 +921,9 @@ pub fn plan_uses_context_menus(p: &Plan) -> bool {
     p.handlers
         .iter()
         .any(|h| h.event == exact_plan::EventKind::Contextmenu)
-        || p.bindings.iter().any(|b| b.is_prop(PropId::ContextPopover))
+        || p.bindings
+            .unique_iter()
+            .any(|b| b.is_prop(PropId::ContextPopover))
 }
 
 /// Whether a modal route in `p` declares the heights at which its sheet rests.
@@ -960,7 +976,7 @@ pub fn android_background_playback(
 /// Whether a player can name a picture for the system's controls.
 pub fn plan_uses_media_artwork(p: &Plan) -> bool {
     p.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_prop(PropId::MediaArtwork) && b.direct_text(p) != Some(""))
 }
 
@@ -1140,7 +1156,7 @@ pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
         || plan_uses_standalone_translate(plan)
         || bindings.any(|(i, b)| crate::open_lengths::moves_by_percent(plan, i, &b, true))
         || exact_core_plan::presentation::uses_planar_rotation(plan)
-        || plan.bindings.iter().any(|b| {
+        || plan.bindings.unique_iter().any(|b| {
             b.is_style(StyleId::TransformOrigin)
                 || b.is_style(StyleId::PositionType) && any_word(plan, &b, |word| word == "sticky")
         })
@@ -1149,7 +1165,7 @@ pub fn plan_uses_android_transforms(plan: &Plan) -> bool {
 /// Whether `p` declares any active `-exact-scroll-edge-effect` binding (`LLP 1172.002` E7, `P9` opt-in).
 pub fn plan_uses_scroll_edge(p: &Plan) -> bool {
     use exact_kernel_style::generated::{SafeAreaEdges, ScrollEdgeEffect};
-    p.bindings.iter().any(|b| match b.style_id() {
+    p.bindings.unique_iter().any(|b| match b.style_id() {
         Some(StyleId::ScrollEdgeEffectHidden) => any_word(p, &b, |w| {
             SafeAreaEdges::bits(w).is_some_and(|bits| bits != 0)
         }),
@@ -1173,9 +1189,16 @@ pub fn plan_uses_refresh(p: &Plan) -> bool {
         })
 }
 
+pub fn plan_uses_large_text(p: &Plan) -> bool {
+    p.resources.iter().any(|row| {
+        p.str(row.source) == "exactViewport"
+            && p.field_index(row.ty, "accessibilityTextSize").is_some()
+    })
+}
+
 pub fn plan_uses_reduced_motion(p: &Plan) -> bool {
     p.resources.iter().any(|row| {
         p.str(row.source) == "exactViewport"
             && p.field_index(row.ty, "prefersReducedMotion").is_some()
-    })
+    }) || exact_core_plan::visibility::has_changing_panel(p)
 }

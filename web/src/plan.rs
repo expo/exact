@@ -10,7 +10,7 @@ use exact_location::url::web_path_key;
 use exact_plan::{
     bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, ComponentDefsId,
     ComponentUsesId, HandlersId, HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan,
-    RegionKind, RegionsId, StrId, TimersRow, TypeKind, TypesId, Value,
+    RegionKind, RegionsId, StrId, TypeKind, TypesId, Value,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,8 +22,10 @@ use std::{
 };
 
 mod routing;
+mod timers;
 mod tree;
 pub(crate) use routing::{RouteArms, RouterCache};
+pub(crate) use timers::Timers;
 pub(crate) use tree::Place;
 
 /// Hash a declared type independently of its plan table indices.
@@ -200,42 +202,6 @@ pub(crate) struct Plan<'p> {
     pub(crate) facts: Facts,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Timers<'p> {
-    rows: &'p [TimersRow],
-    selected: Option<&'p [usize]>,
-}
-
-impl<'p> Timers<'p> {
-    fn original(&self, index: usize) -> usize {
-        self.selected.map_or(index, |ids| ids[index])
-    }
-
-    pub(crate) fn indices(&self) -> std::ops::Range<usize> {
-        0..self.selected.map_or(self.rows.len(), <[usize]>::len)
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &'p TimersRow> + '_ {
-        self.indices().map(|i| &self.rows[self.original(i)])
-    }
-
-    pub(crate) fn is_whole(&self) -> bool {
-        self.selected.is_none()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.indices().is_empty()
-    }
-}
-
-impl std::ops::Index<usize> for Timers<'_> {
-    type Output = TimersRow;
-
-    fn index(&self, index: usize) -> &TimersRow {
-        &self.rows[self.original(index)]
-    }
-}
-
 type Children = (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>);
 type ChildrenIndex = BTreeMap<(Option<exact_plan::NodesId>, Option<ArmsId>), Children>;
 
@@ -315,6 +281,7 @@ pub(crate) struct Facts {
     pub(crate) development: bool,
     pub(crate) test_hooks: bool,
     pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
+    pub(crate) svg_definitions: OnceCell<crate::svg_refs::Definitions>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
     argument_proofs: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<crate::projection::props::idref::ComponentCopies>>,
@@ -350,6 +317,8 @@ pub(crate) struct Facts {
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
+    /// A list of unknown length holds state in its rows.
+    pub(crate) open_row_edits: Cell<bool>,
     /// Lists whose lowered keys or rows read a position.
     pub(crate) index_reads: RefCell<BTreeSet<RegionsId>>,
     pub(crate) parent_keys: RefCell<BTreeSet<RegionsId>>,
@@ -451,6 +420,8 @@ pub(crate) struct Facts {
     pub(crate) finite_writes: NumberChecks,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
+    /// The `host.web.pictureCache` of the app.
+    pub(crate) kept_pictures: Option<Arc<crate::kept_pictures::KeptPictures>>,
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
@@ -464,7 +435,7 @@ pub(crate) struct Facts {
     pub(crate) mode_literals: RefCell<BTreeMap<(u32, u32), Option<String>>>,
     pub(crate) mode_tuples: RefCell<BTreeMap<u32, crate::mode::Tuples>>,
     pub(crate) window_pins: OnceCell<bool>,
-    pub(crate) list_windows: OnceCell<BTreeMap<usize, crate::list_window::Window>>,
+    pub(crate) list_windows: OnceCell<crate::list_window::Windows>,
     pub(crate) window_regions: OnceCell<BTreeSet<usize>>,
     pub(crate) outlet_key: OnceCell<Option<exact_plan::Code>>,
     pub(crate) ink_boundaries: OnceCell<Result<Arc<Vec<crate::mode::Ink>>, String>>,
@@ -515,6 +486,8 @@ pub(crate) struct Facts {
     pub(crate) asset_dims: Arc<BTreeMap<String, (u32, u32)>>,
     /// Build-time content-hashed URLs for collected local `assets/*` files (`LLP 1240.006` D1).
     pub(crate) asset_urls: Arc<BTreeMap<String, String>>,
+    /// The fonts of an embedded app that has some.
+    pub(crate) embedded_faces: Option<Arc<crate::embed_build::Faces>>,
     pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
     pub(crate) image_sources:
         RefCell<HashMap<(Option<ArmsId>, Code), crate::projection::props::artwork::Sources>>,
@@ -591,10 +564,12 @@ impl Facts {
             tab_keys,
             route_options,
             app_id,
+            kept_pictures,
             tx_split,
             release_single_session,
             asset_dims,
             asset_urls,
+            embedded_faces,
             templates,
             data_symbols,
             view,
@@ -605,12 +580,14 @@ impl Facts {
         target.replies.clone_from(&self.replies);
         target.asset_dims.clone_from(&self.asset_dims);
         target.asset_urls.clone_from(&self.asset_urls);
+        target.embedded_faces.clone_from(&self.embedded_faces);
         target.templates.clone_from(&self.templates);
         target.data_symbols = self.data_symbols;
         target.app_module.clone_from(&self.app_module);
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
         target.app_id.clone_from(&self.app_id);
+        target.kept_pictures.clone_from(&self.kept_pictures);
         target.dead_length_arms.clone_from(&self.dead_length_arms);
         #[cfg(test)]
         if self.publication_work.rebuild_view_index {
@@ -934,6 +911,7 @@ impl<'p> Plan<'p> {
         let dead_length_arms = OnceCell::clone(&page.dead_length_arms);
         let ink_boundaries = page.ink_boundaries.clone();
         let (flat_view, each_prefix) = (page.flat_view.clone(), page.each_prefix.clone());
+        let open_row_edits = page.open_row_edits.clone();
         let (binding_graph, derive_cache) = (page.binding_graph.clone(), page.derive_cache.clone());
         let embed_non_doc = page.embed_non_doc.clone();
         let (local_actions, mounted_turn) = (page.local_actions, page.mounted_turn);
@@ -960,6 +938,7 @@ impl<'p> Plan<'p> {
                 dead_length_arms: Rc::new(dead_length_arms),
                 ink_boundaries,
                 flat_view,
+                open_row_edits,
                 each_prefix,
                 binding_graph,
                 derive_cache,
@@ -1226,12 +1205,13 @@ impl<'p> Plan<'p> {
         &self,
         url: &str,
         locale: &exact_plan::LocalesRow,
+        ordinals: bool,
     ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let locale = exact_plan::Value::str(self.str(locale.name));
         let slots: Vec<_> = crate::texts::writes(self)
             .map(|id| (self.str(self.slots[id as usize].name), locale.clone()))
             .collect();
-        self.settle(url, &slots, false)
+        self.settle(url, &slots, ordinals)
     }
 
     fn settle(

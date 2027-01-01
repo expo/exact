@@ -120,13 +120,19 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
         #[cfg(feature = "tier2-stress-lab")]
         wire_scratch: RefCell::default(),
     };
+    let attach = move |driver, shaper| {
+        let driver =
+            exact_core_layout::attach_shaper_with_label_breaks(driver, shaper, label_breaks)?;
+        // The renderer paints behind the words of an element.
+        #[cfg(feature = "uniform-text")]
+        let driver = exact_core_layout::with_run_fragments(driver)?;
+        Ok::<_, String>(driver)
+    };
     #[cfg(all(exact_core_product, not(exact_apple_world)))]
     engine.set_tier2_shaper_attach(
         Box::new(move || {
             let s = for_driver.clone();
-            Box::new(move |driver| {
-                exact_core_layout::attach_shaper_with_label_breaks(driver, s, label_breaks)
-            })
+            Box::new(move |driver| attach(driver, s))
         }),
         Box::new(state),
     );
@@ -134,12 +140,7 @@ pub(crate) fn install(engine: &mut crate::CoreEngine, plan: &exact_plan::Plan) {
     engine.set_tier2_layout_factory(
         Box::new(move || {
             let s = for_driver.clone();
-            exact_core_layout::attach_shaper_with_label_breaks(
-                exact_core_layout::driver_all_tier2(),
-                s,
-                label_breaks,
-            )
-            .expect("Tier-2 driver accepts shaper")
+            attach(exact_core_layout::driver_all_tier2(), s).expect("Tier-2 driver accepts shaper")
         }),
         Box::new(state),
     );
@@ -217,9 +218,9 @@ pub mod appkit {
     }
 }
 
-#[cfg(not(feature = "captured-archive"))]
+#[cfg(all(exact_core_product, not(feature = "captured-archive")))]
 type Tier2Session = crate::Session;
-#[cfg(feature = "captured-archive")]
+#[cfg(any(not(exact_core_product), feature = "captured-archive"))]
 type Tier2Session = crate::captured_session::Session<crate::CoreEngine>;
 
 unsafe fn session_state<'a>(raw: *mut c_void) -> Option<&'a Tier2HostState> {
@@ -272,6 +273,17 @@ pub unsafe extern "C" fn exact_session_tier2_invalidate_env(raw: *mut c_void) ->
         session.engine.set_layout_env_revision(next);
     }
     next
+}
+
+/// Take the fonts of an edited plan, which numbers its stacks anew.
+///
+/// # Safety
+/// `raw` must be a live exclusive session handle accessed on the main thread.
+pub unsafe fn replace_stacks(raw: *mut c_void, plan: &exact_plan::Plan) {
+    if let Some(state) = session_state(raw) {
+        register_plan_stacks(&mut state.shaper.borrow_mut(), plan);
+        exact_session_tier2_invalidate_env(raw);
+    }
 }
 
 #[cfg(feature = "tier2-stress-lab")]

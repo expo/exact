@@ -122,9 +122,8 @@ pub(super) fn admit_compiled(
     match compiled {
         PortCompiled::Ordinary(mut plan, map) => {
             reject_if!(qualify => "origin qualification requires a collection envelope".into());
-            admit_ordinary(&plan)
+            admit_ordinary(&mut plan, &map)
                 .map_err(|why| Failure::finding(why, &["exact", "check", "ios"]))?;
-            crate::admit::select_scroll_views(&mut plan, &map);
             Ok(((plan, map), None))
         }
         PortCompiled::Collection(compiled) => select_collection(source, target, compiled)
@@ -132,13 +131,28 @@ pub(super) fn admit_compiled(
     }
 }
 
-/// Refuse account calls, which only a collection's origin can answer.
-pub fn admit_ordinary(plan: &Plan) -> std::result::Result<(), String> {
+/// Apply the resident build's checks before publishing an ordinary live revision.
+pub fn admit_ios_revision(source: &Path, plan: Plan, map: SourceMap) -> Result<(Plan, SourceMap)> {
+    admit_compiled(
+        PortCompiled::Ordinary(plan, map),
+        source,
+        Target::Resident,
+        false,
+        |errors| Failure::compilation_refusals(errors, &["exact", "check", "ios"]),
+    )
+    .map(|(compiled, _)| compiled)
+}
+
+/// Refuse account calls and select native scroll views for an ordinary iOS plan.
+pub fn admit_ordinary(plan: &mut Plan, map: &SourceMap) -> std::result::Result<(), String> {
     match plan.account_call() {
         Some(source) => Err(format!(
             "On iOS, `{source}()` requires an origin collection with `partition account keep-sealed`. Display its rows in a virtualized list and build the standalone app, or remove the account calls."
         )),
-        None => Ok(()),
+        None => {
+            crate::admit::select_scroll_views(plan, map);
+            Ok(())
+        }
     }
 }
 
@@ -192,14 +206,16 @@ pub(super) fn select_collection(
         .map_err(at_collection)?;
     let (plan, mut origin) =
         Origin::select(source, target, compiled, collection_declaration_range)?;
+    origin.account_windows =
+        plan.0.has_kept_mutations() || super::publication::supports_multiple_scenes(&plan.0);
+    let incoming = crate::admit::links_incoming_calls(&plan.0);
+    if incoming && origin.account_windows {
+        let (why, remedy) = crate::admit::COLLECTION_CALL_WINDOW;
+        return Err(refusal(source, origin.range, format!("{why} {remedy}")));
+    }
     if let Some(account) = account {
         origin.account = Some(account.record);
-        origin.account_windows = super::publication::supports_multiple_scenes(&plan.0);
-        if crate::admit::links_incoming_calls(&plan.0) {
-            if origin.account_windows {
-                return Err(refusal(source, origin.range, "Account callEvents requires one iOS window. Remove openWindow or remove callEvents.".into()));
-            }
-        } else if super::native_views::local::has_calls(&plan.0) {
+        if !incoming && super::native_views::local::has_calls(&plan.0) {
             check_files(&plan.0, plan.1.compiled_app_root())
                 .map_err(|why| refusal(source, origin.range.clone(), why))?;
             origin.account_files = true;
@@ -273,12 +289,6 @@ fn unsupported_local(
     }
     if exact_core_plan::uses_scroll_metrics(plan) {
         return Some("`scrollMetrics`");
-    }
-    if super::publication::supports_multiple_scenes(plan) {
-        return Some("multiple windows");
-    }
-    if plan.router.is_some() {
-        return Some("`routes`");
     }
     if archive.frame_counts {
         return Some("`exactFrames()`");

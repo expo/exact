@@ -139,6 +139,10 @@ fn archive_with(
     }
     args.extend([
         source.display().to_string(),
+        source
+            .with_file_name("RequestProof.swift")
+            .display()
+            .to_string(),
         "-o".into(),
         archive.display().to_string(),
     ]);

@@ -575,6 +575,8 @@ impl ComputedStyle {
                         == other.extension(StylePropId::FIXED_CONTAINER)
                     && self.content_sized_field() == other.content_sized_field()
                     && self.view_that_fits() == other.view_that_fits()
+                    && self.fits_height() == other.fits_height()
+                    && self.fits_group() == other.fits_group()
                     && self.grid_columns() == other.grid_columns()
                     && self.grid_rows() == other.grid_rows()
                     && self.justify_items() == other.justify_items()
@@ -604,10 +606,16 @@ impl ComputedStyle {
         })
     }
 
-    /// Caption direction and scroll spacing can change without moving any box.
-    #[cfg(exact_native)]
-    pub(crate) fn respaced(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
+    /// Changes that need a new host row even when the fallback and frame are unchanged.
+    #[cfg(any(exact_native, exact_platform_paint))]
+    pub(crate) fn repaint(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
         use crate::layout_seam::LayoutKind;
+        if self.platform_ink_changed(old) {
+            return true;
+        }
+        if !cfg!(exact_native) {
+            return false;
+        }
         if matches!(kind, LayoutKind::Button | LayoutKind::ButtonBox)
             && (self.flex_direction != old.flex_direction
                 || self.display != old.display
@@ -703,9 +711,15 @@ impl ComputedStyle {
     fn mode_changes(&self, _: &Self) -> u16 {
         0
     }
+    fn platform_ink_changed(&self, other: &Self) -> bool {
+        cfg!(any(not(exact_core_product), exact_platform_paint))
+            && self.extension(StylePropId::COLOR) != other.extension(StylePropId::COLOR)
+    }
+
     pub(crate) fn inherited_changes(&self, other: &Self) -> u16 {
         u16::from(
             self.color != other.color
+                || self.platform_ink_changed(other)
                 || self.dark != other.dark
                 || self.text.paired_ink() != other.text.paired_ink()
                 || self.text.role_ink() != other.text.role_ink()
@@ -855,6 +869,13 @@ impl ComputedStyle {
                 self.color = role.into();
                 self.dark = 0;
                 self.text.presence = (self.text.presence & !32) | 16;
+            }
+            #[cfg(any(not(exact_core_product), exact_platform_paint))]
+            (P::COLOR, ink @ StyleValue::PlatformColor(_, [light, dark])) => {
+                self.set_extension(P::COLOR, ink)?;
+                self.color = light;
+                self.dark = dark;
+                self.text.presence = (self.text.presence & !16) | 32;
             }
             (P::COLOR, StyleValue::ColorPair([light, dark])) => {
                 self.color = light;

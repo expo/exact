@@ -28,7 +28,7 @@ fn pinned(_app: &Path) -> Result<Option<Tools>, BuildError> {
 }
 
 pub(crate) fn required(app: &Path) -> Result<Tools, BuildError> {
-    pinned(app)?.map_or_else(Tools::resolve_with_esbuild, Ok)
+    pinned(app)?.map_or_else(Tools::resolve, Ok)
 }
 
 pub(crate) const SKIPPED: Id = Id {

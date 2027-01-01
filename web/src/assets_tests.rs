@@ -557,6 +557,18 @@ component Label:
 "#;
 
 #[test]
+fn a_fragment_names_the_builds_that_take_a_font() {
+    let (_temp, mut request) = with_fonts(EXCLUDED);
+    request.fragment = Some("mount".into());
+    let refused = crate::build(&request).findings;
+    let remedy = "a standalone document or an --embed module for its fonts";
+    assert!(
+        refused.iter().any(|d| d.message.contains(remedy)),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn only_a_published_site_gets_the_smallest_fonts() {
     let (_temp, mut request) = with_fonts(EXCLUDED);
     let (best, worst) = (brotlic::Quality::best(), brotlic::Quality::worst());
@@ -736,7 +748,7 @@ fn images_keep_their_own_choices() {
     .unwrap();
     let mut plan = Plan::new(&compiled);
     plan.facts.data_symbols = true;
-    let badge = template("assets/badge.svg", (8, 8));
+    let badge = template("/assets/badge.svg", (8, 8));
     let names = ["stamp", "seal"].map(|name| (name.to_owned(), badge.clone()));
     plan.facts.templates = std::sync::Arc::new(names.into());
     let images: Vec<_> = plan

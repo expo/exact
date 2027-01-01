@@ -172,6 +172,21 @@ impl BuildRecord {
         mut missing: impl FnMut(&'static str, u32),
     ) -> std::result::Result<(), String> {
         use exact_core_plan::BindingKey;
+        self.each_missing_style_binding(plan, |id| {
+            let row = plan.binding(id);
+            missing(
+                row.style_id().map_or("style", |id| id.name()),
+                row.expr.offset,
+            );
+        })
+    }
+
+    /// Preserve the binding identity so a diagnostic can name its element.
+    pub fn each_missing_style_binding(
+        &self,
+        plan: &exact_plan::Plan,
+        mut missing: impl FnMut(exact_plan::BindingsId),
+    ) -> std::result::Result<(), String> {
         let lengths = self
             .links
             .styles
@@ -185,10 +200,7 @@ impl BuildRecord {
                 if lengths && exact_core_link::reads_update_length(plan, &row) {
                     return;
                 }
-                missing(
-                    row.style_id().map_or("style", |id| id.name()),
-                    row.expr.offset,
-                );
+                missing(id);
             }
         })
     }
@@ -360,6 +372,7 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
+        .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
         .chain(controls)
         .chain(
@@ -419,6 +432,7 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const MENU_PICTURES: &str = "host.ios.v1.menu_pictures";
 const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
 const SHARE_FILES: &str = "host.ios.v1.share_files";
 const SHOW_FILE: &str = "host.ios.v1.show_file";
@@ -464,19 +478,8 @@ pub(super) fn prepare_ios(
     let (plan, manifest) = app;
     let (secrets, app_code) = flags;
     let bootstrap = prepare(app_dir, out.0, out.1, packages)?;
-    let app_code_digest = if app_code {
-        super::app_code::delivery_digest(app_dir, plan, &manifest.json).map_err(Failure::check)?
-    } else {
-        None
-    };
     record_ios_needs(
-        bundle,
-        bootstrap,
-        plan,
-        app_dir,
-        manifest,
-        secrets,
-        app_code_digest.as_deref(),
+        bundle, bootstrap, plan, app_dir, manifest, secrets, app_code,
     )
 }
 
@@ -487,29 +490,55 @@ pub(super) fn record_ios_needs(
     app_dir: &Path,
     manifest: &contract::Manifest,
     secrets: bool,
-    app_code_digest: Option<&str>,
+    app_code: bool,
 ) -> Result<Option<Vec<u8>>> {
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
-    cfg.linked_capabilities.extend(ios_needs(plan));
+    cfg.linked_capabilities
+        .extend(source_needs(app_dir, manifest, plan, app_code)?);
     if secrets {
         cfg.linked_capabilities.insert(SECRET_STORE.into());
     }
-    if let Some(digest) = app_code_digest {
-        cfg.linked_capabilities
-            .insert(format!("{}{digest}", exact_delivery::IOS_APP_CODE));
-    }
     file_grants(&mut cfg.linked_capabilities, "host.ios.v1", bundle, plan)?;
-    let worlds = publication::worlds(&manifest.json)?;
-    let shown = super::default_world(&worlds);
-    let shown = shown.and_then(|first| world_table_name(exact_delivery::IOS_WORLDS, plan, first));
-    cfg.linked_capabilities.extend(shown);
-    let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;
-    cfg.linked_capabilities.extend(widgets);
     let bytes = serde_json::to_vec(&cfg)?;
     exact_delivery::DeliveryBootstrap::parse_and_validate(&bytes)
         .map_err(|e| format!("generated delivery.json: {e}"))?;
     Ok(Some(bytes))
+}
+
+/// Recreate the plan requirements and fixed tables that a standalone build records.
+pub fn ios_source_needs(
+    app_dir: &Path,
+    plan: &exact_plan::Plan,
+) -> Result<std::collections::BTreeSet<String>> {
+    let manifest = contract::Manifest::read(app_dir)
+        .map_err(Failure::check)?
+        .for_ios();
+    source_needs(
+        app_dir,
+        &manifest,
+        plan,
+        super::app_code::uses_any(app_dir, plan),
+    )
+}
+
+fn source_needs(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+    app_code: bool,
+) -> Result<std::collections::BTreeSet<String>> {
+    let mut needs = ios_needs(plan);
+    if app_code {
+        let digest = super::app_code::delivery_digest(app_dir, plan, &manifest.json)
+            .map_err(Failure::check)?;
+        needs.extend(digest.map(|value| format!("{}{value}", exact_delivery::IOS_APP_CODE)));
+    }
+    let worlds = publication::worlds(&manifest.json)?;
+    let shown = super::default_world(&worlds);
+    needs.extend(shown.and_then(|first| world_table_name(exact_delivery::IOS_WORLDS, plan, first)));
+    needs.extend(super::widgets::declared::digests(app_dir, manifest, plan)?);
+    Ok(needs)
 }
 
 /// The signed manifest must name the store so that the installed app can check its links
@@ -539,6 +568,11 @@ pub fn check_ios_update(
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_needs(plan);
     let listed = &manifest.linked_capabilities;
+    if !plan.declared_defaults().is_empty()
+        && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
+    {
+        return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
+    }
     if needs.contains(CONFIRM_LEAVE) && !listed.contains(CONFIRM_LEAVE) {
         return Err(format!(
             "The update uses `-exact-confirm-leave`. Ship a binary with the departure prompt. {COPY}"
@@ -550,6 +584,11 @@ pub fn check_ios_update(
                 .is_some_and(|file| file.starts_with(prefix))
         })
     };
+    if needs.contains(MENU_PICTURES) && !listed.contains(MENU_PICTURES) {
+        return Err(format!(
+            "The update uses bundled menu pictures. Ship a binary with the menu picture reader. {COPY}"
+        ));
+    }
     if needs.contains(SHARE_TEMPLATE) && !listed.contains(SHARE_TEMPLATE) {
         return Err(format!(
             "The update uses a share `template`. Ship a binary with the template renderer. {COPY}"
@@ -684,10 +723,41 @@ pub(crate) fn check_ios(
     linked: impl FnOnce() -> Result<bool>,
 ) -> Option<(&'static str, String)> {
     let (key, missing) = exact_apple_stamp::classify::unlinked_delivery(plan)?;
+    check_request(plan, key, missing, linked)
+}
+
+pub fn check_mac(
+    plan: &exact_plan::Plan,
+    app_dir: &Path,
+    standalone: bool,
+) -> Option<(&'static str, String)> {
+    let (key, missing) = if exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH) {
+        ("command.relaunch", "To use relaunch() on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
+    } else {
+        (exact_core_plan::delivery_check_key(plan)?, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
+    };
+    check_request(plan, key, missing, || {
+        if standalone {
+            configured(app_dir)
+        } else {
+            Ok(false)
+        }
+    })
+}
+
+fn check_request(
+    plan: &exact_plan::Plan,
+    key: &'static str,
+    missing: &str,
+    linked: impl FnOnce() -> Result<bool>,
+) -> Option<(&'static str, String)> {
     if exact_core_plan::any_command(plan, |name, n| {
         name == exact_core_plan::DELIVERY_CHECK && n != 0
     }) {
-        return Some((key, "Call deliveryCheck() without arguments. The installed delivery.json supplies the origin.".into()));
+        return Some((
+            exact_core_plan::DELIVERY_CHECK_KEY,
+            "Call deliveryCheck() without arguments. The installed delivery.json supplies the origin.".into(),
+        ));
     }
     match linked() {
         Ok(true) => None,
@@ -872,6 +942,7 @@ pub(super) struct AccountArchive<'a> {
     pub app_socket: bool,
     pub app_code: bool,
     pub app_http: bool,
+    pub app_services: exact_library_build::ServicesNeed,
     pub restoration_state: bool,
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
@@ -881,14 +952,18 @@ pub(super) struct AccountArchive<'a> {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub combobox: bool,
+    pub glass_unions: bool,
     pub window_rotors: bool,
     pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
     pub focus_pairs: bool,
+    pub control_events: bool,
     pub access_disabled: bool,
     pub link_moves: bool,
     pub drag_results: bool,
+    pub choice_keys: bool,
     pub press_detail: bool,
     pub hover_pointer: bool,
     pub pointer_events: bool,
@@ -896,6 +971,8 @@ pub(super) struct AccountArchive<'a> {
     pub touch_facts: bool,
     pub context_events: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
+    pub platform_paint: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
@@ -939,8 +1016,10 @@ fn archive_variant(
 ) -> Result<(std::process::Command, Vec<String>)> {
     let root = root();
     let package = format!("exact-apple-{unit}");
+    let kept = unit == "development" || account.is_some_and(|a| a.archive.kept_mutations);
     let suffix: String = selected([
         (development, "-development"),
+        (kept, "-kept"),
         (
             refusals || account.is_some_and(|a| a.archive.update_refusals),
             "-refusals",
@@ -950,6 +1029,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
         (account.is_some_and(|a| a.press_detail), "-press-detail"),
+        (account.is_some_and(|a| a.choice_keys), "-choices"),
         (account.is_some_and(|a| a.hover_pointer), "-hover-pointer"),
         (account.is_some_and(|a| a.pointer_events), "-pointer"),
         (account.is_some_and(|a| a.pointer_samples), "-samples"),
@@ -958,7 +1038,10 @@ fn archive_variant(
         (account.is_some_and(|a| a.pointer_titles), "-titles"),
         (account.is_some_and(|a| a.access_focus), "-access-focus"),
         (account.is_some_and(|a| a.focus_pairs), "-focus-pairs"),
+        (account.is_some_and(|a| a.control_events), "-control-events"),
         (account.is_some_and(|a| a.list_rotors), "-list-rotors"),
+        (account.is_some_and(|a| a.combobox), "-combobox"),
+        (account.is_some_and(|a| a.glass_unions), "-glass-unions"),
         (account.is_some_and(|a| a.window_rotors), "-window-rotors"),
         (account.is_some_and(|a| a.opening_display), "-display"),
         (account.is_some_and(|a| a.route_motion), "-route-motion"),
@@ -971,6 +1054,11 @@ fn archive_variant(
             "-access-actions",
         ),
         (account.is_some_and(|a| a.apple_backdrop), "-apple-backdrop"),
+        (
+            account.is_some_and(|a| a.backdrop_colour),
+            "-backdrop-colour",
+        ),
+        (account.is_some_and(|a| a.platform_paint), "-platform-paint"),
         (
             account.is_some_and(|a| a.origin.account_modal_panels),
             "-modal-panels",
@@ -1093,6 +1181,9 @@ fn archive_variant(
     if account.is_some_and(|a| a.app_socket) {
         name.push_str("-socket");
     }
+    if let Some(account) = account.filter(|a| a.app_code) {
+        name.push_str(&account.app_services.folder_suffix());
+    }
     let actor = account
         .filter(|a| !a.origin.account_actor.is_empty())
         .map(|a| a.origin.account_actor.join("\n"));
@@ -1112,7 +1203,12 @@ fn archive_variant(
     if refusals {
         args.extend(strings(&["--features", "refusals"]));
     }
-    let mut flags = Vec::new();
+    let mut flags: Vec<_> = cfgs([
+        (kept, "exact_kept_mutations"),
+        (kept && !development, "exact_kept_release"),
+        (development, "exact_preview_clock"),
+    ])
+    .collect();
     if let Some(account) = account {
         let app = account.origin;
         super::streams::archive(&app.account_streams, &mut args, &mut flags);
@@ -1128,22 +1224,28 @@ fn archive_variant(
             (account.pointer_titles, "exact_pointer_titles"),
             (account.access_options, "exact_access_options"),
             (account.list_rotors, "exact_list_rotors"),
+            (account.combobox, "exact_mac_combobox"),
+            (account.glass_unions, "exact_glass_unions"),
             (account.window_rotors, "exact_window_rotors"),
             (account.opening_display, "exact_account_display"),
             (account.route_motion, "exact_route_motion"),
             (account.accessibility_actions, "exact_accessibility_actions"),
             (account.access_focus, "exact_access_focus"),
             (account.focus_pairs, "exact_focus_pairs"),
+            (account.control_events, "exact_control_events"),
             (account.access_disabled, "exact_access_disabled"),
             (account.link_moves, "exact_link_drags"),
             (account.drag_results, "exact_drag_results"),
             (account.press_detail, "exact_press_detail"),
+            (account.choice_keys, "exact_choice_keys"),
             (account.hover_pointer, "exact_hover_pointer"),
             (account.pointer_events, "exact_pointer_events"),
             (account.pointer_samples, "exact_pointer_samples"),
             (account.touch_facts, "exact_touch_facts"),
             (account.context_events, "exact_context_events"),
             (account.apple_backdrop, "exact_apple_backdrop"),
+            (account.backdrop_colour, "exact_backdrop_colour"),
+            (account.platform_paint, "exact_platform_paint"),
             (app.account_modal_panels, "exact_popovers"),
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),
@@ -1196,6 +1298,9 @@ fn archive_variant(
             (account.app_code, "exact_app_library"),
             (account.app_code && account.app_http, "exact_app_http"),
         ]));
+        if account.app_code {
+            flags.extend(account.app_services.cfgs().flat_map(|name| ["--cfg", name]));
+        }
         let clipboard = app.account_clipboard;
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),

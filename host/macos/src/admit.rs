@@ -126,7 +126,7 @@ pub(crate) fn collection_product(
         selected.archive_plan.ibex_carrier
     };
     reject_if!(!actor && (dir.join("app.ts").exists() || has_non_code_source) =>
-        "Declare dataActor in app.json for a macOS account development build or remove app.ts and its calls.");
+        "Declare dataActor in app.json for a macOS account build or remove app.ts and its calls.");
     reject_if!(contract::delivery_file(dir).exists()
         || config.store
         || draws_with_gpu(&manifest, plan) =>
@@ -241,6 +241,11 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
+    if let Some((key, message)) =
+        exact_apple_tool::build::delivery::check_mac(plan, app_dir, !is_origin && !account)
+    {
+        refusals.insert(key.to_owned(), keyed(key, message));
+    }
     if exact_core_plan::native_tables::popover_range(plan) {
         use exact_apple_stamp::popovers::unique_range_source;
         let valid = exact_core_plan::native_tables::range_sources(plan).is_some_and(|sources| {
@@ -473,6 +478,18 @@ pub(super) fn plan_refusals(
                     r#"Give the row a popovertarget and popovertargetaction="hide", or use an ordinary popover="auto" with role="checkbox" controls."#,
                 )
             }
+            Ok(Some(Role::Combobox))
+                if node.node_type == NodeType::TextInput as u8
+                    && !exact_core_plan::vertical_input(plan, &node)
+                    && last_prop(plan, &node, PropId::SemanticTag)
+                        .is_none_or(|b| literal_string(plan, b.expr) != Some("textarea"))
+                    && last_prop(plan, &node, PropId::Type)
+                        .is_none_or(|b| literal_string(plan, b.expr) == Some("text")) => {}
+            Ok(Some(Role::Combobox)) if role != Some(Role::Combobox) => refuse(
+                "host.macos.unpresented-role.combobox".into(),
+                "AppKit needs a text field for a combobox.".into(),
+                "Put role=\"combobox\" on a single-line input with type=\"text\" or no type.",
+            ),
             Ok(Some(Role::Spinbutton)) if role != Some(Role::Spinbutton) => refuse(
                 "host.macos.unpresented-role.spinbutton".into(),
                 "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),
@@ -584,6 +601,12 @@ pub(super) fn plan_refusals(
             }
         }
     }
+    if is_origin && exact_core_plan::host_facts::reads_visible_visits(plan) {
+        out.push(keyed(
+            "resource.exactSurface",
+            "To measure panes with `exact.navigation`, build a standalone Mac app without a collection.",
+        ));
+    }
     if is_origin && exact_core_plan::confirms_leave(plan) {
         out.push(keyed(
             "prop.confirmLeave",
@@ -644,6 +667,12 @@ pub(super) fn plan_refusals(
         ));
     }
     if is_origin {
+        if exact_core_plan::native_tables::video_cuts(plan) {
+            out.push(keyed(
+                "video.-exact-video-cuts",
+                "Remove `-exact-video-cuts` or build a standalone Mac app.",
+            ));
+        }
         if exact_core_plan::native_tables::video_start(plan) {
             out.push(keyed(
                 "video.-exact-video-start",
@@ -671,15 +700,18 @@ pub(super) fn plan_refusals(
     out.extend(picture.map(|(key, message)| keyed(key, message)));
     let manifest = crate::build::mapped_manifest(app_dir, map);
     let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
-    if (is_origin
-        || manifest
-            .as_ref()
-            .is_ok_and(|m| MacosAppConfig::uses_uniform(&m.json)))
-        && exact_apple_stamp::classify::unlinked_template(plan).is_some()
+    if manifest
+        .as_ref()
+        .is_ok_and(|m| MacosAppConfig::uses_uniform(&m.json))
     {
+        if let Some(message) = exact_apple_tool::admit::uniform_stroke_refusal(plan) {
+            out.push(keyed("style.text_stroke", message));
+        }
+    }
+    if is_origin && exact_apple_stamp::classify::unlinked_template(plan).is_some() {
         out.push(keyed(
             "node.template",
-            "For a share `template`, build a standalone Mac app with the default AppKit renderer. Remove `renderer` from app.json and build without a collection.",
+            "For a share `template`, build a standalone Mac app without a collection.",
         ));
     }
     if exact_core_plan::show_file_required(plan) {
@@ -780,9 +812,9 @@ pub(super) fn plan_refusals(
     out.extend(why.into_iter().map(|message| keyed("surfaces", message)));
     for (required, key, missing, fix) in [
         (
-            crate::select::mac_access_sets(plan),
+            crate::select::mac_access_sets(plan) || crate::select::mac_combobox(plan),
             "host.macos.access-sets",
-            "This macOS host cannot present tree, treeitem, aria-rowcount, aria-colcount or aria-rowindex",
+            "This macOS host cannot present combobox, tree, treeitem, aria-rowcount, aria-colcount or aria-rowindex",
             "Build a standalone AppKit app without a world or omit these roles and attributes.",
         ),
         (
@@ -961,7 +993,7 @@ fn macos_checker<'a>(
         }
         config.workspace_columns(plan).map_err(|r| vec![r])?;
         config
-            .admit_document(plan, !is_origin)
+            .admit_document(plan, is_origin, false)
             .map_err(|r| vec![r])?;
 
         let (mut refusals, has_motion_refusal) = preflight
@@ -1118,4 +1150,23 @@ fn numeric_transition_requires_an_independent_label_on_both_hosts() {
         native.message.contains("-exact-content-transition") && native.message.contains("beside"),
         "{native}"
     );
+}
+
+#[test]
+fn the_uniform_renderer_refuses_a_caption_stroke() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"name":"Caption", "renderer":"uniform",
+            "app":{"id":"dev.exact.caption","name":"Caption"}}"#,
+    )
+    .unwrap();
+    let plan = contract::compile(
+        "component App:\n  view:\n    text \"Outline\" -webkit-text-stroke=\"2px black\"\n",
+    )
+    .unwrap();
+    let (errors, _) = plan_refusals(&plan, app.path(), None, false, false, true);
+    assert!(errors
+        .iter()
+        .any(|r| r.key.as_deref() == Some("style.text_stroke")));
 }

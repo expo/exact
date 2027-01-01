@@ -11,6 +11,7 @@ Each entry starts with what you see, then gives the cause and the fix. Most of t
 - [Access hatches](#access-hatches): UIKit code behind an element
 - [Websites](#websites): what the static web build refuses
 - [Driving and testing](#driving-and-testing): what a test can't see
+- [Building](#building): builds that take too long or too much memory
 
 For a Rust game, see [Game pitfalls](game-pitfalls.md). To bring an app from another platform, see [Port a mobile app](porting.md).
 
@@ -227,7 +228,7 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### `replace` leaves the first screen open
 
-The first screen in a stack stays its root route, so `replace` with another route changes nothing there. The compiler warns with `lower-replace-root`. [Give the first route a guard](#reset-still-shows-back) that opens the other route.
+Unless you declare [peer paths](navigation.md#change-a-filter-or-section) for a tab, `replace` with another route changes nothing at the root. The compiler warns with `lower-replace-root`. [Give the first route a guard](#reset-still-shows-back) that opens the other route.
 
 ### `reset` still shows Back
 
@@ -501,11 +502,63 @@ Name each host you ship, as in `"host": {"web": {}, "linux": {}}`, or check one 
 
 `exact test web` accepts only some steps:
 
-- **At launch:** `at`, `size`, `epoch`, `time-zone`, `locale`, `stored NAME JSON`, `before data`, and `prefer` with `prefers-color-scheme`, `prefers-reduced-motion` or `pointer`.
-- **After launch:** `tap` in every form but `mediasession` and `midi`, `scroll`, `type`, `pick`, `burst`, `back`, `answer events` for a stream in `event_streams`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and screenshot comparisons.
+- **At launch:** `at`, `size`, `epoch`, `time-zone`, `locale`, `stored NAME JSON`, `before data`, and `prefer` with `prefers-color-scheme`, `prefers-reduced-motion`, `pointer` or `permission.notifications`.
+- **After launch:** `tap` in every form but `mediasession` and `midi`, `scroll`, `type`, `pick`, `burst`, `back`, `answer events` for a stream in `event_streams`, `answer socket`, `answer fetch`, `fail fetch`, `pass fetch`, `answer call`, `fail call`, the `defer` and `release` steps for sends, fetches and calls, `clock data`, `clock settle`, `clock +MS`, `resize`, `reload`, `expect fetch`, `expect request`, `expect no requests`, `expect text`, `expect tree`, `expect state`, `expect sent`, `expect layout`, `remember layout`, `expect name`, `expect focused`, `expect enabled`, `expect disabled`, `expect refusal`, `expect no failures` and screenshot comparisons.
 
 It checks the whole case before opening a browser. If any step is unsupported, such as `rotate` or an `emit` in a `burst`, the case is `unknown` and no steps run. A `stored` line also makes the case `unknown` in an app with web sign-in. `answer events` or `expect sent` for a stream of a local module or a standard package also makes the case `unknown`, because the browser runs the module itself and counts only mutation sends. Run that test with plain `exact test`. See [Run a file in a browser](testing.md#run-a-file-in-a-browser).
 
 ### A resource stays pending in a test
 
 `exact test` sends no HTTP requests. Put `answer fetch` before the request it should match. For a resource that loads at launch, put the rule above the first test. If you use `before data` to check the loading screen, follow that check with `clock data` to deliver the reply. A rule added after the request affects only future requests. See [Answer requests](testing.md#answer-requests).
+
+## Building
+
+### A build is slow or runs out of memory
+
+Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check reads such a view once for all its places. A plan needs a copy for each place where the components can't share a body. Add `--progress` to see how far a build gets:
+
+```sh
+contract build app.contract --target web --json --progress 2> progress.txt
+```
+
+`contract check` takes the flag too. The compiler writes each line to stderr as it works, so if you stop the build, the file still has the lines up to that point:
+
+```text
+EXACT_FRAMING_PROGRESS {"provisional":true,"phase":"check","unexpanded":0,"routes":257,"screens":257,"arms":2,"rss_mib":59}
+EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"check","ms":94,"nodes":100,"instances":10,"resources":7,"rss_mib":72}
+```
+
+- `phase` is written when a phase begins and `ended` when it ends. A `phase` without its `ended` was still running.
+- `ms` is how long the phase took, and `rss_mib` is the memory of the whole process at that line, in MiB. Windows leaves out `rss_mib`. macOS starts `ps` to read it for each line, so a phase that writes several lines takes a little longer there.
+- `routes` counts the rows of `routes`, and `screens` counts those that open a component. `arms` is how many copies of screens the `outlet` holds. Routes that open one screen in the same way share an arm.
+- `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that one call draws in several branches count once. After `lower`, every copy in the plan counts.
+
+The phases come in this order. `inputs` and `select` run inside `admit`. A phase can be missing or come more than once.
+
+| Phase | Work |
+| --- | --- |
+| `load` | Reads the files. |
+| `check` | Copies every component into its calls and checks the types. `children` in several branches are copied once. |
+| `analyze` | Checks the rules that need the whole app. |
+| `evaluate` | Runs asserts and lists the pages of `pages=`. |
+| `rewrite` | Changes the view for `chrome`, `a11y-merge` or a `var(--token)` that a component passes on. |
+| `admit` | Decides which components share one body. |
+| `inputs` | Checks the values that each call passes. |
+| `select` | Copies the view again, with the shared bodies left out. |
+| `lower` | Writes the plan. |
+| `warnings` | Looks for warnings in the full view. |
+| `prune` | Leaves out branches that a constant rules out, and compiles again. |
+| `finish` | Checks the plan against `app.json` and the host. |
+| `typescript` | Checks and bundles `app.ts`. |
+| `encode` | Writes the files. |
+| `selected` | Compiles the app for one platform when that waits for the whole app. It contains the phases from `check` to `finish`. |
+
+A line with `components` and `fills` tells what multiplies. For four `Frame`s around each other that each draw `children` in two branches, `check` writes this:
+
+```text
+EXACT_FRAMING_PROGRESS {"provisional":true,"expanded":"App","sites":78,"held":15,"instances":32,"components":[{"name":"Counter","instances":16},{"name":"Frame","instances":15}],"fills":[{"source_id":0,"line":9,"col":15,"copies":15},{"source_id":0,"line":8,"col":13,"copies":7},{"source_id":0,"line":7,"col":11,"copies":3},{"source_id":0,"line":6,"col":9,"copies":1}],"rss_mib":57}
+```
+
+`sites` counts the places on the page and `held` those with nodes of their own. `components` has the components with the most places, and `fills` the lines that were drawn most often. If `sites` is far more than your source has, later phases can need that many copies. A line with `site_product`, before `check`, names the nested calls that multiply. When two branches differ only in style, draw `children` once and put the condition on the attribute, as in `column padding=(wide ? 24 : 12):`.
+
+A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.

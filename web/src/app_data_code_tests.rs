@@ -59,7 +59,7 @@ fn first_message(diags: &[exact_diag::Diagnostic]) -> String {
 }
 
 #[test]
-fn parse_fetch_grants_handles_valid_rules_and_refuses_local_network_and_bad_syntax() {
+fn parse_fetch_grants_handles_valid_rules_skips_native_ones_and_refuses_bad_syntax() {
     let manifest = json!({
         "grants": [
             "clipboard.write",
@@ -97,9 +97,21 @@ fn parse_fetch_grants_handles_valid_rules_and_refuses_local_network_and_bad_synt
         ]
     );
 
-    let local_err =
-        parse_fetch_grants(&json!({"grants": ["net.fetch local-network"]})).unwrap_err();
-    assert!(local_err.contains("local-network"), "{local_err}");
+    // An app for phones and the web keeps the lines that only its native hosts can honor.
+    let native = parse_fetch_grants(&json!({
+        "grants": [
+            "net.fetch local-network",
+            "net.websocket local-network",
+            "secret.keep token",
+            "background.sync",
+            "net.fetch https://api.example.com",
+        ],
+        "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "sync" }],
+    }))
+    .unwrap();
+    assert_eq!(native.csp_origins, ["https://api.example.com"]);
+    assert_eq!(native.rules.len(), 1);
+    assert!(native.ws_rules.is_empty());
 
     let bad_self = parse_fetch_grants(&json!({"grants": ["net.fetch self bogus"]})).unwrap_err();
     assert!(bad_self.contains("net.fetch self"), "{bad_self}");
@@ -968,6 +980,7 @@ impl TypesApp {
     // Request only the three sources `account` calls (`writeSlow`, `odd`, `crash`), while passing
     // all 6 sources `app.rs` offers so the open-time check compares against what the library offers.
     let module = build_code_module(
+        None,
         &contract::compile(contract).unwrap(),
         &["writeSlow".into(), "odd".into(), "crash".into()],
         &[
@@ -1420,6 +1433,41 @@ console.log(String(total));
     );
     let got = crate::tests::run_js(&call_js);
     assert_eq!(String::from_utf8_lossy(&got).trim(), "79");
+}
+
+#[test]
+fn web_pkg_service_does_not_replace_text_at_zero_with_bytes() {
+    // Run the emitted $Rd class directly against a record carrying BOTH a string field `"@0"`
+    // and a bytes field `"@0"` with sidecar view 0 = [1, 2, 3].
+    let script = format!(
+        r#"
+const $d = new TextDecoder('utf-8', {{ fatal: true, ignoreBOM: true }});
+const $e = new TextEncoder();
+const $K = ['a number','a bool','a string','unit','null','an option','an array','an object'];
+function $b64(u){{let s='';for(let i=0;i<u.length;i+=16384)s+=String.fromCharCode(...u.subarray(i,i+16384));return btoa(s);}}
+{writer}
+{reader}
+const w = new $Wr();
+w.c(7, 2);
+w.s('@0'); // label: string
+w.s('@0'); // data: bytes
+const r = new $Rd(w.out(), [new Uint8Array([1, 2, 3])]);
+r.r(2);
+const label = r.s();
+const data = typeof r.y === 'function' ? r.y() : r.s();
+r.end();
+console.log(JSON.stringify({{ label, data }}));
+"#,
+        writer = WRITER_JS,
+        reader = READER_JS,
+    );
+    let got = crate::tests::run_js(&script);
+    let out: serde_json::Value = serde_json::from_slice(&got).unwrap();
+    assert_eq!(
+        out["label"], "@0",
+        "$Rd.s() must NOT treat a string field '@0' as sidecar bytes (got {out})"
+    );
+    assert_eq!(out["data"], "AQID");
 }
 
 #[path = "app_data_code_bake_tests.rs"]

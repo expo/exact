@@ -13,7 +13,11 @@ use std::time::Duration;
 use support::{acknowledge, post, Backend, Loopback, Signal, World};
 
 #[path = "../tests/support/mod.rs"]
-mod support;
+pub(crate) mod support;
+
+#[cfg(feature = "account-modules")]
+#[path = "modules_tests.rs"]
+mod modules;
 
 /// A fault of the origin.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -247,7 +251,7 @@ fn a_collection_divider_resizes_the_signed_in_view() {
                 " split width=320 minPane=240 maxPane=400 minWidth=600",
             ),
             ("  action home:", actions),
-            ("      if !signedIn && !pending(signInAttempt):", panes),
+            ("      if !signedIn && !failed(account)", panes),
         ],
     );
     let mut app = App::signed_in(&world, Seed::None);
@@ -691,7 +695,10 @@ pub(crate) mod kept_secrets {
                     "  resource account =",
                     "  resource status = checkKey() as shape string else empty()\n",
                 ),
-                ("      if !signedIn && !pending", "      text status\n"),
+                (
+                    "      if !signedIn && !failed(account)",
+                    "      text status\n",
+                ),
             ],
         );
         let source = r#"import {read} from "exact:secrets";
@@ -776,7 +783,10 @@ fn sign_out_during_a_socket_turn_discards_the_unsent_messages() {
     ) -> *mut c_void {
         let head = std::str::from_utf8(std::slice::from_raw_parts(bytes, len)).unwrap();
         let (address, auth) = head.split_once('\0').unwrap();
-        let port = address.split_once('\n').unwrap().1;
+        let mut lines = address.lines();
+        let url = url::Url::parse(lines.next().unwrap()).unwrap();
+        assert_eq!(lines.next().unwrap(), url.authority());
+        let port = lines.next().unwrap();
         let stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
         stream.set_read_timeout(Some(BOUND)).unwrap();
         event(out, 0, 0, port.as_ptr(), port.len());
@@ -805,10 +815,7 @@ fn sign_out_during_a_socket_turn_discards_the_unsent_messages() {
                 "  resource account =",
                 "  resource status = visit(draftText) as shape number else empty()\n",
             ),
-            (
-                "      if !signedIn && !pending",
-                "      text status.toString()\n",
-            ),
+            ("      if signedIn:", "      text status.toString()\n"),
         ],
     );
     let url = format!("ws://127.0.0.1:{}", world.port);

@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 31 standard packages, named `@exact/<name>`. Their
+Exact includes 32 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -88,13 +88,13 @@ a host that cannot link these providers.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
-- Linux apps, also those with collections, can [open at login](#exactlogin-item)
-  with `@exact/login-item`.
+- Linux and macOS apps, also those with collections, can
+  [open at login](#exactlogin-item) with `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
   Use Contract for buttons and text replies.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, [open at login](#exactlogin-item), embed a [browser tab](#exactwebview) and
+with MapKit, embed a [browser tab](#exactwebview) and
 [translate text](#exacttranslation) on the device. Standalone iOS apps
 without collections or Canvas drawers in `data/` can display the map,
 translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
@@ -132,6 +132,7 @@ Check each package's entry for browser requirements.
 
 | Package | Declared purpose | On the web |
 |---|---|---|
+| [`@exact/age-range`](#exactage-range) | Check age requirements and ask someone to share their age range on iOS and Android | Refused |
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
@@ -376,6 +377,150 @@ to `none` to cancel it. A later answer is then dropped.
 The tables list all declared operations, including those a host refuses.
 Each row includes the grants of the part of the package it belongs to.
 
+### `@exact/age-range`
+
+Add `"@exact/age-range"` to `packages` and `"device.age-range"` to
+`grants` in `app.json`. In a shared app, place each store's
+calls in a component selected by `page.platform`.
+
+On Android, call `requestPlayAgeSignals` from a press. The build links
+[Play Age Signals](https://developer.android.com/google/play/age-signals/request-age-signals)
+only when the app uses the call. Play Console sets the age bands.
+
+```contract
+use requestPlayAgeSignals, PlayAgeSignals, requestAgeRange, AgeRangeResult from "@exact/age-range"
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "android":
+        AndroidAge()
+      if page.platform == "ios":
+        AppleAge()
+
+component AndroidAge:
+  mutation age as shape PlayAgeSignals
+  action ask:
+    send age = requestPlayAgeSignals(mandatoryOnly=true)
+  view:
+    column:
+      button "Check age" press=ask
+      match age:
+        some(value):
+          text value.status
+        none:
+          text "Ready"
+
+component AppleAge:
+  mutation age as shape AgeRangeResult
+  action ask:
+    send age = requestAgeRange(ageGates=[13, 16, 18])
+  view:
+    column:
+      button "Check age" press=ask
+      match age:
+        some(value):
+          text value.status
+        none:
+          text "Ready"
+```
+
+Android has one operation.
+
+| Operation | Arguments | Result | Grant |
+|---|---|---|---|
+| `requestPlayAgeSignals` | `mandatoryOnly: bool` | `PlayAgeSignals` | `device.age-range` |
+
+With `mandatoryOnly=true`, the call returns `notRequired` without asking
+for access if Play reports no mandatory sharing. With `false`, Play may
+show a consent dialog. `notShared` includes a declined request and a
+setting that prevents sharing. `verificationRequired` means the person
+needs to visit the Play Store. `unknown` means Play supplied no usable
+range or access status. Only `shared` carries `lowerBound` and an optional
+inclusive `upperBound`. The separate `significantChangeStatus` is
+`approved`, `pending` or `declined` when Play supplies a decision or
+reports that one is pending, even if the range is unknown.
+
+An Android `--offline` build can still ask the Play Store for age signals.
+The app has no network permissions, but the Play Store may need a
+connection to answer.
+
+Handle `networkError`, `playServicesMissing`, `playServicesOutdated`,
+`playStoreMissing`, `playStoreOutdated`, `unavailable` and `failed` separately
+from a sharing decision. To try an answer without an account, put this
+before tapping the button in a Contract test.
+
+```text
+answer call "requestPlayAgeSignals" with {"status":"shared","lowerBound":13,"upperBound":15,"significantChangeStatus":"pending"}
+```
+
+On iOS, build a standalone app with Xcode 27 or later. Enable
+[Declared Age Range](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.declared-age-range)
+for the App ID and regenerate the provisioning profile.
+
+iOS has three operations.
+
+| Operation | Arguments | Result | Grant |
+|---|---|---|---|
+| `isEligibleForAgeFeatures` | none | `AgeEligibility` | `device.age-range` |
+| `requiredRegulatoryFeatures` | none | `AgeRequirements` | `device.age-range` |
+| `requestAgeRange` | `ageGates: int[3]` | `AgeRangeResult` | `device.age-range` |
+
+Read both checks as resources. Neither opens a sheet. Refresh them when the
+app regains focus. Only a press can ask the person to share a range.
+
+```contract
+use isEligibleForAgeFeatures, AgeEligibility, requiredRegulatoryFeatures, AgeRequirements, requestAgeRange, AgeRangeResult from "@exact/age-range"
+type Page = { hasFocus: bool }
+
+component App:
+  resource page = exactPage() as shape Page
+  resource eligibility = isEligibleForAgeFeatures() as shape AgeEligibility
+  resource rules = requiredRegulatoryFeatures() as shape AgeRequirements
+  mutation answer as shape AgeRangeResult
+  action recheck:
+    refresh eligibility
+    refresh rules
+  task returned when page.hasFocus key=page.hasFocus:
+    change(recheck)
+  action ask:
+    send answer = requestAgeRange(ageGates=[13, 16, 18])
+  view:
+    column:
+      text eligibility.status
+      text rules.status
+      button "Share age range" press=ask
+      match answer:
+        some(value):
+          text value.status
+        none:
+          text "Local search"
+```
+
+On iOS 26.2 or later, `eligibility.eligible` tells you whether age assurance
+applies. It says nothing about the person's age. On iOS 26.4 or later,
+`rules` reports `declaredAgeRangeRequired`,
+`significantAppChangeRequiresParentalConsent` and
+`significantAppChangeRequiresAdultNotification`. These flags have values
+only when the corresponding check returns `status == "available"`.
+
+The request needs iOS 26 or later. Pass one to three whole ages from 0
+through 150 in ascending order, at least two years apart. Contract rejects
+a literal list with more than three ages. An empty list, an age outside
+the range or a gap under two years returns `invalidRequest` before the
+sheet opens. iOS can also reject the request with that status. When the person shares,
+`status` is `shared`. Use the optional `lowerBound` and `upperBound` that
+[iOS returns](https://developer.apple.com/documentation/declaredagerange/requesting-people-share-their-age-range-with-your-app).
+Either end can be open and the system can apply different gates.
+A refusal to share returns `declined`. No other status carries bounds.
+
+Each operation returns `unsupported` on earlier systems, `unavailable`
+when the service or account is unavailable, and `failed` for other errors
+such as a network failure. The app decides when to retry. Closing the
+originating screen cancels its pending request and drops a late answer.
+
 ### `@exact/app-icon`
 
 Let a person choose the app's icon on iOS or Android. Use a standalone app
@@ -525,6 +670,10 @@ the check reports `manifest-grant-scope-owed` because the manifest cannot
 scope a standard package grant to an origin.
 
 ### `@exact/vision`
+
+For live avatar animation on iOS, macOS or Android, install
+[`face-tracking`](AUTHORING.md#install-a-device-module). It delivers expression
+weights and head and eye rotations directly to a native renderer.
 
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
 five calls. The web supports `cropImage` and `resizeImage`. Android supports
@@ -1658,8 +1807,10 @@ by asking to read it. In a test, answer it with
   `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
-- On Linux, omit network requests and remote images beside `app.ts` or a
-  device-local collection. An app with an
+- On Linux, omit remote images beside `app.ts` or a device-local collection,
+  and network requests other than those that the `app.ts` of an app with
+  [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux)
+  sends. An app with an
   [account collection](../docs/site/pages/sign-in.md) sends only the requests
   of its sign-in and its profile, and cannot use `readImage`. With either
   collection, use a press to read the clipboard or call `copyText` or
@@ -3400,16 +3551,19 @@ collections and an optional `app.ts` worker. A Linux app without either can use
 [live Rust queries](../docs/site/pages/rust-data.md#live-queries) through
 `rust.module.package`, and its data crate can
 [keep a secret](../docs/site/pages/rust-data.md#keep-a-secret). Other Linux apps
-with reminders omit `rust.module.package` and kept secrets.
+with reminders omit `rust.module.package`, and keep secrets only in the
+`app.ts` of an app with
+[`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux).
 
-Every Linux app with reminders omits `app.ibc`, `dataActor`,
-`host.linux.updates`, `host.linux.drawing` and live activity calls such as
-`startActivity`. Linux reminder windows also exclude `openWindow`, network
-requests, remote images, native views and, with a collection, `exactPage`. The
+Every Linux app with reminders omits `app.ibc`, `host.linux.updates`,
+`host.linux.drawing` and live activity calls such as `startActivity`.
+Linux reminder windows also exclude `openWindow`, remote images, native views,
+network requests other than those from an `app.ts` with `dataActor` and, with a
+collection, `exactPage`. The
 only other native modules they can use are the [clipboard](#exactclipboard)
-and, without a collection, [`@exact/login-item`](#exactlogin-item). They can
-also use [`decorations`](../docs/site/pages/contract-grammar.md#decorations),
-pointer events and controls such as `select` and checkboxes.
+and [`@exact/login-item`](#exactlogin-item). They can also use
+[`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer
+events and controls such as `select` and checkboxes.
 
 Standalone iOS apps without collections or Canvas drawers in `data/` support
 `scheduleLocal`, `cancelLocal`, `notificationSettings` and registration with
@@ -3437,7 +3591,7 @@ what Windows needs and what a click does after the app ends.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `actions: ReminderAction[]` (iOS, macOS and Windows), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (not on the web), `actions: ReminderAction[]` (iOS, macOS, Linux and Windows), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android, Linux and Windows) | none | `notifications.deliver` |
 | `notificationStatus` | none | `NotificationStatus` | `notifications.deliver` |
 | `requestNotificationPermission` | none | `NotificationStatus` | `notifications.deliver` |
@@ -3564,8 +3718,8 @@ event and the web has no `cancelLocal`.
 
 #### Remind at a set time
 
-On iOS, macOS and Android, pass `at` to show a reminder once, as epoch milliseconds, or
-`daily` to show it every day at a local time.
+On iOS, macOS, Android, Linux and Windows, pass `at` to show a reminder once, as epoch
+milliseconds, or `daily` to show it every day at a local time.
 
 ```contract
 use scheduleLocal, cancelLocal from "@exact/notifications"
@@ -3584,10 +3738,11 @@ component App:
       button "End early" press=stop
 ```
 
-The system keeps a reminder with a time after the window closes and after the
-app ends. It waits until it shows, or until any window or a later run of the app
-calls `cancelLocal` with its id or `scheduleLocal` with the same id. A reminder
-also shows while the app is in front.
+A reminder with a time stays set after the window closes and after the app ends.
+On Linux [the app must run](../docs/site/pages/platforms/linux.md#show-a-reminder)
+to show it. On the other hosts the system shows it. It waits until it shows, or
+until any window or a later run of the app calls `cancelLocal` with its id or
+`scheduleLocal` with the same id. A reminder also shows while the app is in front.
 
 - A time in `at` that has passed shows the reminder at once.
 - `daily` takes hours and minutes from `"00:00"` to `"23:59"`, as an `input`
@@ -3607,11 +3762,20 @@ also shows while the app is in front.
   starts. For this the build adds the permission `RECEIVE_BOOT_COMPLETED`, which
   shows no request. After a person force-stops the app in Settings, its
   reminders wait until the app next calls `scheduleLocal` or `cancelLocal`.
+- On Linux, a reminder that came due while the app was closed shows at the next start.
+  One with `daily` shows once, however many days have passed. To show reminders
+  after a restart of the computer, let the person
+  [open the app at login](../docs/site/pages/platforms/linux.md#open-at-login).
+- Windows holds the next 30 days of a reminder with `daily`, and a run of the app
+  adds the days after them. If the computer was off when a reminder came due, it shows at
+  the next start of the app. [Show a reminder](../docs/site/pages/platforms/windows.md#remind-at-a-set-time)
+  says what a click does.
+- An app on Linux or Windows can have 128 reminders that wait. Another one fails with
+  `Unavailable`.
 
-`exact check` refuses `at` and `daily` for Linux, Windows and the web, where a
-reminder shows when the call runs. An app that also ships
-for one of them makes the call under
-`if page.platform == "ios" || page.platform == "macos" || page.platform == "android":`,
+`exact check` refuses `at` and `daily` for the web, where a
+reminder shows when the call runs. An app that also ships for the web
+makes the call under `if page.platform != "web":`,
 as [Call a package on some platforms only](#call-a-package-on-some-platforms-only)
 shows.
 
@@ -3749,8 +3913,8 @@ from the same package and call `cancelLocal(id="review")`. It uses the same
 grant and removes a reminder that waits or shows. On Android and Windows it also removes a
 reminder that an earlier run of the app posted. On iOS and macOS it removes
 a reminder from an earlier run if the reminder had a time or a path. Other
-reminders belong to the window that posted them. On Linux it withdraws only
-the current session's post.
+reminders belong to the window that posted them. On Linux it removes any reminder
+that waits, and of those that show only the current session's.
 An unknown or already withdrawn id has no effect. The app can reuse the id to
 post again.
 
@@ -3789,8 +3953,9 @@ does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
-the action. Windows delivers clicks on the last 128 toasts while the app
-runs, even when its window is hidden.
+the action. A built Windows app hears clicks on its last 128 toasts.
+A click brings a hidden window forward or starts the app after exit.
+Development builds need the app to be running.
 
 On Android a reminder with a handler stays available after the activity
 finishes. A tap starts the app if needed and runs the action once the root
@@ -3806,7 +3971,7 @@ package, with xdg-desktop-portal 1.20 or later, for a click to start the app
 after exit. The action runs once the first page is up. A second click on
 the same reminder, or one after seven days, runs nothing and logs one line.
 
-In standalone iOS, macOS and Windows apps, import `ReminderAction` from
+In iOS, macOS, Linux and Windows apps, import `ReminderAction` from
 `@exact/notifications` to add up to four buttons with distinct action IDs.
 Write the list and its fields as literals so the system stores a bounded
 set of button definitions.
@@ -3825,7 +3990,14 @@ For a button without a field, write `placeholder=none` and
 `textInputButtonTitle=none`. A submit title needs a field and cannot be
 blank. Omit `at`, `daily` and `tapUrl` when adding buttons.
 `actions=none`, `actions=[]` and `actions=some([])` leave the reminder without buttons.
-Android, Linux and the web do not accept local reminder buttons.
+Android and the web do not accept local reminder buttons.
+
+A button on Linux has no text field, so `exact check` refuses a
+`placeholder` there. Open a page with a field from the button instead.
+A click on a button follows the rules of a click on the reminder: it
+presents the window, starts an installed app after exit, and works once. The
+[Linux guide](../docs/site/pages/platforms/linux.md#show-a-reminder) has an app
+whose button sets the reminder again for an hour later.
 
 #### Hear that a reminder appeared
 

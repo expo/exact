@@ -13,6 +13,9 @@ macro_rules! desktop_main {
     ($launch:expr) => {
         #[cfg(target_os = "linux")]
         fn main() -> Result<(), String> {
+            if $crate::desktop::try_headless_background()? {
+                return Ok(());
+            }
             $launch
         }
 
@@ -28,6 +31,8 @@ mod address;
 pub mod answer;
 #[cfg(feature = "app-code")]
 pub mod app_code;
+#[cfg(feature = "app-code")]
+pub mod app_code_services;
 #[cfg(feature = "app-http")]
 pub mod app_files;
 #[cfg(feature = "app-http")]
@@ -58,6 +63,8 @@ pub mod host;
     all(target_os = "linux", feature = "http-tls")
 ))]
 mod http_agent;
+#[cfg(all(test, feature = "web-writes"))]
+mod http_tests;
 #[cfg(any(test, feature = "script-worker"))]
 mod idle;
 pub mod keymap;
@@ -88,12 +95,16 @@ mod reads;
 mod shaped;
 #[cfg(any(feature = "pointing", all(target_os = "linux", feature = "desktop")))]
 mod snap;
+#[cfg(feature = "sound-turns")]
+mod sounds;
 #[cfg(any(
     feature = "app-surfaces",
     all(target_os = "linux", feature = "surfaces")
 ))]
 #[path = "desktop/surface/thread.rs"]
 pub mod surface_worker;
+#[cfg(any(feature = "pull-refresh", feature = "gtk-refresh"))]
+mod travel;
 #[cfg(feature = "loopback")]
 pub use reads::Loopback;
 #[cfg(feature = "loopback-stream")]
@@ -108,6 +119,8 @@ pub mod place;
 ))]
 pub mod record;
 pub mod remote;
+#[cfg(all(target_os = "linux", feature = "region-provider"))]
+pub mod samples;
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
 pub mod sends;
 #[cfg(all(target_os = "linux", any(test, feature = "desktop")))]
@@ -126,6 +139,7 @@ pub use exact_core_engine::EditorCommand;
 pub use exact_core_engine::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(any(feature = "native-fields", feature = "range-text"))]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
+pub use exact_engine_api::PointerType;
 pub use frame::{Frame, Picture, Rect};
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub use host::frames;

@@ -284,7 +284,7 @@ fn unchecked(path: &Path) -> Option<Next> {
 
 const CHECK_TOO: &str =
     "To include one in `exact check`, name it in app.json, as in `\"host\": {\"web\": {}}`.";
-const HOSTS: [&str; 6] = ["ios", "macos", "android", "web", "linux", "windows"];
+const HOSTS: [&str; 7] = ["ios", "macos", "android", "web", "linux", "windows", "tvos"];
 
 /// The hosts that a check without a host includes.
 fn hosts(manifest: &contract::Manifest) -> Vec<&'static str> {
@@ -585,6 +585,7 @@ fn test_steps(
         && (text.contains("burst")
             || text.contains("fail")
             || text.contains("capture")
+            || (text.contains("socket") && text.contains("convex"))
             || (text.contains("drag") && text.contains("release")));
     if !host_step && !text.contains("stored") {
         return (false, vec![]);

@@ -159,6 +159,7 @@ impl swift_hooks::SwiftHooks {
         sources.swift(self.pointer_titles, "tooltips/PointerTips");
         let enabled = required
             || self.pointer_titles
+            || self.platform_paint
             || self.apple_backdrop
             || self.colour_scopes
             || self.file_drops
@@ -405,6 +406,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn reads_input_rows(&self) -> bool {
         self.press_detail
+            || self.control_events
             || self.alerts
             || self.hrefs
             || self.file_drops
@@ -489,6 +491,7 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(own.config.playback.audio, "video/AudioPlayer");
     sources.swift(own.config.playback.audio_reports, "video/AudioReports");
     sources.swift(own.config.playback.audio_level, "video/AudioLevel");
+    sources.swift(own.config.playback.video_cuts, "video/VideoCuts");
     sources.swift(own.config.playback.video_start, "video/VideoStart");
     sources.swift(video, "video/VideoResolution");
     sources.swift(video, "video/VideoView");
@@ -521,11 +524,14 @@ pub(super) fn select_opt_in_hosts(
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
         apple_backdrop: own.config.apple_backdrop,
+        backdrop_colour: own.config.backdrop_colour,
+        platform_paint: own.config.platform_paint,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,
         popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
         box_transforms: own.config.box_transforms,
+        box_tilts: own.config.box_transforms && (reloadable || link::plan_uses_box_tilts(plan)),
         list_transitions: own.config.list_transitions,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
@@ -623,7 +629,8 @@ pub(super) fn select_opt_in_hosts(
         hooks.file_picker && !hooks.file_folders,
         "scene/FileFoldersStub",
     );
-    hooks.file_photos = hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan));
+    hooks.file_photos =
+        hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan, true));
     sources.swift(hooks.file_photos, "scene/FilePhotos");
     hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
@@ -641,6 +648,8 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
+    let unions = reloadable || exact_core_plan::glass_unions(plan);
+    sources.swift(unions, "glass/GlassUnions");
     let progressive = dynamic_core || link::plan_uses_progressive_blur(plan);
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
@@ -674,8 +683,10 @@ pub(super) fn select_opt_in_hosts(
         sources.swift(hooks.view_timelines, "motion/ViewTimeline");
         sources.swift(hooks.view_timelines, "motion/UIKitTimeline");
         sources.swift(hooks.drag_timelines, "motion/DragTimeline");
+        hooks.exits = reloadable || link::plan_uses_exits(plan);
+        sources.swift(hooks.exits, "motion/ExitReturn");
         sources.swift(
-            (reloadable || link::plan_uses_exits(plan))
+            hooks.exits
                 && (hooks.box_shadow || hooks.scroll_edge || selection::scroll_edge_bar(plan)),
             "motion/ShadowExit",
         );
@@ -821,6 +832,7 @@ pub(super) fn presenter_bridge(
     hooks.link_dialog_fields(&mut bridge, sources);
     if hooks.box_transforms {
         bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
+        sources.swift(hooks.box_tilts, "tilt/BoxTilt");
         if hooks.list_transitions {
             bridge += "#define EXACT_LIST_TRANSITIONS 1\n";
         }
@@ -916,6 +928,7 @@ pub(super) struct SwiftFlags {
 }
 
 pub(super) struct SwiftLinkInputs<'a> {
+    pub staged: &'a extensions::Staged,
     pub share_code: Option<&'a share_target::ShareCode>,
     pub shared_host: bool,
     pub app: &'a str,
@@ -1102,6 +1115,9 @@ pub(super) fn compile_and_link(
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
+        } else if ctx.own.config.app_services.packages {
+            bridge.push_str("bool exact_mac_calls_transfer(void *, void *);\n");
+            sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
         }
     }
     if ctx.resident.is_some_and(|recipe| recipe.kind.calls()) {
@@ -1199,7 +1215,10 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.background_tasks {
         sources.push(root().join("apple/background/BackgroundHost.swift"));
-        sources.swift(hooks.ibex_carrier, "background/BackgroundIbex");
+        sources.swift(
+            hooks.ibex_carrier && hooks.has_script_background_handlers(),
+            "background/BackgroundIbex",
+        );
         sources.swift(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",
@@ -1336,10 +1355,9 @@ pub(super) fn compile_and_link(
         let geometry =
             ctx.app == "scene-admission" || (ctx.canvas_product.is_some() && development);
         sources.swift(geometry, "tool/tests/scene_admission/ScrollGeometry");
-        sources.swift(
-            hooks.scene_admission_acceptance,
-            "tool/tests/scene_admission/Read",
-        );
+        if hooks.scene_admission_acceptance {
+            sources.group("tool/tests/scene_admission", &["Read", "GlassUnion"]);
+        }
         sources.swift(
             hooks.dialog_access_fixture,
             "tool/tests/dialog_access/Witness",

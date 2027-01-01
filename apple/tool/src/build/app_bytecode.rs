@@ -63,6 +63,11 @@ pub fn admit_kept(host: &str, bytes: &[u8], reserved: &Reservations) -> Result<(
     exact_js_ts_build::unapplied_policy(host, kept).map_or(Ok(()), Err)
 }
 
+pub fn admit_release_sockets(module: &Path, bytes: &[u8]) -> Result<(), String> {
+    let lines = exact_js_ibex::socket_grants(bytes).map_err(|why| format!("{why:?}"))?;
+    contract::Manifest::admit_release_sockets(module, lines)
+}
+
 pub fn admit_account_actor(bytes: &[u8]) -> Result<(), String> {
     reject_if!(super::app_secrets(Some(bytes)) =>
         "An account dataActor cannot load `exact:secrets`. The account keeps the login and adds it to requests at the issuer origin. Remove the import.");
@@ -80,7 +85,14 @@ pub fn resolve(
     development: bool,
     resident: bool,
 ) -> Result<Option<Vec<u8>>, String> {
-    resolve_for_host(dir, plan, map, development, resident, false)
+    resolve_for_host(dir, plan, map, development, resident, false, "ios")
+}
+
+/// The calls left for app.ts or its bytecode after compiled app code has answered its own.
+pub(super) fn remaining_sources(plan: &Plan, own: &[String]) -> Vec<String> {
+    let mut sources = exact_core_plan::app_sources(plan);
+    sources.retain(|source| !own.contains(source));
+    sources
 }
 
 pub(super) fn resolve_for_host(
@@ -90,17 +102,17 @@ pub(super) fn resolve_for_host(
     development: bool,
     resident: bool,
     host_answers: bool,
+    target: &str,
 ) -> Result<Option<Vec<u8>>, String> {
     // Only an account collection can supply app sources on iOS.
-    let store = exact_js_ts_build::secret_store("ios", map.collection_source().is_some());
+    let store = exact_js_ts_build::secret_store(target, map.collection_source().is_some());
     let sidecar = dir.join("app.ibc");
-    let mut sources = exact_core_plan::app_sources(plan);
     let own = if resident {
         Vec::new()
     } else {
         super::app_code::sources(dir)?
     };
-    sources.retain(|source| !own.contains(source));
+    let sources = remaining_sources(plan, &own);
     let authored = !resident && dir.join("app.ts").is_file();
     let manifest = map.admitted_manifest().map(|(m, _)| m);
     let actor = manifest.map_or_else(Vec::new, |m| m.data_actor());
@@ -113,20 +125,18 @@ pub(super) fn resolve_for_host(
         })
     };
     if authored && !sources.is_empty() {
-        let declarations = map
+        let mut declarations = map
             .publication_declarations_excluding(plan, true, false, &own)?
             .ok_or("missing TypeScript declarations for app.ts")?;
-        let mut expected =
-            exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
-        expected.retain(|source| !own.contains(source));
-        let mut env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
-        if map
-            .admitted_manifest()
-            .is_some_and(|(m, _)| m.json.pointer("/share_target/handle").is_some())
-        {
-            env.include_reads(dir, "share.ts")
-                .map_err(|e| format!("share.ts: {e}"))?;
-        }
+        map.declare_stream_reads(plan, &mut declarations.text);
+        let expected =
+            remaining_sources(declarations.widget_sources.as_ref().unwrap_or(plan), &own);
+        let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+        let env = if matches!(target, "ios" | "android") {
+            env.with_system_locale()
+        } else {
+            env
+        };
         let reserved = reserved()?;
         let direct_surface = if super::app_code::file(dir).is_some() {
             let inspected = super::app_code::direct::inspect(dir)?;

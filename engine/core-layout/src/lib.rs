@@ -13,7 +13,7 @@ use alloc::{
     rc::Rc,
 };
 use core::cell::{Cell, RefCell};
-use exact_core::layout_seam::driver::{ViewRegions, ViewReport};
+use exact_core::layout_seam::driver::{PlacedRuns, ViewRegions, ViewReport};
 use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush,
@@ -55,7 +55,7 @@ mod versions;
 pub use drivers::*;
 pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,
-    driver_block_with_inline, Divide, LabelBreaks, DIVIDES_WORDS,
+    driver_block_with_inline, with_run_fragments, Divide, LabelBreaks, DIVIDES_WORDS,
 };
 use job::DriverJob;
 #[cfg(test)]
@@ -405,6 +405,7 @@ impl CoreLayoutDriver {
             DriverUndo::InlineLines(slot, old) => {
                 restore(&mut self.inline.as_mut().unwrap().lines, slot, old);
             }
+            DriverUndo::Letters(old) => self.inline.as_mut().unwrap().letters = old,
             DriverUndo::RunChildren(slot, old) => {
                 restore(&mut self.inline.as_mut().unwrap().run_children, slot, old);
             }
@@ -916,6 +917,8 @@ impl LayoutDriver for CoreLayoutDriver {
                         && meta.style.text_transform() != style.text_transform()
                 });
         self.save_meta(id);
+        #[cfg(exact_view_that_fits)]
+        self.forget_width(id);
         // Once for the column that the old style made, and once for the new one's.
         system_spacing! { self.mark_spacing(id); }
         let restyled = self.restyle_reader(id, kind, style);
@@ -1277,6 +1280,20 @@ impl LayoutDriver for CoreLayoutDriver {
         (self.inline.as_ref()?.glyph_lines)(self, id, default_decorations)
     }
 
+    fn run_fragments(
+        &self,
+        paragraph: SlotId,
+        runs: &[(SlotId, core::ops::Range<usize>)],
+    ) -> Result<PlacedRuns, CoreFault> {
+        let Some(inline) = self.inline.as_ref() else {
+            return Ok(PlacedRuns::new());
+        };
+        let fragments = inline.run_fragments;
+        debug_assert!(fragments.is_some(), "needs `with_run_fragments`");
+        let fragments = fragments.ok_or(CoreFault::InvalidPhase)?;
+        Ok(fragments(self, paragraph, runs).unwrap_or_default())
+    }
+
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
     fn cuts_text(&self, id: SlotId) -> bool {
         self.text_is_cut(id)
@@ -1296,6 +1313,8 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn set_env_revision(&mut self, rev: u64) {
         self.set_inline_env_revision(rev);
+        #[cfg(exact_view_that_fits)]
+        self.forget_widths();
         self.restyle_lines();
     }
 

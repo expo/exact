@@ -409,12 +409,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         change: impl FnOnce(&mut Turn<'_>) -> Result<(), CoreFault>,
     ) -> Result<(), super::ActionError> {
         let body = self.state.effective(host)?;
-        let edit = move |turn: &mut Turn<'_>| {
-            change(turn)?;
-            turn.set_body_font(roots, body)?;
+        // Before every other edit: a page that no edit has reached since its first layout then takes
+        // its new size without the work that its first edit asks for (LLP 1186.006).
+        let size = |turn: &mut Turn<'_>| {
             roots
                 .iter()
                 .try_for_each(|&id| turn.constrain_root(id, space))
+        };
+        let edit = move |turn: &mut Turn<'_>| {
+            change(turn)?;
+            turn.set_body_font(roots, body)
         };
         let prev_split_geom = if self.plan.router.is_some() {
             split_geom.and_then(|next_geom| {
@@ -445,6 +449,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let result = self
                 .core
                 .turn(|turn| {
+                    size(turn)?;
                     edit(turn)?;
                     if let (Some(state), Some((_, geom))) =
                         (state_ref.as_deref_mut(), prev_split_geom)
@@ -483,7 +488,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let result = self.settle(
             &Default::default(),
-            |_, state| {
+            |_, state, turn| {
+                let refused = |fault| CoreVerdict::Refused(RefusalCause::Fault(fault));
+                size(turn).map_err(|fault| super::ActionError::Core(refused(fault)))?;
                 let data = state.data.as_ref().expect("viewport source");
                 Ok(refresh_rows(data.sampled_rows()))
             },
@@ -532,7 +539,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         intents: ActionIntents,
     ) -> Result<Vec<SlotsId>, super::ActionError> {
-        self.settle(&Default::default(), |_, _| Ok(intents), |_, _| Ok(()))
+        self.settle(&Default::default(), |_, _, _| Ok(intents), |_, _| Ok(()))
     }
 
     /// Requests what the guards wait for after a `reset`, when no mutation runs any more. The turn
@@ -592,6 +599,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Current host-owned facts held by the session's data book, when linked.
     pub fn host_facts(&self) -> Option<&HostFacts> {
         self.data()?.host_facts()
+    }
+
+    /// A pane change refreshes just the subscribed surfaces. Roll back on refusal.
+    #[cfg(exact_visible_visits)]
+    pub fn set_presented_visits(
+        &mut self,
+        next: alloc::vec::Vec<crate::host_facts::RouteAllocation>,
+    ) -> Result<bool, super::ActionError> {
+        use crate::host_facts::{is_surface, NAVIGATION_SURFACE};
+        let Some(facts) = self.host_facts() else {
+            return Ok(false);
+        };
+        if facts.navigation.as_deref() == Some(&next[..]) {
+            return Ok(false);
+        }
+        self.update_host_value(
+            ActionIntents::default(),
+            false,
+            Some(next.into()),
+            |plan, row| is_surface(plan, row, NAVIGATION_SURFACE),
+            |facts, next| core::mem::replace(&mut facts.navigation, next),
+        )
     }
 
     /// Change only the subscribed page rows. Large surface answers stay in place.

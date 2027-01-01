@@ -4,11 +4,12 @@ use crate::{
     border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
     rules::{LINE_THROUGH, Place, UNDERLINE, rules},
+    run_boxes::run_boxes,
     runs,
     wash::wash,
 };
 use exact_painted::{
-    APART, Clip, Clipper, Drawing, Faded, Figure, Form, LineInk, POSED, SYMBOL, VectorPart,
+    APART, Clip, Clipper, Drawing, FRAMED, Faded, Figure, Form, LineInk, POSED, SYMBOL, VectorPart,
 };
 use exact_scene::{
     Paint,
@@ -745,13 +746,13 @@ pub(crate) fn lower_some(
     let mut fades: Vec<Fade> = vec![];
     let (mut apart, mut lacks, mut refused) = (vec![], vec![], vec![]);
     let mut changes: Vec<Change> = vec![];
-    let close = |ended: Open, out: &mut Page, fades: &mut [Fade]| {
+    let close = |ended: Open, groups: &[Group], out: &mut Page, fades: &mut [Fade]| {
         if let Some(fade) = ended.fade {
             fades[fade].items.end = out.items.len();
         }
         let of = ended.of;
         let group = of.within.map_or(0, |node| indices[&node]);
-        let around = (&groups[..], &*fades, group);
+        let around = (groups, &*fades, group);
         crate::shade::cast_content(out, ended.casts, of, around, manner);
     };
     // The outermost first.
@@ -768,7 +769,7 @@ pub(crate) fn lower_some(
         let kept = kept.take_while(|(open, faded)| open.of.node == faded.node);
         let kept = kept.count();
         for ended in open.drain(kept..).rev() {
-            close(ended, &mut out, &mut fades);
+            close(ended, &groups, &mut out, &mut fades);
         }
         let opacity = crate::looks::byte;
         for faded in &around[kept..] {
@@ -851,10 +852,26 @@ pub(crate) fn lower_some(
                  fix: draw this page with the platform's renderer",
                 drawing.node
             ));
+        } else if drawing.unread == Some(FRAMED) {
+            let paint = drawing.paint.unwrap_or_default();
+            let inner = padding_box(shifted(drawing.rectangle, by), &paint, scale);
+            apart.push(Apart {
+                node: drawing.node,
+                over: out.items.len(),
+                group: groups.len(),
+                edges: inner.edges,
+            });
+            groups.push(Group {
+                node: drawing.node,
+                within: group,
+                clip: inner.edges,
+                corners: inner.corners,
+                scrolls: false,
+            });
         }
     }
     for ended in open.into_iter().rev() {
-        close(ended, &mut out, &mut fades);
+        close(ended, &groups, &mut out, &mut fades);
     }
     if !changes.is_empty() {
         let mut full = 0;
@@ -928,8 +945,8 @@ fn draw(
     if let Some(control) = drawn_by_role {
         return Err(format!("a control ({:?})", control.role));
     }
-    if let Some(what) = unread {
-        return Err((*what).into());
+    if let Some(what) = unread.filter(|what| *what != FRAMED) {
+        return Err(what.into());
     }
     if *clip == Clip::Unspecified {
         return Err("inside a clip the scene does not state".into());
@@ -958,6 +975,13 @@ fn draw(
             colour,
             ..under(line.is_in_gap, ends, rectangle, scale)
         });
+    }
+    if unread.is_some() {
+        return Ok(());
+    }
+    let corner = [rectangle.0, rectangle.1];
+    if let Some(decor) = decor {
+        run_boxes(&decor.runs, corner, group, manner, (out, changes));
     }
     if let Some(figure) = figure {
         let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
@@ -1060,7 +1084,6 @@ fn draw(
         };
     };
     let colour = colour.unwrap_or(INK);
-    let corner = [rectangle.0, rectangle.1];
     let name = (keeps && looks().next().is_none())
         .then(|| {
             let how = (scale, scheme);
@@ -1231,7 +1254,7 @@ fn images(
 }
 
 /// The background of a box and its border, and what `looks` change of them.
-fn fills<'a>(
+pub(crate) fn fills<'a>(
     rectangle: exact_painted::Frame,
     paint: &Paint,
     (patterns, decor, group): (u32, Option<&exact_painted::Decor>, u32),
