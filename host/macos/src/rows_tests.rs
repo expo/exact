@@ -157,9 +157,11 @@ fn account_rows_stay_out_of_search_and_shortcuts() {
         else {
             panic!()
         };
-        assert!(crate::admit::collection_product(&compiled)
-            .unwrap()
-            .is_some());
+        let error = crate::admit::admit_collection(&compiled).unwrap_err();
+        assert!(
+            error.contains(&format!("intents.entities.note.{key}")),
+            "{error}"
+        );
         let errors = crate::admit::check_macos_product(
             compiled.plan.plan(),
             dir.path(),

@@ -13,20 +13,20 @@
     self.epoch = epoch
   }
 
-  func receive(_ url: String, _ view: SessionView, _ epoch: UInt64) {
-    guard !view.retired, epoch == protocolEpoch(view) else { return }
+  @discardableResult func receive(_ url: String, _ view: SessionView, _ epoch: UInt64) -> Bool {
+    guard !view.retired, epoch == protocolEpoch(view) else { return false }
     if self.epoch != epoch { reset(to: epoch) }
     pending.append(url)
-    if pending.count == 1 { submit(view) }
+    return pending.count > 1 || submit(view)
   }
 
-  private func submit(_ view: SessionView) {
+  @discardableResult private func submit(_ view: SessionView) -> Bool {
     guard !accepted, !asked, waiting == 0, let url = pending.first, !view.retired,
       view.firstFrameTime != nil,
       let session = view.session, epoch == protocolEpoch(view)
-    else { return }
+    else { return true }
     // A full worker queue requests a wake. Leave the URL first in line until then.
-    guard send(session, url) else { return }
+    guard send(session, url) else { return true }
     pending.removeFirst()
     asked = true
     if accepted {
@@ -34,7 +34,9 @@
     } else if waiting == 0 {
       view.presentRefusal(view.sessionError())
       finish(view)
+      return false
     }
+    return true
   }
 
   func finish(_ view: SessionView) {

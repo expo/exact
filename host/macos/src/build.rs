@@ -450,6 +450,10 @@ fn compile_presentation(
                 CollectionPlan::decode(bytes, Admission::Open).map_err(|e| e.to_string())?;
             crate::rows::select(&collection, &manifest)?
         }
+        None if preview.is_none() => {
+            crate::rows::refuse(&manifest).map_err(BuildError::Admission)?;
+            None
+        }
         _ => None,
     };
     let (plan_bytes, plan_digest) = crate::bundle_plan::encode(&plan, envelope.as_deref());

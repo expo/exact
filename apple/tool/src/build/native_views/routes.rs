@@ -8,7 +8,7 @@ impl Packages {
     pub fn opens_window_routes(&self) -> bool {
         self.mac_widgets.is_some()
             || !self.routes.is_empty()
-            || self.reminder_paths
+            || self.tap_url
             || self.spotlight.is_some()
     }
 

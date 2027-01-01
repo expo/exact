@@ -22,6 +22,8 @@ component Start:
     text "Start" testId="start"
 
 component Home:
+  action addBadKey:
+    write rooms.put(Room(id="team\\general", title="Backslash", description="", visits=0))
   action addUnicode:
     write rooms.put(Room(id="é", title="East", description="", visits=0))
   action add:
@@ -30,6 +32,7 @@ component Home:
     write rooms.put(Room(id="old", title="Old", description="", visits=0))
   view:
     column:
+      button "Bad key" press=addBadKey testId="bad"
       button "Unicode" press=addUnicode testId="unicode"
       button "Add" press=add testId="add"
       a "About" href="/about" testId="about"
@@ -104,34 +107,47 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     fs::create_dir(&index).unwrap();
     let refuses = dir.path().join("index.refuses");
     let mark = home.join("Library/Application Support/org.example.rows/Origin.rows.given");
-    for step in ["write", "refused", "read", "stop"] {
-        if step == "stop" {
-            fs::remove_file(&mark).unwrap();
-        }
-        if step == "refused" {
-            fs::write(&refuses, "").unwrap();
-        } else if refuses.exists() {
-            fs::remove_file(&refuses).unwrap();
-        }
-        let log = dir.path().join(step);
-        let mut cmd = Command::new(&built.executable);
-        // The app's own folder, which Foundation finds below this home.
+    let launch = |exe: &Path, step: &str| {
+        let mut cmd = Command::new(exe);
         cmd.env("CFFIXED_USER_HOME", &home)
             .env("INDEX", &index)
-            .env("STEP", step)
-            .arg("--exact-background")
-            .stdout(fs::File::create(&log).unwrap());
-        assert!(
-            run_probe_command(&built.executable, &mut cmd).success(),
-            "{step}"
-        );
-        if step == "stop" {
-            assert!(mark.is_file());
-            assert_eq!(fs::read_to_string(index.join("general")).unwrap(), "Lobby");
-        } else {
+            .env("STEP", step);
+        // A headless app exits on a refusal before its first frame.
+        if step != "badCold" {
+            cmd.arg("--exact-background");
+        }
+        let log = dir.path().join(step);
+        cmd.stdout(fs::File::create(&log).unwrap());
+        assert!(run_probe_command(exe, &mut cmd).success(), "{step}");
+        if step != "stop" {
             assert!(fs::read_to_string(log).unwrap().contains("done"), "{step}");
         }
+    };
+    launch(&built.executable, "write");
+    fs::write(&refuses, "").unwrap();
+    launch(&built.executable, "refused");
+    fs::remove_file(&refuses).unwrap();
+    for step in [
+        "read", "cold", "missing", "intent", "retry", "io", "bad", "badCold",
+    ] {
+        launch(&built.executable, step);
     }
+
+    let separate = ROOMS.replace("Detail\n", "Detail window=new\n");
+    fs::write(app.join("app.contract"), separate).unwrap();
+    let windows = build_app(
+        &app,
+        &release_in(workspace_root().join("target/macos-rows")),
+    )
+    .unwrap();
+    for step in ["cold", "missing", "reopen", "bad"] {
+        launch(&windows.executable, step);
+    }
+
+    fs::remove_file(&mark).unwrap();
+    launch(&windows.executable, "stop");
+    assert!(mark.is_file());
+    assert_eq!(fs::read_to_string(index.join("general")).unwrap(), "Lobby");
     manifest["intents"]["entities"]["room"]["search"] = false.into();
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
     let quiet = build_app(
@@ -139,13 +155,13 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         &release_in(workspace_root().join("target/macos-rows")),
     )
     .unwrap();
-    for step in ["quiet", "quietAgain"] {
-        let mut cmd = Command::new(&quiet.executable);
-        cmd.env("CFFIXED_USER_HOME", &home)
-            .env("INDEX", &index)
-            .env("STEP", step)
-            .arg("--exact-background");
-        assert!(run_probe_command(&quiet.executable, &mut cmd).success());
-        assert!(!mark.exists());
-    }
+    launch(&quiet.executable, "quiet");
+    launch(&quiet.executable, "quietAgain");
+    fs::remove_file(&mark).unwrap();
+    fs::create_dir(&mark).unwrap();
+    fs::write(index.join("general"), "Lobby").unwrap();
+    launch(&quiet.executable, "blocked");
+    fs::write(index.join("general"), "Lobby").unwrap();
+    fs::remove_dir_all(mark.parent().unwrap()).unwrap();
+    launch(&quiet.executable, "lost");
 }

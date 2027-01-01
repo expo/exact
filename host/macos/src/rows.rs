@@ -105,12 +105,7 @@ extension ExactMacAppDelegate {
     guard activity.activityType == CSSearchableItemActionType,
       let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String
     else { return false }
-    if !started { startIfNeeded() }
-    Task { @MainActor in
-      let rows = await keptCollectionRows()
-      let exists = rows.contains { $0.id.utf8.elementsEqual(id.utf8) }
-      openMacProtocol(self, exists ? collectionRowRoute(id) : defaultStartURL)
-    }
+    _ = openCollectionRow(self, id, spotlight: true)
     return true
   }
 }

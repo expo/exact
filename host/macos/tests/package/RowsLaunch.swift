@@ -20,6 +20,9 @@ private final class IndexDouble: NSObject {
   private static let state = OSAllocatedUnfairLock(uncheckedState: State())
   static var calls: Int { state.withLockUnchecked { $0.calls } }
 
+  static func acknowledge() { state.withLockUnchecked { $0.acknowledged = true } }
+  static var acknowledged: Bool { state.withLockUnchecked { $0.acknowledged } }
+
   static func suspendNext() { state.withLockUnchecked { $0.hold = true } }
 
   @MainActor static func interrupt() async {
@@ -107,26 +110,109 @@ private final class IndexDouble: NSObject {
   }
 }
 
-enum DoubleLaunch: ExactLaunchPart {
-  static func launch() throws -> () -> Void {
+enum DoubleLaunch: ExactLaunchDefaults {
+  static var step: String { ProcessInfo.processInfo.environment["STEP"]! }
+
+  @MainActor static func select(_ app: ExactMacAppDelegate, _ id: String) {
+    let activity = NSUserActivity(activityType: CSSearchableItemActionType)
+    activity.userInfo = [CSSearchableItemActivityIdentifier: id]
+    let delegate: NSApplicationDelegate = app
+    check(delegate.application?(NSApp, continue: activity) { _ in fatalError() } == true)
+  }
+
+  // Exercise the opening event before the background runner starts a default window.
+  static func registrationDefaults() -> [String: Any] {
     IndexDouble.install()
+    guard ["cold", "missing", "intent", "reopen", "badCold"].contains(step) else { return [:] }
+    let system = NSApplication.shared
+    let app = ExactMacAppDelegate()
+    system.delegate = app
+    system.setActivationPolicy(.accessory)
+    if step == "intent" || step == "reopen" || step == "badCold" {
+      Task { @MainActor in
+        if step == "badCold" {
+          await expectRefusal(CollectionRow(id: "team\\general", title: "Backslash", detail: nil))
+          print("done")
+          exit(0)
+        }
+        if step == "reopen" {
+          app.startIfNeeded()
+          await until("home") { app.sessionView?.stepTarget("add").id != nil }
+          app.sessionView!.window!.close()
+          check(appLiveWindowCount(app) == 0)
+        }
+        let open = OpenCollectionRow()
+        open.target = CollectionRow(id: "general", title: "Lobby", detail: nil)
+        _ = try! await open.perform()
+        await until("intent") { app.sessionView?.stepTarget("opened-general").id != nil }
+        check(appLiveWindowCount(app) == 1)
+        print("done")
+        exit(0)
+      }
+    } else {
+      app.applicationWillFinishLaunching(
+        Notification(name: NSApplication.willFinishLaunchingNotification))
+      select(app, step == "cold" ? "general" : "old")
+      app.applicationDidFinishLaunching(
+        Notification(name: NSApplication.didFinishLaunchingNotification))
+    }
+    withExtendedLifetime(app) { RunLoop.main.run() }
+    fatalError()
+  }
+
+  static func launch() throws -> () -> Void {
     let app = NSApp.delegate as! ExactMacAppDelegate
     Task { @MainActor in
-      switch ProcessInfo.processInfo.environment["STEP"]! {
+      switch step {
+      case "cold", "missing":
+        await until("first page") { app.sessionView?.firstFrameTime != nil }
+        let url = app.sessionView!.startURL
+        let count = appLiveWindowCount(app)
+        NSLog("first URL %@, windows %d", url, count)
+        check(url == (step == "cold" ? "/rooms/general" : "/inbox"))
+        check(count == 1)
+        check(app.sessionView!.stepTarget(step == "cold" ? "opened-general" : "add").id != nil)
+      case "intent", "reopen", "badCold": return
+      case "bad":
+        await press(app, "bad")
+        let query = CollectionRowQuery()
+        await until("backslash") { IndexDouble.items.values.contains("Backslash") }
+        await expectRefusal(try! await query.entities(matching: "Backslash").first!)
+      case "retry", "io":
+        await until("startup") { app.sessionView?.firstFrameTime != nil }
+        let index = CSSearchableIndex.default().indexDelegate as! CollectionIndex
+        let mark = macOriginDirectory().path + ".rows.given"
+        try! FileManager.default.removeItem(
+          at: IndexDouble.folder.appendingPathComponent("general"))
+        let fault = step == "io" ? mark : IndexDouble.folder.path + ".refuses"
+        if step == "retry" {
+          check(FileManager.default.createFile(atPath: fault, contents: nil))
+        } else {
+          try! FileManager.default.removeItem(atPath: mark)
+          try! FileManager.default.createDirectory(atPath: mark, withIntermediateDirectories: false)
+        }
+        await index.reindex {
+          check(IndexDouble.items["general"] == "Lobby")
+          IndexDouble.acknowledge()
+        }
+        check(!IndexDouble.acknowledged)
+        try! FileManager.default.removeItem(atPath: fault)
+        await until("acknowledgement") { IndexDouble.acknowledged }
       case "write": await write(app)
       case "refused": await deleteWhileRefused(app)
       case "stop":
         await until("interrupted submission") { false }
-      case "quiet", "quietAgain":
+      case "blocked":
+        await until("cleanup without a writable record") { IndexDouble.items.isEmpty }
+      case "quiet", "quietAgain", "lost":
         let all = try! await CollectionRowQuery().suggestedEntities()
-        check(all.count == 3)
+        check(all.count == (step == "lost" ? 0 : 4))
         let mark = macOriginDirectory().path + ".rows.given"
         await until("cleanup") {
-          !FileManager.default.fileExists(atPath: mark) && IndexDouble.items.isEmpty
+          IndexDouble.items.isEmpty
+            && (try? Data(contentsOf: URL(fileURLWithPath: mark))) == Data("cleared".utf8)
         }
-        if ProcessInfo.processInfo.environment["STEP"] == "quietAgain" {
-          check(IndexDouble.calls == 0)
-        }
+        check(IndexDouble.calls == (step == "quietAgain" ? 0 : 1))
         check(!(CSSearchableIndex.default().indexDelegate is CollectionIndex), "delegate replaced")
       default: await read(app)
       }
@@ -134,6 +220,15 @@ enum DoubleLaunch: ExactLaunchPart {
       exit(0)
     }
     return {}
+  }
+
+  @MainActor static func expectRefusal(_ row: CollectionRow) async {
+    let open = OpenCollectionRow()
+    open.target = row
+    do {
+      _ = try await open.perform()
+      fatalError("Open succeeded for a refused path")
+    } catch is RefusedRowAddress {} catch { fatalError("\(error)") }
   }
 
   @MainActor static func until(_ label: String, _ condition: () -> Bool) async {
@@ -198,10 +293,7 @@ enum DoubleLaunch: ExactLaunchPart {
     check(app.sessionView!.stepTarget("opened-a b").id != nil)
 
     func select(_ id: String, _ page: String) async {
-      let activity = NSUserActivity(activityType: CSSearchableItemActionType)
-      activity.userInfo = [CSSearchableItemActivityIdentifier: id]
-      let delegate: NSApplicationDelegate = app
-      check(delegate.application?(NSApp, continue: activity) { _ in fatalError() } == true)
+      DoubleLaunch.select(app, id)
       await until(page) { app.sessionView!.stepTarget(page).id != nil }
     }
 

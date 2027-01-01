@@ -1419,24 +1419,11 @@ component App:
 
 #[test]
 fn a_page_for_one_unshared_window_waits_for_the_engine() {
-    use exact_module_schema::local::NOTIFICATIONS;
-
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(
         root.join("app.contract"),
-        format!(
-            r#"use scheduleLocal from "{NOTIFICATIONS}"
-routes nav:
-  home "/"
-  room "/rooms/:id"
-component App:
-  action remind:
-    scheduleLocal(id="general", title="General", daily="08:30", tapUrl="/rooms/general")
-  view:
-    button "Remind" press=remind
-"#,
-        ),
+        include_str!("../../../modules/packages/notifications/tests/route/app.contract"),
     )
     .unwrap();
     fs::write(
@@ -1461,6 +1448,44 @@ component App:
         assert_eq!(
             header.contains("exact_worker_take_protocol"),
             selected.worker_engine
+        );
+    }
+}
+
+#[test]
+fn notification_clicks_alone_need_no_page_routing() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests/clicks");
+    let app = super::super::compile_presented_app(&root, None, false).unwrap();
+    let mut config = super::super::MacosAppConfig::load(&root).unwrap();
+    let selected = app.select(&mut config, true);
+    let (_, swift) = super::super::emit_links(&selected);
+    assert!(app.packages.reminder_paths);
+    assert!(swift.contains("struct AppProtocolOpens"));
+    assert!(!swift.contains("class AppProtocolOpens"));
+}
+
+#[test]
+fn a_standalone_build_refuses_collection_rows() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "component App:\n  view:\n    text \"Rooms\"\n";
+    fs::write(root.join("app.contract"), source).unwrap();
+    for (key, value) in [("url", json!("/rooms/%s")), ("search", json!(true))] {
+        let room = json!({"title": "Room", "rows": "rooms", (key): value});
+        let manifest = json!({
+            "app": {"id": "org.example.rooms", "name": "Rooms"},
+            "intents": {"entities": {"room": room}},
+        });
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let error = super::super::compile_presented_app(root, None, false)
+            .err()
+            .expect("standalone build accepted rows")
+            .to_string();
+        assert!(
+            error.contains(&format!("intents.entities.room.{key}")),
+            "{error}"
         );
     }
 }

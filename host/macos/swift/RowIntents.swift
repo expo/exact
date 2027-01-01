@@ -46,11 +46,15 @@ struct OpenCollectionRow: OpenIntent {
 
   @MainActor func perform() async throws -> some IntentResult {
     // A saved shortcut can name a row that was deleted after the person chose it.
-    guard try await !CollectionRowQuery().entities(for: [target.id]).isEmpty,
-      let app = NSApp.delegate as? ExactMacAppDelegate
-    else { throw MissingCollectionRow() }
-    openMacProtocol(app, collectionRowRoute(target.id))
+    guard let app = NSApp.delegate as? ExactMacAppDelegate else { throw RefusedRowAddress() }
+    try await openCollectionRow(app, target.id, spotlight: false).value
     return .result()
+  }
+}
+
+struct RefusedRowAddress: Error, CustomLocalizedStringResourceConvertible {
+  var localizedStringResource: LocalizedStringResource {
+    "The app could not open this item's address."
   }
 }
 

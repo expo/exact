@@ -651,12 +651,12 @@ component Detail(id: string):
 
 - `rows` names the collection. Only one kind can name it. Give the kind a nonblank, single-line `title`, such as `Room`.
 - Each row needs a string field `title` or `name`, which Spotlight and Shortcuts show. A string field `description` appears below it unless it is empty.
-- `url` is the path that opens a row. The percent-encoded key replaces `%s`. If a key can contain a slash, [put the key in a query](../navigation.md), as in `/room?id=%s`.
+- `url` is the path that opens a row. The percent-encoded key replaces `%s`. Use a path segment only if every key is nonempty, differs from `.` and `..`, and contains no slash, backslash or NUL. Otherwise, [put the key in a query](../navigation.md), as in `/room?id=%s`.
 - `search` puts the rows into Spotlight. To remove them, keep the kind and set `search` to `false`. The next launch clears the collection from Spotlight and keeps the choices in Shortcuts.
 
-Each saved write updates the index, even if no list shows the row. If the app quits during a change, the next launch brings Spotlight up to date with the collection. A result for a deleted row opens the app's `start_url`, which defaults to `/`.
+Each saved write updates the index, even if no list shows the row. If the app quits during a change, the next launch brings Spotlight up to date with the collection. When a result starts the app, the first window opens directly at the row, even with `window=new`. A result for a deleted row opens the app's `start_url`, which defaults to `/`.
 
-In Shortcuts, the action **Open Room** has a parameter to choose a row by its title or description. If a saved shortcut names a deleted row, the action stops and asks the person to choose another.
+In Shortcuts, the action **Open Room** has a parameter to choose a row by its title or description. If a saved shortcut names a deleted row, the action stops and asks the person to choose another. If the router refuses the address, the action reports that it could not open the row.
 
 To try it, run `exact build macos`, open the app and press **Add General**. Then search for "General" in Spotlight. A run with `--exact-origin-dir` leaves Spotlight unchanged.
 

@@ -40,6 +40,14 @@ private final class LiveRows: @unchecked Sendable {
   var refused = false
   var waiting: [CheckedContinuation<LiveRows?, Never>] = []
   var index: CollectionIndex?
+  var opening: Task<Void, Error>?
+
+  init() {
+    if directory.own && !collectionRowsSearch {
+      let path = directory.path
+      Task { await CollectionIndex.leave(path) }
+    }
+  }
 
   static func of(_ app: ExactMacAppDelegate) -> RowSource {
     let key = unsafeBitCast(RowSource.self, to: UnsafeRawPointer.self)
@@ -62,6 +70,87 @@ private final class LiveRows: @unchecked Sendable {
   }
 }
 
+/// A cold selection reserves the first window while the writer opens. Attach that
+/// writer to the window only after its rows have supplied the first address.
+@MainActor final class RowStartup: RowOrigin {
+  private var answer: CheckedContinuation<UnsafeMutableRawPointer?, Never>?
+  private var refusal: String?
+  // The view reads the session error when it presents a refusal.
+  var opened = false
+
+  override func mount(_ raw: UnsafeMutableRawPointer, first: UInt64) {
+    answer?.resume(returning: raw)
+    answer = nil
+  }
+
+  override func refuse(_ message: String) {
+    refusal = message
+    answer?.resume(returning: nil)
+    answer = nil
+  }
+
+  func open(_ app: ExactMacAppDelegate, _ id: String) async throws {
+    let raw = await withCheckedContinuation {
+      answer = $0
+      begin(first: 1, size: ExactWindow.openingRect.size)
+    }
+    let found = raw == nil ? false : await hasRow(id)
+    let route = found ? collectionRowRoute(id) : app.defaultStartURL
+    app.startIfNeeded(at: route, presentation: .restore) { _, view in
+      view.originStartupStorage = self
+      self.attachFirst(view)
+    }
+    guard let view = app.sessionView, let window = view.window as? ExactWindow else {
+      if let raw { exact_session_free(raw) }
+      throw RefusedRowAddress()
+    }
+    if let raw {
+      super.mount(raw, first: 1)
+    } else if let refusal {
+      super.refuse(refusal)
+    }
+    showMacWindow(window)
+    guard opened else { throw RefusedRowAddress() }
+    guard found else { throw MissingCollectionRow() }
+  }
+}
+
+@MainActor private func hasRow(_ id: String) async -> Bool {
+  await keptCollectionRows().contains { $0.id.utf8.elementsEqual(id.utf8) }
+}
+
+@MainActor func openCollectionRow(_ app: ExactMacAppDelegate, _ id: String, spotlight: Bool)
+  -> Task<Void, Error>
+{
+  let source = RowSource.of(app)
+  if source.opening == nil && app.sessionView == nil
+    && (app.windowRegistryStorage == nil || appLiveWindowCount(app) == 0)
+  {
+    source.live = nil
+    source.refused = false
+    app.startIfNeeded(presentation: .auxiliariesOnly)
+    let start = Task { @MainActor in
+      defer { source.opening = nil }
+      try await RowStartup().open(app, id)
+    }
+    source.opening = start
+    return start
+  }
+  let first = source.opening
+  return Task { @MainActor in
+    _ = await first?.result
+    let found = await hasRow(id)
+    guard found || spotlight else { throw MissingCollectionRow() }
+    guard openMacProtocol(app, found ? collectionRowRoute(id) : app.defaultStartURL)
+    else { throw RefusedRowAddress() }
+  }
+}
+
+@MainActor func collectionRowsStarting(_ startup: MacOriginStartup) {
+  guard let app = NSApp.delegate as? ExactMacAppDelegate else { return }
+  _ = RowSource.of(app)
+}
+
 @MainActor func collectionRowsRefused(_ startup: MacOriginStartup) {
   guard let app = NSApp.delegate as? ExactMacAppDelegate else { return }
   RowSource.of(app).set(nil)
@@ -81,15 +170,10 @@ func collectionRowsChanged(_ raw: UnsafeRawPointer?) {
     guard let app = NSApp.delegate as? ExactMacAppDelegate else { return }
     let source = RowSource.of(app)
     source.set(rows)
-    let directory = source.directory
-    guard directory.own else { return }
-    if collectionRowsSearch {
-      let index = source.index ?? CollectionIndex(rows)
-      source.index = index
-      Task { await index.update(rows) }
-    } else {
-      Task { await CollectionIndex.leave(directory.path) }
-    }
+    guard source.directory.own, collectionRowsSearch else { return }
+    let index = source.index ?? CollectionIndex(rows)
+    source.index = index
+    Task { await index.update(rows) }
   }
 }
 
@@ -100,6 +184,8 @@ actor CollectionIndex: NSObject, CSSearchableIndexDelegate {
   private var updating = false
   private var pending = false
   private var requests: [() -> Void] = []
+  private var retry: Task<Void, Never>?
+  private var delay = 1
 
   fileprivate init(_ rows: LiveRows) {
     live = rows
@@ -125,6 +211,9 @@ actor CollectionIndex: NSObject, CSSearchableIndexDelegate {
       requests.removeAll()
       do {
         if try await take(live, force: !requested.isEmpty) {
+          retry?.cancel()
+          retry = nil
+          delay = 1
           for done in requested { done() }
           continue
         }
@@ -133,6 +222,20 @@ actor CollectionIndex: NSObject, CSSearchableIndexDelegate {
       }
       requests.append(contentsOf: requested)
     }
+    // A forced batch includes a domain reset, even for an empty store. A missing batch
+    // here means recording or sending it failed. No later write need wake us.
+    if !requests.isEmpty && retry == nil {
+      retry = Task { [weak self, delay] in
+        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+        await self?.retryRequests()
+      }
+      delay = min(delay * 2, 30)
+    }
+  }
+
+  private func retryRequests() async {
+    retry = nil
+    if !requests.isEmpty { await update(live) }
   }
 
   private func take(_ rows: LiveRows, force: Bool) async throws -> Bool {
@@ -160,15 +263,24 @@ actor CollectionIndex: NSObject, CSSearchableIndexDelegate {
 
   /// An earlier version can have submitted a batch without seeing the acknowledgement.
   static func leave(_ directory: String) async {
-    let given = directory + ".rows.given"
-    guard FileManager.default.fileExists(atPath: given) else { return }
-    do {
+    let given = URL(fileURLWithPath: directory + ".rows.given")
+    let cleared = Data("cleared".utf8)
+    if let record = try? Data(contentsOf: given, options: .mappedIfSafe) {
+      guard record != cleared else { return }
       // A stop after deletion must force a fresh publication if search returns.
-      try Data().write(to: URL(fileURLWithPath: given), options: .atomic)
+      // A failure to invalidate the record must still allow deletion.
+      try? Data().write(to: given, options: .atomic)
+    }
+    do {
       try await CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [domain])
-      try FileManager.default.removeItem(atPath: given)
     } catch {
       NSLog("Exact could not remove the collection's rows from Spotlight: %@", "\(error)")
+      return
+    }
+    do {
+      try cleared.write(to: given, options: .atomic)
+    } catch {
+      NSLog("Exact could not record the removal of the collection's rows: %@", "\(error)")
     }
   }
 
