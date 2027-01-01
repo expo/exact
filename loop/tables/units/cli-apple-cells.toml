@@ -7,6 +7,7 @@ builds = "Compiles unoptimized Apple archives in target/apple-cells and links ea
 
 exclusive = ["build-directory"]
 
+hourly_seconds = 3000.0
 gate = false
 platform = "macos"
 

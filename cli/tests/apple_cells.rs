@@ -90,7 +90,8 @@ impl Cell {
             (false, _) if self.pictures == Pictures::Http => Some("images"),
             (false, _) => Some("HTTP requests"),
             (true, Without) if mac && plain => Some("exactAccount"),
-            (true, Served) if !mac && plain => Some("served collection"),
+            (true, Served) if mac && plain => Some("whose rows a source serves"),
+            (true, Served) if plain => Some("served collection"),
             (true, _) => Some("partition account keep-sealed"),
         }
     }
