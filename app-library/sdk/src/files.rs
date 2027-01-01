@@ -23,11 +23,11 @@ impl Dirs {
     /// The private data path for a module such as `item-code`. Create it before
     /// the first write. All providers in one app run with that app's authority.
     pub fn module_dir(&self, slug: &str) -> Result<PathBuf, Error> {
-        if slug.is_empty()
-            || !slug
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        {
+        if !slug.split('-').all(|word| {
+            let mut bytes = word.bytes();
+            bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+                && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        }) {
             return Err(Error::code(
                 "E_MODULE",
                 "Pass the module slug without local/",
@@ -401,7 +401,20 @@ mod module_tests {
                 dirs.data.join("modules").join(slug)
             );
         }
-        for bad in ["", ".", "..", "stock/notes", "a\\b", "/notes", "c:notes"] {
+        for bad in [
+            "",
+            ".",
+            "..",
+            "-stock",
+            "stock-",
+            "1",
+            "a-2",
+            "a--b",
+            "stock/notes",
+            "a\\b",
+            "/notes",
+            "c:notes",
+        ] {
             assert!(dirs.module_dir(bad).is_err(), "{bad}");
         }
     }
