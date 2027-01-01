@@ -51,7 +51,8 @@ extension ExactMacAppDelegate {
       let spec = MotionAnimSpec(
         name: "paint", durationMs: 1000, delayMs: 0,
         iterations: 1, infinite: false, paused: false, direction: 0, fillMode: 3, easing: .linear,
-        stops: [stop(0, (0, 0)), stop(1, (0xff00_00ff, 0x0000_ffff))])
+        transforms: [], transformStops: 0,
+        stops: [stop(0, (0, 0xff00_0040)), stop(1, (0xff00_00ff, 0x0000_ffff))])
       var basis = MacFades.Basis(
         reduced: reduced, opacity: 1, w: 0.1, h: 0.1,
         angle: 0, x: 0, y: 0, scale: 1)
@@ -63,10 +64,13 @@ extension ExactMacAppDelegate {
         layer.timeOffset = 1 + fraction
         CATransaction.commit()
         CATransaction.flush()
+        let progress = reduced ? 1 : fraction
+        let alpha = progress + (dark ? 64.0 / 255 * (1 - progress) : 0)
         guard let fill = layer.presentation()?.backgroundColor,
           let color = NSColor(cgColor: fill)?.usingColorSpace(.sRGB),
-          abs(color.alphaComponent - (reduced ? 1 : fraction)) < 0.01,
-          (dark ? color.blueComponent : color.redComponent) > 0.99
+          abs(color.alphaComponent - alpha) < 0.01,
+          abs(color.blueComponent - (dark ? progress / alpha : 0)) < 0.01,
+          abs(color.redComponent - (dark ? 1 - progress / alpha : 1)) < 0.01
         else {
           fatalError(
             "wrong fill at \(fraction), dark \(dark), reduced \(reduced): \(String(describing: layer.presentation()?.backgroundColor))"

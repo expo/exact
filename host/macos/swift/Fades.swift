@@ -292,8 +292,20 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         scale: Float(factors.x),
         list: MotionList(transform, centre: CGPoint(x: view.bounds.midX, y: view.bounds.midY)),
         scaleY: factors.y != factors.x ? Float(factors.y) : nil)
+      lazy var wire = snapshot.sideText(id, .keyframeanim)
+      lazy var decoded = MotionWire.decode(wire)
+      func hasFill() -> Bool {
+        if let old = states[id], old.turn != nil, old.fill != nil { return true }
+        guard row != nil else { return false }
+        if let old = states[id], old.wire == wire, old.layer === layer {
+          return old.fill != nil || old.channels.background != nil
+            || Channels(old.exit).background != nil
+        }
+        guard let decoded else { return false }
+        return Channels(decoded.enter).background != nil || Channels(decoded.exit).background != nil
+      }
       var fill: CALayer?
-      if macFillKeyframes, row != nil || states[id]?.turn != nil {
+      if macFillKeyframes && hasFill() {
         basis.dark = macViewIsDark(view)
         // AppKit may defer painting until after the animation has started.
         if let box = view as? SceneBoxView {
@@ -301,6 +313,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           fill = box.fillLayer ?? box.paintSurface.layer
         } else {
           view.displayIfNeeded()
+          fill = layer
         }
         basis.background = Self.rgba(fill ?? layer)
       }
@@ -319,7 +332,6 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         }
         continue
       }
-      let wire = snapshot.sideText(id, .keyframeanim)
       var previous = old?.basis
       if !basis.list.active, old?.channels.rotate == nil, old?.channels.scale == nil,
         old?.turn == nil,
@@ -350,7 +362,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         }
       }
       if unchanged, !drifted { continue }
-      guard let decoded = MotionWire.decode(wire) else {
+      guard let decoded else {
         timelines.remove(id)
         states.removeValue(forKey: id)?.clear()
         continue
@@ -893,6 +905,12 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         ghost.backgroundColor = packedCGColor(basis.background)
         ghost.cornerRadius = fill.cornerRadius
         ghost.cornerCurve = fill.cornerCurve
+        if let path = shape?.path {
+          let mask = CAShapeLayer()
+          mask.frame = bounds
+          mask.path = path
+          ghost.mask = mask
+        }
         if let shape { shape.fillColor = nil } else { fill.backgroundColor = nil }
         source.render(in: context)
         if let shape { shape.fillColor = saved } else { fill.backgroundColor = saved }
