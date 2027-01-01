@@ -1,5 +1,10 @@
 //! The caret of a scrolled editor and the candidate window at it.
 use super::*;
+use crate::desktop::focus;
+
+fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+    glib::MainContext::default().block_on(future)
+}
 
 fn caret_window(
     port: &gtk4::ScrolledWindow,
@@ -30,7 +35,7 @@ fn caret_window(
 }
 
 #[gtk4::test]
-#[ignore = "requires a GTK display"]
+#[ignore = "requires an isolated X11 display with xdotool"]
 fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
     let frames = replies(note(), [Action::End]);
     for c in frames[0].controls.iter().filter(|c| c.kind == Kind::Field) {
@@ -114,6 +119,34 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
         // GTK's focus animation can restore the old offset on its next tick.
         wait_for_editor_frame(&window);
         check("focus after paint");
+
+        // A scroll that follows the caret's move wins.
+        cover(215.);
+        move_cursor(2);
+        axis.set_value(300.);
+        settle_composition();
+        assert_eq!(axis.value(), 300.);
+
+        // The field has the focus again when the window is active again. The view stays.
+        cover(215.);
+        let other = Window::builder().title("Other").build();
+        other.present();
+        block_on(focus::give(&other)).unwrap();
+        assert!(!editor.has_focus());
+        block_on(focus::give(&window)).unwrap();
+        assert!(editor.has_focus());
+        settle_composition();
+        wait_for_editor_frame(&window);
+        assert_eq!(axis.value(), 215.);
+
+        // `focus` clears the heading before the window is active.
+        block_on(focus::give(&other)).unwrap();
+        heading.grab_focus();
+        cover(215.);
+        scroll::reveal(&native.widget, true);
+        check("focus in an inactive window");
+        other.close();
+        block_on(focus::give(&window)).unwrap();
 
         heading.set_visible(false);
         cover(215.);
@@ -210,6 +243,26 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
     assert!((549.0..=551.0).contains(&axis.value()));
     assert!((163.0..=166.0).contains(&page.value()));
 
+    // Rows that were measured since carry the offset with the field, which GTK places in its next
+    // frame. That is no scroll.
+    cover(600.);
+    editor.set_position(1);
+    list.apply(&port(Some(Box::new(scroll::MountedRows {
+        bounds: (600, 1000),
+        shift: 200.,
+    }))));
+    list.content.move_(&native.widget, 420., 750.);
+    assert_eq!(axis.value(), 800.);
+    layout();
+    layout();
+    check();
+    list.apply(&port(Some(Box::new(scroll::MountedRows {
+        bounds: (400, 800),
+        shift: 0.,
+    }))));
+    list.content.move_(&native.widget, 420., 550.);
+    layout();
+
     cover(0.);
     c.title = "a".into();
     native.apply(c, 0, &mut Default::default());
@@ -241,6 +294,8 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
         .unwrap();
     viewport.scroll_to(&native.widget, None);
     editor.set_position(1);
+    // A busy app draws the next frame, which moves the animation on, before it shows the caret.
+    std::thread::sleep(Duration::from_millis(50));
     layout();
     check();
     let before = x.value();

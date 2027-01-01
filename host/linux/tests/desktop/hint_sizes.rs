@@ -112,11 +112,15 @@ fn caret(widget: &Widget) -> [i32; 2] {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_sized_hints_stand_where_chromium_has_them() {
+    let settings = gtk4::Settings::default().unwrap();
+    let animated = settings.is_gtk_enable_animations();
+    settings.set_gtk_enable_animations(false);
     let mut failures = Vec::new();
     // A window has room for eight rows of fields.
     for cases in [&CASES[..8], &CASES[8..]] {
         compare(cases, &mut failures);
     }
+    settings.set_gtk_enable_animations(animated);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -135,6 +139,9 @@ fn compare(cases: &[Case], failures: &mut Vec<String>) {
         }
     }
     let (_folder, shown) = show(&source);
+    // The display can make the window active between two pictures, and GTK then draws a ring around
+    // the field that has the focus.
+    gtk4::prelude::GtkWindowExt::set_focus(&shown.state.window, None::<&Widget>);
     for (i, case) in cases.iter().enumerate() {
         for (j, hint) in case.hints.iter().enumerate() {
             let id = format!("{i}/{j}");
