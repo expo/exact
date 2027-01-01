@@ -147,9 +147,10 @@ final class SessionView: UIView {{
     if refusesOpen {{ failure = "open refused" }}
     else {{ interactiveLocation = path }}
   }}
-  func open(_ path: String, launching: Bool) {{
-    precondition(superview == nil, "replacement opened on the old presenter")
-    openInteractive(path)
+  func open(_ path: String, launching: Bool, staging: Bool = false) {{
+    precondition(superview != nil, "viewport measured offscreen")
+    precondition(staging, "replacement presented before retirement")
+    openInteractive(path, staging: staging)
   }}
   func dispose() {{ disposed = true }}
 }}
@@ -359,7 +360,7 @@ struct LiveReloadCheck {{
 
 #[test]
 #[cfg(target_os = "macos")]
-fn linked_replacement_checks_each_digest_and_stages_before_open() {
+fn linked_replacement_checks_each_digest_and_stages_the_first_frame() {
     let device = exact_apple_tool::simulator::Simulator::named("linked-replacement").unwrap();
     check_reload(&device, true);
 }

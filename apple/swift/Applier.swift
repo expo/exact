@@ -796,7 +796,10 @@ final class SessionView: UIView {
       set { super.automationElements = newValue }
     }
   #endif
-  func open(_ location: String, launching: Bool = false, restoring record: NSUserActivity? = nil) {
+  func open(
+    _ location: String, launching: Bool = false, restoring record: NSUserActivity? = nil,
+    staging: Bool = false
+  ) {
     guard let session else { return }
     #if CLOCK && !RESIDENT
       if !wake.live {
@@ -829,6 +832,8 @@ final class SessionView: UIView {
       if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
     failure = nil
+    // Measure in the window, then keep the first frame off the previous session's presenter.
+    if staging { removeFromSuperview() }
     // A successful restore takes the first revision itself.
     if record.map(restoreWindowActivity) != true { take() }
     if let refusal { refuse(refusal) }

@@ -266,9 +266,7 @@ extension ScreenController {
       let next = sessions[index]
       if next.failure == nil {
         #if LINKED_LIVE
-          // Only the accepted session may attach navigation or present a sheet.
-          next.removeFromSuperview()
-          next.open(path, launching: true)
+          next.open(path, launching: true, staging: true)
         #else
           next.openInteractive(path, staging: true)
         #endif
