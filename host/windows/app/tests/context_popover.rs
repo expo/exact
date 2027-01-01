@@ -94,15 +94,17 @@ fn seeded_an_action_that_names_another_menu_opens_none() {
 }
 
 #[test]
-fn seeded_a_menu_stands_at_the_pointer_in_pixels_of_the_window() {
-    for (dpi, scale) in [(96, 1), (192, 2)] {
+fn seeded_a_menu_stands_at_the_layout_pixel_under_the_pointer() {
+    for (dpi, scale) in [(96, 1), (192, 2), (288, 3)] {
         let mut d = open(PAGE);
         let size = (SIZE.0 * scale as u32, SIZE.1 * scale as u32);
         send(&mut d, Input::Resize(size, dpi));
         show(&mut d);
         for pointer in [PointerType::Mouse, PointerType::Pen, PointerType::Touch] {
             let at = (30 * scale, 50 * scale);
-            send(&mut d, Input::Context(Some(at), Held::default(), pointer));
+            // The last pixel of the window in that layout pixel.
+            let last = (at.0 + scale - 1, at.1 + scale - 1);
+            send(&mut d, Input::Context(Some(last), Held::default(), pointer));
             let menu = d.popover().unwrap();
             assert_eq!(menu.across, (at.0, Edge::Near));
             assert_eq!(menu.down, (at.1, Edge::Near));

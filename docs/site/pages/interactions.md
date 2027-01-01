@@ -967,7 +967,7 @@ On iOS, a long press on selectable text opens the text selection menu. Keep `use
 
 On Android, a long press runs the closest `contextmenu` action, with the same numbers as on iOS, and opens the closest menu at the finger. It does not press a button under the finger. A scroll that begins first ends it. A right click does the same without the wait. Selectable text and an element with a `long-press(…)` gesture keep their own long press, and there only a right click opens the menu. TalkBack offers the long press under **Actions**, with the menu's `aria-label` as its name. A menu opened from TalkBack stands at the middle of the element. The Menu key and Shift+F10 open nothing, because buttons and rows cannot hold the keyboard focus on Android.
 
-On Windows, a right click, a held finger, the Menu key and Shift+F10 run the closest `contextmenu` action and open the closest menu that `contextPopover` names. A disabled element leaves the click to the one around it. A click on a text field inside the element opens the field's own menu and runs nothing, as on Linux. See [Open a menu with a right click](platforms/windows.md#open-a-menu-from-a-button).
+On Windows, a right click, a held finger, the Menu key and Shift+F10 run the closest `contextmenu` action and open the closest menu that `contextPopover` names. A disabled element leaves the click to the one around it. A click on a text field inside the element runs nothing, as on Linux. [Open a menu from a button](platforms/windows.md#open-a-menu-from-a-button) also shows a menu that opens with a right click.
 
 ### Open a menu at the pointer
 

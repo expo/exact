@@ -81,6 +81,8 @@ impl<'a> Menus<'a> {
         for node in plan.nodes.iter() {
             if bound(plan, &node, PropId::ContextPopover) {
                 match literal(plan, &node, PropId::ContextPopover) {
+                    // An empty name opens nothing.
+                    Some("") => {}
                     Some(id) => drop(menus.page.insert(id)),
                     None => menus.computed = true,
                 }
@@ -243,7 +245,8 @@ impl Report<'_> {
                 && !exact_core_plan::color_input(plan, node);
             let run = node.node_type == NodeType::Text as u8
                 && around(plan, node).any(|n| n.node_type == NodeType::Text as u8);
-            if field || run || icon || tip || self.in_menu(node) {
+            let closed = |n: &NodesRow| menu(plan, n) || hint(plan, n, &self.hints);
+            if field || run || icon || closed(node) || around(plan, node).any(|n| closed(&n)) {
                 Some(CONTEXT_PLACE)
             } else {
                 // An empty name opens nothing, also not the menu of an element around this one.
@@ -304,7 +307,7 @@ const CONTEXT: &str =
     "On Windows, give `contextPopover` the `id` of an element with `popover=\"auto\"` and `role=\"menu\"`. It does not open a panel or the menu of an icon in the notification area.";
 
 const CONTEXT_PLACE: &str =
-    "Windows opens no `contextPopover` on a text field, whose own menu opens there, on a `text` inside another `text`, on a hint, or on a button in a system menu or in the notification area. Put it on the element around the field or the outer `text`.";
+    "Windows opens no `contextPopover` on a text field, which has a menu of its own, on a `text` inside another `text`, on or in a hint or a system menu, or on an icon in the notification area. Put it on the element around the field or the outer `text`.";
 
 const TARGET: &str =
     "On Windows, give `showPopover`, `togglePopover` and `hidePopover` the `id` of an element with `popover=\"auto\"` or `popover=\"manual\"`. They do not act on the menu of an icon in the notification area.";

@@ -399,7 +399,7 @@ fn seeded_a_secondary_click_opens_a_menu_of_the_page() {
         let runner = admit(&page, &App::default());
         assert_eq!(runner.unwrap(), Runner::Standard, "{to}");
     }
-    let menu = "on a text field, whose own menu opens there";
+    let menu = "on a text field, which has a menu of its own";
     for (from, to, reason) in [
         (
             "contextPopover=\"actions\"",
@@ -423,6 +423,11 @@ fn seeded_a_secondary_click_opens_a_menu_of_the_page() {
             menu,
         ),
         (
+            "role=\"menu\"",
+            "role=\"menu\" contextPopover=\"actions\"",
+            menu,
+        ),
+        (
             "text \"Report\"",
             "button \"Icon\" -exact-menu=\"status\" popovertarget=\"actions\"",
             "of its own",
@@ -433,4 +438,24 @@ fn seeded_a_secondary_click_opens_a_menu_of_the_page() {
         let message = refused(&plan(&page));
         assert!(message.contains(reason), "{to}: {message}");
     }
+    // No click arrives on a hint, on an icon in the notification area or in the menu of one.
+    for rest in [
+        "button \"Save\" interestfor=\"tip\"\n        column id=\"tip\" popover=\"hint\" HERE:\n          text \"Saves\"",
+        "button \"Save\" interestfor=\"tip\"\n        column id=\"tip\" popover=\"hint\":\n          text \"Saves\" HERE",
+        "button \"Save\" interestfor=\"tip\"\n        column id=\"tip\" popover=\"manual\" role=\"tooltip\":\n          text \"Saves\" HERE",
+        "button \"Icon\" -exact-menu=\"status\" popovertarget=\"tray\" HERE\n        column id=\"tray\" popover=\"auto\" role=\"menu\":\n          button \"Hide\"",
+        "button \"Icon\" -exact-menu=\"status\" popovertarget=\"tray\"\n        column id=\"tray\" popover=\"auto\" role=\"menu\":\n          button \"Hide\" HERE",
+    ] {
+        let page = PAGE.replacen("text \"Report\"", rest, 1);
+        let runner = admit(&plan(&page.replace(" HERE", "")), &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{rest}");
+        let page = page.replace("HERE", "contextPopover=\"actions\"");
+        let message = refused(&plan(&page));
+        assert!(message.contains(menu), "{rest}: {message}");
+    }
+    // An empty name opens nothing, so it is no opener of a menu with a computed `id`.
+    let page = PAGE.replace("\"actions\":", "\"\":");
+    let page = page.replace("id=\"actions\"", "id=name");
+    let message = refused(&plan(&page));
+    assert!(message.contains("name it in a button's"), "{message}");
 }
