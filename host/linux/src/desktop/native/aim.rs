@@ -753,6 +753,25 @@ impl Clicks {
         self.detail.set(count);
     }
 
+    /// Hear the drag of a press, or the gesture that takes the press from this one. Either starts
+    /// the count again.
+    pub fn moved(&self, gesture: &gtk4::GestureClick) {
+        let mut tally = self.tally.take();
+        let at = gesture.current_event().and_then(|event| event.position());
+        if let Some((widget, at)) = gesture.widget().zip(at) {
+            tally.stay(at, widget.settings().gtk_double_click_distance());
+            self.tally.set(tally);
+        }
+    }
+
+    /// Count the clicks of a gesture.
+    pub fn follow(self: &Rc<Self>, gesture: &gtk4::GestureClick) {
+        let [pressed, moved, lost] = [(); 3].map(|()| self.clone());
+        gesture.connect_pressed(move |gesture, _, _, _| pressed.pressed(gesture));
+        gesture.connect_update(move |gesture, _| moved.moved(gesture));
+        gesture.connect_cancel(move |gesture, _| lost.moved(gesture));
+    }
+
     pub fn release(&self, gesture: &gtk4::GestureClick, widget: &Widget) -> Option<MouseRelease> {
         use gdk::EventType;
         let event = gesture.current_event()?;
@@ -770,8 +789,7 @@ impl Clicks {
 fn release_reader(button: &Widget) -> Result<impl Fn() -> Option<MouseRelease>, String> {
     let gesture = click(button).ok_or("button has no click gesture")?;
     let clicks = Rc::<Clicks>::default();
-    let presses = clicks.clone();
-    gesture.connect_pressed(move |gesture, _, _, _| presses.pressed(gesture));
+    clicks.follow(&gesture);
     let gesture = gesture.downgrade();
     Ok(move || {
         let gesture = gesture.upgrade()?;

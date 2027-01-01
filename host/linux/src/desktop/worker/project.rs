@@ -247,8 +247,8 @@ pub(super) fn project<const MOTION: bool>(
     let mut controls = Vec::new();
     let mut delegated = std::collections::HashSet::new();
     let mut groups = HashMap::new();
-    // The last button that holds something.
-    let mut last_button: Option<(u32, crate::Rect)> = None;
+    // The buttons that hold something.
+    let mut buttons = HashMap::<u32, crate::Rect>::new();
     let mut unsupported = None;
     let mut unread = None;
     let mut movers = std::collections::HashSet::new();
@@ -861,9 +861,10 @@ pub(super) fn project<const MOTION: bool>(
                 let plain = role == Role::None || native::structure(role).is_none() && !offers(node);
                 // A box without a look of its own still takes the pointer where the element around it
                 // does not: outside its button, and in an element that ignores the pointer.
-                let outside = |(button, area): (u32, crate::Rect)| {
+                let outside = || {
                     let mut around = std::iter::successors(Some(node), |&id| scene.parent(id));
-                    area.intersect(rect) != rect && around.any(|id| id == button)
+                    let button = around.find_map(|id| buttons.get(&id));
+                    button.is_some_and(|area| area.intersect(rect) != rect)
                 };
                 let ignored = || {
                     let around = scene.parent(node).and_then(|id| companion.node(id));
@@ -871,7 +872,7 @@ pub(super) fn project<const MOTION: bool>(
                 };
                 widens = passive
                     && !meta.pointer_ignored
-                    && (last_button.is_some_and(outside) || ignored());
+                    && (!buttons.is_empty() && outside() || ignored());
                 passive &= !widens;
                 if passive && !holds && plain {
                     return false;
@@ -955,7 +956,7 @@ pub(super) fn project<const MOTION: bool>(
             };
             groups.insert(node, (target, rect, hidden, within));
             if kind == Kind::Pressable {
-                last_button = Some((node, rect));
+                buttons.insert(node, rect);
             }
             // Shift the port while keeping children relative to its original origin.
             if let Some((_, amount)) = host.nav.expand.iter().find(|(id, _)| *id == node) {

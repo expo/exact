@@ -889,7 +889,7 @@ export async function engine({
 // part of the translation. A scale and a rotation keep the centre.
 function centerOf(el) {
   const rect = el.getBoundingClientRect(), shift = getComputedStyle(el).translate.match(/calc\([^)]*\)|\S+/g);
-  const pixels = axis => { const at = /(-?) ?([\d.]+)px/.exec(shift[axis]); return at ? +(at[1] + at[2]) : 0; };
+  const pixels = axis => { const at = /(-?) ?([\d.]+(?:e-\d+)?)px/.exec(shift?.[axis]); return at ? +(at[1] + at[2]) : 0; };
   return [rect.left + rect.width / 2 - pixels(0), rect.top + rect.height / 2 - pixels(1)];
 }
 /*}else{*//*}center*/

@@ -303,6 +303,8 @@ test('a pinch keeps the point between the fingers, and cx and cy move it from th
     near(await pinch('middle', [0, 0]), [0, 0]);
     near(await pinch('middle', [-40, -20]), [40, 20]);
     near(await pinch('moved', [-40, -20]), [40, 20]);
+    // The computed value is 3.5e-07px.
+    near(await pinch('hair', [-40, -20]), [40, 20]);
     near(await pinch('origin', [-40, -20]), [140, 50]);
   }, 'chromium', `component App:
   state said = ""
@@ -313,6 +315,7 @@ test('a pinch keeps the point between the fingers, and cx and cy move it from th
       text said
       ${photo('middle', 'photo-transform', '')}
       ${photo('moved', 'photo-transform', 'translate="10% 12px"')}
+      ${photo('hair', 'photo-transform', 'translate="0.00000035px 12px"')}
       ${photo('origin', 'photo-transform(cx=100, cy=30)', '')}
 `);
 });

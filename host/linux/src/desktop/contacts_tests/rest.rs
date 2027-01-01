@@ -13,6 +13,9 @@ const OUTSIDE: &str = r##"component App:
           text "Below"
         button press=hear("plain") appearance="none" padding=0 position="relative" width=100 height=60:
           text "Plain"
+          link aria-label="More" href="https://example.com" position="absolute" left=0 top=50 width=10 height=10:
+            box width=4 height=4 background-color="#dddddd"
+            box width=4 height=4 background-color="#dddddd"
           box position="absolute" left=250 top=0 width=60 height=60:
             text "Out"
       box position="relative" width=400 height=60:
@@ -531,7 +534,7 @@ const PASSED: &str = r##"component App:
     column width=400 height=400:
       text "Page"
       box width=200 height=60 pointer-events="none" hover=over("box"):
-        box width=100 height=30 pointer-events="auto" background-color="#dddddd"
+        box width=100 height=30 pointer-events="auto"
       button "Open" commandfor="card" command="show-modal" width=100 height=30
       text `Log ${log}.`
       dialog id="card" aria-label="Card" pointer-events="none" hover=over("dialog"):
@@ -543,7 +546,7 @@ async fn use_passed() {
     let hand = Hand::opened("Page").await;
     let top = native::aim::bounds(&labelled(hand.0.upcast_ref(), "Page").unwrap()).unwrap();
     let top = top.y() + top.height();
-    // The box itself lets the pointer through, and its child does not.
+    // The box itself lets the pointer through, and its child, which has no paint, does not.
     at(&hand, top, [150., 45.], &[]).await;
     at(&hand, top, [50., 15.], &[]).await;
     logs(&hand, "box true; ").await;
@@ -632,6 +635,85 @@ async fn use_moved() {
     click(&tap).await;
     logs(&hand, "1; 2; 1; ").await;
     hand.0.close();
+}
+
+const DRAGGED: &str = r##"component App:
+  state log = ""
+  action tap(e: MouseEvent):
+    log = `${log}${e.detail}; `
+  view:
+    column width=400 height=400:
+      text "Plain words" font-size=32
+      button "Tap" press=tap width=200 height=60
+      view role="option" aria-selected=false press=tap width=200 height=60:
+        text "Box"
+      label width=240:
+        text "Agree" width=130
+        input type="checkbox" press=tap width=30 height=30
+      text `Log ${log}.`
+"##;
+
+async fn use_dragged() {
+    let hand = Hand::opened("Plain words").await;
+    let settings = gtk4::Settings::default().unwrap();
+    settings.set_gtk_double_click_time(5000);
+    // GTK joins the motions of one frame, so wait for each.
+    let seen = Rc::new(Cell::new([0.; 2]));
+    let motion = gtk4::EventControllerMotion::new();
+    motion.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let sees = seen.clone();
+    motion.connect_motion(move |_, x, y| sees.set([x as f32, y as f32]));
+    let page = native::aim::viewport(&hand.0).unwrap();
+    page.add_controller(motion);
+    let moves = async |to: [f32; 2]| {
+        at(&hand, 0., to, &[]).await;
+        let near = |i: usize| (seen.get()[i] - to[i]).abs() < 2.;
+        hand.eventually(|_| near(0) && near(1)).await;
+    };
+    let mut log = String::new();
+    // A drag on the words of the label selects them.
+    for (name, x) in [("Tap", 5.), ("Box", 5.), ("Agree", 170.)] {
+        let words = labelled(hand.0.upcast_ref(), name).unwrap();
+        let corner = native::aim::bounds(&words).unwrap();
+        let place = [corner.x() + x, corner.y() + 5.];
+        moves(place).await;
+        hand.run(&["mousedown", "1"]).await;
+        moves([place[0] + 30., place[1]]).await;
+        moves(place).await;
+        hand.run(&["mouseup", "1"]).await;
+        log += "1; ";
+        logs(&hand, &log).await;
+        for count in ["1; ", "2; "] {
+            hand.run(&["click", "1"]).await;
+            log += count;
+            logs(&hand, &log).await;
+        }
+    }
+    let words = labelled(hand.0.upcast_ref(), "Plain words").unwrap();
+    let corner = native::aim::bounds(&words).unwrap();
+    let label = words.downcast::<Label>().unwrap();
+    let place = [corner.x() + 5., corner.y() + 15.];
+    moves(place).await;
+    hand.run(&["mousedown", "1"]).await;
+    moves([place[0] + 60., place[1]]).await;
+    hand.eventually(|_| label.selection_bounds().is_some())
+        .await;
+    moves(place).await;
+    hand.run(&["mouseup", "1"]).await;
+    hand.run(&["click", "1"]).await;
+    glib::timeout_future(std::time::Duration::from_millis(200)).await;
+    assert_eq!(label.selection_bounds(), None, "a click after a drag");
+    hand.run(&["click", "1"]).await;
+    hand.eventually(|_| label.selection_bounds() == Some((0, 5)))
+        .await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_drag_out_and_back_starts_the_count_of_clicks_again_in_a_real_window() {
+    let name = "contacts::tests::rest::seeded_a_drag_out_and_back_starts_the_count_of_clicks_again_in_a_real_window";
+    in_window(name, contract::compile(DRAGGED).unwrap(), use_dragged());
 }
 
 #[test]

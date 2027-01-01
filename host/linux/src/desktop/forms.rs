@@ -60,6 +60,17 @@ pub(super) fn label_click(row: &Widget) {
         }
         start.set(input.map(|w| w.downgrade()));
     });
+    let held = pressed.clone();
+    let moved = move |click: &gtk4::GestureClick, _: Option<&_>| {
+        let input = held.take();
+        let widget = input.as_ref().and_then(|w| w.upgrade());
+        if let Some(state) = widget.as_ref().and_then(label_press) {
+            state.clicks.moved(click);
+        }
+        held.set(input);
+    };
+    click.connect_update(moved.clone());
+    click.connect_cancel(moved);
     click.connect_released(move |click, _, x, y| {
         let Some(input) = pressed.take().and_then(|w| w.upgrade()) else {
             return;

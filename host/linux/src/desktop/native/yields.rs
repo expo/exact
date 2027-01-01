@@ -212,7 +212,11 @@ pub(in crate::desktop) fn watch(window: &Window) {
         let button = event.downcast_ref::<gdk::ButtonEvent>();
         let primary = touch || button.is_some_and(|button| button.button() == 1);
         let held = || primary && quiet.borrow().as_ref().is_some_and(|q| q.finger == finger);
-        if let (ButtonRelease, Some(at)) = (event.event_type(), event.position()) {
+        let drags = event.event_type() == MotionNotify
+            && event
+                .modifier_state()
+                .contains(gdk::ModifierType::BUTTON1_MASK);
+        if let Some(at) = event.position().filter(|_| drags) {
             let mut tally = clicks.take();
             let settings = events.widget().map(|w| w.settings());
             let distance = settings.map_or(0, |s| s.gtk_double_click_distance());
