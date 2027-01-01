@@ -547,10 +547,10 @@ export function serve(port, root, seen = () => {}) {
 }
 /** Refuses protected output directories; all paths must already be canonical, and any .git entry counts. */
 export function assertOutputDirectory(dist, tree, home, hasGit) {
-  assert(localName(dist, tree) === null && dist !== home && dirname(dist) !== dist && !hasGit, `protected delivery directory ${dist}; fix: choose a dedicated page output directory outside these protected locations`);
+  const containsTree = localName(dist, tree) !== null;
+  assert(!containsTree && dist !== home && dirname(dist) !== dist && !hasGit, `protected delivery directory ${dist}; fix: choose a dedicated page output directory outside these protected locations`);
 }
 
-// LLP 1183.011 B10 adds 12 retirement lines. B9 adds 7 for typed refusals and 14 for capacity signals.
 export const runtimeCeilings = {
   host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19 + 8 + 12 + 7 + 14 + 10 + 10 + 73 + 9 + 10,
   shipped: 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19 + 12 + 4 + 73 + 8 + 1 + 12 + 7 + 14 + 28 + 10 + 86 + 78 + 73 + 10,
