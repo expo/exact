@@ -538,8 +538,9 @@ async fn use_groups() {
         let x = px + (place.x() + place.width() / 2.) as i32 + dx as i32;
         let y = py + (place.y() + place.height() / 2.) as i32 + dy as i32;
         let [x, y] = [x, y].map(|v| v.to_string());
-        hand.run(&["mousemove", "--window", "%1", &x, &y, "click", "1"])
-            .await;
+        hand.run(&["mousemove", "--window", "%1", &x, &y]).await;
+        hand.drawn().await;
+        hand.run(&["click", "1"]).await;
     };
     opened().await;
     let shown = [

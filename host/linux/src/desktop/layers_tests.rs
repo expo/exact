@@ -214,14 +214,19 @@ impl Hand {
     }
 
     /// Move the pointer to a part of the width of `widget`, and then do the rest.
+    /// GTK follows the pointer once in a frame, and gives a press that comes before it to the
+    /// widget at the old place.
     pub async fn over(&self, widget: &Widget, across: f32, then: &[&str]) {
         self.drawn().await;
         let [x, y, w, h] = bounds(widget, &self.0).unwrap();
         let (dx, dy) = self.0.surface_transform();
         let x = (x + (w as f32 * across) as i32 + dx as i32).to_string();
         let y = (y + h / 2 + dy as i32).to_string();
-        self.run(&[&["mousemove", "--window", "%1", &x, &y], then].concat())
-            .await;
+        self.run(&["mousemove", "--window", "%1", &x, &y]).await;
+        if !then.is_empty() {
+            self.drawn().await;
+            self.run(then).await;
+        }
     }
 
     /// Wait for the next frame. A change of the page moves its boxes only then.
