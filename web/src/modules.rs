@@ -1273,6 +1273,12 @@ pub(crate) fn shows_picked(plan: &Plan) -> bool {
         && (computes(plan, PropId::ImageSource) || computes(plan, PropId::Src))
 }
 
+/// Whether a package reads the pictures that `pickFiles` returns.
+pub(crate) fn reads_picked(plan: &Plan) -> bool {
+    let mut rows = plan.modules.iter();
+    plan.facts.modules.file_picker && rows.any(|m| plan.str(m.package) == vision::PACKAGE_ID)
+}
+
 /// Whether a player can show a clip that the page has recorded.
 pub(crate) fn plays_clips(plan: &Plan) -> bool {
     let stops = |name| [media::STOP, media::STOP_VIDEO].contains(&name);

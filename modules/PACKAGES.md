@@ -804,6 +804,9 @@ the quality to 0.75 and then the size until the file fits, and gives
 `OperationError` if it cannot. To send part of a photo, pass a `crop`
 measured like the boxes of the detectors. A number out of range gives `invalidArgument`.
 
+On the web, `image` can also be the `blob:` address that
+[`pickFiles`](../web/DATA.md) returns, until the page revokes it. `cropImage` takes it too.
+
 The web refuses pictures over 64 megapixels with `InvalidStateError`, and HEIC
 photos in a browser that cannot show them.
 

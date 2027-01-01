@@ -560,8 +560,8 @@ fn prepare_inner(
     {
         collected.head_sources.pictures();
     }
-    if commands::selected(&plan).model_send {
-        // A file that the page made has a `blob:` URL.
+    if commands::selected(&plan).model_send || modules::reads_picked(&plan) {
+        // A file that the page made or a person picked has a `blob:` URL.
         collected.head_sources.connect(&["blob:".into()]);
     }
     world::link_host_records(&mut plan, standalone && snapshot.is_none());
