@@ -148,6 +148,7 @@ final class SessionView: UIView {{
     else {{ interactiveLocation = path }}
   }}
   func open(_ path: String, launching: Bool, staging: Bool = false) {{
+    precondition(!launching, "replayed a cold launch during reload")
     precondition(superview != nil, "viewport measured offscreen")
     precondition(staging, "replacement presented before retirement")
     openInteractive(path, staging: staging)

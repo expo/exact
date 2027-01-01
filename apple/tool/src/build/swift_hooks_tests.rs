@@ -1455,6 +1455,21 @@ fn linked_live_hosts_select_the_reloader_and_keep_the_bundled_launch_path() {
             in_app_abi: true,
             ..SwiftHooks::default()
         };
+        use crate::build::{core_product::Selected, BuildAction};
+        let mut host = Selected::of(&BuildAction::LinkInteractive(std::path::Path::new("out")));
+        let mut files = Vec::new();
+        let mut header = String::new();
+        hooks.link_saves(&mut host, true, &mut files, &mut header);
+        let has = |name: &str| files.iter().any(|file| file.ends_with(name));
+        assert_eq!(has("LiveReload.swift"), linked_live);
+        assert_eq!(has("SimulatorSaves.swift"), !linked_live);
+        assert_eq!(header.contains("exact_phone_save"), !linked_live);
+        assert_eq!(
+            host.config
+                .product_rustflags()
+                .contains(&"exact_phone_saves"),
+            !linked_live
+        );
         let flags = swift_link::host_defines(&hooks, &Default::default());
         assert_eq!(
             flags

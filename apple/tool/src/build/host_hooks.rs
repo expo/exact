@@ -23,6 +23,24 @@ impl SwiftHooks {
         self.press_caps = reads("MouseEvent", caps);
     }
 
+    pub(in crate::build) fn link_saves(
+        &self,
+        own: &mut crate::build::core_product::Selected,
+        saves: bool,
+        sources: &mut Vec<std::path::PathBuf>,
+        header: &mut String,
+    ) {
+        if self.linked_live {
+            sources.swift(true, "development/LiveReload");
+        } else if own.phone || saves {
+            own.config.uikit.simulator_saves = saves;
+            sources.swift(true, "phone/SessionSaves");
+            let client = swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves");
+            sources.swift(true, client);
+            *header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
+        }
+    }
+
     pub(in crate::build) fn link_focus_pairs(
         &self,
         files: &mut Vec<std::path::PathBuf>,

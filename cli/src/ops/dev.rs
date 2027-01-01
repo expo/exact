@@ -621,7 +621,7 @@ struct IosRunner {
     modules: ios::Modules,
     watch: interactive::WatchApp,
     current_dir: Option<PathBuf>,
-    /// What the running app was built into.
+    /// The last launch, acknowledged socket save or approval for the HTTP poller.
     running: Option<String>,
     installed: Option<InstalledAppCode>,
     /// What `app.rs` was last compiled from. Some files can lie outside the app.
@@ -959,7 +959,12 @@ impl IosRunner {
                     match result {
                         Ok(()) => {
                             self.follow_watch(&sim, &bundle);
-                            eprintln!("exact dev (iOS): published the save in place [pid {pid}]");
+                            let status = if live.is_some() {
+                                "approved the save for HTTP reload"
+                            } else {
+                                "published the save in place"
+                            };
+                            eprintln!("exact dev (iOS): {status} [pid {pid}]");
                             return Ok(());
                         }
                         Err(why) if self.preview.is_some() => {

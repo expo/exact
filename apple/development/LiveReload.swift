@@ -266,7 +266,7 @@ extension ScreenController {
       let next = sessions[index]
       if next.failure == nil {
         #if LINKED_LIVE
-          next.open(path, launching: true, staging: true)
+          next.open(path, launching: false, staging: true)
         #else
           next.openInteractive(path, staging: true)
         #endif

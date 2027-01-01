@@ -1352,5 +1352,14 @@ component Display(value: string):
         .unwrap();
         runner.reload(None).unwrap();
         assert_ne!(runner.launched_pid, Some(pid));
+        if !standalone {
+            fs::create_dir(module.join("ios/Frameworks")).unwrap();
+            runner.reload(None).unwrap();
+            assert!(runner.edit_key.is_none() && runner.listener.is_none());
+            let uncacheable = runner.launched_pid.unwrap();
+            fs::write(&entry, source).unwrap();
+            runner.reload(None).unwrap();
+            assert_ne!(runner.launched_pid.unwrap(), uncacheable);
+        }
     }
 }

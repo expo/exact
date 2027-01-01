@@ -1216,15 +1216,9 @@ pub(super) fn link(
         );
         push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
-        own.config.uikit.simulator_saves = saves;
-        if hooks.linked_live {
-            sources.swift(true, "development/LiveReload");
-        } else if own.phone || saves {
+        hooks.link_saves(&mut own, saves, &mut sources, &mut header);
+        if own.phone || own.config.uikit.simulator_saves {
             reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
-            sources.swift(true, "phone/SessionSaves");
-            let client = swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves");
-            sources.swift(true, client);
-            header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
         }
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
