@@ -261,7 +261,8 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** Opens a published app whose server also has the converted uploads. An `embedded` app comes from another origin. */
+const policy = origin => `default-src 'none'; script-src 'nonce-page' ${origin} 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src ${origin} blob:; worker-src blob: ${origin}`;
+/** Opens a published app whose server also has the converted uploads. An `embedded` app comes from another origin, to a page with the policy of web/REFERENCE.md. */
 async function opened({ site, embedded }, check) {
   const publication = embedded ? null : staticPublication(site), slow = [], requests = [];
   const store = embedded && Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request =>
@@ -278,8 +279,8 @@ async function opened({ site, embedded }, check) {
       return void response.write('exact');
     }
     if (name) return void response.end(readFileSync(join(dir, 'models', name)));
-    if (embedded) return void response.writeHead(200, { 'content-type': 'text/html' }).end(
-      `<!doctype html><main></main><script type="module">import { mount } from '${store.url}index.js'; mount(document.querySelector('main'), { shadow: false });</script>`);
+    if (embedded) return void response.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': policy(store.url.origin) }).end(
+      `<!doctype html><main></main><script type="module" nonce="page">import { mount } from '${store.url}index.js'; mount(document.querySelector('main'), { shadow: false });</script>`);
     return serveStatic(site, request, response, null, null, publication);
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));

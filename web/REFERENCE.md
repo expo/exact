@@ -305,7 +305,8 @@ reads and the origin of `index.js` if the app has several languages, a shader or
 game, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
 such as one with a `gesture` or a game with sound. On another origin than the page,
 every game needs `'wasm-unsafe-eval'` and `worker-src blob: https://cdn.example`,
-because its worker has the policy of the page.
+because its worker has the policy of the page. If the game loads a `.glb` file that
+a person chooses, add `blob:` to `connect-src`.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to

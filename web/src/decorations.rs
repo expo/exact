@@ -136,7 +136,7 @@ pub(crate) fn emit(plan: &Plan, js: &mut String) {
             let marks = choose(
                 labels,
                 "for(const [mark,[,highlight]] of paintedRanges)highlight.delete(mark);",
-                "for(const marks of CSS.highlights?.values()??[])for(const mark of marks)if(r.contains(mark.field??mark.startContainer))marks.delete(mark);",
+                "for(const [name,marks] of CSS.highlights??[])if(name.startsWith('exact-'))for(const mark of marks)if(r.contains(mark.field??mark.startContainer))marks.delete(mark);",
             );
             js.push_str(&format!(
                 "r.addEventListener('exact-retire',()=>{{{marks}}});"

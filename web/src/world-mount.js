@@ -63,6 +63,9 @@ function gameStatus(name,pending,error){
     delay=Math.min(2000,delay*2);
   }
 }/*}else{*//*}late*/
+/*beside{*/function gameForget(state){
+  for(const address of state.starts?.splice(0)??[])URL.revokeObjectURL(address);
+}/*}else{*//*}beside*/
 function gameOpen(id,name){
   if(gameHandles.has(id))return;
   const canvas=worldMounted.get(id);
@@ -132,7 +135,7 @@ function gameOpen(id,name){
         },
         onError:report,onRefused:report
       });
-      if(!current()){handle.close();return;}
+      if(!current()){/*beside{*/gameForget(state);/*}else{*//*}beside*/handle.close();return;}
       state.handle=handle;
       /*values{*/if(canvas._gameValues)handle.values(canvas._gameValues);/*}else{*//*}values*/
       if(await handle.ready&&current()){
@@ -179,6 +182,7 @@ function gameOpen(id,name){
         /*metrics{*/if(current())state.sizeObserver=gameObserveSize(canvas,name,current);/*}else{*//*}metrics*/
       }
     }catch(error){
+      /*beside{*/gameForget(state);/*}else{*//*}beside*/
       if(!current())return;
       wrapper.inert=inert;
       if(!error?.reported)report(error);
@@ -193,7 +197,7 @@ function gameClose(id){
   /*metrics{*/state.sizeObserver?.disconnect();/*}else{*//*}metrics*/
   /*shortcuts{*/state.releaseShortcuts?.();/*}else{*//*}shortcuts*/
   state.handle?.close();
-  /*beside{*/state.starts?.forEach(address=>URL.revokeObjectURL(address));/*}else{*//*}beside*/
+  /*beside{*/gameForget(state);/*}else{*//*}beside*/
   /*ask{*/state.leave?.('the canvas left the page');/*}else{*//*}ask*/
   /*models{*/state.models?.forEach(turn=>turn.abort());/*}else{*//*}models*/
   queueMicrotask(()=>{

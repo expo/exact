@@ -514,9 +514,10 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
         });
         // The page around an embedded app can be on another origin. A browser starts no worker from
         // there, but a worker of the page can import one. WebKit can read the address of that worker
-        // after its constructor returns, so it stays until the game closes. A shader has no worker.
-        let beside = plan.facts.route_options.embedded
-            && bundles.keys().any(|name| !shader::is(name));
+        // after its constructor returns, so it stays until the game fails or closes. A shader
+        // has no worker.
+        let beside =
+            plan.facts.route_options.embedded && bundles.keys().any(|name| !shader::is(name));
         let mount = select_template(include_str!("world-mount.js"), "beside", beside);
         let mount = select_template(&mount, "metrics", metrics);
         let mount = select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
