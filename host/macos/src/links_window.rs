@@ -238,7 +238,8 @@ struct MacPickerFocus {
     }
 
     // A child can save its initial viewport. Defer both the URL and the default route.
-    let opens = !selected.worker_engine && !selected.viewport;
+    let opens =
+        !selected.worker_engine && !selected.viewport && !selected.archive_plan.native_measure;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
     let local = selected.shared_app && local_origin;
     let routes = selected.protocol_handlers && (windows || local_origin);

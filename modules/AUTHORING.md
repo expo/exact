@@ -4981,6 +4981,51 @@ test "Both pages stay live":
   expect sent packets times == 2
 ```
 
+**Save a snapshot in a device collection.** In a hostless test, use the
+same `revisions` function to show a live log beside saved entries. The
+write copies the labels at the time of the tap. Later frames update the
+log and leave the saved entry alone.
+
+```contract
+type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+type Batch = { label: string, next: string? }
+component App:
+  resource log = revisions("notes", cursor)
+    pages cursor: string
+    next batch => batch.next
+    limit 2
+    as shape Batch
+  action older:
+    more log
+  action save:
+    write notes.add(Note(title=log.map(p => p.label).join(", ")))
+  view:
+    column:
+      text log.map(p => p.label).join(", ") testId="log"
+      button "Older" press=older testId="older"
+      button "Save snapshot" press=save testId="save"
+      list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title testId="snapshot"
+```
+
+```contract-test
+test "A saved snapshot stays unchanged as both pages advance":
+  answer events "packets" with [at 0 {"room":"any","body":"KQ=="}, at 100 {"room":"any","body":"Kg=="}]
+  expect text "log" == "recent 41"
+  tap "older"
+  expect text "log" == "recent 41, older 41"
+  tap "save"
+  clock +100
+  expect text "log" == "recent 42, older 42"
+  expect text "snapshot" == "recent 41, older 41"
+  expect sent packets.0.room == "notes/older"
+  expect sent packets times == 2
+```
+
 ### Approve Android library declarations
 
 Create `android/AndroidManifest.xml` at the app root. Copy the declarations
@@ -6785,14 +6830,31 @@ height automatic. Pass `measureAtWidth` to the generated Swift factory.
 For example, a UIKit label with a string prop named `note` can wrap like this.
 
 ```swift
-Note.factory(measureAtWidth: { width, props in
+Note.factory(measureAtWidth: { width, props, traits in
   let label = UILabel()
   label.numberOfLines = 0
   label.text = props.note
+  let base = UIFont.systemFont(ofSize: 14)
+  label.font = UIFontMetrics.default.scaledFont(for: base, compatibleWith: traits)
   let size = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
   return (ceil(size.height), nil)
 }) { _, events in Note(events: events) }
 ```
+
+The third argument is the hosting view’s `UITraitCollection` on iOS,
+including overrides inherited from a parent controller. Use it with
+`UIFontMetrics` for a custom font. On macOS the argument is the hosting
+view’s effective `NSAppearance`. You can omit the argument. Exact makes
+the same traits or appearance current for either form of the callback
+using [performAsCurrent](https://developer.apple.com/documentation/uikit/uitraitcollection/performascurrent(_:))
+or [performAsCurrentDrawingAppearance](https://developer.apple.com/documentation/appkit/nsappearance/performascurrentdrawingappearance(_:)).
+A detached control still has its own environment.
+
+On iOS 18 and later, [UIKit tracks the traits the callback reads](https://developer.apple.com/documentation/uikit/automatic-trait-tracking).
+A change to content size category, legibility weight, display scale, layout
+direction or either size class invalidates the offers that used it. Older
+systems refresh on any of those changes. AppKit refreshes when the effective
+appearance changes. You can leave these system settings out of your props.
 
 The main actor can ask at several widths before creating or updating the
 widget. Use the current props and a detached sizing control. Leave the live
