@@ -216,6 +216,8 @@ pub(crate) fn check(
         supplied.push(pkg.root.join(dir));
     }
     if lang == Language::Rust {
+        // The generated screenshot provider uses exact-fs and exact-grants.
+        supplied.extend([pkg.root.join("fs"), pkg.root.join("grants")]);
         if let Some(home) = std::env::var_os("CARGO_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::home_dir().map(|p| p.join(".cargo")))
@@ -227,21 +229,27 @@ pub(crate) fn check(
         .iter()
         .filter_map(|p| p.canonicalize().ok())
         .collect();
-    let contract: BTreeSet<_> = pkg
-        .plans
-        .into_iter()
-        .flat_map(|p| &p.contract_files)
-        .filter_map(|p| p.canonicalize().ok())
-        .collect();
     let config = code_config::manifest_path(folder);
-    let manifest = config.canonicalize().ok();
+    // Other drivers append the manifest and Contract files for live reload.
+    // Cargo only lists them when the author embeds their bytes.
+    let mut watched = BTreeSet::new();
+    if lang != Language::Rust {
+        watched.extend(config.canonicalize().ok());
+        if let Some(plans) = pkg.plans {
+            watched.extend(
+                plans
+                    .contract_files
+                    .iter()
+                    .filter_map(|p| p.canonicalize().ok()),
+            );
+        }
+    }
     for file in files {
         let Ok(path) = file.canonicalize() else {
             continue;
         };
         if selected.contains(&path)
-            || manifest.as_ref() == Some(&path)
-            || contract.contains(&path)
+            || watched.contains(&path)
             || crate::is_system_path(&path)
             || supplied.iter().any(|p| path.starts_with(p))
         {

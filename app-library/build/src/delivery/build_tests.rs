@@ -51,6 +51,17 @@ fn check_build(lang: Language) {
         plans: Some(&plans),
     };
     if lang == Language::Rust {
+        fs::write(
+            &source,
+            format!(r#"{text}const _: &str = include_str!("app.contract");"#),
+        )
+        .unwrap();
+        let why = package.build_all(false).err().expect("embedded page");
+        assert!(
+            why.contains("app.contract") && why.contains("code.inputs"),
+            "{why}"
+        );
+        fs::write(&source, &text).unwrap();
         fs::write(app.join("app.json"), "{}").unwrap();
         let why = package
             .build_all(false)
