@@ -1113,13 +1113,20 @@ fn style_value(
         });
         if let Some((span, member)) = offending {
             if let Some(member) = member {
+                // A forwarded prop can carry the caller's span. Keep the
+                // binding's location for a whole value and the arm's for a choice.
+                let span = if span == style_input(&a.value).span() {
+                    a.span
+                } else {
+                    span
+                };
                 return err(
                     "lower-attr-type",
                     format!(
                         "`{}` takes a number. Map the string enum member {member:?} to a numeric value.",
                         a.name
                     ),
-                    a.span,
+                    span,
                 );
             }
             return err(
