@@ -298,7 +298,11 @@ fn use_contexts<'a>(
                 out.entry(name.as_str())
                     .or_default()
                     .push((*span, chain, context, bad_kind));
-                at.bad |= around.scrolled.in_list(name);
+                let window = around.scrolled.in_window(name);
+                let sections = around.scrolled.in_sections(name);
+                at.bad |= around.scrolled.in_list(name) || sections && !window;
+                // A timed component keeps its frame, as in a windowed list without the call.
+                at.cell |= sections && window;
                 if around.scrolled.in_window(name) {
                     (at.plain, at.windowed) = (false, true);
                 }
@@ -457,7 +461,7 @@ impl<'a> Around<'a> {
             }),
             scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
             scrolled: Scrolled::new(file, web.is_none()),
-            grouped: holding(components, crate::components_frames::grouped_sections),
+            grouped: holding(components, crate::components_frames::styled_list),
             readouts: holding(components, crate::components_frames::has_status),
             pictures: crate::components_frames::image_roots(components),
             ids: holding(components, ids),

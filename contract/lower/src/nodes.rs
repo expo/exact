@@ -11,7 +11,7 @@ use crate::state_looks::StateLooks;
 use origins::WrittenRows;
 
 /// [`ElementStep::rows`] of a grouped list: its sections stand between it and its rows.
-const GROUPED: u8 = 3;
+pub(super) const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
@@ -54,6 +54,22 @@ impl Lowerer<'_> {
         } else {
             None
         }
+    }
+
+    /// The sections of a grouped list with its sheet, written in the list or supplied by a call.
+    pub(super) fn sections_in(
+        &self,
+        list: grouped::Sheet,
+        children: &[Node],
+    ) -> Result<Vec<Node>, LowerError> {
+        let class = grouped::ClassRows {
+            inspect: self.sites.is_some(),
+            rows: &|a| self.class_rows(a),
+            without_inherited: &|a| self.without_inherited(a),
+            cx: Some(&self.cx),
+            follow: grouped::Follow::Never,
+        };
+        grouped::sections(list, children, class, &self.declaration_arms)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -650,18 +666,7 @@ impl Lowerer<'_> {
                 let reorder = self.reorder_sections(expanded, children, scope)?;
                 let given = reorder.as_deref().unwrap_or(children);
                 listed = grouped::list_rows(list, *span, cover, expanded, given);
-                sections = Some(grouped::sections(
-                    list,
-                    given,
-                    grouped::ClassRows {
-                        inspect: self.sites.is_some(),
-                        rows: &|a| self.class_rows(a),
-                        without_inherited: &|a| self.without_inherited(a),
-                        cx: Some(&self.cx),
-                        follow: grouped::Follow::Never,
-                    },
-                    &self.declaration_arms,
-                )?);
+                sections = Some(self.sections_in(list, given)?);
                 (
                     listed.as_slice(),
                     sections.as_deref().expect("sections just set"),

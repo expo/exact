@@ -276,7 +276,10 @@ pub(crate) fn framed_candidate<'a>(
     if popover && has_status(c) {
         return Err("popover-part");
     }
-    let grouped = !popover && grouped_sections(c);
+    let sections = !popover
+        && Node::walk(&c.view).any(|n| {
+            matches!(n, Node::Element { tag, attrs, children, .. } if grouped_list(tag, attrs, children))
+        });
     let mut scrolls = false;
     let mut placed_views = false;
     let mut pending: Vec<_> = c.view.iter().rev().map(|n| (n, svg_root)).collect();
@@ -323,6 +326,7 @@ pub(crate) fn framed_candidate<'a>(
                 // (e.g. ButtonCore, CardSurface, FieldLabel) to share a frame.
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
+                    let grouped = !popover && grouped_list(tag, attrs, children);
                     framed_scroller(attrs, styles, grouped)?;
                     if crate::collection::is_virtual_list(tag, attrs) && holds() {
                         crate::components_slots::check_window(c, attrs, children)?;
@@ -334,7 +338,7 @@ pub(crate) fn framed_candidate<'a>(
                     let attrs: Vec<Attr> = attrs.iter().filter(plain).cloned().collect();
                     element("view", &attrs, (false, classes, keyed))?;
                     scrolls = true;
-                } else if grouped && tag == "section" {
+                } else if sections && tag == "section" {
                     element("view", attrs, (false, classes, keyed))?;
                 } else {
                     let declared = views.contains_key(tag);
@@ -392,28 +396,35 @@ pub(crate) fn framed_candidate<'a>(
     Ok((saw_framed_feature || scrolls || placed_views, untyped))
 }
 
-/// A grouped list with its own text rows can build its sections once. A route that
-/// takes its background from such a list still needs the list in place.
-pub(crate) fn grouped_sections(c: &Component) -> bool {
-    let [Node::Element {
-        tag,
-        attrs,
-        children,
-        ..
-    }] = &c.view[..]
-    else {
+/// Whether a shared body can hold the grouped list `tag`: with sections of text rows of its own, or
+/// around the `children` of a call, which lower there by the style of the list.
+fn grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool {
+    let Ok(Some(look)) = crate::grouped::looks(tag, attrs) else {
         return false;
     };
-    tag == "list"
-        && matches!(
-            crate::grouped::style(tag, attrs),
-            Ok(Some("plain" | "grouped" | "inset-grouped"))
-        )
-        && children.iter().all(|n| {
-            matches!(n, Node::Element { tag, children, .. }
+    if look.sidebar {
+        return false;
+    }
+    if matches!(children, [Node::Children { .. }]) {
+        // A `compact` list reads its first section, a class can hide the style of the list, and the
+        // items take their roles from the list.
+        let reads = ["class", "role", crate::grouped::CARD_INSET];
+        return !look.compact && !attrs.iter().any(|a| reads.contains(&a.name.as_str()));
+    }
+    children.iter().all(|n| {
+        matches!(n, Node::Element { tag, children, .. }
             if tag == "section" && children.iter().all(|row| matches!(row,
                 Node::Element { tag, children, .. } if tag == "text" && children.is_empty())))
-        })
+    })
+}
+
+/// Whether a list of `c` has a style. A route that takes its background from such a list needs the
+/// list in place.
+pub(crate) fn styled_list(c: &Component) -> bool {
+    Node::walk(&c.view).any(|n| {
+        matches!(n, Node::Element { tag, attrs, .. }
+            if matches!(crate::grouped::style(tag, attrs), Ok(Some(_))))
+    })
 }
 
 fn framed_scroller(

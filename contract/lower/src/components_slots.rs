@@ -3,6 +3,7 @@
 
 use crate::components_admit_sites::{attrs_of, holding, holding_slot_wrappers};
 use crate::components_frames::is_scroller;
+use crate::grouped::{Look, Sheet};
 use crate::tags::AttrTarget;
 use contract_syntax::{is_scroll_document, Attr, Component, Expr, File, Node};
 use exact_kernel_style::StyleId;
@@ -14,6 +15,8 @@ pub(crate) struct Scrolled<'a> {
     scrollers: BTreeSet<&'a str>,
     /// Those whose scroller can be a list with the platform's rows.
     lists: BTreeSet<&'a str>,
+    /// Those whose `children` are the sections of a grouped list.
+    grouped: BTreeSet<&'a str>,
     /// Those whose `children` are the rows of a virtualized list.
     row_windows: BTreeSet<&'a str>,
     /// Those of `row_windows` whose list has a border.
@@ -78,6 +81,7 @@ impl<'a> Scrolled<'a> {
             lists: around(|_, tag, attrs| {
                 tag == "list" && !attrs.iter().any(|a| a.name == "listStyle")
             }),
+            grouped: around(|_, tag, attrs| grouped_look(tag, attrs).is_some()),
             row_windows: around(|_, tag, attrs| crate::collection::is_virtual_list(tag, attrs)),
             bordered: around(|_, tag, attrs| {
                 crate::collection::is_virtual_list(tag, attrs)
@@ -108,6 +112,12 @@ impl<'a> Scrolled<'a> {
     /// inline, as it does in such a list without the call.
     pub(crate) fn in_list(&self, name: &str) -> bool {
         self.lists.contains(name)
+    }
+
+    /// Whether the `children` of `name` are the sections of a grouped list. Their rows lower by the
+    /// list, so a component among them stays inline.
+    pub(crate) fn in_sections(&self, name: &str) -> bool {
+        self.grouped.contains(name)
     }
 
     /// Whether the `children` of `name` are the rows of a virtualized list. A component at the root
@@ -203,7 +213,10 @@ fn one_loop(children: &[Node], bordered: bool, file: &File) -> bool {
 /// height the list can read or measure. The web measures a computed height only without a margin
 /// or a minimum on the row and without a border on the list.
 fn flows(row: &Node, tag: &str, bordered: bool, file: &File) -> bool {
-    let boxed = matches!(tag, "column" | "row" | "view" | "box" | "text");
+    let boxed = matches!(
+        tag,
+        "column" | "row" | "view" | "box" | "text" | "section" | "article" | "li"
+    );
     let styles = styles_of(row, file);
     let measured = boxed
         && !bordered
@@ -276,7 +289,12 @@ fn same_window(left: &[Attr], right: &[Attr]) -> bool {
                 .any(|prefix| name.starts_with(prefix))
                 || matches!(
                     name,
-                    "gap" | "row-gap" | "column-gap" | "scroll-start" | "scroll-restoration"
+                    "gap"
+                        | "row-gap"
+                        | "column-gap"
+                        | "scroll-start"
+                        | "scroll-restoration"
+                        | "listStyle"
                 )
         };
         attrs.iter().filter(reads).cloned().collect()
@@ -399,7 +417,7 @@ fn has_position(n: &Node, file: &File) -> bool {
 }
 
 /// Whether one lowering of the `children` of `c` fits every scroller that holds them: they are the
-/// platform's rows at each place or at none.
+/// platform's rows at each place or at none, or the sections of lists with one look.
 pub(crate) fn one_scroller(
     c: &Component,
     components: &[Component],
@@ -409,7 +427,22 @@ pub(crate) fn one_scroller(
 }
 
 fn alike(places: &BTreeSet<Place>) -> bool {
-    places.iter().all(|place| place.rows) || !places.iter().any(|place| place.rows)
+    let first = places.first().map(Place::around);
+    places.iter().all(|place| Some(place.around()) == first)
+}
+
+/// The sheet of the grouped list that directly holds the `children` of a component. Its places
+/// are [`alike`].
+pub(crate) fn sheet(places: &BTreeSet<Place>, host: Option<&str>) -> Option<Sheet> {
+    let place = places.first()?;
+    Some(Sheet::around_children(place.look?, host, place.window))
+}
+
+/// The look of a grouped list. A list whose `listStyle` is refused or chosen by a class has none.
+fn grouped_look(tag: &str, attrs: &[Attr]) -> Option<Look> {
+    (tag == "list")
+        .then(|| crate::grouped::looks(tag, attrs).ok().flatten())
+        .flatten()
 }
 
 /// Whether a native host can read the `children` of `c` at one place. It gives a declaration one
@@ -441,6 +474,8 @@ pub(crate) struct Place<'n> {
     /// Whether it is a list with the platform's rows.
     pub(crate) rows: bool,
     pub(crate) cards: bool,
+    /// The look of a grouped list, which shapes the sections that a call supplies.
+    look: Option<Look>,
     /// The element itself, and the outermost list around the place.
     element: Option<*const Node>,
     list: Option<*const Node>,
@@ -449,6 +484,14 @@ pub(crate) struct Place<'n> {
     /// Whether the element has a fixed height, if it is a scroller without a `position`. Such a
     /// scroller contains the absolute children of a shared call.
     height: Option<bool>,
+}
+
+impl Place<'_> {
+    /// What decides how the `children` lower there: the platform's rows, or the sections of a
+    /// grouped list and whether it is a window.
+    fn around(&self) -> (bool, Option<(Look, bool)>) {
+        (self.rows, self.look.map(|look| (look, self.window)))
+    }
 }
 
 /// Each place where `c` draws its `children`, also through a component that it calls.
@@ -463,6 +506,7 @@ pub(crate) fn places<'n, 's>(
         vertical: false,
         rows: false,
         cards: false,
+        look: None,
         element: None,
         list: None,
         window: false,
@@ -512,6 +556,7 @@ fn visit<'n, 's>(
                     vertical: crate::scroll_bounds::vertical(&all),
                     rows: crate::cells::rows(tag, &all, children, false),
                     cards: crate::cells::cards(tag, &all),
+                    look: grouped_look(tag, &all),
                     element: Some(node),
                     list: place.list.or((tag == "list").then_some(node)),
                     window: windowed(node),

@@ -78,10 +78,18 @@ fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
         .filter(|b| is_prop(b, PropId::Id))
         .all(|b| crate::plan::literal_string(plan, b.expr).is_some_and(|s| !s.starts_with(HEADER)));
     let parent = |n: &NodesRow| crate::mode::parent(plan, n).map(|p| p.0 as usize);
+    // The places of `children` in a shared body have lists with one style and role.
+    let mut index = Default::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
+    let supplied = |n: &NodesRow| {
+        n.arm.filter(|_| !plan.component_slots.is_empty())?;
+        let lists = mounts.ancestors_until(None, n.arm, None, |_, _, _| true);
+        lists.first().map(|p| p.0 as usize)
+    };
     let mut cards = BTreeMap::new();
     for (i, section) in plan.nodes.iter().enumerate() {
-        let Some(list) = parent(&section).filter(|&p| props::has_prop(plan, p, PropId::ListStyle))
-        else {
+        let list = parent(&section).or_else(|| supplied(&section));
+        let Some(list) = list.filter(|&p| props::has_prop(plan, p, PropId::ListStyle)) else {
             continue;
         };
         if props::has_prop(plan, list, PropId::Virtualized)
@@ -768,10 +776,8 @@ fn stylesheet(plan: &Plan, leaves_copies: bool, fold_borders: bool) -> String {
         crate::list_window::pitch(plan, NodesId(i as u32))
             .is_some_and(|w| w.section_spacing.is_some())
     });
-    let gaps = included(plan).any(|(i, _)| {
-        crate::list_window::pitch(plan, NodesId(i as u32))
-            .is_some_and(|w| w.section_gap.is_some_and(|gap| gap.following.is_none()))
-    });
+    let gaps =
+        included(plan).any(|(i, _)| crate::list_window::closes_sections(plan, NodesId(i as u32)));
     let cards_under = |list: &str| {
         if windowed {
             format!(":is({list},{list}>[data-k=window-rail]>[data-section-pos])>section>div")
