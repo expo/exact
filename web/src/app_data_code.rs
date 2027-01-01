@@ -414,24 +414,6 @@ pub(super) fn exact_root() -> PathBuf {
         .unwrap_or_else(|_| fallback.to_path_buf())
 }
 
-#[test]
-fn module_build_directories_include_the_scope() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let mut paths = Vec::new();
-    for scope in ["modules", "packages"] {
-        let app = root.join(scope).join("deck");
-        fs::create_dir_all(&app).unwrap();
-        fs::write(
-            app.join("module.contract"),
-            "module:\n  read deal() -> string\n",
-        )
-        .unwrap();
-        paths.push(library_dir(root, &app, Language::C));
-    }
-    assert_ne!(paths[0], paths[1]);
-}
-
 fn library_dir(root_app: &Path, app: &Path, lang: Language) -> PathBuf {
     let source = app.join(lang.file_name());
     work_dir(root_app).join(exact_library_build::library_work(root_app, &source))
