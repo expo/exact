@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::diagnostic;
+use crate::provisional::{Accounted, Findings};
 
 #[derive(Clone, Debug)]
 pub struct Build {
@@ -210,7 +211,7 @@ pub(crate) fn prepare_for(
         let outer_fit = census.embed.is_some();
         let jobs = census.jobs.clone();
         let assets = census.asset_cache.clone();
-        let mut check = |unpruned| {
+        let mut check = |unpruned, findings| {
             let mut census = census::Census::default();
             census.check_only = true;
             census.unpublished = true;
@@ -219,7 +220,8 @@ pub(crate) fn prepare_for(
             // Files that the last build published need no new check.
             census.asset_cache.clone_from(&assets);
             census.outer_fit = outer_fit;
-            prepare_for(
+            census.findings = std::sync::Arc::new(findings);
+            let checked = prepare_for(
                 options,
                 &mut census,
                 None,
@@ -228,16 +230,46 @@ pub(crate) fn prepare_for(
                 Some((unpruned, &mut *installed)),
                 None,
                 &mut lookup,
-            )
+            );
+            (checked.map(drop), census)
         };
-        if let Err(errors) = check(unpruned) {
+        let (checked, first) = check(unpruned, Findings::default());
+        if let Err(errors) = checked {
             if full.is_none() {
                 return Err(errors);
             }
             // The page can depend on state that its emitted plan has outside the condition.
             let mut lifted = unpruned.clone();
-            bindings::lift_constant_arms(&mut lifted.0);
-            check(&lifted).map_err(|_| errors)?;
+            if !bindings::lift_constant_arms(&mut lifted.0) {
+                return Err(errors);
+            }
+            if let Some(listen) = &jobs.listen {
+                listen(Provisional::Again(errors.len()));
+            }
+            let (documents, whole) = first.findings.recheck(&first);
+            let rechecking = contract_syntax::progress::phase("web_recheck", || {
+                [
+                    ("findings", errors.len()),
+                    ("documents", documents.len()),
+                    ("whole", usize::from(whole)),
+                ]
+            });
+            let first = Accounted::of(first);
+            // Whether the documents pass, and whether that answers for the site.
+            let mut clears = |documents| {
+                let (checked, census) = check(&lifted, Findings::again(documents, first.clone()));
+                (checked.is_ok(), census.findings.accounted())
+            };
+            // With no document to start with, a check of the whole site has the same first step.
+            let (passed, settled) = match whole && documents.is_empty() {
+                true => (true, false),
+                false => clears(Some(documents)),
+            };
+            let cleared = passed && (settled && !whole || clears(None).0);
+            rechecking.end(|| [("cleared", usize::from(cleared))]);
+            if !cleared {
+                return Err(errors);
+            }
         }
         *installed = None;
     }
@@ -247,6 +279,9 @@ pub(crate) fn prepare_for(
             exact_op::memory::release();
         }
         publication_memory(source.0.nodes.len(), kept);
+    }
+    if !census.findings.is_again() {
+        census.findings = std::sync::Arc::new(Findings::new(&census.jobs));
     }
     let preparing = begin();
     // Admission, emission and refusal ranges must use the same installed names.
@@ -318,6 +353,9 @@ pub(crate) fn prepare_for(
             ));
         }
     }
+    if result.is_err() {
+        census.findings.stop();
+    }
     match (result, census.refusals.is_empty()) {
         (Ok(mut prepared), true) => {
             prepared.layout_warnings = layout_warnings;
@@ -388,6 +426,8 @@ fn reset_for_retry(
     census.unpublished = previous.unpublished;
     census.dev_previews = previous.dev_previews;
     census.jobs = previous.jobs;
+    census.findings = previous.findings;
+    census.findings.restart();
     census.offline = previous.offline;
     census.surfaces = previous.surfaces;
     census.outer_fit = previous.outer_fit;

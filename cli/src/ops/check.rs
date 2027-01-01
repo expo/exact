@@ -7,9 +7,12 @@ use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Next, Outcome, Request};
 use serde_json::{json, Value};
+use std::io::IsTerminal;
 use std::path::Path;
 
 use super::check_admit::{self as admit, rel_display};
+#[path = "check_line.rs"]
+mod line;
 #[path = "check_overlays.rs"]
 pub(super) mod overlays;
 mod report;
@@ -568,7 +571,12 @@ fn check_web(
         .and_then(|_| request.integer("jobs"))
         .and_then(|n| usize::try_from(n).ok())
         .and_then(std::num::NonZeroUsize::new);
+    // The records of `EXACT_FRAMING_CENSUS=progress` have the findings themselves.
+    let shows = std::io::stderr().is_terminal() && !contract_syntax::progress::asked();
+    let line = shows.then(|| line::Line::new(std::io::stderr()));
+    jobs.listen = line.as_ref().map(line::Line::listen);
     let mut findings = exact_static_web::check_session_with_jobs(path, session, &jobs);
+    drop(line);
     if request.flag("strict") {
         findings.retain(|d| {
             d.id != ids::CHECK_WARNING.name || d.actual.as_deref() != Some(exact_plan::FRAMES)

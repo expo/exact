@@ -262,6 +262,26 @@ fn sizing_titles_css(plan: &plan::Plan<'_>, css: &mut String) {
     }
 }
 
+/// Projects the documents that this build or check wants.
+pub(crate) fn project_first(
+    shared: &Shared<'_>,
+    plan: &plan::Plan<'_>,
+    census: &mut census::Census,
+    threads: usize,
+    alone: Alone<'_, '_>,
+    out: &mut Out,
+) -> Result<(), Box<Diagnostic>> {
+    let findings = census.findings.clone();
+    findings.before_documents(census, plan, shared.map, shared.app)?;
+    let docs = findings.select(shared.routes);
+    let threads = threads.min(docs.len() / 4);
+    if threads > 1 {
+        project_parallel(shared, plan, census, &docs, threads, out)
+    } else {
+        project(shared, plan, census, &docs, alone, out)
+    }
+}
+
 pub(crate) fn project(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
@@ -269,6 +289,24 @@ pub(crate) fn project(
     docs: &[(String, String)],
     alone: Alone<'_, '_>,
     out: &mut Out,
+) -> Result<(), Box<Diagnostic>> {
+    let mut at = 0;
+    let projected = project_each(shared, plan, census, docs, alone, out, &mut at);
+    if let (Err(d), Some(doc)) = (&projected, docs.get(at)) {
+        census.findings.failed(d, doc);
+    }
+    projected
+}
+
+/// `at` is the index of the document that the projection came to.
+fn project_each(
+    shared: &Shared<'_>,
+    plan: &plan::Plan<'_>,
+    census: &mut census::Census,
+    docs: &[(String, String)],
+    alone: Alone<'_, '_>,
+    out: &mut Out,
+    at: &mut usize,
 ) -> Result<(), Box<Diagnostic>> {
     let options = shared.options;
     let all_tabs = shared.all_tabs;
@@ -312,7 +350,14 @@ pub(crate) fn project(
         Vec::new()
     };
     let timed = || shared.edit_measure.then(edit_timing::start).flatten();
-    for (index, (url, file)) in docs.iter().enumerate() {
+    let findings = census.findings.clone();
+    for (index, doc) in docs.iter().enumerate() {
+        if findings.ended() {
+            break;
+        }
+        *at = index;
+        let (url, file) = doc;
+        let refused = census.refused;
         OpenStage::Project(index + 1, docs.len()).report(options, census)?;
         census.css_sheet.next_doc();
         census.mode_css.clone_from(shared.control_mode_css);
@@ -743,6 +788,7 @@ pub(crate) fn project(
         if let Some(retry) = page.retry_masks().filter(|_| census.embed.is_none()) {
             out.mask_retries.insert(file.clone(), retry);
         }
+        findings.document(census, refused, whole, map, app, doc)?;
         // A live picker paints the base table while the saved choice loads.
         // A scriptless sibling keeps the language declared for its static text.
         let picker = !page.activation.is_empty() && commands::selected(plan).locale;

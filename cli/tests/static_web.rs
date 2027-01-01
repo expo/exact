@@ -922,3 +922,121 @@ fn a_path_that_is_not_utf8_is_refused_by_name() {
     assert!(text.contains("site-\u{fffd}"), "{text}");
     assert_eq!(temp.path().read_dir().unwrap().count(), 0);
 }
+
+/// A site of 60 routes with `shell` on each page and `last` on the last one. The state of `Dot`
+/// stands in a constant condition, so the check of the whole plan refuses a `Mark`. The second
+/// check, which gives the state to the page, accepts it.
+fn constant_arm_site(shell: &str, last: &str) -> String {
+    let mut routes = String::from("routes nav:\n  p0 \"/\" render=build\n");
+    let mut view = String::from("      if top(nav).name == \"p0\":\n        text \"Page 0\"\n");
+    for i in 1..60 {
+        routes += &format!("  p{i} \"/p{i}\" render=build\n");
+        view += &format!("      elif top(nav).name == \"p{i}\":\n        text \"Page {i}\"\n");
+    }
+    let doubled: String = (2..=15)
+        .map(|i| format!("  derive d{i} = d{0} + d{0}\n", i - 1))
+        .collect();
+    format!(
+        r#"{routes}component App:
+  derive d1 = top(nav).name == "p1" ? 1 : 0
+{doubled}  view:
+    main:
+{shell}{view}{last}component Mark:
+  view:
+    svg viewBox="0 0 24 24":
+      if true:
+        Dot(size=3)
+component Dot(size: number):
+  state ink = size > 2 ? "red" : "blue"
+  view:
+    circle r=size fill=ink
+"#
+    )
+}
+
+/// The result of `exact check web`, and the findings and steps of the web build in the order of
+/// its progress records.
+fn check_progress(source: &str, jobs: &str) -> (serde_json::Value, Vec<serde_json::Value>) {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"test.progress","name":"Progress"}}"#;
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["check", "web", "--jobs", jobs, "--json"])
+        .env("EXACT_FRAMING_CENSUS", "progress")
+        .output()
+        .unwrap();
+    let rows = String::from_utf8(output.stderr).unwrap();
+    let rows = (rows.lines())
+        .filter_map(|line| line.strip_prefix("EXACT_FRAMING_PROGRESS "))
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| {
+            let web = |step: &str| row[step].as_str().is_some_and(|s| s.starts_with("web_"));
+            row["finding"].is_string() || web("phase") || web("ended")
+        })
+        .collect();
+    (serde_json::from_slice(&output.stdout).unwrap(), rows)
+}
+
+/// Whether a finding comes before the second check.
+fn tells_first(rows: &[serde_json::Value]) -> bool {
+    let finding = rows.iter().position(|row| row["finding"].is_string());
+    let again = rows.iter().position(|row| row["phase"] == "web_recheck");
+    finding.is_some_and(|finding| again.is_some_and(|again| finding < again))
+}
+
+fn documents(rows: &[serde_json::Value]) -> u64 {
+    (rows.iter().filter(|row| row["ended"] == "web_views"))
+        .map(|row| row["views"].as_u64().expect("a count of documents"))
+        .sum()
+}
+
+#[test]
+fn check_tells_findings_before_it_checks_again() {
+    const MARK: &str = "      Mark()\n";
+    let label = format!("{MARK}      text \"x\" aria-labelledby=\"missing\"\n");
+    let width = format!("{MARK}      view width=(d15 > 0 ? 120 : 80):\n        text \"Wide\"\n");
+    // The first refused document on each thread answers for the site. The build cannot work out the
+    // width, and knows it before it comes to a document.
+    for (shell, what, jobs, again) in [
+        (&label, "missing", "1", 1..=1),
+        (&label, "missing", "4", 1..=4),
+        (&width, "width=", "1", 0..=0),
+        (&width, "width=", "4", 0..=0),
+    ] {
+        let source = constant_arm_site(shell, "");
+        let line = source.lines().position(|line| line.contains(what)).unwrap() + 1;
+        let (result, mut rows) = check_progress(&source, jobs);
+        assert_eq!(result["verdict"], "findings", "{result:#}");
+        assert!(tells_first(&rows), "{rows:#?}");
+        let told = rows.iter().find(|row| row["line"] == line);
+        let told = told.unwrap_or_else(|| panic!("{rows:#?}"));
+        assert_eq!(told["provisional"], true);
+        assert_eq!(told["page"].is_string(), what == "missing", "{told}");
+        let documents = documents(&rows);
+        assert!(again.contains(&(documents - 60)), "{documents}: {rows:#?}");
+
+        // Seeded: a check that says nothing until its end.
+        rows.sort_by_key(|row| row["finding"].is_string());
+        assert!(!tells_first(&rows));
+    }
+
+    let step = |rows: &[serde_json::Value], step: &str| {
+        let row = rows.iter().find(|row| row[step] == "web_recheck");
+        row.expect("a second check").clone()
+    };
+    // Only the last page has the mistake, so no other page is checked again.
+    let last = "        text \"x\" aria-labelledby=\"missing\"\n";
+    let (result, rows) = check_progress(&constant_arm_site(MARK, last), "1");
+    assert_eq!(result["verdict"], "findings", "{result:#}");
+    assert_eq!(step(&rows, "phase")["documents"], 1);
+    assert_eq!(documents(&rows), 61);
+
+    // The second check clears the only finding, which each page has.
+    let (result, rows) = check_progress(&constant_arm_site(MARK, ""), "1");
+    assert_eq!(result["verdict"], "pass", "{result:#}");
+    assert!(tells_first(&rows), "{rows:#?}");
+    assert_eq!(step(&rows, "phase")["documents"], 60);
+    assert_eq!(step(&rows, "ended")["cleared"], 1);
+}

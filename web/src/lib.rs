@@ -122,6 +122,8 @@ mod preview;
 pub use preview::{needs_dev_origin, preview_policy, uses_preview_paths, DEV_ORIGIN};
 pub(crate) mod projection;
 pub(crate) mod provenance;
+mod provisional;
+pub use provisional::{Listen, Provisional};
 mod read_atoms;
 #[cfg(test)]
 #[path = "../tests/support/record-index.rs"]
@@ -1038,15 +1040,18 @@ fn prepare_inner(
         readers.is_empty(),
         snapshot.is_some(),
     );
-    if threads > 1 {
-        route_documents::project_parallel(&shared, &plan, census, &routes, threads, &mut out)?;
-    } else {
-        let alone = route_documents::Alone {
-            snapshot: snapshot.as_ref(),
-            without_drawing: without_drawing.as_ref(),
-            readers: &mut readers,
-        };
-        route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
+    let alone = route_documents::Alone {
+        snapshot: snapshot.as_ref(),
+        without_drawing: without_drawing.as_ref(),
+        readers: &mut readers,
+    };
+    let projected =
+        route_documents::project_first(&shared, &plan, census, threads, alone, &mut out);
+    if projected.is_err() || census.findings.is_partial() {
+        views.end(|| [("views", census.findings.projected())]);
+        projected?;
+        provisional::account(census, &plan, base_live, &routes, map, app);
+        return Ok(Prepared::default());
     }
     OpenStage::Assemble.report(options, census)?;
     route_documents::project_early(
