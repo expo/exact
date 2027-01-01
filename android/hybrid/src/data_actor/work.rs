@@ -84,7 +84,7 @@ struct Work {
     #[cfg(not(exact_no_actor_modules))]
     modules: ModuleRequests,
     #[cfg(not(exact_no_actor_modules))]
-    activated: Option<(u64, std::ops::RangeInclusive<u64>)>,
+    activated: u64,
     #[cfg(exact_app_http)]
     /// The module of the last turn. A fault replaces it.
     instance: ActorInstance,
@@ -166,7 +166,7 @@ pub(super) fn spawn(
                 issued_by: None,
             },
             #[cfg(not(exact_no_actor_modules))]
-            activated: None,
+            activated: 0,
             digest,
             #[cfg(exact_app_http)]
             http,
@@ -387,16 +387,10 @@ impl Work {
         });
         let instance = self.vm.instance();
         #[cfg(not(exact_no_actor_modules))]
-        let started = {
+        {
             self.modules.check_realm(&self.vm, batch);
-            self.vm
-                .start_local_call_with_requests(&instance, &self.app, &call.source, &call.args)
-                .map(|(ticket, ids)| {
-                    self.activated = Some((activation, ids));
-                    ticket
-                })
-        };
-        #[cfg(exact_no_actor_modules)]
+            self.activated = activation;
+        }
         let started = self
             .vm
             .start_local_call(&instance, &self.app, &call.source, &call.args);
@@ -439,7 +433,7 @@ impl Work {
         let dispatched = Ok(());
         #[cfg(not(exact_no_actor_modules))]
         self.modules
-            .finish_turn(&mut self.vm, self.activated.take(), &mut batch, dispatched);
+            .finish_turn(&mut self.vm, std::mem::take(&mut self.activated), &mut batch, dispatched);
         for (_, fault) in self.vm.take_diagnostics() {
             log(fault);
         }

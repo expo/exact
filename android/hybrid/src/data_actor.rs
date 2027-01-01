@@ -632,7 +632,7 @@ impl ModuleRequests {
     fn finish_turn(
         &mut self,
         vm: &mut IbexActorRuntime,
-        activated: Option<(u64, std::ops::RangeInclusive<u64>)>,
+        activation: u64,
         batch: &mut Vec<Event>,
         dispatched: std::io::Result<()>,
     ) {
@@ -642,10 +642,7 @@ impl ModuleRequests {
         self.check_realm(vm, batch);
         for (operation, request) in vm.take_requests() {
             self.issued_by.get_or_insert_with(|| vm.instance());
-            let press = activated
-                .as_ref()
-                .filter(|(_, ids)| ids.contains(&request.id))
-                .map_or(0, |(press, _)| *press);
+            let press = if request.before_wait { activation } else { 0 };
             let ticket = ModuleTicket {
                 operation,
                 realm: self.realm.load(Ordering::Relaxed),

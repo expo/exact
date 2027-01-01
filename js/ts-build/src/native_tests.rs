@@ -47,7 +47,7 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
     let empty = PublicEnv::default();
     let fingerprint = |r: &BuildRequest| inputs(r, &empty, Publication::Shared);
     let original = fingerprint(&req);
-    assert_ne!(inputs(&req, &empty, Publication::Actor), original);
+    assert_ne!(inputs(&req, &empty, Publication::Actor(&[])), original);
     assert_ne!(inputs(&req, &empty, Publication::Stateless), original);
     let kept = |auth: Option<&str>, header: Option<&str>| {
         let reserved = exact_js_admit::secrets::Reservations {
@@ -185,8 +185,9 @@ export async function load(): Promise<number> {
             mode: BuildMode::Release,
         };
         let reserved = Default::default();
-        let (esm, _, bytes) =
-            actor_product(&request, &PublicEnv::default(), Some(&reserved)).unwrap();
+        let env = PublicEnv::default();
+        let sources = ["load".into()];
+        let (esm, _, bytes) = actor_product(&request, &env, &sources, Some(&reserved)).unwrap();
         assert_eq!(bytes.starts_with(b"XAC1"), confined, "{script}");
         assert_eq!(esm.is_none(), confined, "{script}");
     }

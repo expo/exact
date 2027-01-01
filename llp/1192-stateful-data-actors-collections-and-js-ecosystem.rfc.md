@@ -38,6 +38,8 @@ can release local state but cannot restore a token after sign-out, send a
 request or open another socket. Cancelling one reader in a live actor
 leaves the actor's grants in force.
 
+A session actor can coexist with prerendered routes. For each `render=build` route the compiler checks the app root, the selected screen and its ancestors, layout components and their transitive uses. Provider requests, fallback sources and page enumeration count. Any reachable app source may run the shared TypeScript module, so an uncertain call fails admission with the route and source. A static landing page loads no actor code (`bun test web/tests/app-client-browser.test.mjs -t "prerendered landing"`).
+
 #### Android session driver
 
 The first call starts the worker. Only an app that uses the network waits
@@ -95,13 +97,21 @@ Operations that require a press to present a screen belong in Contract.
 The compiler refuses their TypeScript imports by name.
 
 The APK links actor module tickets, cancellations and ownership checks only
-when Kotlin providers are staged and the TypeScript bundle exports
-`__exactLocalPump`. A call from Contract alone needs only the providers.
+when Kotlin providers are staged and the actor can call one. The TypeScript build
+bundles the exports of `dataActor.sources` alone and records in `actor_modules`
+whether a module binding is left. That bundle keeps module initialization, which the
+actor runs too. A build with a source map records nothing, and the actor then links this
+part if any source can call a module. Calls from Contract and from other sources need
+only the providers.
 
-Ibex records the request counter after module initialization and its microtasks,
-just before it invokes the source, and again when the source first waits or
-returns. Only requests issued between those points carry the press that started
-the mutation. The build refuses module streams in the actor’s TypeScript bundle.
+Ibex marks the requests that a source makes from its invocation until it first
+waits or returns (`LocalRequest::before_wait`). On Android, Linux and Windows only
+these carry the press that started the mutation, in the actor and in every other
+source. Module initialization runs before that interval. Outside the actor, `fetch` of
+`exact:http` blocks the turn and can take as long as the network does, so calling it
+ends the interval, whether it returns or throws. iOS and macOS give no press to a request
+of TypeScript. The build refuses module streams in the actor’s TypeScript bundle. An
+Android actor built with `exact_no_actor_modules` marks nothing.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the

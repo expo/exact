@@ -65,6 +65,7 @@ pub(crate) struct Census {
         Vec<(String, String)>,
     )>,
     pub(crate) drawings: crate::drawing::Drawings,
+    pub(crate) uniform: Option<crate::uniform::Paint>,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) surfaces: crate::world::Compiler,
     pub(crate) tooltips: contract::TooltipSettings,
@@ -283,6 +284,7 @@ impl Census {
         Self {
             length_stops: self.length_stops.clone(),
             row_markup: self.row_markup.clone(),
+            uniform: self.uniform.clone(),
             scheme_cookie: self.scheme_cookie.clone(),
             lang: self.lang.clone(),
             control_paint: self.control_paint.clone(),
@@ -340,6 +342,7 @@ impl Census {
             agent_manifest,
             test_hooks,
             worlds,
+            uniform,
             tooltips,
             shortcuts,
             modules,
