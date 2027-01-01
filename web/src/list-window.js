@@ -3,7 +3,10 @@ function windowRows(node,row){
   const rows=row.children,pitch=row.windowPitch;
   /*restores{*//*patch-items{*/if(restoringWindow){for(const [i,slot]of node._bakedSlots??[])windowPatchItem(slot,/*widgets{*/windowPlaced(rows,i,row.windowWidget)/*}else{*/rows[i]/*}widgets*/);return;}/*}else{*/if(restoringWindow)return;/*}patch-items*//*}else{*//*}restores*/let state=windowLists.get(node);
   if(!state){
-    const rail=/*baked{*/node.firstElementChild||/*}else{*//*}baked*/node.appendChild(document.createElement('div'));
+    /*marks{*/if(row.windowBefore&&!node.firstElementChild)node.append(document.createElement('div'),document.createElement('div'),document.createElement('div'));
+    // A visible footer must not anchor the port when rows arrive above it.
+    if(row.windowBefore)node.lastElementChild.style.overflowAnchor='none';
+    /*}else{*//*}marks*/const rail=/*marks{*/row.windowBefore?node.children[1]:/*}else{*//*}marks*//*baked{*/node.firstElementChild||/*}else{*//*}baked*/node.appendChild(document.createElement('div'));
     /*baked{*/if(!rail.style.position)/*}else{*//*}baked*/rail.style.cssText='position:relative;overflow-anchor:none;flex:none';
     rail.dataset.k='window-rail';
     rail._windowRail=true;
@@ -78,7 +81,13 @@ function windowRows(node,row){
     /*either-port{*/if(port!==node)observer.observe(rail);/*}else{*//*document-port{*/observer.observe(rail);/*}else{*//*}document-port*//*}either-port*/
     /*pins{*//*either-pins{*/if(row.windowPins){node._windowPins=true;/*}else{*//*}either-pins*/node.addEventListener('focusout',queue,{signal});document.addEventListener('selectionchange',queue,{signal});/*either-pins{*/}/*}else{*//*}either-pins*//*}else{*//*}pins*/
   }
-  /*held-rows{*/if(gone&&state.row&&!gone.lists?.has(state))(gone.lists??=new Map()).set(state,state.refused||state.row);state.refused=null;state.row=row;/*}else{*//*}held-rows*/
+  /*marks{*/if(row.windowBefore){
+    state.before=node.firstElementChild;
+    state.after=node.lastElementChild;
+    patch(state.before,row.windowBefore);
+    patch(state.after,row.windowAfter);
+  }
+  /*}else{*//*}marks*//*held-rows{*/if(gone&&state.row&&!gone.lists?.has(state))(gone.lists??=new Map()).set(state,state.refused||state.row);state.refused=null;state.row=row;/*}else{*//*}held-rows*/
   /*widgets{*/if(state.widget){
     state.rail._windowSize=rows.length;
     if(state.widget==='grid'&&!Object.hasOwn(row.attrs,'aria-rowcount')&&node.getAttribute('aria-rowcount')!==String(rows.length))
@@ -196,7 +205,7 @@ function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measur
     return state.queue();
   }
   state.at=scrollY;/*}else{*//*}presented*//*}else{*//*}covered*/
-  const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=/*loose{*/(state.slip||0)+(/*}else{*//*}loose*/state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0/*loose{*/)/*}else{*//*}loose*/;/*}else{*//*}padded*/
+  const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=/*loose{*/(state.slip||0)+(/*}else{*//*}loose*/state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0/*loose{*/)/*}else{*//*}loose*/;/*marks{*/if(state.before)state.inset+=parseFloat(getComputedStyle(state.before).height)||0;/*}else{*//*}marks*//*}else{*//*}padded*/
   /*holds-end{*/if(state.hold)windowMoved(state);/*}else{*//*}holds-end*/let actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/rect?-rect.top:port.scrollTop/*}else{*//*document-port{*/-rect.top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;/*snaps{*/if(state.was!==undefined){actual=state.was-(state.inset??0);state.was=undefined;}/*}else{*//*}snaps*//*exact{*/
   // The browser has already moved the offset to a place in the old layout. The item at rest keeps its place.
   const resized=state.exact&&windowResized(node,state)&&state.rows;if(resized)actual=state.offset;/*}else{*//*}exact*/

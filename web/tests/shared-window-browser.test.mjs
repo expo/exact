@@ -39,7 +39,7 @@ component App:
           column navigationKey=\`\${e.id}\`:
             link "Other" href="/other"
             button "Add" press=add
-            text \`Picked \${picked}\`
+            text \`Picked \${picked}\` testId="picked"
             Feed(id="labels"):
               ${indent(labels, 14)}
             Feed(id="sections"):
@@ -84,16 +84,24 @@ const apart = source => {
 
 // Everything that a reader can tell about the lists, with positions from the top of each list.
 const reading = page => page.evaluate(() => [
-  [...document.querySelectorAll('button, p')].filter(node => !node.closest('[data-testid]')).map(node => node.textContent),
-  document.activeElement?.textContent,
+  [...document.querySelectorAll('button, p, [data-testid=picked]')]
+    .filter(node => !node.closest('[data-testid]') || node.dataset.testid === 'picked').map(node => node.textContent),
+  document.activeElement === document.body ? null : document.activeElement?.textContent,
   ...['labels', 'sections', 'notes', 'more'].map(id => {
     const list = document.querySelector(`[data-testid=${id}]`), {top} = list.getBoundingClientRect();
     const place = node => Math.round((node.getBoundingClientRect().top - top) * 10) / 10;
+    const box = node => {
+      const {left, width, height} = node.getBoundingClientRect(), style = getComputedStyle(node);
+      return [left, place(node), width, height, style.color, style.backgroundColor];
+    };
     return {
+      // Separate intersection observers can report in either order in the same frame.
+      events: document.querySelector('[data-testid=seen]')?.textContent.split(' ').filter(event => event === id).length,
+      marks: [...list.querySelectorAll('[data-testid=mark]')].map(box),
       id, scroll: [list.scrollTop, list.scrollHeight, list.clientHeight], role: list.getAttribute('role'),
       rows: [...list.querySelectorAll('[aria-posinset]')].map(row => [
-        row.getAttribute('aria-posinset'), row.getAttribute('aria-setsize'), place(row),
-        [...row.querySelectorAll('*')].filter(node => !node.children.length).map(node => [node.textContent, place(node)])]),
+        row.getAttribute('aria-posinset'), row.getAttribute('aria-setsize'), box(row),
+        [...row.querySelectorAll('*')].filter(node => !node.children.length).map(node => [node.textContent, box(node)])]),
     };
   }),
 ]);
@@ -131,6 +139,7 @@ const steps = [
 ];
 
 async function compare(shared, mode, suffix, actions) {
+  const marked = shared.includes('intersect=enter');
   const sites = [['shared', shared], ['copied', apart(shared)]].map(([name, source]) =>
     publish(`window-${name}-${suffix}`, source, ...(mode === 'development' ? ['--dev'] : [])).site);
   const [one, own] = sites.map(site => readFileSync(join(site, 'index.html'), 'utf8'));
@@ -162,6 +171,13 @@ async function compare(shared, mode, suffix, actions) {
   }
   for (const [i, [name, shown]] of seen[0].entries()) {
     expect(shown, name).toEqual(seen[1][i][1]);
+    if (marked && name === 'the first rows') {
+      expect(shown[2].marks.length).toBe(actions === steps ? 2 : 1);
+      expect(shown[2].events).toBe(1);
+    }
+    if (marked && name === 'one end')
+      expect(shown[5].events).toBe(1);
+    if (name === 'a label') expect(shown[0]).toContain('Picked 1');
     if (name === 'row state') expect(shown[1]).toBe('Count 30 1');
     if (name === 'append' || name === 'append again') {
       const atEnd = ({scroll: [top, height, port]}) => top + port === height;
@@ -213,6 +229,28 @@ const switchSteps = [
 ];
 for (const mode of ['release', 'development']) test(`${mode}: switching the list around a supplied loop matches copies`,
   () => compare(arms, mode, 'arms', switchSteps), 120000);
+
+const withMarks = source => source
+  .replace('  state picked', `  state seen = ""
+  action load(id: string):
+    seen = \`\${seen} \${id}\`
+  state picked`)
+  .replace('            text `Picked', '            text seen testId="seen"\n            text `Picked')
+  .replace(/Feed\(id="(\w+)"/g, 'Feed(id="$1", loadMore=load("$1")')
+  .replace('Feed(id: string', 'Feed(loadMore: action, id: string')
+  .replace('  state opened', `  action enter(e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      loadMore()
+  state opened`)
+  .replace(/^( +)children$/gm, (line, pad, index, body) => {
+    const mark = pad + 'view height=1 testId="mark" background-color="#446688" intersect=enter';
+    if (!source.includes('if end:')) return [mark, line, mark].join('\n');
+    return index === body.indexOf(line) ? [mark, line].join('\n') : [line, mark].join('\n');
+  });
+
+for (const [name, source, actions] of [['one arm', page('height=150'), steps], ['two arms', arms, switchSteps]])
+  test(`fixed views in ${name} match copies`, () =>
+    compare(withMarks(source), 'release', 'marks-' + actions.length, actions), 120000);
 
 // The second route supplies fixed and measured rows with state of their own. Each call says
 // whether rows load at the start or at the end, as a literal or by a state that can change.
@@ -290,3 +328,59 @@ published('only the mounted list reports its edge', 'window-edges', edges, '/', 
   await page.getByTestId('f1').evaluate(list => { list.scrollTop = 0; });
   await page.getByRole('button', {name: 'f1 row 0 1', exact: true}).waitFor();
 });
+
+const marked = size => `component App:
+  state count = 100
+  state starts = 0
+  state ends = 0
+  action start:
+    starts = starts + 1
+  action end:
+    ends = ends + 1
+  action clear:
+    count = 0
+  action jump:
+    scrollIntoView("rows", 50, block="start", behavior="instant")
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Jump" press=jump
+      button "Clear" press=clear
+      button "Add" press=add
+      text \`\${starts} / \${ends}\` testId="events"
+      list id="rows" testId="rows" virtualized=true listStyle="none" height=90 estimated-item-height=30 reach-margin="0px" reachstart=start reachend=end scroll-start="end" scrollFollowEnd=true:
+        view height=120 testId="head"
+        for i in range(count) key=i:
+          text \`Row \${i}\` ${size}=30
+        view height=110 testId="foot"
+`;
+const checkEnds = async page => {
+  const list = page.getByTestId('rows');
+  const at = async (top, events) => {
+    await settle(page);
+    expect(await list.evaluate(n => n.scrollTop)).toBe(top);
+    expect(await text(page, 'events')).toBe(events);
+  };
+  await at(3140, '0 / 1');
+  await press(page, 'Add');
+  await at(3170, '0 / 2');
+  await press(page, 'Jump');
+  await at(1620, '0 / 2');
+  expect(await page.getByText('Row 50', {exact: true}).evaluate(n =>
+    n.getBoundingClientRect().top - document.getElementById('rows').getBoundingClientRect().top)).toBe(0);
+  await scroll('rows', 120)(page);
+  await at(120, '0 / 2');
+  await scroll('rows', 0)(page);
+  await at(0, '1 / 2');
+  expect(await list.evaluate(n => [...n.querySelectorAll('[data-testid]')].map(v =>
+    [v.dataset.testid, v.closest('[role=listitem]') === null, v.getBoundingClientRect().top - n.getBoundingClientRect().top])))
+    .toEqual([['head', true, 0], ['foot', true, 3150]]);
+  expect(await list.locator('[role=listitem]').first().getAttribute('aria-setsize')).toBe('101');
+  await press(page, 'Clear');
+  await settle(page);
+  expect(await list.locator('[role=listitem]').count()).toBe(0);
+  expect(await list.evaluate(n => n.scrollHeight)).toBe(230);
+};
+for (const size of ['height', 'min-height'])
+  published(`fixed views at both ends scroll outside rows with ${size}`, 'fixed-ends-' + size, marked(size), '/', checkEnds);
