@@ -235,7 +235,8 @@ component App:
   view:
     column gap=12:
       for name in ["report", "budget"] key=name:
-        button name contextmenu=aim(name) contextPopover="actions" press=aim(name) testId=name
+        row tabindex=0 contextmenu=aim(name) contextPopover="actions" testId=name:
+          text name
       column id="actions" popover="auto" role="menu":
         button "Remove" press=remove popovertarget="actions" popovertargetaction="hide"
       text result testId="result"
