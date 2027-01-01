@@ -936,6 +936,26 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
 }
 
 #[test]
+fn android_image_prop_shadows_file_data() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    app.write(
+        "app.contract",
+        r#"data icon: string = "assets/unused.svg"
+component App:
+  view:
+    Badge(icon="assets/ok.png")
+component Badge(icon: string):
+  view:
+    image icon alt=""
+"#,
+    );
+    for command in [PREFLIGHT, BUILD] {
+        app.run(&[command, &["--target", "android"]].concat(), 0);
+    }
+}
+
+#[test]
 fn android_image_helpers_cannot_capture_component_state() {
     let app = App::new();
     app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
@@ -977,12 +997,16 @@ component Logo:
   state active = false
   view:
     column:
+      Badge()
       image home alt=""
       image at("a", "b") alt=""
       image picked alt=""
       button "Work" press=pick
       image "assets/logo.svg" alt="" width=48 height=48
       image (active ? "./assets/one.SVG" : "assets/two.svg") alt="" width=48 height=48
+component Badge:
+  view:
+    image home alt=""
 "#;
     app.write("logo.contract", logo);
     let android = ["--target", "android"];

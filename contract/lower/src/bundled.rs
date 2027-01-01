@@ -270,6 +270,7 @@ impl<'a> Output<'a, '_> {
 
 struct Scope<'a> {
     file: &'a File,
+    component: &'a Component,
     values: HashMap<&'a str, Vec<(&'a Expr, Locals<'a>)>>,
     images: Vec<(&'a Expr, Locals<'a>)>,
 }
@@ -278,6 +279,7 @@ impl<'a> Scope<'a> {
     fn collect(file: &'a File, component: &'a Component, visit: &mut impl FnMut(&Expr, bool)) {
         let mut scope = Self {
             file,
+            component,
             values: HashMap::new(),
             images: vec![],
         };
@@ -289,7 +291,7 @@ impl<'a> Scope<'a> {
                 .push((&binding.expr, vec![]));
         }
         // A handler may be declared after the image it changes.
-        scope.nodes(component, &component.view, &mut vec![]);
+        scope.nodes(&component.view, &mut vec![]);
         for action in &component.actions {
             let mut locals = action
                 .params
@@ -352,7 +354,7 @@ impl<'a> Scope<'a> {
         locals.truncate(depth);
     }
 
-    fn nodes(&mut self, component: &'a Component, nodes: &'a [Node], locals: &mut Locals<'a>) {
+    fn nodes(&mut self, nodes: &'a [Node], locals: &mut Locals<'a>) {
         for node in nodes {
             media(node, |what, value| {
                 if what == "image source" {
@@ -363,7 +365,7 @@ impl<'a> Scope<'a> {
                 let Expr::Call(name, args, _) = part else {
                     continue;
                 };
-                let Some(action) = component.actions.iter().find(|a| a.name == *name) else {
+                let Some(action) = self.component.actions.iter().find(|a| a.name == *name) else {
                     continue;
                 };
                 self.writes(&action.body, &mut arguments(&action.params, args, locals));
@@ -379,7 +381,7 @@ impl<'a> Scope<'a> {
                     };
                     locals.push((name, value.map_or(Local::Unknown, Local::Value)));
                 }
-                self.nodes(component, children, locals);
+                self.nodes(children, locals);
                 locals.truncate(depth);
             }
         }
@@ -459,6 +461,10 @@ impl<'a> Scope<'a> {
                     .data_decls()
                     .iter()
                     .find(|d| d.name == name.trim_end_matches('@'))
+                    .filter(|_| {
+                        matches!(visit, Output::Declaration(_))
+                            || !self.file.shadows_data(self.component, name)
+                    })
                     .and_then(|d| d.inline_expr.as_ref())
                 {
                     for source in self.declaration(value, &[], fields, seen) {
