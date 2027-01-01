@@ -40,6 +40,7 @@ mod rename;
 pub mod routes;
 #[cfg(test)]
 mod routes_tests;
+pub(crate) mod store;
 mod subst;
 #[cfg(test)]
 mod tests;
@@ -651,6 +652,7 @@ fn expand_once<'a>(
         params: source.params.clone(),
         anatomy: source.anatomy.clone(),
         members: Default::default(),
+        stores: Default::default(),
         span: source.span,
     };
     let app_root = matches!(root_kind, Root::App);

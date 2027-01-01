@@ -20,8 +20,8 @@
 
 use crate::ast::vnext::{FragmentDecl, VNextSyntax, STYLE_LIST_ATTR};
 use crate::ast::{
-    Action, Attr, Component, Expr, Field, File, Node, Param, ResourceDecl, ShapeDecl, Stmt,
-    StyleDecl, TypeExpr, NOOP,
+    Action, Attr, Component, Expr, Field, File, MutationDecl, Node, Param, ResourceDecl, ShapeDecl,
+    Stmt, StyleDecl, TypeExpr, NOOP,
 };
 use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +32,7 @@ mod outcome;
 pub(crate) mod sizing;
 mod view;
 use bind::{desugar_binds, ComponentPairs};
+pub(crate) use outcome::hoist_gate;
 use outcome::rewrite_component_outcomes;
 use view::normalize_view_nodes;
 pub use view::{STYLE_PROPS, STYLE_SHORTHANDS};
@@ -149,10 +150,15 @@ fn resolve_split_defaults(file: &mut File) -> Result<(), SyntaxError> {
 }
 
 fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
+    let stores = crate::stores::any(file);
+    if stores {
+        crate::stores::lift(file)?;
+    }
     file.components
         .iter_mut()
         .for_each(crate::dependencies::order_states);
-    let has_vnext = file.names.vnext.is_some()
+    let has_vnext = stores
+        || file.names.vnext.is_some()
         || file.styles.iter().any(style_needs_normalization)
         || file.components.iter().any(component_needs_normalization);
     if !has_vnext {
@@ -264,9 +270,11 @@ fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), Syn
         shapes: &file.shapes,
         fns: &file.fns,
     };
-    for comp in &mut file.components {
+    let members = crate::stores::injected_members(&file.components);
+    for (comp, members) in file.components.iter_mut().zip(members) {
         normalize_component(
             comp,
+            members,
             (declared, &mut optional),
             vnext,
             &styles_map,
@@ -276,6 +284,9 @@ fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), Syn
         )?;
     }
     fallback::copy_sources(&mut file.sources, &optional);
+    if stores {
+        crate::stores::settle(file)?;
+    }
 
     crate::scope::fill_shape_field_defaults(file);
     declare_noops(file);
@@ -977,17 +988,9 @@ pub(super) fn merge_attrs(base: &[Attr], overrides: &[Attr]) -> Vec<Attr> {
     out
 }
 
-fn normalize_component(
-    c: &mut Component,
-    (declared, optional): (fallback::Declared<'_>, &mut BTreeSet<String>),
-    vnext: &VNextSyntax,
-    styles: &BTreeMap<String, StyleDecl>,
-    pairs: &ComponentPairs,
-    is_route: bool,
-    operation_declared: bool,
-) -> Result<(), SyntaxError> {
-    // 1. Resolve `TypeExpr::Infer` on resources from `source_shapes` or built-in host shapes (`LLP 1259.004`).
-    for r in &mut c.resources {
+/// Resolve `TypeExpr::Infer` on resources from `source_shapes` or built-in host shapes (`LLP 1259.004`).
+fn infer_shapes(resources: &mut [ResourceDecl], vnext: &VNextSyntax) -> Result<(), SyntaxError> {
+    for r in resources {
         if let TypeExpr::Infer(span) = r.shape {
             if let Some(inferred) = vnext.source_shapes.get(&r.source) {
                 r.shape = inferred.clone();
@@ -1007,6 +1010,22 @@ fn normalize_component(
             }
         }
     }
+    Ok(())
+}
+
+fn normalize_component(
+    c: &mut Component,
+    // Those of the stores that the component injects, by the names it reads them by.
+    (mut read, sent): (Vec<ResourceDecl>, Vec<MutationDecl>),
+    (declared, optional): (fallback::Declared<'_>, &mut BTreeSet<String>),
+    vnext: &VNextSyntax,
+    styles: &BTreeMap<String, StyleDecl>,
+    pairs: &ComponentPairs,
+    is_route: bool,
+    operation_declared: bool,
+) -> Result<(), SyntaxError> {
+    infer_shapes(&mut c.resources, vnext)?;
+    infer_shapes(&mut read, vnext)?;
 
     // 2. Normalize view nodes (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`).
     c.view = normalize_view_nodes(&c.view, styles)?;
@@ -1064,9 +1083,17 @@ fn normalize_component(
 
     // 3. Hoist gated resource `when cond` into declaring component's `derives` (`__gate_<r>`),
     //    then run lexically hygienic `Outcome` rewriting (`.ok`/`.err`/`is`/match subjects).
-    let requests = fallback::requests(c, declared);
-    rewrite_component_outcomes(c, declared.shapes, &requests, operation_declared);
-    fallback::split(c, &requests, optional);
+    let mut requests = fallback::requests(&c.resources, declared);
+    let own = requests.clone();
+    requests.extend(fallback::requests(&read, declared));
+    rewrite_component_outcomes(
+        c,
+        declared.shapes,
+        &requests,
+        operation_declared,
+        (&read, &sent),
+    );
+    fallback::split(c, &own, optional);
 
     Ok(())
 }

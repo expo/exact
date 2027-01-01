@@ -6,6 +6,7 @@ use crate::{
     CompileError,
 };
 use contract_syntax::scope::{dial_word, Kind};
+use contract_syntax::stores::is_status;
 use contract_syntax::*;
 use contract_types::{Ref, Scope, Ty, Types};
 use std::{
@@ -439,7 +440,7 @@ pub(crate) fn symbols_in(
     }
     for import in &sources.imports {
         let kinds: &[&str] = match import.kind {
-            Kind::Component => &["component"],
+            Kind::Component => &["component", "store"],
             Kind::Call => &["shape", "fn", "data"],
             Kind::Style => &["style"],
             Kind::Decoration => &["decoration"],
@@ -581,6 +582,10 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+        for store in self.file.stores() {
+            self.graph
+                .define("store", &store.name, names.name(store.span), None, None);
+        }
         for (ci, c) in self.file.components.iter().enumerate() {
             if self.members != Some(ci) {
                 self.graph
@@ -588,7 +593,10 @@ impl<'a> Resolver<'a> {
             }
             let cn = Some(c.name.as_str());
             for (kind, params) in [("prop", &c.props), ("inject", &c.injects)] {
-                for p in params.iter().filter(|p| p.is_authored()) {
+                for p in params
+                    .iter()
+                    .filter(|p| p.is_authored() && !is_status(&p.name))
+                {
                     self.graph.define(kind, &p.name, p.span, cn, None);
                 }
             }
@@ -929,6 +937,11 @@ impl<'a> Resolver<'a> {
                     self.ty(ty);
                 }
             }
+            let owned = c.stores.lifted.iter().map(|used| (&used.store, used.named));
+            let injected = c.stores.injected.iter().map(|i| (&i.store, i.named));
+            for (store, at) in owned.chain(injected) {
+                self.refer("store", store, at, None, None);
+            }
             for b in c.states.iter().chain(&c.derives) {
                 self.expr(&b.expr);
             }
@@ -1061,7 +1074,8 @@ impl<'a> Resolver<'a> {
             }
             // A provided name is a declaration; its value reads the
             // component's scope (a bare name reads the name it spells).
-            for (kind, b) in crate::vnext::providers(c).filter(|(_, b)| !dial_word(&b.name)) {
+            let authored = |name: &str| !dial_word(name) && !is_status(name);
+            for (kind, b) in crate::vnext::providers(c).filter(|(_, b)| authored(&b.name)) {
                 self.graph
                     .define(kind, &b.name, b.span, Some(c.name.as_str()), None);
                 self.expr(&b.expr);

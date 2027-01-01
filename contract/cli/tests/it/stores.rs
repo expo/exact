@@ -1,0 +1,599 @@
+//! A store's members are the ones its owner would declare by hand (LLP 1035.005.004).
+
+use crate::folder::Folder;
+
+const DATA: &str = r#"
+type Order = { id: string, title: string }
+type Saved = { id: string }
+source getOrder(id: string) -> Order:
+  url "https://api.example/orders/{id}"
+source saveOrder(id: string, title: string) -> Saved:
+  method "POST"
+  url "https://api.example/orders/{id}"
+  body json
+"#;
+
+const STORE: &str = r#"
+store OrderDesk(id: string):
+  state draft = ""
+  derive canSave = draft != "" && !pending(saved)
+  resource order = getOrder(id) as shape Order else empty()
+  mutation saved as shape Saved refreshes order
+  action edit(value: string):
+    draft = value
+  action save:
+    if canSave:
+      send saved = saveOrder(id, draft)
+"#;
+
+const MEMBERS: &str = r#"
+  state draft = ""
+  derive canSave = draft != "" && !pending(saved)
+  resource order = getOrder(ID) as shape Order else empty()
+  mutation saved as shape Saved refreshes order
+  action edit(value: string):
+    draft = value
+  action save:
+    if canSave:
+      send saved = saveOrder(ID, draft)
+"#;
+
+const ROUTES: &str = "\nroutes nav:\n  home \"/\" Home\n  order \"/orders/:id\" OrderScreen\n";
+
+/// What a screen and a reader below it show, with `.` after the alias or without one.
+fn views(screen: &str, top: &str, by_hand: bool) -> String {
+    let (inject, provide) = match by_hand {
+        true => (
+            "    canSave: bool\n    draft: string\n    edit: action(string)\n    order: Order\n    orderFailed: bool\n    save: action()\n    savedPending: bool\n",
+            "    canSave\n    draft\n    edit\n    order\n    orderFailed = failed(order)\n    save\n    savedPending = pending(saved)\n",
+        ),
+        false => ("    desk: OrderDesk\n", "    desk\n"),
+    };
+    let text = format!(
+        r#"{top}
+  provide:
+{provide}  view:
+    column:
+      text desk.order.title
+      Editor()
+
+component Editor:
+  inject:
+{inject}  view:
+    column:
+      input value=desk.draft input=desk.edit aria-label="Title" testId="field"
+      text desk.order.title
+      if desk.canSave:
+        button "Save" press=desk.save
+      if pending(desk.saved):
+        text "Saving"
+      if failed(desk.order):
+        text "Lost"
+"#
+    );
+    let text = text.replace("component Screen", &format!("component {screen}"));
+    match by_hand {
+        true => text
+            .replace("pending(desk.saved)", "savedPending")
+            .replace("failed(desk.order)", "orderFailed")
+            .replace("desk.", ""),
+        false => text,
+    }
+}
+
+/// The plan, with each name as it is written by hand.
+fn plan(source: &str) -> String {
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+    format!("{plan:#?}")
+        .replace("desk.", "")
+        .replace("saved:pending", "savedPending")
+        .replace("order:failed", "orderFailed")
+}
+
+/// Assert equal plans, showing the first line that differs.
+fn same(store: &str, by_hand: &str) {
+    let differs = store.lines().zip(by_hand.lines()).enumerate();
+    let differs = differs.into_iter().find(|(_, (a, b))| a != b);
+    assert_eq!(differs, None);
+    assert_eq!(store.len(), by_hand.len());
+}
+
+fn root(by_hand: bool) -> String {
+    let members = MEMBERS.replace("ID", "\"7\"");
+    let (store, top) = match by_hand {
+        true => ("", format!("component Screen:{members}")),
+        false => (
+            STORE,
+            "component Screen:\n  store desk = OrderDesk(\"7\")\n".into(),
+        ),
+    };
+    format!("{DATA}{store}\n{}", views("App", &top, by_hand))
+}
+
+fn route(by_hand: bool) -> String {
+    let members = MEMBERS.replace("ID", "id");
+    let (store, top) = match by_hand {
+        true => (
+            "",
+            format!("component Screen:\n  props:\n    id: string{members}"),
+        ),
+        false => (
+            STORE,
+            "component Screen:\n  props:\n    id: string\n  store desk = OrderDesk(id)\n".into(),
+        ),
+    };
+    format!(
+        "{DATA}{ROUTES}{store}\ncomponent App:\n  view:\n    column:\n      outlet\n\ncomponent Home:\n  view:\n    text \"Home\"\n\n{}",
+        views("OrderScreen", &top, by_hand)
+    )
+}
+
+#[test]
+fn a_store_in_the_root_and_on_a_route_screen_makes_the_plan_of_its_members_by_hand() {
+    for form in [root, route] {
+        same(&plan(&form(false)), &plan(&form(true)));
+    }
+}
+
+/// Every way to read a resource or a mutation, in the store, its owner and a reader.
+const READS: &str = r#"
+source backup() -> Order:
+  url "https://api.example/backup"
+source keepOrder(title: string) -> Saved:
+  method "POST"
+  url "https://api.example/kept/{operation}"
+  body json
+
+store Desk(id: string, open: bool = true):
+  state draft = id
+  state shown: string? = none
+  derive long = draft.length > 3
+  resource order = getOrder(id) when open as shape Order else empty()
+  resource spare = backup() as shape Order else backup()
+  mutation saved as shape Saved queue refreshes order, spare then done
+    on failed(e):
+      shown = some(e.message)
+  mutation kept as shape Saved keep 5m
+  action done:
+    shown = none
+  action edit(id: string):
+    let trimmed = id.trim()
+    draft = trimmed
+  action save(title: string):
+    done()
+    match order:
+      case Ok(o):
+        send saved = saveOrder(o.id, title)
+      case _:
+        refresh order
+    send kept = keepOrder(title)
+
+component App:
+  store desk = Desk("7")
+  store other = Desk(desk.draft, desk.long)
+  provide:
+    desk
+    left = other
+  slot-free-view
+component Reader:
+  inject:
+    desk: Desk
+    left: Desk
+  derive label = `${desk.draft} ${left.order.title} ${pending(desk.saved)}`
+  derive state = desk.order is Ok ? "ok" : left.order is Idle ? "idle" : failure(desk.saved)?.code ?? "none"
+  action both(title: string):
+    desk.save(title)
+    if desk.long && title != left.draft:
+      left.edit(title)
+  view:
+    column:
+      text label
+      text state
+      text (desk.order.ok?.title ?? "")
+      text (operation(desk.kept).isSome() ? "kept" : "not kept")
+      text (match left.spare { case Ok(o) => o.title, case Pending => "wait", case Failed(e) => e.code })
+      match desk.order:
+        case Ok(o):
+          text o.title
+        case Pending:
+          text "Loading"
+        case Failed(e):
+          text e.message
+        case Idle:
+          text "Closed"
+      match desk.saved:
+        case Pending:
+          text "Saving"
+        case _:
+          button "Save" press=both("x")
+      for desk in ["a", "b"] key=desk:
+        text desk
+"#;
+
+fn reads() -> String {
+    format!("{DATA}{READS}").replace(
+        "  slot-free-view\n",
+        "  view:\n    column:\n      text desk.order.title\n      text (left())\n      Reader()\n\n",
+    ).replace("text (left())", "text other.draft")
+}
+
+#[test]
+fn a_reader_sees_every_form_that_the_owner_does() {
+    let plan = plan(&reads());
+    for name in ["kept", "other.draft"] {
+        assert!(plan.contains(name), "{name}");
+    }
+}
+
+/// A root that owns a store and a component that reads it.
+const SMALL: &str = r#"store Desk(id: string):
+  state draft = id
+  derive long = draft.length > 3
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  provide:
+    desk
+  action go:
+    desk.edit("x")
+  view:
+    column:
+      text desk.draft
+      Reader()
+
+component Reader:
+  inject:
+    desk: Desk
+  view:
+    text desk.draft
+"#;
+
+/// A change to [`SMALL`], the diagnostic it gets and part of the message.
+type Refusal = (&'static str, &'static str, &'static str, &'static str);
+
+fn refused(cases: &[Refusal]) {
+    contract::compile(SMALL).unwrap();
+    for (old, new, id, says) in cases {
+        assert!(SMALL.contains(old), "{old}");
+        let error = contract::compile(&SMALL.replacen(old, new, 1)).unwrap_err();
+        assert_eq!(error.id, *id, "{new}: {}", error.message);
+        assert!(error.message.contains(says), "{new}: {}", error.message);
+    }
+}
+
+const GO: &str = "    desk.edit(\"x\")\n";
+const READ: &str = "  view:\n    text desk.draft\n";
+const DERIVE: &str = "  derive long";
+const OWN: &str = "  store desk = Desk(\"7\")\n";
+
+#[test]
+fn only_a_stores_actions_change_it() {
+    let id = "syntax-store-access";
+    refused(&[
+        (
+            GO,
+            "    desk.draft = \"x\"\n",
+            id,
+            "`desk.draft = …` changes a member of the store",
+        ),
+        (
+            GO,
+            "    refresh desk.order\n",
+            id,
+            "`refresh desk.order` changes",
+        ),
+        (
+            GO,
+            "    send desk.saved = f()\n",
+            id,
+            "Write an action for it in the store",
+        ),
+        (
+            GO,
+            "    forget desk.draft\n",
+            id,
+            "`forget desk.draft` changes",
+        ),
+        (
+            GO,
+            "    retry desk.order\n",
+            id,
+            "`retry desk.order` changes",
+        ),
+        (
+            GO,
+            "    desk.draft(\"x\")\n",
+            id,
+            "is a value, not an action",
+        ),
+        (
+            "      text desk.draft\n",
+            "      input bind=desk.draft aria-label=\"x\"\n",
+            id,
+            "pass `value=desk.draft` and `input=desk.setValue`",
+        ),
+        (
+            READ,
+            "  view:\n    input bind=desk.draft aria-label=\"x\"\n",
+            id,
+            "Write an action such as `setValue(value: string)`",
+        ),
+        (
+            OWN,
+            "  store desk = Desk(\"7\")\n  mutation sent as shape string refreshes desk.order\n",
+            id,
+            "`refreshes desk.order` changes",
+        ),
+        (
+            "text desk.draft",
+            "text desk.drafts",
+            id,
+            "Did you mean `desk.draft`?",
+        ),
+        (
+            "text desk.draft",
+            "text desk",
+            id,
+            "`desk` is a store, not a value",
+        ),
+        (
+            "text desk.draft",
+            "text desk.long()",
+            id,
+            "Read it without parentheses",
+        ),
+    ]);
+}
+
+#[test]
+fn a_store_refuses_by_name_what_it_cannot_hold() {
+    let id = "syntax-store-member";
+    refused(&[
+        (
+            DERIVE,
+            "  task tick when long:\n    after(1s, go)\n  action go:\n    draft = \"\"\n  derive long",
+            id,
+            "a store cannot have a `task`. Write `task tick` in the component that owns `Desk`",
+        ),
+        ("= id\n", "= id persist\n", id, "a store's state cannot say `persist`"),
+        ("= id\n", "= id restore\n", id, "a store's state cannot say `restore`"),
+        (DERIVE, "  store b = Desk(\"1\")\n  derive long", id, "Write both `store` lines"),
+        (DERIVE, "  inject:\n    a: string\n  derive long", id, "Pass the value as an argument"),
+        (DERIVE, "  provide:\n    draft\n  derive long", id, "a store cannot have `provide`"),
+        (DERIVE, "  view:\n    text \"x\"\n  derive long", id, "a store cannot have `view`"),
+        (DERIVE, "  props:\n    a: string\n  derive long", id, "parentheses after its name"),
+        ("id: string", "id: string, done: action", id, "a store takes values"),
+        ("edit(value", "toggle(value", id, "rename `toggle`"),
+    ]);
+}
+
+#[test]
+fn a_store_is_owned_by_the_root_or_a_screen_and_read_from_the_nearest() {
+    let provide = "  provide:\n    desk\n";
+    refused(&[
+        (
+            "  inject:\n    desk: Desk\n",
+            OWN,
+            "syntax-store-place",
+            "add `provide: desk` there, and take it here with `inject:`",
+        ),
+        (provide, "", "syntax-store-inject", "no component above this use provides one"),
+        (
+            provide,
+            "  provide:\n    desk = \"x\"\n",
+            "syntax-store-inject",
+            "the nearest `provide` of `desk` is a value",
+        ),
+        (
+            "      Reader()\n\n",
+            "      Near()\n\nstore Other():\n  state draft = \"\"\n\ncomponent Near:\n  provide:\n    desk = \"x\"\n  view:\n    Reader()\n\n",
+            "syntax-store-inject",
+            "the nearest `provide` of `desk` is a value",
+        ),
+        (OWN, "  store desk = Reader(\"7\")\n", "syntax-store-unknown", "is a component, not a store"),
+        (OWN, "  store desk = Dsk(\"7\")\n", "syntax-store-unknown", "is not a store that this file"),
+        (
+            "      Reader()\n\n",
+            "      Desk(id=\"1\")\n      Reader()\n\n",
+            "type-unknown-component",
+            "`Desk` is a store, which shows nothing",
+        ),
+        (
+            OWN,
+            "  store desk = Desk(\"7\")\n  store desk = Desk(\"8\")\n",
+            "syntax-store-name",
+            "already has a `desk`",
+        ),
+        (
+            OWN,
+            "  store desk = Desk(\"7\")\n  state desk = 1\n",
+            "syntax-store-name",
+            "already has a `desk`",
+        ),
+        (OWN, "  store desk = Desk()\n", "syntax-store-arguments", "needs a value for `id`"),
+        (OWN, "  store desk = Desk(\"7\", 3)\n", "syntax-store-arguments", "no parameter for argument 2"),
+        (OWN, "  store desk = Desk(id=\"7\")\n", "syntax-store-arguments", "without its name"),
+        (OWN, "  store desk = Desk(7)\n", "type-store-argument", "`id` of the store `Desk` is `string`"),
+    ]);
+}
+
+/// A store is checked whole and once, whoever reads it.
+#[test]
+fn a_member_that_nobody_reads_is_checked() {
+    let unread = "  derive unread = nothing\n  derive long";
+    refused(&[(DERIVE, unread, "type-unknown-name", "`nothing`")]);
+    let unowned = SMALL
+        .split("component App")
+        .next()
+        .unwrap()
+        .replace(DERIVE, unread);
+    let error = contract::compile(&format!(
+        "component App:\n  view:\n    text \"x\"\n\n{unowned}"
+    ));
+    assert_eq!(error.unwrap_err().id, "type-unknown-name");
+}
+
+/// `store` is a word only where a declaration or a member begins with it.
+#[test]
+fn an_api_an_action_and_a_state_can_be_named_store() {
+    let source = "api store:\n  url \"https://shop.example\"\n  source items() -> string:\n    get \"/items\"\n\ncomponent App:\n  state kept = 0\n  resource list = store.items() as shape string else empty()\n  action store(n: number):\n    kept = n\n  view:\n    column:\n      text list\n      button \"Keep\" press=store(1)\n";
+    contract::compile(source).unwrap();
+}
+
+const LOGIN: &str = "\
+store Desk():
+  state user: string? = none
+  derive signedIn = user.isSome()
+  action enter(name: string):
+    user = some(name)
+";
+
+const DESK: &str = "\
+type Note = { text: string }
+
+store Desk(id: string):
+  state draft = id
+  resource note = getNote(id) as shape Note else empty()
+  members \"./more.contract\"
+
+component Field:
+  inject:
+    desk: Desk
+  view:
+    input value=desk.draft input=desk.edit aria-label=\"Draft\"
+";
+
+const MORE: &str = "\
+members Desk
+  derive long = draft.length > 3
+  action edit(value: string)
+    draft = value
+";
+
+const APP: &str = "\
+use Desk, Field, Note from \"./desk.contract\"
+use Desk as Login from \"./login.contract\"
+
+source getNote(id: string) -> Note:
+  url \"https://n.example/{id}\"
+
+routes nav:
+  signIn \"/login\" SignIn
+  home \"/\" Home
+    when login.signedIn else redirect signIn
+
+component App:
+  store login = Login()
+  provide:
+    login
+  view:
+    main:
+      outlet
+
+component SignIn:
+  inject:
+    login: Login
+  view:
+    button \"In\" press=login.enter(\"Ada\")
+
+component Home:
+  store desk = Desk(\"x\")
+  provide:
+    desk
+  view:
+    Frame():
+      Field()
+      text (desk.long ? \"long\" : \"short\")
+
+component Frame:
+  inject:
+    desk: Desk
+  slot:
+    renamed = desk
+  view:
+    column:
+      text desk.note.text
+      children
+";
+
+/// Two files can each declare a `Desk`; a guard, a slot and a members file read them.
+#[test]
+fn stores_come_from_other_files() {
+    let files = [
+        ("desk.contract", DESK),
+        ("more.contract", MORE),
+        ("login.contract", LOGIN),
+    ];
+    let with = |app: &str| {
+        let mut files = files.to_vec();
+        files.insert(0, ("app.contract", app));
+        let root = Folder::app(&files);
+        contract::compile_path(&root)
+    };
+    let plan = with(APP).unwrap();
+    for name in ["login.user", "desk.draft", "desk.long"] {
+        assert!(format!("{plan:?}").contains(name), "{name}");
+    }
+    let refused = with(&APP.replace("use Desk, Field", "use Field")).unwrap_err();
+    assert_eq!(refused.id, "contract-use-missing", "{refused}");
+    let refused = with(
+        &APP.replace(
+            "  store desk = Desk(\"x\")",
+            "  store login = Login()\n  store desk = Desk(\"x\")",
+        )
+        .replace("provide:\n    desk\n", "provide:\n    desk = login\n"),
+    )
+    .unwrap_err();
+    assert_eq!(refused.id, "syntax-store-inject", "{refused}");
+    assert!(
+        refused
+            .message
+            .contains("the nearest `provide` of `desk` is a `Desk`"),
+        "{refused}"
+    );
+    // A slot gives the caller's components the store under the name that it is written with.
+    let renamed = DESK
+        .replace("desk: Desk", "renamed: Desk")
+        .replace("=desk.", "=renamed.");
+    let root = Folder::app(&[
+        ("app.contract", APP),
+        ("desk.contract", &renamed),
+        files[1],
+        files[2],
+    ]);
+    contract::compile_path(&root).unwrap();
+}
+
+/// A name that a file gives to something else read with a dot is not a store's too.
+#[test]
+fn a_store_does_not_take_the_name_of_an_api_or_an_imported_file() {
+    let api =
+        "api desk:\n  url \"https://d.example\"\n  source list() -> string:\n    get \"/list\"\n\n";
+    let refused = contract::compile(&format!("{api}{SMALL}")).unwrap_err();
+    assert_eq!(refused.id, "syntax-store-name");
+    assert!(
+        refused.message.contains("`desk` is an `api` of this file"),
+        "{refused}"
+    );
+    let owner = SMALL.split("component Reader").next().unwrap();
+    let owner = owner.replace("      Reader()\n", "");
+    let app = format!("use * as desk from \"./tools.contract\"\n\n{owner}");
+    let root = Folder::app(&[
+        ("app.contract", &app),
+        ("tools.contract", "fn half(n: number) -> number = n / 2\n"),
+    ]);
+    let refused = contract::compile_path(&root).unwrap_err();
+    assert_eq!(refused.id, "contract-use-shadows", "{refused}");
+}
+
+/// A store that could not be read hides what follows from it.
+#[test]
+fn a_refused_member_is_reported_once() {
+    let source = SMALL.replace("  state draft = id\n", "  state draft = = id\n");
+    let root = Folder::app(&[("app.contract", &source)]);
+    let errors = contract::compile_path_all(&root, false).err().unwrap();
+    let ids: Vec<_> = errors.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids.len(), 1, "{errors:?}");
+}

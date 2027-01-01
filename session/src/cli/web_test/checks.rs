@@ -105,15 +105,14 @@ impl Committed for Page<'_> {
 
 fn committed(browser: &mut dyn Browser, step: &Step) -> Result<(), Problem> {
     let (label, path, comparison) = test_value::assertion(step).map_err(Failed)?;
-    let root = |path: &str| path.split('.').next().unwrap_or_default().to_owned();
-    let sent = matches!(comparison, TestComparison::Sent(_));
-    let (mut names, source) = match sent {
-        true => (Vec::new(), Some(root(&path))),
-        false => (vec![root(&path)], None),
-    };
-    let source = match (source, browser.plan()) {
-        (Some(name), Ok(plan)) => Some(source_named(plan, &name).to_owned()),
-        (source, _) => source,
+    let plan = browser.plan().map_err(Incomplete)?;
+    let root = |path: &str| test_value::root_name(plan, path).to_owned();
+    let (mut names, source) = match comparison {
+        TestComparison::Sent(_) => {
+            let name = path.split('.').next().unwrap_or_default();
+            (Vec::new(), Some(source_named(plan, name).to_owned()))
+        }
+        _ => (vec![root(&path)], None),
     };
     if let TestComparison::SameAs(other) = &comparison {
         names.push(root(other));

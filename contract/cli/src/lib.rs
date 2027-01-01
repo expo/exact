@@ -479,6 +479,7 @@ fn prepared(
     for component in &mut file.components {
         lowered::host_checks::reader_actions(&mut component.view, None)?;
     }
+    contract_types::stores::type_injects(&mut file);
     Ok(file)
 }
 /// Compile one source text to a validated plan. A text has no path, so a

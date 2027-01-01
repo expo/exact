@@ -2,8 +2,8 @@
 
 use crate::ast::vnext::{OutcomeSubject, OutcomeVariant};
 use crate::ast::{
-    BinOp, Binding, Component, Expr, Node, PropertyForm, PropertyKind, ShapeDecl, Stmt,
-    TemplatePart, TypeExpr, UnOp,
+    BinOp, Binding, Component, Expr, MutationDecl, Node, PropertyForm, PropertyKind, ResourceDecl,
+    ShapeDecl, Stmt, TemplatePart, TypeExpr, UnOp,
 };
 use crate::scope::STATUS_CALLS;
 use crate::Span;
@@ -27,6 +27,28 @@ struct OutcomeCtx {
     idle_tests: BTreeSet<String>,
 }
 
+/// Move the `when` of the resource `name` into a derive, unless it is in one.
+pub(crate) fn hoist_gate(c: &mut Component, name: &str) {
+    let gate = format!("__gate_{name}");
+    let mut hoisted = None;
+    for r in &mut c.resources {
+        // A second source makes two requests of one resource.
+        if r.name.split('@').next() != Some(name) {
+            continue;
+        }
+        if let Some(expr) = r.gate.replace(Expr::Ident(gate.clone(), r.span)) {
+            hoisted.get_or_insert((expr, r.span));
+        }
+    }
+    if let Some((expr, span)) = hoisted.filter(|_| !c.derives.iter().any(|d| d.name == gate)) {
+        c.derives.push(Binding {
+            name: gate,
+            expr,
+            span,
+        });
+    }
+}
+
 /// Hoist gated resource `when cond` into the declaring component's `derives` (`__gate_<r>`)
 /// strictly on demand when `r` is observed via `Outcome` (`r.ok`, `r is Ok|Idle`, `match r`),
 /// then rewrite unshadowed `.ok`, `.err`, `is Variant`, and attach `OutcomeSubject` metadata.
@@ -36,10 +58,11 @@ pub(super) fn rewrite_component_outcomes(
     shapes: &[ShapeDecl],
     requests: &Requests,
     operation_declared: bool,
+    (read, sent): (&[ResourceDecl], &[MutationDecl]),
 ) {
-    let res_gates: BTreeMap<String, Option<Expr>> = c
-        .resources
-        .iter()
+    // A store's resources and mutations are read here by the names of injects.
+    let resources = || c.resources.iter().chain(read);
+    let res_gates: BTreeMap<String, Option<Expr>> = resources()
         .map(|r| {
             let gate_ref = r
                 .gate
@@ -48,9 +71,7 @@ pub(super) fn rewrite_component_outcomes(
             (r.name.clone(), gate_ref)
         })
         .collect();
-    let res_shape_fields: BTreeMap<String, (bool, bool)> = c
-        .resources
-        .iter()
+    let res_shape_fields: BTreeMap<String, (bool, bool)> = resources()
         .filter(|r| r.pages.is_none())
         .filter_map(|r| {
             let TypeExpr::Named(shape_name, _) = &r.shape else {
@@ -62,7 +83,9 @@ pub(super) fn rewrite_component_outcomes(
             (has_ok || has_err).then(|| (r.name.clone(), (has_ok, has_err)))
         })
         .collect();
-    let muts: BTreeSet<String> = c.mutations.iter().map(|m| m.name.clone()).collect();
+    let muts: BTreeSet<String> = (c.mutations.iter().chain(sent))
+        .map(|m| m.name.clone())
+        .collect();
     if res_gates.is_empty() && muts.is_empty() {
         return;
     }

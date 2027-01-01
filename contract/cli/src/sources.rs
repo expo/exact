@@ -426,7 +426,9 @@ impl Loader<'_, '_> {
                         crate::placed::name_kinds(file)?;
                         crate::modules::desugar(file, &scopes, clipboard_target)?;
                         crate::modules::service_types(file, json)?;
-                        crate::modules::programs(file, json, target)
+                        crate::modules::programs(file, json, target)?;
+                        contract_types::stores::type_injects(file);
+                        Ok(())
                     };
                 let mut launch = None;
                 if let Some((name, strings)) = preview {

@@ -125,7 +125,7 @@ declaration = use | type | enum | fn | data
             | source | api | collection
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
-            | app | routes | component | members | assert | preview ;
+            | app | routes | component | store | members | assert | preview ;
 members     = "members" NAME block(member) ;
 ```
 
@@ -683,6 +683,25 @@ Only the routes with `handoff=true` are offered. Leave it off pages with private
 
 A `component` holds state, actions and a view. [Components and actions](#components-and-actions) gives its grammar.
 
+### store
+
+```text
+store      = "store" NAME [ "(" param [ "=" expr ] { "," param [ "=" expr ] } [ "," ] ")" ] block( store-part ) ;
+store-part = state | derive | query | resource | mutation | action | "members" STRING NL ;
+store-use  = "store" NAME "=" NAME "(" [ expr { "," expr } [ "," ] ] ")" NL ;
+```
+
+A `store` holds the state, derived values, resources, mutations and actions of one feature. The root component or the screen of a route owns an instance with a `store-use` line among its members, such as `store desk = NoteDesk(id)`. [Keep one feature in a store](contract.md#keep-one-feature-in-a-store) has a complete example of each.
+
+- The arguments follow the order of the parameters, without names. They stay live: a change to one reaches the members that read it.
+- `provide:` with `desk` alone on its line provides the store, and `inject:` with `desk: NoteDesk` takes the nearest `desk`. The compiler refuses a `desk` that is a value or another store (`syntax-store-inject`).
+- A component reads `desk.draft`, `pending(desk.saved)` and `match desk.note` as it would its own member, and calls `desk.save`. Anything that changes a member from outside the store is refused (`syntax-store-access`), also in the component that owns it.
+- The compiler checks every member, also one that no component reads.
+- A store has no `view`, `props`, `slot`, `provide` or `inject`. It also has no `task`, `sequence` or `store`, and its state takes no `persist` or `restore` (`syntax-store-member`). Keep a task in the component that owns the store, and have it call an action of the store. Pass a value that outlives a launch as an argument.
+- No other component can own a store, and nor can a row of a list (`syntax-store-place`).
+- The alias shares one set of names with the other members of its component and with the file's `api` names (`syntax-store-name`).
+- `store` is a word of the language only at the start of a declaration or a member, so an `api`, an action or a state can be named `store`.
+
 ### app
 
 ```text
@@ -751,7 +770,7 @@ section    = "props" block( param [ "=" expr ] NL )
 frag-param = NAME [ ":" type-expr ] ;
 chrome-row = ( "title" | "tab-bar" | "bar" ) "=" expr | "scroll-edge" "=" "primary" ;
 member     = state | derive | query | resource | mutation
-           | task | sequence | tool | action ;
+           | task | sequence | tool | action | store-use ;
 ```
 
 ### Props, events and slots
@@ -1392,7 +1411,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 ### Names
 
-- The props, `inject` bindings, states, derived values, resources, mutations and actions of a component share one set of names (`type-duplicate-name`).
+- The props, `inject` bindings, [stores](#store), states, derived values, resources, mutations and actions of a component share one set of names (`type-duplicate-name`).
 - A `let` cannot reuse a name that is already in scope (`type-let-shadow`). A `fn`, `type` or `action` cannot share the name of a built-in method (such as `trim`, `map` or `length`) that the same file calls with dot syntax (`syntax-method-shadowed`).
 - Actions cannot call each other in a loop (`syntax-call-cycle`), derived values cannot depend on each other in one (`type-derive-cycle`), and a component cannot use itself (`syntax-inline-depth`).
 - A state whose type cannot be inferred, such as `state items = []` that nothing writes, needs a type (`type-cannot-infer`).

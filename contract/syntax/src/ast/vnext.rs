@@ -287,6 +287,10 @@ pub struct VNextSyntax {
     pub(crate) element_media: bool,
     /// Root resource selected after merging styles and expanding fragments.
     pub media_viewport: Option<String>,
+    /// A call `alias.name(…)` stands where `alias` can be a store.
+    pub(crate) store_calls: bool,
+    /// The `store` declarations, which no component is made of once their members are lifted.
+    pub stores: Vec<crate::Component>,
     /// Props and injects share a namespace and a file-scoped default per name.
     pub prop_defaults: BTreeMap<(String, String), Expr>,
     /// Where a component declares `style: sizing?`, by the component's name.
@@ -384,6 +388,8 @@ impl VNextSyntax {
     /// Merge another file's vNext metadata into this one.
     pub fn extend(&mut self, other: Self) {
         self.element_media |= other.element_media;
+        self.store_calls |= other.store_calls;
+        self.stores.extend(other.stores);
         self.prop_defaults.extend(other.prop_defaults);
         self.field_defaults.extend(other.field_defaults);
         self.byte_bounds.extend(other.byte_bounds);

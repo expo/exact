@@ -64,6 +64,7 @@ pub(super) fn bind_injects<'a>(
     mut bind: impl FnMut(String, Expr),
 ) {
     let mut missing = Vec::new();
+    let absent_stores = refusals::refuse_stores(c, span, ctx);
     for (index, p) in c.injects.iter().enumerate() {
         let action = p.ty.as_ref().is_some_and(is_action);
         let provided = ctx
@@ -73,7 +74,9 @@ pub(super) fn bind_injects<'a>(
             .find(|b| b.name == p.name && (action || b.origin != Origin::Fallback));
         let supplied = provided.map(|b| b.value.clone());
         let value = input_value(ctx, c, p, supplied, typed).unwrap_or_else(|| {
-            missing.push(index);
+            if !refusals::of_stores(c, &absent_stores, &p.name) {
+                missing.push(index);
+            }
             absent(span)
         });
         bind(p.name.clone(), value);
@@ -696,6 +699,14 @@ fn prepare_use<'a>(
     let mut lifted_resources = subst::Resources::default();
     let mut action_bindings: Vec<(String, Expr)> = Vec::new();
     let mut action_visits = BTreeMap::new();
+    super::store::bind_statuses(
+        c,
+        n,
+        &child_subst,
+        &mut lifted_resources,
+        &mut action_visits,
+        &mut captures,
+    );
     let data_resources: Vec<&ResourceDecl> = c
         .resources
         .iter()

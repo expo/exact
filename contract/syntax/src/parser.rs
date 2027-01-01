@@ -9,7 +9,7 @@ use crate::lexer::{escape, template_expr_end, LexError, Lexer, SourceToken as To
 use crate::members::Deferred;
 use crate::Span;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod anatomy;
 mod attrs;
@@ -47,6 +47,7 @@ mod sounds;
 mod source_decl;
 mod states;
 mod steps;
+mod stores;
 mod theme;
 mod tool;
 mod view;
@@ -220,6 +221,11 @@ struct Parser<'src> {
     /// The alias of each `use * as alias` line, with the members called through it
     /// and the refusals of those that are not called.
     namespaces: BTreeMap<String, (Vec<UseName>, Vec<SyntaxError>)>,
+    /// The names that can be a store where they are read: those of `store` lines, and the
+    /// injects with a declared type.
+    store_aliases: BTreeSet<String>,
+    /// Whether a call `alias.name(…)` was kept for the lifting of stores to decide.
+    store_called: bool,
 }
 
 type R<T> = Result<T, SyntaxError>;
@@ -454,6 +460,7 @@ impl<'src> Parser<'src> {
                 }
             }
         }
+        self.scan_stores();
         let mut file = File::default();
         let mut errors = Vec::new();
         loop {
@@ -547,6 +554,7 @@ impl<'src> Parser<'src> {
                         std::mem::take(&mut self.expression_ranges),
                     );
                     file.names = std::mem::take(&mut self.names);
+                    self.store_names_taken(&mut file);
                     crate::normalize_vnext::mark_noops(&mut file);
                     if errors.is_empty() {
                         if !normalize {
@@ -748,16 +756,23 @@ impl<'src> Parser<'src> {
                     let line = self.shared_launch(&file.launch)?;
                     file.launch.push(line);
                 }
-                TokenKind::Ident(w) if w == "component" => {
-                    let component = self.component()?;
-                    if let Some(first) = file
-                        .components
-                        .iter()
-                        .find(|prior| prior.name == component.name)
-                    {
-                        return duplicate("component", &component.name, component.span, first.span);
+                TokenKind::Ident(w) if w == "component" || w == "store" => {
+                    let store = w == "store";
+                    let component = match store {
+                        true => self.store()?,
+                        false => self.component()?,
+                    };
+                    let components = &mut file.components;
+                    if let Some(first) = components.iter().find(|c| c.name == component.name) {
+                        let kind = if store { "store" } else { "component" };
+                        return duplicate(kind, &component.name, component.span, first.span);
                     }
-                    file.components.push(component);
+                    // The root is the first component, so the stores stand after them all.
+                    let at = match store {
+                        true => components.len(),
+                        false => components.iter().take_while(|c| !c.stores.declared).count(),
+                    };
+                    components.insert(at, component);
                 }
                 TokenKind::Ident(w) if w == "members" => {
                     let block = self.members_block()?;
@@ -780,7 +795,7 @@ impl<'src> Parser<'src> {
                     return self.err(
                         "syntax-expected-declaration",
                         format!(
-                        "expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, or `members`, found {}",
+                        "expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, `store`, or `members`, found {}",
                         describe(other)
                     ),
                     );
@@ -1137,6 +1152,7 @@ impl<'src> Parser<'src> {
         if self.at_ident("send") && matches!(self.peek2(), TokenKind::Ident(_)) {
             let span = self.expect_word("send")?;
             let target = self.named_ident(span)?;
+            self.not_of_a_store(&target, "send")?;
             self.expect_punct("=")?;
             let source = self.parse_source_target(span)?;
             self.expect_punct("(")?;
@@ -1168,6 +1184,16 @@ impl<'src> Parser<'src> {
                     self.bump();
                 }
                 let target = self.named_ident(span)?;
+                self.not_of_a_store(
+                    &target,
+                    if more {
+                        "more"
+                    } else if retry {
+                        "retry"
+                    } else {
+                        "refresh"
+                    },
+                )?;
                 self.item_end()?;
                 return Ok(if more {
                     Stmt::More { target, span }
@@ -1191,6 +1217,7 @@ impl<'src> Parser<'src> {
         if self.at_ident("forget") && matches!(self.peek2(), TokenKind::Ident(_)) {
             self.bump();
             let (target, span) = self.ident()?;
+            self.not_of_a_store(&target, "forget")?;
             self.item_end()?;
             return Ok(Stmt::Command {
                 name: crate::inline::forget::FORGET.into(),
@@ -1224,6 +1251,8 @@ impl<'src> Parser<'src> {
             self.namespace_member(&name, member, at)
         } else if name.contains('-') && self.eat_punct(".") {
             format!("{name}.{}", self.ident()?.0)
+        } else if self.reads_store(&name) && self.at_punct(".") {
+            self.store_call(&name)?
         } else {
             name
         };

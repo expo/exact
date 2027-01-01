@@ -38,9 +38,15 @@ impl Parser<'_> {
         self.component_body("members")
     }
 
+    /// A `store` declaration: the members of one feature, without a view (LLP 1035.005.004).
+    pub(super) fn store(&mut self) -> R<Component> {
+        self.component_body("store")
+    }
+
     fn component_body(&mut self, keyword: &'static str) -> R<Component> {
         let cm = self.mark();
         let block = keyword == "members";
+        let store = keyword == "store";
         let span = self.expect_word(keyword)?;
         // Reset with each top-level declaration.
         self.in_block = block;
@@ -86,6 +92,10 @@ impl Parser<'_> {
             params: Default::default(),
             anatomy: Default::default(),
             members: Default::default(),
+            stores: crate::stores::Stores {
+                declared: keyword == "store",
+                ..Default::default()
+            },
             span,
         };
         if !matches!(self.peek_kind(), TokenKind::Indent) {
@@ -169,6 +179,21 @@ impl Parser<'_> {
                                  the component's own body"
                             ),
                         );
+                    }
+                    if store {
+                        if let Some(error) = self.store_section(&w.clone()) {
+                            if !self.recover {
+                                return Err(error);
+                            }
+                            self.recovered.push(error);
+                            self.skip_member(self.pos);
+                            continue;
+                        }
+                    }
+                    if w == "store" {
+                        let used = self.store_line(&c, block)?;
+                        c.stores.owned.push(used);
+                        continue;
                     }
                     if let Some(sec) = section_kind {
                         let section_span = self.peek().span;

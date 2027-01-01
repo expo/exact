@@ -95,6 +95,7 @@ pub use selection::{
 };
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).
+pub mod stores;
 pub mod strings;
 /// Cross-host URL-scheme admission table (LLP 1191 D2.4).
 pub mod url;
@@ -1117,6 +1118,10 @@ fn check_with_sites(
     for refusal in std::mem::take(&mut types.shapes.refused) {
         sink.push(refusal);
     }
+    // Each owner has a copy of a store's members, which would repeat its errors.
+    if !stores::check(file, &mut types, &mut sink) {
+        return (Err(sink.errors), sink.holes);
+    }
     for a in &ambiguous {
         sink.push(TypeError::new(
             contract_syntax::inline::calls::Ambiguous::ID,
@@ -1220,6 +1225,7 @@ fn check_with_sites(
         )
     } else {
         let mut errors = uses::prefer_call_sites(sink.errors, independent, file, &types, &expanded);
+        stores::caused_by_arguments(file, &mut errors);
         for e in &mut errors {
             records::nominal(e, &types.shapes, file);
         }

@@ -8,7 +8,8 @@
 //! parent passes in can never be captured by a child's `match` or `let`.
 
 use crate::ast::{
-    EnumMatchArm, Expr, MatchPattern, OutcomeSubject, Stmt, StmtMatchArm, TemplatePart, VISIT,
+    Action, EnumMatchArm, Expr, MatchPattern, OutcomeSubject, ResourceDecl, ResourceEach, Stmt,
+    StmtMatchArm, TemplatePart, VISIT,
 };
 use crate::class::eval_const_bool;
 use crate::normalize_vnext::sizing;
@@ -249,6 +250,93 @@ pub(super) fn subst_request(
         s.leave();
     }
     (args, pages)
+}
+
+/// A resource moved into another component. An element of its list and the parameters of its
+/// pages are renamed where a replacement has their name.
+pub(super) fn subst_resource(r: &ResourceDecl, s: &mut Subst<'_, Expr>) -> ResourceDecl {
+    let gate = r.gate.as_ref().map(|g| subst_expr(g, s));
+    let each = r.each.as_ref().map(|each| {
+        let list = subst_expr(&each.list, s);
+        let read = r.args.iter().chain(&each.key);
+        let item = s.enter(&each.item, &|n| read.clone().any(|e| occurs(e, n)));
+        let key = each.key.as_ref().map(|k| subst_expr(k, s));
+        ResourceEach {
+            item,
+            list,
+            key,
+            span: each.span,
+        }
+    });
+    let (args, pages) = subst_request(r, s);
+    if each.is_some() {
+        s.leave();
+    }
+    ResourceDecl {
+        args,
+        pages,
+        each,
+        gate,
+        ..r.clone()
+    }
+}
+
+/// An action moved into another component, with its calls of sibling actions renamed. A
+/// parameter is renamed where a replacement has its name.
+pub(super) fn subst_action(
+    a: &Action,
+    s: &mut Subst<'_, Expr>,
+    names: &BTreeMap<String, String>,
+) -> Action {
+    fn calls(stmts: &mut [Stmt], names: &BTreeMap<String, String>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Command { name, .. } => {
+                    if let Some(to) = names.get(name) {
+                        name.clone_from(to);
+                    }
+                }
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    calls(then, names);
+                    calls(otherwise, names);
+                }
+                Stmt::Match { some, none, .. } => {
+                    calls(&mut some.1, names);
+                    calls(none, names);
+                }
+                Stmt::MatchArms { arms, .. } => {
+                    arms.iter_mut().for_each(|arm| calls(&mut arm.body, names))
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut params = a.params.clone();
+    for p in &mut params {
+        p.name = s.enter(&p.name, &|n| {
+            a.body.iter().any(|st| stmt_occurs(st, n))
+                || a.requires.iter().any(|r| occurs(&r.expr, n))
+                || a.params.iter().any(|p| p.name == n)
+        });
+    }
+    let mut requires = a.requires.clone();
+    for r in &mut requires {
+        r.expr = subst_expr(&r.expr, s);
+    }
+    let mut body = subst_stmts(&a.body, s, names);
+    calls(&mut body, names);
+    for _ in &params {
+        s.leave();
+    }
+    Action {
+        name: a.name.clone(),
+        params,
+        requires,
+        body,
+        span: a.span,
+    }
 }
 
 /// `e` with renamed locals substituted: every reference, but no call's name.
