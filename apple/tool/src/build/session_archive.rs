@@ -476,10 +476,8 @@ impl SessionArchive {
                 flags.extend(["--cfg", flag]);
             }
         }
-        for name in self.app_services.cfgs() {
-            dir.push_str(name.trim_start_matches("exact_app"));
-            flags.extend(["--cfg", name]);
-        }
+        dir.push_str(&self.app_services.folder_suffix());
+        flags.extend(self.app_services.cfgs().flat_map(|name| ["--cfg", name]));
         let package = format!("exact-apple-{}", piece.replace('_', "-"));
         let mut args = rust_archive_in(target, &dir, &package);
         if !features.is_empty() {

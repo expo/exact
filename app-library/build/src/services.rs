@@ -41,8 +41,8 @@ impl ServicesNeed {
             || self.refresh
     }
 
-    /// The `--cfg` of each service needed, which turns on its part of a phone's or Mac's core.
-    pub fn cfgs(self) -> impl Iterator<Item = &'static str> {
+    /// The `--cfg` of each service, which turns on its part of a phone's or Mac's core.
+    fn switches(self) -> [(&'static str, bool); 10] {
         [
             ("exact_app_timers", self.timers),
             ("exact_app_life", self.life),
@@ -55,8 +55,27 @@ impl ServicesNeed {
             ("exact_app_refresh", self.refresh),
             ("exact_app_sockets", self.sockets),
         ]
-        .into_iter()
-        .filter_map(|(name, needed)| needed.then_some(name))
+    }
+
+    pub fn cfgs(self) -> impl Iterator<Item = &'static str> {
+        self.switches()
+            .into_iter()
+            .filter_map(|(name, needed)| needed.then_some(name))
+    }
+
+    /// Ends the name of the folder of a core with these services. It is a number, because a
+    /// folder's name is at most 255 bytes long and has many other parts.
+    pub fn folder_suffix(self) -> String {
+        let bits = self
+            .switches()
+            .iter()
+            .rev()
+            .fold(0, |bits, (_, needed)| bits * 2 + u32::from(*needed));
+        if bits == 0 {
+            String::new()
+        } else {
+            format!("-services{bits:x}")
+        }
     }
 
     /// The services needed, as the Mac host's list of linked capabilities names them.

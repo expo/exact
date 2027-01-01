@@ -1158,9 +1158,7 @@ fn archive_variant(
         name.push_str("-socket");
     }
     if let Some(account) = account.filter(|a| a.app_code) {
-        for service in account.app_services.cfgs() {
-            name.push_str(service.trim_start_matches("exact_app"));
-        }
+        name.push_str(&account.app_services.folder_suffix());
     }
     let actor = account
         .filter(|a| !a.origin.account_actor.is_empty())

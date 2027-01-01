@@ -537,11 +537,9 @@ pub(super) fn command(
         }
     }
     if hooks.app_code {
-        for name in hooks.app_services.cfgs() {
-            let suffix = name.trim_start_matches("exact_app");
-            directory.as_mut_os_string().push(suffix);
-            flags.extend(["--cfg", name]);
-        }
+        let suffix = hooks.app_services.folder_suffix();
+        directory.as_mut_os_string().push(suffix);
+        flags.extend(hooks.app_services.cfgs().flat_map(|name| ["--cfg", name]));
     }
     if selected.system_spacing {
         directory.as_mut_os_string().push("-spacing");
