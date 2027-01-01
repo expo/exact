@@ -81,32 +81,54 @@ fn system_gaps_allow_wrapping_rows_and_single_line_columns() {
 }
 
 #[test]
-fn only_apple_hosts_have_the_systems_distances() {
+fn target_builds_keep_pairwise_gaps_on_apple_and_use_box_spacing_elsewhere() {
     let files = crate::diagnostics::App::new();
-    for (name, boxes) in [
-        ("gap", r#"column gap="-exact-system""#),
-        ("wrap", r#"row flex-wrap="wrap" gap="-exact-system""#),
-        ("padding", r#"column padding="-exact-system""#),
-        ("class", "column class=Card"),
+    for (boxes, fixed) in [
+        (r#"column gap="-exact-system""#, "column gap=8"),
+        (
+            r#"row flex-wrap="wrap" gap="-exact-system 4px""#,
+            r#"row flex-wrap="wrap" gap="8px 4px""#,
+        ),
+        (
+            r#"column row-gap=(wide ? "-exact-system" : 4)"#,
+            "column row-gap=(wide ? 8 : 4)",
+        ),
+        ("column class=Apart", "column gap=8"),
+        ("column class=Card", "column padding=16"),
     ] {
-        let path = files.write(&format!("{name}.contract"), &app(boxes));
-        for target in ["ios", "macos"] {
-            let compiled = compile_path_ported_for_target(&path, target);
-            let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
-                panic!("{name} for {target}");
+        let path = files.write("system.contract", &app(boxes));
+        let numeric = files.write("fixed.contract", &app(fixed));
+        for target in ["ios", "macos", "web", "android", "linux", "windows"] {
+            let build = |path: &std::path::Path| {
+                let compiled = compile_path_ported_for_target(path, target)
+                    .unwrap_or_else(|e| panic!("{boxes} for {target}: {e:?}"));
+                let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+                    panic!("{boxes} for {target}");
+                };
+                plan
             };
-            // The machine that checks the app need not be a Mac.
-            let (links, host) = contract::target_links(target, &plan);
-            let admission = links.admit_on(host, &plan, |_, _| {}).unwrap();
-            assert!(admission.missing.is_empty(), "{:?}", admission.missing);
-        }
-        for target in ["web", "android", "linux", "windows"] {
-            let errors = compile_path_ported_for_target(&path, target).err().unwrap();
-            let words = [target, r#"gap="space.sm" padding="space.md""#];
-            let message = &errors[0].message;
-            assert!(words.iter().all(|w| message.contains(w)), "{message}");
+            let plan = build(&path);
+            if matches!(target, "ios" | "macos") {
+                let (links, host) = contract::target_links(target, &plan);
+                let admission = links.admit_on(host, &plan, |_, _| {}).unwrap();
+                assert!(admission.missing.is_empty(), "{:?}", admission.missing);
+                assert_eq!(
+                    exact_core_plan::needs_system_spacing(&plan),
+                    boxes != "column class=Card"
+                );
+            } else {
+                assert!(
+                    plan.encode() == build(&numeric).encode(),
+                    "{boxes} for {target}"
+                );
+            }
         }
     }
+}
+
+#[test]
+fn saved_pairwise_plans_still_need_apple_layout() {
+    let files = crate::diagnostics::App::new();
     // A saved plan without its sources is refused too.
     let path = std::path::Path::new("saved.plan");
     for gap in [
