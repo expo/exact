@@ -27,7 +27,6 @@ use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
 use exact_pkg_photos as photos;
 use exact_pkg_sign_in as sign_in;
-use library::Library;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -294,14 +293,6 @@ pub fn inspect(app: &Path, plan: &exact_plan::Plan) -> Result<local::Release> {
     }
 }
 
-/// Whether the app starts this module with its process (LLP 1172.008.003 D2).
-fn launches(app: &Path, schema: &ModuleSchema, library: Option<&Library>) -> Result<bool> {
-    let launches = local::launches(app, schema)?;
-    reject_if!(launches && library.is_some() =>
-        "{} requires {}, which needs a provider written in Kotlin", schema.package_id, local::LAUNCH);
-    Ok(launches)
-}
-
 /// Whether Android can reach a view of this package. An app's own module needs no Kotlin for the
 /// views that the app shows only on other platforms.
 pub(crate) fn shows_views(plan: &exact_plan::Plan, id: &str) -> bool {
@@ -369,8 +360,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         let module = root.join("modules").join(local::slug(id)?);
         let mut schema = local::load(&root, id, Target::Android)?;
         local::check_operation_modes(plan, &schema)?;
-        let library = Library::select(&root, &schema)?;
-        launches(&root, &schema, library.as_ref())?;
+        local::launches(&root, &schema)?;
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
             libraries.refusals.push(error);
         }
@@ -773,7 +763,6 @@ pub(crate) fn stage_or_check_with_cleartext(
             calls.push_str(&format!("        \"{id}\" -> {receiver}(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
             continue;
         }
-        let mut library = None;
         let (schema, pkg, approved) = if local::provider_interface(id) == browser::PACKAGE_ID {
             let schema = local::browser_provider(plan, id, browser::schema())?;
             write(dir, "Browser.kt", browser::ANDROID_SOURCE)?;
@@ -944,8 +933,7 @@ pub(crate) fn stage_or_check_with_cleartext(
             let slug = local::slug(id)?;
             let module = root.join("modules").join(slug);
             let pkg = local::kotlin_package(slug);
-            library = Library::select(&root, &schema)?;
-            if launches(&root, &schema, library.as_ref())? {
+            if local::launches(&root, &schema)? {
                 starts.push_str(&format!("        {pkg}.launch(app)\n"));
             }
             let paths = schema.slices[0]
@@ -954,8 +942,7 @@ pub(crate) fn stage_or_check_with_cleartext(
             // Keep source names in stack traces and R8 maps even when two modules use the same name.
             let provider = dir.join(format!("provider_{slug}"));
             fs::create_dir(&provider).map_err(|e| e.to_string())?;
-            // The one source of a library is not Kotlin.
-            for path in paths.iter().filter(|_| library.is_none()) {
+            for path in paths {
                 let src = fs::read_to_string(module.join(path))
                     .map_err(|e| format!("{id}/{path}: {e}"))?;
                 let (_, name) = path.rsplit_once('/').ok_or("missing Kotlin file name")?;
@@ -997,18 +984,7 @@ pub(crate) fn stage_or_check_with_cleartext(
             ));
             destroy.push_str(&format!("            if (m{idx}.isInitialized()) runCatching {{ m{idx}.value.destroy() }}\n"));
         }
-        let source = if let Some(library) = library {
-            write(dir, "RustModule.kt", library::KOTLIN)?;
-            sources += 1;
-            if library.has_streams() {
-                write(dir, "RustStream.kt", library::STREAM_KOTLIN)?;
-                sources += 1;
-            }
-            Some(library.kotlin())
-        } else {
-            bindings(&schema, &pkg, None)?
-        };
-        if let Some(src) = source {
+        if let Some(src) = bindings(&schema, &pkg, None)? {
             write(dir, &format!("bindings_{idx}.kt"), &src)?;
             calls.push_str(&format!("        \"{id}\" -> {pkg}.{INVOKE}\n"));
         }
@@ -1442,7 +1418,6 @@ pub(crate) mod channels;
 pub(crate) mod gradle;
 mod language_model;
 mod libraries;
-pub(crate) mod library;
 mod maps;
 mod media;
 pub(crate) mod network;

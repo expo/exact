@@ -3,8 +3,8 @@
 
 use super::protocol::literal;
 use super::{
-    age, language_model, libraries::Libraries, library, maps, scanner, sharing, vision, webkit,
-    write, Result,
+    age, language_model, libraries::Libraries, maps, scanner, sharing, vision, webkit, write,
+    Result,
 };
 use exact_module_schema::{local, ModuleKind, ModuleSchema, Target};
 use exact_pkg_clipboard as clipboard;
@@ -122,7 +122,11 @@ fn host_record<'a>(
 
 /// The packages in the release record: those that link libraries or declare a component.
 pub(crate) fn recorded(plan: &exact_plan::Plan) -> BTreeSet<&str> {
-    let mut ids = library::app_modules(plan);
+    let mut ids: BTreeSet<_> = plan
+        .package_extensions()
+        .into_values()
+        .filter(|id| local::app_owned(id))
+        .collect();
     ids.extend((used(plan) || waits(plan)).then_some(notifications::PACKAGE_ID));
     ids.extend(pictures(plan).map(local::provider_interface));
     ids.extend(sharing::used(plan).then_some(sharing::ID));

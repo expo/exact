@@ -1083,7 +1083,7 @@ if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
 elif [ "$installed" = 0 ] && [ -n "$links" ] && ! cmp -s "$links" "$storage/core-links.rs"; then
     echo "Compiling part of the Android host again, because the edit changed the code that this app links." >&3
 fi
-if [ "$abis" != arm64-v8a ] && { [ -f "$nv_stage/src/RustModule.kt" ] || [ -d "$nv_stage/src/jni" ]; }; then
+if [ "$abis" != arm64-v8a ] && [ -d "$nv_stage/src/jni" ]; then
     echo "Native modules with arm64-v8a libraries require host.android.abis set to [\"arm64-v8a\"] or --abis arm64-v8a." >&2
     exit 2
 fi
@@ -1154,9 +1154,6 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
                 [ ! -f "$kso" ] || cp "$kso" "$stage/lib/$abi/"
             done
         fi
-    fi
-    if [ -f "$nv_stage/src/RustModule.kt" ]; then
-        . "$root/android/hybrid/rust-modules.sh"
     fi
     if [ "$has_uniform" = 1 ]; then
         . "$root/android/hybrid/uniform.sh"

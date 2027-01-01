@@ -773,8 +773,7 @@ fn a_module_starts_with_the_app_only_when_both_ask_for_it() {
         "module:\n  requires app.launch\n  async read() -> string\n",
     );
     std::fs::remove_dir_all(app.join("modules/reporter/android")).unwrap();
-    write("modules/reporter/rust/lib.rs", "pub struct Provider;\n");
-    refused("rust", "needs a provider written in Kotlin");
+    refused("missing", "needs a android implementation");
 }
 
 #[test]
