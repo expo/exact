@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 const APP_KT: &str = include_str!("fixtures/kotlin_phone_check.kt");
 
-const APP_JSON: &str = include_str!("fixtures/kotlin_phone_check.json");
+const APP_JSON: &str = include_str!("../../../app-library/phone-check-swift/app.kotlin.json");
 
 const APP_CONTRACT: &str = include_str!("../../../app-library/phone-check-swift/app.contract");
 const APP_TS: &str = include_str!("../../../app-library/phone-check-swift/app.ts");
