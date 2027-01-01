@@ -11,8 +11,26 @@ import UIKit
   weak var view: SessionView?
   var pressed = false
   var previous = ""
+  var attributes = Data()
+  /// The folder is prepared: it is out of backups, and its attributes no longer change.
   var inspected = false
-  init(_ view: SessionView) { self.view = view }
+  let fill = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .global())
+  init(_ view: SessionView) {
+    self.view = view
+    signal(SIGUSR1, SIG_IGN)
+    // Takes memory until the system ends the app, and notes what was left. The compiler would
+    // drop a plain `memset`.
+    fill.setEventHandler {
+      let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("kept-memory")
+      let size = 64 << 20
+      while let block = malloc(size) {
+        memset_s(block, size, 1, size)
+        try! "\(os_proc_available_memory())".write(to: file, atomically: true, encoding: .utf8)
+      }
+    }
+    fill.activate()
+  }
 
   func sample() {
     guard let view else { return }
@@ -30,7 +48,6 @@ import UIKit
         let excluded = try? folder.resourceValues(forKeys: [.isExcludedFromBackupKey])
           .isExcludedFromBackup
       {
-        inspected = true
         let record: [String: Any] = [
           "path": folder.path, "excluded": excluded,
           "protection": attrs[.protectionKey] as? String ?? "",
@@ -38,7 +55,10 @@ import UIKit
         ]
         let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
           .appendingPathComponent("kept-folder")
-        try! JSONSerialization.data(withJSONObject: record).write(to: file, options: .atomic)
+        let data = try! JSONSerialization.data(withJSONObject: record, options: .sortedKeys)
+        inspected = excluded && data == attributes
+        attributes = data
+        try! data.write(to: file, options: .atomic)
       }
     }
     if text != previous {

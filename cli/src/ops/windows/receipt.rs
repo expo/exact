@@ -8,6 +8,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) fn stage_displays(
+    display: Option<&Path>,
+    data: &Path,
+    vars: &mut Vec<(std::ffi::OsString, std::ffi::OsString)>,
+) -> io::Result<()> {
+    const BOUNDS: &str = "EXACT_TEST_DESKTOP_BOUNDS";
+    vars.retain(|(name, _)| !name.eq_ignore_ascii_case(BOUNDS));
+    if let Some(path) = display {
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(path.join("screens.json"))?)?;
+        vars.push((BOUNDS.into(), manifest[0].to_string().into()));
+        for file in fs::read_dir(path)? {
+            let file = file?;
+            fs::rename(file.path(), data.join(file.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn display_calls(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
@@ -41,37 +60,6 @@ pub(super) fn display_calls(
         }
     }
     calls
-}
-
-pub(super) fn prepare_display(path: &Path, directory: &Path) -> io::Result<()> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    const LIMIT: u64 = 32 * 1024 * 1024;
-    fs::File::open(path)?
-        .take(LIMIT + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LIMIT {
-        return Err(io::Error::other("Use a display PNG up to 32 MiB."));
-    }
-    let invalid = |e: png::DecodingError| {
-        io::Error::other(format!("Use a display PNG for {} ({e}).", path.display()))
-    };
-    let mut reader = png::Decoder::new(io::Cursor::new(&bytes))
-        .read_info()
-        .map_err(invalid)?;
-    // Match the Windows picture loader and its WIC decoder.
-    let (width, height) = reader.info().size();
-    if width > 8192 || height > 8192 || width * height > 1 << 24 {
-        return Err(io::Error::other(
-            "Use a display PNG up to 8192 pixels per side and 16,777,216 pixels in total.",
-        ));
-    }
-    let size = reader
-        .output_buffer_size()
-        .filter(|n| *n <= 128 * 1024 * 1024)
-        .ok_or_else(|| io::Error::other("Use a smaller display PNG."))?;
-    reader.next_frame(&mut vec![0; size]).map_err(invalid)?;
-    fs::write(directory.join("display.png"), bytes)
 }
 
 /// Left, top, right and bottom, in logical pixels.
@@ -671,17 +659,49 @@ pub(super) fn under(
     Ok(())
 }
 
-/// Cut `crop` out of the rows of a window as RGB bytes.
-pub(super) fn cut(window: &[u32], width: usize, crop: Crop) -> Result<Vec<u8>, Problem> {
+/// PrintWindow can succeed without writing a pixel outside a signed-in session.
+/// A real colour stays the same when we change the background of the copy.
+pub(super) fn printed(
+    mut read: impl FnMut(u32) -> Result<Vec<u8>, Problem>,
+) -> Result<Vec<u8>, Problem> {
+    let fill = [0x5a, 0xd3, 0x72];
+    let other = fill.map(|byte: u8| !byte);
+    let colour = |[r, g, b]: [u8; 3]| u32::from_be_bytes([0, r, g, b]);
+    let rgb = read(colour(fill))?;
+    if rgb.chunks_exact(3).any(|p| p == fill)
+        && rgb
+            .chunks_exact(3)
+            .zip(read(colour(other))?.chunks_exact(3))
+            .any(|(a, b)| a == fill && b == other)
+    {
+        return Err(Problem::Incomplete(
+            "Windows left part of the screenshot unpainted. Run exact test windows in a signed-in Windows session.".into(),
+        ));
+    }
+    Ok(rgb)
+}
+
+pub(super) fn crop_rows(
+    len: usize,
+    width: usize,
+    crop: Crop,
+) -> Result<impl Iterator<Item = std::ops::Range<usize>>, Problem> {
     let ((x, y), (w, h)) = (crop.at, crop.size);
-    if width == 0 || x + w > width || (y + h) * width > window.len() {
+    if width == 0 || x + w > width || (y + h) * width > len {
         // At a fractional scale, a crop that ends at the edge can round to one more pixel.
         return Err(Problem::Failed(
             "The screenshot region crosses the edge of the window at this display scale. Leave a pixel of space there.".into(),
         ));
     }
-    let rows = window.chunks_exact(width).skip(y).take(h);
-    let pixels = rows.flat_map(|row| &row[x..x + w]);
+    Ok((y..y + h).map(move |row| {
+        let start = row * width + x;
+        start..start + w
+    }))
+}
+
+/// Cut `crop` out of the rows of a window as RGB bytes.
+pub(super) fn cut(window: &[u32], width: usize, crop: Crop) -> Result<Vec<u8>, Problem> {
+    let pixels = crop_rows(window.len(), width, crop)?.flat_map(|range| &window[range]);
     Ok(pixels
         .flat_map(|p| [16, 8, 0].map(|s| (p >> s) as u8))
         .collect())
@@ -740,6 +760,39 @@ pub(super) fn unchanged(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_displays_keeps_the_private_desktop_name_and_replaces_stale_bounds() {
+        let source = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let files = [
+            (
+                "screens.json",
+                "[[-720,0,1440,900],[-600,40],[[[0,0,720,900],1],[[-720,0,0,900],1.5]]]",
+            ),
+            ("0.png", "primary"),
+            ("1.png", "left"),
+        ];
+        for (name, bytes) in files {
+            fs::write(source.path().join(name), bytes).unwrap();
+        }
+        let desktop = ("EXACT_TEST_DESKTOP".into(), "ExactTest-private".into());
+        let mut vars = vec![
+            desktop.clone(),
+            ("exact_test_desktop_bounds".into(), "stale".into()),
+        ];
+        stage_displays(Some(source.path()), data.path(), &mut vars).unwrap();
+        let bounds = (
+            "EXACT_TEST_DESKTOP_BOUNDS".into(),
+            "[-720,0,1440,900]".into(),
+        );
+        assert_eq!(vars, [desktop.clone(), bounds]);
+        for (name, bytes) in files {
+            assert_eq!(fs::read(data.path().join(name)).unwrap(), bytes.as_bytes());
+        }
+        stage_displays(None, data.path(), &mut vars).unwrap();
+        assert_eq!(vars, [desktop]);
+    }
 
     fn frame(change: impl FnOnce(&mut serde_json::Value)) -> Frame {
         serde_json::from_value(frame_json(change)).unwrap()
@@ -807,44 +860,6 @@ mod tests {
             "{why}"
         );
         assert!(matches!(frame(|_| {}).delivery(None), Ok(0)));
-    }
-
-    #[test]
-    fn display_file_is_decoded_before_launch() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("fixture.png");
-        fs::write(&path, [0; 24]).unwrap();
-        assert!(prepare_display(&path, dir.path()).is_err());
-        let display = dir.path().join("display.png");
-        assert!(!display.exists());
-        let mut bytes = Vec::new();
-        png::Encoder::new(&mut bytes, 2, 1)
-            .write_header()
-            .unwrap()
-            .write_image_data(&[17, 94])
-            .unwrap();
-        fs::write(&path, &bytes).unwrap();
-        prepare_display(&path, dir.path()).unwrap();
-        assert_eq!(fs::read(display).unwrap(), bytes);
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .unwrap()
-            .set_len(33 << 20)
-            .unwrap();
-        assert!(prepare_display(&path, dir.path()).is_err());
-    }
-
-    #[test]
-    fn display_fits_the_windows_picture_decoder() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("wide.png");
-        png::Encoder::new(fs::File::create(&path).unwrap(), 8193, 1)
-            .write_header()
-            .unwrap()
-            .write_image_data(&[0; 8193])
-            .unwrap();
-        assert!(prepare_display(&path, dir.path()).is_err());
     }
 
     #[test]
@@ -1174,6 +1189,24 @@ mod tests {
         under(&mut window, 3, &drawn, |x, y| (x, y) == (2, 1)).unwrap();
         let expected = [0x10_2000, 0x10_2001, 0x10_2002, 0x10_2003, 0x10_2004, 7];
         assert_eq!(window, expected);
+    }
+
+    #[test]
+    fn a_successful_print_must_write_every_pixel_in_the_crop() {
+        let read = |fill: u32, pixel| {
+            cut(
+                &[fill, 0, pixel],
+                3,
+                Crop {
+                    at: (1, 0),
+                    size: (2, 1),
+                },
+            )
+        };
+        let missing = printed(|fill| read(fill, fill));
+        assert!(matches!(missing, Err(Problem::Incomplete(why)) if why.contains("signed-in")));
+        let painted = printed(|fill| read(fill, 0x5ad372)).ok().unwrap();
+        assert_eq!(painted, [0, 0, 0, 0x5a, 0xd3, 0x72]);
     }
 
     #[test]

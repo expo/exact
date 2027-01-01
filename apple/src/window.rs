@@ -12,6 +12,13 @@ use core::{ffi::c_void, ops::RangeInclusive, ptr, slice};
 use exact_engine_api::Viewport;
 use exact_engine_api::{Engine, WindowIntent};
 
+#[cfg(any(exact_world_models, not(any(exact_core_product, exact_core_no_std))))]
+#[doc(hidden)]
+pub struct ModelRequest {
+    pub send: Box<exact_core_engine::ModelSend>,
+    pub clips: Vec<(String, f64)>,
+}
+
 /// Retain a host wake callback through all in-flight notifications (LLP 1212.003 D1).
 #[doc(hidden)]
 pub struct WakeBox {
@@ -915,6 +922,63 @@ macro_rules! window_entries {
                 text_out,
                 text_len_out,
             )
+        }
+
+        /// # Safety
+        /// The session is exclusive. Output pointers are writable. The strings
+        /// belong to the returned request until answer_model consumes it.
+        #[cfg(any(exact_world_models, all(test, not(exact_core_product))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "take_model"))]
+        pub unsafe extern "C" fn exact_session_take_model(
+            raw: *mut c_void, node: *mut u32, generation: *mut u32,
+            place: *mut *const u8, place_len: *mut usize,
+            url: *mut *const u8, url_len: *mut usize,
+        ) -> *mut c_void {
+            let Ok(loaded) = (&mut *raw.cast::<$session>()).engine() else {
+                return core::ptr::null_mut();
+            };
+            let Some(send) = loaded.engine.pop_model_send() else {
+                return core::ptr::null_mut();
+            };
+            (*node, *generation) = loaded.engine.model_target(&send).unwrap_or((u32::MAX, 0));
+            (*place, *place_len) = (send.place.as_ptr(), send.place.len());
+            (*url, *url_len) = send.url.as_ref().map_or((core::ptr::null(), 0), |s| (s.as_ptr(), s.len()));
+            Box::into_raw(Box::new($crate::window::ModelRequest {
+                send, clips: Default::default(),
+            })).cast()
+        }
+
+        /// # Safety
+        /// The request is live and exclusive. The name spans len UTF-8 bytes.
+        #[cfg(any(exact_world_models, all(test, not(exact_core_product))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "add_model_clip"))]
+        pub unsafe extern "C" fn exact_session_add_model_clip(
+            request: *mut c_void, name: *const u8, len: usize, seconds: f64,
+        ) {
+            let request = &mut *request.cast::<$crate::window::ModelRequest>();
+            let name = $crate::window::read_utf8_slice(name, len).unwrap_or_default();
+            request.clips.push((String::from(name), seconds));
+        }
+
+        /// # Safety
+        /// Return each request exactly once, to its original exclusive session
+        /// or null after teardown. A non-null error spans len UTF-8 bytes.
+        #[cfg(any(exact_world_models, all(test, not(exact_core_product))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "answer_model"))]
+        pub unsafe extern "C" fn exact_session_answer_model(
+            raw: *mut c_void, request: *mut c_void, shown: bool, error: *const u8, len: usize,
+        ) -> bool {
+            let request = Box::from_raw(request.cast::<$crate::window::ModelRequest>());
+            if raw.is_null() {
+                return false;
+            }
+            let Ok(loaded) = (&mut *raw.cast::<$session>()).engine() else {return false};
+            let result = if error.is_null() {
+                Ok(shown.then_some(request.clips))
+            } else {
+                Err(String::from($crate::window::read_utf8_slice(error,len).unwrap_or("The model request failed.")))
+            };
+            loaded.engine.answer_model_with_clips(request.send, result) == exact_engine_api::Verdict::Accepted
         }
 
         /// # Safety

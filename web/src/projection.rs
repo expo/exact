@@ -498,6 +498,18 @@ pub(crate) fn project_plan<'p>(
         context.ids.check(runner, context.census);
         return Ok(page);
     }
+    if live
+        && crate::request_answers::enabled(plan, context.census)
+        && (plan.facts.route_options.client_shell
+            || crate::regions::route_name(runner).is_ok_and(|name| {
+                plan.routes.iter().any(|route| {
+                    route.render == exact_plan::RenderPolicy::Request
+                        && plan.str(route.name) == name
+                })
+            }))
+    {
+        element::request_inputs(plan, runner, &mut page, context.census);
+    }
     page.cold.inert = crate::control::Inert::for_plan(plan);
     if crate::control::admission::outside(plan) {
         page.cold.leave(context.census.keeps_early);
@@ -671,7 +683,9 @@ pub(crate) fn project_plan<'p>(
     crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);
     crate::wakelock::SCRIPT.publish(plan, &mut page, context.census);
     crate::text_fit::SCRIPT.publish(plan, &mut page, context.census);
+    crate::hint_fit::SCRIPT.publish(plan, &mut page, context.census);
     let fits = crate::view_that_fits::SCRIPT.publish(plan, &mut page, context.census);
+    crate::autofocus::publish(plan, &mut page, context.census);
     let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {

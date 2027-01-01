@@ -517,25 +517,25 @@
       "x-ios-impact": "metadata-only"
     },
     "web_previews": {
-      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages. data: stands for bound data:text/html documents. paths is the separate origin that serves root-relative frame paths, or dev when only exact dev shows them.",
+      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages. data: stands for bound data:text/html documents. paths is the separate origin that serves root-relative frame paths, or dev when only exact dev shows them. editor is the one HTTPS origin allowed to frame pages served at paths.",
       "oneOf": [
         {
           "type": "object",
           "required": ["origin"],
           "additionalProperties": false,
-          "properties": {"origin": {"type": "string", "minLength": 1}, "paths": {"type": "string", "minLength": 1}}
+          "properties": {"origin": {"type": "string", "minLength": 1}, "paths": {"type": "string", "minLength": 1}, "editor": {"type": "string"}}
         },
         {
           "type": "object",
           "required": ["origins"],
           "additionalProperties": false,
-          "properties": {"origins": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "paths": {"type": "string", "minLength": 1}}
+          "properties": {"origins": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "paths": {"type": "string", "minLength": 1}, "editor": {"type": "string"}}
         },
         {
           "type": "object",
           "required": ["paths"],
           "additionalProperties": false,
-          "properties": {"paths": {"type": "string", "minLength": 1}}
+          "properties": {"paths": {"type": "string", "minLength": 1}, "editor": {"type": "string"}}
         }
       ],
       "x-ios-impact": "metadata-only"
@@ -2223,7 +2223,7 @@
               "x-ios-impact": "stamp-plist"
             },
             "resources": {
-              "description": "Static files copied into bundle:/Resources/ at stamp or bake time.",
+              "description": "Static files and directories copied to paths relative to the iOS bundle root in stamped and standalone builds.",
               "oneOf": [
                 {
                   "type": "array",
@@ -2920,9 +2920,6 @@
           "$ref": "#/$defs/codeLanguage"
         },
         "blood": {
-          "$ref": "#/$defs/codeLanguage"
-        },
-        "alien": {
           "$ref": "#/$defs/codeLanguage"
         },
         "kotlin": {
@@ -4021,11 +4018,88 @@
             "minLength": 1
           }
         },
+        "cinterop": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeKotlinCinterop"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "manifestPlaceholders": {
           "$ref": "#/$defs/kotlinManifestPlaceholders"
         }
       },
       "additionalProperties": false
+    },
+    "codeKotlinCinterop": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "def": {
+              "type": "string",
+              "minLength": 1
+            },
+            "package": {
+              "type": "string",
+              "minLength": 1
+            },
+            "headers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "headerFilter": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "compilerOpts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "linkerOpts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "kotlinManifestPlaceholders": {
       "type": "object",
@@ -4101,6 +4175,19 @@
             "minLength": 1
           }
         },
+        "cinterop": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/codeKotlinCinterop"
+          }
+        },
+        "frameworks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "manifestPlaceholders": {
           "$ref": "#/$defs/kotlinManifestPlaceholders"
         },
@@ -4108,6 +4195,21 @@
           "$ref": "#/$defs/codeKotlinOverride"
         },
         "web": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "macos": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "ios": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "watchos": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "linux": {
+          "$ref": "#/$defs/codeKotlinOverride"
+        },
+        "windows": {
           "$ref": "#/$defs/codeKotlinOverride"
         }
       },
@@ -4254,6 +4356,18 @@
           "$ref": "#/$defs/codeSwiftOverride"
         },
         "watchos": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "android": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "web": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "linux": {
+          "$ref": "#/$defs/codeSwiftOverride"
+        },
+        "windows": {
           "$ref": "#/$defs/codeSwiftOverride"
         }
       },

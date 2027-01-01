@@ -82,17 +82,6 @@ final class Snapshot {
     guard accepted else {
       throw NSError(domain: stringBytes { exact_snapshot_error(raw, $0) }, code: 1)
     }
-    #if DEVELOPMENT
-      if let warnings = segmentWarnings {
-        if revision.header.whole != 0 {
-          warnings.active = warnings.active.filter { node($0.key)?.generation == $0.value }
-        } else {
-          for row in revision.removals where row.table == SceneTable.node.rawValue {
-            warnings.active[UInt32(truncatingIfNeeded: row.key)] = nil
-          }
-        }
-      }
-    #endif
     #if SNAP || os(macOS)
       snapAreas.apply(revision)
     #endif
@@ -173,17 +162,6 @@ final class Snapshot {
   func role(_ id: UInt32) -> SceneRole {
     SceneRole(rawValue: exact_snapshot_role(raw, id)) ?? .none
   }
-  #if DEVELOPMENT
-    final class SegmentWarnings {
-      static let key = unsafeBitCast(SegmentWarnings.self, to: UnsafeRawPointer.self)
-      var active: [UInt32: UInt32] = [:]
-    }
-
-    var segmentWarnings: SegmentWarnings? {
-      objc_getAssociatedObject(self, SegmentWarnings.key) as? SegmentWarnings
-    }
-  #endif
-
   func inert(_ id: UInt32) -> Bool { exact_snapshot_inert(raw, id) }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
     exact_snapshot_accepts_target(raw, id, generation)

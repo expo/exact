@@ -251,6 +251,90 @@ fn split() -> String {
     )
 }
 
+fn drafts(source: &str, persist: &str) -> String {
+    let state = format!(
+        r#"  state draft = ""{persist}
+  state kept = ""
+  action edit(value: string):
+    draft = value
+  action keep:
+    kept = draft
+  action follow"#
+    );
+    let view = r#"        if item.name != "":
+          input aria-label="Draft" value=draft input=edit
+          button "Keep" press=keep
+          text `${draft}/${kept}` testId="draft"
+        link href="/""#;
+    replace(
+        source,
+        &[
+            ("  action follow", &state),
+            (r#"        link href="/""#, view),
+        ],
+    )
+}
+
+fn controls() -> String {
+    let state = r#"  state draft = ""
+  state presses = 0
+  action count:
+    presses = presses + 1
+  state always = false
+  state available = false
+  action toggle(value: bool):
+    always = value
+  action mark(value: bool):
+    available = value
+  state checked = false
+  state choice = "a"
+  state failures = 0
+  state loads = 0
+  action edit(value: string):
+    draft = value
+  action tick(value: bool):
+    checked = value
+  action choose(value: string):
+    choice = value
+  action fail(message: string):
+    failures = failures + 1
+  action loaded:
+    loads = loads + 1
+  action again"#;
+    let view = r#"        if item.name != "":
+          input aria-label="Search" value=draft input=edit
+          input type="checkbox" checked=checked change=tick aria-label="Ready"
+          select value=choice change=choose aria-label="Choice":
+            option "Alpha" value="a"
+            option "Beta" value="b"
+          details:
+            summary "More"
+            text "Extra"
+          scroll height=40 overflow="auto" testId="pane":
+            column height=300 flex-shrink=0:
+              text "Tall"
+          image "/missing.png" loading="eager" alt="Missing" error=fail
+          image "/picture.svg" loading="eager" alt="Picture" load=loaded
+          text `${draft} ${checked} ${choice} ${failures} ${loads}` testId="result"
+        if item.name != "Hidden":
+          input type="checkbox" checked=available change=mark aria-label="Available"
+          text `Available ${available}` testId="available"
+        SaveButton()"#;
+    let tail = r#"          text "Product 7"
+      button "Count" press=count
+      text `Count ${presses}` testId="count"
+      input type="checkbox" checked=always change=toggle aria-label="Always"
+      text `Always ${always}` testId="always""#;
+    replace(
+        FIXTURE,
+        &[
+            ("  action again", state),
+            ("        SaveButton()", view),
+            ("          text \"Product 7\"", tail),
+        ],
+    )
+}
+
 /// The state of the root, which makes a session of another kind.
 fn root_state() -> String {
     let source = replace(
@@ -353,9 +437,17 @@ fn publish_request_adoption() {
     let long = "long ".repeat(110_000);
     for (name, source) in [
         ("component", FIXTURE.to_owned()),
+        (
+            "scroll",
+            include_str!("request-adoption/scroll.contract").to_owned(),
+        ),
         ("root", root_state()),
+        ("controls", controls()),
+        ("shared-edits", drafts(&mutation(FIXTURE), "")),
+        ("stored", drafts(FIXTURE, " persist")),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
+        ("lazy-controls", drafts(&lazy(), "")),
         ("shared", mutation(FIXTURE)),
         ("split", split()),
         ("told", told()),
@@ -411,7 +503,13 @@ fn publish_request_adoption() {
         assert_eq!(built.exit_code, 0, "{built:?}");
         let files = matches!(
             name,
-            "lazy" | "shared" | "split" | "shell-split" | "shell-guarded-split"
+            "lazy"
+                | "lazy-controls"
+                | "shared"
+                | "shared-edits"
+                | "split"
+                | "shell-split"
+                | "shell-guarded-split"
         );
         assert_eq!(site.join("regions").is_dir(), files, "{name}");
         let server = request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"));
@@ -426,6 +524,9 @@ fn publish_request_adoption() {
             ("linked", "Lamp 7", 0),
             ("bare", "Lamp 7", 0),
         ] {
+            if name == "scroll" && page != "answered" {
+                continue;
+            }
             let url = match page {
                 "linked" => "/products/7?utm_source=mail",
                 "bare" => "/products/7?",
@@ -579,6 +680,15 @@ fn publish_public_sources() {
     );
     let stream = "import {titles} from \"local/link\";\nexport async function* lookup(id: string) { for await (const title of titles()) yield {title: `${title} ${id}`}; }\n";
     let manifest = include_str!("request-public/app.json");
+    let mixed = include_str!("../../modules/packages/notifications/tests/request/app.json")
+        .replacen('{', r#"{"modules":["app-sources"],"#, 1);
+    let package = include_str!("../../modules/packages/notifications/tests/request/app.contract");
+    let import = package.lines().next().unwrap();
+    let notifications = replace(source, &[
+        ("routes nav:", &format!("{import}\n\nroutes nav:")),
+        ("  action again:", "  resource status = notificationStatus() when !open as shape NotificationStatus else empty()\n  action again:"),
+        ("        link href=\"/details/7\"", "        text status.state testId=\"permission\"\n        link href=\"/details/7\""),
+    ]);
     let linked = manifest.replacen('{', r#"{"packages":["local/link"],"#, 1);
     let shared = manifest.replacen(
         '{',
@@ -587,6 +697,13 @@ fn publish_public_sources() {
     );
     for (name, source, app_ts, manifest, public) in [
         ("public", source, app, manifest, &["lookup"][..]),
+        (
+            "public-mixed",
+            &notifications,
+            "export {lookup} from './detail';",
+            &mixed,
+            &["lookup"],
+        ),
         ("public-keyed", &keyed, app, manifest, &["lookup", "price"]),
         ("public-part", &keyed, app, manifest, &["lookup"]),
         ("public-paged", &paged, pages, manifest, &[]),
@@ -638,6 +755,9 @@ fn publish_public_sources() {
     ] {
         let app = temp.path().join(name);
         fs::create_dir_all(app.join("modules/link/web")).unwrap();
+        if name == "public-mixed" {
+            fs::write(app.join("detail.ts"), include_str!("request-public/app.ts")).unwrap();
+        }
         for (file, text) in [
             ("app.contract", source),
             ("app.ts", app_ts),

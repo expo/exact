@@ -626,6 +626,7 @@ internal class ExactFieldHost(
             if (SINGLE_LINE_INPUTS || binding.isMultiline) {
                 syncFieldInsets(binding, node, density)
             }
+            if (HINT_SIZE && node.fieldHints?.hintChoices == true) binding.syncHintSize(node, density)
             reconcileEngineText(binding, node.fieldText)
 
             if (FIELD_DECORATIONS) syncDecorations(binding)
@@ -1183,7 +1184,7 @@ internal class ExactFieldHost(
             3 -> Gravity.LEFT
             else -> Gravity.START
         }
-        val gravity = (if (node.isFieldMultiline) Gravity.TOP else Gravity.CENTER_VERTICAL) or horizontal
+        val gravity = (if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL) or horizontal
         if (edit.gravity != gravity) edit.gravity = gravity
 
         val multilineChanged = binding.isMultiline != multiline

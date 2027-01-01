@@ -377,14 +377,13 @@ fn lower_for_port_tier(
     } else {
         program
     };
-    let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
     let captured = capture_out.as_deref_mut();
     let none = Default::default();
     let mut program = rewritten(program)?;
     let full = lower_expanded(
         &mut program,
-        assets,
+        (asset_root, manifest),
         args,
         warned,
         origin,
@@ -412,7 +411,7 @@ fn lower_for_port_tier(
             let reuse = Some(reuse);
             lower_expanded(
                 &mut program,
-                assets,
+                (asset_root, manifest),
                 args,
                 None,
                 None,
@@ -448,6 +447,13 @@ fn lower_for_port_tier(
         }
         if let Some(captured) = capture_out {
             captured.delays = own.delays;
+            if own
+                .framing_census
+                .as_ref()
+                .is_some_and(|c| c.detail.is_some())
+            {
+                captured.framing_census = own.framing_census;
+            }
         }
         return Ok((plan, sites));
     }
@@ -592,6 +598,9 @@ fn lower_expanded<'a>(
     let env_census = crate::components_census::env_enabled();
     let mut census = (env_census || options.capture_framing_census)
         .then(|| crate::FramingCensus::new(checked.file));
+    if let (Some(census), Some(output)) = (&mut census, &options.costs) {
+        census.detail = Some(Box::new(crate::components_costs::Detail::new(output)));
+    }
     let mut admit = |checked: &Checked<'_>,
                      expanded: &contract_syntax::Expanded,
                      census: Option<&mut crate::FramingCensus>,
@@ -707,6 +716,9 @@ fn lower_expanded<'a>(
             refers || bodies.chain([&p.expanded.root]).any(undecided)
         })
         .map(|_| options.clone());
+    if let (Some(census), Some(output)) = (&mut census, &options.costs) {
+        census.admission(output, checked.file, full_ex, selective.as_ref())?;
+    }
     let mut cx = LowerCx::from_options(options);
     if let Some(previous) = reuse {
         cx.style_cache.replace(previous.styles);
@@ -782,10 +794,9 @@ fn lower_expanded<'a>(
         options.in_box.append(&mut cx.in_box);
         cx.apart.extend(apart.iter().cloned());
         let args = (capture, profile, tier);
-        let assets = (asset_root, manifest);
         return lower_expanded(
             program,
-            assets,
+            (asset_root, manifest),
             args,
             warned,
             None,
@@ -1265,4 +1276,79 @@ component Label
     assert_eq!(next.types.components[0].slots, [Ty::String]);
     assert_eq!(next.types.components[0].actions, [vec![Ty::String]]);
     assert_eq!(next.types.components.as_ptr(), table);
+}
+
+#[test]
+fn rewrites_leave_unaffected_children_on_the_checked_view() {
+    use contract_syntax::{inline::expand_selective_sites, Node};
+    let file = contract_syntax::parse(
+        r##"theme
+  ink = "#123456"
+routes nav:
+  start "/" Start
+  home "/home" Home
+component App:
+  view:
+    main:
+      outlet
+component Start:
+  view:
+    text "Start"
+component Home:
+  chrome:
+    title = "Home"
+  view:
+    column:
+      row:
+        text "Keep"
+      row a11y-merge=true:
+        text "one"
+        text "two"
+      Ink(ink="var(--ink)")
+      Badge()
+      Badge()
+component Ink(ink: string):
+  view:
+    text "three" color=ink
+component Badge:
+  view:
+    column:
+      text "Badge"
+"##,
+    )
+    .unwrap();
+    let mut app = contract_types::check(&file, crate::tags::style).unwrap();
+    let rewritten = rewritten(Program::Spent(&mut app)).unwrap();
+    let checked = &rewritten.program.checked().expanded;
+    let keep = ["Badge".into()].into();
+    let (mut selected, _, errors) = expand_selective_sites(&file, &keep, None, true, checked);
+    assert!(errors.is_empty(), "{errors:?}");
+    let row = |nodes: &[Node]| {
+        Node::walk(nodes)
+            .find_map(|node| match node {
+                Node::Element { tag, children, .. } if tag == "row" => Some(children.as_ptr()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let has_head = |nodes: &[Node]| {
+        Node::walk(nodes).any(|n| matches!(n, Node::Element { tag, .. } if tag == "head"))
+    };
+    assert!(has_head(&checked.root.view));
+    let original = row(&checked.root.view);
+    let view = &mut selected.root.view;
+    assert_eq!(row(view), original);
+    assert!(!rewritten.tokens.carried_rows().is_empty());
+    crate::var_tokens::carry_view(view, &rewritten.tokens);
+    assert!(!crate::var_tokens::carries(
+        Node::walk(view),
+        &rewritten.tokens
+    ));
+    assert_eq!(row(view), original, "var");
+    crate::chrome::lower_chrome(view, &file).unwrap();
+    assert!(has_head(view));
+    assert_eq!(row(view), original, "chrome");
+    crate::a11y_merge::lower_a11y_merge(view).unwrap();
+    assert!(!crate::a11y_merge::needs_pass(Node::walk(view)));
+    assert_eq!(row(view), original, "a11y");
 }

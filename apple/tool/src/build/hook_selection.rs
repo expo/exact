@@ -114,6 +114,7 @@ impl SwiftHooks {
         self.recycled_glass_groups = self.ordered_materials
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
+        self.popover_toggle = reloadable || selection::popover_toggle(plan);
         self.alert_default = reloadable || selection::alert_default(plan);
         self.shortcut_only = reloadable
             || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut");
@@ -404,8 +405,6 @@ impl SwiftHooks {
         sources.group("", &selection::element_access(plan, reloadable));
         if self.accessibility_acceptance {
             sources.swift(true, "accessibility/FlatAccessibility");
-            // `Checks` reads the report in an app without segments too.
-            sources.swift(!self.radio_segments, "scene/SegmentReport");
             sources.group(
                 "tool/tests/accessibility",
                 &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],

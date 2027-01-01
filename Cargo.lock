@@ -908,6 +908,7 @@ version = "0.1.0"
 dependencies = [
  "exact-motion",
  "exact-num",
+ "nix",
 ]
 
 [[package]]
@@ -1889,6 +1890,7 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-origin",
  "exact-image-api",
+ "exact-js-ibex-compile",
  "exact-loader",
  "exact-origin-home",
  "exact-origin-start",
@@ -2265,6 +2267,7 @@ dependencies = [
  "exact-pkg-local-network",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-plan-analysis",
  "exact-plan-observe",
  "exact-schema",
  "exact-session",
@@ -2282,6 +2285,7 @@ dependencies = [
  "exact-vector",
  "exact-windows-api",
  "getrandom 0.3.4",
+ "if-addrs",
  "image",
  "png",
  "ring",
@@ -3854,10 +3858,33 @@ name = "exact-num"
 version = "0.1.0"
 
 [[package]]
+name = "exact-ohos"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-core",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-js-ibex-compile",
+ "exact-layout",
+ "exact-linux",
+ "exact-plan",
+ "exact-scene",
+ "exact-text",
+ "exact-text-tables",
+ "exact-text-typeset",
+ "exact-uniform-text",
+ "harfrust",
+ "skrifa 0.44.0",
+]
+
+[[package]]
 name = "exact-op"
 version = "0.1.0"
 dependencies = [
  "exact-diag",
+ "libc",
  "serde",
  "serde_json",
 ]
@@ -7139,6 +7166,16 @@ checksum = "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714"
 dependencies = [
  "icu_normalizer",
  "icu_properties",
+]
+
+[[package]]
+name = "if-addrs"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

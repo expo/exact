@@ -50,12 +50,14 @@ context-input = ["pointer-events", "exact-engine-api/context-input"]
 row-lines = []
 # `truncationchange` from a host in the engine's process.
 text-cuts = []
+# `resize` from a host in the engine's process.
+box-sizes = ["text-cuts"]
 # `scrollend` and `scrollsnapchange` from a host that scrolls its content itself and says when it rests.
 scroll-rests = ["text-cuts"]
 # `refresh` and `refreshing` of a scroller, for a host that follows the pull itself.
 pull-refresh = ["exact-engine-api/pull-input"]
 # `intersect`, `resize` and `truncationchange` from a host that keeps no geometry of its own.
-intersections = ["text-cuts", "exact-core-plan/intersections", "exact-engine-api/intersect-input"]
+intersections = ["box-sizes", "exact-core-plan/intersections", "exact-engine-api/intersect-input"]
 dialog-facts = []
 # `motion("id", then=action)` for a host in the engine's process that says when a motion ends.
 motion-results = ["exact-core-plan/motion-results", "exact-engine-api/motion-results"]
@@ -66,8 +68,9 @@ kept-window = ["exact-core-plan/kept-window"]
 # What the app asks of the player of a video, and what that player reports, for a GTK window.
 gtk-video = ["exact-core-plan/gtk-video"]
 full-screen = ["exact-core-plan/full-screen"]
-# `popovertargetaction="show"`.
-popover-show = ["shortcut-menu"]
+# `popovertargetaction="show"`, and `toggle` as an input with writes, for a window that shows a
+# collection.
+popover-show = ["shortcut-menu", "exact-engine-api/popover-input"]
 default = []
 app-modules = ["exact-core-plan/app-modules"]
 clipboard-order = ["exact-core-plan/clipboard-order"]

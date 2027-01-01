@@ -717,11 +717,13 @@ pub(super) struct SwiftHooks {
     pub clock: bool,
     pub alerts: bool,
     pub alert_default: bool,
+    pub popover_toggle: bool,
     pub captured_shown: bool,
     pub captured_clock: bool,
     pub frame_timers: bool,
     pub canvas: bool,
     pub worlds: bool,
+    pub world_models: bool,
     pub world_selector: String,
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
@@ -734,6 +736,7 @@ pub(super) struct SwiftHooks {
     pub sdui: bool,
     pub canvas_field_events: bool,
     pub resident: bool,
+    pub linked_live: bool,
     pub development: bool,
     pub observation: bool,
     pub simulator_nav_walk: bool,
@@ -901,6 +904,7 @@ impl SwiftHooks {
             document_head: resident,
             colour_scopes: resident,
             alerts: resident,
+            popover_toggle: resident,
             visual_effects: resident,
             snap: resident,
             scrolls_left: resident,
@@ -1004,6 +1008,9 @@ impl SwiftHooks {
 
     pub(super) fn emit(&self, out: &mut String) {
         out.reserve(8192);
+        if self.world_models {
+            let _ = writeln!(out, "typealias ModelCanvasBase = {}", self.world_base());
+        }
         self.emit_scroll_links(out);
         if self.scroll
             && !self.canvas

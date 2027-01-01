@@ -272,6 +272,7 @@ selection_flags! {
         images: true derived(base.vectors || base.video_poster || selection::native(plan, "Image")
             || base.archive_plan.inline_atoms),
         worlds: false,
+        world_models: false,
         canvas_capture: false [input, shown, standard_library] from exact_core_plan::uses_canvas_capture(plan),
         tier2: false derived(base.tier2),
         uniform: false from config.uniform,
@@ -787,9 +788,10 @@ selection_flags! {
             && (exact_core_link::plan_uses_accent_color(plan) || exact_core_link::app_accent(plan).is_some())),
         text_shadow: true [hint] from exact_core_link::plan_uses_alpha_shadow(plan),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
+        border_patterns: true from exact_core_link::plan_uses_border_patterns(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         platform_gradient: true derived(base.gradient && base.archive_plan.platform_paint
-            && !config.uniform && exact_core_plan::uses_platform_gradient(plan, "macos")),
+            && exact_core_plan::uses_platform_gradient(plan, "macos")),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
         selection_groups: true derived(base.text_selection && exact_core_plan::uses_appkit_selection_group(plan)),
         selectable_articles: true derived(base.text_selection && selection::selectable_articles(plan)),

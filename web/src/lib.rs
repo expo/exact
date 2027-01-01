@@ -23,6 +23,7 @@ mod embed_build;
 pub use embed_build::{build_embed, build_recorded_embed};
 pub use route_embed::EmbedBuild;
 mod app_data;
+mod autofocus;
 mod baked_arms;
 #[doc(hidden)]
 pub use app_data::{rust_snapshot, RustBakeEntry, RustBakeRefusal};
@@ -77,6 +78,7 @@ mod ground;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
+mod hint_fit;
 pub(crate) mod image_decoder;
 pub(crate) mod image_fade;
 mod img_dims;
@@ -116,7 +118,7 @@ mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
 mod preview;
-pub use preview::{needs_dev_origin, DEV_ORIGIN};
+pub use preview::{needs_dev_origin, preview_policy, uses_preview_paths, DEV_ORIGIN};
 pub(crate) mod projection;
 pub(crate) mod provenance;
 mod read_atoms;
@@ -210,6 +212,7 @@ pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     head_policies: Option<serde_json::Value>,
+    previews: Option<Box<preview::Deployment>>,
     permissions_policy: Option<String>,
     local_workers: bool,
     reader_policies: Option<(serde_json::Value, Option<String>, bool)>,
@@ -246,9 +249,11 @@ fn prepare_inner(
     compiled: &exact_plan::Plan,
     map: &contract::SourceMap,
     (admitted, manifest_bytes, title): (&contract::Manifest, &[u8], &str),
-    graph: &contract::SourceGraph,
+    publication: &build_inputs::Publication,
     resolve: &mut ResolveInput,
+    preparing: contract_syntax::progress::Phase,
 ) -> Result<Prepared, Box<Diagnostic>> {
+    use contract_syntax::progress::phase;
     use diagnostic::{input_error, invalid, refusal, INPUT};
     census.development = options.development;
     census.fragment.clone_from(&options.fragment);
@@ -281,7 +286,7 @@ fn prepare_inner(
         map,
         manifest_bytes,
         &compiled_text,
-        graph,
+        publication,
         census.paint.is_some(),
     )?;
     finish_edit(
@@ -418,7 +423,8 @@ fn prepare_inner(
     plan.locations = Some(&locations);
     #[cfg(test)]
     census.observe_routes(&mut plan);
-    census.length_stops = bindings::stops::Stops::collect(&plan, map, &graph.sources[0].path);
+    census.length_stops =
+        bindings::stops::Stops::collect(&plan, map, &publication.graph.sources[0].path);
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
@@ -486,6 +492,7 @@ fn prepare_inner(
     }
     plan.facts.asset_dims = std::sync::Arc::new(collected.dims());
     plan.facts.asset_urls = std::sync::Arc::new(collected.urls());
+    plan.facts.route_options.head_scroll_padding = collected.site_head.scroll_padding;
     plan.facts.templates = std::sync::Arc::new(collected.templates);
     if let Some(client) = &app_module.client {
         collected.head_sources.connect(&client.sockets);
@@ -619,6 +626,12 @@ fn prepare_inner(
     let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
     let previews =
         preview::Previews::admit(&plan, manifest, map, app, standalone, census.dev_previews)?;
+    // Framing applies to every document, including a scriptless not-found page.
+    if previews.separate()
+        && (census.dev_previews || manifest["web_previews"]["editor"].is_string())
+    {
+        collected.head_sources.scripts();
+    }
     let runtime = resource::Runtime {
         drag: height_drag::admit(&plan, map, app, snapshot.is_some())?,
         literal_mode,
@@ -707,6 +720,7 @@ fn prepare_inner(
     if let (Some(edit), Some(cache)) = (&edit, &mut census.dev_site) {
         if let Some(site) = cache.reuse(edit, &hash, &plan, manifest, &collected.head_sources) {
             let witness = witness::build_witness_for_files(&compiled, &site.files, &hash);
+            preparing.end(|| [("reused_files", site.files.len())]);
             return Ok(Prepared {
                 plan: encoded_plan,
                 assets: collected.fingerprints,
@@ -760,6 +774,7 @@ fn prepare_inner(
         paint.delta = delta.ok();
         paint.draft = Some((compiled.clone(), environment, census.pointer.css.clone()));
         if paint.delta.is_some() {
+            preparing.end(|| [("paint_edits", 1)]);
             return Ok(Prepared {
                 inputs_sha256: hash,
                 assets: collected.fingerprints,
@@ -879,6 +894,12 @@ fn prepare_inner(
     // A page can have only one import map, and server-driven views need it for their modules.
     // Their document policy also excludes the blob modules of a split.
     let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
+    if uses_sdui && previews.separate() {
+        return Err(diagnostic::invalid(
+            "Server-driven views require frame-src 'none', which blocks web_previews.paths.",
+            "Publish the gallery separately from the server-driven views.",
+        ));
+    }
     // Live readers use a per-document policy. Split regions require a separate module policy.
     let can_split = !matches!(cold_entries, ColdEntries::Full)
         && !uses_sdui
@@ -1017,6 +1038,16 @@ fn prepare_inner(
         files,
         ..Default::default()
     };
+    preparing.end(|| {
+        [
+            ("routes", plan.routes.len()),
+            ("documents", routes.len()),
+            ("assets", collected.fingerprints.len()),
+        ]
+    });
+    let views = phase("web_views", || {
+        [("nodes", plan.nodes.len()), ("regions", plan.regions.len())]
+    });
     let threads = route_documents::threads(
         &plan,
         census,
@@ -1065,7 +1096,7 @@ fn prepare_inner(
     } = out;
     for (idx, (selected, node)) in local_sites.into_iter().zip(plan.nodes.iter()).enumerate() {
         if !selected {
-            census.unshown(exact_plan::NodesId(idx as u32), &node);
+            census.unshown(&plan, exact_plan::NodesId(idx as u32), &node);
         }
     }
     census.cold_documents = colds;
@@ -1095,6 +1126,20 @@ fn prepare_inner(
     if cache_session && census.shell_codec.is_none() {
         output::cache_session(&mut files, &activations, census.shell_entry.as_deref());
     }
+    // Only projection evaluates the selection program. A split shell includes
+    // fixed styles in the views and needs just the source table from here on.
+    census.selections = None;
+    if census.development && census.data_regions {
+        census.styles.clear();
+    }
+    views.end(|| {
+        [
+            ("views", document_files.len()),
+            ("activations", activations.len()),
+            ("bytes", files.values().map(Vec::len).sum()),
+        ]
+    });
+    let regions = phase("web_regions", || [("regions", plan.regions.len())]);
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;
     let mut import_map = chunk_api::ImportMap::default();
@@ -1114,6 +1159,15 @@ fn prepare_inner(
         census,
         &mut import_map,
     )?;
+    regions.end(|| {
+        [
+            ("files", files.len()),
+            ("scripted", split.scripted.len()),
+            ("bytes", files.values().map(Vec::len).sum()),
+        ]
+    });
+    let document_count = document_files.len();
+    let documents = phase("web_documents", || [("documents", document_count)]);
     tx_lazy::maybe_wrap_documents(&plan, options, census, &document_files, &mut files);
     if publishes {
         startup_modules::request(&plan, &routes, &mut files);
@@ -1259,9 +1313,21 @@ fn prepare_inner(
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
     }
-    let (except, modules) = (offline.unwrap_or_default(), &plan.facts.modules);
-    offline::finish(&mut files, &collected.fingerprints, &except, app, modules)
-        .map_err(input_error("Correct the list in app.json"))?;
+    let head_policy = collected.head_sources.active() || app_data::esm::stateless_calls(&files);
+    let deployment = previews.deployment(
+        manifest,
+        census.dev_previews,
+        needs_reader_policy || head_policy || census.regions.is_some(),
+    )?;
+    offline::finish(
+        &mut files,
+        &collected.fingerprints,
+        &offline.unwrap_or_default(),
+        app,
+        &plan.facts.modules,
+        deployment.as_ref().map(|d| d.editor.as_str()),
+    )
+    .map_err(input_error("Correct the list in app.json"))?;
     let files = files;
     // Include generated sidecars and assets in the final overlap check.
     let names = files
@@ -1302,11 +1368,7 @@ fn prepare_inner(
                 .map(Box::new)
         })
         .transpose()?;
-    let head_policies = if (collected.head_sources.active()
-        || app_data::esm::stateless_calls(&files))
-        && !census.edit_only
-        && !uses_sdui
-    {
+    let head_policies = if head_policy && !census.edit_only && !uses_sdui {
         let docs = document_files
             .iter()
             .filter(|file| {
@@ -1352,6 +1414,7 @@ fn prepare_inner(
     };
     let prepared = Prepared {
         server,
+        previews: deployment,
         head_policies,
         permissions_policy: plan.facts.worlds.permissions_policy(),
         local_workers: plan.facts.modules.workers.own,
@@ -1378,6 +1441,13 @@ fn prepare_inner(
     if let (Some(edit), Some(cache)) = (edit, &mut census.dev_site) {
         cache.keep(edit, &prepared);
     }
+    documents.end(|| {
+        [
+            ("documents", document_count),
+            ("files", prepared.files.len()),
+            ("bytes", prepared.files.values().map(Vec::len).sum()),
+        ]
+    });
     Ok(prepared)
 }
 

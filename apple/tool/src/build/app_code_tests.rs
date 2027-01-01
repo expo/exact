@@ -77,7 +77,7 @@ fn verify_macos_release_and_dev(
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
     fs::write(dir.path().join(file), body).unwrap();
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::build::cargo_fixture();
     let target = &format!("{}-apple-darwin", std::env::consts::ARCH);
     let build = Build {
         app: dir.path(),
@@ -205,7 +205,7 @@ fn releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly(
 #[test]
 fn an_error_in_app_rs_is_the_compilers_own() {
     let app = app(&APP.replace("String::new()", "missing"));
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::build::cargo_fixture();
     let build = Build {
         app: app.path(),
         manifest: &serde_json::Value::Null,
@@ -216,7 +216,7 @@ fn an_error_in_app_rs_is_the_compilers_own() {
     };
     let lock = exact_library_build::lock_work(&build.work).unwrap();
     let error = build
-        .compile_all(&[Language::Rust], false, &lock)
+        .compile_all(&[Language::Rust], false, &lock, None)
         .err()
         .unwrap();
     assert!(
@@ -406,7 +406,7 @@ fn check_ios_allows_combined_features_and_checks_source_ownership() {
 #[test]
 fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
     let app = app(APP);
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::build::cargo_fixture();
     let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:9"]});
 
     let sim_build = Build {
@@ -469,7 +469,7 @@ fn a_development_library_is_signed_and_names_what_it_was_compiled_from() {
     ));
     let app = app.path().canonicalize().unwrap();
     fs::write(app.join("shared part.rs"), "").unwrap();
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::build::cargo_fixture();
     let build = Build {
         app: &app,
         manifest: &serde_json::Value::Null,
@@ -727,7 +727,7 @@ EXACT_EXPORT(CPart, addNote);
     .unwrap();
 
     let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::build::cargo_fixture();
     let mac_target = format!("{}-apple-darwin", std::env::consts::ARCH);
     let mac = Build {
         app: dir.path(),
@@ -975,56 +975,6 @@ fn app_blood_links_and_bundles_on_macos_and_ios() {
     assert!(ios_bundle.library.is_file());
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn app_alien_links_and_bundles_on_macos_and_ios() {
-    if !exact_library_build::test_compiler(exact_library_build::Language::Alien) {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
-    fs::write(
-        dir.path().join("app.aln"),
-        "(import exact_app)\n(def exact-sources () -> str \"notes, addNote\")\n(def notes () -> Task (task-ok \"from-alien\"))\n(def add-note () -> Task (task-ok \"added-alien\"))\n",
-    )
-    .unwrap();
-
-    let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
-    let work = tempfile::tempdir().unwrap();
-    let mac_target = format!("{}-apple-darwin", std::env::consts::ARCH);
-    let mac = Build {
-        app: dir.path(),
-        manifest: &manifest,
-        work: work.path().join("mac"),
-        target: &mac_target,
-        minimum: "14.0",
-        plan: None,
-    };
-    let (objs, _flags) = mac.objects_with_flags(true).unwrap();
-    assert_eq!(objs.len(), 2, "entry.o + alien.o: {objs:?}");
-    let dylib = mac.compile_bundle().unwrap();
-    let exported = crate::run(
-        "xcrun",
-        &strings(&["nm", "-gUj", &dylib.library.display().to_string()]),
-    )
-    .unwrap();
-    assert_eq!(
-        exported.lines().collect::<Vec<_>>(),
-        ["_exact_app_libraries"]
-    );
-
-    let ios = Build {
-        app: dir.path(),
-        manifest: &manifest,
-        work: work.path().join("ios"),
-        target: "aarch64-apple-ios-sim",
-        minimum: "16.0",
-        plan: None,
-    };
-    let ios_bundle = ios.compile_bundle().unwrap();
-    assert!(ios_bundle.library.is_file());
-}
-
 #[test]
 fn multi_language_compiled_apps_combine_and_name_owning_file_on_overlap() {
     let plan = contract::compile(
@@ -1038,10 +988,6 @@ fn multi_language_compiled_apps_combine_and_name_owning_file_on_overlap() {
         (
             "app.blood",
             "pub const EXACT_SOURCES: str = \"fromOther\"\n",
-        ),
-        (
-            "app.aln",
-            "(import exact_app)\n(def exact-sources () -> str \"fromOther\")\n",
         ),
     ];
     for (file, code) in cases {

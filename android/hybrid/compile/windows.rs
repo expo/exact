@@ -261,7 +261,7 @@ impl Features {
             field_scheme: scheme && keyboard,
             field_sizing,
             vertical_input,
-            hint_size: exact_core_plan::native_tables::hint_size(plan),
+            hint_size: exact_core_plan::native_tables::android_hint_paint(plan),
             caret,
             disclosures: exact_core_plan::disclosures(plan),
             tap_positions: plan.uses_tap_positions()
@@ -975,10 +975,12 @@ fn compile_for(
             root.to_owned()
         }
     });
-    if pack.is_some() && !relink {
-        return Ok((plan, pack));
-    }
-    if pack.is_none() {
+    if pack.is_some() {
+        crate::check_plain_app(app)?;
+        if !relink {
+            return Ok((plan, pack));
+        }
+    } else {
         crate::check_contract_app(app)?;
     }
     if link::plan_uses_custom_fonts(&plan)

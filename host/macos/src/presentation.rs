@@ -141,13 +141,13 @@ impl PresentedApp {
         if self.origin_envelope.is_some() {
             selected.origin = true;
             selected.archive_plan.share_files = false;
-            selected.archive_plan.ibex_carrier = false;
             selected.no_std = false;
             selected.styled_measure = true;
             selected.captured = None;
             selected.archive_plan.account_windows = selected.shared_app;
             selected.archive_plan.piece = if let Some(account) = &self.account {
                 // The account door owns the carrier and supplies exactTime.
+                selected.archive_plan.ibex_carrier = false;
                 let mut account = account.clone();
                 account.windows = selected.shared_app;
                 selected.account = Some(account);
@@ -159,9 +159,10 @@ impl PresentedApp {
             };
             // `exact-apple-origin` supports the full capability-selected scene catalogue
             // (vectors, images, native hints, dialogs, typography, scene admission) on macOS,
-            // while keeping `tier2` and `custom_fonts` off until wired into Origin.
-            selected.archive_plan.tier2 = false;
-            selected.tier2 = false;
+            // while keeping `custom_fonts` off until wired into Origin. Only the uniform renderer
+            // draws its text as glyphs.
+            selected.archive_plan.tier2 = selected.uniform;
+            selected.tier2 = selected.uniform;
             selected.custom_fonts = false;
         }
 
