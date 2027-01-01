@@ -442,6 +442,36 @@ pub(super) fn decode<const TABLES: u128>(
 
 #[cfg(all(test, not(exact_core_product)))]
 #[test]
+fn shared_delivery_admits_every_kind_in_the_account_build() {
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../contract/tests/fixtures/account/app.contract");
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!("expected an account collection")
+    };
+    let plan = required_links::account_update(&app.envelope).unwrap();
+    assert!(required_links::account_update(&plan.encode()).is_err());
+    let admitted = required_links::account_links(&plan)
+        .admit_update::<SESSION_DATA, SESSION_SELECTION>(
+            exact_core_plan::AdmissionHost::UIKit,
+            &plan,
+        )
+        .unwrap();
+    assert_eq!(
+        exact_core_plan::kinds(&plan, &admitted.used),
+        exact_core_link::kinds(app.plan.plan()).unwrap()
+    );
+    let registry = required_links::scan_required_links(&app.plan, true);
+    assert!(
+        required_links::registry_kinds(&plan).eq(required_links::required_rows(&registry)
+            .into_iter()
+            .map(|row| format!("registry.{row}")))
+    );
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
 fn shared_delivery_requires_the_installed_seek_row() {
     let plan = contract::compile(
         r#"component App:
