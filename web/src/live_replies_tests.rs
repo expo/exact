@@ -595,16 +595,11 @@ fn only_a_reader_inside_a_dialog_or_popover_waits_for_it() {
             r#"textarea bind=draft markup="markdown" aria-label="Source""#,
             true,
         ),
-        ("Preview draft=draft", "Preview draft=draft", true),
+        ("Preview(draft=draft)", "Preview(draft=draft)", true),
     ] {
         for panel in ["dialog", r#"column popover="auto""#] {
             let html = live_markdown_page(&format!(
-                r#"component Preview:
-  props:
-    draft: string
-  view:
-    text draft markup="markdown"
-component App:
+                r#"component App:
   state draft = "**hello**"
   action edit(v: string):
     draft = v
@@ -614,6 +609,11 @@ component App:
       {outside}
       {panel} id="panel" aria-label="Panel":
         {inside}
+component Preview:
+  props:
+    draft: string
+  view:
+    text draft markup="markdown"
 "#
             ));
             assert!(html.contains("ensureReader"), "{outside} {inside}");
