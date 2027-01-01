@@ -46,13 +46,6 @@ function pageDemand(index,demand){
   if(demand==='more')row.demandMore=true;
   else row.demandRetry=true;
 }
-// Argument evaluation belongs to the turn. A refused transport request
-// has no capability to settle later, so record its failure here.
-function pageRequest(source,args){
-  pageArgument(args);
-  try{return requestFor(source,args);}
-  catch(error){return {refusal:error.message};}
-}
 /*page.scalar*/function pageGate(row,index,enabled=row.gate()){
   if(typeof enabled!=='boolean')throw Error('invalid pagination gate');
   const key=enabled?row.query():null;
@@ -100,13 +93,15 @@ function pageRequest(source,args){
   const request=row.request(cursor);
   row.active={resource:index,request,forced:retry||refresh||reopen,
     generation:head?row.generation:row.committed,page:head?0:row.count,cursor};
-  if(request?.refusal)pageAnswer(row,row.active,{failure:['error',row.source+': '+request.refusal,'']});
+  if(request?.refusal)pageAnswer(row,row.active,{failure:readFailure(row,request.refusal)});
   return true;
 }
 function pageAnswer(row,entry,answer){
   const tail=entry.page!==0;
   /*page-stream{*/const previous=row.reads?.[entry.page];
-  const replace=entry.live&&(previous?.next!==undefined||tail&&entry.page<row.count);
+  // A refused replacement has no reader yet, but still belongs to the live chain.
+  const tracked=entry.live||row.reads;
+  const replace=tracked&&(previous?.next!==undefined||tail&&entry.page<row.count);
   if(!replace){
   /*}else{*//*}page-stream*/if(row.active!==entry||entry.generation!==(tail?row.committed:row.generation))return;
   if(tail&&(entry.page!==row.count||!equal(entry.cursor,row.cursor)))return;
@@ -117,7 +112,7 @@ function pageAnswer(row,entry,answer){
   const next=failure?null:row.next(answer.value,entry.cursor);
   if(!pageFinite(next))throw Error('non-finite pagination cursor');
   if(tail&&!failure&&equal(next,entry.cursor))failure=['pagination','non-advancing pagination cursor',''];
-  /*page-stream{*/if(entry.live){
+  /*page-stream{*/if(tracked){
     row.reads=row.reads?.slice()??[];
     const {page,cursor}=entry;
     if(failure){
@@ -197,9 +192,11 @@ function pageCursor(row,next){
   row.failedMore=!!row.failureMore;
 }
 function pageAgain(row,resource,page,cursor){
-  row.active={resource,page,cursor,request:row.request(cursor),generation:row.generation,forced:true};
+  const request=row.request(cursor);
+  row.active={resource,page,cursor,request,generation:row.generation,forced:true};
   row.pending=page===0;
   row.pendingMore=page!==0;
+  if(request?.refusal)pageAnswer(row,row.active,{failure:readFailure(row,request.refusal)});
 }
 /*}else{*//*}page-stream*/// Reserve children before expansion. An omitted optional field still
 // occupies one position, as does each occurrence of a shared module value.
