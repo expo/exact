@@ -1,6 +1,7 @@
 //! What a host reads of one node beside the scene, and how it is read from the row.
 use super::*;
 use exact_core::scene_delta::columns::Set;
+use exact_core_plan::native_tables::placeholder_choices;
 
 pub(super) type Columns<'a> = Option<&'a dyn Set>;
 
@@ -31,6 +32,9 @@ pub struct FieldPreferences {
     pub read_only: bool,
     pub invalid: Option<String>,
     pub placeholder_colour: Option<[u32; 2]>,
+    /// The hints to choose from, one on each line, for a system control with a font and a box of its
+    /// own. The field's `placeholder` is the choice for those of the layout.
+    pub hints: Option<String>,
     /// The painted ranges of the text. Later ones win.
     #[cfg(feature = "field-decorations")]
     pub decorations: Option<Box<[FieldDecoration]>>,
@@ -66,6 +70,7 @@ pub(super) fn preferences(
     columns: Columns<'_>,
     control: Option<&str>,
     colour: Option<[u32; 2]>,
+    placeholder: Option<String>,
 ) -> Option<Box<FieldPreferences>> {
     let flag = |prop: PropId| match columns?.get(prop as u16)? {
         Column::Bool(value) => Some(*value),
@@ -96,6 +101,9 @@ pub(super) fn preferences(
         read_only: flag(PropId::Editable) == Some(false),
         invalid: text(columns, PropId::AccessibilityInvalid),
         placeholder_colour: colour,
+        hints: text(columns, PropId::Dataset)
+            .filter(|data| placeholder_choices(data))
+            .and(placeholder),
         #[cfg(feature = "field-decorations")]
         decorations: None,
     };
@@ -234,11 +242,13 @@ pub(super) fn presentation<const SPARSE: bool>(
         .is_some_and(|l| l.sticky() && l.sticky_top_edge());
     meta.pointer_ignored = style.interactive() == Some(false);
     meta.font_slant = style.text.face.slant;
-    meta.text_decoration_line = style.text_decoration_line();
+    meta.text_decoration_line = style.effective_decoration();
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
     // A field needs the type for its placeholder and editor. An empty run can give its
-    // paragraph the line height, and a paragraph of runs its wrapping.
+    // paragraph the line height, and a paragraph of runs its wrapping. A box that underlines
+    // the text inside it places that line.
+    let typed = typed || style.text_decoration_line() & 1 != 0;
     if let Some(layout) = row
         .layout
         .filter(|l| !SPARSE || typed || row.text != "" || l.parent.is_none() && l.text.directed())
@@ -335,6 +345,7 @@ pub struct TerminalNodeMeta {
     pub opacity_varies: bool,
     /// The author drew the disabled state, so a host does not fade it.
     pub disabled_styled: bool,
+    /// The lines of the node and of the boxes around it.
     pub text_decoration_line: u8,
     pub font_slant: u8,
     pub white_space: u8,

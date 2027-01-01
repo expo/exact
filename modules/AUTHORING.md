@@ -8600,15 +8600,18 @@ If the app also ships on another platform, [use the module on iOS
 only](#leave-a-module-out-of-one-host) or remove the requirement. On Android
 and the web, call `subscribePush()` for one registration result.
 
-Local reminders need no push grant. In a standalone iOS, macOS or Android app
-without collections, use `scheduleLocal` with `notifications.deliver` to show a
+Local reminders need no push grant. On macOS with or without a local
+collection, or in a standalone iOS or Android app without collections,
+use `scheduleLocal` with `notifications.deliver` to show a
 reminder now or at a [set time](PACKAGES.md#remind-at-a-set-time). On iOS,
 leave out Canvas drawers in `data/`. For `surfaces` or `worlds` on iOS or
 macOS, build from an Exact checkout.
 
 On Linux, use `scheduleLocal` with the same grant in an app that meets its
 [Linux requirements](PACKAGES.md#exactnotifications). [Windows](https://exact.expo.dev/docs/platforms/windows#show-a-reminder)
-needs the same grant. `exact check` refuses a set time on both.
+needs the same grant. Linux and Windows also accept a
+[set time](PACKAGES.md#remind-at-a-set-time). On Linux the app must run to
+show the reminder.
 
 On iOS and macOS, your own provider can instead request authorization directly
 from `UNUserNotificationCenter`. To post from your own Android provider,
@@ -9601,11 +9604,18 @@ the prompt if the person has already granted or denied access to sleep data.
   seconds, or when iOS ends the app's time, pending calls are cancelled and
   the result is `false`.
 - The handler has no access to the app's state. It can await the `async`
-  operations of `local/*` packages, but not `fetch`. They run on a new instance
-  of the module, so keep what both need outside it, such as in `UserDefaults`,
-  or in an App Group for a widget.
+  operations of `local/*` packages. They run on a new instance of the module,
+  so keep what both need outside it, such as in `UserDefaults`, or in an App
+  Group for a widget.
+- The handler can also call `fetch` from `exact:http` under the app's
+  `net.fetch` grants.
+- To update an iPhone widget that `widgets` in `app.json` declares without
+  opening a window, the handler can
+  [return the widget's dated entries](https://exact.expo.dev/docs/reference/app-json/system-integration#background-tasks-on-ios).
+  It must be the source of the root resource that the widget names in
+  `refresh`.
 - Only the module object whose `launch()` ran can run a task. The build
-  refuses the task when no module requires `app.launch`, and refuses all
+  refuses the task when no module requires `app.launch`, and refuses `app.ts`
   background tasks in an app with `delivery.json`.
 
 ## Open a link in the app
@@ -9640,9 +9650,9 @@ Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
-For **Spotlight results** in a standalone iOS or macOS app without
-collections (and on iOS, without `worlds` or Canvas drawers in `data/`),
-let one Swift provider map the selected item to a route.
+For **Spotlight results**, let one Swift provider map the selected item
+to a route. On macOS, the app can have a local collection. On iOS, build
+a standalone app without collections, `worlds` or Canvas drawers in `data/`.
 Add `requires app.spotlight` to its `module.contract` and include
 `"app.spotlight"` in the app's `grants`. Only one module in the app can
 require this grant.

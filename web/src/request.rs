@@ -368,7 +368,7 @@ impl Server {
                 .entry(i)
                 .or_insert_with(|| policy(plan, &routes, &sample, None));
             let (decision, shell) = interactive.entry(i).or_insert_with(|| {
-                let mut decision = policy(plan, &routes, &sample, Some(public));
+                let mut decision = policy(plan, &routes, &sample, Some(config));
                 if matches!(decision, Policy::Render(..)) {
                     if let Some(why) = public::required_package(plan, &packages, i) {
                         decision = Policy::Refuse(why);
@@ -473,11 +473,11 @@ impl Server {
         } else {
             (self.policies.get(&route)?, None)
         };
-        let (guards, atom_css) = match policy {
+        let (opening, atom_css) = match policy {
             Policy::Shell => return None,
             Policy::Refuse(why) => return Some(Answer::refused(why)),
-            Policy::Render(guards, _) if guards.ask_host && resolve.is_none() => return None,
-            Policy::Render(guards, css) => (guards, css),
+            Policy::Render(opening, _) if opening.ask_host && resolve.is_none() => return None,
+            Policy::Render(opening, css) => (opening, css),
         };
         let mut failures = Vec::new();
         let result = (|| {
@@ -491,7 +491,7 @@ impl Server {
             settle(
                 &mut engine,
                 &canonical,
-                &guards.inputs,
+                &opening.inputs,
                 &mut budget,
                 &fetch,
                 &mut answers,
@@ -606,18 +606,22 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
 }
 
 /// Whether the browser asks for a resource: a source of `app.ts` that is not `public`, or one whose
-/// request depends on such a source, on a package operation, or on the window or the clock of the
-/// reader. A guard cannot read such a resource: its resources take no argument.
+/// request depends on such a resource, on a package operation, or on the window or the clock of the
+/// reader, or a source whose server is an argument. A guard cannot read such a resource: its
+/// resources take no argument.
 fn needs_browser(
     plan: &Plan,
     resource: &exact_plan::ResourcesRow,
     public: &BTreeSet<String>,
 ) -> bool {
-    let private = |row| app_read(plan, row) && !public.contains(plan.str(row.source));
-    if private(resource) {
-        return true;
-    }
-    if (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.answers_picture(f)) {
+    let browser_only = |row: &exact_plan::ResourcesRow| {
+        let source = plan.str(row.source);
+        app_read(plan, row) && !public.contains(source)
+            || plan
+                .fetch_named(source)
+                .is_some_and(|f| plan.fetch_server(f).is_some() || plan.answers_picture(f))
+    };
+    if browser_only(resource) {
         return true;
     }
     let codes = if plan.module_named(plan.str(resource.source)).is_some() {
@@ -632,35 +636,131 @@ fn needs_browser(
             let row = &plan.resources[read.args[0] as usize];
             crate::resource::sources::platform(plan, row)
                 || plan.module_named(plan.str(row.source)).is_some()
-                || private(row)
+                || browser_only(row)
         }
     })
+}
+
+/// Whether an argument names the server of a resource. A visitor could choose an address that only
+/// this server can reach, so the browser makes the request.
+fn chooses_server(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
+    (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.fetch_server(f).is_some())
 }
 
 enum Policy {
     Shell,
     Refuse(String),
-    Render(Guards, Box<str>),
+    Render(Opening, Box<str>),
 }
 
-/// What the guards of a route wait for.
 #[derive(Default)]
-struct Guards {
-    inputs: BTreeSet<String>,
+struct ReadBy {
+    guard: bool,
+    offset: bool,
+}
+
+/// What must settle before the browser adopts the page.
+#[derive(Default)]
+struct Opening {
+    inputs: BTreeMap<String, ReadBy>,
     /// Whether one of them is a source of `app.ts` that only the host can answer here.
     ask_host: bool,
+}
+
+/// A guard or opening offset must be known before adoption. Follow initializers as well
+/// as derives and resource arguments to catch indirect reads of browser state.
+fn server_inputs(
+    plan: &Plan,
+    mut pending: Vec<(exact_plan::Code, Option<exact_plan::ArmsId>)>,
+    public: Option<&BTreeSet<String>>,
+    opening: &mut Opening,
+    mark: fn(&mut ReadBy),
+) -> Option<()> {
+    use exact_plan::{bytecode::instructions, ArgsId, Opcode, Stdlib};
+    let mut seen = std::collections::HashSet::new();
+    let mut fields = Vec::new();
+    while let Some((code, arm)) = pending.pop() {
+        if !seen.insert((code, arm)) {
+            continue;
+        }
+        for read in instructions(plan.code(code)) {
+            let read = read.ok()?;
+            let id = read.args[0] as usize;
+            match read.op {
+                Opcode::Field => fields.push(code),
+                Opcode::LoadSlot => {
+                    let slot = &plan.slots[id];
+                    if slot.persist {
+                        return None;
+                    }
+                    pending.push((slot.init, slot.owner));
+                }
+                Opcode::LoadDerive => {
+                    if let Some((def, prop)) = plan.component_prop(id as u32) {
+                        for site in &plan.component_uses {
+                            if site.def == def
+                                && crate::regions::included(plan, site.parent, site.arm)
+                            {
+                                let arg = plan.arg(ArgsId(site.args.start + prop));
+                                pending.push((arg.expr, plan.caller_arm(site)));
+                            }
+                        }
+                    } else {
+                        let derive = &plan.derives[id];
+                        pending.push((derive.body, derive.owner));
+                    }
+                }
+                Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
+                    let (_, region) = plan.lexical_arm(arm, id)?;
+                    let region = plan.region(region);
+                    pending.push((region.subject, region.arm));
+                }
+                Opcode::Call
+                    if Stdlib::from_wire(id as u8)
+                        .is_some_and(|f| crate::active::reads_host(f) || f == Stdlib::Fragment) =>
+                {
+                    return None
+                }
+                op if crate::active::reads_resource(op) => {
+                    let resource = &plan.resources[id];
+                    if public.is_some_and(|names| needs_browser(plan, resource, names)) {
+                        return None;
+                    }
+                    if browser_source(plan, resource) {
+                        if !public.is_some_and(|names| names.contains(plan.str(resource.source))) {
+                            return None;
+                        }
+                        opening.ask_host = true;
+                    }
+                    let read = opening
+                        .inputs
+                        .entry(plan.str(resource.name).to_owned())
+                        .or_default();
+                    mark(read);
+                    pending.extend(
+                        crate::active::resource_inputs(plan, resource).map(|expr| (expr, None)),
+                    );
+                }
+                _ => {
+                    if let Some(action) = plan.direct_call(&read) {
+                        pending.push((plan.action(action).body, arm));
+                    }
+                }
+            }
+        }
+    }
+    if !fields.is_empty() && crate::regions::reads_entry_fragment(plan, fields) {
+        return None;
+    }
+    Some(())
 }
 
 // Resolve the guard's dependencies and the route-name branches once, at publication.
 // The request engine alone decides the guard and the branches that depend on data.
 // A page with a script names the sources that its host can answer.
-fn policy(
-    plan: &Plan,
-    routes: &RouteTables,
-    sample: &str,
-    public: Option<&BTreeSet<String>>,
-) -> Policy {
-    let interactive = public.is_some();
+fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Preparation>) -> Policy {
+    let public = config.map(|c| &c.public);
+    let interactive = config.is_some();
     if let Some(why) = crate::request_answers::refusal(plan).filter(|_| interactive) {
         return Policy::Refuse(why.into());
     }
@@ -690,38 +790,20 @@ fn policy(
             // Each row already includes its ancestor guards.
             for guard in &plan.route_guards {
                 if guard.route.0 as usize == route {
-                    predicates.push(guard.predicate);
+                    predicates.push((guard.predicate, None));
                     pending.push(guard.redirect_to.0 as usize);
                 }
             }
         }
     }
-    // A state can start from a persisted one.
-    let mut seen = BTreeSet::new();
-    let mut reads = crate::active::walk(plan, predicates);
-    let mut guards = Guards::default();
-    while let Some(read) = reads.pop() {
-        let id = read.args[0] as usize;
-        if read.op == exact_plan::Opcode::LoadSlot && seen.insert(id) {
-            if plan.slots[id].persist {
-                return Policy::Shell;
-            }
-            if plan.slots[id].init.len != 0 {
-                reads.extend(crate::active::walk(plan, vec![plan.slots[id].init]));
-            }
-        }
-        if crate::active::reads_resource(read.op) {
-            let resource = &plan.resources[id];
-            if browser_source(plan, resource) {
-                let named = |public: &BTreeSet<_>| public.contains(plan.str(resource.source));
-                if !public.is_some_and(named) {
-                    return Policy::Shell;
-                }
-                guards.ask_host = true;
-            }
-            guards.inputs.insert(plan.str(resource.name).to_owned());
-        }
-    }
+    let mut opening = Opening::default();
+    if server_inputs(plan, predicates, public, &mut opening, |read| {
+        read.guard = true
+    })
+    .is_none()
+    {
+        return Policy::Shell;
+    };
     for resource in &plan.resources {
         let settles = interactive
             && (crate::resource::sources::platform(plan, resource)
@@ -733,6 +815,9 @@ fn policy(
                 plan.str(resource.source)
             ));
         }
+    }
+    if !interactive && plan.resources.iter().any(|row| chooses_server(plan, &row)) {
+        return Policy::Shell;
     }
     if !interactive && plan.has_pictures() {
         return Policy::Refuse(
@@ -748,12 +833,45 @@ fn policy(
         Err(d) => return Policy::Refuse(d.message),
     };
     let mut selected = plan.selection();
-    selected.facts.route_arms = Some(crate::regions::selection(plan, &runner)).into();
+    let mut arms = crate::regions::selection(plan, &runner);
+    // A retained stack also mounts the pages under the active visit.
+    if interactive && crate::page_scroll::offset(plan) {
+        if let Ok(name) = crate::regions::route_name(&runner) {
+            let mut targets = crate::regions::RouteTargets::default();
+            targets.observe(plan, &runner);
+            arms.extend(targets.excluded(&name));
+        }
+    }
+    selected.facts.route_arms = Some(arms).into();
     if !interactive && crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());
     }
-    if crate::page_scroll::offset(&selected) {
-        return Policy::Shell;
+    for (site, axis, binding) in crate::page_scroll::offsets(&selected) {
+        // Only an adopting session can place the window.
+        let Some(config) = config else {
+            return Policy::Shell;
+        };
+        let arm = plan.node(exact_plan::NodesId(site as u32)).arm;
+        if server_inputs(
+            &selected,
+            vec![(binding.expr, arm)],
+            public,
+            &mut opening,
+            |read| read.offset = true,
+        )
+        .is_none()
+        {
+            // The serving host may name fewer sources than the build allowed.
+            if !config.export {
+                return Policy::Shell;
+            }
+            let place = plan
+                .places
+                .and_then(|(map, app)| crate::provenance::binding(map, site, &binding, app))
+                .map(|(_, at)| format!("{}:{}", at.file, at.line))
+                .unwrap_or_else(|| format!("node {site}"));
+            return Policy::Refuse(format!("{place} `scroll document` needs a browser value for `{}`. Use a number, initial state or a public answer for the opening offset.", axis.name()));
+        };
     }
     let mut css = String::new();
     let replies = &plan.facts.replies;
@@ -763,7 +881,7 @@ fn policy(
             replies.atom_style(plan, &icons, &mut css);
         }
     }
-    Policy::Render(guards, css.into_boxed_str())
+    Policy::Render(opening, css.into_boxed_str())
 }
 
 /// Work that the engine has released: a GET, or a read of a public source.
@@ -799,7 +917,7 @@ impl Request {
 fn settle<R: Read>(
     engine: &mut CoreEngine,
     canonical: &str,
-    inputs: &BTreeSet<String>,
+    inputs: &BTreeMap<String, ReadBy>,
     budget: &mut Budget<'_>,
     fetch: &(impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync),
     answers: &mut Option<Answers>,
@@ -828,7 +946,9 @@ fn settle<R: Read>(
         work.append(&mut deferred);
         let held = engine.slot_by_name("@route_hold") == Some(&Value::Bool(true));
         if held {
-            (work, deferred) = work.into_iter().partition(|w| inputs.contains(w.target()));
+            (work, deferred) = work
+                .into_iter()
+                .partition(|w| inputs.get(w.target()).is_some_and(|read| read.guard));
             if work.is_empty() {
                 return Err(Answer::refused("The route guard has no remaining input"));
             }
@@ -856,8 +976,9 @@ fn settle<R: Read>(
             if !engine.accepts_reply(request.capability()) {
                 continue;
             }
-            // The page shows the value that the browser starts with. A guard cannot wait for it.
-            if let Some(answers) = answers.as_mut().filter(|_| !held) {
+            // A late offset would scroll the page after history restored it.
+            let opening = inputs.get(request.target()).is_some_and(|read| read.offset);
+            if let Some(answers) = answers.as_mut().filter(|_| !held && !opening) {
                 if answers.leaves_out(engine, request, &reply) {
                     continue;
                 }
