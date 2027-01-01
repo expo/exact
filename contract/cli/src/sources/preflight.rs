@@ -921,9 +921,13 @@ impl Loader<'_, '_> {
 
     // The merged program starts with the first component in source load order.
     pub(super) fn primary_component_unit(&self) -> Option<usize> {
-        self.units
-            .iter()
-            .position(|unit| !unit.file.components.is_empty())
+        self.primary_component().map(|(unit, _)| unit)
+    }
+
+    fn primary_component(&self) -> Option<(usize, usize)> {
+        let first = |file: &File| file.components.iter().position(|c| !c.stores.declared);
+        let mut units = self.units.iter().enumerate();
+        units.find_map(|(at, unit)| Some((at, first(&unit.file)?)))
     }
 
     fn reached(
@@ -959,8 +963,8 @@ impl Loader<'_, '_> {
                     .copied()
             })
             .collect();
-        if let Some(unit) = primary.then(|| self.primary_component_unit()).flatten() {
-            roots.insert((unit, 0));
+        if primary {
+            roots.extend(self.primary_component());
         }
         let mut pending: Vec<_> = roots.iter().copied().collect();
         let mut reached = BTreeSet::new();
@@ -973,6 +977,8 @@ impl Loader<'_, '_> {
                 let key = scoped(imports, unit, super::Kind::Component, name);
                 components.get(key).copied()
             };
+            // The actions and the requests of a store are its owner's.
+            pending.extend((component.stores.lines()).filter_map(|used| named(unit, &used.store)));
             for node in Node::walk(&component.view) {
                 match node {
                     Node::Use { name, .. } => pending.extend(named(unit, name)),

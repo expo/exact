@@ -27,6 +27,7 @@ mod settings;
 pub use settings::environment_settings;
 pub(crate) use settings::resolve_test_addresses;
 mod static_data;
+mod stores;
 pub(crate) use static_data::check_text_inputs;
 mod tail;
 pub(crate) use tail::graph_base_from_compiled;
@@ -428,8 +429,7 @@ impl Loader<'_, '_> {
                         if !escaped.is_empty() {
                             return Err(escaped.into_iter().map(CompileError::from).collect());
                         }
-                        let stores = !file.stores().is_empty();
-                        file.with_stores(|file| {
+                        stores::desugar(file, |file| {
                             crate::dials::expand(file, &scopes, dial_words)?;
                             crate::share::name_sends(file, |span| {
                                 self.shown(span.source_id as usize)
@@ -439,16 +439,6 @@ impl Loader<'_, '_> {
                             crate::modules::desugar(file, &scopes, clipboard_target)?;
                             crate::modules::service_types(file, json)?;
                             crate::modules::programs(file, json, target)
-                        })
-                        .map_err(|mut errors| {
-                            // A store's member is refused in its owner too.
-                            let mut told = Vec::new();
-                            errors.retain(|e| {
-                                let new = !stores || !told.contains(e);
-                                told.extend(new.then(|| e.clone()));
-                                new
-                            });
-                            errors
                         })?;
                         contract_types::stores::type_injects(file);
                         Ok(())
@@ -956,18 +946,9 @@ impl Loader<'_, '_> {
         // Every syntax refusal in this file, not only its first; what parsed
         // is still loaded and checked, unless the file's declarations
         // cannot be told apart.
-        let cached_parse = match self.other_stores {
-            true => (self.cx).try_parse_cached(&mut self.file_load, path, src, source_id),
-            false => Some(
-                contract_syntax::parse_source_without_stores(src, source_id).map(|file| {
-                    let summary = Arc::new(contract_syntax::scope::summary(&file));
-                    (file, summary)
-                }),
-            ),
-        };
-        let (mut file, cached_summary) = match cached_parse {
-            Some(Ok((file, summary))) => (file, Some(summary)),
-            Some(Err(partial)) => {
+        let (mut file, cached_summary) = match self.parse(path, src, source_id) {
+            Ok(parsed) => parsed,
+            Err(partial) => {
                 self.took_stores |= partial.stores;
                 let sources = &self.sources;
                 let errors = partial.errors.into_iter();
@@ -982,24 +963,6 @@ impl Loader<'_, '_> {
                     }
                 }
             }
-            None => match contract_syntax::parse_source_partial_raw(src, source_id) {
-                Ok(file) => (file, None),
-                Err(partial) => {
-                    self.took_stores |= partial.stores;
-                    let sources = &self.sources;
-                    let errors = partial.errors.into_iter();
-                    (self.refused.errors).extend(errors.map(|e| sources.resolve(e.into())));
-                    let hidden = partial.hidden.into_iter();
-                    self.refused.hidden.extend(hidden.map(|h| (source_id, h)));
-                    match partial.file {
-                        Some(file) => (*file, None),
-                        None => {
-                            self.refused.whole = true;
-                            return Err(Vec::new());
-                        }
-                    }
-                }
-            },
         };
         self.took_stores |= file.vnext().is_some_and(|v| v.store_calls);
         // Each component's identity, its file relative to its root and its

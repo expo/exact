@@ -7,13 +7,13 @@
 
 use crate::ast::vnext::{AssertStep, MatchPattern};
 use crate::ast::{Attr, BinOp, Component, Expr, File, Node, Stmt, UnOp, STYLE_LIST_ATTR};
-use crate::members::declared;
 use crate::scope::{Kind, Scope};
 use crate::walk::Binds;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod const_eval;
+mod stores;
 pub use const_eval::{constant_call, eval_const_bool};
 mod undecided;
 pub use undecided::{undecided_platform, UndecidedPlatform};
@@ -419,30 +419,7 @@ impl Platform<'_> {
             let facts: Vec<_> = (all.iter())
                 .map(|&component| self.known_to(component, all, &injected))
                 .collect();
-            let mut provided = BTreeMap::<Cow<'_, str>, Option<Fact>>::new();
-            let mut provide = |name, fact| {
-                let all = provided.entry(name).or_insert(fact);
-                *all = all.filter(|all| Some(*all) == fact);
-            };
-            for ((_, component), facts) in all.iter().zip(&facts) {
-                for binding in component.provider_bindings() {
-                    let Some((alias, store)) = crate::stores::whole(binding) else {
-                        provide((&*binding.name).into(), self.fact(&binding.expr, facts));
-                        continue;
-                    };
-                    // One binding for each member, as if it were written out.
-                    let store = all.iter().find(|(_, c)| c.name == store);
-                    for (member, ..) in store.into_iter().flat_map(|(_, c)| declared(c)) {
-                        let fact = facts.get(&format!("{alias}.{member}")).copied();
-                        let fact = fact.filter(|fact| !matches!(fact, Fact::Runtime(_)));
-                        provide(format!("{}.{member}", binding.name).into(), fact);
-                    }
-                }
-            }
-            let next = provided.into_iter();
-            let next: Facts = next
-                .filter_map(|(name, fact)| Some((name.into_owned(), fact?)))
-                .collect();
+            let next = self.provided(all, &facts);
             if next == injected {
                 return facts;
             }

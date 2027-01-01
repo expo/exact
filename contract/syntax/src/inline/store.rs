@@ -68,6 +68,49 @@ pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, E
     }
 }
 
+/// Each place in `store` that reads one of its parameters, with the parameter's name. Once the
+/// store is lifted, its owner has the argument there.
+pub(crate) fn parameter_uses(store: &Component) -> Vec<(String, crate::Span)> {
+    // No author can write this mark, so a local with the parameter's name is not taken for it.
+    const MARK: &str = "@parameter:";
+    let marked = |p: &Param| {
+        let mark = Expr::Ident(format!("{MARK}{}", p.name), p.span);
+        (p.name.clone(), mark)
+    };
+    let one = instance(store, "@", &store.props.iter().map(marked).collect());
+    let mut exprs: Vec<&Expr> = one
+        .states
+        .iter()
+        .chain(&one.derives)
+        .map(|b| &b.expr)
+        .collect();
+    for r in &one.resources {
+        exprs.extend(r.args.iter().chain(&r.gate));
+        exprs.extend(r.placeholder.iter().flat_map(|p| &p.args));
+        exprs.extend(
+            r.each
+                .iter()
+                .flat_map(|e| std::iter::once(&e.list).chain(&e.key)),
+        );
+        exprs.extend(r.pages.iter().map(|p| &p.next));
+    }
+    let kept = one.mutations.iter().filter_map(|m| m.keep.as_ref());
+    exprs.extend(kept.filter_map(|k| k.owner.as_ref()));
+    let mut blocks: Vec<&[Stmt]> = one.actions.iter().map(|a| &a.body[..]).collect();
+    while let Some(block) = blocks.pop() {
+        for stmt in block {
+            exprs.extend(stmt.exprs());
+            blocks.extend(stmt.blocks());
+        }
+    }
+    let read = exprs.into_iter().flat_map(Expr::walk);
+    read.filter_map(|e| match e {
+        Expr::Ident(name, span) => Some((name.strip_prefix(MARK)?.to_owned(), *span)),
+        _ => None,
+    })
+    .collect()
+}
+
 /// A `match` on a resource or mutation of an injected store names the request that its owner
 /// made. Find it, and the visit it belongs to, in the status that the owner provides.
 pub(super) fn bind_statuses(

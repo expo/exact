@@ -473,9 +473,12 @@ fn prepared(
 ) -> Result<contract_syntax::File, CompileError> {
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
-    share::name_sends(&mut file, |_| "app.contract".into()).map_err(first)?;
-    game_sends::name_sends(&mut file);
-    placed::name_kinds(&mut file).map_err(first)?;
+    file.with_stores(|file| {
+        share::name_sends(file, |_| "app.contract".into())?;
+        game_sends::name_sends(file);
+        placed::name_kinds(file)
+    })
+    .map_err(first)?;
     params(&mut file)?;
     warned.extend(vars(&mut file)?);
     sources::check_text_inputs(&file)?;

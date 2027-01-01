@@ -235,6 +235,7 @@ mod status_bar;
 mod status_place;
 mod stepper;
 mod stores;
+mod stores_rules;
 mod stores_table;
 mod style_hosts;
 mod style_snapshot;

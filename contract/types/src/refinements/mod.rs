@@ -8,6 +8,7 @@
 
 mod domain;
 mod eval;
+mod resources;
 
 use crate::{infer, ComponentTypes, Scope, Sink, Ty, TypeError, Types};
 use contract_syntax::ast::vnext::{RefinementKind, RefinementTarget, ScalarRefinement};
@@ -476,6 +477,10 @@ impl<'a> Checker<'a, '_> {
         }
         for d in &c.derives {
             self.check_expr(&d.expr, &env, scope, Some(c));
+        }
+
+        for r in &c.resources {
+            self.check_resource(r, &env, scope, c);
         }
 
         for used in &c.stores.lifted {

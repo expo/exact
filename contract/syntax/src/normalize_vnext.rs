@@ -30,11 +30,13 @@ use std::collections::{BTreeMap, BTreeSet};
 mod bind;
 pub(crate) mod fallback;
 mod outcome;
+mod root;
 pub(crate) mod sizing;
 mod view;
 use bind::{desugar_binds, ComponentPairs};
 pub(crate) use outcome::hoist_gate;
 use outcome::rewrite_component_outcomes;
+pub(crate) use root::root_first;
 use view::normalize_view_nodes;
 pub use view::{STYLE_PROPS, STYLE_SHORTHANDS};
 
@@ -149,26 +151,6 @@ fn resolve_split_defaults(file: &mut File) -> Result<(), SyntaxError> {
         field.name = "empty".into();
         field.value = Expr::Ident(component, field.span);
     }
-    Ok(())
-}
-
-/// Move the component that `app Root uses [...]` names to index 0.
-pub(crate) fn root_first(file: &mut File) -> Result<(), SyntaxError> {
-    let Some(app) = file.names.vnext().and_then(|v| v.app.clone()) else {
-        return Ok(());
-    };
-    let root = (file.components.iter()).position(|c| c.name == app.root && !c.stores.declared);
-    let Some(root) = root else {
-        return Err(SyntaxError {
-            id: "syntax-app-unknown-root",
-            message: format!(
-                "`app {}` names no component declared in this file",
-                app.root
-            ),
-            span: app.span,
-        });
-    };
-    file.components[..=root].rotate_right(1);
     Ok(())
 }
 

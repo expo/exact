@@ -157,7 +157,8 @@ pub(crate) fn member_of<'a>(name: &'a str, alias: &str) -> Option<&'a str> {
 /// Whether an inject or a provided binding is a store's own status, which no author wrote as a
 /// name.
 pub fn is_status(name: &str) -> bool {
-    name.contains(':') || name.starts_with(GATE)
+    // An author can begin a name with `__gate_` but cannot write a dot in one.
+    name.contains(':') || (name.strip_prefix(GATE)).is_some_and(|name| name.contains('.'))
 }
 
 /// The binding of `alias` itself, which says which store it is. No component reads it.
@@ -453,6 +454,13 @@ fn check_owners(file: &File, stores: &BTreeMap<String, Component>) -> Result<(),
         for p in &c.injects {
             if matches!(&p.ty, Some(TypeExpr::Named(ty, _)) if stores.contains_key(ty)) {
                 free(c, &p.name, p.span)?;
+                if let Some(default) = file.prop_default(&c.name, &p.name) {
+                    return refuse(
+                        "syntax-store-inject",
+                        format!("`{0}` is a store, and no default can stand for one. Remove the default, and write `provide: {0}` in the component that owns the store", p.name),
+                        default.span(),
+                    );
+                }
             }
         }
         for used in &c.stores.owned {
@@ -912,6 +920,11 @@ fn provided_stores(c: &Component) -> Vec<(String, String)> {
         .filter_map(whole)
         .map(|(alias, store)| (alias.to_owned(), store.to_owned()))
         .collect()
+}
+
+/// Each place in `store` that reads one of its parameters, with the parameter's name.
+pub fn parameter_uses(store: &Component) -> Vec<(String, Span)> {
+    crate::inline::store::parameter_uses(store)
 }
 
 /// The action of `store` that `read` takes, if it takes one.

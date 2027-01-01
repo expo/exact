@@ -19,6 +19,7 @@ use std::{
 mod elements;
 mod hints;
 mod partial;
+mod stores;
 mod types;
 use elements::Element;
 pub(crate) use hints::authored_action_hints;
@@ -61,6 +62,8 @@ struct Graph {
     /// Definitions that share their namespace and name with another, which
     /// only a refused program has: no reference to one is resolved.
     ambiguous: BTreeSet<usize>,
+    /// Where a store reads a parameter. Its owner has the argument there.
+    parameters: BTreeSet<Span>,
     /// What the syntax refused: a reference spelled as one in its scope may
     /// mean it, so it gets no edge.
     hidden: Vec<partial::Shadow>,
@@ -143,6 +146,9 @@ impl Graph {
     }
     fn refer(&mut self, span: Span, to: usize) {
         let target = &self.definitions[to];
+        if self.parameters.contains(&span) {
+            return;
+        }
         if span != target.span && !self.hidden.iter().any(|h| h.hides(span, target)) {
             self.references.push(Reference { span, to });
         }
@@ -466,6 +472,7 @@ pub(crate) fn symbols_in(
         at += 1;
         at > calls || !called.contains(&(reference.span, reference.to))
     });
+    r.references_once();
     let json = r.graph.json(&sources, name, &errors);
     match errors.is_empty() {
         true => Ok(json),
@@ -589,6 +596,7 @@ impl<'a> Resolver<'a> {
             self.graph
                 .define("store", &store.name, names.name(store.span), None, None);
         }
+        self.store_parameters();
         let unowned = self.file.unowned_stores().map(|(_, store)| store);
         for (ci, c) in self.file.components.iter().chain(unowned).enumerate() {
             if self.members != Some(ci) && ci < self.file.components.len() {
@@ -955,6 +963,9 @@ impl<'a> Resolver<'a> {
             let injected = c.stores.injected.iter().map(|i| (&i.store, i.named));
             for (store, at) in owned.chain(injected) {
                 self.refer("store", store, at, None, None);
+            }
+            for arg in c.stores.lifted.iter().flat_map(|used| &used.args) {
+                self.expr(arg);
             }
             for b in c.states.iter().chain(&c.derives) {
                 self.expr(&b.expr);
