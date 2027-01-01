@@ -544,6 +544,45 @@ fn a_token_leaves_only_for_the_issuer() {
     window.end();
 }
 
+/// Another program takes the store before the window refuses a write, so the app hears of it
+/// later. The next write waits for that.
+#[test]
+fn a_refused_write_keeps_its_turn_until_the_app_hears_of_it() {
+    let tell = r#"source tell(name: string) -> Item:
+  method "POST"
+  url "http://127.0.0.1:8787/api/app/always"
+  body json
+
+collection notes"#;
+    let source = source().replacen("collection notes", tell, 1).replacen(
+        "send second = add(",
+        "send second = tell(",
+        1,
+    );
+    let app = app_of(&source);
+    let mut window = app.open(&["north"]);
+    window.sign_in_first("north");
+    let session = &mut window.session;
+    "http://127.0.0.1:1".clone_into(&mut session.issuer);
+    let engine = session.door.engine().unwrap().engine_mut();
+    for action in ["sendFirst", "sendSecond"] {
+        engine.act_by_name(action, &[]).unwrap();
+    }
+    let writes = session.door.take_outbound().requests;
+    assert_eq!(writes.len(), 2);
+    writes.into_iter().for_each(|work| session.lanes.push(work));
+    let busy = app.store.lease().unwrap();
+    session.send_waiting();
+    assert_eq!(session.lanes.waiting(), 1);
+    drop(busy);
+    let call = window.call();
+    assert_eq!(call.method, "POST");
+    window.says("firstWhy", "failed");
+    call.answer("200 OK", "", r#"{"name":"two"}"#);
+    window.says("secondSaid", "two");
+    window.end();
+}
+
 /// The head and body of the next request at `server`, answered with `reply`.
 #[track_caller]
 fn served(window: &mut Window, server: &TcpListener, reply: &str) -> String {
@@ -689,6 +728,23 @@ collection notes"#,
     }
 }
 
+/// What a presenter with motion reads from the package of an app that shows `assets/still.png`.
+pub(super) fn packaged(fixture: &fixture::Notebook) -> Answers {
+    let root = fixture.data.path();
+    std::fs::create_dir(root.join("assets")).unwrap();
+    std::fs::write(root.join("assets/still.png"), fixture::DOT).unwrap();
+    let config = &fixture.config;
+    let (envelope, auth) = (config.envelope.clone(), config.auth.clone());
+    let (app, plan) = api::account::describe(root, envelope, auth, false).unwrap();
+    let package = api::encode(&app, &plan).unwrap();
+    let (app, _) = api::account::decode_with_plan::<true>(&package).unwrap();
+    Answers {
+        images: app.images.clone(),
+        catalogue: vector::decode(&app).unwrap(),
+        ..Default::default()
+    }
+}
+
 /// The page outside and the page of the account both show what the package holds, and both give
 /// the player what moves.
 #[test]
@@ -701,19 +757,7 @@ fn an_account_window_shows_packaged_pictures_and_motion() {
 "#;
     let source = fixture::NOTES.replacen("    column gap=8:\n", shown, 1);
     let fixture = fixture::notebook(&source).unwrap();
-    let root = fixture.data.path();
-    std::fs::create_dir(root.join("assets")).unwrap();
-    std::fs::write(root.join("assets/still.png"), fixture::DOT).unwrap();
-    let config = &fixture.config;
-    let (envelope, auth) = (config.envelope.clone(), config.auth.clone());
-    let (app, plan) = api::account::describe(root, envelope, auth, false).unwrap();
-    let package = api::encode(&app, &plan).unwrap();
-    let (app, _) = api::account::decode_with_plan::<true>(&package).unwrap();
-    let answers = Answers {
-        images: app.images.clone(),
-        catalogue: vector::decode(&app).unwrap(),
-        ..Default::default()
-    };
+    let answers = packaged(&fixture);
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));
     let authorize: Authorize = Arc::new(|step, _| north(step));
     let (input, mut pages, ended) =

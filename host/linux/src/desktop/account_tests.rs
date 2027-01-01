@@ -18,6 +18,8 @@ mod login;
 #[cfg(feature = "login-item")]
 #[path = "account_tests/login_setting.rs"]
 mod login_setting;
+#[path = "account_tests/motion.rs"]
+mod motion;
 #[cfg(feature = "picture-cache")]
 #[path = "account_tests/pictures.rs"]
 mod pictures;

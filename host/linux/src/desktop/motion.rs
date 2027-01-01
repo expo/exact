@@ -16,8 +16,11 @@ use crate::host::motion_ends::{tracks, Ends, Tracks};
 
 #[cfg(feature = "uniform")]
 mod drawn;
+mod menus;
 mod start;
 mod turn;
+pub(super) use menus::Lifted;
+use menus::Veiled;
 pub(super) use start::{zero, Clock};
 use start::{Follow, Timeline};
 use turn::Place;
@@ -202,6 +205,9 @@ pub(super) trait Play {
     fn fade(&self, dialog: &worker::Modal, card: &Widget);
     /// These elements are gone, and every exit inside them with them.
     fn lose(&self, gone: &[Element]);
+    /// The account on the screen has changed. What still leaves goes now, and no action awaits it.
+    #[cfg(feature = "account")]
+    fn retire(&self);
     /// Whether the box plays an exit now that its element is gone.
     fn exits(&self, target: Target) -> bool;
     /// Play it. `root` is the box, or what a list has around it. It takes no input and stays over
@@ -222,68 +228,6 @@ pub(super) trait Play {
 }
 
 pub(super) type Dragged = Rc<dyn Fn(Target, [f64; 2])>;
-
-/// An open menu. The window lifts it out of the boxes around it, which can still hide it.
-pub(super) struct Lifted {
-    root: Target,
-    /// Each of these boxes, and whether its style shows it.
-    around: Vec<(u64, Option<bool>)>,
-}
-
-impl Lifted {
-    pub fn read(surface: &backend::Surface<'_>, visit: u64) -> Vec<Self> {
-        let (scene, companion) = (surface.view.snapshot, surface.view.companion);
-        let menus = surface.view.menus.into_iter();
-        let open = menus.flat_map(|m| m.stack.iter().chain(m.hint.as_deref()));
-        open.filter_map(|b| {
-            let around = companion.hiders(scene, b.root.node).filter_map(|id| {
-                let style = companion.node(id)?.motion.as_ref()?;
-                let generation = scene.item(id)?.node.generation;
-                Some((numbered(generation, id), style.visible))
-            });
-            let around: Vec<_> = around.collect();
-            let root = Target {
-                visit,
-                node: b.root.node,
-                generation: b.root.generation,
-            };
-            (!around.is_empty()).then_some(Self { root, around })
-        })
-        .collect()
-    }
-}
-
-/// The widget of a menu that its `visibility` or a box around it can hide.
-struct Veiled {
-    key: u64,
-    widget: Widget,
-    /// The GTK popover around a hint, which draws a surface of its own.
-    surface: Option<Widget>,
-    around: Vec<(u64, Option<bool>)>,
-    /// The app keeps it from a screen reader, also while it is visible.
-    unread: bool,
-}
-
-impl Veiled {
-    /// A frame gives the widget its state again, so what is hidden hides again after each.
-    fn hide(&self, hidden: bool) {
-        // A menu that its keyframes hid while it was hidden here gets no focus back from them.
-        if hidden || !self.widget.is_child_visible() || !self.widget.can_focus() {
-            self.widget.set_child_visible(!hidden);
-            self.widget.set_can_focus(!hidden);
-            let state = gtk4::accessible::State::Hidden(hidden || self.unread);
-            native::spoken(&self.widget).update_state(&[state]);
-        }
-        self.surface(hidden);
-    }
-
-    fn surface(&self, hidden: bool) {
-        if let Some(surface) = &self.surface {
-            surface.set_opacity(if hidden { 0. } else { 1. });
-            surface.update_state(&[gtk4::accessible::State::Hidden(hidden)]);
-        }
-    }
-}
 
 pub(super) struct Moved {
     widget: Widget,
@@ -740,26 +684,6 @@ impl State {
             let hollow = kept.contains(&moved.widget);
             moved.hide(!moved.visible() && !hollow);
             moved.empty(hollow, placed);
-        }
-    }
-
-    /// Hide each menu that a box around it hides now. The style answers for a box without a record.
-    fn veil_menus(&self) {
-        for menu in &self.menus {
-            // `veil` has hidden or emptied a menu that nests.
-            if (self.boxes.get(&menu.key)).is_some_and(|m| m.nest.is_some()) {
-                menu.surface(!menu.widget.is_child_visible());
-                continue;
-            }
-            // A nested box already carries the visibility it inherits, even when hollow.
-            let visible = menu.around.iter().find_map(|(key, style)| {
-                let Some(moved) = self.boxes.get(key) else {
-                    return *style;
-                };
-                (moved.nest.is_some() || style.is_some() || !moved.visible())
-                    .then(|| moved.visible())
-            });
-            menu.hide(visible == Some(false));
         }
     }
 
@@ -1340,6 +1264,17 @@ impl Play for Rc<Player> {
         discard(over);
     }
 
+    #[cfg(feature = "account")]
+    fn retire(&self) {
+        let mut state = self.state.borrow_mut();
+        if let Some(ends) = &mut state.ends {
+            ends.1 = Ends::default();
+        }
+        let gone = state.release(|_, _, _| true);
+        drop(state);
+        discard(gone);
+    }
+
     fn exits(&self, target: Target) -> bool {
         let state = self.state.borrow();
         let exit = state.boxes.get(&key(target)).map(|m| &m.exit);
@@ -1392,23 +1327,7 @@ impl Play for Rc<Player> {
     }
 
     fn lift(&self, menus: Vec<Lifted>, widgets: &HashMap<Target, Native>) {
-        let mut state = self.state.borrow_mut();
-        let menus = menus.into_iter().filter_map(|menu| {
-            let native = widgets.get(&menu.root)?;
-            Some(Veiled {
-                key: key(menu.root),
-                widget: native.widget.clone(),
-                surface: native.widget.ancestor(gtk4::Popover::static_type()),
-                around: menu.around,
-                unread: native.unread(),
-            })
-        });
-        let last = std::mem::replace(&mut state.menus, menus.collect());
-        for old in last {
-            if state.menus.iter().all(|menu| menu.widget != old.widget) {
-                old.hide(false);
-            }
-        }
+        self.state.borrow_mut().lift(menus, widgets);
     }
 
     fn commit(&self, revision: u64) {

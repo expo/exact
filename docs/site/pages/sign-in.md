@@ -498,7 +498,7 @@ source addNote(text: string) -> Note:
   body json
 ```
 
-- The token goes only into `Authorization`, as `Bearer {secret:<auth.secret>}`, and only to an address at `auth.issuer`. `exact check linux` names a source that sends it elsewhere. A request without the token can go to any HTTPS address. Nothing follows a redirect, so the app gets its status.
+- The token goes only into `Authorization`, as `Bearer {secret:<auth.secret>}`, and only to an address at `auth.issuer`. `exact check linux` names a source that sends it elsewhere. A request without the token can go to any HTTPS address. No declared request follows a redirect, so the app gets its status.
 - One refresh of an expired token serves every request that waits for it.
 - At most four reads are sent at once. Writes go one at a time, in the order in which the app sends them: the next one leaves when the app has the answer to the one before, also if that needed a new token. When the person signs out, a request that still waits is not sent, and the answer to one that has left does not reach the next account. The server can still have applied it.
 - Closing the window waits for a write that has left, until its timeout. If its connection fails, `failure(…)` says that the server may have the request. The app shows no notice about it at the next launch, as an app without an account does.

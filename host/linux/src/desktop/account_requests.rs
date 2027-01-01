@@ -72,6 +72,11 @@ impl Lanes {
         (self.reads, self.turn.iter().filter(|turn| turn.out).count())
     }
 
+    #[cfg(test)]
+    pub(super) fn waiting(&self) -> usize {
+        self.waiting.len()
+    }
+
     pub(super) fn landed(&mut self, capability: &DoorCapability, wrote: bool) {
         if capability.generation() != self.generation {
             return;
@@ -157,6 +162,10 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             let limit = engine.request_limit(capability);
             let write = wrote.then(|| capability.clone());
             if let Some(why) = refusal(&work, &self.issuer) {
+                // A busy store keeps the refusal from the app for now.
+                if let Some(write) = write {
+                    self.lanes.turn = Some(Turn { write, out: false });
+                }
                 self.door.deliver(work.capability(), reads::refused(why));
                 again = true;
                 continue;
