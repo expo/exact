@@ -4,6 +4,7 @@
   private var reply: (@MainActor (Bool) -> Void)?
   private var modalPump: Timer?
   private var asking = false
+  fileprivate var isReviewing: Bool { asking || reply != nil }
 
   static func review(_ host: SessionView, quit: (@MainActor (Bool) -> Void)? = nil)
     -> NSApplication.TerminateReply
@@ -16,7 +17,7 @@
   private func ask(_ host: SessionView, _ quit: (@MainActor (Bool) -> Void)?)
     -> NSApplication.TerminateReply
   {
-    guard !asking, reply == nil else { return .terminateCancel }
+    guard !isReviewing else { return .terminateCancel }
     guard host.snapshot != nil else { return .terminateNow }
     asking = true
     defer { asking = false }
@@ -121,6 +122,10 @@
   // when bringing a window forward changes the order.
   var pending = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }
     .sorted { $0.sessionId > $1.sessionId }
+  // A later window can still be waiting for a save. Do not ask earlier ones again.
+  if pending.contains(where: { ($0.workspaceStorage as? MacUnloadReview)?.isReviewing == true }) {
+    return .terminateCancel
+  }
   func advance() -> NSApplication.TerminateReply {
     while let host = pending.popLast() {
       if host.retired { continue }
@@ -133,6 +138,12 @@
         if next != .terminateLater { completion(next == .terminateNow) }
       }
       if reply != .terminateNow { return reply }
+    }
+    // finishQuit ends the primary window's sheets. Leave every sheet
+    // attached until the last window has approved.
+    let primary = (NSApp.delegate as? ExactMacAppDelegate)?.sessionView?.window
+    for case let window as ExactWindow in NSApp.windows where window !== primary {
+      for sheet in window.sheets { window.endSheet(sheet) }
     }
     return .terminateNow
   }

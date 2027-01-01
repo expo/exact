@@ -5,12 +5,13 @@ extension ExactMacAppDelegate {
     func check(_ passed: Bool, _ message: String = "", line: Int = #line) {
       if !passed { fatalError("window review at line \(line) \(message)") }
     }
+    var mode = RunLoop.Mode.default
     func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(20)
       while !ready() {
         check(Date() < deadline, label)
         window.layoutIfNeeded()
-        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        _ = RunLoop.main.run(mode: mode, before: Date().addingTimeInterval(0.05))
       }
     }
     func press(_ name: String, in target: SessionView? = nil) {
@@ -113,15 +114,27 @@ extension ExactMacAppDelegate {
       let second = auxiliary()!
       let other = second.sessionView!
       check(allowsMacClose(second), "a clean window saw the first draft")
+      press("save")
+      let sheet = NSWindow()
+      second.beginSheet(sheet)
+      check(second.attachedSheet === sheet)
+      check(applicationShouldTerminate(NSApp) == .terminateNow)
+      until("auxiliary sheet still attached") { second.sheets.isEmpty }
+      press("edit")
       press("edit", in: other)
       second.performClose(nil)
       press("stay", in: other)
       for approve in [false, true] {
         let count = replies.count
         check(reviewMacQuit { replies.append($0) } == .terminateLater)
+        mode = .modalPanel
         press("finish")
+        until("second prompt") { other.testIds.values.contains("stay") }
+        let repeated = reviewMacQuit { _ in fatalError("second quit received a reply") }
         press(approve ? "finish" : "stay", in: other)
         until("both reviews") { replies.count > count }
+        mode = .default
+        check(repeated == .terminateCancel, "restarted quit")
         check(replies.count == count + 1 && replies.last == approve)
         check(!host.retired && !other.retired)
       }

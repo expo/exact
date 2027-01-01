@@ -110,6 +110,24 @@ fn beforeunload_requires_ownership_of_the_window_and_session() {
 }
 
 #[test]
+fn beforeunload_leaves_package_save_review_to_appkit() {
+    use exact_macos::admit::check_macos_product;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/document");
+    let path = dir.join("app.contract");
+    let source = include_str!("../document/app.contract").replace(
+        "  view:\n    column:",
+        "  action before:\n    preventDefault()\n  view:\n    column beforeunload=before:",
+    );
+    let plan = contract::compile_path_source(&path, &source).unwrap();
+    let errors = check_macos_product(&plan, &dir, None, false, false, true, true).unwrap_err();
+    assert!(
+        errors[0].key.as_deref() == Some("handlers.event.beforeunload")
+            && errors[0].message.contains("host.macos.document"),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn embedded_session_cannot_review_application_quit() {
     let source = include_str!("../mail/unload.contract");
     let app = tempfile::tempdir().unwrap();
