@@ -223,6 +223,12 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+With `--fragment` or `--embed`, Back restores the app's own scroll boxes.
+The app saves and restores the window position only with `--embed --history document`
+and [`scroll document`](../docs/site/pages/navigation.md#going-back).
+A link to part of the page can still scroll its target into view. If a list grows
+with the page, a change in row height can move the window to keep the same row in view.
+
 An embedded app, or one built with `--fragment`, cannot call
 `openURL(url, target="_self")`, which would replace the page around it. Use
 `openURL(url)` or a link.
@@ -409,8 +415,15 @@ address. If a reverse proxy serves the preview at another address, set
 EXACT_DEV_PUBLIC_URL=https://preview.example.com/ exact dev web --port 8765
 ```
 
-The variable changes only the address that the command prints and opens. It
-takes an `http` or `https` URL. A blank value keeps the default, and the server
+`EXACT_DEV_PUBLIC_URL` sets the address the command prints and opens. When
+previews use a separate port, it also lets that URL's origin frame them.
+The command prints the full list of editor origins when the preview port
+opens. It includes `localhost` and `127.0.0.1` on the editor port. With
+`--lan` it also includes this computer's private and link-local IPv4
+addresses on that port. Restart the command if an address changes.
+Rewriting `Host` at the proxy leaves the list unchanged.
+
+Use an `http` or `https` URL. A blank value keeps the default. The server
 refuses to start with any other value.
 
 Without `--lan`, the server still listens only on loopback. Run the proxy on
@@ -428,7 +441,7 @@ the same computer and configure it for the server's request checks:
 - Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
   when to reload.
 
-An app with [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
+An app that uses [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
 has a second port, the next free one after `--port`. Forward another public
 origin to it by the same rules, and set `EXACT_DEV_PREVIEW_URL` to that origin:
 
@@ -437,9 +450,13 @@ EXACT_DEV_PUBLIC_URL=https://preview.example.com/ \
 EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
 ```
 
-Give the two origins the same parent domain, as here. This port also accepts a
-frame whose `Sec-Fetch-Site` is `same-site`, but answers 403 if it is
-`cross-site`.
+Give the two origins the same parent domain, as here. Use hostnames without
+underscores so the browser can match both origins in the Content Security
+Policy. If a save adds the first such preview and either hostname is invalid,
+the server reports the error and keeps serving the previous build.
+
+The preview port also accepts a frame whose `Sec-Fetch-Site` is `same-site`,
+but answers 403 if it is `cross-site`.
 
 ### Open without a connection
 
@@ -930,6 +947,12 @@ path, query, fragment or credentials. Loopback also accepts HTTP. Never use `Hos
 `X-Forwarded-Host`. A visitor who controls either header could direct the server's GET to
 another destination. Keep the GET anonymous even on the serving origin. In `exact dev web`
 the browser resolves the path against the page's own origin.
+
+Run `exact check web` before starting the server. For `render=request`, it checks whether
+the request renderer can prepare the release page. You can run the check before choosing a
+deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
+send the settled page with its scripts. The browser runs commands such as
+`scrollBy` and `scrollIntoView` and delivers `resize` and `intersect` events after activation.
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.

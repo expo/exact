@@ -128,7 +128,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On iOS, macOS and Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only iOS, macOS and Linux keep a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
-        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
+        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only Windows and the web take dragged text and links."),
         ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.ratechange-target", "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
@@ -401,13 +401,13 @@ pub(crate) fn canvas_conflict(name: &str) -> String {
 pub(crate) fn uikit_motion(plan: &Plan, canvas: bool) -> Result<(bool, bool), &'static str> {
     let animations = link::plan_uses_animations(plan)
         || (!canvas && exact_core_plan::page_motion::has_page_motion(plan));
-    let motion = animations || link::plan_uses_press_feedback(plan);
-    if canvas && motion {
-        return Err(
-            "Remove element animations and press feedback from Canvas plans or use a UIKit app.",
-        );
+    if canvas && animations {
+        return Err("Remove element animations from Canvas plans or use a UIKit app.");
     }
-    Ok((animations, motion))
+    Ok((
+        animations,
+        animations || link::plan_uses_press_feedback(plan),
+    ))
 }
 
 pub(crate) fn canvas_refusals(plan: &Plan, has_canvas: bool) -> Vec<String> {

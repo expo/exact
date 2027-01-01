@@ -753,10 +753,10 @@ fi
 if [ "$has_native_views" = "1" ]; then
     rustflags="--cfg exact_native_views $rustflags"
 fi
-# Requests of `app.ts` share the queue of the calls to app-owned modules.
 if [ "$has_local_calls" = 1 ] || [ "${has_data_actor:-0}" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]; }; then
     rustflags="--cfg exact_local_calls $rustflags"
     [ "$has_local_calls" = 1 ] || rustflags="--cfg exact_no_module_calls $rustflags"
+    [ "${has_data_actor:-0}" = 0 ] || [ "$has_local_calls$actor_modules" = 11 ] || rustflags="--cfg exact_no_actor_modules $rustflags"
 fi
 host_app_code=0
 if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
@@ -1189,7 +1189,7 @@ if [ "${app_code_kotlin:-0}" = 1 ] && { [ -f "$app_code_work/kotlin/kotlin-deps.
     if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
         kotlin_base_manifest="$nv_stage/src/AndroidManifest.xml"
     fi
-    EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" \
+    R8_JAR="$r8_jar" EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" \
         host_tool exact-android-tool merge-kotlin-aars \
         "$app_code_work/kotlin" "$nv_stage/src" "$stage" "$kotlin_base_manifest" \
         "$pkg" "$api_level" "$abis" "${app_code_secrets:-0}" "${app_code_background:-0}" \
@@ -1469,10 +1469,6 @@ else
             while IFS= read -r kpro; do
                 [ -z "$kpro" ] || [ ! -f "$kpro" ] || set -- "$@" --pg-conf "$kpro"
             done < "$stage/kotlin-aars/proguard.list"
-        elif [ "$app_code_kotlin" = 1 ] && [ -d "$app_code_work/kotlin/proguard" ]; then
-            for kpro in "$app_code_work/kotlin/proguard"/*.pro; do
-                [ ! -f "$kpro" ] || set -- "$@" --pg-conf "$kpro"
-            done
         fi
         if [ -f "$nv_stage/src/consumer-marker" ]; then
             python3 -I "$root/android/hybrid/consumer_rules.py" "$nv_stage/src" \

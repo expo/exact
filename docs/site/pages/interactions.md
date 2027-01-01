@@ -87,7 +87,19 @@ component App:
         input autofocus=true aria-label="Custom name"
 ```
 
-If the same action shows a field and calls `showModal("editor")`, the field with `autofocus=true` in that dialog gets focus even when a button comes first. To focus the dialog itself, put `autofocus=true` on the `dialog` instead.
+On the web, if an action shows a field and calls `showModal("editor")`, the field with `autofocus=true` gets focus even when a button comes first. This also works when leaving a page runs a field’s `blur` action.
+
+To let someone read a notice before choosing a button, put `autofocus=true` on the `dialog` itself. Here, pressing Enter on Read focuses the notice. Choosing Dismiss returns focus to Read.
+
+```contract
+component App:
+  view:
+    column:
+      button "Read" commandfor="notice" command="show-modal"
+      dialog id="notice" autofocus=true aria-label="Notice":
+        text "Changes take effect when you save."
+        button "Dismiss" commandfor="notice" command="close"
+```
 
 - The web, iOS, Android, macOS, Linux and Windows send `focus` and `blur`. On Windows only a text `input` and a `textarea` send them, also when the person switches to another window and back. On iOS a text field sends them. A button, link, checkbox, switch or `view` with `press` there sends them when [keyboard focus](contract-grammar.md#focus) reaches or leaves it, for example on iPad with a hardware keyboard. Use `press` to hear a tap on a button. On Android a text field and a [canvas or box that takes keys](#type-into-a-canvas) send them.
 - On iOS only a text field starts with `autofocus`. On Android a canvas or box that takes keys does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, the [canvases and boxes that take keys](#type-into-a-canvas) and, [under some conditions](accessibility.md#focus), a button, link, checkbox or switch. On both hosts, the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
@@ -97,8 +109,10 @@ If the same action shows a field and calls `showModal("editor")`, the field with
 - On iOS and macOS, write `textarea maxlength=2 -exact-maxlength-boundary="grapheme"` to keep only whole graphemes from each insertion. The budget stays at two UTF-16 units. Pasting `A` followed by `か` and its combining mark (U+3099) into an empty field inserts just `A`. Pasting `👍🏽` or `🇯🇵` inserts nothing. This also works on a text `input` with a fixed type and a single value.
 - The web, iOS, macOS, Android, Linux and Windows accept [commands to select text](contract-grammar.md#focus-and-selection). On all but Windows, use `selectText("draft")` to focus a field and select all its text. To select a range on iOS, Android or Windows, call `focus("draft")` before `setSelectionRange("draft", 0, 4)`. Android and Windows accept this command only without `then=`.
 - To replace a range, use [`setRangeText`](contract-grammar.md#replace-part-of-a-field) on the web, iOS, macOS, Android, Linux and Windows. On Android, put `retainFocus=true` on a toolbar button to keep the keyboard open. `exact check windows` refuses `selectText`. On the web, iOS and macOS, you can [save a range to replace later](contract-grammar.md#replace-a-range-later), for example when a transcript arrives.
-- A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, iOS, macOS, Android and Linux, for the part of the selection that is inside it. On iOS and macOS, `start` and `end` count UTF-16 units in the original string. Selecting “two” in `"One    two three"` gives 7 to 10 even when the four spaces appear as one. Use `removeAllRanges()` to clear the selection without moving a field’s caret. iOS refuses this command in an app with a `collection` or a `canvas` that `data/` draws. On Linux, that `text` has no other handler and is outside any button or other `text`. `exact check linux` refuses `selectionchange` and `removeAllRanges()` in an app with a Rust drawing, live activities, signed updates, server regions or a game. The web sends `select` from any text field. Linux sends it only from an editable `textarea` with `markup="markdown"`, to report the active formats.
-- Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android, Linux and the web. The `text` can hold elements with a background, and on hosts other than Linux elements with a press or a link. On Linux, put it on a single paragraph. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text). iOS and macOS accept `user-select="none"` on a separate text, box or button. On iOS and macOS, exclude the whole paragraph if you need to keep a run out of the selection.
+- A field can report `selectionchange` on the web, iOS and macOS. A `text` with `user-select="text"` can report it on the web, iOS, macOS, Android and Linux, for the part of the selection that is inside it. On iOS and macOS, `start` and `end` count UTF-16 units in the original string. Selecting “two” in `"One    two three"` gives 7 to 10 even when the four spaces appear as one. Use `removeAllRanges()` to clear the selection without moving a field’s caret. iOS refuses this command in an app with a `collection` or a `canvas` that `data/` draws. On Linux, that `text` has no other handler and is outside any button or other `text`. `exact check linux` refuses `selectionchange` and `removeAllRanges()` in an app with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. The web sends `select` from any text field. Linux sends it only from an editable `textarea` with `markup="markdown"`, to report the active formats.
+- Set `user-select="text"` on a `text` to let readers select and copy words on iOS, macOS, Android, Linux, Windows and the web. The `text` can hold elements with a background, and on hosts other than Linux elements with a press or a link. On Linux and Windows, put it on a single paragraph. A tap still opens a link. On Android, macOS and the web you can also [open a menu on that paragraph](#a-menu-on-selectable-text). iOS and macOS accept `user-select="none"` on a separate text, box or button. On iOS and macOS, exclude the whole paragraph if you need to keep a run out of the selection.
+- On Windows, a reader drags across one `text` and presses Ctrl+C. Put `user-select="text"` on a `text` that is not inside another `text` and has no `href`, no `tabindex` and no event handler except `hover`. `exact check windows` refuses a value chosen by a condition, and `user-select` on a box or button.
+- `exact check windows` also refuses `user-select="text"` in an app with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer). There, offer a button that calls [`copyText`](contract-grammar.md#text-and-the-clipboard).
 - To select across paragraphs on iOS, macOS and Android, put `user-select="text"` on a `column` or `row` without event handlers, `href`, `tabindex`, `focusable` or `autofocus`. **Select All** takes the group. **Copy** puts a blank line between paragraphs on iOS and macOS and a line break on Android. Set `user-select="none"` on a text or box to skip it. On macOS, the group skips paragraphs that require separate pieces or the glyph renderer. Drag between paragraphs or Shift-click to extend the selection. Double-click for a word or triple-click for a paragraph.
 - On macOS you can also put `user-select="text"` on a `list`. The selection then goes through its rows and stays while they scroll away. **Select All** and **Copy** include the rows that are not on the screen. The selection ends when a selected row changes.
 - Put separate `text` paragraphs in an `article user-select="text"` to keep their selections independent. On iOS 18 and later, VoiceOver can move to the previous or next paragraph. On macOS, the article groups the native text readers in document order. It skips paragraphs drawn as separate pieces, paragraphs with an inline `time` and paragraphs drawn as glyphs. A nested `scroll` keeps its place in the order on both hosts.
@@ -612,7 +626,7 @@ component Sort:
       text `Sorted by ${by}`
 ```
 
-The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS and macOS, the Sort button opens a native pull-down in the page body.
+The Sort menu works on the web, iOS, macOS, Android, Linux and Windows. On iOS and macOS, the Sort button opens a native pull-down in the page body.
 
 The web and Android draw the menu in the page's own style: below its button and inside the window, with padded items. A `role="menuitemradio"` or `role="menuitemcheckbox"` shows a check mark while its `aria-checked` is true. Your own styles replace this look one element at a time:
 
@@ -648,7 +662,9 @@ component App:
 
 On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
 
-For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit `popovertargetaction` and event handlers. An opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. A second `text` supplies a subtitle.
+For an iOS page menu, give the menu an ID that nothing else on the page has. The ID is constant or contains fixed text. Mount the menu once, wherever its openers are mounted: beside them, elsewhere on the page or around all pages. Set `popovertarget` on each button that opens it and omit event handlers. On iOS and [Windows](platforms/windows.md#open-a-menu-from-a-button), a page menu opener can omit `popovertargetaction` or set it to `"show"`. On Linux, `"show"` needs [presenters with the `popover-commands` feature](platforms/linux.md#install-the-tools).
+
+On iOS, an opener can have its own background, border or glass, except in the page's navigation bar or bottom toolbar. Give each item a `press` action or a [dialog to open](#open-a-dialog-from-a-menu), and a text label. A second `text` supplies a subtitle.
 
 On iOS and macOS, put one image before the label. Use a symbol such as `image "symbol:star"` or a bundled picture such as `image "assets/mark.png" alt="Work"`. The menu fits the picture to the size of a symbol and keeps its colors and proportions. The same rule applies to context menus, menus opened from an iOS bar and the rows of a Mac status menu or menu bar submenu.
 
@@ -860,7 +876,7 @@ component Card:
       text `Deck: ${deck}`
 ```
 
-Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). In a Windows menu, omit the image and use a text label for **Move to deck**. On iOS the item takes one text label after an optional symbol or bundled picture and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
+Submenus work on the web, iOS, macOS, Linux and [Windows](platforms/windows.md#open-a-menu-from-a-button). Windows shows the symbol beside **Move to deck**. In a menu on the page like this one, `exact check windows` refuses a picture that is not a `symbol:` image. On iOS the item takes one text label after an optional symbol or bundled picture and no subtitle, and a submenu cannot open another. When a page button opens an iOS menu, an open submenu shows changes to its items and closes if its opener becomes disabled.
 
 In a native menu on iOS or macOS, you can also put independent action buttons directly in a `row role="group" aria-label="Text size"`. The row becomes a submenu named **Text size**. On macOS this works in context menus, at the top level of a status item menu, in menus opened from the menu bar and in a page button’s native pull-down.
 
@@ -886,7 +902,7 @@ component App:
       text (deleted ? "Deleted" : "Kept")
 ```
 
-This works in the menus of the web, iOS, macOS, Android and Linux. If the app decides whether to ask, call `showModal("confirm-delete")` in the item's `press` action instead, and close the menu with `popovertarget` and `popovertargetaction="hide"`.
+This works in the menus of the web, iOS, macOS, Android, Linux and Windows. If the app decides whether to ask, call `showModal("confirm-delete")` in the item's `press` action instead, and close the menu with `popovertarget` and `popovertargetaction="hide"`.
 
 ### Keep an iOS menu open for several choices
 
@@ -988,7 +1004,8 @@ component App:
 - Keep other actions, such as Reset, outside the group. With another kind of item in the group, its choices are ordinary rows.
 - The choices are also ordinary rows with their texts if a symbol is missing, on an earlier iOS version, or in a `column role="group"`.
 - On macOS 14 and later, the same group becomes a row of symbols in a page button’s native pull-down, as above, in a context menu (`contextPopover`) and in a status item menu (`-exact-menu="status"`). When a page button opens [a popover instead of a pull-down](#open-a-submenu), it shows the group as page content.
-- `exact check` refuses these two `symbol:sf/` names on the web and Linux, and Android leaves them blank. For an app that also ships on those hosts, use a [role or an icon of your own](styles.md#icons-and-symbols). Windows shows no pictures in a menu and refuses them, so give each choice there a text alone.
+- `exact check` refuses these two `symbol:sf/` names on the web, Linux and Windows, and Android leaves them blank. For an app that also ships on those hosts, use a [role or an icon of your own](styles.md#icons-and-symbols), such as `image "symbol:star" alt=""`.
+- On Windows, each choice in this menu is an ordinary row with its symbol beside the text. `exact check windows` refuses an image file in place of the symbol.
 
 ### A menu on selectable text
 
@@ -1018,7 +1035,7 @@ Without a bound menu, macOS runs the `contextmenu` action of the text itself and
 
 On macOS, selectable text without a `contextmenu` action of its own runs the closest one around it, such as that of its row. Selectable text without a `contextPopover` of its own opens the closest menu named around it. When the action comes from an element around the text, the system text menu stays closed, even without a bound menu or `preventDefault()`. When neither the text nor anything around it has an action or a bound menu, the system text menu opens.
 
-On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. Without a bound menu, the text menu with **Copy** opens for the selected words, unless the action calls `preventDefault()`. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. A held finger does the same as a right click and does not press the button under it. An element with a `long-press(…)` gesture keeps a finger on it and on everything inside it. An app with live activities, signed updates, server regions or a game cannot use `contextmenu` or `contextPopover`. Put the actions on buttons there. An app with [live Rust queries](rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
+On Linux, a right click on selectable text runs the closest `contextmenu` action and opens the bound menu. Without a bound menu, the text menu with **Copy** opens for the selected words, unless the action calls `preventDefault()`. A text field keeps its own edit menu unless the field itself has a `contextmenu` action or names a menu. A held finger does the same as a right click and does not press the button under it. An element with a `long-press(…)` gesture keeps a finger on it and on everything inside it. An app with live activities, signed updates without `dataActor` or compiled app code, server regions or a game cannot use `contextmenu` or `contextPopover`. Put the actions on buttons there. An app with [live Rust queries](rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
 
 On iOS, a long press on selectable text opens the text selection menu. Keep `user-select="text"` and put **Save sentence** on a separate button. On any other element, a long press or the secondary button of a trackpad runs the nearest `contextmenu` action. It does not press a button under the finger. As in a browser, a long press gives `button` -1, `buttons` 0 and `pointerType` `"touch"`.
 
@@ -1439,6 +1456,8 @@ component App:
 ```
 
 Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. The target ID must be unique under the bar’s parent in the same navigation visit. You can wrap the list in a row to put an index beside it. Set `min-width=1` on the list so it has a positive width even when the index takes up most of the row. When the label wraps, the list and indicator clear the new height in the same layout. Removing the bar releases the gap too.
+
+On iOS the target can also be a native view of your own module. Give it the ID, as in `results-table id="results"`, and [hand out its scroll view](../../@main/modules/AUTHORING.md#keep-rows-above-a-bottom-bar-on-ios). On macOS, place the bar in flow below the native view.
 
 Leave the safe area and docked keyboard to the pane. With `resizes-content`, the pane already ends above the keyboard. Remove any [geometry](geometry.md) binding that adds the bar’s height to the list’s insets. Explicit margins on the list still add space.
 
@@ -1916,7 +1935,7 @@ component App:
     column width=390:
       button "Jump" press=jump
       button "Wider" press=wider
-      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding-left=20 estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
+      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
           view width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
             text `Card ${i}`
@@ -1924,7 +1943,9 @@ component App:
 
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
-Press **Jump** in a left-to-right strip. Card 40 starts 25 points from the left edge. The list keeps 20 points clear and the card asks for 5 more. The 6-point margin affects the spacing between cards but adds nothing to those 25 points. For a vertical list, use `block="start"`, `scroll-padding-top` and `scroll-margin-top`.
+Press **Jump** in a left-to-right strip. With `scroll-padding="0 10%"`, the list keeps 10% of its visible width clear on each side. At 390 points wide, that leaves 39 points on the left. The card asks for 5 more with `scroll-margin-left`, so card 40 starts 44 points from the left edge. The 6-point margin affects the spacing between cards but adds nothing to those 44 points.
+
+For a fixed distance, use `scroll-padding-left=20`. For a vertical list, use `block="start"` and `scroll-padding-top="10%"` to leave a tenth of the visible height above the row. A row can ask for extra space with `scroll-margin-top`.
 
 In `exact test`, a jump to the start still aligns the wrapper around the item. In this example the card starts 6 points from the left edge there.
 
@@ -2881,7 +2902,7 @@ While the editor is open, no line stands between it and its deck. The other line
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, a target without `dropAccept` takes any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Android, iOS, macOS and Linux require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android takes files from other apps but does not start a drag. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. A `drop` action marks a target. On iOS, a target without `dropAccept` takes any typed item dragged within the same session. Add `dropAccept="x-exact/card"` to take only cards. A bare `drop` takes files on the web. Android, iOS, macOS, Linux and Windows require an explicit file target such as `dropAccept="x-exact/file"` on a view. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources, but an element there can take files, text and links from outside the page. Android takes files from other apps but does not start a drag. Windows takes [files, text and links](#take-files-text-and-links-on-windows) from other apps. `exact check windows` refuses drag sources, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 To drag files out of the app, give the link `files` and a name for each of them. This link gives another app a copy of a file that `app.ts` [saved](typescript.md#save-a-reply-to-an-app-file):
 
@@ -2912,7 +2933,7 @@ Use `text="Quarterly report"` in place of `url` for a caption. Both fields offer
 - Give each app file its export name, including the extension. The recipient gets a copy. Omit `effectAllowed` or set it to `"copy"`.
 - If a file is missing or unreadable when the drag starts, nothing is dragged. The app logs the path.
 
-On Linux, an app with drags needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools). It can have an `app.ts`, but no collection, native modules, gestures, transitions, animations or transforms.
+On Linux, an app with drags needs [presenters with the `transfers` feature](platforms/linux.md#install-the-tools). It can have an `app.ts`, also with [`dataActor`](typescript.md#keep-a-client-on-linux), but no collection, compiled app code, native modules, gestures, transitions, animations or transforms.
 
 On Linux a target for a type of your app needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
 
@@ -3007,7 +3028,7 @@ component App:
 
 Android describes the whole drag before release. `dragenter`, `dragover` and `dragleave` report `"Files"` and the advertised media types in `e.types`. An extension such as `.csv` can light up the target before the names are known. At release every file must match. A mixed selection that includes a file the column refuses sends `dragleave` without a drop. If the source denies access or a copy fails, `error` receives `"copy-failed"` once. A successful drop gives you the same `Picked` records as a file input, with copies under `app:/tmp/picked/` that stay until the activity closes.
 
-Windows does not receive files dropped from other apps. To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on Android, iOS, macOS, Linux or Windows. `exact check macos` refuses a file input in an app with an `origin` collection.
+To let a person choose files instead, use a [file input](controls.md#which-control-each-host-draws) on Android, iOS, macOS, Linux or Windows. `exact check macos` refuses a file input in an app with an `origin` collection.
 
 On the web, an element with a `drop` action takes files of any type. To take only some, list them in `dropAccept` as in the `accept` of a [file input](controls.md#which-control-each-host-draws). To show where the files can be dropped, bind `dragenter` and `dragleave`:
 
@@ -3149,6 +3170,42 @@ For three fixed columns, replace `display="flex" flex-wrap="wrap"` with `display
 
 On the web, focus a handle and press Space to lift, use the arrows to move, then press Enter to drop or Escape to cancel. VoiceOver on iOS and TalkBack on Android offer “Move earlier” and “Move later” in list order.
 
+### Take files, text and links on Windows
+
+Drag pictures or tables from File Explorer, or text or a link from a browser, onto this column:
+
+```contract
+component App:
+  state over = false
+  state got: string[] = []
+  state status = "Drag pictures, tables, text or a link here"
+  action enter:
+    over = true
+  action leave:
+    over = false
+  action receive(e: DragEvent):
+    over = false
+    got = e.files.slice(0, 64).map(f => `${f.name}: ${f.size} B`).concat(e.items.slice(0, 2).map(i => i.data))
+  action failed(reason: string):
+    over = false
+    status = "Could not read what was dropped. Try again."
+  view:
+    column padding=24 dropAccept="image/*, .csv, text/plain, text/uri-list" dragenter=enter dragleave=leave drop=receive error=failed:
+      text (over ? "Drop it here" : status)
+      for line in got key=line:
+        text line
+```
+
+- The pointer shows a copy over an element that takes the whole drag, and a no-entry sign everywhere else. If one file of several does not match the list, the element does not take any.
+- In `dropAccept`, `text/plain` takes dragged text and `text/uri-list` takes a link. For text files, write `.txt`. Each text arrives in `e.items` as a record with its `type` and `data`, in the order of the list. It can have 64 KiB. A drag with files that match gives only the files.
+- `e.files` has the records of a [file input](contract-grammar.md#records-and-lists). `path` names a copy, such as `app:/tmp/picked/…/0`. The app cannot read the original, its folder or any other file there. The copies stay until the window closes.
+- One drop can have 64 files. Dropped and chosen files together share the limits of the window, 10,000 files and 512 MiB.
+- Windows follows up to eight shortcuts to the file they point to. A longer chain, a folder, a symbolic link or a junction shows the no-entry sign.
+- If a file is too large or cannot be read, the element hears `dragleave`, then `error` with `"copy-failed"`, and no `drop`. Without an `error` action, the window names the file and the reason in a message. The same happens if no text or link of the drag can be read.
+- While files are copied, the element keeps its highlight, and the window takes no other drag.
+- Windows does not take a file that has no path yet, such as an attachment dragged from a mail app. Save it first.
+- `exact check windows` refuses `dropReject` and a type of your own app, because Windows does not drag an item from one element to another.
+
 ## Gestures and pointer events
 
 | Event | Calls its action | Web | iOS | macOS | Android | Linux |
@@ -3158,7 +3215,7 @@ On the web, focus a handle and press Space to lift, use the arrows to move, then
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Yes | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | With a `PointerEvent` | Yes |
 | `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
-| `pointerdowncapture` | Before the child hears the down, with a `PointerEvent` | Yes | Yes | Yes | Yes | Refused |
+| `pointerdowncapture` | Before the child hears the down, with a `PointerEvent` | Yes | Yes | Yes | Yes | [Yes](#track-one-hold) |
 | `pointerdown`, `pointerup` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
 | `pointermove` | With a `PointerEvent` | Yes | [Yes](#track-one-hold) | Yes | [While held](#track-one-hold) | [Yes](#track-one-hold) |
 | `pointercancel` | With a `PointerEvent`, when the system takes the pointer | Yes | Yes | Yes | [Yes](#track-one-hold) | [Yes](#track-one-hold) |
@@ -3466,7 +3523,7 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 On the web, iOS and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. On iOS and Android, `e.isPrimary` is therefore true in these three handlers. On the web, an action that reads `e.isPrimary` hears every finger instead, and the field is true only for the first one. Use `e.pointerId` to tell the others apart.
 
-On the web, iOS, macOS and Android, use `pointerdowncapture` to hear a press before the controls inside a container. The outermost listener hears it first, even when the pressed button is disabled. Each listener gets the same target and pointer ID. Its offsets start at its own padding edge. After a scroll, the target is the child under the pointer in the visible part of the list. In this example, pressing the card shows `card down`. The column records the target before the card adds ` down`.
+On the web, iOS, macOS, Android, Linux and Windows, use `pointerdowncapture` to hear a press before the controls inside a container. The outermost listener hears it first, even when the pressed button is disabled. Each listener gets the same target and pointer ID. Its offsets start at its own padding edge. After a scroll, the target is the child under the pointer in the visible part of the list. In this example, pressing the card shows `card down`. The column records the target before the card adds ` down`.
 
 ```contract
 component App:
@@ -3483,7 +3540,9 @@ component App:
 
 In `heard`, call `stopPropagation()` to skip the remaining capture listeners and the child’s `pointerdown`. Calling `preventDefault()` cancels the browser’s default action and lets the down continue. Native hosts have no browser default to cancel. Neither call cancels a later `press`. Capture here sets the order of handlers. It doesn't hold the pointer for a drag.
 
-An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS and Android, the innermost `pointerdown` listener hears the down after capture, even if a child handles only movement or release. Without capture on these hosts, and on Linux and Windows, only the innermost element with a pointer handler hears the down.
+On Linux and Windows, a container with `pointerdowncapture` also hears a press that a text field or a slider inside keeps. Its own `pointerdown` doesn't. On Linux, a checkbox, a switch, a `select` and a date, time, file or color field keep their press too. On Windows, a text field that already has the focus takes the press alone. On native hosts, a listener outside an open dialog or popover hears no press in it.
+
+An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS, Android, Linux and Windows, the innermost `pointerdown` listener hears the down after capture, even if a child handles only movement or release. Without capture on these hosts, only the innermost element with a pointer handler hears the down.
 
 To make an element that can be dragged, bind `pointermove` on it as well. On the web, a drag begins when the pointer has moved more than four CSS pixels. From then on the element captures the pointer: it keeps receiving moves and the release outside its bounds, the other elements hear no moves, and the drag ends without a `press`. An element around it that heard the press still hears its end. Save `e.pointerId` on `pointerdown` and handle only the moves and release that match it.
 
@@ -3580,7 +3639,7 @@ An element that an `if` removes during a hold hears nothing more, so end the hol
 
 On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. A second finger neither ends the hold nor sends events. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself. A `dialog` also hears a press on its backdrop. As on the web, `offsetX` and `offsetY` are then measured from the dialog and can be negative. With `pointer-events="none"` it hears only the children that set `pointer-events="auto"`.
 
-On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with a Rust drawing, live activities, signed updates, server regions or a game can't use them on Linux yet. An app with native modules, local reminders or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can use them, and so can an app with a collection.
+On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game can't use them on Linux yet. An app with native modules, local reminders or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can use them, and so can an app with a collection.
 
 This button records while it is held. A finger that scrolls away discards the recording, and a tap opens the chat. It works on every host:
 

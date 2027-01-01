@@ -115,7 +115,7 @@ pub(super) fn inline_each(
         });
         Gate::Row { tabs }
     };
-    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(body, subst, ctx));
+    let mut body = ctx.in_arm(tag, 0, gate, |ctx| inline_children(body, 0, subst, ctx));
     if receiver {
         ctx.slot_keys.pop();
     }
@@ -289,7 +289,7 @@ pub fn or_shared<T, E: Refusal>(
 ) -> Result<T, E> {
     let result = compile(file);
     let shared_alike = |e: &E| e.names(COPIES) || !inlines_shared_calls(file);
-    if result.as_ref().err().is_none_or(shared_alike) {
+    if file.excess().is_some() || result.as_ref().err().is_none_or(shared_alike) {
         return result;
     }
     let mut shared = file.clone();
@@ -299,22 +299,34 @@ pub fn or_shared<T, E: Refusal>(
 
 /// Whether a virtualized list takes its rows directly from the caller.
 pub fn draws_window_rows(c: &Component) -> bool {
-    Node::walk(&c.view).any(|node| {
-        let Node::Element {
-            tag,
-            attrs,
-            children,
-            ..
-        } = node
-        else {
-            return false;
-        };
-        tag == "list"
-            && matches!(children.as_slice(), [Node::Children { .. }])
-            && attrs
+    Node::walk(&c.view).any(window_outlet)
+}
+
+fn window_outlet(node: &Node) -> bool {
+    matches!(node, Node::Element { tag, attrs, children, .. }
+        if tag == "list" && matches!(children.as_slice(), [Node::Children { .. }])
+            && attrs.iter().any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _))))
+}
+
+/// One `if` chooses between the only two outlets, outside any loop in the body.
+/// Each outlet mounts a fresh instance of the caller's rows.
+pub fn switches_window_rows(c: &Component) -> bool {
+    fn choice(node: &Node) -> bool {
+        match node {
+            Node::When {
+                then, otherwise, ..
+            } => [then, otherwise]
                 .iter()
-                .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)))
-    })
+                .all(|arm| matches!(arm.as_slice(), [list] if window_outlet(list))),
+            Node::Element { children, .. } => children.iter().any(choice),
+            _ => false,
+        }
+    }
+    c.view.iter().any(choice)
+        && Node::walk(&c.view)
+            .filter(|node| matches!(node, Node::Children { .. }))
+            .count()
+            == 2
 }
 
 /// Whether [`or_shared`] can compile `file` twice.
@@ -475,7 +487,9 @@ impl Ctx<'_> {
     }
 
     pub(super) fn too_many_sites(&self) -> bool {
-        self.copies.over || !self.unshared.is_empty() && self.sites > MAX_SITES
+        self.count_at == 0
+            || self.copies.over
+            || !self.unshared.is_empty() && self.sites > MAX_SITES
     }
 
     pub(super) fn parts_fill(&self, name: &str) -> bool {
@@ -503,16 +517,18 @@ impl Ctx<'_> {
         }
     }
 
-    // A loop supplied to one unconditional window owns the same row state
-    // whether the list around it is expanded or shared.
+    // One mounted window owns the rows. Each arm has its own slot identity.
     pub(super) fn window_rows(&self, name: &str, children: &[Node]) -> bool {
         self.app_root
             && matches!(children, [Node::Each { .. }])
-            && !self.parts_fill(name)
-            && self
-                .component_index
-                .get(name)
-                .is_some_and(|&i| draws_window_rows(&self.file.components[i]))
+            && self.component_index.get(name).is_some_and(|&i| {
+                let c = &self.file.components[i];
+                if self.parts_fill(name) {
+                    switches_window_rows(c)
+                } else {
+                    draws_window_rows(c)
+                }
+            })
     }
 
     // Lift an inlined child's state and mutations under the arms around
