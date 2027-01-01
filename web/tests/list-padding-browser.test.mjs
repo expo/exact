@@ -42,3 +42,60 @@ for (const [kind, row, behavior] of [['fixed rows', 'estimated-item-height=40', 
     await page.waitForTimeout(100);
     expect(Math.round(await place(page, 100))).toBe(-7);
   });
+
+published('a remounted list restores a measured row or its surviving neighbor', 'restore-row',
+  `use RestoringList, RestoringRow from "exact:lists"
+component App:
+  state keys: string[500] = range(400).map(i => \`item-\${i}\`)
+  state shown = true
+  state short = false
+  state query = ""
+  action seek:
+    scrollIntoView("rows", "item-301", block="start", offset=45, behavior="instant")
+  action leave:
+    shown = false
+  action back(edit: string):
+    if edit == "insert":
+      keys = ["new"].concat(keys)
+    elif edit == "shorten":
+      short = true
+    elif edit == "remove":
+      keys = keys.filter(k => k != "item-301")
+    elif edit == "tail":
+      keys = keys.slice(0, 302).concat(["x|item-303|z", "y", "z"])
+    elif edit == "reset":
+      query = "other"
+    shown = true
+  view:
+    column:
+      RestoringList(name="rows", keys=keys, shown=shown, height=200, estimate=80, reset=query):
+        for k in keys key=k:
+          RestoringRow(item=k):
+            view testId=k height=(short && k == "item-301" ? 30 : 80)
+      if shown:
+        button "Seek" press=seek
+        button "Leave" press=leave
+      else:
+        for edit in ["insert", "shorten", "remove", "tail", "reset"] key=edit:
+          button edit press=back(edit)
+`, '/', async page => {
+    const click = name => page.getByRole('button', {name, exact: true}).click();
+    const check = async (id, top) => {
+      await page.waitForFunction(async ([id, top]) => {
+        const y = key => document.querySelector(`[data-testid="${key}"]`)?.getBoundingClientRect().top;
+        if (y(id) - y('rows') !== top) return false;
+        // The first window can still be at zero before the measured reveal runs.
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        return y(id) - y('rows') === top;
+      }, [id, top]);
+    };
+    await click('Seek');
+    await check('item-301', -45);
+    for (const [edit, key, top] of [['insert', 'item-301', -45], ['shorten', 'item-301', 0],
+      ['remove', 'item-302', 0], ['tail', 'item-300', 0], ['reset', 'new', 0]]) {
+      await click('Leave');
+      await click(edit);
+      await check(key, top);
+    }
+  });
