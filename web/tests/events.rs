@@ -257,6 +257,57 @@ fn a_rows_delete_is_refused_where_it_is_written() {
 }
 
 #[test]
+fn scroll_listens_only_when_the_selected_action_has_work() {
+    let source = r#"type Page = { platform: string }
+component App:
+  view:
+    Panel():
+      text "Content"
+
+component Panel:
+  slot
+  resource page = exactPage() as shape Page
+  state hidden = false
+  action seen(e: IntersectionObserverEntry):
+    hidden = !e.isIntersecting
+  action moved(x: number, y: number, e: ScrollEvent):
+    if page.platform == "android":
+      hidden = y + e.clientHeight < e.scrollHeight
+  view:
+    column height=100 overflow-y="auto" scroll=moved:
+      if page.platform != "android":
+        view height=1 intersect=seen
+      children
+      text (hidden ? "Hidden" : "Visible")
+"#;
+    let (site, result) = build_source(source);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(site.path().join("site/index.html")).unwrap();
+    assert!(html.contains("IntersectionObserver") && html.contains("Content"));
+    assert!(!html.contains(r#"event:["scroll","Frame"]"#));
+    assert!(!html.contains("addEventListener('scroll'"));
+    assert!(!html.contains("requestAnimationFrame"));
+
+    let entry = site.path().join("app/app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "android").unwrap()
+    else {
+        panic!("expected an ordinary plan")
+    };
+    let scroll = plan.handlers.iter().find(|h| h.event == E::Scroll).unwrap();
+    assert!(!plan.code(plan.action(scroll.action).body).is_empty());
+
+    for live in [
+        source.replace(r#"page.platform == "android""#, "hidden"),
+        source.replace("e.scrollHeight\n", "e.scrollHeight\n    hidden = y > 2\n"),
+    ] {
+        let html = published_html(&live);
+        assert!(html.contains(r#"event:["scroll","Frame"]"#));
+        assert!(html.contains("addEventListener('scroll'"));
+    }
+}
+
+#[test]
 fn native_scroll_drags_leave_no_script_or_listeners_on_the_web() {
     let source = r#"component App:
   state moving = false
