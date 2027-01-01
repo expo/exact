@@ -172,6 +172,10 @@ enum Linkage {
 
 fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
     let mut flags = Vec::new();
+    #[cfg(test)]
+    if plan.uikit.actor_probe {
+        flags.extend(["--cfg", "exact_actor_probe"]);
+    }
     let embedded = linkage == Linkage::AppOwned;
     let linked = linkage == Linkage::Generated;
     let product = !embedded && plan.product(linked);
@@ -612,6 +616,8 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 /// `CoreArchivePlan` when AppKit needs to include it in host reuse.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
+    #[cfg(test)]
+    pub(super) actor_probe: bool,
     pub(super) simulator_saves: bool,
     pub(super) image_events: bool,
     pub(super) remote_tab_icons: bool,

@@ -456,3 +456,56 @@ export async function resume(): Promise<string> {{
         );
     }
 }
+
+#[test]
+fn ios_actor_release_checks_declared_and_bundled_socket_grants() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.feed","name":"Feed"},
+        "dataActor":{"scope":"session-reset","sources":["connect"]}}"#,
+    )
+    .unwrap();
+    let entry = app.join("app.contract");
+    fs::write(&entry, "component App:\n  resource state = connect() as shape number\n  view:\n    text `${state}`\n").unwrap();
+    let author = |scheme: &str, active| {
+        let expr = if active {
+            "new WebSocket(url).readyState"
+        } else {
+            "0"
+        };
+        fs::write(
+            app.join("app.ts"),
+            format!(
+                r#"import {{fetch}} from "exact:http"
+export const grants = "net.fetch https://example.org\nnet.websocket {scheme}://example.org"
+export async function connect() {{
+  const url = "{scheme}://example.org"
+  return (await fetch("https://example.org/", {{}})).status + {expr}
+}}"#
+            ),
+        )
+        .unwrap();
+    };
+    author("ws", true);
+    let (plan, map) = contract::compile_path_mapped(&entry).unwrap();
+    let compile = |dev| resolve(app, &plan, &map, dev, false).map(Option::unwrap);
+    compile(true).unwrap();
+    for active in [true, false] {
+        author("ws", active);
+        assert!(compile(false).is_err_and(|why| why.contains("wss://")));
+    }
+    author("wss", true);
+    let bytes = compile(false).unwrap();
+    assert_eq!(
+        exact_js_ibex::grant_lines(&bytes).unwrap(),
+        [
+            "net.fetch https://example.org",
+            "net.websocket wss://example.org"
+        ]
+    );
+}

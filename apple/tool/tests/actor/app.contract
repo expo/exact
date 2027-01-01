@@ -1,0 +1,16 @@
+routes nav:
+  home "/"
+component App:
+  state n = 0
+  resource report = readList(n) as shape string else empty()
+  action next:
+    n = n + 1
+  action signOut:
+    n = 0
+    nav = reset(nav, path("home"))
+  view:
+    column:
+      text "Tasks"
+      text report
+      button "Next" press=next
+      button "Sign out" press=signOut

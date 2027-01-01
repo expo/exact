@@ -80,6 +80,8 @@ pub use app_bytecode::{
 };
 
 pub mod actor;
+#[cfg(all(test, target_os = "macos"))]
+mod actor_qualification;
 
 mod drag_files;
 pub use drag_files::emit_drag_files;

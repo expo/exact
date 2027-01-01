@@ -232,6 +232,8 @@ impl Selected {
             | BuildAction::SignPath { .. }
             | BuildAction::LinkSimulatorApp => (Some(Own::Core), false),
             BuildAction::LinkOwn(own) => (Some(*own), false),
+            #[cfg(test)]
+            BuildAction::ActorProbe => (Some(Own::Core), true),
             BuildAction::LinkObserved(own) => (Some(*own), true),
             #[cfg(test)]
             BuildAction::ListSwift(build, _) => return Self::of(build),
@@ -653,6 +655,11 @@ impl Selected {
     /// Compiles the launch mark's report into the observed link and `GlyphTextView.swift`
     /// into a Tier-2 product, and into no other.
     pub(super) fn mark(&self, sources: &mut Vec<PathBuf>) {
+        #[cfg(test)]
+        if self.config.uikit.actor_probe {
+            sources.swift(true, "tool/tests/actor/Observe");
+            return;
+        }
         sources.swift(self.observed, "swift/LaunchMark");
         if self.is_tier2() {
             sources.push(root().join("apple/selection/GlyphLayout.swift"));
@@ -723,6 +730,10 @@ impl Selected {
     }
 
     pub(super) fn simulator_checks(&self, options: Options) -> bool {
+        #[cfg(test)]
+        if self.config.uikit.actor_probe {
+            return false;
+        }
         options.simulator && !self.module_host && !self.phone
     }
 

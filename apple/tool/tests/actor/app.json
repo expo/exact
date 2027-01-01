@@ -1,0 +1,4 @@
+{
+  "app": { "id": "dev.exact.actor", "name": "Actor" },
+  "dataActor": { "scope": "session-reset", "sources": ["readList"] }
+}

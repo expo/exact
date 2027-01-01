@@ -490,6 +490,8 @@ impl IbexActorRuntime {
     fn run_local(&mut self, input: Input<'_>) {
         // Once a ticket is issued, even a trap is delivered through take_replies.
         let _ = self.guarded(|a| {
+            #[cfg(exact_actor_probe)]
+            let started = std::time::Instant::now();
             let realm = a.realm.as_mut().unwrap();
             let call = match input {
                 Input::Start(..) => a.last_ticket,
@@ -652,6 +654,16 @@ impl IbexActorRuntime {
                 turn.remove(root);
             }
             turn.park();
+            #[cfg(exact_actor_probe)]
+            {
+                let elapsed = started.elapsed();
+                let gc = std::time::Instant::now();
+                turn.vm
+                    .collect_major()
+                    .expect("actor probe major collection");
+                let pause = gc.elapsed();
+                println!("actor-ns {} {}", elapsed.as_nanos(), pause.as_nanos());
+            }
             Ok(())
         });
     }

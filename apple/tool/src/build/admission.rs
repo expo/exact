@@ -144,8 +144,15 @@ pub(super) fn admit(
         // Only the scene of an account origin opens the inbox.
         let shares =
             standalone || (app && !gpu && origin.as_ref().is_some_and(|o| o.account.is_some()));
+        #[cfg(test)]
+        {
+            own.config.uikit.actor_probe = matches!(action, BuildAction::ActorProbe);
+        }
+        let actor_build = development;
+        #[cfg(test)]
+        let actor_build = actor_build || own.config.uikit.actor_probe;
         manifest
-            .admit_data_actor(shares, development)
+            .admit_data_actor(shares, actor_build)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor();
         own.config.event_streams = (streams::rows(

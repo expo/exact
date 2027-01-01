@@ -224,7 +224,7 @@ pub fn development_driver() -> Command {
 
 // Keep the validated bytes in memory across linking. The child never receives
 // signing inputs on its command line or inherits the CLI's output streams.
-fn run_driver(mut command: Command, input: Value) -> Result<Value, StampError> {
+pub(crate) fn run_driver(mut command: Command, input: Value) -> Result<Value, StampError> {
     let failure = || refused("signer: check the Xcode command line tools");
     let mut child = command
         .stdin(Stdio::piped())

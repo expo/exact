@@ -5,6 +5,7 @@ use std::{env, process::Command};
 
 fn main() {
     let selection = product::selected("../../plan");
+    println!("cargo:rustc-check-cfg=cfg(exact_actor_probe)");
     println!("cargo:rustc-check-cfg=cfg(system_locale)");
     println!("cargo:rustc-check-cfg=cfg(system_display_names)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_actor_modules)");

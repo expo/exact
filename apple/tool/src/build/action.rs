@@ -40,6 +40,8 @@ pub(super) enum BuildAction<'a> {
     ModulePreview(&'a Path),
     /// Link that product again, with the host's launch mark compiled in.
     LinkObserved(core_product::Own),
+    #[cfg(test)]
+    ActorProbe,
     LinkOrigin,
     LinkOriginProbe(origin_product::Probe<'a>),
     #[cfg(test)]
@@ -62,6 +64,10 @@ pub(super) enum BuildAction<'a> {
 
 impl BuildAction<'_> {
     pub(super) fn uses_app_id(&self) -> bool {
+        #[cfg(test)]
+        if matches!(self, Self::ActorProbe) {
+            return true;
+        }
         matches!(
             self,
             Self::LinkInteractive(_)
