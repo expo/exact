@@ -145,7 +145,15 @@ fn a_library_of_each_language_answers_beside_the_client() {
         &[],
     );
     for language in Language::ALL {
-        if !exact_library_build::test_compiler(language) {
+        // Kotlin/Native runs on x86-64 Linux only.
+        if language == Language::Kotlin {
+            if let Err(why) = exact_library_build::check_kotlin_native_tools(&[]) {
+                let required = std::env::var("EXACT_REQUIRE_ALL_LANGS").as_deref() == Ok("1");
+                assert!(!required, "{why}");
+                eprintln!("skipped: {why}");
+                continue;
+            }
+        } else if !exact_library_build::test_compiler(language) {
             continue;
         }
         let (app, file) = (tempfile::tempdir().unwrap(), language.file_name());
