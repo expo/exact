@@ -1,0 +1,13 @@
+check = "cargo test -p exact-macos --test app_code_combine -- --ignored --test-threads=1"
+
+builds = "Build and launch release apps in the console session."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-macos"
+paths = ["host/macos", "apple", "app-library", "modules/apple-runtime"]
+requires = ["""ioreg -n Root -d1 | grep -q '"kCGSSessionOnConsoleKey"=Yes' || { echo 'Log in to the Mac console to run AppKit window checks'; exit 1; }"""]
+
+reason = "Check compiled apps with collections, data actors, signed updates and the store."

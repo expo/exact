@@ -1,0 +1,14 @@
+check = """
+EXACT_VARIANT= cargo test -p exact-cli --test table -- --ignored variants::identities:: &&
+EXACT_VARIANT=dev cargo test -p exact-cli --test table -- --ignored variants::identities::
+"""
+
+builds = "Use the same CLI test binary in both build environments."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+package = "exact-cli"
+paths = ["cli/tests/table/variants.rs", "apple", "android/tool", "host", "contract"]
+
+reason = "Check package names, storage and entitlements for the release and development identities."

@@ -1,0 +1,9 @@
+check = "cargo test --release -p exact-library-session --features streams --test bench_step5c -- --ignored --nocapture"
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-library-session"
+paths = ["app-library"]
+
+reason = "Check delivery counts and byte lengths for compiled app streams."

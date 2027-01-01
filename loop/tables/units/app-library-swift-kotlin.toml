@@ -1,0 +1,15 @@
+prepare = """bun install --frozen-lockfile && \
+    bun -e 'import { chromium } from "./tools/browser/launch.mjs"; const { unavailable } = chromium(); if (unavailable) throw Error(unavailable)'"""
+check = "EXACT_REQUIRE_ALL_LANGS=1 cargo test -p exact-cli --test all -- --ignored app_code_swift_kotlin::"
+
+builds = "Compile Swift and Kotlin for hostless tests and Chromium."
+exclusive = ["browser", "bun-install", "build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-cli"
+paths = ["app-library", "cli/tests", "session", "web", "tools/browser"]
+requires = ["command -v bun", "xcrun --find swiftc", 'test -x "$EXACT_JAVA_HOME/bin/javac"', 'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc-js"']
+
+reason = "Exercise the capability suite in both languages on the host and the web."

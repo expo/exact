@@ -1,0 +1,13 @@
+check = "EXACT_REQUIRE_ALL_LANGS=1 cargo test --release -p exact-library-build --test table_bench -- --ignored --nocapture"
+
+builds = "Build the same table operations in Rust, Swift and Kotlin."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-library-build"
+paths = ["app-library"]
+requires = ["xcrun --find swiftc", 'test -x "$EXACT_JAVA_HOME/bin/javac"', 'test -x "$EXACT_KOTLIN_HOME/bin/kotlinc"']
+
+reason = "Compare direct and dispatched sums over 4,096 rows in each language."

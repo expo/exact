@@ -1,6 +1,7 @@
 check = """cargo.exe test --locked --release -p exact-windows -p exact-windows-form \
-    --features exact-windows/player,exact-windows/quads,exact-windows/directwrite,exact-windows-form/gpu-fields \
+    --features exact-windows/video-feed,exact-windows/quads,exact-windows/directwrite,exact-windows-form/gpu-fields \
     --lib --bin exact-windows-form --test window_audio --test window_encoder --test shaders --test mixed -- --ignored --test-threads=1 \
+    playback::network::tests:: \
     seeded_labels_match_hardware_readback seeded_native_text_resize_releases_the_composition_buffer \
     seeded_device_field_preserves_selection_geometry_and_ink paired_field_copy_cost \
     seeded_hardware_repaint_matches_a_fresh_field seeded_display_change_recovers_the_field_device \
