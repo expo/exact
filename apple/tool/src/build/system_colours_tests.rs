@@ -428,3 +428,25 @@ component Board:
         );
     }
 }
+
+#[test]
+fn a_balanced_paragraph_with_named_lines_links_the_run_reader() {
+    let plan = contract::compile(
+        r#"theme:
+  dot="-exact-platform-color(ios systemTealColor, magenta)"
+  edge="-exact-platform-color(ios systemOrangeColor, magenta)"
+component Board:
+  state swap = false
+  view:
+    text width=300 text-wrap-style="balance":
+      text "Grid "
+      text "colour" text-decoration-line="underline" text-decoration-color=(swap ? "edge" : "dot")
+"#,
+    )
+    .unwrap();
+    let (_, _, _, _, mut sources) = crate::build::core_product_tier2_plan_check(&plan);
+    crate::build::swift_link::text_sources(&mut sources, true, true, &plan, None);
+    for name in ["GlyphTextView.swift", "InlineParagraph.swift"] {
+        assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
+    }
+}

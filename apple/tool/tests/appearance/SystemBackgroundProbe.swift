@@ -1,5 +1,8 @@
 extension Snapshot {
   var raw: Int { 0 }
+  func subtree(_ roots: [UInt32]) -> [UInt32] {
+    roots + roots.flatMap { subtree(children($0)) }
+  }
   func displayNone(_: UInt32) -> Bool { false }
   func text(_: UInt32) -> String { "A" }
 }
@@ -15,11 +18,35 @@ func exact_snapshot_platform_paint(_: Int, _ node: UInt32, _ ink: Bool, _: Int) 
   return ink && (9...11).contains(node) ? "named:dot" : ""
 }
 
+func exact_snapshot_detail_platform_paint(_: Int, _ id: UInt32, _ lines: Bool, _: Int) -> String {
+  switch (id, lines) {
+  case (11, true), (13, true), (15, true): return "named:line\0"
+  case (17, true): return "tintColor\0"
+  case (18, false): return "tintColor"
+  default: return ""
+  }
+}
+
+@MainActor func paragraphOwner(_ host: SessionView, _ id: UInt32) -> Bool {
+  host.snapshot?.firstChild(id) != nil
+}
+
+@MainActor func applySelectableParagraph(_ host: SessionView, _ id: UInt32, _ view: UIView) {
+  if id == 17 { host.applyLabel(view.subviews[0] as! UILabel, id) }
+}
+
+@MainActor func syncGradient(_ host: SessionView, _ id: UInt32, _ scene: Snapshot) {
+  if id == 18 {
+    host.views[id]?.backgroundColor = host.lineColour(id, "tintColor")
+  }
+}
+
 func backdropColour(_: String) -> UIColor? {
   UIColor { $0.accessibilityContrast == .high ? .green : .blue }
 }
 
 @MainActor func unchangedLines(_ host: SessionView, _ id: UInt32, _ label: UILabel) -> Bool {
+  if id == 19 { label.tag += 1 }
   guard id == 11 else { return true }
   let ink = label.attributedText?.attribute(.underlineColor, at: 0, effectiveRange: nil) as? UIColor
   return ink == host.lineColour(id)
@@ -32,8 +59,11 @@ extension SessionView {
   }
   var session: UnsafeMutableRawPointer? { nil }
   func take() {}
-  func lineColour(_ id: UInt32) -> UIColor {
-    let pair = resolvedPaint(self, snapshot!, id, "named:line")!
+  func lineColour(_ id: UInt32, _ name: String? = nil) -> UIColor {
+    let node = snapshot!.firstChild(id) ?? id
+    let pair =
+      name.map { resolvedPaint(self, snapshot!, node, $0)! }
+      ?? platformLines(self, snapshot!, node)[0]!
     return packedColour(pair.0, pair.1)
   }
   func applyLabel(_ label: UILabel, _ id: UInt32) {
@@ -41,6 +71,10 @@ extension SessionView {
       string: "A", attributes: [.underlineColor: lineColour(id)])
   }
   func controlFace(_ id: UInt32) {
+    if id == 20 {
+      views[id]!.tag += 1
+      return
+    }
     (views[id] as? UIButton)?.setAttributedTitle(
       NSAttributedString(string: "A", attributes: [.underlineColor: lineColour(id)]), for: .normal)
   }
@@ -218,6 +252,50 @@ func systemBackground(_ light: UInt32, _ dark: UInt32) -> UIColor? {
     host.refreshStyles()
     precondition(rgba(link.label.textColor) == rgba(.green), "link contrast")
     lines(.green)
+
+    let nested = TextControl()
+    host.views[14] = nested
+    host.addSubview(nested)
+    scene.childIDs[14] = [15]
+    host.views[15] = nested.label
+    nested.apply(host, 14)
+    nested.traitOverrides.accessibilityContrast = .high
+    nested.updateTraitsIfNeeded()
+    nested.label.updateTraitsIfNeeded()
+    let plain = UILabel()
+    let unlined = UIButton()
+    host.views[19] = plain
+    host.views[20] = unlined
+    host.refreshStyles()
+    func underline(_ label: UILabel) -> [Int]? {
+      let line = label.attributedText?.attribute(.underlineColor, at: 0, effectiveRange: nil)
+      return (line as? UIColor).map(rgba)
+    }
+    precondition(underline(nested.label) == rgba(.green), "stale link run")
+    precondition(plain.tag == 0, "checked an unlined label")
+    precondition(unlined.tag == 0, "rebuilt an unlined button")
+
+    let line = UILabel()
+    let ramp = SceneBox()
+    scene.childIDs[16] = [17, 18]
+    host.views[17] = UIView()
+    host.views[17]!.addSubview(line)
+    host.views[18] = ramp
+    text.node = 17
+    scene.nodes[17] = text
+    var box = ExactSceneNode()
+    (box.node, box.kind) = (18, SceneKind.box.rawValue)
+    scene.nodes[18] = box
+    for accent: UInt32 in [0xff00_00ff, 0x00ff_00ff] {
+      var scope = ExactSceneColourScope()
+      scope.accent = SceneScopeAccent.rgba.rawValue
+      (scope.light, scope.dark) = (accent, accent)
+      scene.extra[16] = [.colourscope: scope]
+      refreshPlatformTint(host, scene, [16])
+      let expected = rgba(host.packedColour(accent, accent))
+      precondition(underline(line) == expected, "stale line tint")
+      precondition(ramp.backgroundColor.map(rgba) == expected, "stale stop tint")
+    }
 
     let tinted = UILabel()
     host.addSubview(tinted)

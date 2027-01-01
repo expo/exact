@@ -628,12 +628,8 @@ fn a_line_repaints_when_only_its_platform_name_changes() {
     session.set_layout_driver(Some(alloc::boxed::Box::new(
         crate::layout_seam::tests::MockDriver::default(),
     )));
-    let colour = |key| {
-        Some(StyleOperand::Value(StyleValue::PlatformColor(
-            key,
-            [0xff00ffff; 2],
-        )))
-    };
+    let named = |key| StyleValue::PlatformColor(key, [0xff00ffff; 2]);
+    let colour = |key| Some(StyleOperand::Value(named(key)));
     let label = session
         .turn(|turn| {
             let label = turn.layout_node(
@@ -657,4 +653,32 @@ fn a_line_repaints_when_only_its_platform_name_changes() {
         .turn(|turn| turn.set_style_value(label, StylePropId::TEXT_DECORATION_COLOR, colour(2)))
         .unwrap();
     assert_ne!(before, session.reader_extended(label));
+
+    #[cfg(exact_theme_modes)]
+    {
+        use crate::layout_seam::Modes;
+        let modes = |window| Modes::new(window, 1, alloc::vec![named(1), named(2)]);
+        session
+            .turn(|turn| {
+                turn.set_modes(modes(0))?;
+                turn.set_style_value(
+                    label,
+                    StylePropId::TEXT_DECORATION_COLOR,
+                    Some(StyleOperand::Value(StyleValue::ModeColor(1, false))),
+                )
+            })
+            .unwrap();
+        let line = super::super::typography::LINE_INKS[0];
+        assert_eq!(
+            session.computed_style(label).unwrap().extension(line),
+            Some(named(1))
+        );
+        let before = session.reader_extended(label);
+        session.turn(|turn| turn.set_modes(modes(1))).unwrap();
+        assert_eq!(
+            session.computed_style(label).unwrap().extension(line),
+            Some(named(2))
+        );
+        assert_ne!(before, session.reader_extended(label));
+    }
 }
