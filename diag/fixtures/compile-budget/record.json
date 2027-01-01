@@ -2,7 +2,7 @@
   "id": "compile-budget",
   "class": "finding",
   "severity": "error",
-  "message": "Compilation stopped at phase=expand pass=0 with expansion sites observed=2 limit=1 unit=sites. Component sites Line=1. Reduce repeated content or raise --max-sites.",
+  "message": "Compilation stopped at phase=expand pass=0 with expansion sites observed=2 limit=1 unit=sites. Component sites Line=1. Reduce repeated content or raise --max-sites (compiler.maxSites in app.json).",
   "range": {
     "file": "app.contract",
     "start": 76,

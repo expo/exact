@@ -1020,7 +1020,13 @@ fn check_options(r: &Request) -> Result<(), String> {
             v.is_some()
                 && !matches!(
                     k,
-                    "profile" | "out" | "variant" | "version" | "build-number"
+                    "profile"
+                        | "out"
+                        | "variant"
+                        | "version"
+                        | "build-number"
+                        | "max-sites"
+                        | "max-memory"
                 )
         })
         || ["allow-unpinned-host-pack", "export-host-pack", "dmg"]
@@ -1028,7 +1034,7 @@ fn check_options(r: &Request) -> Result<(), String> {
             .any(|key| r.flag(key))
     {
         return Err(
-            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --variant, --version and --build-number"
+            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --variant, --version, --build-number, --max-sites and --max-memory"
                 .into(),
         );
     }

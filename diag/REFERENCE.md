@@ -517,7 +517,7 @@ Failing input:
 
 Its record:
   error[compile-budget] finding: Compilation exceeded a requested budget
-    [compile-budget] Compilation stopped at phase=expand pass=0 with expansion sites observed=2 limit=1 unit=sites. Component sites Line=1. Reduce repeated content or raise --max-sites.
+    [compile-budget] Compilation stopped at phase=expand pass=0 with expansion sites observed=2 limit=1 unit=sites. Component sites Line=1. Reduce repeated content or raise --max-sites (compiler.maxSites in app.json).
     at        app.contract:7:5 (bytes 76..80)
     fix       Explain the compiler budget: exact explain compile-budget [a step to complete]
     doc       diag/REFERENCE.md#compile-budget

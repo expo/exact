@@ -70,10 +70,12 @@ pub(crate) fn attach(file: &mut File, manifest: &Value) {
     let sites = std::env::var(SITES)
         .ok()
         .and_then(|s| s.parse().ok())
+        .filter(|&n| n > 0)
         .or_else(|| project["maxSites"].as_u64().and_then(|n| n.try_into().ok()));
     let memory = std::env::var(MEMORY)
         .ok()
         .and_then(|s| s.parse().ok())
+        .filter(|&n| n > 0)
         .or_else(|| size(project["maxMemory"].as_str()?).ok());
     if sites.is_some() || memory.is_some() {
         Budget::attach(file, sites, memory, |_| memory::bytes());
@@ -81,10 +83,10 @@ pub(crate) fn attach(file: &mut File, manifest: &Value) {
 }
 
 pub(crate) fn refusal(e: &Excess) -> CompileError {
-    let (metric, unit, flag) = if e.memory {
-        (memory::METRIC, "bytes", "--max-memory")
+    let (metric, unit, flag, key) = if e.memory {
+        (memory::METRIC, "bytes", "--max-memory", "maxMemory")
     } else {
-        ("expansion sites", "sites", "--max-sites")
+        ("expansion sites", "sites", "--max-sites", "maxSites")
     };
     let mut message = format!(
         "Compilation stopped at phase={} pass={} with {metric} observed={} limit={} unit={unit}.",
@@ -97,7 +99,9 @@ pub(crate) fn refusal(e: &Excess) -> CompileError {
         }
         message.push('.');
     }
-    message.push_str(&format!(" Reduce repeated content or raise {flag}."));
+    message.push_str(&format!(
+        " Reduce repeated content or raise {flag} (compiler.{key} in app.json)."
+    ));
     CompileError {
         pass: "compile",
         id: ID.into(),
@@ -109,12 +113,20 @@ pub(crate) fn refusal(e: &Excess) -> CompileError {
 }
 
 /// Native packaging tools can return a rendered compiler error, including its source location.
-pub fn from_host(message: &str) -> Option<exact_diag::Diagnostic> {
+/// Name the refusal, and keep the place and the loss that the host reports.
+pub fn from_host(d: &mut exact_diag::Diagnostic) {
+    let message = d.message.as_str();
     let body = message
         .split_once("[compile-budget] ")
         .map_or(message, |(_, body)| body);
-    let fields = parse_record(body)?;
-    Some(diagnostic(message, fields))
+    if let Some(fields) = parse_record(body) {
+        *d = exact_diag::Diagnostic {
+            range: d.range.take(),
+            related: std::mem::take(&mut d.related),
+            lost: d.lost.take(),
+            ..diagnostic(message, fields)
+        };
+    }
 }
 
 fn diagnostic(message: &str, budget: Box<CompilationBudget>) -> exact_diag::Diagnostic {
@@ -224,6 +236,88 @@ mod tests {
         let err = crate::compile_file(file, None).err().expect("must refuse");
         assert_eq!(err.budget().unwrap().phase, "lower");
         assert_eq!(err.span.line, 1026);
+    }
+
+    #[test]
+    fn a_retry_that_crosses_the_limit_refuses_the_accepted_plan() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let source = "component App:
+  view:
+    column:
+      Choice(on=false)
+component Choice(on: bool):
+  view:
+    column role=\"group\" aria-label=\"choice\":
+      if on:
+        text \"On\"
+      else:
+        text \"Off\"
+";
+        // Lowering samples first, then the expansion without the other arm, then its lowering.
+        for stop in [2, 3] {
+            let mut file = contract_syntax::parse(source).unwrap();
+            let reached = std::sync::Arc::new(AtomicUsize::new(0));
+            let at = reached.clone();
+            Budget::attach(&mut file, None, Some(100), move |phase| {
+                let next = at.load(Ordering::Relaxed) + 1;
+                let wanted = if next == 2 { "expand" } else { "lower" };
+                if phase == wanted {
+                    at.store(next, Ordering::Relaxed);
+                }
+                Some(if next == stop && phase == wanted {
+                    101
+                } else {
+                    100
+                })
+            });
+            let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
+            let analysis = contract_analyze::check(&checked).unwrap();
+            reached.store(0, Ordering::Relaxed);
+            let profile = contract_lower::Profile::Web;
+            let lowered =
+                contract_lower::lower_all(&checked, &analysis, None, false, profile, None);
+            assert!(file.excess().is_some(), "{stop}: {reached:?}");
+            assert!(lowered.is_err(), "{stop}");
+        }
+    }
+
+    #[test]
+    fn a_host_message_keeps_its_measurements_inside_other_text() {
+        let mut file =
+            contract_syntax::parse("component App:\n  view:\n    text \"ok\"\n").unwrap();
+        Budget::attach(&mut file, None, Some(100), |_| Some(101));
+        let mut excess = crate::compile_file(file, None).err().expect("must refuse");
+        let plain = excess.budget().unwrap();
+        excess.message = excess
+            .message
+            .replace(" Reduce", " Component sites Karte.Öl=7. Reduce");
+        let message = format!(
+            "Linux build: app.contract:3:5: [compile-budget] {}\nThe log is in build. Read it. ",
+            excess.message
+        );
+        let text = "component App:\n";
+        let range = exact_diag::Range::in_text("app.contract", text, 0, 9);
+        let mut finding = exact_diag::Diagnostic::new(exact_diag::ids::CHECK_FINDING, message)
+            .range(range.clone())
+            .related(range.clone(), "called here")
+            .lost("No package was produced.");
+        from_host(&mut finding);
+        assert_eq!(finding.id, ID);
+        assert_eq!(finding.range, Some(range));
+        assert_eq!(finding.related.len(), 1);
+        assert_eq!(finding.lost.as_deref(), Some("No package was produced."));
+        let record = finding.budget.unwrap();
+        let components = vec![ComponentSites {
+            name: "Karte.Öl".into(),
+            sites: 7,
+        }];
+        assert_eq!(
+            *record,
+            CompilationBudget {
+                components,
+                ..*plain
+            }
+        );
     }
 
     #[test]

@@ -858,6 +858,12 @@ fn web_build_and_dev_report_the_compiler_budget() {
         ("build", "ios", &["--plan", "--max-sites", "1"][..], "sites"),
         (
             "build",
+            "tvos",
+            &["--sdk", "simulator", "--max-sites", "1"][..],
+            "sites",
+        ),
+        (
+            "build",
             "web",
             &["--out", "site", "--max-sites", "1"][..],
             "sites",

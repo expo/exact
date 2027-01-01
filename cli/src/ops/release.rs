@@ -928,7 +928,12 @@ fn refused_windows_options(request: &Request, profile: DistributionProfile) -> O
         return Some(usage("Use the direct profile for a Windows build plan."));
     }
     for (name, value) in &request.args {
-        if value.is_some() && !matches!(*name, "profile" | "out" | "variant") {
+        if value.is_some()
+            && !matches!(
+                *name,
+                "profile" | "out" | "variant" | "max-sites" | "max-memory"
+            )
+        {
             return Some(usage(format!("Windows builds do not accept --{name}.")));
         }
     }

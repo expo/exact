@@ -773,7 +773,8 @@ fn compile_file_as_shared<'a>(
         declare_inferred_types(selected, &checked);
         if let Some(ready) = cx.selected_ready.take() {
             // Dropping the sender ends that thread's wait. Nothing receives when it could not start.
-            if selected::fits_beside(&checked.expanded) {
+            // Under a budget the two would add their memory, and one could outlast a refusal.
+            if file.budget().is_none() && selected::fits_beside(&checked.expanded) {
                 let _ = ready.send(selected.clone());
             }
         }

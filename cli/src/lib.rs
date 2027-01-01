@@ -139,11 +139,10 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
                 None => (op.handler)(&request),
             };
             if matches!(op.verb, "build" | "dev") && request.host != Some("web") {
-                for d in outcome.findings.iter_mut().filter(|d| d.budget.is_none()) {
-                    if let Some(refusal) = contract::budget::from_host(&d.message) {
-                        *d = refusal;
-                    }
-                }
+                let findings = outcome.findings.iter_mut();
+                findings
+                    .filter(|d| d.budget.is_none())
+                    .for_each(contract::budget::from_host);
             }
             let strict = request.flag("strict");
             let host = request.host;

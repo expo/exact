@@ -357,7 +357,8 @@ fn lower_for_port_tier(
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
     let checked = program.checked();
-    check_no_typed_holes(checked.file)?;
+    let file = checked.file;
+    check_no_typed_holes(file)?;
     if capture.is_mapped() && checked.expanded.instances.is_empty() {
         return Err(vec![LowerError {
             id: "lower-source-sites",
@@ -421,6 +422,9 @@ fn lower_for_port_tier(
                 reuse,
             )
         });
+        if file.excess().is_some() {
+            return Err(Vec::new());
+        }
         let Ok(lowered) = lowered else {
             return Ok(full.output.finish());
         };
@@ -594,6 +598,7 @@ fn lower_expanded<'a>(
     } = &mut *program;
     let (needs_chrome, needs_a11y) = (*chrome, *a11y);
     let checked = held.checked();
+    let file = checked.file;
     let full_ex = &checked.expanded;
     let env_census = crate::components_census::env_enabled();
     let mut census = (env_census || options.capture_framing_census)
@@ -917,6 +922,10 @@ fn lower_expanded<'a>(
             }),
         }))
     });
+    // A crossing while the arms were left out gives no second program.
+    if file.excess().is_some() {
+        return Err(Vec::new());
+    }
     Ok(Lowered {
         output: Output {
             plan,

@@ -608,7 +608,12 @@ impl Manifest {
         if declared && issues.diagnostics.is_empty() {
             schema::check(&json, &mut issues);
             variants::check(&json, &mut issues);
-            if let Some(sites) = json["compiler"]["maxSites"].as_number() {
+            let known = |d: &crate::PreflightDiagnostic| d.pointer == "/compiler/maxSites";
+            let refused = issues.diagnostics.iter().any(known);
+            if let Some(sites) = json["compiler"]["maxSites"]
+                .as_number()
+                .filter(|_| !refused)
+            {
                 if sites
                     .as_u64()
                     .and_then(|n| usize::try_from(n).ok())
