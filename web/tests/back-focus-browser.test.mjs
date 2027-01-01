@@ -181,38 +181,84 @@ component App:
 describe('autofocus during a browser command', () => {
   const {published} = publishedPages();
   const manifest = {app: {id: 'dev.example.editor', name: 'Editor'}, web_mounted_references: true};
+  const trace = () => {
+    window.targets = [];
+    document.addEventListener('beforetoggle', e => window.requested = e.target.autofocus,
+      {capture: true, once: true});
+    document.addEventListener('focusin', ({target}) => {
+      if (target.closest('dialog') || target.matches('input,select'))
+        targets.push(target.ariaLabel ?? target.textContent);
+    });
+  };
+  const checkFocus = async (page, ...names) => {
+    await settled(page);
+    expect(await page.evaluate(() => targets)).toEqual(names);
+    expect(await page.evaluate(focusedName)).toBe(names.at(-1));
+  };
   for (const engine of ['chromium', 'firefox', 'webkit']) {
-    published(`mounted dialog targets in ${engine}`, 'mounted-editor', `component App:
+    published(`select change in ${engine}`, 'select-editor', `routes nav:
+  home "/" render=client
+component App:
+  state kind = "none"
+  action pick(value: string):
+    kind = value
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      h1 "Profile"
+      select value=kind change=pick aria-label="Kind":
+        option "None" value="none"
+        option "Custom" value="custom"
+      if kind == "custom":
+        input autofocus=true aria-label="Edit"
+`, '/', async page => {
+      await page.evaluate(trace);
+      const choice = page.getByLabel('Kind');
+      await choice.focus();
+      await choice.press('c');
+      await page.getByLabel('Edit').waitFor();
+      await checkFocus(page, 'Kind', 'Edit');
+    }, [], {'app.json': JSON.stringify({app: manifest.app, web_routes: {client_shell: true}})}, engine);
+
+    for (const name of ['transactional', 'mounted', 'ordered']) {
+      const mounted = name === 'mounted';
+      const files = mounted ? {'app.json': JSON.stringify(manifest)} : {};
+      const ordered = name === 'ordered';
+      published(`${name} dialog Begin in ${engine}`, name + '-editor', `component App:
   state editing = false
   action begin:
     editing = true
-    showModal("editor")
-  action warn:
-    editing = true
-    showModal("warning")
+    showModal("editor")${ordered ? '\n  action stop:\n    close("editor")' : ''}
   view:
     column:
       button "Begin" press=begin
-      button "Warn" press=warn
       dialog id="editor" aria-label="Editor":
-        button "Stop"
+        button "Stop"${ordered ? ' press=stop' : ''}
         if editing:
           input autofocus=true aria-label="Edit"
-      if editing:
-        dialog id="warning" autofocus=true aria-label="Warning":
-          button "Dismiss"
 `, '/', async page => {
-      await page.getByText('Begin').click();
-      expect(await page.evaluate(focusedName)).toBe('Edit');
-      await page.reload();
-      // Browsers differ on whether a dialog can take focus ahead of its first button.
-      await page.evaluate(() => {
-        document.addEventListener('beforetoggle', e => window.requested = e.target.autofocus,
-          {capture: true, once: true});
-      });
-      await page.getByText('Warn').click();
-      expect(await page.evaluate(() => window.requested)).toBe(true);
-    }, [], {'app.json': JSON.stringify(manifest)}, engine);
+        await page.evaluate(trace);
+        await page.getByText('Begin').click();
+        await checkFocus(page, 'Edit');
+      }, [], files, engine);
+
+      const dialog = `      dialog id="warning" autofocus=true aria-label="Warning":
+        button "Dismiss"${ordered ? ' press=dismiss' : ''}`;
+      published(`${name} dialog Warn in ${engine}`, name + '-warning', `component App:
+  state visible = false
+  action warn:
+    visible = true
+    showModal("warning")${ordered ? '\n  action dismiss:\n    close("warning")' : ''}
+  view:
+    column:
+      button "Warn" press=warn
+${mounted ? '      if visible:\n' + dialog.replace(/^/gm, '  ') : dialog}
+`, '/', async page => {
+        await page.evaluate(trace);
+        await page.getByText('Warn').click();
+        await checkFocus(page, 'Warning');
+        expect(await page.evaluate(() => window.requested)).toBe(true);
+      }, [], files, engine);
+    }
 
     published(`popover target in ${engine}`, 'popover-editor', `routes nav:
   home "/"

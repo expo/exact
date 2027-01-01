@@ -13,12 +13,30 @@ use exact_kernel_style::PropId;
 /// the site shows.
 pub(crate) fn mounts_later(plan: &Plan, all: bool) -> bool {
     plan.view_nodes().any(|(site, node)| {
-        binding(plan, site, PropId::Autofocus).is_some_and(|b| {
-            crate::expr::constant(plan, b.expr, &Default::default())
-                .and_then(|value| value.as_bool())
-                != Some(false)
-        }) && !unconditional(plan, &node)
+        requested(plan, site)
+            && !unconditional(plan, &node)
             && (all || crate::regions::emitted_node(plan, &node))
+    })
+}
+
+fn requested(plan: &Plan, site: usize) -> bool {
+    binding(plan, site, PropId::Autofocus).is_some_and(|b| {
+        crate::expr::constant(plan, b.expr, &Default::default()).and_then(|value| value.as_bool())
+            != Some(false)
+    })
+}
+
+pub(crate) fn dialog_target(plan: &Plan, transaction: bool) -> bool {
+    let dialog = |node: &exact_plan::NodesRow| {
+        plan_element(plan, node).is_ok_and(|(tag, _)| tag == "dialog")
+    };
+    plan.view_nodes().any(|(site, node)| {
+        requested(plan, site)
+            && (dialog(&node)
+                || transaction
+                    && !unconditional(plan, &node)
+                    && crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
+                        .any(|id| dialog(&plan.node(id))))
     })
 }
 
@@ -38,6 +56,10 @@ fn script(plan: &Plan, root: &str, embed: bool) -> String {
         .nodes
         .iter()
         .any(|node| plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog"));
+    let select = plan
+        .view_nodes()
+        .any(|(_, node)| plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "select"));
+    let source = select_template(&source, "select", select);
     let source = select_template(&source, "dialog", dialog);
     let source = select_template(&source, "late-field", late);
     crate::events::compact_script(&source.replace("/*root*/null", root))

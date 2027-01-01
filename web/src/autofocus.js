@@ -35,8 +35,8 @@ const mounts=new MutationObserver(records=>{
   if(fresh.length)settle(fresh,/*late-field{*/acting?used:null/*}else{*/used/*}late-field*//*dialog{*/,used?.closest('dialog'),outside,turn/*}else{*//*}dialog*/);
 });
 mounts.observe(root,{childList:true,subtree:true});
-for(const type of ['click','keydown'/*dialog{*/,'cancel'/*}else{*//*}dialog*/])root.addEventListener(type,event=>{
-  if(!event.isTrusted)return;
+for(const type of ['click','keydown'/*select{*/,'input','change'/*}else{*//*}select*//*dialog{*/,'cancel'/*}else{*//*}dialog*/])root.addEventListener(type,event=>{
+  if(!event.isTrusted/*select{*/||(type==='input'||type==='change')&&!event.target.matches('select')/*}else{*//*}select*/)return;
   /*dialog{*/
   // Native cancel continues the Escape keydown that scheduled the retry.
   if(type!=='cancel')turn++;

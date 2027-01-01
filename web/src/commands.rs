@@ -1043,13 +1043,31 @@ pub(crate) fn wire(
         ));
     }
     let command_queue = scoped || selection.ordered() || selection.departing_dialog(plan);
+    // Ordered and mounted commands see the final tree. A dialog requesting
+    // focus itself takes precedence over its first button.
+    let self_focus = (selection.dialog && command_queue || plan.facts.mounted_refs)
+        && crate::autofocus::dialog_target(plan, false);
+    if self_focus {
+        script.push_str(concat!(
+            "function showFocusedDialog(d){",
+            "if(!d.autofocus||d.inert)return d.showModal();",
+            "d.inert=true;try{d.showModal();}finally{d.inert=false;}",
+            "if(d.open)d.focus({preventScroll:true});}",
+        ));
+    }
+    let show = |mut template: String| -> Result<String, String> {
+        if self_focus {
+            template.patch("node.showModal();", "showFocusedDialog(node);")?;
+        }
+        Ok(template)
+    };
     if selection.dialog {
         if command_queue {
             // The choice inside another is selected first.
             let dialog = select_template(include_str!("focus-dialog.js"), "bound-dialog", bound);
             let dialog = select_template(&dialog, "exits", exits);
             let dialog = select_template(&dialog, "close-dialog", selection.close_dialog);
-            script.push_str(&select_template(&dialog, "scoped-dialog", scoped));
+            script.push_str(&show(select_template(&dialog, "scoped-dialog", scoped))?);
             if scoped
                 && !selection.ordered()
                 && (plan.facts.unscoped_dialog.get()
@@ -1069,6 +1087,11 @@ pub(crate) fn wire(
                     "{e.dispatchEvent(new Event('exact-open'));",
                 )?;
                 helper.after("e.showModal();}", "}")?;
+            }
+            // Opening can still fail the turn. Leave focus to reconcileDialogs once
+            // the new controls and their autofocus attributes are in the live tree.
+            if crate::autofocus::dialog_target(plan, true) {
+                helper.patch("e.showModal();", "if(e.inert)e.showModal();else{e.inert=true;try{e.showModal();}finally{e.inert=false;}}")?;
             }
             script.push_str(&helper);
         }
@@ -1113,7 +1136,7 @@ pub(crate) fn wire(
             let references = select_template(&references, "drawings", drawings);
             let names = idref::field::names(plan);
             let references = select_template(&references, "form", names.is_some());
-            script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
+            script.push_str(&show(references)?.replace("FIELD_NAMES", &names.unwrap_or_default()));
         }
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
