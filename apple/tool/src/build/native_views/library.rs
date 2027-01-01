@@ -358,20 +358,25 @@ pub(in crate::build) fn isolate(
     }
     world::prelink(archive, target, Some(minimum), &select, object).map_err(|e| e.to_string())?;
     if rust_unwinder {
-        let mut bytes = fs::read(object).map_err(|e| format!("{}: {e}", object.display()))?;
-        yield_unwinder(&mut bytes).ok_or_else(|| format!("{}: no {UNWINDER}", object.display()))?;
-        fs::write(object, bytes).map_err(|e| format!("{}: {e}", object.display()))?;
+        let bytes = fs::read(object).map_err(|e| format!("{}: {e}", object.display()))?;
+        yield_unwinder(object, bytes)?;
     }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-const UNWINDER: &str = "_rust_eh_personality";
+pub(in crate::build) const UNWINDER: &str = "_rust_eh_personality";
 
 /// Apple's linker accepts three unwinders in one app, and C++ and Objective-C may need two. Make
-/// this definition weak so the app and all its providers share one Rust unwinder.
+/// this definition weak so the app, its providers and its world share one Rust unwinder.
 #[cfg(target_os = "macos")]
-fn yield_unwinder(object: &mut [u8]) -> Option<()> {
+pub(in crate::build) fn yield_unwinder(object: &Path, mut bytes: Vec<u8>) -> Result<(), String> {
+    weaken_unwinder(&mut bytes).ok_or_else(|| format!("{}: no {UNWINDER}", object.display()))?;
+    fs::write(object, bytes).map_err(|e| format!("{}: {e}", object.display()))
+}
+
+#[cfg(target_os = "macos")]
+fn weaken_unwinder(object: &mut [u8]) -> Option<()> {
     const SYMBOLS: usize = 2;
     let word = |object: &[u8], at: usize| {
         let bytes = object.get(at..at + 4)?.try_into().ok()?;
