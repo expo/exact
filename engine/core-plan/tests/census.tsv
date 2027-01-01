@@ -116,7 +116,8 @@ plan	web-fixture/package-call	app	3	3	completion.modules=1 modules.send=1 send.m
 plan	web-fixture/pages	app	0	0
 plan	web-fixture/products	app	0	0
 plan	web-fixture/reach	app	0	0
-plan	web-fixture/refusals	app	1	1	command.relaunch=1
+default	plan	web-fixture/refusals	app	2	2	command.hideWindow=1 command.relaunch=1
+appkit	plan	web-fixture/refusals	app	1	1	command.relaunch=1
 plan	web-fixture/requests	app	0	0
 plan	web-fixture/requests	branches.contract	0	0
 plan	web-fixture/requests	joined-handler-index.contract	0	0
@@ -207,8 +208,9 @@ used	command.close	3
 used	command.copyText	7
 used	command.deliveryActivate	1
 used	command.fastSeek	6
-used	command.focus	171
+used	command.focus	170
 used	command.haptic	3
+used	command.hideWindow	1
 used	command.openURL	1
 used	command.openWindow	1
 used	command.postMessage	10
@@ -380,11 +382,11 @@ used	opcode.Record	738
 used	opcode.Refresh	36
 used	opcode.Rem	218
 used	opcode.RetryResource	2
-used	opcode.Return	54138
+used	opcode.Return	54140
 used	opcode.Send	97
 used	opcode.Some	131
 used	opcode.StoreSlot	2094
-used	opcode.Str	42468
+used	opcode.Str	42470
 used	opcode.Sub	1115
 used	opcode.Unit	1160
 used	opcode.Unwrap	1140
@@ -643,10 +645,10 @@ used	style.cursor	1
 used	style.cx	7
 used	style.cy	7
 used	style.direction	2
-used	style.display	3184
+used	style.display	3185
 used	style.fill	36
 used	style.flex_basis	548
-used	style.flex_direction	2067
+used	style.flex_direction	2068
 used	style.flex_grow	580
 used	style.flex_shrink	685
 used	style.flex_wrap	148
@@ -731,7 +733,7 @@ used	table.actions	969
 used	table.activity_slots	16
 used	table.args	1113
 used	table.arms	2334
-used	table.bindings	47353
+used	table.bindings	47355
 used	table.component_def_frames	13
 used	table.component_defs	26
 used	table.component_use_actions	66
@@ -813,6 +815,7 @@ default	missing	handlers.event.durationchange	1	2
 default	missing	handlers.event.ended	1	2
 default	missing	handlers.event.ratechange	1	2
 default	missing	handlers.event.timeupdate	1	2
+default	missing	command.hideWindow	1	1
 default	missing	command.openURL	1	1
 missing	command.relaunch	1	1
 default	missing	command.showPopover	1	1

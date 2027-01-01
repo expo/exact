@@ -785,19 +785,15 @@ component App:
         plan.theme[0].value = exact_plan::StrId(plan.strings.len() as u32);
         plan.strings.push(css);
     };
-    let check = |plan: &Plan, pair: [u32; 2], ios_name: bool| {
+    let check = |plan: &Plan, uikit: String, appkit: String| {
         let css = plan.str(plan.theme[0].value);
-        for (links, named) in [
-            (emit_uikit(plan, false, false, true, false), ios_name),
-            (emit_appkit(plan, false, false, true, false), false),
-        ] {
+        let hosts = [
+            (emit_uikit(plan, false, false, true, false), uikit),
+            (emit_appkit(plan, false, false, true, false), appkit),
+        ];
+        for (links, paint) in hosts {
             let links = links.unwrap();
-            if named {
-                assert!(links.contains(&format!("PaintOp::platform_background(0, {pair:?})")));
-                assert!(links.contains(&format!("Set(PlatformColor(0, {pair:?}))")));
-            } else {
-                assert!(links.contains(&format!("PaintOp::background({pair:?})")));
-            }
+            assert!(links.contains(&format!("PaintOp::{paint}")), "{links}");
             assert!(links.contains(&format!(
                 r#"theme_linked_colour(p, name, &[("divider", {css:?})])"#
             )));
@@ -809,14 +805,24 @@ component App:
         assert!(report.missing.is_empty(), "{:?}", report.missing);
         assert!(!crate::plan_uses_colour_roles(plan));
     };
-    check(&plan, [0xffffff80, 0x000000ff], false);
+    let pair = |pair: [u32; 2]| format!("background({pair:?})");
+    check(&plan, pair([0xffffff80, 0xff]), pair([0xffffff80, 0xff]));
     update(&mut plan, "rgba(1, 2, 3, .5)");
-    check(&plan, [0x01020380; 2], false);
+    check(&plan, pair([0x01020380; 2]), pair([0x01020380; 2]));
     update(
         &mut plan,
         "-exact-platform-color(ios systemTealColor, light-dark(#30b0c7, #40c8e0))",
     );
-    check(&plan, [0x30b0c7ff, 0x40c8e0ff], true);
+    // Only iOS reads this name. The other hosts take the written pair.
+    let colours = [0x30b0c7ff_u32, 0x40c8e0ff];
+    let teal = pair(colours);
+    let named = teal.replace("background(", "platform_background(0, ");
+    check(&plan, named, teal);
+    let links = emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(
+        links.contains(&format!("Set(PlatformColor(0, {colours:?}))")),
+        "{links}"
+    );
     // A role has a pair on UIKit. One that follows the tint has none.
     update(&mut plan, "-exact-label");
     let links = emit_uikit(&plan, false, false, true, false).unwrap();
@@ -1055,6 +1061,30 @@ fn only_automatic_hyphens_or_a_replaceable_plan_select_divided_words() {
         assert!(!links_of_mac.contains(HYPHENS));
         enable_plan_updates(&mut links);
         assert_eq!(links.matches(HYPHENS).count(), 1);
+    }
+}
+
+#[test]
+fn text_case_follows_the_plan_or_its_replacement() {
+    use exact_plan::code_links::TEXT_TRANSFORM;
+    for (style, selected) in [
+        ("", false),
+        (r#"text-transform="uppercase""#, true),
+        (r#"text-transform=(upper ? "uppercase" : "none")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state upper = true\n  view:\n    column {style}:\n      text \"Straße\"\n"
+        ))
+        .unwrap();
+        for mut links in [
+            emit_uikit(&plan, false, false, true, false).unwrap(),
+            emit_appkit(&plan, false, false, true, false).unwrap(),
+            emit_android(&plan).unwrap(),
+        ] {
+            assert_eq!(links.contains(TEXT_TRANSFORM), selected, "{style}");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_TRANSFORM).count(), 1);
+        }
     }
 }
 

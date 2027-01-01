@@ -127,19 +127,21 @@ impl SwiftHooks {
         config.vertical_input = enabled(exact_core_link::plan_uses_vertical_input);
         self.vertical_input = self.field && config.vertical_input;
         self.growing_textarea = textarea && enabled(selection::editor_lines);
+        self.resize_textarea = textarea && enabled(exact_core_link::plan_uses_growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),
             "swift/TextAreaDismissal",
         );
         self.field_selection = self.field && enabled(selection::field_selection);
-        config.selection_events =
-            self.field_selection || !canvas && enabled(exact_core_plan::selection_events);
+        config.selection_events = self.field_selection
+            || self.field && enabled(selection::marked_input)
+            || !canvas && enabled(exact_core_plan::selection_events);
         self.selection_actions = (self.field || !canvas) && enabled(selection::selection_actions);
         self.keyboard_actions = self.field && enabled(selection::keyboard_actions);
         let actions = self.selection_actions || self.keyboard_actions;
-        let scan = self.field && enabled(selection::scan_text);
-        sources.swift(scan, "keyboard/ScanText");
-        sources.swift(actions || scan, "scene/ActionButtons");
+        self.scan_text = self.field && enabled(selection::scan_text);
+        sources.swift(self.scan_text, "keyboard/ScanText");
+        sources.swift(actions || self.scan_text, "scene/ActionButtons");
         sources.swift(actions && config.text_ranges, "selection/PressRange");
         sources.swift(self.keyboard_actions, "keyboard/KeyboardActions");
         sources.swift(
@@ -190,6 +192,41 @@ fn field_sources(
         &mut sources,
     );
     (config, sources, hooks)
+}
+
+#[test]
+fn only_content_sizing_joins_field_resizes() {
+    for (size, grows) in [("height=24", false), (r#"field-sizing="content""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    textarea aria-label=\"Note\" {size}\n"
+        ))
+        .unwrap();
+        let host = crate::build::native_session::Host::default()
+            .field()
+            .native_hints()
+            .command_drain()
+            .text_styles()
+            .typography()
+            .textarea();
+        let host = if grows { host.growing_textarea() } else { host };
+        let embedded = host.emit(&plan).unwrap();
+        let check = |sources: &[PathBuf], swift: &str, resize| {
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("FieldResize.swift")),
+                resize,
+                "{size}"
+            );
+            assert_eq!(swift.contains("joinLayout(self, l,"), resize, "{size}");
+        };
+        check(&embedded.required_sources, &embedded.swift, grows);
+        for reload in [false, true] {
+            let (_, mut sources, hooks) = field_sources(&plan, false, reload);
+            hooks.layout_sources(true, &mut sources);
+            let mut swift = String::new();
+            hooks.emit(&mut swift);
+            check(&sources, &swift, grows || reload);
+        }
+    }
 }
 
 #[test]
@@ -465,13 +502,57 @@ fn scan_text_links_only_the_camera_recipient_and_field_binding() {
         .join("\n");
     for (source, enabled) in [(scan, true), (plain.as_str(), false)] {
         let plan = contract::compile(source).unwrap();
-        let (_, sources, _) = field_sources(&plan, false, false);
+        let (_, mut sources, mut hooks) = field_sources(&plan, false, false);
+        hooks.select_event_fields(&plan, false);
+        let mut links = String::new();
+        hooks.link_control_focus(&mut sources, &mut String::new(), &mut links);
+        assert_eq!(links.contains("editorAction("), enabled);
         let linked = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(linked("ScanText.swift"), enabled);
         assert_eq!(linked("ActionButtons.swift"), enabled);
         assert!(!linked("KeyboardActions.swift") && !linked("SelectionActions.swift"));
         assert!(!selection::menu_commands(&plan));
         assert!(exact_core_link::admit_ios(&plan, false).is_ok());
+    }
+}
+
+#[test]
+fn input_records_link_edit_offsets_without_a_selection_observer() {
+    for editor in ["textarea", "input"] {
+        for (handler, record) in [("edit", true), ("save", false)] {
+            let plan = contract::compile(&format!(
+                r#"component App:
+  state draft = "AB"
+  state caret = -1
+  action edit(value: string, e: InputEvent):
+    draft = value
+    caret = e.selectionStart
+  action save(value: string):
+    draft = value
+  view:
+    column:
+      {editor} value=draft input={handler} aria-label="Draft"
+      text `Caret ${{caret}}`
+"#
+            ))
+            .unwrap();
+            let (config, _, hooks) = field_sources(&plan, false, false);
+            assert_eq!(config.selection_events, record, "{editor} {handler}");
+            assert!(!hooks.field_selection);
+            let embedded = crate::build::native_session::Host::default()
+                .field()
+                .field_input()
+                .command_drain()
+                .textarea()
+                .text_styles()
+                .typography()
+                .native_hints()
+                .emit(&plan)
+                .unwrap();
+            for flag in ["exact_selection_events", "exact_composition"] {
+                assert_eq!(embedded.required_cfgs.contains(&flag), record, "{flag}");
+            }
+        }
     }
 }
 

@@ -23,6 +23,8 @@ mod panels;
 pub use panels::panels;
 mod metadata;
 mod motion;
+#[cfg(feature = "popover-commands")]
+mod popovers;
 pub use motion::unplayed;
 #[cfg(feature = "bundled-page")]
 pub mod page;
@@ -245,10 +247,11 @@ use window::{command_control, interactions, key_routes, Interactions};
 
 pub use presenter::{
     clock, context_menus, context_part, context_presenter, field_groups, keeps_pictures, menus,
-    module_commands, reads_formats, sidebar, unsupported, DataWindow, MotionWindow, CLOCK,
-    CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR, DROP_REPAIR,
-    HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR, PICTURES,
-    PICTURES_REPAIR, READER, READER_REPAIR, SIDEBAR, SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
+    module_commands, popover_actions, reads_formats, sidebar, unsupported, DataWindow,
+    MotionWindow, CLOCK, CLOCK_REPAIR, CONTEXT, CONTEXT_REPAIR, DECORATIONS, DECORATIONS_REPAIR,
+    DROP_REPAIR, HIDE_REPAIR, LINKS, LINKS_REPAIR, OPEN_REPAIR, ORIENTATION, ORIENTATION_REPAIR,
+    PICTURES, PICTURES_REPAIR, POPOVERS, POPOVERS_REPAIR, READER, READER_REPAIR, SIDEBAR,
+    SIDEBAR_REPAIR, TRAY, TRAY_REPAIR,
 };
 use presenter::{package_protocol, viewport_only, COLLECTION_MENUS};
 mod presenter;
@@ -562,6 +565,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     if panels(p) && (collection && !COLLECTION_MENUS || !presenter.context_menus()) {
         return Err(panels::REFUSAL.into());
     }
+    #[cfg(feature = "popover-commands")]
+    if popovers::used(p) {
+        if collection || !presenter.context_menus() {
+            return Err(popovers::REFUSAL.into());
+        }
+        popovers::check(p, &hints::named(p))?;
+    }
     if cfg!(not(feature = "context-menus")) && context_presenter(p) && presenter.queries() {
         return Err(CONTEXT_REPAIR.into());
     }
@@ -814,7 +824,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     && (!button
                         || prop_value(PropId::Href).is_some()
                         || prop_value(PropId::Command).is_some()))
-                || (action && (!target || !literal(PropId::Popovertargetaction, "hide")))
+                || (action
+                    && (!target
+                        || !literal(PropId::Popovertargetaction, "hide")
+                            && !(cfg!(feature = "popover-commands")
+                                && (literal(PropId::Popovertargetaction, "show")
+                                    || literal(PropId::Popovertargetaction, "toggle")))))
                 || (popup && (!target || !literal(PropId::AccessibilityHasPopup, "menu")))
             {
                 return Err(panels::REPAIR.into());
@@ -843,14 +858,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             match PropId::from_wire(prop.id) {
                 Some(PropId::TabIndex) => {
-                    if !(button && refusal::button_stop(p, &prop))
+                    let presses = button
+                        || kind == NodeType::View && exact_core_plan::has_press_action(p, &n);
+                    if !(presses && refusal::button_stop(p, &prop))
                         && (kind != NodeType::View
                             || literal(PropId::SemanticTag, "dialog")
                             || has(PropId::Popover)
                             || exact_core_plan::binding_literal_value(p, &prop)
                                 != Some(exact_plan::Value::Number(0.)))
                     {
-                        return Err("On Linux, put literal `tabindex=0` on an ordinary view, `0` or `-1` on a button, or remove `tabindex`.".into());
+                        return Err("On Linux, put literal `tabindex=0` on an ordinary view, `0` or `-1` on a button or a view with `press`, or remove `tabindex`.".into());
                     }
                     checked_bindings.insert(id.0);
                 }

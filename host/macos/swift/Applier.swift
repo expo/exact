@@ -132,7 +132,7 @@ extension SessionView {
     var transitions = MacTransitions(self, snapshot, revision)
     var focusTopologyChanged =
       whole || !removed.isEmpty || macTabRanksChanged(revision, snapshot)
-      || macListStopsChanged(revision, snapshot)
+      || macListStopsChanged(revision, snapshot) || macChoiceChanged(revision, snapshot)
     var inertRoots = [UInt32]()
     var accessibilityRoots = [UInt32]()
     var reorderedParents = [UInt32]()
@@ -1312,10 +1312,11 @@ extension SessionView {
           if drawBezel && bezel == .accent { dimBox = false }
           let stack = MacButtonStack(self, snapshot, id, faceSpec)
           let face = control.applyNativeButton(
-            title: stack?.title ?? caption.title, font: font, ink: snapshot.row(owner, .textcolour),
+            title: stack?.title ?? caption.title, font: font,
+            ink: platformCaption(self, snapshot, snapshot.row(owner, .textcolour)),
             drawBezel: drawBezel, bezels: buttonBezels, spec: faceSpec,
             isRtl: (node.flags & SceneFlag.layoutRtl) != 0, disabled: dim || nativeDisabled)
-          stack?.show(face, snapshot, &fonts)
+          stack?.show(face, self, snapshot, &fonts)
           if stack == nil { showLanguage(face, snapshot, owner) }
           shrinkMacTitle(face, snapshot, id)
           macButtonEnable(face, nativeDisabled, &dimBox)
@@ -1361,14 +1362,15 @@ extension SessionView {
           box.needsDisplay = true
           applyAppBoxShadow(box, id, snapshot, self)
           refreshAppMaterialAppearance(box, ap)
-        } else if let node = snapshot.node(id) {
-          do {
-            try configureView(view, id: id, node: node, snapshot: snapshot, fonts: &fonts)
-          } catch { presentRefusal(String(describing: error)) }
-          (view as? SceneLinkTextView)?.textView.needsDisplay = true
-          view.needsDisplay = true
-          if isMacScrollView(view) { applyAppBoxShadow(view, id, snapshot, self) }
+          guard needsCaptionRefresh(box, snapshot) else { return }
         }
+        guard let node = snapshot.node(id) else { return }
+        do {
+          try configureView(view, id: id, node: node, snapshot: snapshot, fonts: &fonts)
+        } catch { presentRefusal(String(describing: error)) }
+        (view as? SceneLinkTextView)?.textView.needsDisplay = true
+        view.needsDisplay = true
+        if isMacScrollView(view) { applyAppBoxShadow(view, id, snapshot, self) }
       }
     }
   }
@@ -1485,3 +1487,5 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func moveMacGlass<T>(_: T, from: NSView, to: NSView) {}
+
+private func macChoiceChanged<T>(_: T, _: Snapshot) -> Bool { false }

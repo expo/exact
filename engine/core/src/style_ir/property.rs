@@ -153,6 +153,7 @@ impl StylePropId {
         match self {
             Self::OVERSCROLL_BEHAVIOR_Y => Self::OVERSCROLLS,
             Self::TEXT_FIT => cfg!(exact_text_fit),
+            Self::TEXT_TRANSFORM => cfg!(exact_text_transform),
             Self::LANGUAGE => TEXT_LANGUAGE,
             #[cfg(exact_theme_modes)]
             Self::MODE => true,
@@ -365,7 +366,7 @@ impl StylePropId {
             Self::CONTROL_CORNER_STYLE => matches!(v, Keyword(1..=6)),
             Self::BUTTON_STYLE => matches!(v, Keyword(1..=12)),
             #[cfg(exact_view_that_fits)]
-            Self::VIEW_THAT_FITS => matches!(v, Keyword(0..=1)),
+            Self::VIEW_THAT_FITS => matches!(v, Keyword(0..=2)),
             #[cfg(exact_numerals)]
             Self::CONTENT_TRANSITION => matches!(v, Keyword(0..=2)),
             Self::TEXT_WRAP_STYLE => matches!(v, Keyword(0..=2)),
