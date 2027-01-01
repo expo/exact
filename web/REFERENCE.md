@@ -814,13 +814,14 @@ if page == "scores":
 ```
 
 The page reloads after a change to a view it has loaded, or to anything in the
-first script, such as state, an action, the navigation around the views or a view
-too small for a file of its own. It also reloads if the edited view is the first
-to use something that the first script must bring, such as the first text field of
-the app. Elements are numbered through the whole app, and each view has free
-numbers for new ones. An edit that uses up the free numbers of a view gives it more
-and renumbers the views after it in the source, so a page that has loaded one of
-them reloads once. An app whose views were too small
+first script, such as state, an action, the navigation around the views, a view
+too small for a file of its own or one in the `else` of a test for a route. To
+give that view a file, name its route in an `if` or `elif`. The page also reloads
+if the edited view is the first to use something that the first script must bring,
+such as the first text field of the app. Elements are numbered through the whole
+app, and each view has free numbers for new ones. An edit that uses up the free
+numbers of a view gives it more and renumbers the views after it in the source, so
+a page that has loaded one of them reloads once. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
 
 In the output of `exact --static-web build APP --out dist --json`,

@@ -98,6 +98,35 @@ fn an_element_added_to_a_view_leaves_the_numbers_of_the_later_ones() {
     }
 }
 
+/// Two components that are compiled once, each used often enough to be. `added` stands in the first.
+#[test]
+fn an_element_added_to_a_shared_component_leaves_the_numbers_of_the_next_one() {
+    let source = |added: &str| {
+        let uses: String = (0..9)
+            .map(|n| format!("      First(n={n})\n      Second(n={n})\n"))
+            .collect();
+        let component = |name: &str, added: &str| {
+            format!("component {name}(n: number):\n  view:\n    column:\n      text `{name} ${{n}}` testId=\"{name}\"\n{added}")
+        };
+        format!(
+            "routes nav:\n  home \"/\"\ncomponent App:\n  view:\n    column:\n{uses}{}{}",
+            component("First", added),
+            component("Second", "")
+        )
+    };
+    let places = |spaced| {
+        ["", "      text \"One\" padding=4\n"].map(|added| {
+            let plan = lowered(&source(added), spaced);
+            assert_eq!(plan.component_defs.len(), 2);
+            numbers(&plan, "Second")
+        })
+    };
+    let [before, after] = places(true);
+    assert_eq!(before, after);
+    let [before, after] = places(false);
+    assert_ne!(before, after);
+}
+
 #[test]
 fn only_a_view_of_a_route_gets_room() {
     let local = source("", |page| format!("n == {page}"));

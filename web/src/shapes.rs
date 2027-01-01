@@ -208,7 +208,8 @@ impl ViewFunctions {
             Some((_, factory)) => (uses[factory] >= FLAG_USES).then_some(factory),
             None => Some(part),
         });
-        let declared = |value: &&str| self.interned.contains_key(&constant_key(value));
+        let declared =
+            |value: &&str| self.by_content && self.interned.contains_key(&constant_key(value));
         let (known, literals): (Vec<_>, Vec<_>) = literals.partition(declared);
         let (declarations, mut names) = shared_constants(literals.into_iter(), |at, value| {
             self.name(self.bodies.len() + at, &["const", value])
