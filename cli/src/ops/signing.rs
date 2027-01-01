@@ -89,13 +89,28 @@ pub fn renew(request: &Request) -> Outcome {
 }
 
 /// The warning of a check, which knows only the roots it read. After a renewal the app's own
-/// delivery.json can hold a later one.
-pub(super) fn root_warning(app: &Path, root: &exact_trust::RootMetadata) -> Option<Diagnostic> {
+/// delivery.json can hold a later one. A release that is not `signed` yet will use that root.
+pub(super) fn root_warning(
+    app: &Path,
+    root: &exact_trust::RootMetadata,
+    signed: bool,
+) -> Option<Diagnostic> {
     let source = app_root(app).filter(|other| {
         (&other.domain, &other.channel) == (&root.domain, &root.channel)
             && other.version > root.version
     });
-    expiry_warning(source.as_ref().unwrap_or(root))
+    let Some(source) = source else {
+        return expiry_warning(root);
+    };
+    if !signed {
+        return expiry_warning(&source);
+    }
+    let mut warning = expiry_warning(root)?;
+    warning.message = format!(
+        "This release is signed under root {}, which has less than 30 days left. The app's delivery.json has root {}. Sign the release again with the newest roots.json.",
+        root.version, source.version
+    );
+    Some(warning)
 }
 
 /// Warns of a root that has run out or has less than 30 days left.
@@ -113,7 +128,7 @@ fn expiry_warning(root: &exact_trust::RootMetadata) -> Option<Diagnostic> {
 }
 
 /// The root in the delivery.json of the app's source.
-pub(super) fn app_root(app: &Path) -> Option<exact_trust::RootMetadata> {
+fn app_root(app: &Path) -> Option<exact_trust::RootMetadata> {
     let bytes = std::fs::read(contract::delivery_file(app)).ok()?;
     let (_, root) = exact_delivery::DeliveryBootstrap::parse_for_launch(&bytes).ok()?;
     Some(root)

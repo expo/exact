@@ -110,7 +110,7 @@ impl Roots {
     }
 
     /// The published chain, and the part of it that an app with the root of `app` still needs.
-    pub(super) fn chain(&self, app: &DeliveryBootstrap) -> Result<(Vec<String>, Vec<&[u8]>)> {
+    pub(crate) fn chain(&self, app: &DeliveryBootstrap) -> Result<(Vec<String>, Vec<&[u8]>)> {
         let (start, held) = (self.start(), self.position(app).ok_or("unknown root")?);
         if held + 1 < start {
             return Err(format!("root {} is more than {MAX_ROOT_STEPS} renewals behind root {}, and an installed app follows no more. Ship a new binary with the newest delivery.json", app.root_version, self.newest().version).into());

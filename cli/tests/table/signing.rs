@@ -190,3 +190,54 @@ fn a_check_names_a_root_with_less_than_30_days_left() {
         warning.message
     );
 }
+
+#[test]
+fn a_release_signed_before_a_renewal_still_warns() {
+    let pair = mobile::Pair::valid();
+    let mut files = pair.inputs();
+    let shipped = files[0].1;
+    assert_eq!(files[0].0, "delivery.json");
+    let mut source: serde_json::Value = serde_json::from_slice(shipped).unwrap();
+    let text = source["root_text"].as_str().unwrap();
+    let (_, mut root) = exact_trust::parse_root(text.as_bytes()).unwrap();
+    root.version = 2;
+    root.expires_at = root.issued_at + 80 * 86_400;
+    let renewed = mobile::common::Fixture::new().sign(&exact_trust::serialize_root(&root));
+    source["root_version"] = 2.into();
+    source["root_text"] = String::from_utf8(renewed).unwrap().into();
+    let source = source.to_string();
+    files[0].1 = source.as_bytes();
+    files.push(("shipped.json", shipped));
+    let against = |line: &str| line.replace("delivery.json", "shipped.json");
+
+    // The release is not signed yet, and will be under root 2.
+    let (check, _) = run(&against(mobile::CHECK), &files);
+    assert_eq!(check.verdict, Verdict::Pass, "{:?}", check.findings);
+    assert!(check.findings.is_empty(), "{:?}", check.findings);
+
+    let expect = check.result["comparison"].as_str().unwrap();
+    let stage = format!("{} --expect {expect}", against(mobile::STAGE));
+    let (stage, _) = run(&stage, &files);
+    assert_eq!(stage.verdict, Verdict::Pass, "{:?}", stage.findings);
+    let [warning] = &stage.findings[..] else {
+        panic!("{:?}", stage.findings)
+    };
+    assert!(
+        warning.message.contains("signed under root 1")
+            && warning.message.contains("delivery.json has root 2"),
+        "{}",
+        warning.message
+    );
+}
+
+#[test]
+fn a_refused_renewal_names_a_help_command_that_runs_as_typed() {
+    let (refused, _) = run("exact keys renew delivery.json --keys private", &[]);
+    let help = "exact keys renew --help";
+    let fix = serde_json::to_string(&refused.findings[0]).unwrap();
+    assert!(
+        fix.contains(r#"["exact","keys","renew","--help"]"#),
+        "{fix}"
+    );
+    assert_eq!(run(help, &[]).0.verdict, Verdict::Pass);
+}

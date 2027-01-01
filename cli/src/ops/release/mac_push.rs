@@ -1,6 +1,6 @@
 //! Build a disposable direct release and publish only its update files.
 use super::*;
-use crate::ops::signing::{app_root, root_warning, signer};
+use crate::ops::signing::{root_warning, signer};
 use exact_delivery::prepare::{mac_build, mac_manifest, publish_mac, MAC_TARGET};
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -101,16 +101,9 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
         if origin.starts_with(&keys) || keys.starts_with(&origin) {
             return Err("keep the release keys separate from the published directory".into());
         }
-        let newest = signer::roots::Roots::of(&keys, &installed)?
-            .newest()
-            .version;
-        if let Some(root) = app_root(&request.cwd).filter(|root| root.version > newest) {
-            return Err(format!(
-                "the app's delivery.json has root {}, but the keys folder ends at root {newest}. Copy the newest roots.json there",
-                root.version
-            )
-            .into());
-        }
+        // The source of the app can hold a later root than the shipped build.
+        signer::roots::Roots::of(&keys, &mac_build(&resources.join("delivery.json"))?)?;
+        let (root_chain, _) = signer::roots::Roots::of(&keys, &installed)?.chain(&installed)?;
         let bytes = serde_json::to_vec(&installed)?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         saved_states = publish_mac(
@@ -121,6 +114,7 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
             seq,
             &manifest,
             super::push::PLAN_NEEDS,
+            &root_chain,
             || {
                 signer::sign_manifest(&keys, &bytes, json, seq, revision, now)
                     .map(|(update, root)| {
@@ -150,6 +144,6 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
         ),
     );
     out.findings
-        .extend(root_warning(&request.cwd, &signed_root));
+        .extend(root_warning(&request.cwd, &signed_root, sequence.is_some()));
     Ok(out)
 }

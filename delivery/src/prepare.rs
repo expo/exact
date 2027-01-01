@@ -204,12 +204,12 @@ fn after_held<'a>(state: &TrustState, chain: &'a [&'a [u8]]) -> &'a [&'a [u8]] {
 
 /// An app can hold the newest root of the release before. A release without that root would
 /// leave it behind.
-fn check_history(prior: &SignedUpdateMetadata, next: &SignedUpdateMetadata) -> Result<()> {
+fn check_history(prior: &[String], next: &[String]) -> Result<()> {
     let version = |root: &String| Some(exact_trust::parse_root(root.as_bytes()).ok()?.1.version);
-    let missing = prior.root_chain.last().is_some_and(|root| {
+    let missing = prior.last().is_some_and(|root| {
         // A long chain drops its first roots. Its signatures then show whether it follows.
-        let later = next.root_chain.first().and_then(version) > version(root);
-        !later && !next.root_chain.contains(root)
+        let later = next.first().and_then(version) > version(root);
+        !later && !next.contains(root)
     });
     if missing {
         return Err(Error::Envelope(
@@ -288,7 +288,7 @@ fn check_advance(
     if release.sequence <= id.sequence {
         return Err(Error::Schema("candidate must follow the recovery sequence"));
     }
-    check_history(prior, metadata)?;
+    check_history(&prior.root_chain, &metadata.root_chain)?;
     authenticate(&verified.next_state, metadata, now)?;
     Ok(())
 }
@@ -568,13 +568,8 @@ mod tests {
             };
             encode_envelope(&serialize_root(&root), &[signature])
         };
-        let release = |versions: &[u64]| SignedUpdateMetadata {
-            root_chain: versions.iter().copied().map(root).collect(),
-            timestamp: None,
-            targets: String::new(),
-            manifest: String::new(),
-        };
-        let follows = |prior: &[u64], next: &[u64]| check_history(&release(prior), &release(next));
+        let chain = |versions: &[u64]| versions.iter().copied().map(root).collect::<Vec<_>>();
+        let follows = |prior: &[u64], next: &[u64]| check_history(&chain(prior), &chain(next));
         for (prior, next) in [(&[][..], &[][..]), (&[2], &[2, 3]), (&[2], &[3, 4])] {
             follows(prior, next).unwrap();
         }

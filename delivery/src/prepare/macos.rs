@@ -1,6 +1,7 @@
 //! The Mac build supplies the exact plan, drawings and optional bytecode it would install.
 use super::*;
-use crate::{FEATURE_HOSTS, MAC_HOST, VECTORS};
+use crate::{check_head, FEATURE_HOSTS, MAC_HOST, VECTORS};
+use exact_trust::TargetsMetadata;
 
 pub const MAC_TARGET: &str = "macos-arm64";
 
@@ -90,7 +91,7 @@ pub fn mac_manifest(installed: &DeliveryBootstrap, resources: &Path) -> Result<B
         return Err(error);
     }
     // A renewal gives the app's source a later root than the shipped build has.
-    if build.root_version != installed.root_version {
+    if build.root_version > installed.root_version {
         build.root_version = installed.root_version;
         build.root_text.clone_from(&installed.root_text);
     }
@@ -125,6 +126,29 @@ pub fn mac_embedded_plan(bootstrap: &Path, installed: &DeliveryBootstrap) -> Res
     Ok(bytes)
 }
 
+/// The targets of the release in the origin. A build can hold a later root than the release was
+/// signed under, and then has no way to verify it. The operator's own folder is then read as it
+/// is, for its sequence and for the files to compare. The digests still bind those files.
+fn published(state: &TrustState, prior: &SignedUpdateMetadata) -> Result<TargetsMetadata> {
+    let error = match historical(state, prior, clock()?) {
+        Ok(verified) => return Ok(verified.targets),
+        Err(error @ Error::Trust(_)) => error,
+        Err(error) => return Err(error),
+    };
+    let newest = prior.root_chain.last().map_or(Ok(1), |root| {
+        exact_trust::parse_root(root.as_bytes()).map(|(_, root)| root.version)
+    });
+    let newest = newest.map_err(Error::Trust)?;
+    let (_, targets) =
+        exact_trust::parse_targets(prior.targets.as_bytes()).map_err(Error::Trust)?;
+    if newest >= state.root_version
+        || (&targets.domain, &targets.channel) != (&state.domain, &state.channel)
+    {
+        return Err(error);
+    }
+    Ok(targets)
+}
+
 /// Compare the shipped build and the newest runnable release before publishing.
 pub fn mac_saved_states(
     origin: &Path,
@@ -141,9 +165,9 @@ pub fn mac_saved_states(
         let prior: SignedUpdateMetadata =
             serde_json::from_slice(&bounded(head, METADATA_JSON_LIMIT)?)?;
         let config = configuration(installed);
-        let verified = historical(&config.bootstrap.into_trust_state(), &prior, clock()?)?;
-        sequence = Some(verified.targets.sequence);
-        match verify_head(&verified, prior.manifest.as_bytes(), &config.envelope) {
+        let targets = published(&config.bootstrap.into_trust_state(), &prior)?;
+        sequence = Some(targets.sequence);
+        match check_head(&targets, prior.manifest.as_bytes(), &config.envelope) {
             Ok((_, manifest)) => {
                 if check_files(installed, &manifest).is_err() {
                     status = Some("; newest release not compared (installed binary cannot run it)");
@@ -175,7 +199,8 @@ pub fn mac_saved_states(
     Ok((compared, sequence))
 }
 
-/// Serialize writers across sequence reservation and replacement of the head.
+/// Serialize writers across sequence reservation and replacement of the head. `root_chain` is
+/// the one that `sign` publishes.
 pub fn publish_mac(
     origin: &Path,
     resources: &Path,
@@ -184,6 +209,7 @@ pub fn publish_mac(
     sequence: u64,
     manifest: &BundleManifest,
     needs: PlanNeeds,
+    root_chain: &[String],
     sign: impl FnOnce() -> Result<Vec<u8>>,
 ) -> Result<String> {
     let _lock = record::transaction(origin)?;
@@ -193,11 +219,12 @@ pub fn publish_mac(
     if current.is_some_and(|seq| seq >= sequence) {
         return Err(invalid("choose a sequence above the published Mac release"));
     }
-    let signed = sign()?;
     if let Some(head) = record::open(&origin.join("update.json"))? {
-        let prior = serde_json::from_slice(&bounded(head, METADATA_JSON_LIMIT)?)?;
-        check_history(&prior, &serde_json::from_slice(&signed)?)?;
+        let prior: SignedUpdateMetadata =
+            serde_json::from_slice(&bounded(head, METADATA_JSON_LIMIT)?)?;
+        check_history(&prior.root_chain, root_chain)?;
     }
+    let signed = sign()?;
     let blobs = Directory::open(origin)?.ensure("blobs")?;
     for (name, blob) in &manifest.assets {
         let hash = encode_hex(blob.sha256);

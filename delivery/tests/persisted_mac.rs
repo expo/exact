@@ -109,6 +109,7 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
             seq,
             &manifest,
             NEEDS,
+            &[],
             || Ok(signed(&f, seq, &manifest)),
         )
         .unwrap();
@@ -133,6 +134,7 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
         5,
         &manifest,
         NEEDS,
+        &[],
         || panic!("must compare before signing"),
     )
     .unwrap_err();
@@ -238,6 +240,13 @@ fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
     let error = mac_manifest(&installed, &resources).unwrap_err();
     assert!(error.to_string().contains("same delivery.json"), "{error}");
 
+    // A source with an earlier root than the shipped build is not a renewal either.
+    fs::write(&path, boot(2, &renewed)).unwrap();
+    fs::write(resources.join("delivery.json"), boot(1, &shipped)).unwrap();
+    let error = mac_manifest(&mac_build(&path).unwrap(), &resources).unwrap_err();
+    assert!(error.to_string().contains("same delivery.json"), "{error}");
+
+    let signatures = std::cell::Cell::new(0);
     let publish = |sequence: u64, chain: &[&String]| {
         let bytes = signed(&f, sequence, &manifest);
         let mut update: host::SignedUpdateMetadata = serde_json::from_slice(&bytes).unwrap();
@@ -250,7 +259,11 @@ fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
             sequence,
             &manifest,
             NEEDS,
-            || Ok(serde_json::to_vec(&update).unwrap()),
+            &update.root_chain,
+            || {
+                signatures.set(signatures.get() + 1);
+                Ok(serde_json::to_vec(&update).unwrap())
+            },
         )
     };
     publish(1, &[&renewed]).unwrap();
@@ -260,4 +273,64 @@ fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
     );
     let error = publish(3, &[]).unwrap_err();
     assert!(error.to_string().contains("newest roots.json"), "{error}");
+    assert_eq!(signatures.get(), 2, "a refusal must not use up a sequence");
+}
+
+#[test]
+fn a_new_mac_build_follows_a_release_under_an_earlier_root() {
+    let (f, shipped) = setup();
+    let origin = f.dir.path().join("origin");
+    fs::create_dir_all(origin.join("blobs")).unwrap();
+    fs::write(
+        origin
+            .join("blobs")
+            .join(exact_trust::sha256_hex(b"required")),
+        b"required",
+    )
+    .unwrap();
+    let mut prior = f.manifest(&[("plan.bin", b"required"), (VECTORS, b"")]);
+    prior
+        .linked_capabilities
+        .extend(FEATURE_HOSTS[0].plan_files(&prior.assets));
+    let candidate = f.manifest(&[("plan.bin", b"short"), (VECTORS, b"")]);
+
+    let renewed = |version: u64, new_targets: bool| {
+        let mut root = f.root.clone();
+        root.version = version;
+        if new_targets {
+            let public_key = [9; 32];
+            root.targets.keys = vec![exact_trust::PublicKeyEntry {
+                key_id: exact_trust::key_id(&public_key),
+                public_key,
+            }];
+        }
+        String::from_utf8(f.sign(&exact_trust::serialize_root(&root))).unwrap()
+    };
+    for (chain, version, new_targets) in [
+        (vec![], 2, true),
+        (vec![renewed(2, false)], 3, false),
+        (vec![renewed(2, false)], 3, true),
+    ] {
+        let mut update: host::SignedUpdateMetadata =
+            serde_json::from_slice(&signed(&f, 7, &prior)).unwrap();
+        update.root_chain = chain;
+        let head = origin.join("update.json");
+        fs::write(&head, serde_json::to_vec(&update).unwrap()).unwrap();
+        let mut boot = shipped.clone();
+        boot.root_version = version;
+        boot.root_text = renewed(version, new_targets);
+        let check = |candidate: (&BundleManifest, &[u8])| {
+            mac_saved_states(&origin, &boot, b"shipped", candidate, NEEDS)
+        };
+        let (compared, sequence) = check((&prior, b"required")).unwrap();
+        assert_eq!(compared, "shipped build and newest release");
+        assert_eq!(sequence, Some(7));
+
+        // The files of that release still have to be the ones it names.
+        let text = update.manifest.replace("\"schema\"", " \"schema\"");
+        assert_ne!(text, update.manifest);
+        update.manifest = text;
+        fs::write(&head, serde_json::to_vec(&update).unwrap()).unwrap();
+        assert!(check((&candidate, b"short")).is_err());
+    }
 }

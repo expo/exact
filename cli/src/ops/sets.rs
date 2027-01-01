@@ -80,7 +80,7 @@ pub(super) fn run(request: &Request, ios: Option<&dyn PlanCheck>) -> Outcome {
         ),
         findings: r
             .root
-            .and_then(|root| crate::ops::signing::root_warning(&request.cwd, &root))
+            .and_then(|root| crate::ops::signing::root_warning(&request.cwd, &root, true))
             .into_iter()
             .collect(),
         ..Outcome::default()

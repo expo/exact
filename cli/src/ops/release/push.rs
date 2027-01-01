@@ -310,9 +310,13 @@ fn compare(request: &Request, ios: Option<&dyn exact_delivery::prepare::PlanChec
                         revision: exact_delivery::encode_hex(blob.sha256),
                     })
                     .collect(),
-                findings: crate::ops::signing::root_warning(&request.cwd, &receipt.root)
-                    .into_iter()
-                    .collect(),
+                findings: crate::ops::signing::root_warning(
+                    &request.cwd,
+                    &receipt.root,
+                    receipt.release.is_some(),
+                )
+                .into_iter()
+                .collect(),
                 ..Outcome::default()
             }
         }
