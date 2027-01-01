@@ -254,3 +254,28 @@ fn installed_process_keeps_the_exact_program_list_for_dynamic_calls() {
     assert!(types.contains("struct WriteInputOptions"));
     assert!(types.contains(r#"PROCESS_PROGRAMS: &[&str] = &["git", "/usr/bin/node"]"#));
 }
+
+#[test]
+fn a_compiled_unit_call_runs_as_a_send() {
+    let app = crate::diagnostics::App::new();
+    app.write("app.json", r#"{"app":{"id":"test.sums","name":"Sums"},"packages":["local/process"],"grants":["process.run bc"]}"#);
+    for (file, text) in exact_module_schema::local::install::files("process").unwrap() {
+        app.write(&format!("modules/process/{file}"), &text);
+    }
+    let entry = app.write(
+        "app.contract",
+        include_str!("../../../../../modules/schema/src/local/install/process/sums.contract"),
+    );
+    let plan = contract::compile_path(&entry).unwrap();
+    let sent = plan
+        .actions
+        .iter()
+        .flat_map(|action| exact_plan::bytecode::instructions(plan.code(action.body)))
+        .flatten()
+        .any(|instruction| {
+            instruction.op == exact_plan::Opcode::Send
+                && plan.str(exact_plan::StrId(instruction.args[1] as u32))
+                    == "local/process.closeInput"
+        });
+    assert!(sent);
+}
