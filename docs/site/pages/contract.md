@@ -1412,7 +1412,7 @@ A request that follows a form field, such as a search, can live in the root toge
 
 A component can also ask with its own state in three places:
 
-- On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can read the value of `item`, but it cannot use `current(item)`, `pending(item)`, `failed(item)` or `failure(item)`.
+- On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can also [wait for the status of `item`](#read-a-resource), as in `when !pending(item) && !failed(item)`.
 - At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
 
@@ -1479,7 +1479,50 @@ To count late screen updates in a shipped app, declare [`resource frames = exact
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
-On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. `refresh items` there asks again for every open visit of the screen. Another resource of the screen cannot read them in its `when` or arguments. Pass the value as a prop to a component that declares that resource.
+On a screen that a route opens, all of these read the request of that visit. Another open visit of the same screen that waits or has failed does not change them. A resource declared below `items` on the same screen can read them in its `when` and its arguments, also through a `derive`. The requests of a screen run in the order of their declarations, so a resource cannot wait for itself or for one below it (`syntax-child-request-state`).
+
+On such a screen, `refresh items` and `retry items` ask again for the visit whose action runs them, and the other open visits keep their answers. To ask again for every open visit of the screen, write `refresh all items`. `refreshes items` on a mutation of the screen also asks for every open visit, because the write can change what the other pages show. Outside a route's screen, `refresh` asks for the whole resource, with all its rows if it has `for`, and `refresh all` is refused (`syntax-refresh-all`).
+
+This page asks for the author once its article has arrived. Pulling down asks again for this article only, and the author follows when it arrives:
+
+```contract
+type Article = { title: string, author: string }
+
+source getArticle(slug: string) -> Article:
+  url "https://api.example.com/articles/{slug}"
+
+source getAuthor(id: string) -> string:
+  url "https://api.example.com/authors/{id}"
+
+routes nav:
+  home "/" Home
+  article "/articles/:slug" ArticlePage
+
+component App:
+  view:
+    main display="flex" flex-direction="column" height="100vh":
+      outlet
+
+component Home:
+  view:
+    a "Read the guide" href=path("article", "guide")
+
+component ArticlePage:
+  props:
+    slug: string
+  resource article = getArticle(slug)
+  resource author = getAuthor(article.author) when !pending(article) && !failed(article)
+  action reload:
+    refresh article
+  view:
+    scroll flex=1 refresh=reload refreshing=pending(article):
+      if failed(article):
+        text "Could not load the article. Pull down to try again."
+      else:
+        text article.title
+        text (pending(author) ? "Loading the author" : author)
+      a "Read the next article" href=path("article", "next")
+```
 
 A `Failure` keeps at most one string of the server's error body: `reason`, or the field that [`refusal`](#declare-http-sources) names. The app cannot read the other fields from it. To show them, let the server answer an expected refusal with HTTP 200, and declare its fields, each with a default:
 
@@ -1731,12 +1774,13 @@ component App:
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
 - The source takes no `pointer`, `graphql`, `live`, `next` or `socket` line. A `send` or a `keep` resource cannot use it.
 
-**Reuse pictures after a restart or a token change.** In a Linux or Windows app, add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
+**Ask once for each picture.** A web, Linux or Windows app can keep its pictures, so that a row that scrolls back, a restart and a new token need no request. Add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
 
 ```json
 {
   "app": { "id": "org.example.photos", "name": "Photos" },
   "host": {
+    "web": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
     "linux": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
     "windows": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
   }
@@ -1745,9 +1789,14 @@ component App:
 
 - Set `account` to the name of a string state on the root component. Supply the signed-in account's stable, unique ID at launch. The example uses `"one"`. An empty ID clears all saved pictures, even at launch. On sign-out clear the ID, the token and the list together, as in `leave`.
 - List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
-- Use this only for pictures the account may read offline. The app saves the encoded files without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
-- The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest files go first. Development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
-- On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check linux` or `exact check windows` to check the window and sources.
+- Use this only for pictures the account may read offline. The app saves the encoded pictures without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
+- The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest pictures go first.
+- On Linux and Windows, development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
+- On the web, tabs with the same origin and `app.id` share the [browser's store](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage), including development and release builds. Signing out in one tab empties it. Serve the page over HTTPS. `localhost` works too. The browser needs [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) to save pictures.
+- On the web a page that starts with an empty ID also clears the pictures. If your app learns the ID only after it starts, declare the state with `persist`, as in `state userId = "" persist`.
+- A browser can delete what a site stores, for example when the disk is full. Safari does so for a site that [nobody has used in seven days of browsing](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/), and a private window there forgets the pictures on a reload. The page then asks the server again.
+- On the web a reply may also vary on `Origin`. A page reads the `Vary` of another origin only if the server names it in `Access-Control-Expose-Headers`.
+- On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check web`, `exact check linux` or `exact check windows` to check the sources and the window.
 - In a Linux app with an [account partition](sign-in.md), leave out `account`, as in `"pictureCache": { "sources": ["thumb"] }`, and send `{secret:…}` in each source. The app keeps the pictures of the account that signed in and shows them without a connection too. Signing out deletes them.
 
 [Answer a picture](testing.md#answer-a-picture) shows how a test gives the reply.
