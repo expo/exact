@@ -319,6 +319,15 @@ export const roster = {'drawing-label': {view: class {
     box direction="rtl" height=60 gesture="swipe(left)" swipeleft=swiped testId="swipe":
       text count.toString()
 `);
+  names['/tap/'] = app('tap', 'tap', `component App:
+  state across = 0
+  action zoom(e: TapEvent):
+    across = e.offsetX
+  view:
+    column:
+      box width=200 height=80 gesture="tap(taps=2)" dblclick=zoom testId="tap"
+      text across.toString() testId="across"
+`);
   names['/windowed/'] = app('windowed', 'windowed', windowed, '--history', 'document');
   for (const [name, ...parts] of versions) names[`/${name}/`] = app(name, name === 'other' ? 'other' : 'shop', named(...parts));
   const manifest = (name, more) => JSON.stringify({app: {name, id: `org.example.${name}`}, ...more});
@@ -787,6 +796,26 @@ test('a right-to-left swipe yields at the leading edge of its frame', () => besi
     await page.mouse.up();
     expect(await card.textContent()).toBe(count);
   }
+}), 60_000);
+
+test('a tap on a scaled box reads the styles and matrices of its frame', () => beside(async page => {
+  await page.evaluate(async () => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    (await import('/tap/index.js')).mount(frame.contentDocument.body);
+  });
+  const app = page.frameLocator('iframe'), card = app.getByTestId('tap');
+  await card.evaluate(async node => {
+    node.style.cssText += ';transform-origin:0 0;transform:scale(.5)';
+    while (!node.$gestureDetach) await new Promise(requestAnimationFrame);
+  });
+  // Both windows give the same numbers, so those of the importing page refuse to.
+  await page.evaluate(() => {
+    for (const name of ['getComputedStyle', 'DOMMatrix', 'DOMPoint']) window[name] = function () { throw new Error(`${name} of the importing page`); };
+  });
+  const {x, y} = await card.boundingBox();
+  await page.mouse.dblclick(x + 50, y + 20);
+  await until(async () => await app.getByTestId('across').textContent() !== '0', 'the tap');
+  expect(Number(await app.getByTestId('across').textContent())).toBeCloseTo(100, 1);
 }), 60_000);
 
 test('an app in a frame uses the window of the frame', () => beside(async page => {
