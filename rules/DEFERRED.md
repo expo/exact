@@ -269,13 +269,13 @@ than the beta still needs that reason answered.
 - **One TypeScript data actor per session between navigation resets** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
   pending owner ratification, for the session client port. It covers one
-  actor in standalone iOS development apps and standalone macOS apps. The owner
+  actor in standalone iOS and macOS apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
   `exact test` runs it. Under the same waiver the owner released retained
   sources with grant-scoped HTTP and awaited module calls in standalone
   Android APKs built from source.
-  In macOS account apps and iOS account development builds, the owner
-  released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
+  In macOS and iOS account apps, each window can keep an actor with
+  shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
   WebSockets and async iterators under the same waiver. The account host
   retires the actor on a change of login and keeps it across a token refresh.
@@ -286,8 +286,8 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   The owner waiver of 2026-12-23 opens standalone macOS releases, including
   Mac App Store builds, with this reset requirement and secure WebSockets.
-  The owner request of 2027-01-01 covers standalone direct iOS releases
-  without a collection, with the same reset and secure WebSocket requirements.
+  Standalone iOS releases can hold a session actor under the same reset and
+  secure WebSocket requirements, including direct, App Drop and App Store builds.
   Both Apple hosts refuse `delivery.json` because the binary fixes the actor's
   source list and transports. Physical iPhone qualification remains open.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at

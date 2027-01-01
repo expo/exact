@@ -418,11 +418,7 @@ export function count() { return 1 }"#,
     for host in ["ios", "macos"] {
         assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
         let errors = findings(dir, &["check", host, "--release"]);
-        if host == "macos" {
-            assert!(errors.is_empty(), "{errors:?}");
-        } else {
-            assert!(errors.iter().any(|s| s.contains("dataActor")), "{errors:?}");
-        }
+        assert!(errors.is_empty(), "{host}: {errors:?}");
     }
     exact_js_ts_build::Tools::resolve().expect("install the TypeScript build tools");
     manifest(actor.clone());
@@ -438,7 +434,7 @@ export function count() { return 1 }"#,
         ] {
             let check = findings(dir, &[&["check", host][..], mode].concat());
             let build = findings(dir, &[&["build", host, "--plan"][..], mode].concat());
-            if mode == ["--release"] || host == "macos" && mode[0] == "--release" {
+            if mode[0] == "--release" || host == "ios" && mode == ["--profile", "app-drop"] {
                 assert!(check.is_empty() && build.is_empty(), "{check:?} {build:?}");
                 continue;
             }
@@ -777,6 +773,22 @@ fn seeded_data_actor_socket() {
             &["check", "ios", "--release"][..],
             &["check", "macos", "--release"],
             &["build", "ios", "--release", "--plan"],
+            &[
+                "build",
+                "ios",
+                "--release",
+                "--plan",
+                "--profile",
+                "app-store",
+            ],
+            &[
+                "build",
+                "ios",
+                "--release",
+                "--plan",
+                "--profile",
+                "app-drop",
+            ],
             &["build", "macos", "--release", "--plan"],
             &[
                 "build",
@@ -799,7 +811,7 @@ fn seeded_data_actor_socket() {
                 );
             } else {
                 assert!(out.findings.is_empty(), "{:?}", out.findings);
-                if args.contains(&"app-store") {
+                if args.contains(&"macos") && args.contains(&"app-store") {
                     let plan = &out.result;
                     assert!(
                         plan["entitlements"]

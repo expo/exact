@@ -25,6 +25,8 @@ mod links;
 mod password;
 #[path = "account_simulator/reply.rs"]
 mod reply;
+#[path = "account_simulator/actor_release.rs"]
+mod actor_release;
 #[path = "account_simulator/scenes.rs"]
 mod scenes;
 #[path = "account_simulator/scroller.rs"]
