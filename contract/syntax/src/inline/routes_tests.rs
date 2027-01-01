@@ -269,7 +269,7 @@ fn a_refused_visit_request_keeps_no_partial_inputs() {
             r#"state query = ""
   resource hits = lookup(query, later) as shape string
   resource later = read() as shape string"#,
-            "earlier resource of this visit",
+            "declare `later` above `hits`",
         ),
         (
             r#"resource item = read() as shape string
