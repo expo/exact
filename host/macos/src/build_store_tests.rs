@@ -24,6 +24,57 @@ fn the_store_profile_refuses_a_process_grant() {
 }
 
 #[test]
+fn only_reachable_model_downloads_need_network_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let options = crate::MacosBuildOptions {
+        profile: Some(exact_toolchain_api::DistributionProfile::AppStore),
+        release: true,
+        ..Default::default()
+    };
+    let manifest = serde_json::json!({
+        "app":{"id":"org.example.gallery","name":"Gallery"},
+        "categories":["productivity"],
+        "worlds":{"world":"exact-game-model-preview"}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    for (host, call, downloads) in [
+        (
+            "macos",
+            r#"loadModel("world", "stage", "https://example.org/fox.glb")"#,
+            true,
+        ),
+        (
+            "ios",
+            r#"loadModel("world", "stage", "https://example.org/fox.glb")"#,
+            false,
+        ),
+        ("macos", r#"unloadModel("world", "stage")"#, false),
+    ] {
+        let source = format!(
+            r#"type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  mutation shown as shape bool
+  action preview:
+    if page.platform == "{host}":
+      send shown = {call}
+  view:
+    column:
+      canvas surface=world() width=100 height=100
+      button "Preview" press=preview
+"#
+        );
+        fs::write(app.join("app.contract"), source).unwrap();
+        let mut result = serde_json::json!({});
+        super::record_signing_plan(&mut result, app, &options, false, &mut vec![]).unwrap();
+        let keys = result["entitlements"].as_str().unwrap();
+        assert_eq!(keys.contains("network.client"), downloads, "{keys}");
+        assert!(!keys.contains("network.server"), "{keys}");
+    }
+}
+
+#[test]
 fn store_sandbox_uses_only_the_app_grants_and_selected_features() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
@@ -56,19 +107,6 @@ fn store_sandbox_uses_only_the_app_grants_and_selected_features() {
         "{plain}"
     );
     assert_eq!(plain.matches("<key>").count(), 1);
-    for (call, downloads) in [
-        (
-            r#"loadModel("world", "stage", "https://example.org/fox.glb")"#,
-            true,
-        ),
-        (r#"unloadModel("world", "stage")"#, false),
-    ] {
-        let action =
-            format!("  mutation shown as shape bool\n  action preview:\n    send shown = {call}\n");
-        let keys = plan(vec![], &action, r#"button "Preview" press=preview"#);
-        assert_eq!(keys.contains("network.client"), downloads, "{keys}");
-        assert!(!keys.contains("network.server"), "{keys}");
-    }
     let files = plan(vec![], "", "input type=\"file\" aria-label=\"Open\"");
     assert!(files.contains("files.user-selected.read-write"));
     assert_eq!(files.matches("<key>").count(), 2);
