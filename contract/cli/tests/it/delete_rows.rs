@@ -254,6 +254,55 @@ fn a_hand_written_swipes_content_in_an_if_is_the_grouped_row() {
     }
 }
 
+/// A scroll's class moves the row's insets to the scroll only where one of its arms sets a
+/// leading padding, as the same attributes written on the scroll do.
+#[test]
+fn a_hand_written_swipes_class_is_read_as_its_own_attributes() {
+    let tree = |attrs: &str| {
+        let list = WRITTEN.replacen("scroll ", &format!("scroll {attrs} "), 1);
+        let styles = "style Surface\n  background-color=\"transparent\"\nstyle Round = Surface with\n  border-radius=4\nstyle Padded\n  padding-left=8\nstyle Block\n  padding=\"2px 8px\"\nstyle Logical\n  padding-inline=8\nstyle Inner = Padded with\n  opacity=1\nstyle Trailing\n  padding-right=8\n\n";
+        let r = boot_source(&format!("{styles}{}", app(&list)));
+        let k = r.kernel();
+        let mut nodes = Vec::new();
+        let mut stack = vec![id(&r, "root").unwrap()];
+        while let Some(node) = stack.pop() {
+            let node = k.node(node).unwrap();
+            nodes.push(format!("{:?} {:?}", node.frame, node.style));
+            stack.extend(node.children());
+        }
+        let x = |t: &str| k.node(id(&r, t).unwrap()).unwrap().frame.x;
+        (nodes, x("title-1") - x("title-plain"))
+    };
+    for (class, own, leads) in [
+        ("Surface", "background-color=\"transparent\"", false),
+        (
+            "Round",
+            "background-color=\"transparent\" border-radius=4",
+            false,
+        ),
+        (
+            "(opened == \"\" ? Surface : none)",
+            "background-color=(opened == \"\" ? \"transparent\" : none)",
+            false,
+        ),
+        ("Trailing", "padding-right=8", false),
+        ("Padded", "padding-left=8", true),
+        ("Block", "padding=\"2px 8px\"", true),
+        ("Logical", "padding-inline=8", true),
+        ("Inner", "padding-left=8 opacity=1", true),
+        (
+            "(opened == \"\" ? Surface : Padded)",
+            "background-color=(opened == \"\" ? \"transparent\" : none) padding-left=(opened == \"\" ? none : 8)",
+            true,
+        ),
+    ] {
+        let (classed, offset) = tree(&format!("class={class}"));
+        let (written, _) = tree(own);
+        assert!(classed == written, "class={class} is not {own}");
+        assert!(leads || offset == 0.0, "class={class}: the label is {offset} off");
+    }
+}
+
 #[test]
 fn a_cells_delete_is_its_swipe() {
     let mut r = boot("list flex=1\n  for n in notes key=n.id\n    row id=`own-${n.id}` delete=remove(n.id) testId=`note-${n.id}`\n      text n.title");
