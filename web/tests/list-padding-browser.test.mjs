@@ -484,11 +484,19 @@ for (const height of [0, 300]) {
   state result = ""
   action done(status: string):
     result = status
+  action jump:
+    result = ""
+    scrollIntoView("rows", 40, behavior="instant", then=done)
+  action glide:
+    result = ""
+    scrollIntoView("rows", 60, offset=0, behavior="smooth", then=done)
   action restore(key: number, by: number):
     result = ""
     scrollIntoView("rows", key, offset=by, behavior="instant", then=done)
   view:
     column width=390:
+      button "Jump" press=jump
+      button "Glide" press=glide
       button "Zero" press=restore(40, 0)
       button "Within" press=restore(40, 7)
       button "Beyond" press=restore(40, 300)
@@ -504,8 +512,23 @@ for (const height of [0, 300]) {
           await page.goto('about:blank');
           await page.goBack();
         }
-        if (!height) await page.evaluate(() => { document.documentElement.style.scrollPaddingTop = '20px'; });
+        if (!height) await page.evaluate(visit => {
+          document.documentElement.style.scrollPaddingTop = '20px';
+          // Body overflow applies to the viewport.
+          if (visit === 'reload') document.body.style.cssText = 'height:300px;overflow:hidden';
+          if (visit === 'back') {
+            // A static wrapper cannot scroll an absolutely positioned list.
+            const style = document.head.appendChild(document.createElement('style'));
+            style.textContent = `
+              :has(> #rows) { position: static !important; display: block !important; height: 40px; overflow: auto }
+              #rows { position: absolute !important; top: 200px }`;
+          }
+        }, visit);
         expect(await page.locator('[data-testid^="row-"]').count()).toBe(80);
+        await page.getByRole('button', {name: 'Jump'}).evaluate(button => button.click());
+        await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+        expect(height ? await place(page, 40) : await page.getByTestId('row-40').evaluate(row =>
+          row.getBoundingClientRect().top)).toBe(25);
         for (const [name, offset] of [['Zero', 0], ['Within', 7], ['Beyond', 300], ['End', null]]) {
           await page.getByRole('button', {name}).evaluate(button => button.click());
           await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
@@ -521,6 +544,14 @@ for (const height of [0, 300]) {
           else expect([position, edge], visit + name).toEqual([40 * 106 + offset, 6 - offset]);
           expect(await page.getByTestId('result').textContent()).toBe('arrived');
         }
+      }
+      if (!height) {
+        await page.getByRole('button', {name: 'Glide'}).evaluate(button => {
+          button.click();
+          document.querySelector('[data-testid=row-60]').remove();
+        });
+        await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+        expect(await page.getByTestId('result').textContent()).toBe('removed');
       }
     });
 }

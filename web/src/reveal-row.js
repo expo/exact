@@ -10,7 +10,8 @@ function seek([id,item,block,inline,behavior,,offset],key){
     const asked={block:block??'start',inline:inline??'nearest',behavior:behavior??'auto'};
     if(!state){
       let target=node.dataset.exactList==='true'&&[...node.children].find(child=>match(child.dataset.k));
-      if(!target)return/*development{*/ console.warn(`scrollIntoView: ${id} has no row ${expected}. Pass the id of a virtualized list and the key of one of its rows.`)/*}else{*//*}development*/;/*offset{*/
+      if(!target)return/*development{*/ console.warn(`scrollIntoView: ${id} has no row ${expected}. Pass the id of a virtualized list and the key of one of its rows.`)/*}else{*//*}development*/;
+      /*results{*//*offset{*/const row=target;/*}else{*//*}offset*//*}else{*//*}results*//*offset{*/
       let saved,page;
       if(offset!=null){
         const style=getComputedStyle(node);
@@ -19,8 +20,13 @@ function seek([id,item,block,inline,behavior,,offset],key){
         let scroller=node;
         if(!across&&node.scrollHeight<=node.clientHeight){
           const parent=p=>p.assignedSlot??p.parentElement??p.getRootNode().host;
-          for(let p=parent(node);p;p=parent(p)){
-            if(p===document.scrollingElement||p.scrollHeight>p.clientHeight&&/auto|scroll|hidden/.test(getComputedStyle(p).overflowY)){
+          let {position}=style;
+          for(let p=parent(node);p&&position!=='fixed';p=parent(p)){
+            const outer=getComputedStyle(p),root=p===document.scrollingElement;
+            if(position==='absolute'&&outer.position==='static'&&!root)continue;
+            position=outer.position;
+            if(!root&&p===document.body&&getComputedStyle(document.documentElement).overflowY==='visible')continue;
+            if(root||p.scrollHeight>p.clientHeight&&/auto|scroll|hidden/.test(outer.overflowY)){
               scroller=p;
               break;
             }
@@ -41,7 +47,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
         }
       }
       /*}else{*//*}offset*//*results{*/
-      beginReveal(()=>revealAims(target,asked.block,asked.inline/*offset{*/,saved/*}else{*//*}offset*/));/*}else{*//*}results*/
+      beginReveal(()=>/*offset{*/saved&&!revealShown(row)?null:/*}else{*//*}offset*/revealAims(target,asked.block,asked.inline/*offset{*/,saved/*}else{*//*}offset*/));/*}else{*//*}results*/
       /*offset{*/if(!page)/*}else{*//*}offset*/target.scrollIntoView(asked);
       /*offset{*/if(saved)target.scrollTo({...saved,behavior:asked.behavior});/*}else{*//*}offset*/
       return;
