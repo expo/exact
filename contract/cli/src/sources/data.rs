@@ -536,15 +536,14 @@ impl Loader<'_, '_> {
         let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
         if !compiled {
             let shared = imported.is_some_and(|b| b.shared_session);
-            let android_actor = shared && target == Some("android");
             if let Some(m) = file
                 .modules
                 .iter()
-                .find(|m| (android_actor || streams(m)) && (read(&m.declared) || read(WHOLE)))
+                .find(|m| streams(m) && (read(&m.declared) || read(WHOLE)))
             {
                 if shared {
                     let message = if target == Some("android") {
-                        format!("To call `{}` from `{name}` on Android, use Contract or remove dataActor from app.json.", m.declared)
+                        format!("To read the stream `{}` from `{name}` on Android, use a Contract resource or remove dataActor from app.json.", m.declared)
                     } else {
                         format!("To read the stream `{}` from `{name}` in app.ts on iOS or macOS, use a standalone app without collections.", m.declared)
                     };
@@ -916,6 +915,7 @@ fn imported(
                 && !spec.starts_with("node:")
                 && spec != exact_js_admit::CONVEX
                 && spec != exact_js_admit::CONVEX_STORAGE
+                && spec != exact_js_admit::CONVEX_COOKIE
             {
                 let key = (dir.to_path_buf(), spec.clone());
                 if bindings.star {
