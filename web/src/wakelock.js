@@ -36,6 +36,11 @@ if(navigator.wakeLock){
       for(const node of root.querySelectorAll(holder)){
         if(full&&!inside(full,node)&&!node.closest('dialog:modal'))continue;
         if(node.closest('/*covered*/'))continue;
+        /*split{*/
+        // A list below the top route can still be visible beside its detail.
+        const pane=node.closest('[data-route-top=false]');
+        if(pane&&getComputedStyle(pane).visibility==='hidden')continue;
+        /*}else{*//*}split*/
         if(node.checkVisibility?.({visibilityProperty:true})??(node.getClientRects().length&&getComputedStyle(node).visibility==='visible')){
           if(!request)take();
           return;
@@ -57,7 +62,7 @@ if(navigator.wakeLock){
   changes.observe(root,{subtree:true,childList:true,attributeFilter:['data-exact-wakelock','class','style','hidden','inert','open','data-route-pane','data-route-top','data-route-modal','data-route-sheet','navigationpresentation']});
   // A host can hide its mount from outside the app, across a shadow boundary.
   for(let n=root;n=n.parentElement??n.getRootNode().host;){
-    changes.observe(n,{attributeFilter:['hidden','style','class']});
+    changes.observe(n,{attributeFilter:['hidden','style','class','open']});
   }
   document.addEventListener('visibilitychange',settle);
   document.addEventListener('fullscreenchange',settle);

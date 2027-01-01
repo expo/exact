@@ -942,8 +942,7 @@ pub(crate) fn idempotent_inline_install(script: Script) -> String {
     )
 }
 
-pub(crate) const REL_ERROR: &str =
-    r#"On a tab button, omit `rel` or choose "", "search" or "search action"."#;
+pub(crate) const REL_ERROR: &str = r#"On a tab button, omit `rel`, leave it empty or use "search" with optional "action" in any order. Repeated words count once."#;
 
 /// HTML buttons have no link types. Only a button with role="tab" can carry `rel` in Contract.
 pub(crate) fn relation(rel: Option<&str>) -> Result<String, String> {

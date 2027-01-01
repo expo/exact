@@ -1008,6 +1008,8 @@ fn tab_rel_only_accepts_known_words_and_never_reaches_a_button() {
         r#""""#,
         r#""Search""#,
         r#""search action""#,
+        r#""action search""#,
+        r#""search action action""#,
         r#"(on ? "search action" : "")"#,
     ] {
         let html = page(value).unwrap();
@@ -1021,7 +1023,30 @@ fn tab_rel_only_accepts_known_words_and_never_reaches_a_button() {
         assert!(!button.contains(" rel="), "{button}");
     }
     for value in [r#""action""#, r#""search other""#, r#"(on ? "other" : "")"#] {
-        assert!(page(value).unwrap_err().contains("rel"));
+        let why = page(value).unwrap_err();
+        assert!(why.contains("rel") && why.contains("any order"), "{why}");
+    }
+}
+
+#[test]
+fn return_presses_reaches_the_container_around_a_slot() {
+    let source = r#"component App:
+  view:
+    column:
+      Frame():
+        button "Add"
+      Frame():
+        link "Open" href="https://example.org/"
+component Frame:
+  slot
+  view:
+    row -exact-return-presses="descendants":
+      children
+"#;
+    for value in ["descendants", "none"] {
+        let source = source.replace("descendants", value);
+        let html = crate::expr_tests::build(&source).unwrap();
+        assert!(html.contains("<button") && html.contains("<a href="));
     }
 }
 

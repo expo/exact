@@ -90,6 +90,8 @@ beforeAll(async () => {
   const fluid = split.replace('width=(wide ? 800 : 400)', 'width="100%" wakelock="screen"');
   const wake = source.replaceAll('orientationlock=', 'wakelock=')
     .replace('"landscape"', '"screen"').replace('"portrait"', '"screen"').replace('"portrait-primary"', '"none"');
+  const splitWake = wake.replace('home "/" Home\n  detail', 'home "/" split Home width=280 minWidth=600:\n    detail')
+    .replace('text "Clip"', 'text "Clip" visibility="visible"');
   const toggle = `component App:
   state on = false
   derive request = on ? "screen" : "none"
@@ -103,7 +105,7 @@ beforeAll(async () => {
   const stacked = wake.replace('modal Sheet', 'modal Sheet:\n    next "/sheet/next" modal Detail')
     .replace('    close: action', '    close: action\n    open: action(string)')
     .replace('      button "done"', '      button "next" press=open("/sheet/next")\n      button "done"');
-  for (const [name, contract] of [['toggle', toggle], ['stacked', stacked], ['wake', wake], ['app', source], ['split', split], ['fluid', fluid]]) {
+  for (const [name, contract] of [['splitWake', splitWake], ['toggle', toggle], ['stacked', stacked], ['wake', wake], ['app', source], ['split', split], ['fluid', fluid]]) {
     mkdirSync(join(work, name));
     writeFileSync(join(work, name, 'app.contract'), contract);
     writeFileSync(join(work, name, 'app.json'), '{"app":{"name":"Turn","id":"org.example.turn"}}');
@@ -244,7 +246,7 @@ test.serial('an embedded app asks only while the element in full screen shows it
     await page.route('https://app.test/**', route => {
       const path = new URL(route.request().url()).pathname;
       return path === '/'
-        ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><video></video><section><article style="width:800px"><div></div></article></section><button>show</button>' })
+        ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><video></video><section><details open><dialog open><article style="width:800px"><div></div></article></dialog></details></section><button>show</button>' })
         : route.fulfill({ path: join(site, path) });
     });
     await page.addInitScript(phone);
@@ -262,14 +264,25 @@ test.serial('an embedded app asks only while the element in full screen shows it
       await page.waitForFunction(name => document.fullscreenElement?.localName === name, name);
     };
     const leave = () => page.evaluate(() => document.exitFullscreen());
+    for (const tag of ['details', 'dialog']) {
+      const host = page.locator(tag);
+      await host.evaluate(node => { node.open = false; });
+      await log();
+      expect(await page.evaluate(() => wakes.at(-1))).toStartWith('release');
+      await host.evaluate(node => { node.open = true; });
+      await log();
+      expect(await page.evaluate(() => wakes.at(-1))).toStartWith('screen');
+    }
     await page.evaluate(() => { document.querySelector('section').hidden = true; });
     await log();
-    expect(await page.evaluate(() => wakes.splice(0))).toEqual(['screen1', 'release1']);
+    expect(await page.evaluate(() => wakes.splice(0))).toEqual([
+      'screen1', 'release1', 'screen2', 'release2', 'screen3', 'release3',
+    ]);
     await page.evaluate(() => { document.querySelector('section').hidden = false; });
     await log();
     await show('video');
     expect(await log()).toEqual([]);
-    expect(await page.evaluate(() => wakes)).toEqual(['screen2', 'release2']);
+    expect(await page.evaluate(() => wakes)).toEqual(['screen4', 'release4']);
     await leave();
     await show('section');
     expect(await log()).toEqual(['landscape']);
@@ -281,7 +294,7 @@ test.serial('an embedded app asks only while the element in full screen shows it
     expect(await log()).toEqual(['unlock']);
     await leave();
     await page.evaluate(() => app.destroy());
-    expect(await page.evaluate(() => wakes)).toEqual(['screen2', 'release2', 'screen3', 'release3']);
+    expect(await page.evaluate(() => wakes)).toEqual(['screen4', 'release4', 'screen5', 'release5']);
   } finally {
     await page.close();
   }
@@ -362,6 +375,15 @@ test('visible holders share a screen wake lock across routes and visibility chan
   await page.evaluate(() => show('visible'));
   expect(await log()).toEqual(['screen4']);
 }, display, 'wake'));
+
+test('a visible child cannot keep a covered split pane awake', () => open(async ({ page, press, log }) => {
+  await press('detail');
+  await page.getByText('Detail page').waitFor();
+  expect(await log()).toEqual(['screen1', 'release1']);
+  await press('widen');
+  await page.getByText('Caption').waitFor();
+  expect(await log()).toEqual(['screen2']);
+}, display, 'splitWake'));
 
 test('a late wake grant cannot outlive its request or release the next one', () => open(async ({ page, press, log }) => {
   await press('none');

@@ -47,8 +47,12 @@ impl BoxScript {
     }
 
     pub(crate) fn script(&self, plan: &Plan, root: &str, live: bool, more: &str) -> String {
-        let source = self
-            .source
+        let source = crate::routes::select_template(
+            self.source,
+            "split",
+            crate::routes::split::selected(plan),
+        );
+        let source = source
             .replace("/*root*/null", root)
             .replace("/*covered*/", &crate::output::covered_under_modals(plan))
             .replace("/*added*/", &(pick(live, self.added).to_owned() + more));
