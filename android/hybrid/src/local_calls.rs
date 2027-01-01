@@ -126,35 +126,6 @@ fn unavailable() -> Reply {
     Reply::Called(Err(failed(None)))
 }
 
-#[cfg(feature = "data-actor")]
-fn signed_out(plan: &exact_plan::Plan, reply: &Reply) -> bool {
-    use exact_plan::Value;
-    let Reply::Called(Ok(bytes)) = reply else {
-        return false;
-    };
-    let Ok(Value::Record(values)) = Value::from_bytes(bytes) else {
-        return false;
-    };
-    let Some(source) = plan
-        .sources
-        .iter()
-        .find(|s| plan.str(s.name) == "exactSignOut")
-    else {
-        return false;
-    };
-    // The app chooses which outcome fields to expose. A cancelled sign-out
-    // has a message and is retryable even if it omits both ok and code.
-    let field = |name| values.get(plan.field_index(source.ty, name)?);
-    if let Some(ok) = field("ok") {
-        return *ok == Value::Bool(true);
-    }
-    if let Some(code) = field("code") {
-        return code.as_str() == Some("signed_out");
-    }
-    field("retryable") != Some(&Value::Bool(true))
-        && field("message").is_none_or(|v| v.as_str() == Some(""))
-}
-
 /// The app reads `code` from the failure, or `error` without one. A reason can follow the code
 /// after a space.
 fn failed(failure: Option<&str>) -> CallFailure {
@@ -189,7 +160,10 @@ fn subject_first(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
 #[cfg(feature = "ibex-carrier")]
 pub(crate) const READERS: bool = cfg!(all(
     feature = "app-modules",
-    any(not(exact_core_product), exact_script_streams)
+    any(
+        exact_script_streams,
+        not(any(target_os = "android", exact_core_product))
+    )
 ));
 
 #[cfg(feature = "ibex-carrier")]
@@ -807,7 +781,10 @@ impl Session {
             return Some(Verdict::Accepted);
         }
         #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
-        #[cfg(any(not(exact_core_product), exact_script_streams))]
+        #[cfg(any(
+            exact_script_streams,
+            not(any(target_os = "android", exact_core_product))
+        ))]
         {
             if let Some(actor) = &mut self.data_actor {
                 if actor.awaits(&self.engine, id) {
@@ -892,7 +869,10 @@ impl Session {
             self.engine.sync_auth_fence();
             if actor.awaits(&self.engine, id) {
                 let result = match bytes {
-                    #[cfg(any(not(exact_core_product), exact_script_streams))]
+                    #[cfg(any(
+                        exact_script_streams,
+                        not(any(target_os = "android", exact_core_product))
+                    ))]
                     Ok(_) if actor.reading(id) => Ok(exact_plan::Value::list(vec![]).to_bytes()),
                     Ok(reply) if reply.is_empty() => {
                         Err(failed(Some("targetGone the screen that asked has gone")))
@@ -945,6 +925,21 @@ impl Session {
         }
         #[cfg(any(exact_restoration_state, not(exact_core_product)))]
         let bytes = self.name_window_account(kind, bytes);
+        // The account provider prefixes the app's chosen record with its own success bit.
+        #[cfg(feature = "data-actor")]
+        let bytes = if kind == Kind::SignOut && self.data_actor.is_some() {
+            bytes.and_then(|bytes| {
+                let [1, ok @ 0..=1, answer @ ..] = bytes.as_slice() else {
+                    return Err(None);
+                };
+                if *ok == 1 {
+                    self.end_account_client();
+                }
+                Ok(answer.to_vec())
+            })
+        } else {
+            bytes
+        };
         self.resume_local_call(id, cap, kind, bytes.map_err(failed), now_ms)
     }
 
@@ -987,13 +982,6 @@ impl Session {
         // Each reply can start a request in its own `then` action, even when
         // another sign-in or sign-out is already waiting.
         let changed = matches!(kind, Kind::AccountChange | Kind::SignOut);
-        #[cfg(feature = "data-actor")]
-        if kind == Kind::SignOut
-            && self.data_actor.is_some()
-            && signed_out(self.engine.plan(), &reply)
-        {
-            self.end_account_client();
-        }
         if changed && self.engine.account_seal().is_some() {
             self.engine.enable_accounts();
         }

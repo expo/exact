@@ -375,3 +375,26 @@ fn a_disconnected_worker_refuses_the_module_reply() {
     assert!(!session.complete_local_call(ticket, None, 1));
     assert!(session.data_actor.as_ref().unwrap().worker.is_none());
 }
+
+#[cfg(not(exact_no_actor_modules))]
+impl Actor {
+    /// Leave the next pull in the owner's inbox after its worker has gone.
+    pub(crate) fn disconnect_after_pull(&mut self, cancelled: bool) {
+        let worker = self.worker.as_mut().unwrap();
+        let batch = worker.events.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            matches!(&batch[..], [Event::Request(_, request, _)] if request.operation == exact_js_ibex::carrier::NEXT)
+        );
+        if cancelled {
+            worker.operations.clear();
+        }
+        let (tx, events) = mpsc::channel();
+        tx.send(batch).unwrap();
+        worker.events = events;
+        worker.jobs = mpsc::channel().0;
+    }
+
+    pub(crate) fn has_worker(&self) -> bool {
+        self.worker.is_some()
+    }
+}

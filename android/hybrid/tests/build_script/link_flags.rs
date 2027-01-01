@@ -63,7 +63,10 @@ fn a_release_core_keeps_open_reads_for_the_apps_that_have_them() {
 
 #[test]
 fn script_readers_need_both_bytecode_and_a_module_stream() {
-    let line = super::BUILD
+    let (shared, _) = super::BUILD
+        .split_once("if [ \"$use_core\" = 1 ] && [ \"$dev_host$has_delivery$has_collection\"")
+        .unwrap();
+    let line = shared
         .lines()
         .find(|line| line.contains("--cfg exact_script_streams"))
         .unwrap();

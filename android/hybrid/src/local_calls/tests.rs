@@ -383,10 +383,7 @@ mod actor_streams {
                 .unwrap();
                 (
                     contract
-                        .replace(
-                            "routes nav:",
-                            "type Outcome = { code: string, ok: bool }\nroutes nav:",
-                        )
+                        .replace("routes nav:", "type Outcome = {}\nroutes nav:")
                         .replace(
                             "mutation saved",
                             "mutation ended as shape Outcome\n  mutation saved",
@@ -515,9 +512,9 @@ export { count, collect,"#,
             press(&mut session);
             let bytes = session.take_local_calls();
             let id = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
-            let code = if ok { "signed_out" } else { "cancelled" };
-            let result = Value::record(vec![Value::str(code), Value::Bool(ok)]);
-            assert!(session.complete_local_call(id, Some(result.to_bytes()), 3));
+            let mut result = Value::Bool(ok).to_bytes();
+            result.extend(Value::record(vec![]).to_bytes());
+            assert!(session.complete_local_call(id, Some(result), 3));
             assert_eq!(
                 session.take_local_calls(),
                 if ok { revoked(old) } else { vec![] }
@@ -572,6 +569,22 @@ export { count, collect,"#,
         wake(&mut session);
         shown(&session, "Echo: one");
         assert_eq!(session.take_local_calls(), revoked(old));
+    }
+
+    #[test]
+    fn a_disconnect_while_answering_a_pull_ends_the_client() {
+        for cancelled in [false, true] {
+            let (mut session, wake) = open(Scenario::Collect);
+            let old = first_sample(&mut session);
+            assert!(session.answer_local_call(old, Ok(vec![]), 3));
+            session
+                .data_actor
+                .as_mut()
+                .unwrap()
+                .disconnect_after_pull(cancelled);
+            wake(&mut session);
+            assert!(!session.data_actor.as_ref().unwrap().has_worker());
+        }
     }
 
     #[test]

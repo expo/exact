@@ -83,7 +83,10 @@ enum Event {
 }
 
 #[cfg(not(exact_no_actor_modules))]
-#[cfg(any(not(exact_core_product), exact_script_streams))]
+#[cfg(any(
+    exact_script_streams,
+    not(any(target_os = "android", exact_core_product))
+))]
 struct Reader {
     terminal: Option<Result<Vec<u8>, CallFailure>>,
     open: u64,
@@ -93,16 +96,28 @@ struct Reader {
 
 #[cfg(not(exact_no_actor_modules))]
 struct ModuleTicket {
+    #[cfg(all(
+        any(target_os = "android", exact_core_product),
+        not(exact_script_streams)
+    ))]
+    operation: ActorOperation,
+    #[cfg(any(
+        exact_script_streams,
+        not(any(target_os = "android", exact_core_product))
+    ))]
     // A Kotlin lease survives between pulls, when no promise needs a reply.
     operation: Option<ActorOperation>,
-    #[cfg(any(not(exact_core_product), exact_script_streams))]
+    #[cfg(any(
+        exact_script_streams,
+        not(any(target_os = "android", exact_core_product))
+    ))]
     reader: Option<Box<Reader>>,
     realm: u64,
 }
 
 #[cfg(all(
     not(exact_no_actor_modules),
-    exact_core_product,
+    any(target_os = "android", exact_core_product),
     not(exact_script_streams)
 ))]
 const _: () =
@@ -110,7 +125,10 @@ const _: () =
 
 #[cfg(all(
     not(exact_no_actor_modules),
-    any(not(exact_core_product), exact_script_streams)
+    any(
+        exact_script_streams,
+        not(any(target_os = "android", exact_core_product))
+    )
 ))]
 fn cancel_read(operation: ActorOperation) -> Job {
     Job::Completed(
@@ -229,7 +247,10 @@ struct Worker {
 impl Worker {
     #[cfg(all(
         not(exact_no_actor_modules),
-        any(not(exact_core_product), exact_script_streams)
+        any(
+            exact_script_streams,
+            not(any(target_os = "android", exact_core_product))
+        )
     ))]
     fn advance_reader(
         &mut self,
@@ -237,9 +258,9 @@ impl Worker {
         request: &LocalRequest,
         calls: &mut LocalCalls,
         revoked: &mut Vec<u64>,
-    ) {
+    ) -> Result<(), mpsc::SendError<Job>> {
         let Some(open) = crate::local_calls::reader_number(request) else {
-            return;
+            return Ok(());
         };
         let close = request.operation == exact_js_ibex::carrier::CLOSE;
         let Some((&id, current)) = self.operations.iter_mut().find(|(_, t)| {
@@ -248,10 +269,10 @@ impl Worker {
             // The last caller can leave while the worker processes a sample.
             if !close {
                 if let Some(operation) = ticket.operation {
-                    let _ = self.jobs.send(cancel_read(operation));
+                    self.jobs.send(cancel_read(operation))?;
                 }
             }
-            return;
+            return Ok(());
         };
         if close {
             self.operations.remove(&id);
@@ -259,12 +280,13 @@ impl Worker {
         } else if let Some(result) = current.reader.as_mut().and_then(|r| r.terminal.take()) {
             self.operations.remove(&id);
             if let Some(operation) = ticket.operation {
-                let _ = self.jobs.send(Job::Completed(operation, result));
+                self.jobs.send(Job::Completed(operation, result))?;
             }
         } else {
             current.operation = ticket.operation;
             calls.pull_reader(id);
         }
+        Ok(())
     }
 
     fn start(&mut self, host: &Host, spawn: impl FnOnce(&Self, Idle) -> std::io::Result<()>) {
@@ -496,7 +518,10 @@ impl Actor {
             false
         });
         #[cfg(not(exact_no_actor_modules))]
-        #[cfg(any(not(exact_core_product), exact_script_streams))]
+        #[cfg(any(
+            exact_script_streams,
+            not(any(target_os = "android", exact_core_product))
+        ))]
         {
             worker.operations.retain(|id, ticket| {
                 if let Some(reader) = &ticket.reader {
@@ -549,11 +574,20 @@ impl Actor {
                 }
                 #[cfg(not(exact_no_actor_modules))]
                 Event::Request(ticket, request, activation) => {
-                    #[cfg(any(not(exact_core_product), exact_script_streams))]
+                    #[cfg(any(
+                        exact_script_streams,
+                        not(any(target_os = "android", exact_core_product))
+                    ))]
                     {
                         use exact_js_ibex::carrier::{CLOSE, NEXT};
                         if matches!(request.operation.as_str(), NEXT | CLOSE) {
-                            worker.advance_reader(ticket, &request, _calls, &mut self.revoked);
+                            if worker
+                                .advance_reader(ticket, &request, _calls, &mut self.revoked)
+                                .is_err()
+                            {
+                                self.close(engine);
+                                return true;
+                            }
                             continue;
                         }
                         // The loop can close in the turn that opened it. No caller remains
@@ -664,7 +698,10 @@ impl Actor {
         true
     }
 
-    #[cfg(any(not(exact_core_product), exact_script_streams))]
+    #[cfg(any(
+        exact_script_streams,
+        not(any(target_os = "android", exact_core_product))
+    ))]
     pub(crate) fn reading(&self, id: u64) -> bool {
         self.worker
             .as_ref()
@@ -672,7 +709,10 @@ impl Actor {
             .is_some_and(|t| t.reader.is_some())
     }
 
-    #[cfg(any(not(exact_core_product), exact_script_streams))]
+    #[cfg(any(
+        exact_script_streams,
+        not(any(target_os = "android", exact_core_product))
+    ))]
     pub(crate) fn sample(
         &mut self,
         engine: &mut CoreEngine,
@@ -710,7 +750,10 @@ impl Actor {
             return false;
         };
         // A provider may finish while the script still holds its last sample.
-        #[cfg(any(not(exact_core_product), exact_script_streams))]
+        #[cfg(any(
+            exact_script_streams,
+            not(any(target_os = "android", exact_core_product))
+        ))]
         if let Some(call) = worker.operations.get_mut(&ticket) {
             if call.operation.is_none() {
                 let Some(reader) = &mut call.reader else {
@@ -726,7 +769,13 @@ impl Actor {
         let Some(call) = worker.operations.remove(&ticket) else {
             return false;
         };
-        let Some(operation) = call.operation else {
+        let operation = call.operation;
+        #[cfg(any(
+            exact_script_streams,
+            not(any(target_os = "android", exact_core_product))
+        ))]
+        let Some(operation) = operation
+        else {
             return false;
         };
         if worker.jobs.send(Job::Completed(operation, result)).is_err() {
@@ -807,7 +856,10 @@ impl ModuleRequests {
             self.issued_by.get_or_insert_with(|| vm.instance());
 
             let press = if request.before_wait { activation } else { 0 };
-            #[cfg(any(not(exact_core_product), exact_script_streams))]
+            #[cfg(any(
+                exact_script_streams,
+                not(any(target_os = "android", exact_core_product))
+            ))]
             let (reader, press) = {
                 let callers = vm.stream_callers(&operation);
                 if !callers.is_empty() {
@@ -827,9 +879,17 @@ impl ModuleRequests {
                     (None, press)
                 }
             };
+            #[cfg(any(
+                exact_script_streams,
+                not(any(target_os = "android", exact_core_product))
+            ))]
+            let operation = Some(operation);
             let ticket = ModuleTicket {
-                operation: Some(operation),
-                #[cfg(any(not(exact_core_product), exact_script_streams))]
+                operation,
+                #[cfg(any(
+                    exact_script_streams,
+                    not(any(target_os = "android", exact_core_product))
+                ))]
                 reader,
                 realm: self.realm.load(Ordering::Relaxed),
             };
