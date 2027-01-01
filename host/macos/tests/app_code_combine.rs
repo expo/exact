@@ -47,6 +47,11 @@ fn run_probe(exec: &Path, probe: &Path, script: Option<&str>, extra: &[&str]) ->
     json
 }
 
+/// The hourly guard refuses a compiler wrapper outside the checkout's target directory.
+fn build_folder() -> tempfile::TempDir {
+    tempfile::tempdir_in(exact_apple_tool::root().join("target")).unwrap()
+}
+
 fn collect_texts(value: &serde_json::Value, out: &mut Vec<String>) {
     match value {
         serde_json::Value::Object(map) => {
@@ -197,7 +202,7 @@ impl ColApp {
 "#,
         )
         .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -277,7 +282,7 @@ export function actorScore(n: number): string {
 "#,
         )
         .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -351,7 +356,7 @@ impl UpdApp {
 "#,
         )
         .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -446,7 +451,7 @@ impl Store {
 "#,
         )
         .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -534,7 +539,7 @@ component App:
         .replace("ADDRESS", &address.to_string()),
     )
     .unwrap();
-    let out = tempfile::tempdir().unwrap();
+    let out = build_folder();
     let product = build_app(
         app,
         &MacosBuildOptions {
@@ -648,7 +653,7 @@ component App:
 #[test]
 #[ignore = "builds a Mac collection app with TypeScript and an app-owned Swift module"]
 fn a_local_collection_receives_swift_and_typescript_replies() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = build_folder();
     let app = dir.path();
     let module = app.join("modules/recorder");
     fs::create_dir_all(module.join("macos")).unwrap();
@@ -732,4 +737,250 @@ final class RecorderModule: ExactModule {
     for text in ["room-general-1", "room-general-2"] {
         assert!(texts.iter().any(|t| t == text), "{probe}");
     }
+}
+
+#[allow(dead_code)]
+#[path = "../../../apple/tool/tests/support/socket.rs"]
+mod socket;
+
+#[test]
+#[ignore = "opens an AppKit collection window and two loopback WebSockets"]
+fn local_rows_between_actor_frames() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let dir = build_folder();
+    let app = dir.path();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.live","name":"Live"},"dataActor":{"scope":"session-reset","sources":["connect","next"]}}"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"type Room = { id: string, title: string }
+collection rooms: Room key id origin:
+  order (id)
+component App:
+  resource ready = connect() as shape string
+  state error = ""
+  mutation reply as shape string then save
+  action add:
+    send reply = next()
+  action save:
+    match reply:
+      case some(value):
+        write rooms.add(Room(title=value))
+      case none:
+        error = "failed"
+  view:
+    column:
+      text error
+      if current(ready):
+        button "Add" press=add testId="add"
+      list virtualized=true height=180 estimated-item-height=40:
+        for r in rooms:
+          row height=40:
+            text r.title testId=r.title
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.ts"),
+        r#"import { fetch } from "exact:http"
+export const grants = "net.websocket ws://ADDRESS\nnet.fetch http://ADDRESS"
+let workspace: WebSocket
+let room: WebSocket
+let rounds = 0
+function open(path: string): Promise<WebSocket> {
+  return new Promise<WebSocket>(resolve => {
+    const socket = new WebSocket("ws://ADDRESS/" + path)
+    socket.onopen = () => resolve(socket)
+  })
+}
+async function join(): Promise<WebSocket> {
+  const ticket = await fetch("http://ADDRESS/ticket", {
+    headers: { Authorization: "Bearer fixture" }
+  })
+  return open("room?ticket=" + new Uint8Array(ticket.body)[0])
+}
+export function connect(): AsyncIterator<string> {
+  let connected = false
+  return {
+    async next() {
+      if (connected) return { done: true as const, value: undefined }
+      workspace = await open("workspace")
+      room = await join()
+      connected = true
+      return { done: false as const, value: "ready" }
+    }
+  }
+}
+function read(socket: WebSocket): Promise<string> {
+  return new Promise<string>(resolve => {
+    socket.onmessage = event => resolve(String(event.data))
+    socket.send("next")
+  })
+}
+export async function next(): Promise<string> {
+  if (++rounds === 3) {
+    room.close()
+    room = await join()
+  }
+  return await read(workspace) + await read(room)
+}
+"#
+        .replace("ADDRESS", &address.to_string()),
+    )
+    .unwrap();
+    let product = build_app(app, &MacosBuildOptions::default()).unwrap();
+    let server = std::thread::spawn(move || {
+        use std::io::Write;
+        let request = |path: &str| {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            let request = socket::Request::read(&mut stream).unwrap();
+            assert_eq!(request.path, path);
+            (stream, request)
+        };
+        let (mut workspace, upgrade) = request("/workspace");
+        upgrade.accept(&mut workspace, "").unwrap();
+        for (ticket, rounds) in [(1, 1..=2), (2, 3..=3)] {
+            let (mut http, get) = request("/ticket");
+            assert_eq!(get.header("Authorization"), Some("Bearer fixture"));
+            http.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            http.write_all(&[ticket]).unwrap();
+            drop(http);
+            let (mut room, upgrade) = request(&format!("/room?ticket={ticket}"));
+            upgrade.accept(&mut room, "").unwrap();
+            for i in rounds {
+                for (name, stream) in [("workspace", &mut workspace), ("room", &mut room)] {
+                    assert_eq!(socket::receive(stream).unwrap().1, b"next");
+                    socket::send(stream, socket::TEXT, format!("{name}{i}").as_bytes()).unwrap();
+                }
+            }
+            if ticket == 1 {
+                let (kind, body) = socket::receive(&mut room).unwrap();
+                assert_eq!(kind, socket::CLOSE);
+                socket::send(&mut room, socket::CLOSE, &body).unwrap();
+            }
+        }
+    });
+    let script = concat!(
+        "wait-for:add:5000;press:add;wait-for:workspace1room1:5000;",
+        "press:add;wait-for:workspace2room2:5000;",
+        "press:add;wait-for:workspace3room3:5000"
+    );
+    let probe = run_probe(
+        &product.executable,
+        &app.join("probe.json"),
+        Some(script),
+        &["--exact-origin-dir", app.join("store").to_str().unwrap()],
+    );
+    let texts = probe_texts(&probe);
+    for row in ["workspace1room1", "workspace2room2", "workspace3room3"] {
+        assert!(texts.iter().any(|text| text == row), "{probe}");
+    }
+    server.join().unwrap();
+}
+
+#[test]
+#[ignore = "builds and runs a macOS collection with compiled streams"]
+fn local_collection_delivers_both_stream_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.mac.rooms","name":"Rooms"},"host":{"macos":{"minimumOS":"14.0"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"type Room = { id: string, label: string }
+collection rooms: Room key id origin:
+  order (id)
+component App:
+  resource caption = transcript("general") as shape string else empty()
+  resource count = updates() as shape number else empty()
+  task record when count > 0 key=count:
+    change(save)
+  action save:
+    if count == 1:
+      write rooms.put(Room(id="general", label="draft"))
+    if count == 2:
+      write rooms.set("general", label="published")
+  view:
+    column:
+      text caption testId=`caption-${caption}`
+      text `${count}` testId=`count-${count}`
+      list virtualized=true height=160 estimated-item-height=40:
+        for room in rooms:
+          row height=40:
+            text room.label testId=room.label
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.rs"),
+        r#"use exact_app::{Error, Stream};
+
+#[derive(Default)]
+struct Rooms {
+    feed: std::sync::Mutex<Option<Stream<String>>>,
+}
+
+exact_app::export!(Rooms: transcript);
+
+impl Rooms {
+    async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
+        out.send(format!("{room}-draft")).await?;
+        out.send(format!("{room}-done")).await?;
+        *self.feed.lock().unwrap() = Some(out);
+        Ok(())
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.swift"),
+        r#"import ExactApp
+
+final class Counts {
+  func updates(_ out: EveryStream<Double>) async throws {
+    try await out.send(1)
+    try await out.send(2)
+    out.close()
+  }
+}
+
+let exactApp = exactExport(Counts.self, "updates")
+"#,
+    )
+    .unwrap();
+    let out = build_folder();
+    let product = build_app(
+        app,
+        &MacosBuildOptions {
+            release: true,
+            unsigned: true,
+            out_dir: Some(out.path().to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let probe = run_probe(
+        &product.executable,
+        &out.path().join("rooms.json"),
+        Some("wait-for:count-2:10000;wait-for:caption-general-done:10000;wait-for:published:10000"),
+        &[
+            "--exact-origin-dir",
+            out.path().join("store").to_str().unwrap(),
+        ],
+    );
+    let texts = probe_texts(&probe);
+    assert!(
+        texts.contains(&"general-done".into())
+            && texts.contains(&"2".into())
+            && texts.contains(&"published".into()),
+        "{probe}"
+    );
 }

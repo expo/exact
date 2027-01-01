@@ -121,6 +121,8 @@ pub mod shape;
 mod surfaces;
 #[cfg(feature = "canvas-capture")]
 pub use canvas_capture::CanvasRead;
+#[cfg(feature = "app-windows")]
+pub mod app_windows;
 #[cfg(all(feature = "appearance", any(windows, test)))]
 mod colours;
 #[cfg(all(feature = "system-theme", any(windows, test)))]
@@ -219,6 +221,8 @@ mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
 mod tests;
 mod viewport;
+#[cfg(feature = "forms")]
+pub use viewport::key_code;
 #[cfg(feature = "web-pictures")]
 mod web_pictures;
 #[path = "win32/wheel.rs"]
@@ -345,6 +349,7 @@ fn require_grant(manifest: &serde_json::Value, grant: &str) -> Result<(), String
 }
 
 /// Only checked plans can reach CreateWindowExW.
+#[cfg_attr(feature = "app-windows", derive(Clone))]
 pub struct Program {
     app: Arc<ExactApp>,
     needs_wake: bool,
@@ -362,8 +367,11 @@ pub struct Program {
     tray: Option<bool>,
     #[cfg(all(windows, feature = "tray"))]
     bar: Option<win32::bar::Menus>,
-    next: AtomicU64,
+    next: Arc<AtomicU64>,
     url: String,
+    /// Another window of the app opened this one.
+    #[cfg(feature = "app-windows")]
+    later: bool,
     #[cfg(all(windows, feature = "directwrite"))]
     directwrite: bool,
 }
@@ -397,6 +405,19 @@ impl Program {
     pub fn with_directwrite(mut self) -> Self {
         self.directwrite = true;
         self
+    }
+
+    /// The same app, for one of its windows. The first one alone has its tray icons.
+    #[cfg(feature = "app-windows")]
+    pub fn window(&self, seat: &app_windows::Seat) -> Self {
+        let mut program = self.clone();
+        program.url = seat.url().into();
+        program.later = !seat.first();
+        #[cfg(all(windows, feature = "tray"))]
+        if program.later {
+            program.tray = None;
+        }
+        program
     }
 
     pub fn app(&self) -> &Arc<ExactApp> {
@@ -686,6 +707,8 @@ impl Program {
             ("close", 0) => false,
             #[cfg(feature = "resident")]
             ("close" | "focus" | "hideWindow" | "requestFullscreen" | "exitFullscreen", 0) => false,
+            #[cfg(feature = "app-windows")]
+            ("openWindow", 1 | 2) => false,
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
             #[cfg(feature = "tray")]
@@ -739,9 +762,14 @@ impl Program {
             use exact_core_plan::{node_bindings, vocab::PropId, BindingKey};
             node_bindings(&plan, node).any(|b| b.is_prop(PropId::Target))
         };
-        if (plan.nodes.iter()).any(|n| {
-            targets(&n) && !exact_core_plan::opens_browser(&plan, &n, &["https://", "http://"])
-        }) {
+        let opens = |node: &exact_plan::NodesRow| {
+            #[cfg(feature = "app-windows")]
+            use exact_core_plan::opens_apart as opens;
+            #[cfg(not(feature = "app-windows"))]
+            use exact_core_plan::opens_browser as opens;
+            opens(&plan, node, &["https://", "http://"])
+        };
+        if (plan.nodes.iter()).any(|n| targets(&n) && !opens(&n)) {
             return Err("Windows preview opens only web addresses with a link target".into());
         }
         let admitted = admitted?;
@@ -769,8 +797,10 @@ impl Program {
             tray,
             #[cfg(all(windows, feature = "tray"))]
             bar,
-            next: AtomicU64::new(1),
+            next: Arc::new(AtomicU64::new(1)),
             url: url.into(),
+            #[cfg(feature = "app-windows")]
+            later: false,
             #[cfg(all(windows, feature = "directwrite"))]
             directwrite: false,
         })
@@ -800,6 +830,9 @@ pub enum Input {
     /// Primary press with the modifiers from the window message.
     #[cfg(feature = "pointers")]
     MouseDown(i32, i32, Held),
+    /// A primary press in the field that has the focus, whose editor acts on it.
+    #[cfg(feature = "pointers")]
+    FieldDown(i32, i32, Held),
     /// A move with the modifiers and the primary button.
     #[cfg(feature = "pointers")]
     MouseMove(i32, i32, Held, Button),
@@ -832,6 +865,13 @@ pub enum Input {
     /// A key that the page heard before the focused field, and that the field then left.
     #[cfg(feature = "forms")]
     Left(&'static str, Held, bool),
+    /// A key came up: the physical key, and what it is with the modifiers that are still held. A
+    /// key without a name there keeps that of its press.
+    #[cfg(feature = "forms")]
+    Release(u16, Option<display::keymap::Value>, Held),
+    /// The window lost the keyboard and does not see its keys come up.
+    #[cfg(feature = "forms")]
+    KeysLeft,
     #[cfg(feature = "fields")]
     FieldFocus(bool),
     #[cfg(feature = "fields")]
@@ -845,7 +885,12 @@ pub enum Input {
 
 impl Targets {
     fn for_program<C: Sources>(_program: &Program) -> Self {
-        let targets = Self::default();
+        let targets = Self {
+            #[cfg(all(windows, feature = "forms"))]
+            releases: (_program.app.plan().handlers.iter())
+                .any(|h| h.event == exact_plan::EventKind::Keyup),
+            ..Self::default()
+        };
         #[cfg(feature = "drops")]
         if C::DROPS && drops::takes_drops(_program.app.plan()) {
             let mut targets = targets;
@@ -890,6 +935,9 @@ pub struct Targets {
     field: Arc<std::sync::Mutex<win32::entry::Pending>>,
     #[cfg(all(windows, feature = "forms"))]
     forms: Arc<std::sync::Mutex<win32::forms::Pending>>,
+    /// The app has a `keyup` action. The window wakes it for no other release.
+    #[cfg(all(windows, feature = "forms"))]
+    releases: bool,
     #[cfg(all(windows, feature = "web"))]
     frames: Arc<std::sync::Mutex<win32::frames::Pending>>,
     #[cfg(feature = "web")]
@@ -951,14 +999,17 @@ pub struct Message {
     /// The node and generation that a person picked in a menu of the system.
     #[cfg(all(windows, feature = "tray"))]
     status: Option<(u32, u32)>,
-    /// The menu of a button that the system closed, and the row that the person picked in it.
+    /// A show press while the menu stays open, or its closure with any row the person picked.
     #[cfg(all(windows, feature = "tray"))]
-    popover: Option<win32::popover::Closed>,
+    popover: Option<win32::popover::Event>,
     #[cfg(all(windows, feature = "authored-tests"))]
     request: Option<win32::observations::Request>,
     /// How fast the pointer was at a release.
     #[cfg(feature = "pointers")]
     speed: [f32; 2],
+    /// The physical key of a press, or zero.
+    #[cfg(feature = "forms")]
+    code: u16,
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]
@@ -1140,6 +1191,16 @@ impl<C: Sources> Display<C> {
         };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
+        #[cfg(feature = "app-windows")]
+        let prepare = {
+            let later = program.later;
+            move |engine: &mut _| {
+                prepare(engine);
+                if later {
+                    display::host::siblings::root_alone(engine);
+                }
+            }
+        };
         #[cfg(feature = "share")]
         let prepare = {
             let share = exact_core_plan::share_required(program.app.plan());
@@ -1366,6 +1427,8 @@ impl<C: Sources> Display<C> {
         if matches!(input, Some(Input::MouseUp(..) | Input::Lift(..))) {
             self.host.pointer_speed(message.speed);
         }
+        #[cfg(feature = "forms")]
+        self.host.key_code(message.code.into());
         #[cfg(feature = "motion")]
         if let Some(motion) = &mut self.view.motion {
             motion.seen = message.frame;
@@ -1418,6 +1481,8 @@ impl<C: Sources> Display<C> {
     }
 }
 
+#[cfg(any(feature = "drops", all(feature = "outside", any(windows, test))))]
+mod file_name;
 #[cfg(all(feature = "share", any(windows, test)))]
 mod share;
 #[cfg(all(feature = "outside", any(windows, test)))]

@@ -473,13 +473,20 @@ once and returns focus to the key window. Minimized windows stay minimized.
 Full-screen mode and the opening URL of a named window are omitted, except
 that Settings keeps its opening URL so a request for the same window leaves
 the restored pane in place. The installed-app checks
-`relaunch_after_cancel` and `relaunch_windows` use a signed release from
-a loopback origin. The latter closes the primary window before restart,
-reuses Settings and waits for the new release to become healthy.
+`relaunch_after_cancel`, `relaunch_windows` and `relaunch_collection` use a
+signed release from a loopback origin. `relaunch_windows` closes the primary
+window before restart, reuses Settings and waits for the new release to
+become healthy. `relaunch_collection` brings back two windows that share a
+local collection.
 
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
+
+A local collection that sends HTTP requests, as for a picture or a
+kept mutation, selects the `requests` feature of `exact-apple-origin`. It adds
+the carrier entries that an ordinary session exports. A collection without
+requests links none of them.
 
 A local collection drains committed clipboard writes from the engine of
 its window. Text and picture commands share their order. A picture
@@ -1017,10 +1024,15 @@ The scene accepts the field through its own header cover. Keep that exception lo
 A header's first `role="tablist"` becomes one `NSSegmentedControl` in the middle of the
 toolbar (LLP 1172.007 E7). The engine publishes each tab as an item of the bar that
 names its list, so a segment has the tab's label, tooltip, disabled state and input
-target. A tab without text shows its symbol. The accessible name of a segment is the
-tab's own. Another button in the list becomes a segment too, because the page no longer
-shows it. The host sets the selection from the published `aria-selected` alone. A press
-that the app declines leaves it in place.
+target. Show the tab's visible text beside its first visible symbol, including when a
+box holds both. Use that symbol's point size (LLP 1069.011.001 D1) in either selection
+state. Without a size, leave the system image unconfigured. The equal width and height
+form beside text applies to a fixed symbol directly in a native `button role="tab"`
+in that first list. `mail::bar::header_tab_symbol_sizes` compares the segment images
+with AppKit's at 16 points, 24 points and the system size in both engine modes.
+The accessible name of a segment is the tab's own. Another button in the list becomes
+a segment too, because the page no longer shows it. The host sets the selection from
+the published `aria-selected` alone. A press that the app declines leaves it in place.
 
 Keep the control in the toolbar while other items change, so that it keeps the keyboard
 focus. The arrow keys pass over disabled tabs. The overflow menu lists the same tabs. The
@@ -2559,16 +2571,39 @@ Request a read-only mapping for bundled bytecode and image assets when
 Foundation can safely map the file.
 LLP 1258.002 covers signed updates.
 
-A local collection can use stateless TypeScript and app-owned Swift calls
+A local collection can use TypeScript and app-owned Swift calls
 in the same window. Pin the bytecode once at launch. Give the worker
 the plan already decoded for that window from the collection envelope.
 Route Swift calls to its module instances and ordinary calls to its
-worker. Settle replies through the collection engine so an action that
-writes a row observes the same ordering as a press. A window without
-TypeScript needs no script carrier. In an account window the account
+worker. Settle each reply and its row writes through the collection engine
+before delivering the next reply. A cancelled turn discards only its own
+writes. A window without
+TypeScript needs no script carrier.
+
+When the manifest names actor sources, give each local collection window
+its own session actor. A row commit preserves the actor and its sockets.
+Retire its requests and subscriptions on navigation reset or window close.
+Check the issuing epoch before delivering a reply. The app manages its
+own credentials with `exact:secrets` and sends requests with `exact:http`.
+
+In an account window the account
 door owns the actor. It dispatches compiled sources separately and
 does not install their libraries in the actor. Refuse direct imports
 from `exact:app` and `exact:table` there before linking.
+
+A local collection sends compiled calls to its window's worker once
+the initial read finishes. The first sample can then write a row.
+Settle each sample through the collection engine.
+An ordinary wake drains ordered samples. The display callback flushes
+the latest value through the same collection view (LLP 1279.000).
+
+An account collection shares its compiled libraries across windows.
+Number calls at the origin because window engines can issue the same
+ticket. Keep the original door capability for delivery under its login.
+An account view has no worker to receive a display callback. When
+a compiled source opens a stream, cancel it and answer the call once
+with a failure that names the source. A library can also export
+single-value sources, so decide on the open event for each call.
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,

@@ -274,6 +274,10 @@ than the beta still needs that reason answered.
   `exact test` runs it. Under the same waiver the owner released retained
   sources with grant-scoped HTTP and awaited module calls in standalone
   Android APKs built from source.
+  Development APKs add WebSockets and secrets protected by Android Keystore.
+  Release APKs refuse both grants by name.
+  Under the same waiver the owner released a session actor beside a device-local
+  Mac collection, including WebSockets and app-managed Keychain credentials.
   In macOS account apps and iOS account development builds, the owner
   released per-window actors with shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,
@@ -286,8 +290,8 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   The owner waiver of 2026-12-23 opens standalone macOS releases, including
   Mac App Store builds, with this reset requirement and secure WebSockets.
-  Both Apple hosts refuse `delivery.json`. An iOS release still requires
-  qualification on a physical iPhone.
+  Android and both Apple hosts refuse `delivery.json`. A release for iOS or Android
+  still requires qualification on a physical phone.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
   a time under the actor’s `net.fetch` grants. In these standalone Apple
   apps the owner also released incremental response reads for chat replies.
@@ -541,7 +545,8 @@ than the beta still needs that reason answered.
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
   remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
   stop, arrow keys and focus recovery in toolbars, grids, radio groups, listboxes and trees
-  (LLP 1271.002 D9).
+  (LLP 1271.002 D9). Under the same waiver the owner released several windows of one app
+  (LLP 1271.005 D17).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.

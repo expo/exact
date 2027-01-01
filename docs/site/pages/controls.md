@@ -434,7 +434,7 @@ component App:
       input bind=name placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
 ```
 
-Give a fixed single-line `input` a list of hints in order of preference. Put the longest first. On Android, iOS, macOS and the web, the field shows the first hint that fits, or the last if none fits. Android measures the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. The initial HTML uses the last hint until the browser measures the field.
+Give a fixed single-line `input` a list of hints in order of preference. Put the longest first. On Android, iOS, Linux, macOS, Windows and the web, the field shows the first hint that fits, or the last if none fits. Android, Linux and Windows measure the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. Without a `font-size`, an `input` in a GTK window has the font and size of the system’s theme, and the field chooses for that font. Screen readers get the hint that the field shows. The initial HTML uses the last hint until the browser measures the field.
 
 ```contract
 component App:
@@ -446,7 +446,7 @@ component Search(name: string, longHint: string, shortHint: string):
     input type="search" aria-label=name placeholder=[longHint, shortHint]
 ```
 
-On hosts without fitting, including Linux, Windows and the terminal, the same component shows the last nonempty hint. If the translation of `shortHint` is empty, the field shows `longHint`. If both are empty, the hint disappears.
+On hosts without fitting, such as the terminal, the same component shows the last nonempty hint. If the translation of `shortHint` is empty, the field shows `longHint`. If both are empty, the hint disappears.
 
 You can pass translations or other string expressions to `Search` or write `placeholder=[t("long"), t("short")]` directly. The field chooses again when its width or font changes and when the language changes at the same width. On macOS it measures inside the field’s insets. In a tokenized search field it also leaves room for tokens and search buttons. It keeps the text and selection. The hint appears when the field is empty. Each line break becomes a space. Use a nonempty list and nonempty string literals. The field skips empty translations and computed strings and shows no hint if all are empty.
 
@@ -1201,7 +1201,20 @@ component App:
 
 On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
-Write the keys yourself for virtualized lists on native hosts and for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
+On Linux and Windows, the arrows, Home, End and typing also reach the rows that a virtualized list has not mounted, and the list scrolls to the item. Use one virtualized list in the group, without sections.
+
+```contract
+component App:
+  state town = "Town 1"
+  action pick(name: string):
+    town = name
+  view:
+    list role="listbox" aria-label="Towns" virtualized=true height=240 estimated-item-height=32:
+      for n in range(1000) key=n:
+        button `Town ${n}` role="option" height=32 aria-selected=(town == `Town ${n}`) press=pick(`Town ${n}`)
+```
+
+On macOS, iPad and Android, write the keys yourself for a virtualized list. On every host, write them for a virtualized tree whose rows give their depth in `aria-level`. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
 ## Toolbars and grids
 

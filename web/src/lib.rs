@@ -70,6 +70,7 @@ mod focus;
 mod font_pieces;
 mod list_hint;
 mod list_window;
+mod uniform;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
 pub(crate) mod expr;
@@ -582,7 +583,6 @@ fn prepare_inner(
         .map_err(input_error(motion::WASM_FIX))?;
     plan.facts.motion = census.motion.clone();
     media::Media::init(manifest, &mut plan, census);
-    texts::assets(&plan, census, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
     let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
@@ -609,13 +609,24 @@ fn prepare_inner(
         turn_candidate || runtime.drag,
         census,
     )?;
+    let base_live = runtime.page_live(&plan, snapshot.is_some());
+    census.uniform = uniform::Paint::admit(
+        &plan,
+        manifest,
+        map,
+        app,
+        standalone && snapshot.is_none() && !runtime.drag && census.prepare_requests.is_none(),
+        !base_live && !turn_candidate,
+    )?;
+    if census.uniform.is_some() {
+        collected.head_sources.scripts();
+    }
     page_scroll::admit(&plan, census, standalone, snapshot.is_some());
     scroll_clip::admit(&plan, census);
     let preview_head =
         previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_sides = census.sides;
-    let base_live = runtime.page_live(&plan, snapshot.is_some());
     grouped::admit(&plan, map, app, census, &grouped_pointer);
     route_scroll::admit(&plan, census);
     let viewport_meta =
@@ -932,6 +943,7 @@ fn prepare_inner(
         && region_tx::only_weight(&plan);
     let tx_split = tx_split || census.weight_waived;
     census.tx_split = tx_split;
+    texts::assets(&plan, census, &mut files);
     let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     census.shared_region_url = census.split_regions
         && request_regions

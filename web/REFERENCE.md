@@ -92,7 +92,7 @@ with `--fragment`, `--embed` or `--agent-manifest`.
 
 The manifest supplies `name` and optional `lang`. The initial `<html lang>`
 defaults to the base `strings` table's locale, or `en` without tables. A live
-page with a `setLocale` picker always starts in the base language. A
+page with a `setLocale` picker uses the selected table’s language. A
 right-to-left base adds `dir="rtl"` even when the manifest overrides its
 language tag. A generated 404 page uses `lang` or `en` and omits `dir`.
 The compiler also requires its normal `app.id` and `app.name`. The document
@@ -436,8 +436,10 @@ and the count stays at **2 Dinge**. A page showing English skips this
 download.
 
 For an app with translations, `exact dev web` serves one file per language,
-including the base language. A page also takes edits to its base language
-because it supplies missing translations. You can reword a plural form if
+including the base language. Your browser loads only the chosen file. That
+file includes the base text for each missing key. A wording edit sends a
+new copy if it changes a message in that file. On reload, the browser
+revalidates the file and reuses its copy if the contents match. You can reword a plural form if
 you keep the same placeholders and rules for choosing the form.
 
 Adding or removing a key or language, changing a placeholder or changing
@@ -833,8 +835,10 @@ result is finite. State always stays.
 In a release with two or more languages and at least 4 KB of base texts, the
 [texts of a view](../docs/site/pages/contract.md#translated-text) load with it,
 in the language of the page. Texts that several views read can load at the
-start. An app that keeps one script, and a page that a server renders, keep the
-whole base table in it.
+start. A standalone app with one script uses the same 4,096-byte threshold,
+counting the keys and base texts the app uses. It loads the chosen language
+from `exact-texts/<locale>.json` before drawing. Smaller tables stay in the
+script unless the server renders the page with answers.
 
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The
@@ -859,18 +863,25 @@ named by its contents. Let browsers keep it for a year with
 not download it again. Send the file as the build wrote it: the page names its
 integrity, and the browser refuses a changed file.
 
-`exact dev web` splits the same shells, and its first page leaves out the same
-views. A save that changes only views with files of their own, none of which the
-open page has loaded, leaves the page alone: state, typed text and scroll
-position stay, and the next visit draws the saved view. For example, with
-`/scores` open, you can add the marked line to the help page before it and keep
-what you are doing, if each view has a file of its own:
+`exact dev web` splits the same shells. If a save changes only view files the
+open page hasn't loaded, the page keeps its state, typed text and scroll
+position. The next visit draws the saved view.
+
+For example, suppose Help and Scores each have a file and you've opened only
+`/scores`. The route `help "/help" ?keys: string = "" render=client` shows
+keyboard shortcuts at `/help?keys=yes`. Add the marked line and save. The score
+stays on screen.
 
 ```text
+derive page = top(nav).name
+derive showKeys = searchParam(top(nav), "keys") == "yes"
+// In the view
 if page == "help":
   column:
     text "Press Bump to count"
-    text "Press Reset to start again" padding=4   # the new line
+    if showKeys:
+      text "B adds a point"
+      text "R resets the score" padding=4   // Add this line.
 if page == "scores":
   column:
     text `Score ${score}`
@@ -881,10 +892,14 @@ first script, such as state, an action, the navigation around the views, a view
 too small for a file of its own or one in the `else` of a test for a route. To
 give that view a file, name its route in an `if` or `elif`. The page also reloads
 if the edited view is the first to use something that the first script must bring,
-such as the first text field of the app. Elements are numbered through the whole
-app, and each view has free numbers for new ones. An edit that uses up the free
-numbers of a view gives it more and renumbers the views after it in the source, so
-a page that has loaded one of them reloads once. An app whose views were too small
+such as the first text field of the app.
+
+Elements are numbered through the whole app. In development each view has spare
+numbers for new elements. Edits before, inside and after `if showKeys` use the
+same numbers reserved for Help. This also works when a screen in an `outlet`
+reads the flag through `inject`. A child route keeps its own spare numbers.
+If a view outgrows its space, the views after it get new numbers and a page
+that has loaded one of them reloads once. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
 
 In the output of `exact --static-web build APP --out dist --json`,
@@ -983,6 +998,28 @@ For a page with buttons, state or mutations, call `request::render_interactive` 
 returns the page with its scripts and the answers. The browser keeps the elements on screen and
 fetches none of those answers again until a `refresh`.
 
+To select a language before the first read, pass a `request::Target` in place of the path.
+Give the host’s preferred tags in order. For example, a request for Austrian German with
+English as a second choice can use
+
+```rust
+let target = request::Target { url: "/products/7", languages: &["de-AT", "en"] };
+let answer = request::render_interactive(&server, target, limits, fetch);
+```
+
+The server tries `de-AT`, then `de`, then `en`, and falls back to the base table.
+The browser starts in the language the server selected. Without a picker,
+the base table keeps the document language set by `app.json`.
+
+A path alone uses the base table on the server and leaves the choice to the browser.
+If the browser chooses another language, the page hides the base text until the
+translation arrives. Otherwise the answer stays visible while the file loads.
+
+Publish the server and its static files together. The browser accepts only
+translations from the build that produced the page.
+If the opening translation file is missing or belongs to a different build,
+the page keeps its server-rendered text visible. Reload to try the current build.
+
 For a resource with `origin serving`, call `request::prepare_at(app, "https://shop.example")`
 instead. A source at `/api/item` then gives the callback `https://shop.example/api/item`.
 For public app sources use `request::prepare_public_at(app, &["lookup"], "https://shop.example")`.
@@ -997,8 +1034,34 @@ the browser resolves the path against the page's own origin.
 Run `exact check web` before starting the server. For `render=request`, it checks whether
 the request renderer can prepare the release page. You can run the check before choosing a
 deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
-send the settled page with its scripts. The browser runs commands such as
-`scrollBy` and `scrollIntoView` and delivers `resize` and `intersect` events after activation.
+send the settled page with its scripts.
+
+The server runs no action, so a button on the page can use any
+[host command that works on the web](../docs/site/pages/contract-grammar.md#host-commands), such as
+`share`, `openURL` or `scrollIntoView`. The browser also delivers `resize` and `intersect` events
+after activation. This page has two buttons beside an answer that the server fetches:
+
+```contract
+routes nav:
+  shop "/" render=build
+  product "/products/:id" render=request
+
+type Product = { name: string }
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+
+component App:
+  resource item = product(top(nav).params.id) when top(nav).name == "product" as shape Product else empty()
+  action shareItem:
+    share(title=item.name, url=`/products/${top(nav).params.id}`)
+  action help:
+    openURL("https://shop.example/help")
+  view:
+    column:
+      text item.name role="heading" aria-level=1
+      button "Share" press=shareItem
+      button "Help" press=help
+```
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
@@ -1067,8 +1130,11 @@ one interactive `render=request` route whose published script can read answers f
 
 The server preserves each document's keyboard controls, motion settings, media players, module
 views and viewport styles. The browser still runs the published scripts. If a request needs a
-browser-only package operation, the build names it. Export also refuses live Markdown, text fields
-with `atoms`, event streams, server-driven surfaces, games and drawing surfaces. For these sites,
+browser-only package operation, the build names it. A client route can use a `textarea` with
+`markup="markdown"`, `atoms` or both. Put it in a branch such as `if route.name == "compose":`
+so the build can tell that no request route displays it. Export refuses editors a request route
+can display. It also refuses live Markdown readers, event streams, server-driven surfaces,
+games and drawing surfaces anywhere in the app. For these sites,
 serve the published page or use `prepare_public` with the app directory where it supports the route.
 
 #### Answer `app.ts` reads from the server
@@ -1538,17 +1604,19 @@ Converting the result to text can print any of these values. Numeric equality
 in a condition follows IEEE 754.
 
 The engine refuses non-finite numbers in state writes, numeric derives, keys
-and request arguments. An action also checks the numbers inside records, lists
-and options it receives or stores. If `count` is zero, the assignment
+and the arguments of a mutation sent over HTTP. On the web, a mutation in
+`app.ts` can receive a non-finite argument, so check for one in the function. A
+non-finite argument of a resource [fails only that
+read](../docs/site/pages/contract.md#read-a-resource), and the rest of the turn
+runs. An action also checks the numbers inside records, lists and options it
+receives or stores. If `count` is zero, the assignment
 `stats = Stats(average=total / count, label="")` rolls back the whole turn.
 If the average should be zero in that case, use `count == 0 ? 0 : total / count`.
 
-On a page without routes, Exact can skip checks on state writes, numeric
-derives and numbers inside action arguments. This can happen if `sum`
-overflows and the page uses no arithmetic operator, or if the only arithmetic
-is in props or action arguments passed to a component used more than once.
-In the latter case, Exact still checks a calculation bound directly to a
-numeric action parameter.
+On a page without routes, Exact leaves these checks out if the only arithmetic
+is in the arguments of components used more than once and no action can receive
+or store its result. A numeric derive in such a component can then show a
+non-finite number.
 
 If a reply is refused, the resource keeps its old rows, clears the pending
 flag and reports failure. If a continuation is refused, delivery returns
@@ -1657,6 +1725,12 @@ base value is such a choice. The first paint then uses the matching value,
 except that choices for the `width` and `height` styles apply at activation
 when another expression reads either dimension. If every read of the two
 dimensions becomes a CSS rule, they need no resize listener.
+
+## Uniform renderer trial
+
+Set `"renderer": "uniform"` in `app.json` to try Uniform on an unrouted static document. Give an empty `box` a positive fixed `width` and `height` and an opaque hex `background-color`. The published page paints the box after the browser loads. Text and native input work through the HTML. If the browser cannot supply Canvas 2D, the box keeps its CSS fill.
+
+In an app with routes, the trial can paint a plain rounded background around a native input. Give the view an opaque fill and equal circular radii. The field and its contents stay in the document. The browser keeps its own fill at fractional display scales, in print, and in forced colors.
 
 ## Lengths and paint
 

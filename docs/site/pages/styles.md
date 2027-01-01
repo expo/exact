@@ -607,6 +607,7 @@ component App:
 - Both pictures have the same box and `object-fit`. Give a small copy the proportions of the picture. On the web, a stand-in with `none` or `scale-down` fits inside the box until the size of the picture is known.
 - A picture in memory shows at once. On iOS and macOS it skips the stand-in request. A picture that arrives within 50 ms skips the fade. So does any picture when the viewer prefers reduced motion.
 - `load` runs for the picture, not for the stand-in. If the picture fails, the stand-in stays and `error` runs.
+- On iOS, macOS and Android, the address of an `image` or its `placeholder` can redirect up to five times, each time to an `https:` address. A sixth redirect, or one to an `http:` address, stops that picture from loading. Linux and Windows follow no redirect for a picture. There, or if the server redirects more often, use the final address.
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
@@ -750,13 +751,13 @@ A state block restyles an element while it is in that state. Write it in a style
 | State | When | Rows |
 | --- | --- | --- |
 | `:hover`, `:focus-visible` | The pointer is over the element, or it has keyboard focus. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `scale`, `outline` and its longhands |
-| `:active` | The element is pressed. | `background-color`, `color`, `cursor`, `opacity`, `scale` |
+| `:active` | The element is pressed. | `background-color`, `color`, `cursor`, `opacity`, `scale`. A row can follow your app's state. |
 | `:has(:active)` | A descendant is pressed. | A literal `background-color` |
 | `:disabled`, `:checked`, `:destructive` | The matching flag is true. `:checked` also reads `aria-checked`, `aria-selected` and `aria-pressed`. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `-exact-tint-color` |
 
 Edit and Delete can share one button style. Put `:destructive:` in the style and write `destructive=true` on Delete. If the flag changes, the style follows it. Where several states set the same property, `:disabled` wins over `:checked`, which wins over `:destructive`. Only a `button` can use a style with `:destructive:`.
 
-On the web, `:hover` rows apply only on a device whose pointer can hover, so a tap on a phone doesn't leave them on. `:hover` and `:focus-visible` rows are literals. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
+On the web, `:hover` rows apply only on a device whose pointer can hover, so a tap on a phone doesn't leave them on. `:hover` and `:focus-visible` rows are literals. In `:active`, `opacity` and `scale` also take a number that your app works out, such as `opacity=(1 / level)`, and a colour or a cursor takes a choice between literals. Keep the scale above 0: the page reports another number as an error and keeps the last one. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
 
 ```contract
 style Tool:
@@ -1117,7 +1118,23 @@ component Price:
 
 `text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. On iOS and macOS, a [token with a platform colour](forma.md) can give the line its own system colour with either renderer. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
 
-An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
+An inner `text` stands on the line of the `text` around it, in that line's colour. The caption of a `button` stands on the underline of the button in the same way.
+
+An inner `text` with an underline of its own shows both lines, each with its own colour and offset. Its own line is on top. Give the two different offsets, or one covers the other:
+
+```contract
+component Reply:
+  view:
+    column padding=16:
+      text font-size=20 line-height=2 text-decoration="underline #245c46" text-underline-offset="4px":
+        text "Please read "
+        text "the last point" text-decoration="underline #c0392b" text-underline-offset="9px"
+        text " again."
+```
+
+iOS and macOS draw only the inner line there. Android draws both where one `text` holds the other, and only the inner one where the outer line belongs to a `column`, a `button` or another box. In an Android app where no line has a colour or an offset, an inner underline under letters of another size also shows alone.
+
+A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
 
 Every host draws the colour. On Linux and Windows, the line is as opaque as the letters above it, and high contrast draws it in their colour.
 
@@ -1134,7 +1151,7 @@ The offset is the distance from the baseline of the letters to the top of the li
 
 Give the line room below the letters with `line-height`, as in the example. On iOS a native button keeps the font’s placement for an underline it gets from a surrounding element. On macOS a native push button omits that underline. For a custom distance on either host, put the decoration and offset on the button itself and omit `buttonStyle` and `appearance="auto"`.
 
-On native hosts each run of letters has one underline. Where an inner `text` has an underline of its own inside an underlined `text`, these hosts draw the inner one. The web draws both. On iOS, macOS and Android, `exact check` refuses an offset that reads `env()`.
+On iOS, macOS and Android, `exact check` refuses an offset that reads `env()`.
 
 On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
 
@@ -1337,6 +1354,33 @@ On iOS and macOS, a symbol that points along the line, such as `symbol:forward-c
 `symbol:forward` is the curved arrow for forwarding a message, on Android too. For the next page or a row that opens one, use `symbol:forward-chevron`.
 
 To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. On the web, the name can also come from [a state, a record](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) or a function call. To choose between a symbol and a file, use two images and an `if`, because the web can refuse a source that lists both.
+
+On macOS, the first `role="tablist"` in a route’s `header` puts the tabs in the window toolbar. Set `font-size` on the symbol to choose its point size, even when a row wraps the symbol and its text. Leave the size out to use the system size. Selecting a tab keeps each symbol at its own size.
+
+A native `button role="tab"` can also take equal positive numbers for `width` and `height` on a fixed symbol directly inside the button. Write both roles as literals for this form. Use `font-size` if the symbol changes or appears inside an `if`.
+
+Here the 16-point star stands alone, so `aria-label` names its tab. The 18-point calendar appears beside its tab’s text.
+
+```contract
+routes nav:
+  home "/"
+component App:
+  state tab = "saved"
+  action pick(name: string):
+    tab = name
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      column navigationKey=`${top(nav).id}`:
+        header:
+          h2 "Events"
+          row role="tablist" aria-label="Show":
+            button role="tab" aria-label="Saved" aria-selected=(tab == "saved") press=pick("saved"):
+              image "symbol:star" width=16 height=16 aria-hidden=true
+            button role="tab" aria-selected=(tab == "today") press=pick("today"):
+              image "symbol:calendar" font-size=18
+              text "Today"
+        text (tab == "today" ? "Today’s events" : "Saved events")
+```
 
 On iOS and macOS, set `-exact-symbol-variant="fill"` on a container to request filled symbols for its images. A component can take an icon without knowing the name of its filled form.
 

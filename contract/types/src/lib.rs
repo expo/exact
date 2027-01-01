@@ -98,6 +98,7 @@ pub use selection::{
 };
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).
+pub mod stores;
 pub mod strings;
 /// Cross-host URL-scheme admission table (LLP 1191 D2.4).
 pub mod url;
@@ -646,6 +647,8 @@ pub struct Types {
     pub shapes: Shapes,
     /// Per component, in file order.
     pub components: Vec<ComponentTypes>,
+    /// Per store, in the order of [`File::stores`].
+    pub stores: Vec<ComponentTypes>,
 }
 
 impl Types {
@@ -1099,14 +1102,19 @@ fn check_with_sites(
     BTreeMap<Span, HoleInfo>,
 ) {
     if file.components.is_empty() {
-        return (
-            Err(vec![TypeError::new(
-                "analyze-no-component",
-                "a file needs a component".into(),
-                Span::point(1, 1),
-            )]),
-            BTreeMap::new(),
-        );
+        let mut errors = vec![TypeError::new(
+            "analyze-no-component",
+            "a file needs a component".into(),
+            Span::point(1, 1),
+        )];
+        if let Some(shown) = stores::beside_a_root(file) {
+            errors.extend(
+                check_all(&shown, false, style_attr, strings)
+                    .err()
+                    .unwrap_or_default(),
+            );
+        }
+        return (Err(errors), BTreeMap::new());
     }
     let mut shapes = match check_declarations(file, strings) {
         Ok(s) => s,
@@ -1126,6 +1134,7 @@ fn check_with_sites(
     let mut types = Types {
         shapes,
         components: Vec::new(),
+        stores: Vec::new(),
     };
     let root = &file.components[0];
     // The root's entry stands in until the root itself is checked.
@@ -1172,6 +1181,11 @@ fn check_with_sites(
     for refusal in std::mem::take(&mut types.shapes.refused) {
         sink.push(refusal);
     }
+    // Each owner has a copy of a store's members, which would repeat its errors.
+    let Some(stores) = stores::check(file, &mut types, &mut sink) else {
+        return (Err(sink.errors), sink.holes);
+    };
+    types.stores = stores;
     for a in &ambiguous {
         sink.push(TypeError::new(
             contract_syntax::inline::calls::Ambiguous::ID,
@@ -1242,6 +1256,22 @@ fn check_with_sites(
         return (Err(Vec::new()), sink.holes);
     }
     for e in refused {
+        // Only the expanded view knows this is a row. Its refusal explains how
+        // to use a second source, so drop the earlier placeholder diagnosis.
+        if e.id == "syntax-child-request-place" {
+            sink.errors.retain(|error| {
+                error.id != "type-placeholder-reads"
+                    || !called
+                        .components
+                        .iter()
+                        .flat_map(|c| &c.resources)
+                        .filter(|r| r.span == e.span)
+                        .filter_map(|r| r.placeholder.as_ref())
+                        .flat_map(|p| &p.args)
+                        .flat_map(Expr::walk)
+                        .any(|arg| arg.span() == error.span)
+            });
+        }
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
     // The checks would visit every copy.
@@ -1274,6 +1304,7 @@ fn check_with_sites(
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
     phase.end(|| expanded.counts());
+    expanded.own_layouts();
     let shared = expanded.shared_calls();
     let errors = sink.errors.iter();
     let at = errors.flat_map(|e| shared.standing(e.span, &e.message));
@@ -1301,6 +1332,7 @@ fn check_with_sites(
         )
     } else {
         let mut errors = uses::prefer_call_sites(sink.errors, independent, file, &types, &expanded);
+        stores::caused_by_arguments(file, &mut errors);
         for e in &mut errors {
             records::nominal(e, &types.shapes, file);
         }
