@@ -336,8 +336,13 @@ private final class PictureFiles {
     try remove(file)
     try trim(4095, limit - bytes.count)
     try changing()
-    try (Data(SHA256.hash(data: bytes)) + bytes).write(to: next, options: .withoutOverwriting)
-    try manager.moveItem(at: next, to: file)
+    do {
+      try (Data(SHA256.hash(data: bytes)) + bytes).write(to: next, options: .withoutOverwriting)
+      try manager.moveItem(at: next, to: file)
+    } catch {
+      try? manager.removeItem(at: next)
+      throw error
+    }
     oldest.append((file, bytes.count))
     size += bytes.count
   }

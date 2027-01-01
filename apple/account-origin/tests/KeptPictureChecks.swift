@@ -290,6 +290,13 @@ func checkKeptPictures(
   }
   precondition(!FileManager.default.fileExists(atPath: folder2.appendingPathComponent("next").path))
   refresh = true
+  // Occupy the destination after lookup so the rename fails on an indexed store.
+  let blocked = hold(cache.request(raw)!)
+  try Data([1]).write(to: file)
+  release(blocked, response(), png)
+  precondition(
+    !manager.fileExists(atPath: folder2.appendingPathComponent("next").path),
+    "failed rename left a staged picture")
   release(hold(cache.request(raw)!), response(["Cache-Control": "no-store"]), png)
   refresh = false
   let other = open("one")
