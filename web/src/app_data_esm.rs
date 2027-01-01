@@ -4,7 +4,7 @@ use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote, resource::sources};
-use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
+use exact_js_ts_build::{contract_types, Factory, GrantExport, GrantedCapabilities, MapWriter};
 use exact_plan::{ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
@@ -209,8 +209,9 @@ pub(crate) fn prepare_with_direct(
             Some(bytes) => bytes,
             None => read_module(&file, &name)?,
         };
-        let source =
-            std::str::from_utf8(&bytes).map_err(|_| format!("{name} must be valid UTF-8"))?;
+        let mut text =
+            String::from_utf8(bytes).map_err(|_| format!("{name} must be valid UTF-8"))?;
+        let source = text.as_str();
         let parent = file.parent().expect("canonical app file");
         let allocator = oxc_allocator::Allocator::default();
         let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
@@ -229,6 +230,8 @@ pub(crate) fn prepare_with_direct(
         if modules.is_empty() && (map.imports_module_stream() || client.is_some()) {
             iterator_sources = admit::iterator_sources(&semantic, required_exports);
         }
+        let file = Path::new(&name);
+        let declarations = contract_types::Imports::collect(file, &semantic)?;
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
         if (imports.keys()).any(|id| id.starts_with(exact_js_ts_build::CONVEX)) {
@@ -293,6 +296,7 @@ pub(crate) fn prepare_with_direct(
             let mut positions = maps.as_ref().map(|_| MapWriter::default());
             let module = transpile_and_admit(
                 &semantic,
+                &declarations,
                 (grants, granted),
                 client.is_some(),
                 link,
@@ -319,11 +323,14 @@ pub(crate) fn prepare_with_direct(
                 _ => None,
             });
         for specifier in imports.keys().map(|s| s.as_str()).chain(inline) {
-            if specifier.starts_with("./") || specifier.starts_with("../") {
+            if !contract_types::is_declaration(file, specifier)
+                && (specifier.starts_with("./") || specifier.starts_with("../"))
+            {
                 types.insert(relative_module(root, parent, specifier, resolve)?);
             }
         }
-        inputs.insert(name, bytes);
+        declarations.normalize(&mut text);
+        inputs.insert(name, text.into_bytes());
     }
     let account = crate::admission::auth::declared(plan);
     let grouped = !local && !account && client.is_none() && required.len() > 1;
@@ -520,6 +527,7 @@ pub(crate) fn prepare_with_direct(
 
 fn transpile_and_admit(
     semantic: &oxc_semantic::Semantic<'_>,
+    declarations: &contract_types::Imports,
     (grants, granted): (GrantedCapabilities, Option<GrantExport>),
     // The module keeps its state, and has the names that the build binds to its host.
     client: bool,
@@ -557,7 +565,7 @@ fn transpile_and_admit(
     for stmt in &semantic.nodes().program().body {
         match stmt {
             ast::Statement::ImportDeclaration(import) => {
-                if import.import_kind.is_type() {
+                if import.import_kind.is_type() || declarations.erases(import.span) {
                     edits.push((import.span, String::new()));
                 } else {
                     if import.with_clause.is_some() || import.phase.is_some() {

@@ -570,3 +570,56 @@ fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
     fs::write(app.join("lib.ts"), "export const v = 4").unwrap();
     assert_eq!(prepare("./lib").unwrap(), ["app.ts", "lib.ts"]);
 }
+
+#[test]
+fn contract_types_never_become_browser_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let (plan, sources) = contract::compile_path_source_mapped(
+        &root.join("app.contract"),
+        "component App:\n  resource reply = load() as shape string\n  view:\n    text reply\n",
+    )
+    .unwrap();
+    let prepare = |source: String| {
+        esm::prepare_with_direct(
+            &root,
+            &root.join("app.ts"),
+            source.into_bytes(),
+            &["load".into()],
+            None,
+            &plan,
+            &sources,
+            &mut |p| p.canonicalize(),
+            None,
+            None,
+            None,
+        )
+    };
+    for path in ["./app.contract", "./app.contract.d.ts"] {
+        for import in ["type {Result}", "{type Result}", "{Result as Answer}"] {
+            let name = if import.contains(" as ") {
+                "Answer"
+            } else {
+                "Result"
+            };
+            let source = format!("import {import} from '{path}'; export function load(): {name}<'load'> {{ return 'ready' }}");
+            let (inputs, module) = prepare(source).unwrap();
+            assert_eq!(inputs.into_keys().collect::<Vec<_>>(), ["app.ts"]);
+            let mut assets = std::collections::BTreeMap::new();
+            module.attach(&mut Plan::new(&plan), &mut assets);
+            assert_eq!(assets.len(), 1);
+            assert!(
+                !String::from_utf8_lossy(assets.values().next().unwrap()).contains("app.contract")
+            );
+        }
+        for import in ["{Result}", "{type Answer, Result}", "type {Result}"] {
+            let source = format!(
+                "import {import} from '{path}'; export function load() {{ return Result }}"
+            );
+            let Err(Refused::App(message)) = prepare(source) else {
+                panic!("accepted a value from {path}");
+            };
+            assert!(message.contains("only types"), "{message}");
+        }
+    }
+}
