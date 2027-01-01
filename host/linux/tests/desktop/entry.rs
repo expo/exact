@@ -133,6 +133,38 @@ fn verify_refuses_live_queries_whose_requests_the_presenter_cannot_send() {
     }
 }
 
+#[cfg(all(feature = "queries", feature = "app-code"))]
+#[test]
+fn verify_refuses_compiled_code_of_another_build_beside_live_queries() {
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name);
+    let named = r#"{"app":{"id":"org.example.team","name":"Team"}}"#;
+    std::fs::write(path("app.json"), named).unwrap();
+    std::fs::write(path(api::live::FILE), b"worker").unwrap();
+    let source = "component App:\n  resource two = twice(1) as shape number\n  resource word = word() as shape string\n  view:\n    column:\n      text word\n      text two.toString()\n";
+    std::fs::write(path("app.contract"), source).unwrap();
+    let plan = contract::compile_path(&path("app.contract")).unwrap();
+    let library = path(api::app_code::FILE);
+    std::fs::write(&library, b"library").unwrap();
+    let mut code = api::app_code::AppCode::new(false, vec!["word".into()]);
+    code.seal(&library).unwrap();
+    let app = api::live::product_with_app_code(root.path(), &plan, false, "sample", code, None);
+    let mut app = app.map_err(String::from).unwrap();
+    api::live::seal(&mut app, &plan, &path(api::live::FILE)).unwrap();
+    let provider = app.provider(&plan);
+    std::fs::write(path("app.exact"), api::encode(&app, &plan).unwrap()).unwrap();
+    let verify = || {
+        let opened = package_at::<false>(provider, vec!["--verify".into()], path("app.exact"));
+        opened.map(|opened| assert!(opened.is_none()))
+    };
+    assert_eq!(verify(), Ok(()));
+    std::fs::write(&library, b"another").unwrap();
+    let refused = verify().unwrap_err();
+    assert!(refused.contains("another build"), "{refused}");
+    std::fs::remove_file(&library).unwrap();
+    assert!(verify().unwrap_err().contains(api::app_code::FILE));
+}
+
 #[test]
 fn seeded_entry_checks_the_router_before_opening_the_first_frame() {
     let source = r#"routes nav:

@@ -320,6 +320,10 @@ fn verify_queries(
     let (app, _plan) = api::live::decode(bytes, worker, provider)?;
     #[cfg(all(feature = "query-clock", feature = "commands"))]
     super::start::linked_transport(&app, &_plan)?;
+    #[cfg(feature = "app-code")]
+    if let Some(code) = &app.app_code {
+        code.check(&worker.with_file_name(api::app_code::FILE))?;
+    }
     check_surfaces(&app)
 }
 

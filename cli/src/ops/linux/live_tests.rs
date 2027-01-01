@@ -637,3 +637,71 @@ fn compiled_code_beside_live_queries_links_a_window_and_keeps_the_worker() {
     let (product, _, _) = super::super::compile(&root, false, None).unwrap();
     assert!(receipt(&product).is_none());
 }
+
+#[test]
+fn compiled_code_and_live_queries_keep_the_worker_beside_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    let export = "use exact_app::Error;\n#[derive(Default)]\nstruct App;\nexact_app::export!(App: word);\nimpl App {\n    async fn word(&self) -> Result<String, Error> { Ok(\"one\".into()) }\n}\n";
+    file(&root, "app.rs", export);
+    let grants = "fn grants(&self) -> &str {\n    \"secret.keep token\"\n}\n";
+    file(&root, "data/src/lib.rs", grants);
+    // An input of the data crate's own puts the app's lock into the receipt.
+    file(&root, "data/build.rs", "");
+    file(dir.path(), "Cargo.lock", "version = 4\n");
+    file(&root, "modules/still/linux/lib.rs", "// boundary double");
+    let module = "module:\n  read take() -> string\n";
+    file(&root, "modules/still/module.contract", module);
+    let settings = fs::read_to_string(root.join("app.json")).unwrap();
+    let settings = settings.replacen(
+        '{',
+        r#"{"grants":["clipboard.write"],"packages":["local/still"],"#,
+        1,
+    );
+    file(&root, "app.json", &settings);
+    let clipboard = "  action copy:\n    copyText(word)\n";
+    let native = "  resource shot = take() as shape string\n";
+    let twice = "  resource total = twice(1) as shape number\n";
+    // The check of the window before it starts the worker.
+    let opens = api::live::beside_modules;
+    for (head, part, view) in [
+        ("", clipboard, "      button \"Copy\" press=copy\n"),
+        (
+            "use take from \"local/still\"\n",
+            native,
+            "      text shot\n",
+        ),
+    ] {
+        let app = |crate_source: &str, shown: &str| {
+            format!("{head}component App:\n  resource word = word() as shape string\n{crate_source}{part}  view:\n    column:\n      text word\n{shown}{view}")
+        };
+        let source = app(twice, "      text total.toString()\n");
+        file(&root, "app.contract", &source);
+        let (mut product, plan, _) = super::super::compile(&root, false, None).unwrap();
+        assert_eq!(product.provider(&plan), api::Provider::Providers);
+        assert_eq!(product.app_code.as_ref().unwrap().sources, ["word"]);
+        let named = receipt(&product).expect("the build has a worker");
+        assert!(named.app_lock.is_some(), "{source}");
+        assert_eq!(api::live::grants(&product), "secret.keep token");
+        let (features, _) = super::super::providers::services(&product, &plan, false);
+        for feature in ["queries", "query-secrets"] {
+            assert!(features.contains(feature), "{features}");
+        }
+        let worker = root.join(api::live::FILE);
+        fs::write(&worker, "queries").unwrap();
+        api::live::seal(&mut product, &plan, &worker).unwrap();
+        super::super::tests::open(&product, &plan, &worker).unwrap();
+        assert_eq!(opens(&product, &plan, &worker), Ok(true));
+        fs::write(&worker, "another").unwrap();
+        assert!(opens(&product, &plan, &worker).is_err());
+
+        // Compiled code that answers every source leaves the crate without a worker.
+        file(&root, "app.contract", &app("", ""));
+        let (product, plan, _) = super::super::compile(&root, false, None).unwrap();
+        assert_eq!(product.provider(&plan), api::Provider::Providers);
+        assert!(receipt(&product).is_none(), "{source}");
+        assert_eq!(opens(&product, &plan, &worker), Ok(false));
+        super::super::tests::open(&product, &plan, &worker).unwrap();
+    }
+}

@@ -209,12 +209,6 @@ pub fn run_queries<const HTTP: bool>(provider: api::Provider) -> Result<(), Stri
         .with_file_name(api::live::FILE);
     let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
     let library = verify_and_digest(&app)?;
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--verify")
-    {
-        return entry::check_surfaces(&app);
-    }
     if dev && !app.dev {
         return Err("wrong Linux query launch mode".into());
     }
