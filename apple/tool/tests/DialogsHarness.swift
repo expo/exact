@@ -199,7 +199,9 @@ extension SessionView {
     sample = (content.bounds.size, safe)
     return sampleResult
   }
-  func take(resizingDialog: Bool = false) { takes += 1 }
+  func take(resizingDialog: Bool = false) {
+    if !deferForSheetLayout(self) { takes += 1 }
+  }
 }
 
 @MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
@@ -270,21 +272,28 @@ struct DialogsMain {
   static func checkOpeningSheetLayout() {
     final class OpeningSheet: DialogHost.ContentController {
       var opening = true
+      var dismissing = false
       weak var presenter: UIViewController?
       override var isBeingPresented: Bool { opening }
+      override var isBeingDismissed: Bool { dismissing }
       override var presentingViewController: UIViewController? { presenter }
     }
     final class Presenter: UIViewController {
+      var duringPresentation: (() -> Void)?
       var finish: (() -> Void)?
       override func present(
         _ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil
       ) {
         (controller as! OpeningSheet).presenter = self
+        duringPresentation?()
         view.addSubview(controller.view)
         finish = completion
       }
     }
-    enum Layout: CaseIterable { case unchanged, refused, late, absent }
+    enum Layout: CaseIterable {
+      case unchanged, refused, late, absent, synchronous, dismissed, panel, replaced, detached,
+        closed
+    }
     for layout in Layout.allCases {
       let host = makeSheet()
       let owner = Presenter()
@@ -299,20 +308,46 @@ struct DialogsMain {
       sheet.additionalSafeAreaInsets.bottom = 17
       host.dialogues.controllers[1] = sheet
       bindDialogOwner(host, sheet, 1)
+      if layout == .synchronous {
+        owner.duringPresentation = {
+          check(deferForSheetLayout(host), "a reply bypassed layout inside present")
+        }
+      }
       host.dialogues.show(1, animated: false)
-      check(deferForSheetLayout(host), "the reply did not wait for a page sheet")
+      if layout != .synchronous {
+        check(deferForSheetLayout(host), "the reply did not wait for a page sheet")
+      }
       let size = CGSize(width: 653, height: 284)
       sheet.view.bounds.size = .zero
       sheet.viewDidLayoutSubviews()
       check(host.takes == 0 && sheet.lastLayout == nil, "empty bounds released a reply")
-      if layout != .absent {
+      switch layout {
+      case .absent: break
+      case .dismissed: sheet.dismissing = true
+      case .panel: host.snapshot?.dialogs[1]?.kind = 3
+      case .replaced, .detached, .closed:
+        sheet.opening = layout != .detached
+        sheet.presenter = nil
+        if layout == .replaced {
+          host.snapshot?.nodes[1]?.generation += 1
+          host.dialogues.refresh(replaced: [1])
+        } else if layout == .detached {
+          host.dialogues.reconcilePresented()
+        } else {
+          host.dialogues.close(1)
+        }
+        var drained = false
+        DispatchQueue.main.async { drained = true }
+        wait { drained }
+        check(host.takes == 1, "losing a sheet stranded the reply: \(layout)")
+      case .unchanged, .refused, .late, .synchronous:
         host.sampleResult = layout == .refused ? -1 : 0
         sheet.view.bounds.size = size
         if layout == .late {
           sheet.opening = false
           wait { host.sample != nil }
         } else {
-          sheet.viewSafeAreaInsetsDidChange()
+          if layout != .synchronous { sheet.viewSafeAreaInsetsDidChange() }
           sheet.viewDidLayoutSubviews()
         }
         check(
@@ -325,6 +360,13 @@ struct DialogsMain {
             "a refused sample released a reply")
         } else {
           check(host.takes == 1, "an unchanged sample stranded the reply: \(layout)")
+        }
+        if layout == .synchronous {
+          let before = sheet.view.safeAreaInsets.bottom
+          sheet.additionalSafeAreaInsets.bottom += 10
+          sheet.viewSafeAreaInsetsDidChange()
+          wait { host.sample?.1.bottom != before }
+          check(host.sample?.1.bottom == before + 10, "a later inset was lost during presentation")
         }
       }
       sheet.opening = false

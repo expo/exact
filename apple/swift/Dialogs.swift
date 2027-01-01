@@ -107,6 +107,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   @discardableResult private func removeController(_ id: UInt32) -> UIViewController? {
     guard let old = controllers.removeValue(forKey: id) else { return nil }
+    cancelSheetLayout(host, old)
     let key = ObjectIdentifier(old)
     controllerIDs.removeValue(forKey: key)
     if !(old.isBeingDismissed && dismissEpochs[key]?.controller() === old) {
@@ -116,6 +117,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   @discardableResult private func detach(_ id: UInt32, retiring: Bool = false) -> Presentation? {
     guard let item = presented.removeValue(forKey: id) else { return nil }
+    cancelSheetLayout(host, controllers[id])
     endPanel(id)
     let opener = actionSheetOpeners.removeValue(forKey: id)
     if !retiring { restoreBarFocus(opener, item.seq) }
@@ -334,13 +336,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   class ContentController: UIViewController, UIGestureRecognizerDelegate {
     var modalPanel = false
     var opener: SheetOpener?
-    var deferredTake = false
+    enum FirstLayout { case idle, opening, waiting }
+    var firstLayout = FirstLayout.idle
     var lastLayout: (CGSize, UIEdgeInsets)?
     var report: ((ContentController, Bool) -> Void)?
     private var pending = false
 
     var needsFirstLayout: Bool {
-      lastLayout == nil && report != nil && isBeingPresented && modalPresentationStyle == .pageSheet
+      firstLayout != .idle && isBeingPresented && !isBeingDismissed
     }
 
     // Coalesce callbacks from the same layout. A scene application may start the next one.
@@ -943,8 +946,17 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       announceBanner(host, id)
     } else if let controller = controller as? ContentController {
       withAnimationsEnabled(animate) {
+        if controller.report != nil, controller.lastLayout == nil,
+          controller.modalPresentationStyle == .pageSheet
+        {
+          controller.firstLayout = .opening
+        }
         owner.present(controller, animated: animate) { [weak self, weak controller, weak owner] in
-          guard let self, let controller, self.controllers[id] === controller,
+          guard let self, let controller else { return }
+          defer {
+            if let host = self.host { finishSheetLayout(host, controller) }
+          }
+          guard self.controllers[id] === controller,
             controller.presentingViewController != nil, !controller.isBeingDismissed
           else { return }
           controller.watchOutside(self.row(id)?.closedby == 2)
@@ -953,7 +965,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
           if let content = owner?.viewIfLoaded as? SceneContent {
             self.auditDialogInnerCover(content)
           }
-          if controller.deferredTake, let host = self.host { finishSheetLayout(host, controller) }
         }
       }
     } else if let alert = controller as? UIAlertController {
@@ -978,6 +989,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       reportStack()
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
+      cancelSheetLayout(host, controller)
       stopFollowingAnchor(controller)
       queueShow()
     }
@@ -1123,6 +1135,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
     }
     let target = presented.removeValue(forKey: id)
+    cancelSheetLayout(host, controller)
     let opener = actionSheetOpeners.removeValue(forKey: id)
     dismiss(id, controller, throughPresenter: controller.presentedViewController != nil) {
       [weak self] _ in
@@ -1370,6 +1383,7 @@ func retainDepartingDialogLayers(_ view: SessionView, replaced: [UInt32], animat
 @MainActor private func announceBanner(_: some UIView, _: UInt32) {}
 
 @MainActor private func finishSheetLayout(_: some UIView, _: DialogHost.ContentController) {}
+@MainActor private func cancelSheetLayout(_: (some UIView)?, _: UIViewController?) {}
 
 @MainActor private func bindDialogOwner(
   _: some UIView, _: DialogHost.ContentController, _: UInt32
