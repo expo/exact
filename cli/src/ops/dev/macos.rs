@@ -150,6 +150,10 @@ impl MacosRunner {
         );
         inputs.observe(SourceTarget::Macos, paths, product.is_ok());
         let (mut product, preview) = product?;
+        if self.is_running() && inputs.superseded() {
+            Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+            return Ok(());
+        }
         let candidate = preview::prepare(
             &self.app,
             preview.as_ref().and_then(|p| p.launch.setup()),
@@ -297,6 +301,9 @@ impl MacosRunner {
         inputs.observe(SourceTarget::Macos, built.files, false);
         if let Some(state) = self.code.as_mut() {
             state.files = files;
+        }
+        if inputs.superseded() {
+            return Some(Ok(()));
         }
         if new_code == prev_code {
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
