@@ -159,10 +159,15 @@ impl Publication {
             .iter()
             .filter(|path| path.ends_with("package.json"))
             .filter_map(|path| path.parent())
-            .filter(|dir| {
-                dir.ends_with(&suffix) && dir.canonicalize().ok().as_ref() == Some(&package.root)
-            })
+            .filter(|dir| dir.ends_with(&suffix))
         {
+            // The resolver also watches nearer installs that do not exist yet.
+            if !dir.is_symlink() && matches!(dir.join("package.json").try_exists(), Ok(false)) {
+                continue;
+            }
+            if dir.canonicalize().ok().as_ref() != Some(&package.root) {
+                return Err(outside());
+            }
             let parent = dir.parent().ok_or_else(outside)?;
             if !dir.starts_with(root)
                 || !dir.is_symlink()
@@ -206,37 +211,42 @@ impl Publication {
             return Ok(None);
         }
         let graph = &mut self.graph;
+        // Absent lookup candidates belong only to the compiler's watch list.
+        graph.consulted.retain(|path| {
+            member(&self.members, path).is_none() || !matches!(path.try_exists(), Ok(false))
+        });
+        let package_aliases = self.aliases.len();
         for path in graph
             .sources
             .iter_mut()
             .map(|s| &mut s.path)
             .chain(&mut graph.consulted)
         {
-            if let Some((root, link)) = member(&self.members, path) {
-                let alias = self
-                    .aliases
-                    .iter()
-                    .find(|(_, alias)| path.starts_with(alias));
-                if alias.is_some()
-                    || path
-                        .components()
-                        .any(|part| part == std::path::Component::ParentDir)
-                {
-                    *path = resolve_input(path)
-                        .map_err(|e| invalid(e.to_string(), "Restore the linked package input"))?;
-                }
-                let relative = path
-                    .strip_prefix(root)
-                    .ok()
-                    .filter(|_| alias.is_none_or(|(target, _)| path.starts_with(target)))
-                    .ok_or_else(|| {
-                        invalid(
-                            "Invalid workspace input path",
-                            "Keep package inputs inside the package",
-                        )
-                    })?;
-                *path = link.join(relative);
+            if member(&self.members, path).is_none() {
+                continue;
             }
+            let resolved = path
+                .canonicalize()
+                .map_err(|e| invalid(e.to_string(), "Restore the linked package input"))?;
+            let (root, link) = member(&self.members, &resolved)
+                .filter(|_| {
+                    self.aliases[..package_aliases]
+                        .iter()
+                        .all(|(target, alias)| {
+                            !path.starts_with(alias) || resolved.starts_with(target)
+                        })
+                })
+                .ok_or_else(|| {
+                    invalid(
+                        "Invalid workspace input path",
+                        "Keep package inputs inside a linked workspace dependency",
+                    )
+                })?;
+            let installed = link.join(resolved.strip_prefix(root).unwrap());
+            if resolved != *path {
+                self.aliases.push((resolved, path.clone()));
+            }
+            *path = installed;
         }
         let mut moves = self.members.clone();
         moves.push((app.to_owned(), app.to_owned()));
@@ -266,19 +276,6 @@ fn workspace_alias_requires_exact_canonical_components() {
             &Path::new("packages").join(name).join(".generated")
         )
         .is_none());
-    }
-}
-
-fn resolve_input(path: &Path) -> std::io::Result<PathBuf> {
-    match path.canonicalize() {
-        // An absent platform sibling still has a parent to check for containment.
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let (Some(dir), Some(file)) = (path.parent(), path.file_name()) else {
-                return Err(e);
-            };
-            Ok(dir.canonicalize()?.join(file))
-        }
-        result => result,
     }
 }
 

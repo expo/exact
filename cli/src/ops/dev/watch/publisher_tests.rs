@@ -461,4 +461,15 @@ fn workspace_alias_rebuilds_once_per_save_through_either_name() {
             .2
             .contains(word));
     }
+    for path in [
+        generated.join("index.contract"),
+        alias.join("index.contract"),
+        alias.join("package.json"),
+    ] {
+        assert!(
+            watch.readers.contains_key(&path),
+            "{path:?} {:?}",
+            watch.readers
+        );
+    }
 }

@@ -711,6 +711,88 @@ mod scoped_workspace {
         (dir, request)
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn workspace_internal_file_link() {
+        workspace_link("./link.contract", "ui", "src/link.contract");
+    }
+
+    #[test]
+    fn workspace_self_link() {
+        workspace_link("@me/ui/word.contract", "ui", "node_modules/@me/ui");
+    }
+
+    #[test]
+    fn workspace_sibling_link() {
+        workspace_link("@me/icons/word.contract", "icons", "node_modules/@me/icons");
+    }
+
+    fn workspace_link(import: &str, target: &str, lookup: &str) {
+        let (dir, request) = linked(&format!(
+            "use word from \"{import}\"\ncomponent Label:\n  view:\n    text word()\n"
+        ));
+        let ui = dir.path().join("packages/ui");
+        let package = dir.path().join("packages").join(target);
+        if target == "icons" {
+            fs::create_dir(&package).unwrap();
+            fs::write(
+                ui.join("package.json"),
+                r#"{"name":"@me/ui","dependencies":{"@me/icons":"workspace:*"}}"#,
+            )
+            .unwrap();
+            fs::write(package.join("package.json"), r#"{"name":"@me/icons"}"#).unwrap();
+            fs::write(
+                request.app.join("package.json"),
+                r#"{"dependencies":{"@me/ui":"workspace:*","@me/icons":"workspace:*"}}"#,
+            )
+            .unwrap();
+            link_dir(&package, &request.app.join("node_modules/@me/icons"));
+        }
+        let word = package.join("word.contract");
+        fs::write(&word, "fn word() -> string = \"Hello\"\n").unwrap();
+        let link = ui.join(lookup);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        if link.extension().is_some() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(word, link).unwrap();
+        } else {
+            link_dir(&package, &link);
+        }
+        let (record, _) = recorded(&request);
+        let keys = record["input_digests"].as_object().unwrap();
+        assert!(keys.contains_key(&format!("node_modules/@me/{target}/word.contract")));
+        assert!(
+            !keys
+                .keys()
+                .any(|key| key.starts_with(&format!("node_modules/@me/ui/{lookup}"))),
+            "{keys:?}"
+        );
+    }
+
+    #[test]
+    fn workspace_alias_development_ranges() {
+        let (dir, mut request) = generated("packages/ui/.generated", "@ui/generated/word");
+        let ui = dir.path().join("packages/ui");
+        fs::write(
+            ui.join(".generated/word.contract"),
+            "component Word:\n  view:\n    text \"Hello\"\n",
+        )
+        .unwrap();
+        fs::write(
+            ui.join("src/label.contract"),
+            "use Word from \"@ui/generated/word\"\ncomponent Label:\n  view:\n    Word()\n",
+        )
+        .unwrap();
+        request.development = true;
+        let result = build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let places = fs::read_to_string(request.out.join("provenance.json")).unwrap();
+        assert!(
+            places.contains("example/node_modules/@me/ui/.generated/word.contract"),
+            "{places}"
+        );
+    }
+
     #[test]
     fn workspace_alias_uses_the_relative_import_receipt_key() {
         for import in ["@ui/generated/word", "../.generated/word.contract"] {
@@ -758,6 +840,16 @@ mod scoped_workspace {
             "{:?}",
             result.findings
         );
+        #[cfg(unix)]
+        {
+            let app = request.app.canonicalize().unwrap();
+            let compiled = contract::compile_path_mapped(&app.join("app.contract")).unwrap();
+            let mut publication = crate::build_inputs::Publication::new(&compiled.1);
+            let alias = scope.join("generated");
+            fs::remove_file(&alias).unwrap();
+            link_dir(dir.path(), &alias);
+            assert!(publication.installed_sources(&app, &compiled.1).is_err());
+        }
     }
 
     #[cfg(unix)]
