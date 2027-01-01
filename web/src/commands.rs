@@ -75,6 +75,9 @@ pub(crate) struct Selection {
     pub(crate) field_command: Cell<bool>,
     pub(crate) block_moves: Cell<bool>,
     pub(crate) outbound: bool,
+    /// `openURL(url, target="_self")`, and whether an element hears how it ended.
+    pub(crate) open_here: bool,
+    pub(crate) open_here_answer: bool,
     pub(crate) show_file: bool,
     /// A mutation takes the outcome of a `share`.
     share_send: bool,
@@ -522,6 +525,9 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.media_seek |= name == "fastSeek";
                     seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
                     seen.outbound |= matches!(name, "openURL" | "share");
+                    let here = name == exact_plan::OPEN_HERE;
+                    seen.open_here |= here;
+                    seen.open_here_answer |= here && instruction.args[1] == 2;
                     seen.show_file |= name == "showFile";
                     seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
                     seen.fields |= matches!(name, "format" | "setRangeText");
@@ -576,6 +582,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || seen.popover
             || seen.element_command
             || seen.motion_end
+            || seen.open_here_answer
             || seen.fields;
         seen.browser |= seen.focus;
         if seen.dialog {
@@ -682,6 +689,7 @@ pub(crate) fn needs_activation(plan: &Plan, name: &str) -> bool {
             | "setLocale"
             | "setRootFontSize"
             | exact_plan::FORGET
+            | exact_plan::OPEN_HERE
             | "haptic"
             | "motion"
             | "showModal"
@@ -875,6 +883,7 @@ impl Selection {
             || self.page_fullscreen
             || self.exit_fullscreen
             || self.outbound
+            || self.open_here
             || self.show_file
             || self.copy_text
             || self.event_commands
@@ -1067,6 +1076,7 @@ pub(crate) fn wire(
                 || selection.picture
                 || selection.media_seek
                 || selection.element_command
+                || selection.open_here_answer
                 || selection.request_fullscreen
                 || selection.range
                 || selection.fields,

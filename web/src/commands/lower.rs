@@ -96,6 +96,18 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
+        (exact_plan::OPEN_HERE, args) => {
+            // The page around an embed is someone else's, and it can hold work in progress.
+            if plan.facts.route_options.embedded {
+                return Err("An embed cannot replace the page that holds it. Remove `target` from `openURL`, or show a link to the address.".into());
+            }
+            let key = pick(args.len() == 2, key);
+            let comma = pick(!key.is_empty(), ",");
+            return Ok(format!(
+                "browserCommands.push([openHere,[{}]{comma}{key}]);",
+                args.join(",")
+            ));
+        }
         ("canOpenURL" | "openURL", _) => {
             return Err(format!(
                 "The browser cannot report a result for `{name}`. Use `openURL(url)` with the web link."
