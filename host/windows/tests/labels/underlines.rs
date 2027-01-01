@@ -31,7 +31,7 @@ fn seeded_text_shows_its_own_underline_and_that_of_each_box_around_it() {
     assert!(line.len() > 30, "{}", line.len());
     for view in [
         "      text {outer}:\n        text \"HHH \"\n        text \"HHH\" {inner}\n        text \" HHH\"",
-        "      text {outer}:\n        text \"HHH \"\n        text \"HHH\" font-size=14 {inner}",
+        "      text {outer}:\n        text \"HHH \"\n        text \"HHHH\" font-size=14 {inner}",
         "      column {outer}:\n        text \"HHHHH\" {inner}",
         "      button appearance=\"none\" color=\"#ff0000\" {outer}:\n        text \"HHHHH\" {inner}",
     ] {
