@@ -143,6 +143,8 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         );
     }
     slots.extend(plan.mutations.iter().map(|m| m.slot.0));
+    // The store follows the account, which the view need not show.
+    slots.extend(plan.facts.kept_pictures.iter().map(|kept| kept.account.0));
     // Route selection itself can depend on reachability. Only inspect literal
     // guards here, without evaluating expressions or asking for route frames.
     let shown = plan.router.map(|_| {
@@ -163,6 +165,7 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
         _ => true,
     };
     let mut codes = Vec::new();
+    codes.extend(plan.kept_mutations.iter().map(|row| row.owner));
     let mut hidden = Vec::new();
     for (_, node) in plan.view_nodes() {
         let shown = visible(node.arm);
