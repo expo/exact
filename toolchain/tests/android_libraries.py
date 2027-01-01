@@ -247,10 +247,10 @@ class AndroidLibraries:
                    "natives": {"librender.so": release.digest(b"render")},
                    "service_order": "module-first", "services": {"sdk.Probe": ["sdk.Provider"]}}
         classes = ["ExactAppEntry", "sdk.Probe", "sdk.Provider"]
-        entries = {"assets/app.plan": b"plan", "manifest/AndroidManifest.xml": b"manifest",
-                   "resources.pb": b"resources", release.LIB: b"host", "dex/classes.dex": dex(classes),
-                   "assets/ExactKotlinAars.json": json.dumps(receipt), asset: b"style", lib: b"render",
-                   service: b"sdk.Provider\n"}
+        base = {"assets/app.plan": b"plan", "manifest/AndroidManifest.xml": b"manifest",
+                "resources.pb": b"resources", release.LIB: b"host"}
+        entries = base | {"dex/classes.dex": dex(classes), release.KOTLIN: json.dumps(receipt),
+                          asset: b"style", lib: b"render", service: b"sdk.Provider\n"}
         with patch.object(release, "elf", return_value=(meta["native"], "code")):
             self.preview_module(root, meta, entries)
             for change in [{"assets/unlisted": b"extra"}, {release.KOTLIN: json.dumps(receipt | {"assets": {}})}]:
@@ -263,6 +263,29 @@ class AndroidLibraries:
                     self.preview_module(root, meta, entries | change)
 
             module = b'{"target":"android"}'
+            prefix = "exact.android.app.ExactModuleRelease_"
+            original = prefix + release.digest(module + b"\0\0components\0" + bytes([1] * 32))
+            no_components = prefix + release.digest(module + b"\0")
+            modules = base | {"assets/ExactModules.json": module,
+                              "dex/classes.dex": dex(["ExactAppEntry", original])}
+            legacy = {release.KOTLIN: json.dumps({"components": "02" * 32})}
+            with self.subTest(components="modules only"):
+                self.preview_module(root, meta, modules)
+            with self.subTest(components="Kotlin only"):
+                plain = {"dex/classes.dex": dex(["ExactAppEntry", no_components])}
+                self.preview_module(root, meta, modules | legacy | plain)
+            with self.subTest(components="both"), self.assertRaisesRegex(
+                    ValueError, r"older.*module_components.*Rebuild.*python3 .*mobile_worker\.py android"):
+                self.preview_module(root, meta, modules | legacy)
+            with self.subTest(files="modules only"), self.assertRaisesRegex(ValueError, "case conflict"):
+                files = dict.fromkeys(["librender.so", "libRender.so"], release.digest(b"render"))
+                keep = json.dumps(["digest", [], [], files]).encode()
+                marker = release.digest(module + b"\0\0consumer\0" + keep)
+                self.preview_module(root, meta, modules | {
+                    "assets/ExactKeep.json": keep, lib: b"render", "lib/arm64-v8a/libRender.so": b"render",
+                    "dex/classes.dex": dex(["exact.android.app.ExactConsumerRelease_" + marker]),
+                })
+
             keep = b'["digest",["sdk.Required"],[]]'
             receipt["module_components"] = [1] * 32
             marker = release.digest(module + b"\0\0components\0" + bytes([1] * 32)

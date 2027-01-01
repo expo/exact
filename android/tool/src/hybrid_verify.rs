@@ -233,11 +233,11 @@ fn library_files(
                 reject_if!(previous != *digest => "Conflicting Android library receipts for {name}.");
             }
         }
-        let mut names = HashSet::new();
-        for name in files.keys() {
-            reject_if!(!names.insert(name.to_lowercase()) =>
-                "Android library file names differ only in case at {name}. Use one spelling.");
-        }
+    }
+    let mut names = HashSet::new();
+    for name in files.keys() {
+        reject_if!(!names.insert(name.to_lowercase()) =>
+            "Android library file names differ only in case at {name}. Use one spelling.");
     }
     Ok(files)
 }

@@ -954,6 +954,64 @@ fn seeded_a_kotlin_archive_cannot_remove_app_backup_exclusions() {
 const EMPTY_MODULES: &[u8] = br#"{"target":"android","surface":{"artifact_kind":"main-executable","artifact_id":"app","entries":[],"surface_digest":""},"grants":[],"implementations":{}}"#;
 
 #[test]
+fn kotlin_merge_records_the_component_digest_of_the_module_marker() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let nv_src = root.join("nv_src");
+    let stage = root.join("stage");
+    let work = root.join("kotlin");
+    let assets = work.join("assets");
+    fs::create_dir(&nv_src).unwrap();
+    fs::create_dir_all(&assets).unwrap();
+    let digest: [u8; 32] = Sha256::digest(b"module components").into();
+    fs::write(nv_src.join("component-digest"), digest).unwrap();
+    let marker = crate::native_views::release_class(
+        EMPTY_MODULES,
+        None,
+        None,
+        Some(digest),
+        &BTreeMap::new(),
+        None,
+    );
+    fs::write(assets.join("style.json"), "{}").unwrap();
+    let deps = serde_json::json!({"artifacts": [{
+        "coordinate": "g:a:1", "group": "g", "artifact": "a", "version": "1",
+        "packaging": "aar", "jars": [], "proguard_files": [], "assets_dir": assets
+    }]});
+    fs::write(work.join("kotlin-deps.json"), deps.to_string()).unwrap();
+    let manifest = nv_src.join("AndroidManifest.xml");
+    fs::write(&manifest, STD_BASE_MANIFEST).unwrap();
+    let stdlib = root.join("stdlib.jar");
+    fs::write(&stdlib, build_stored_zip(&[("kotlin/Unit.class", vec![1])])).unwrap();
+    merge_kotlin_aars(&MergeArgs {
+        app_dir: None,
+        kotlin_work: &work,
+        nv_src: &nv_src,
+        stage: &stage,
+        base_manifest: &manifest,
+        package: "dev.exact.demo",
+        api_level: 29,
+        abis: "arm64-v8a",
+        lib_secrets: false,
+        lib_bg: false,
+        kotlin_stdlib: &stdlib,
+    })
+    .unwrap();
+
+    fs::write(stage.join("assets/ExactModules.json"), EMPTY_MODULES).unwrap();
+    fs::write(stage.join("component-digest"), digest).unwrap();
+    let dex = [
+        "ExactAppEntry".into(),
+        format!("exact.android.app.{marker}"),
+    ]
+    .into();
+    let receipt = crate::hybrid_verify::check_play_providers(&stage, &dex)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.module_components, Some(digest));
+}
+
+#[test]
 fn play_checks_kotlin_services_alongside_the_module_marker() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

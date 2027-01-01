@@ -67,8 +67,9 @@ def dex_classes(data):
         yield data[offset:end]
 
 
-def check_module_marker(z, names, classes, services, components):
+def check_module_marker(z, names, classes, services, kotlin):
     # Match native_views::release_class using only providers contributed by modules.
+    components = kotlin.get("module_components")
     markers = {c for c in classes if c.startswith((b"Lexact/android/app/ExactModuleRelease_",
                                                    b"Lexact/android/app/ExactConsumerRelease_"))}
     if "assets/ExactModules.json" not in names:
@@ -95,7 +96,14 @@ def check_module_marker(z, names, classes, services, components):
             check(b"L" + name.replace(".", "/").encode() + b";" in classes,
                   f"missing consumer class {name} in DEX")
     expected = f"Lexact/android/app/Exact{kind}Release_{h.hexdigest()};".encode()
-    check(markers == {expected}, "Android provider DEX disagrees with module receipts")
+    if markers == {expected}:
+        return
+    if len(markers) == 1 and kotlin.get("components") and "module_components" not in kotlin:
+        raise ValueError("An older version of Exact built this Play input without the module_components digest "
+                         "in ExactKotlinAars.json. Rebuild from the current checkout with "
+                         "`python3 toolchain/mobile_worker.py android APP --version V --build-number N "
+                         "--out NEW_DIR --icon ICON.png`, then approve the new input.")
+    raise ValueError("Android provider DEX disagrees with module receipts")
 
 
 def archive_libraries(base, names):
@@ -119,7 +127,10 @@ def archive_libraries(base, names):
                 for name, sha in kotlin.get(key, {}).items():
                     check(re.fullmatch(pattern, name) and isinstance(sha, str) and files.setdefault(name, sha) == sha,
                           f"invalid or conflicting {KOTLIN} entry {name}")
-            check(len({n.lower() for n in files}) == len(files), f"case conflict in {KOTLIN}")
+        if len({n.lower() for n in files}) != len(files):
+            sources = " and ".join(n for n in ("assets/ExactKeep.json", KOTLIN) if n in names)
+            raise ValueError(f"File name case conflict in {sources}. Use one spelling.")
+        if KOTLIN in names:
             for name in kotlin.get("assets", {}):
                 check(not is_host_asset(name), f"host asset {name} in {KOTLIN}")
             classes = {cls for path in names if re.fullmatch(r"dex/classes[0-9]*\.dex", path)
@@ -141,6 +152,6 @@ def archive_libraries(base, names):
                 for name in [service, *providers]:
                     check(b"L" + name.replace(".", "/").encode() + b";" in classes,
                           f"missing service class {name} in DEX")
-            check_module_marker(z, names, classes, modules, kotlin.get("module_components"))
+            check_module_marker(z, names, classes, modules, kotlin)
     return {name if name.startswith("assets/") else "lib/arm64-v8a/" + name: sha
             for name, sha in files.items()}

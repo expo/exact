@@ -121,4 +121,8 @@ fn apk_rejects_case_conflicts_between_library_receipts() {
     })
     .unwrap_err();
     assert!(error.contains("case"), "{error}");
+
+    let modules = receipt(&[("librender.so", &data), ("libRender.so", &data)]);
+    let error = check(&files, Some(&modules), |_, _| Ok(String::new())).unwrap_err();
+    assert!(error.contains("case"), "{error}");
 }
