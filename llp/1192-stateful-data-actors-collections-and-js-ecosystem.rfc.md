@@ -110,8 +110,14 @@ these carry the press that started the mutation, in the actor and in every other
 source. Module initialization runs before that interval. Outside the actor, `fetch` of
 `exact:http` blocks the turn and can take as long as the network does, so calling it
 ends the interval, whether it returns or throws. iOS and macOS give no press to a request
-of TypeScript. The build refuses module streams in the actor’s TypeScript bundle. An
-Android actor built with `exact_no_actor_modules` marks nothing.
+of TypeScript. An Android actor built with `exact_no_actor_modules` marks nothing.
+
+Android supports a session actor alongside a device collection. Each module
+stream keeps one Kotlin ticket across pulls. The opening turn
+identifies the calls that can own it (LLP 1172.008.003 D3). The last caller
+leaving, a loop closing or a realm ending retires that ticket. A pull carries
+the next promise on the same ticket and admits one sample. Sign-out ends the
+client without retrying its reads, including when a token refresh fails.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the

@@ -336,12 +336,13 @@ fn a_failed_dispatch_retires_earlier_calls_and_discards_this_turn() {
     vm.start_local_call(&instance, &app, "notes", &args)
         .unwrap();
     let mut batch = Vec::new();
-    modules.finish_turn(&mut vm, 0, &mut batch, Ok(()));
+    modules.finish_turn(&BTreeMap::new(), &mut vm, 0, &mut batch, Ok(()));
     assert!(matches!(batch[..], [Event::Request(..)]));
     batch.clear();
     vm.start_local_call(&instance, &app, "notes", &args)
         .unwrap();
     modules.finish_turn(
+        &BTreeMap::new(),
         &mut vm,
         0,
         &mut batch,

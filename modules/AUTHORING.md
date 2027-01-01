@@ -4666,7 +4666,7 @@ component App:
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
 Contract cannot hold. On iOS and macOS, use a standalone app without collections.
-On Android use an app without `dataActor`.
+On Android, [a session client and a page](../docs/site/pages/typescript.md#wait-for-a-promise) can each open a reader. Reset navigation on sign-out to close the client’s readers.
 
 Declare the packets in `modules/link/module.contract` and put the Rust provider
 in `modules/link/rust/lib.rs`. List `"local/link"` in `packages` in `app.json`.

@@ -83,8 +83,17 @@ enum Event {
 }
 
 #[cfg(not(exact_no_actor_modules))]
+struct Reader {
+    open: u64,
+    sequence: u64,
+    callers: Vec<u64>,
+}
+
+#[cfg(not(exact_no_actor_modules))]
 struct ModuleTicket {
-    operation: ActorOperation,
+    // A Kotlin lease survives between pulls, when no promise needs a reply.
+    operation: Option<ActorOperation>,
+    reader: Option<Box<Reader>>,
     realm: u64,
 }
 
@@ -183,7 +192,7 @@ struct Worker {
     events: mpsc::Receiver<Vec<Event>>,
     pending: BTreeMap<u64, Pending>,
     /// Module calls by the ticket that Kotlin holds. Several callers can await one of them,
-    /// so each lives as long as the realm, even when its first caller leaves.
+    /// so a one-shot call lives as long as the realm. A stream ends with its last caller.
     #[cfg(not(exact_no_actor_modules))]
     operations: BTreeMap<u64, ModuleTicket>,
     #[cfg(not(exact_no_actor_modules))]
@@ -357,11 +366,15 @@ impl Actor {
     }
 
     fn close(&mut self, engine: &mut CoreEngine) {
+        self.end(engine, "dataActor worker closed");
+    }
+
+    pub(crate) fn end(&mut self, engine: &mut CoreEngine, reason: &str) {
         if let Some(mut worker) = self.worker.take() {
             #[cfg(not(exact_no_actor_modules))]
             self.revoked.extend(worker.operations.keys());
             for pending in std::mem::take(&mut worker.pending).into_values() {
-                engine.deliver(&pending.cap, failed("dataActor worker closed"));
+                engine.deliver(&pending.cap, failed(reason));
             }
         }
     }
@@ -417,6 +430,22 @@ impl Actor {
             }
             false
         });
+        #[cfg(not(exact_no_actor_modules))]
+        if crate::local_calls::READERS {
+            worker.operations.retain(|id, ticket| {
+                if let Some(reader) = &ticket.reader {
+                    if !reader
+                        .callers
+                        .iter()
+                        .any(|id| worker.pending.contains_key(id))
+                    {
+                        self.revoked.push(*id);
+                        return false;
+                    }
+                }
+                true
+            });
+        }
         if disconnected {
             self.close(engine);
         }
@@ -451,6 +480,35 @@ impl Actor {
                 }
                 #[cfg(not(exact_no_actor_modules))]
                 Event::Request(ticket, request, activation) => {
+                    use exact_js_ibex::carrier::{CLOSE, NEXT};
+                    if crate::local_calls::READERS
+                        && matches!(request.operation.as_str(), NEXT | CLOSE)
+                    {
+                        let Some(open) = crate::local_calls::reader_number(&request) else {
+                            continue;
+                        };
+                        let Some((&id, current)) = worker.operations.iter_mut().find(|(_, t)| {
+                            t.realm == ticket.realm
+                                && t.reader.as_ref().is_some_and(|r| r.open == open)
+                        }) else {
+                            continue;
+                        };
+                        if request.operation == CLOSE {
+                            worker.operations.remove(&id);
+                            self.revoked.push(id);
+                        } else {
+                            current.operation = ticket.operation;
+                            _calls.pull_reader(id);
+                        }
+                        continue;
+                    }
+                    // The loop can close in the turn that opened it. No caller remains
+                    // in that case and Kotlin must never start the provider.
+                    if ticket.reader.is_none()
+                        && crate::local_calls::opens_stream(engine.plan(), &request)
+                    {
+                        continue;
+                    }
                     let id = _calls.queue(
                         &request.package,
                         &request.operation,
@@ -547,8 +605,42 @@ impl Actor {
         if !self.awaits(engine, ticket) {
             return false;
         }
-        self.sent_through = ticket;
+        self.sent_through = self.sent_through.max(ticket);
         true
+    }
+
+    pub(crate) fn reading(&self, id: u64) -> bool {
+        self.worker
+            .as_ref()
+            .and_then(|w| w.operations.get(&id))
+            .is_some_and(|t| t.reader.is_some())
+    }
+
+    pub(crate) fn sample(
+        &mut self,
+        engine: &mut CoreEngine,
+        id: u64,
+        sequence: u64,
+        bytes: &[u8],
+    ) -> Option<Verdict> {
+        let worker = self.worker.as_mut()?;
+        let ticket = worker.operations.get_mut(&id)?;
+        let reader = ticket.reader.as_mut()?;
+        if reader.sequence.checked_add(1)? != sequence {
+            return None;
+        }
+        let reply = crate::local_calls::sample_reply(bytes)?;
+        let operation = ticket.operation.take()?;
+        reader.sequence = sequence;
+        if worker
+            .jobs
+            .send(Job::Completed(operation, Ok(reply)))
+            .is_err()
+        {
+            self.close(engine);
+            return None;
+        }
+        Some(Verdict::Accepted)
     }
 
     pub fn complete(
@@ -563,11 +655,10 @@ impl Actor {
         let Some(call) = worker.operations.remove(&ticket) else {
             return false;
         };
-        if worker
-            .jobs
-            .send(Job::Completed(call.operation, result))
-            .is_err()
-        {
+        let Some(operation) = call.operation else {
+            return false;
+        };
+        if worker.jobs.send(Job::Completed(operation, result)).is_err() {
             self.close(engine);
             return false;
         }
@@ -631,6 +722,7 @@ impl ModuleRequests {
 
     fn finish_turn(
         &mut self,
+        calls: &BTreeMap<u64, u64>,
         vm: &mut IbexActorRuntime,
         activation: u64,
         batch: &mut Vec<Event>,
@@ -642,9 +734,25 @@ impl ModuleRequests {
         self.check_realm(vm, batch);
         for (operation, request) in vm.take_requests() {
             self.issued_by.get_or_insert_with(|| vm.instance());
-            let press = if request.before_wait { activation } else { 0 };
+            let mut reader = None;
+            let mut press = if request.before_wait { activation } else { 0 };
+            if crate::local_calls::READERS {
+                let callers = vm.stream_callers(&operation);
+                if !callers.is_empty() {
+                    press = u64::MAX;
+                    reader = Some(Box::new(Reader {
+                        open: request.id,
+                        sequence: 0,
+                        callers: callers
+                            .iter()
+                            .filter_map(|t| calls.get(&t.id).copied())
+                            .collect(),
+                    }));
+                }
+            }
             let ticket = ModuleTicket {
-                operation,
+                operation: Some(operation),
+                reader,
                 realm: self.realm.load(Ordering::Relaxed),
             };
             batch.push(Event::Request(ticket, request, press));

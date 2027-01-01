@@ -94,10 +94,8 @@ impl Loader<'_, '_> {
         if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
             return Err(vec![error]);
         }
-        let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
-        if (target == Some("android") && actor)
-            || (matches!(target, Some("ios" | "macos"))
-                && self.units.iter().any(|u| !u.file.collections().is_empty()))
+        if matches!(target, Some("ios" | "macos"))
+            && self.units.iter().any(|u| !u.file.collections().is_empty())
         {
             for bindings in names.values_mut() {
                 bindings.shared_session = true;
@@ -542,11 +540,7 @@ impl Loader<'_, '_> {
                 .find(|m| streams(m) && (read(&m.declared) || read(WHOLE)))
             {
                 if shared {
-                    let message = if target == Some("android") {
-                        format!("To read the stream `{}` from `{name}` on Android, use a Contract resource or remove dataActor from app.json.", m.declared)
-                    } else {
-                        format!("To read the stream `{}` from `{name}` in app.ts on iOS or macOS, use a standalone app without collections.", m.declared)
-                    };
+                    let message = format!("To read the stream `{}` from `{name}` in app.ts on iOS or macOS, use a standalone app without collections.", m.declared);
                     return Err(vec![locate(
                         &m.declared,
                         super::name_error("contract-module-kind", message, span),

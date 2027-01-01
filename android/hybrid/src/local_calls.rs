@@ -14,6 +14,7 @@ enum Kind {
     Module,
     AccountRead,
     AccountChange,
+    SignOut,
     #[cfg(feature = "ibex-carrier")]
     Reader(u64),
     #[cfg(feature = "ibex-carrier")]
@@ -157,10 +158,40 @@ fn subject_first(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
 }
 
 #[cfg(feature = "ibex-carrier")]
-const READERS: bool = cfg!(all(
+pub(crate) const READERS: bool = cfg!(all(
     feature = "app-modules",
     any(not(exact_core_product), exact_script_streams)
 ));
+
+#[cfg(feature = "ibex-carrier")]
+pub(crate) fn opens_stream(plan: &exact_plan::Plan, request: &exact_js_ibex::LocalRequest) -> bool {
+    READERS
+        && plan.modules.iter().any(|row| {
+            row.live
+                && plan.str(row.package) == request.package
+                && plan.str(row.declared) == request.operation
+        })
+}
+
+#[cfg(feature = "ibex-carrier")]
+pub(crate) fn reader_number(request: &exact_js_ibex::LocalRequest) -> Option<u64> {
+    use exact_js_ibex::carrier::arrays;
+    let (_, args) = arrays::split(&request.args).ok()?;
+    match exact_plan::Value::from_bytes(args).ok()? {
+        exact_plan::Value::Number(open) => Some(open as u64),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "ibex-carrier")]
+pub(crate) fn sample_reply(bytes: &[u8]) -> Option<Vec<u8>> {
+    use exact_js_ibex::carrier::arrays;
+    use exact_plan::Value;
+    let (_, payload) = arrays::split(bytes).ok()?;
+    let mut reply = bytes[..bytes.len() - payload.len()].to_vec();
+    reply.extend(Value::list(vec![Value::from_bytes(payload).ok()?]).to_bytes());
+    Some(reply)
+}
 
 #[cfg(feature = "ibex-carrier")]
 pub(crate) fn configure(carrier: exact_js_ibex::IbexAppCarrier) -> exact_js_ibex::IbexAppCarrier {
@@ -212,6 +243,7 @@ impl LocalCalls {
         let id = self.queue(package, name, args, activation);
         let kind = match (package, name) {
             ("exact/account", "exactAccount") => Kind::AccountRead,
+            ("exact/account", "exactSignOut") => Kind::SignOut,
             ("exact/account", _) => Kind::AccountChange,
             _ => Kind::Module,
         };
@@ -241,6 +273,13 @@ impl LocalCalls {
         id
     }
 
+    #[cfg(feature = "ibex-carrier")]
+    pub(crate) fn pull_reader(&mut self, ticket: u64) {
+        let mut frame = (-(ticket as i64)).to_le_bytes().to_vec();
+        frame.extend_from_slice(&2u64.to_le_bytes());
+        self.pending.push((ticket, frame));
+    }
+
     /// A reader keeps one Kotlin lease across requests. Its opening number is local to
     /// the invocation, so two scripts may both be reading stream one. A call keeps the
     /// `activation` only if the script asked before it first waited.
@@ -252,32 +291,21 @@ impl LocalCalls {
         request: &exact_js_ibex::LocalRequest,
         activation: u64,
     ) -> Option<u64> {
-        use exact_js_ibex::carrier::{arrays, CLOSE, NEXT};
-        use exact_plan::Value;
+        use exact_js_ibex::carrier::{CLOSE, NEXT};
 
         if READERS && matches!(request.operation.as_str(), NEXT | CLOSE) {
-            let (_, args) = arrays::split(&request.args).ok()?;
-            let Value::Number(open) = Value::from_bytes(args).ok()? else {
-                return None;
-            };
+            let open = reader_number(request)?;
             let (&ticket, (_, kind)) = self.active.iter_mut().find(|(_, (owner, kind))| {
-                *kind == Kind::Reader(open as u64) && owner.ticket() == cap.ticket()
+                *kind == Kind::Reader(open) && owner.ticket() == cap.ticket()
             })?;
             if request.operation == CLOSE {
                 *kind = Kind::Retired;
                 return None;
             }
-            let mut frame = (-(ticket as i64)).to_le_bytes().to_vec();
-            frame.extend_from_slice(&2u64.to_le_bytes());
-            self.pending.push((ticket, frame));
+            self.pull_reader(ticket);
             return Some(ticket);
         }
-        let stream = READERS
-            && plan.modules.iter().any(|row| {
-                row.live
-                    && plan.str(row.package) == request.package
-                    && plan.str(row.declared) == request.operation
-            });
+        let stream = opens_stream(plan, request);
         let ticket = self.issue(
             cap.clone(),
             &request.package,
@@ -551,8 +579,17 @@ impl Session {
             .find(|&(node, generation)| self.engine.node_generation(node) == Some(generation))
     }
 
+    // A navigation reset retries reads. Sign-out must not reopen them with the old subject.
+    fn end_account_client(&mut self) {
+        #[cfg(feature = "data-actor")]
+        if let Some(actor) = &mut self.data_actor {
+            actor.end(&mut self.engine, "[js:retired]");
+        }
+    }
+
     /// A refused refresh signs out without an exactSignOut mutation to settle.
     pub fn account_signed_out(&mut self, now_ms: u64) {
+        self.end_account_client();
         self.engine.enable_accounts();
         let _ = self.engine.refresh_terminal_sources(&["exactAccount"]);
         self.pump_loader(now_ms);
@@ -740,6 +777,14 @@ impl Session {
             on_event(Ok((payload, views)));
             return Some(Verdict::Accepted);
         }
+        #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
+        if READERS {
+            if let Some(actor) = &mut self.data_actor {
+                if actor.awaits(&self.engine, id) {
+                    return actor.sample(&mut self.engine, id, sequence, bytes);
+                }
+            }
+        }
         let (cap, kind) = self.local_calls.active.get(&id)?;
         if *kind == Kind::Retired {
             return None;
@@ -750,11 +795,7 @@ impl Session {
         }
         #[cfg(feature = "ibex-carrier")]
         if let Kind::Reader(_) = kind {
-            use exact_js_ibex::carrier::arrays;
-            use exact_plan::Value;
-            let (_, payload) = arrays::split(bytes).ok()?;
-            let mut reply = bytes[..bytes.len() - payload.len()].to_vec();
-            reply.extend(Value::list(vec![Value::from_bytes(payload).ok()?]).to_bytes());
+            let reply = sample_reply(bytes)?;
             *previous = sequence;
             return self
                 .resume_local_call(id, cap.clone(), *kind, Ok(reply), now_ms)
@@ -821,6 +862,9 @@ impl Session {
             self.engine.sync_auth_fence();
             if actor.awaits(&self.engine, id) {
                 let result = match bytes {
+                    Ok(_) if READERS && actor.reading(id) => {
+                        Ok(exact_plan::Value::list(vec![]).to_bytes())
+                    }
                     Ok(reply) if reply.is_empty() => {
                         Err(failed(Some("targetGone the screen that asked has gone")))
                     }
@@ -913,7 +957,10 @@ impl Session {
         let reply = Reply::Called(result);
         // Each reply can start a request in its own `then` action, even when
         // another sign-in or sign-out is already waiting.
-        let changed = kind == Kind::AccountChange;
+        let changed = matches!(kind, Kind::AccountChange | Kind::SignOut);
+        if kind == Kind::SignOut && matches!(&reply, Reply::Called(Ok(_))) {
+            self.end_account_client();
+        }
         if changed && self.engine.account_seal().is_some() {
             self.engine.enable_accounts();
         }
