@@ -27,7 +27,6 @@ pub(super) fn check(
         return;
     }
     let styles = &checked.file.styles;
-    let shared = checked.expanded.shared_calls();
     // A component or a class that shows twice has one place in the source.
     let mut heights = BTreeMap::new();
     let mut once = Once::new(repeats);
@@ -53,16 +52,26 @@ pub(super) fn check(
             grows = grown(&rows, grows);
             if tag == "button" && titled(children, styles, grows, &mut Once::new(repeats)) {
                 if let Some((height, at)) = fixed(&rows) {
-                    // Calls that are shared can write equal heights at several places.
-                    for at in shared.others(at).chain([at]) {
-                        heights.insert((at.source_id, at.line, at.col), (height, at));
-                    }
+                    heights.insert((at.source_id, at.line, at.col), (height, at));
                 }
                 continue;
             }
         }
         let lists = node.child_lists().filter(|list| once.first(list, || grows));
         stack.extend(lists.flatten().map(|n| (n, grows)));
+    }
+    // Calls that are shared can write equal heights at several places. The warning is then at each
+    // of them, and the view is read again with the calls apart.
+    let shared = checked.expanded.shared_calls();
+    let standing = heights.values().map(|(_, at)| *at);
+    let standing: Vec<_> = standing.filter(|at| shared.stands(*at)).collect();
+    if !standing.is_empty() {
+        out.extend(standing.into_iter().map(|span| LowerError {
+            id: "lower-fixed-height",
+            message: "The heights at this place count at each call".into(),
+            span,
+        }));
+        return;
     }
     let Some(&(height, span)) = heights.values().next() else {
         return;

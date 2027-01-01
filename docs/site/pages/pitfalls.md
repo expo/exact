@@ -553,7 +553,7 @@ component Tap(label: string, go: action)
 
 On a large page, both calls of `SaveButton` are read once. If you write `Tap` and the row under it at two places in `App`, each is read on its own.
 
-The type check still copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance` or a status read of a prop such as `pending(data)`, directly, in its `children` or in a component that it calls. A `resource` that only reads `exactPage()`, `exactViewport()` or `exactTime()`, without a `when`, does not count. If a small component that you repeat loads data, load it once in the screen and pass the value.
+The type check still copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance`, an `aria-level` without a `role` or a status read of a prop such as `pending(data)`, directly, in its `children` or in a component that it calls. A `resource` that only reads `exactPage()`, `exactViewport()` or `exactTime()`, without a `when`, does not count. If a small component that you repeat loads data, load it once in the screen and pass the value.
 
 To stop a compile before a machine or job runs out of memory, set either or both limits. Leave room below the external limit.
 

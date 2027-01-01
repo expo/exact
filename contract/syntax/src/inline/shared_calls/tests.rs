@@ -167,6 +167,11 @@ fn calls_that_a_check_can_tell_apart_are_expanded() {
             "Show()\n      Show()",
             "component Show\n  view\n    button\n      text \"a\"\n",
         ),
+        // The same text is a heading in the header of a section and not elsewhere.
+        (
+            "Show()\n      Show()",
+            "component Show\n  view\n    row\n      text \"a\" aria-level=3\n",
+        ),
     ] {
         let source = format!(
             "component App\n  resource page = load() as shape string\n  view\n    column\n\
@@ -270,6 +275,7 @@ fn children_that_a_check_can_tell_apart_are_expanded() {
         (two, "row\n          text of", false),
         (two, "row id=\"a\"\n          text \"a\"", false),
         (two, "button\n          text \"a\"", false),
+        (two, "row\n          text \"a\" aria-level=3", false),
         (two, "Ask()", false),
         // The warning about this image names the calls that include it.
         (two, "row\n          image \"/a.png\"", false),

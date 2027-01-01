@@ -98,7 +98,7 @@ struct Body<'a> {
     injects: BTreeSet<&'a str>,
     /// Whether a check can tell two equal calls apart.
     apart: bool,
-    /// Whether the look of a button here depends on the components around it.
+    /// Whether an element here is [`undecided`].
     looks: bool,
     /// The inputs that the component's own declarations read, unless it declares nothing that
     /// instances can share.
@@ -171,9 +171,9 @@ pub struct Shared {
 }
 
 impl Shared {
-    /// The spans for which `at` stands.
-    pub fn others(&self, at: Span) -> impl Iterator<Item = Span> + '_ {
-        self.spans.get(&at).into_iter().flatten().copied()
+    /// Whether `at` stands for other spans.
+    pub fn stands(&self, at: Span) -> bool {
+        self.spans.contains_key(&at)
     }
 
     /// `at` with every span that stands for one of them or that one of them stands for. Calls
@@ -303,11 +303,12 @@ fn pairs(node: &Node) -> bool {
     attrs(node).iter().any(|a| PAIRED.contains(&&*a.name))
 }
 
-/// Whether `node` is a button that leaves its look to the compiler, which reads the components
-/// around it.
+/// Whether `node` leaves to the compiler, which reads the components around it, how a button looks
+/// or whether a text with a level is a heading.
 fn undecided(node: &Node) -> bool {
-    matches!(node, Node::Element { tag, .. } if tag == "button")
-        && !attrs(node).iter().any(|a| a.name == "appearance")
+    let has = |name| attrs(node).iter().any(|a| a.name == name);
+    matches!(node, Node::Element { tag, .. } if tag == "button") && !has("appearance")
+        || has("aria-level") && !has("role")
 }
 
 /// The inputs that the initializers of `c` read, and the actions that its own actions call.
