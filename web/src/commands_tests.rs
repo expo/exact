@@ -253,3 +253,22 @@ fn only_smooth_scrolls_ship_a_motion_query() {
         assert_eq!(code.contains("prefers-reduced-motion"), queries, "{source}");
     }
 }
+
+#[test]
+fn only_smooth_styles_ship_a_motion_override() {
+    for (style, expected) in [
+        ("", false),
+        (r#" scroll-behavior="auto""#, false),
+        (r#" scroll-behavior="smooth""#, true),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    scroll height=200{style}:\n      text \"Content\" height=400\n"
+        );
+        let html = crate::expr_tests::build(&source).unwrap();
+        assert_eq!(
+            html.contains("scroll-behavior:auto!important"),
+            expected,
+            "{source}"
+        );
+    }
+}

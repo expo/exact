@@ -526,15 +526,18 @@ published('a measured list settles with the current motion preference', 'snap-mo
         view height=(50 + i % 3 * 10) scroll-snap-align="start"
 `, '/', async page => {
   await rest(page, true);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect(await page.getByTestId('strip').evaluate(node => {
-    const requests = [];
-    const scroll = node.scrollTo;
-    node.scrollTo = options => requests.push(options.behavior);
-    node.dispatchEvent(new Event('scrollend'));
-    node.scrollTo = scroll;
-    return requests;
-  })).toEqual(['instant']);
+  for (const [reducedMotion, top, behavior] of [['reduce', 0, 'instant'], ['no-preference', 180, 'smooth']]) {
+    await page.emulateMedia({ reducedMotion });
+    expect(await page.getByTestId('strip').evaluate((node, top) => {
+      node.scrollTop = top;
+      const requests = [];
+      const scroll = node.scrollTo;
+      node.scrollTo = options => requests.push(options.behavior);
+      node.dispatchEvent(new Event('scrollend'));
+      node.scrollTo = scroll;
+      return requests;
+    }, top)).toEqual([behavior]);
+  }
 }, [], {}, engine);
 
 published('a list that rests inside an item longer than itself stays there', 'snap-long', `component App:
