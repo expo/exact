@@ -1044,7 +1044,7 @@ Defaults can read only file-level names, just like prop defaults. The compiler c
 
 ### Keep one feature in a store
 
-A `store` declares the state, derived values, resources, mutations and actions of one feature in one place. A component that owns one writes `store basket = Basket("Ada")`. Provide and inject it whole, by its name, and read its members with a dot. The type of each comes from the store.
+A `store` declares the state, derived values, resources, mutations, actions and tasks of one feature in one place. A component that owns one writes `store basket = Basket("Ada")`. Provide and inject it whole, by its name, and read its members with a dot. The type of each comes from the store.
 
 Only the store's own actions change it. Write an action for each change, such as `write` here, and call it from a component. A field takes `value=basket.note` and `input=basket.write`, because `bind=basket.note` is refused, as is an assignment or a `send` outside the store.
 
@@ -1137,7 +1137,55 @@ component Editor:
       button "Save" press=desk.save disabled=pending(desk.saved)
 ```
 
-Only the root and the screen of a route can own a store. A store can stand in a file of its own, which `use NoteDesk from "./note.contract"` names. Its `source` declarations stay in the app's root file. The [reference](contract-grammar.md#store) lists what a store cannot hold. In a [test](testing.md), `expect state basket.note == "no salt"` reads a member of a store in the root.
+Any other component can own a store too. The store lasts as long as that component, so a row of a list keeps its own under its key when the list changes order, and the store ends with the row. A `task` in a store ends at the same time. A store can own another store for its own use, or take one from a component above its owner with `inject:`. Here each row has a timer, and every timer adds to the total in the root:
+
+```contract
+store Kitchen:
+  state minutes = 0
+  state draft = "" persist
+  action add:
+    minutes = minutes + 1
+  action write(value: string):
+    draft = value
+
+store Timer(start: number):
+  inject:
+    kitchen: Kitchen
+  state left = start
+  derive done = left == 0
+  action tick:
+    left = left - 1
+    kitchen.add()
+  task clock when !done:
+    every(60000, tick)
+
+component App:
+  state dishes = ["Soup", "Rice"]
+  store kitchen = Kitchen()
+  provide:
+    kitchen
+  action swap:
+    dishes = ["Rice", "Soup"]
+  view:
+    column:
+      text `${kitchen.minutes} minutes in all`
+      input value=kitchen.draft input=kitchen.write aria-label="Note"
+      button "Rice first" press=swap
+      for dish in dishes key=dish:
+        Dish(name=dish)
+
+component Dish(name: string):
+  store timer = Timer(10)
+  view:
+    text (timer.done ? `${name} is ready` : `${name}: ${timer.left} minutes`)
+```
+
+- Each member follows the rules for its kind in the component that owns the store. A `persist` or `restore` state needs a store in the root, and a row with a task cannot also have a request. The message then names the member and the `store` line.
+- A state takes its first value from the arguments once. When an argument changes while the owner stays, the state stays as it is, and derived values and requests read the new argument. To start the store again for another record, give its owner a key, as in `Editor(id=selected) key=selected`.
+- A mutation of any component can name the store's resource in `refreshes desk.note`.
+- Only the store that owns another store reads it. To show one of its values, write a `derive` in the outer store.
+
+A store can stand in a file of its own, which `use NoteDesk from "./note.contract"` names. Its `source` declarations stay in the app's root file. The [reference](contract-grammar.md#store) lists what a store cannot hold. In a [test](testing.md), `expect state basket.note == "no salt"` reads a member of a store in the root.
 
 ### Slots
 
@@ -2959,13 +3007,15 @@ Put one flat JSON object per locale in `strings/<locale>.json` next to `app.cont
 
 ```json strings/en.json
 {
-  "greeting": "Hello, {name}"
+  "greeting": "Hello, {name}",
+  "system": "Use system language"
 }
 ```
 
 ```json strings/de.json
 {
-  "greeting": "Hallo, {name}"
+  "greeting": "Hallo, {name}",
+  "system": "Systemsprache verwenden"
 }
 ```
 
@@ -3031,8 +3081,8 @@ component App:
   view:
     column:
       text(t("greeting", name="Exact"))
-      button("Deutsch", press=german)
-      button("Use system language", press=system)
+      button("Deutsch", lang="de", press=german)
+      button(t("system"), press=system)
 ```
 
 Native apps package every language for offline use. In this example, a launch in English checks the English messages. The first press of Deutsch checks the German messages, and switching back reuses the English check. If a German message is missing at a German launch, the first lookup that needs English checks it too. The build still checks all languages.

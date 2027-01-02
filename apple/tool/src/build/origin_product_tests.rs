@@ -173,6 +173,7 @@ fn origin_archive_matches_the_swift_readers() {
         let mut swift = String::new();
         hooks.emit(&mut swift);
         let mut selected = crate::selection::OriginArchive {
+            header_secrets: false,
             kept_mutations: false,
             widget_values: false,
             collection: OriginCollection::Flat,
@@ -1464,6 +1465,32 @@ component App:
         assert_eq!(flags.contains("exact_canvas_images"), image);
         assert!(!flags.contains("exact_kept_mutations"));
     }
+}
+
+#[test]
+fn header_archive_is_selected_only_for_sealed_requests() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let entry = dir.path().join("app.contract");
+    for (value, feature) in [
+        ("public", "requests"),
+        ("{secret:chat.session}", "header-secrets"),
+    ] {
+        let source = include_str!("../../tests/origin/outbox.contract").replace(
+            "component App:",
+            &format!(
+                r#"source profile() -> string:
+  url "https://chat.example.com/me"
+  header "X-Token" "{value}"
+component App:
+  resource me = profile() as shape string else empty()"#
+            ),
+        );
+        fs::write(&entry, source)?;
+        let app = contract::compile_path_collection_mapped(&entry).unwrap();
+        let archive = crate::selection::OriginArchive::for_envelope(&app.envelope)?;
+        assert_eq!(archive.request_feature(), feature);
+    }
+    Ok(())
 }
 
 #[test]
