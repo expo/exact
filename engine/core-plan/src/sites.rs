@@ -1346,6 +1346,14 @@ pub fn load_sizes(p: &Plan) -> bool {
     p.nodes.iter().any(|n| takes_load_size(p, &n))
 }
 
+/// Whether a host needs to project the midpoint of a pinch into page coordinates.
+pub fn pinch_handlers(p: &Plan) -> bool {
+    use exact_plan::EventKind::{Pinch, Pinchrelease};
+    p.handlers
+        .iter()
+        .any(|h| matches!(h.event, Pinch | Pinchrelease))
+}
+
 /// Whether an action needs live recognizer samples.
 pub fn pinches(p: &Plan) -> bool {
     use exact_plan::EventKind::{Pinch, Pinchrelease};

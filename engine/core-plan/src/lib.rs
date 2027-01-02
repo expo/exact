@@ -229,7 +229,7 @@ pub use sites::{
     hosts_spinbutton, is_own_spinbutton, key_surfaces, keyboard_dismissal, load_sizes,
     markdown_field, mount_parents, names_shortcut, needs_checkbox, needs_clips, needs_date_picker,
     needs_popup, needs_slider_text, needs_switch, needs_time_picker, needs_toggle, node_bindings,
-    outside_drop_filter, own_spinbutton, permanent_title, pinches, plain_line,
+    outside_drop_filter, own_spinbutton, permanent_title, pinch_handlers, pinches, plain_line,
     plan_reads_orientation, pointer_events, popup_button, pressed_look, pressed_row, pressed_rows,
     range_input, range_inputs, reads_orientation, reads_pointers, relative_paths, requests_leading,
     scales_font, scroll_drags, selection_events, shrinking_titles, shrinks_one_line, sizing_titles,

@@ -15,7 +15,7 @@ typedef void (*ExactReorderVisit)(const void *, void *, ExactReorderRowEmit);\n\
 void *exact_gesture_session_create(void);\n\
 void exact_gesture_set_still(void *, bool);\n\
 void exact_gesture_session_free(void *);\n\
-typedef struct { uint32_t primary; bool photo; bool pinch; bool pressOnly; bool handoff; double minimum; } ExactGestureRegistration;\n\
+typedef struct { uint32_t primary; bool photo; bool pinch; bool panUpdates; bool pressOnly; bool handoff; double minimum; } ExactGestureRegistration;\n\
 ExactGestureRegistration exact_gesture_register_dsl(void *, uint64_t, const uint8_t *, size_t);\n\
 bool exact_gesture_retune(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t);\n\
 uint32_t exact_gesture_scroll_arbitration(void *, uint32_t, uint32_t);\n\

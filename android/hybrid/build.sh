@@ -1208,6 +1208,8 @@ fi
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
 widget_painters
+# The Rust recognizers share live reports. Only pinch handlers need page coordinates.
+[ "$profile" = host-dev ] || has_pinch=$(provider_flag pinch_handlers)
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 . "$root/android/hybrid/host-sources.sh"

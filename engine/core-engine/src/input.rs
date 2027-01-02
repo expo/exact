@@ -229,7 +229,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         target: Target,
         kind: exact_scene::NativeEvent,
     ) -> Option<SlotId> {
-        self.admitted(target, kind, false)
+        self.admitted(target, kind, "", false)
     }
 
     /// As `navigable`. `reached` says that the control took input when the event was posted, so
@@ -239,46 +239,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &self,
         target: Target,
         kind: exact_scene::NativeEvent,
+        value: &str,
         reached: bool,
     ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
-        // A drag, press, pinch, hover, scroll or composition ends on its original mount even under a modal.
-        let finish = match kind {
-            E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd | E::ScrollSnapChange => {
-                native_kind(kind)
-            }
-            #[cfg(any(not(exact_core_product), exact_pinch))]
-            E::PinchRelease | E::PanUpdate => native_kind(kind),
-            // Sound goes on behind a modal.
-            #[cfg(any(not(exact_core_product), exact_audio_reports))]
-            E::Waiting
-            | E::Playing
-            | E::Play
-            | E::Pause
-            | E::Ended
-            | E::MediaError
-            | E::Seeked
-            | E::TimeUpdate
-            | E::DurationChange
-            | E::RateChange => native_kind(kind),
-            #[cfg(any(not(exact_core_product), exact_video_picture))]
-            E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
-            // A disabled search still owes the end even though its native header covers it.
-            E::CompositionEnd if self.ends_composition(target, kind) => native_kind(kind),
-            // The file is ready after the app can have covered the canvas or made it inert.
-            #[cfg(exact_canvas_capture)]
-            E::Capture => native_kind(kind),
-            // A button can disable itself while waiting for the handoff.
-            #[cfg(any(not(exact_core_product), exact_url_results))]
-            E::UrlResult => native_kind(kind),
-            _ => None,
-        };
+        // A key release has its own admission check in admits_release.
+        let ends = kind != E::Key && submit::ends(kind, value);
+        let finish = kinds::finish_handler(kind, ends, self.ends_composition(target, kind));
         // Which of its two handlers hears the end of a press is known at delivery.
         #[cfg(any(exact_host_appkit, exact_pointer_events))]
         let ends_press = matches!(kind, E::PointerUp | E::PointerCancel);
         #[cfg(not(any(exact_host_appkit, exact_pointer_events)))]
         let ends_press = false;
-        if submit::ends(kind, "") {
+        if ends {
             if let Some(id) = self.unshown_end(target) {
                 return Some(id);
             }

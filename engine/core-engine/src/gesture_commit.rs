@@ -188,7 +188,7 @@ fn parse_commit(
             };
             if !pixel(dx)
                 || !pixel(dy)
-                || clause != clause as u32 as f64
+                || !(clause >= 0. && clause == clause as u32 as f64)
                 || !matches!(cancelled, 0. | 1.)
             {
                 return None;
@@ -863,7 +863,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             && (kind == NativeEvent::PinchRelease
                 || (kind == NativeEvent::PanUpdate && args.last() == Some(&Value::Bool(true))));
         let slot = if ends_contact {
-            self.navigable(target, kind)
+            self.admitted(target, kind, value, false)
         } else {
             self.live_native_slot(target, true)
         };

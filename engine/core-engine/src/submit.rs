@@ -895,8 +895,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Whether an event that `finishes_live_control` accepted still names a shown control.
     #[cfg(exact_native)]
     pub(super) fn finishes_use(&self, input: &Event) -> bool {
-        matches!(*input, Event::Native { target, kind, .. }
-            if self.admitted(target, kind, true).is_some())
+        matches!(*input, Event::Native { target, kind, ref value, .. }
+            if self.admitted(target, kind, value, true).is_some())
     }
 
     /// Whether an input goes on although the host refused the frame that it names. The end of
@@ -1089,7 +1089,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if *kind == NativeEvent::Key && self.admits_release(target, _value) {
                     return Ok(*input);
                 }
-                if self.navigable(target, *kind).is_some() {
+                if self.admitted(target, *kind, _value, false).is_some() {
                     return Ok(*input);
                 }
                 // A reader reports process loss like a load, even behind a sheet. Links start at one.

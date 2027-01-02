@@ -180,6 +180,13 @@ impl AppleGestureSession {
         self.pending_commits.retain(|commit| {
             commit.node != node
                 || matches!(&commit.kind, GestureCommitKind::Pinch(p) if p.parts().1)
+                || matches!(
+                    commit.kind,
+                    GestureCommitKind::PanUpdate {
+                        cancelled: true,
+                        ..
+                    }
+                )
         });
         self.pending_haptics.retain(|cue| cue.node != node);
         self.record_events(evs);
@@ -291,6 +298,7 @@ pub struct GestureRegistration {
     primary: u32,
     photo: bool,
     pinch: bool,
+    pan_updates: bool,
     press_only: bool,
     handoff: bool,
     minimum: f64,
@@ -328,6 +336,7 @@ pub unsafe extern "C" fn exact_gesture_register_dsl(
             .map_or(0, |id| id.0),
         photo: parsed.has_photo_transform(),
         pinch: parsed.clauses.iter().any(is_pinch),
+        pan_updates: parsed.pan_updates,
         press_only: parsed.press_only(),
         handoff: bounds.is_some(),
         minimum: bounds.map_or(0.0, |(minimum, _)| minimum),

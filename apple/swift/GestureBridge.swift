@@ -142,9 +142,9 @@ final class GestureSessionHost {
         exact_gesture_detach_node(raw, bridge.nodeId)
       }
     }
-    if bridge.measuresPinch {
+    if bridge.measuresPinch || bridge.registration.panUpdates {
       pinches.remove(bridge.nodeId)
-      // Detach can itself cancel a pinch. Post after the scene revision has finished.
+      // Detach can itself cancel the contact. Post after the scene revision has finished.
       for (node, wire, value) in gestureCommits() {
         let id = UInt32(node)
         guard let generation = sessionView?.snapshot?.node(id)?.generation else { continue }
@@ -415,7 +415,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   let nodeId: UInt64
   private(set) var dsl: String
   fileprivate var measuresPinch: Bool { pinchesEnabled && registration.pinch }
-  private var registration = ExactGestureRegistration()
+  fileprivate var registration = ExactGestureRegistration()
   private var lastTime: Double = 0
   private var currentTy: Double = 0
   private var dragOriginCenter: CGPoint?
@@ -712,7 +712,17 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       }
       let winPt = touch.location(in: window)
       var rawPt = winPt
-      if measuresPinch {
+      if registration.panUpdates && (registration.photo || !measuresPinch), let view = visual,
+        let parent = view.superview
+      {
+        // Freeze the untransformed center in window space before a sibling can move the parent.
+        if phase == 0 && dragOriginCenter == nil {
+          dragOriginCenter = parent.convert(view.center, to: window)
+        }
+        if let anchor = dragOriginCenter {
+          rawPt = CGPoint(x: winPt.x - anchor.x, y: winPt.y - anchor.y)
+        }
+      } else if measuresPinch {
         rawPt = touch.location(in: hostSession.sessionView)
       } else if !registration.handoff, let view = visual, let parent = view.superview {
         if phase == 0 && dragOriginCenter == nil { dragOriginCenter = view.center }

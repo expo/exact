@@ -28,6 +28,8 @@ pub const COMMIT_WIRE_REORDER_DROP: u32 = 17;
 pub const COMMIT_WIRE_PINCH: u32 = 77;
 /// Native scene wire ID for `NativeEvent::PinchRelease`.
 pub const COMMIT_WIRE_PINCH_RELEASE: u32 = 78;
+/// Native scene wire ID for `NativeEvent::PanUpdate`.
+pub const COMMIT_WIRE_PAN_UPDATE: u32 = 84;
 /// Maximum UTF-8 byte length of a serialized `ReorderDrop` payload (`LLP 1215.004` D2).
 pub const REORDER_DROP_MAX_PAYLOAD_BYTES: usize = 1024;
 
@@ -158,7 +160,7 @@ impl GestureCommitKind {
             Self::TransformRelease { .. } => COMMIT_WIRE_TRANSFORM_RELEASE,
             Self::DoubleTap { .. } => COMMIT_WIRE_DOUBLE_TAP,
             Self::LongPress => COMMIT_WIRE_LONG_PRESS,
-            Self::PanUpdate { .. } => 84,
+            Self::PanUpdate { .. } => COMMIT_WIRE_PAN_UPDATE,
             Self::PanRelease { .. } => COMMIT_WIRE_PAN_RELEASE,
             Self::Pinch(pinch) if pinch.parts().1 => COMMIT_WIRE_PINCH_RELEASE,
             Self::Pinch(_) => COMMIT_WIRE_PINCH,
@@ -383,7 +385,11 @@ fn write_json_string(out: &mut impl fmt::Write, s: &str) -> fmt::Result {
 }
 
 #[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pinch)))]
-fn pan_update(clause: u32, ev: super::GestureEvent, out: &mut Vec<super::GestureProgramEvent>) {
+pub(super) fn pan_update(
+    clause: u32,
+    ev: super::GestureEvent,
+    out: &mut Vec<super::GestureProgramEvent>,
+) {
     if let super::GesturePayload::Pan {
         translation: [dx, dy],
         ..

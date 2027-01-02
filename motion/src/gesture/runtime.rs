@@ -457,6 +457,8 @@ impl GestureRuntime {
                 gesture_id,
                 node,
                 active,
+                #[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pinch)))]
+                report,
                 ..
             } => {
                 self.by_gesture.remove(&(node, gesture_id));
@@ -466,6 +468,9 @@ impl GestureRuntime {
                 for ev in self.arena.unregister(gesture_id, now_s) {
                     if ev.gesture_id == gesture_id {
                         super::pinch::report(&ev, out);
+                        if report.pan_updates {
+                            super::commit::pan_update(report.clause, ev, out);
+                        }
                     }
                 }
                 if let Some(start) = active {

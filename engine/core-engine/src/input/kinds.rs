@@ -123,3 +123,42 @@ pub(crate) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
         NativeEvent::Truncation => EventKind::Truncationchange,
     })
 }
+
+/// The handler that can still run on its original mount behind a modal or after being disabled.
+#[cfg(exact_native)]
+pub(super) fn finish_handler(
+    kind: exact_scene::NativeEvent,
+    ends: bool,
+    ends_composition: bool,
+) -> Option<EventKind> {
+    use exact_scene::NativeEvent as E;
+    match kind {
+        E::DragEnd | E::LocalLeave | E::HoverLeave | E::ScrollDragEnd | E::ScrollSnapChange => {
+            native_kind(kind)
+        }
+        E::PinchRelease | E::PanUpdate if ends => native_kind(kind),
+        // Sound goes on behind a modal.
+        #[cfg(any(not(exact_core_product), exact_audio_reports))]
+        E::Waiting
+        | E::Playing
+        | E::Play
+        | E::Pause
+        | E::Ended
+        | E::MediaError
+        | E::Seeked
+        | E::TimeUpdate
+        | E::DurationChange
+        | E::RateChange => native_kind(kind),
+        #[cfg(any(not(exact_core_product), exact_video_picture))]
+        E::PictureEnter | E::PictureLeave | E::PictureError => native_kind(kind),
+        // A disabled search still owes the end even though its native header covers it.
+        E::CompositionEnd if ends_composition => native_kind(kind),
+        // The file is ready after the app can have covered the canvas or made it inert.
+        #[cfg(exact_canvas_capture)]
+        E::Capture => native_kind(kind),
+        // A button can disable itself while waiting for the handoff.
+        #[cfg(any(not(exact_core_product), exact_url_results))]
+        E::UrlResult => native_kind(kind),
+        _ => None,
+    }
+}

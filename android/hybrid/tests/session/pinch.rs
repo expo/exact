@@ -165,3 +165,39 @@ fn winning_pan_resizes_the_sibling_until_cancel_or_release() {
         assert_eq!(height(&app, photo), full - panel, "{time}");
     }
 }
+
+#[test]
+fn a_refused_frame_still_ends_the_preview() {
+    use exact_android::flight::FlightState;
+    let mut app = App::mount(
+        include_str!("../../../../apple/tool/tests/gestures/photo-pan/app.contract"),
+        "photo",
+    );
+    let (id, generation) = app.grid;
+    let update = exact_motion::gesture::COMMIT_WIRE_PAN_UPDATE;
+    assert_eq!(update, exact_scene::NativeEvent::PanUpdate as u32);
+    assert!(app.session.native_event(
+        app.scene.revision,
+        id,
+        generation,
+        update,
+        "0,-80,1,0".into(),
+        1
+    ));
+    assert!(app.session.take_delta().is_some());
+    let FlightState::InFlight {
+        flight_seq,
+        revision,
+        generation: epoch,
+        ..
+    } = app.session.flight_state()
+    else {
+        panic!()
+    };
+    assert!(app.session.refuse_delta(flight_seq, revision, epoch));
+    assert!(app
+        .session
+        .native_event(revision, id, generation, update, "0,-80,1,1".into(), 1));
+    app.show();
+    assert_eq!(app.scene.nodes[&app.node("sheet").0].frame[3], 0.);
+}

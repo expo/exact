@@ -529,3 +529,20 @@ fn framed_photo_actions_select_lift_projection() {
         .any(|p| p.ends_with("gestures/TapPositions.kt")));
     assert!(!sources.iter().any(|p| p.ends_with("TapPositionsStub.kt")));
 }
+
+#[test]
+fn observing_a_pan_does_not_link_pinch_coordinates() {
+    let plan = contract::compile(include_str!(
+        "../../../apple/tool/tests/gestures/photo-pan/app.contract"
+    ))
+    .unwrap();
+    assert!(exact_core_plan::pinches(&plan));
+    let dir = tempfile::tempdir().unwrap();
+    let root = workspace().unwrap().join(windows_host::KOTLIN);
+    let sources = windows_host::Features::for_plan(&plan)
+        .kotlin_sources(&root, dir.path())
+        .unwrap();
+    for stub in ["PinchesStub.kt", "TapPositionsStub.kt"] {
+        assert!(sources.iter().any(|p| p.ends_with(stub)), "{stub}");
+    }
+}
