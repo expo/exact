@@ -405,7 +405,9 @@ pub(super) fn defaults() -> String {
         option "Lamp" value="Lamp 7"
       input aria-label="Kept" value=`${item.name}${extra}`
       input aria-label="Edited" value=`${item.name}${extra}` input=refuse
+      input aria-label="Undone" value=`${item.name}${extra}` change=refuse
       input aria-label="Own" value=extra
+      input aria-label="Address" value=route.params.id
       button "More" press=more
       if open:"#,
             ),

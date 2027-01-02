@@ -325,13 +325,16 @@ test('a field has the same default on a page drawn at build, on request and in t
       return [field('Text').defaultValue, field('Area').defaultValue, field('Check').defaultChecked,
         field('Range').defaultValue, [...field('Choice').options].filter(option => option.defaultSelected).map(option => option.value)];
     }), ['Lamp 7', 'Lamp 7', true, '40', ['Lamp 7']], drawn);
+    const id = drawn === 'build' ? '' : '7';
     // The default follows a value with an answer in it until the reader edits the field.
     await page.getByLabel('Edited').press('x');
+    await page.getByLabel('Undone').press('x');
+    await page.getByLabel('Undone').press('Backspace');
     await page.getByRole('button', {name: 'More'}).click();
-    assert.deepEqual(await page.evaluate(() => ['Kept', 'Edited', 'Own'].map(name => {
+    assert.deepEqual(await page.evaluate(() => ['Kept', 'Edited', 'Undone', 'Own', 'Address'].map(name => {
       const {value, defaultValue} = document.querySelector(`[aria-label=${name}]`);
       return [value, defaultValue];
-    })), [['Lamp 7!', 'Lamp 7!'], ['Lamp 7!', 'Lamp 7'], ['!', '']], drawn);
+    })), [['Lamp 7!', 'Lamp 7!'], ['Lamp 7!', 'Lamp 7'], ['Lamp 7!', 'Lamp 7'], ['!', ''], [id, id]], drawn);
   }, {session: 'defaults', ...options});
 }, 30000);
 

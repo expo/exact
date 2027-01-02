@@ -437,7 +437,8 @@ pub(crate) struct Hooks {
     completion: bool,
     starts: bool,
     selected: bool,
-    /// The fields that an answer or the address gives their first value.
+    /// The fields that an answer or the address gives their first value. A fragment has none: no
+    /// request page draws it.
     defaults: Vec<usize>,
     retired_events: bool,
     unread: bool,
@@ -637,7 +638,7 @@ impl Hooks {
                 continue;
             }
             hooks.removable |= !facts::unconditional(plan, &node);
-            if hooks.routed && default::late(plan, site) {
+            if hooks.routed && !fragment && default::late(plan, site) {
                 hooks.defaults.push(site);
             }
             hooks.many |= hooks.text_rows || hooks.other_rows;
