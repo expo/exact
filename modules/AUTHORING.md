@@ -1873,13 +1873,12 @@ uses the default voice, just as if you had left out `voice`. In TypeScript,
 `speak({ text: "tea", lang: "en-US" })` and the same call with `voice: null`
 both use the default voice.
 
-On iOS, pass `audioSession="ambient"` for autoplay that respects silent
-mode. Use `audioSession="voicePrompt"` for a Listen button that plays
-even in silent mode. To keep the app's usual settings, omit `audioSession`
-in Contract or TypeScript. Do this on every
-call outside iOS. On those hosts, `exact check` refuses either policy in
-Contract and literal policies in TypeScript. If TypeScript computes the
-policy at runtime, the provider rejects it with `invalidArgument`.
+Pass `audioSession="ambient"` for autoplay that respects the silent mode
+of iOS. Use `audioSession="voicePrompt"` for a Listen button that plays
+even in silent mode. To keep the app's usual settings, omit `audioSession`.
+Only iOS applies the policy. macOS, Android and the web speak as they do
+without it, so one call serves every host. Any other value fails with
+`invalidArgument`.
 
 ```contract
 use speak, SpeechUtteranceInfo from "local/speech-synthesis"
@@ -1903,13 +1902,13 @@ component Card:
       })
 ```
 
-Listen stops autoplay and releases its hold before starting the prompt.
+On iOS, Listen stops autoplay and releases its hold before starting the prompt.
 When speech ends, the last hold restores the previous category, mode and
 options. If an Exact recorder holds the session, `speak` fails with
 `busy` and leaves the recorder running. The example skips that word.
 Speech that was playing without a hold keeps playing.
 
-On iOS, subscribe to `speechSynthesisAudioStatus()` to decide when to
+Subscribe to `speechSynthesisAudioStatus()` to decide when to
 offer Listen. Check the same two flags before starting ambient speech
 on a new card. Keep the saved Autoplay preference separate.
 
@@ -1930,12 +1929,14 @@ component Card:
         button "Listen" press=listen
 ```
 
-The first value reports whether output volume is zero and whether iOS
-asks secondary audio to yield. Neither flag reads the silent switch.
-The stream checks both again on volume changes, route changes, silence
-hints and return to the foreground. It never activates the audio session
-or changes its category. iOS sends silence hints only to foreground apps
-with an active audio session. Outside iOS, omit this stream.
+The first value arrives at once, and another follows each change. The
+stream needs no permission and never changes how the app plays sound.
+
+| Host | `outputVolumeZero` | `secondaryAudioShouldBeSilencedHint` |
+| --- | --- | --- |
+| iOS | The output volume is zero. The silent switch does not count. | iOS asks secondary audio to yield. It sends changes only to a foreground app with an active audio session. |
+| Android | The media volume is zero or muted | Media plays that is not this module's speech. Sound that your app plays another way counts too. |
+| macOS, web | Always false | Always false |
 
 To prepare the next sentence while the first plays, call
 `enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
@@ -2080,7 +2081,8 @@ starts from the normal speed again. A voice can have limits of its own:
 on iOS and macOS the slowest is about half the normal speed and the
 fastest about four times.
 
-If your module lacks `audioSession` or `speechSynthesisAudioStatus`,
+If your module lacks `audioSession` or `speechSynthesisAudioStatus`, or
+`exact check` says that your copy has them only on iOS,
 save any local edits,
 remove `local/speech-synthesis` from `packages`, move the
 `modules/speech-synthesis` directory aside and run
