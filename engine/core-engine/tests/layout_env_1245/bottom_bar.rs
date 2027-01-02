@@ -7,7 +7,7 @@ fn bottom_bar_insets_its_own_list_in_the_same_revision() {
 component App:
   state step = 0
   action next:
-    step = (step + 1) % 5
+    step = (step + 1) % 6
   view:
     main height="100%" interactive-widget="resizes-content":
       button "Change" testId="next" press=next
@@ -22,8 +22,8 @@ component App:
                   row:
                     text `Book ${n}`
             text "A–Z"
-          if step != 4:
-            column testId="review" position="absolute" left=0 right=0 bottom=0 padding=12 display=(step == 3 ? "none" : "flex"):
+          if step != 5:
+            column testId="review" position="absolute" left=0 right=0 bottom=(step == 3 ? -100 : 0) padding=12 display=(step == 4 ? "none" : "flex"):
               -exact-scroll-content-inset=(step == 0 ? "bottom #books 8px" : "bottom #detail-books 8px")
               text "Review your selection" font-size=(step == 2 ? 32 : 16)
               if step == 0:
@@ -38,7 +38,8 @@ component App:
     let rail = node_id(&mut engine, "rail");
     let node = node_id(&mut engine, "next");
     let sidebar = node_frame(&mut engine, &scene, "rail");
-    for step in 0..=5 {
+    let heights = [56., 40., 88., 0., 0., 0., 56.];
+    for (step, expected) in heights.into_iter().enumerate() {
         if step > 0 {
             engine.post(exact_engine_api::Event::Press { node });
             assert_eq!(engine.run(), Verdict::Accepted);
@@ -47,11 +48,11 @@ component App:
         assert_eq!(sidebar, node_frame(&mut engine, &scene, "rail"));
         assert!(scene.row::<ScrollPolicy>(rail).is_none());
         let policy = scene.row::<ScrollPolicy>(books);
-        if matches!(step, 3 | 4) {
+        if expected == 0. {
             assert!(policy.is_none());
         } else {
             let (_, y, _, height) = node_frame(&mut engine, &scene, "review");
-            assert_eq!(height, [56., 40., 88., 0., 0., 56.][step]);
+            assert_eq!(height, expected);
             assert_eq!(y + height, 330.);
             let (row, _) = policy.unwrap();
             assert_eq!(
@@ -76,8 +77,8 @@ component App:
       scroll id="page" testId="page" flex=1 -exact-scroll-content-inset="3px" -exact-scroll-vertical-indicator-insets="5px":
         text "Content" height=600
       if shown:
-        row position="absolute" bottom=0 height=40 -exact-scroll-content-inset="bottom #page"
-        row position="absolute" bottom=0 height=32 -exact-scroll-content-inset="bottom #page 12px"
+        row position="absolute" bottom=0 height=40 -exact-scroll-content-inset="bottom #page 0 16px"
+        row position="absolute" bottom=0 height=32 -exact-scroll-content-inset="bottom #page 12px 20px"
 "##,
     );
     let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
@@ -95,7 +96,7 @@ component App:
             p.vertical_bottom,
         )
     };
-    assert_eq!(margins(&scene), (3., 47., 5., 45.));
+    assert_eq!(margins(&scene), (3., 47., 5., 61.));
     engine.post(exact_engine_api::Event::Press { node });
     assert_eq!(engine.run(), Verdict::Accepted);
     sync_snapshot(&mut engine, &mut scene);
@@ -176,7 +177,7 @@ component App:
       scroll id="books" testId="books" flex=1 -exact-scroll-content-inset="3px"
       scroll id="detail-books" testId="detail" flex=1
       column testId="bar" position="absolute" bottom=0 height=40:
-        -exact-scroll-content-inset=(compact ? "bottom #books 8px" : "bottom #detail-books 8px")
+        -exact-scroll-content-inset=(compact ? "bottom #books 8px" : "bottom #detail-books 20px 20px")
         text "Review"
 "##,
     );
@@ -202,7 +203,7 @@ component App:
             edges(books),
             Some(if compact { (51., 40.) } else { (3., 0.) })
         );
-        assert_eq!(edges(detail), (!compact).then_some((48., 40.)));
+        assert_eq!(edges(detail), (!compact).then_some((60., 60.)));
     }
 }
 
