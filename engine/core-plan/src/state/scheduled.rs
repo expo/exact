@@ -61,6 +61,30 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         ))
     }
 
+    /// Only the window that signs out can set its root mutations to `none`, so the fence clears
+    /// the last person's answers in the others. A kept mutation follows its owner instead.
+    pub fn clear_fenced_answers(&mut self) -> Option<Result<Vec<SlotsId>, ActionError>> {
+        let plan = &self.plan;
+        let clears = |(index, row): (usize, &exact_plan::MutationsRow)| {
+            #[cfg(exact_kept_mutations)]
+            let kept = (plan.kept_mutations.iter()).any(|k| k.mutation.0 as usize == index);
+            #[cfg(not(exact_kept_mutations))]
+            let (_, kept) = (index, false);
+            let answered = self.slot(row.slot).is_some_and(|v| *v != Value::NONE);
+            // Writing the slot of a send that a failure handler has just made would cancel it.
+            let idle = (self.mutation_snapshot(plan.str(row.name)))
+                .is_none_or(|(pending, _)| pending != Value::Bool(true));
+            (!kept && answered && idle).then_some((row.slot, Value::NONE))
+        };
+        let writes: Vec<_> = plan
+            .mutations
+            .iter()
+            .enumerate()
+            .filter_map(clears)
+            .collect();
+        (!writes.is_empty()).then(|| self.write_slots(writes, Vec::new()))
+    }
+
     pub fn step_fenced_send(&mut self, row: usize) -> Option<Result<Vec<SlotsId>, ActionError>> {
         let due = self.data()?.armed_send(row)?;
         if matches!(due, Due::Queue(_)) {

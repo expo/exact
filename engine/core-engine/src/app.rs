@@ -850,6 +850,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     self.record_root_state(result);
                 }
             }
+            let cleared = self.session.as_mut().and_then(|s| s.clear_fenced_answers());
+            if let Some(result) = cleared {
+                self.record_root_state(result);
+            }
         }
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
         self.poll_kept();

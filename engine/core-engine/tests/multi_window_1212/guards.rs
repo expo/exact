@@ -580,6 +580,9 @@ component App:
       failures = next
       codes = codes + e.code{extra}
   mutation retry as shape number queue then done
+  mutation checked as shape number
+  action check:
+    send checked = save()
   action done:
     {done}
   action saveOne:
@@ -589,6 +592,7 @@ component App:
   view:
     column:
       button "Save" press=saveOne testId="save"
+      button "Check" press=check testId="check"
       button "Sign out" press=signOut testId="reset"
 "#
     );
@@ -625,6 +629,11 @@ component App:
         }
     };
     let (mut window, mut other) = (start(1), start(2));
+    press(&mut window, "check");
+    let (old, reply) = take(&mut window);
+    assert_eq!(window.deliver(&old, reply), Verdict::Accepted);
+    let answer = Value::some(Value::Number(1.));
+    assert_eq!(window.slot_by_name("checked"), Some(&answer));
     press(&mut window, "save");
     press(&mut window, "save");
     let (old, reply) = take(&mut window);
@@ -640,6 +649,8 @@ component App:
         press(&mut other, "reset");
         assert_eq!(window.deliver(&old, reply), Verdict::StaleGeneration);
     }
+    // The answer from before the fence is the last person's.
+    assert_eq!(window.slot_by_name("checked"), Some(&Value::NONE));
     // Only the first HTTP write could have reached the server.
     let (failures, codes) = match handler {
         Handler::Refuse => (0., ""),
