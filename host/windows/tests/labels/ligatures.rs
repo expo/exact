@@ -13,8 +13,9 @@ fn spaced_labels_and_fields_keep_only_required_ligatures() -> Result<()> {
     let mut face = Face::styled(&ResolvedStyle::initial());
     face.spacing = 0.25;
     unsafe {
+        // Calibri joins both the optional ffi in office and the required Arabic lam-alef.
         let mut field = format::Format::plain(factory.CreateTextFormat(
-            face.family(),
+            windows::core::w!("Calibri"),
             None,
             DWRITE_FONT_WEIGHT_NORMAL,
             face.slant(),
@@ -23,6 +24,12 @@ fn spaced_labels_and_fields_keep_only_required_ligatures() -> Result<()> {
             windows::core::w!(""),
         )?);
         field.spacing = face.spacing;
+        let clusters = |layout: &IDWriteTextLayout| -> Result<u32> {
+            let mut metrics = [DWRITE_CLUSTER_METRICS::default(); 6];
+            let mut count = 0;
+            layout.GetClusterMetrics(Some(&mut metrics), &mut count)?;
+            Ok(count)
+        };
         for (text, tabular, expected) in
             [("office", false, 6), ("office", true, 6), ("لا", false, 1)]
         {
@@ -32,6 +39,9 @@ fn spaced_labels_and_fields_keep_only_required_ligatures() -> Result<()> {
             runs.push(text, WhiteSpace::PreWrap, face, None, Default::default());
             let layout = || factory.CreateTextLayout(&runs.chars, &field.text, 300., 60.);
             let label = layout()?;
+            if text == "office" {
+                assert!(clusters(&label)? < expected);
+            }
             runs.apply(&measure, &label, &face)?;
             let edit = layout()?;
             field.finish(factory, &edit, &runs.chars)?;
@@ -50,10 +60,7 @@ fn spaced_labels_and_fields_keep_only_required_ligatures() -> Result<()> {
                     features.contains(&(DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1)),
                     tabular
                 );
-                let mut clusters = [DWRITE_CLUSTER_METRICS::default(); 6];
-                let mut count = 0;
-                layout.GetClusterMetrics(Some(&mut clusters), &mut count)?;
-                assert_eq!(count, expected, "{kind} {text}");
+                assert_eq!(clusters(&layout)?, expected, "{kind} {text}");
             }
         }
     }

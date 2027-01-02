@@ -531,18 +531,22 @@ mod native {
 
     #[test]
     fn seeded_directwrite_evens_out_lines_only_for_balance() {
-        let page = |wrap: &str| {
+        let page = |words: &str, style: &str| {
             render(&format!(
                 r##"component App:
   view:
     column width=372 background-color="#ffffff":
-      text "Balanced headlines avoid an awkward short orphan word" width=240 font-size=16 text-wrap="{wrap}"
+      text "{words}" width=180 font-size=16 {style}
 "##
             ))
         };
-        let ordinary = page("auto");
-        assert!(page("pretty") == ordinary);
-        assert!(page("balance") != ordinary);
+        let words = "word word word word word word";
+        let ordinary = page(words, r#"text-wrap="auto""#);
+        assert!(page(words, r#"text-wrap="pretty""#) == ordinary);
+        let balanced = page(words, r#"text-wrap="balance""#);
+        assert!(balanced != ordinary);
+        let lines = r"word word word\nword word word";
+        assert!(balanced == page(lines, r#"white-space="pre-wrap""#));
     }
 
     #[test]
@@ -1181,7 +1185,7 @@ mod native {
     }
 
     #[test]
-    fn seeded_fractional_border_is_a_hit_and_focus_covers_the_title() {
+    fn seeded_fractional_border_and_focus_follow_the_button_face() {
         use exact_windows::Held;
         let source = include_str!("tally.contract").replace("padding=16", "padding=5");
         let program = compile(&source).with_directwrite();
@@ -1194,15 +1198,27 @@ mod native {
         let y = ((button.y + 24) * 299 + 119) / 239;
         let normal = first.frame.clone();
         assert_eq!((normal.width, normal.height), (401, 299));
+        let ring = cfg!(feature = "appearance");
+        let (edge, fill) = if ring {
+            (0xffc8c8c8, 0xfffdfdfd)
+        } else {
+            (0xff000000, 0xffffffff)
+        };
         assert_eq!(normal.pixel(5, y), Some(0xffffffff));
-        assert_eq!(normal.pixel(6, y), Some(0xff000000));
+        assert_eq!(normal.pixel(6, y), Some(edge));
         let focused = &show(&mut display, Stroke("Tab", Held::default(), false)).frame;
         let mut title = 0;
         for x in 0..401 {
             let pixel = normal.pixel(x, y).unwrap();
-            let diff = pixel ^ focused.pixel(x, y).unwrap();
-            assert_eq!(diff, if (6..206).contains(&x) { 0xffffff } else { 0 });
-            if (18..194).contains(&x) && pixel != 0xffffffff {
+            // At 120 DPI the two strokes take three pixels and one pixel on each side.
+            let expected = match x {
+                6..206 if !ring => pixel ^ 0xffffff,
+                6..=8 | 203..=205 => 0xff000000,
+                9 | 202 => 0xffffffff,
+                _ => pixel,
+            };
+            assert_eq!(focused.pixel(x, y), Some(expected), "x = {x}");
+            if (18..194).contains(&x) && pixel != fill {
                 title += 1;
             }
         }
