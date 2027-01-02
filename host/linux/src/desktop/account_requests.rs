@@ -25,7 +25,6 @@ struct Waiting {
 }
 
 /// Where a window hears what a thread has done for it.
-#[derive(Clone)]
 pub(super) struct Hears {
     pub(super) send: Sender<Answer>,
     pub(super) input: Sender<Action>,
