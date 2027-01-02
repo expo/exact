@@ -52,19 +52,6 @@ fn resident_caltrain_home_remaining_coverage() {
     run_caltrain_home(true);
 }
 
-const CALTRAIN_SIMULATOR: &str = "f3-caltrain-glass-in-simulator";
-
-fn launch_caltrain(scratch: &Scratch, app: &Path, device: &Simulator) -> Result<Ios, String> {
-    Ios::launch_with_device(
-        "caltrain",
-        app,
-        &scratch.0,
-        scratch.1.clone(),
-        || scratch.0.join("host.sock"),
-        |holder, _, _| pool::Device::borrow_ready(holder, &device.id),
-    )
-}
-
 fn run_caltrain_home(check_coverage: bool) {
     let root = exact_apple_tool::root();
     let source = root.join("apps/caltrain");
@@ -83,8 +70,7 @@ fn run_caltrain_home(check_coverage: bool) {
     let before = entries(&source);
     let before_in_place = entries(&app);
     let scratch = Scratch::new();
-    let phone = Simulator::named_for_automation(CALTRAIN_SIMULATOR).unwrap();
-    let launched = launch_caltrain(&scratch, &app, &phone);
+    let launched = scratch.launch_from("caltrain", &app);
     assert_eq!(
         entries(&source),
         before,
@@ -221,7 +207,7 @@ fn run_caltrain_home(check_coverage: bool) {
         "Caltrain checkout changed during Home"
     );
     if check_coverage {
-        check_remaining_coverage(host, phone, &app);
+        check_remaining_coverage(host, &app);
     } else if host.seed == "measure-caltrain-home" {
         seed_automatic_insets(&mut host);
         seed_broken_board_mask(&mut host);
@@ -437,20 +423,16 @@ fn census_findings(census: Census, turns: &[AppCallTurn]) -> Vec<String> {
     failures
 }
 
-fn check_remaining_coverage(mut host: Ios, phone: Simulator, app: &Path) {
+fn check_remaining_coverage(mut host: Ios, app: &Path) {
     let dir = Scratch::at(census_observer_path().unwrap());
     let observer = build_observer(&dir.0, &host.product.identifier).unwrap();
-    check_phone(
-        &mut host,
-        &dir.0,
-        observer(&phone, "testCaltrainCensus").unwrap(),
-    );
+    let command = observer(host.device_id().unwrap(), "testCaltrainCensus").unwrap();
+    check_phone(&mut host, &dir.0, command);
     host.stop().unwrap();
     host.close().unwrap();
-    drop(phone);
 
     // Install the same product on the iPad, with a fresh simulator and turn record.
-    let pad = Simulator::accessory_pad(CALTRAIN_SIMULATOR).unwrap();
+    let pad = Simulator::pad(&format!("caltrain-pad-{}", std::process::id())).unwrap();
     let mut host = host;
     let holder = exact_session_host::lease::Holder::current("caltrain", app).unwrap();
     let mut device = pool::Device::borrow_ready(holder, &pad.id).unwrap();
@@ -458,7 +440,7 @@ fn check_remaining_coverage(mut host: Ios, phone: Simulator, app: &Path) {
     device.install(&host.product).unwrap();
     host.device = Some(device);
     host.start_with("").unwrap();
-    check_pad(&mut host, observer(&pad, "testResultHover").unwrap());
+    check_pad(&mut host, observer(&pad.id, "testResultHover").unwrap());
 }
 
 fn search_palo_alto(host: &mut Ios) {
@@ -568,7 +550,7 @@ fn caltrain_census_observers_own_distinct_projects() {
 fn build_observer(
     dir: &Path,
     identifier: &str,
-) -> Result<impl Fn(&Simulator, &str) -> Result<std::process::Command, String>, String> {
+) -> Result<impl Fn(&str, &str) -> Result<std::process::Command, String>, String> {
     use crate::control_session_tests::{xcode, xcode_command};
     use exact_apple_tool::{root, run, strings};
 
@@ -608,12 +590,12 @@ fn build_observer(
     )?;
     build.arg("TARGETED_DEVICE_FAMILY=1,2");
     xcode(build)?;
-    Ok(move |device: &Simulator, test: &str| {
+    Ok(move |device: &str, test: &str| {
         let mut command = xcode_command(
             &developer,
             &project,
             &derived,
-            &format!("id={}", device.id),
+            &format!("id={device}"),
             "test-without-building",
         )?;
         command.arg(format!("-only-testing:Observe/Observe/{test}"));

@@ -5,11 +5,12 @@ come from `apps/caltrain/surfaces.ios.contract`. The sky layers gradients
 behind the scroll view. The deck stacks up to seven departure buttons
 and brings the selected card to the front. Neither view needs a child texture.
 
-Install the iOS 26.5 and 27.0 simulator runtimes in Xcode. Run this
-check from the repository root.
-It saves the iPhone views before and after changing the material and
-selecting a departure. On iPad, a secondary click over Palo Alto must
-commit both hover events without opening the station.
+Install the [pinned simulator runtime](tool/simulator-pin.json) in Xcode
+and run this check from the repository root. It saves the iPhone views
+before and after changing the material and selecting a departure. It
+then releases the phone and starts an iPad on the same runtime. Moving
+the pointer onto Palo Alto, clicking the secondary button and moving
+away must set and clear the highlight without opening the station.
 
 ```sh
 EXACT_CALTRAIN_PICTURES="$PWD/target/caltrain-pictures" cargo test -p exact-session-ios --lib -- --ignored --nocapture --test-threads=1 --exact resident_tests::caltrain::resident_caltrain_home_remaining_coverage
