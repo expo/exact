@@ -318,24 +318,34 @@ fn first_answer(answers: Expr, shape: &TypeExpr, fallback: Expr, span: Span) -> 
     if matches!(shape, TypeExpr::Option(..)) {
         return first;
     }
-    Expr::Match {
-        subject: crate::Part::new(first),
-        var: "@hit".into(),
-        some: crate::Part::new(Expr::Ident("@hit".into(), span)),
-        none: crate::Part::new(fallback),
-        span,
-    }
+    answer_or(first, "@hit", fallback, span)
 }
 
-/// The optional answer that the row at `index` asked for.
-pub(in crate::inline) fn optional_row_answer(
+/// The answer that the row at `index` asked for.
+pub(in crate::inline) fn row_answer(
     name: &str,
     index: Expr,
     shape: &TypeExpr,
+    fallback: Expr,
     span: Span,
 ) -> Expr {
-    let answers = answer_at(name, index, shape, span);
-    first_answer(answers, shape, Expr::None(span), span)
+    if matches!(shape, TypeExpr::Option(..)) {
+        let answers = answer_at(name, index, shape, span);
+        return first_answer(answers, shape, fallback, span);
+    }
+    let name = Expr::Ident(name.into(), span);
+    let at = Expr::Call("at".into(), vec![name, index].into(), span);
+    answer_or(at, "@answer", fallback, span)
+}
+
+fn answer_or(subject: Expr, var: &str, fallback: Expr, span: Span) -> Expr {
+    Expr::Match {
+        subject: crate::Part::new(subject),
+        var: var.into(),
+        some: crate::Part::new(Expr::Ident(var.into(), span)),
+        none: crate::Part::new(fallback),
+        span,
+    }
 }
 
 /// Lookup expression selecting the single visit-owned member from lifted

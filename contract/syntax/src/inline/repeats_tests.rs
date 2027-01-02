@@ -505,19 +505,24 @@ fn a_selection_reads_every_kind_of_region_from_the_checked_view() {
         "if on:\n          if label == \"a\":\n            text label",
         "for n in rows key=n:\n          text n",
         "match pick:\n          case some(n):\n            text n\n          case none:\n            text \"none\"",
+        "match mark:\n          case New:\n            text label\n          case Old:\n            text \"old\"",
+        "@header:\n          text label",
+        "column role=\"tabpanel\":\n          text label",
         "with style(color=\"red\"):\n          text label",
         "let twice = label + label\n        text twice",
         "Frame():\n          if on:\n            text label",
     ] {
         let source = format!(
-            r#"component App:
+            r#"enum Mark = New | Old
+component App:
   view:
-    column:
+    column navigationKey="tabs":
       Card(label="a")
       Badge()
 component Card(label: string):
   state on = false
   state rows = ["x"]
+  state mark = Mark.New
   state pick: string? = none
   view:
     column role="group":
@@ -541,7 +546,7 @@ component Badge:
         let selected = select(&checked);
         let group = |ex: &Expanded| {
             let found = Node::walk(&ex.root.view).find_map(|node| match node {
-                Node::Element { attrs, children, .. } if !attrs.is_empty() => {
+                Node::Element { attrs, children, .. } if attrs.iter().any(|a| a.name == "role") => {
                     Some(children.as_ptr())
                 }
                 _ => None,
@@ -555,16 +560,53 @@ component Badge:
     }
 }
 
-/// A choice passed as an argument is written out at every read. Counted in copies of its first arm,
-/// because the memory of a small app says nothing.
+#[test]
+fn a_selection_reuses_the_fill_of_a_retained_call() {
+    let source = r#"component App:
+  view:
+    column:
+      Frame():
+        text "First"
+      Frame():
+        text "Second"
+component Frame:
+  slot
+  view:
+    row:
+      children
+"#;
+    let file = crate::parse(source).unwrap();
+    let keep = BTreeSet::from(["Frame".to_owned()]);
+    let (checked, errors) = expand_checked_selective(&file, true, &keep, true);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (selected, _, errors) = super::expand_selective_sites(&file, &keep, None, true, &checked);
+    assert!(errors.is_empty(), "{errors:?}");
+    // The first call also shows the body for the checks. Only the second fill agrees.
+    let second = |ex: &Expanded| {
+        let crate::Node::Use { children, .. } = ex.root.view[0].children().nth(1).unwrap() else {
+            panic!("expected a retained Frame");
+        };
+        assert_eq!(children.len(), 1);
+        children.as_ptr()
+    };
+    assert_eq!(second(&checked), second(&selected));
+}
+
+/// Three reads in each of two calls should still hold just one copy of each part.
 #[test]
 fn every_read_of_an_argument_shares_the_parts_of_its_choice() {
     use crate::{Expr, Node};
-    let source = r#"component App:
+    for tone in [
+        r#"step == 0 ? "new" : step == 1 ? "open" : "done""#,
+        r#"label ?? "new""#,
+    ] {
+        let source = format!(
+            r#"component App:
   state step = 0
+  state label: string? = none
   view:
     column:
-      Outer(tone=(step == 0 ? "new" : step == 1 ? "open" : "done"))
+      Outer(tone=({tone}))
 component Outer(tone: string):
   view:
     column:
@@ -574,21 +616,27 @@ component Inner(tone: string):
   view:
     column padding=(tone == "open" ? 8 : 12) gap=(tone == "done" ? 0 : 4):
       text tone
-"#;
-    for (view, errors) in expand(source) {
-        assert!(errors.is_empty(), "{errors:?}");
-        let reads: Vec<*const Expr> = Node::walk(&view.root.view)
-            .flat_map(Node::exprs)
-            .flat_map(Expr::walk)
-            .filter_map(|e| match e {
-                Expr::Ternary(_, yes, ..) => Some(yes.as_ref()),
-                _ => None,
-            })
-            .filter(|yes| matches!(yes, Expr::Str(word, _) if word == "new"))
-            .map(std::ptr::from_ref)
-            .collect();
-        assert_eq!(reads.len(), 6, "three reads in each of two calls");
-        assert_eq!(BTreeSet::from_iter(reads).len(), 1);
+"#
+        );
+        for (view, errors) in expand(&source) {
+            assert!(errors.is_empty(), "{errors:?}");
+            let reads: Vec<_> = Node::walk(&view.root.view)
+                .flat_map(Node::exprs)
+                .flat_map(Expr::walk)
+                .filter_map(|e| match e {
+                    Expr::Ternary(a, b, c, _) if matches!(b.as_ref(), Expr::Str(word, _) if word == "new") => {
+                        Some([a, b, c])
+                    }
+                    Expr::Match {
+                        subject, some, none, ..
+                    } => Some([subject, some, none]),
+                    _ => None,
+                })
+                .map(|parts| parts.map(|part| std::ptr::from_ref(part.as_ref())))
+                .collect();
+            assert_eq!(reads.len(), 6, "{tone}");
+            assert_eq!(BTreeSet::from_iter(reads).len(), 1, "{tone}");
+        }
     }
 }
 

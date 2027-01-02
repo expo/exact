@@ -26,17 +26,17 @@ component Badge(gap: number)
     }
 }
 
-/// Counted in parts, because the memory of a small app says nothing. The choice has six: a
-/// condition and two arms, and the same of the choice in its last arm.
+/// Each choice has a subject and two arms. Only the first read should prepare them.
 #[test]
 fn style_checks_prepare_a_shared_choice_once() {
-    let parts = |style: &str| {
+    let parts = |gap: &str, style: &str| {
         let source = format!(
             r#"component App:
   state n = 0
+  state size: number? = none
   view:
     column:
-      Badge(gap=(n == 0 ? 1 : n == 1 ? 2 : 3))
+      Badge(gap=({gap}))
       Badge(gap=4)
 component Badge(gap: number):
   view:
@@ -47,9 +47,11 @@ component Badge(gap: number):
         assert_eq!(names, ["Badge"], "{style}");
         work.style_parts
     };
-    assert_eq!(parts("margin-top=gap"), 6);
     let four = "margin-top=gap margin-bottom=(gap + 1) margin-left=gap margin-right=gap";
-    assert_eq!(parts(four), 6);
+    for (gap, expected) in [("n == 0 ? 1 : n == 1 ? 2 : 3", 6), ("size ?? 1", 3)] {
+        assert_eq!(parts(gap, "margin-top=gap"), expected, "{gap}");
+        assert_eq!(parts(gap, four), expected, "{gap}");
+    }
 }
 
 /// A state that a color reads starts from what its component is given, so the props that its start

@@ -708,7 +708,7 @@ These errors are provisional. A second check can clear an error that depends on 
 
 In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. The publisher counts the bytes of the documents at this step. A script shared by several routes can still be waiting to be split into modules, outside those documents. The check keeps its pages if the app uses server-driven screens. In a release it also keeps them if the build splits a page or a client shell into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
 
-`rss_mib` also counts memory that the compiler has freed and the system has not taken back. So a phase can begin with a high number and need little of it. In a plan of more than 16,384 nodes, `exact check web` and the build return that memory before the publisher starts on its pages. To find the phase that needs the most, follow `peak_rss_mib`, which grows only while the process holds more than ever before:
+`rss_mib` includes pages that the compiler has freed but the allocator still holds. A phase can start with a high reading and need little of that memory. For plans over 16,384 nodes, `exact check web` and the build ask the allocator on macOS and Linux with glibc to return unused pages before the publisher starts work. To see when the process sets a new high, follow `peak_rss_mib`.
 
 ```sh
 EXACT_FRAMING_CENSUS=progress exact check web 2> progress.txt

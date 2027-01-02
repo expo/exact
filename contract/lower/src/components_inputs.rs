@@ -948,12 +948,19 @@ enum StyleLeaf<'a> {
     Ident(&'a str),
 }
 
+#[derive(Default)]
+struct StyleParts {
+    prepared: HashMap<*const Expr, Part>,
+    #[cfg(test)]
+    operand_walks: usize,
+}
+
 /// Zero the spans of a style value, and let each lifted name be the first one of its declaration.
 /// The arms of a choice stay shared: `parts` holds the result for each one read before, by its
 /// place in the expanded view. A whole copy of each value would weigh more than that view.
 fn normalize_style<'a>(
     value: &mut Expr,
-    parts: &mut HashMap<*const Expr, Part>,
+    parts: &mut StyleParts,
     lifted: &mut impl FnMut(&str) -> Option<&'a str>,
 ) {
     let (choice, span) = match value {
@@ -965,6 +972,14 @@ fn normalize_style<'a>(
             span,
             ..
         } => ([subject, some, none], span),
+        Expr::Number(_, span)
+        | Expr::Str(_, span)
+        | Expr::Bool(_, span)
+        | Expr::None(span)
+        | Expr::Hole(span) => {
+            *span = Span::default();
+            return;
+        }
         Expr::Ident(name, span) => {
             *span = Span::default();
             if let Some(first) = lifted(name) {
@@ -973,13 +988,17 @@ fn normalize_style<'a>(
             return;
         }
         _ => {
+            #[cfg(test)]
+            {
+                parts.operand_walks += 1;
+            }
             let nothing = Expr::None(Span::default());
             let operands = value.operands_mut();
-            let mut operands: Vec<_> = operands
+            let operands: Vec<_> = operands
                 .map(|e| std::mem::replace(e, nothing.clone()))
                 .collect();
             value.visit_spans(&mut |span| *span = Span::default());
-            for (place, mut operand) in value.operands_mut().zip(operands.drain(..)) {
+            for (place, mut operand) in value.operands_mut().zip(operands) {
                 normalize_style(&mut operand, parts, lifted);
                 *place = operand;
             }
@@ -989,16 +1008,40 @@ fn normalize_style<'a>(
     *span = Span::default();
     for part in choice {
         let key = std::ptr::from_ref(Part::as_ref(part));
-        if let Some(seen) = parts.get(&key) {
+        if let Some(seen) = parts.prepared.get(&key) {
             part.clone_from(seen);
             continue;
         }
         let mut own = Expr::clone(part);
         normalize_style(&mut own, parts, lifted);
         *part = Part::new(own);
-        let before = parts.insert(key, part.clone());
+        let before = parts.prepared.insert(key, part.clone());
         debug_assert!(before.is_none(), "a part is prepared once");
     }
+}
+
+#[test]
+fn style_literals_need_no_operand_walks() {
+    let at = Span::point(1, 1);
+    let mut value = Expr::List(
+        vec![
+            Expr::Number(1.0, at),
+            Expr::Str("red".into(), at),
+            Expr::Bool(true, at),
+            Expr::None(at),
+            Expr::Hole(at),
+        ]
+        .into(),
+        at,
+    );
+    let mut parts = StyleParts::default();
+    normalize_style(&mut value, &mut parts, &mut |_| None);
+    assert!(
+        parts.operand_walks <= 1,
+        "only the list has operands, but visited {} expressions",
+        parts.operand_walks
+    );
+    assert!(value.walk().all(|expr| expr.span() == Span::default()));
 }
 
 /// Group expansions by their literals and names. Only equal expressions
@@ -1106,7 +1149,7 @@ pub(crate) fn expanded_input_refusals<'a>(
         (*first_ty == ty).then_some(first.as_str())
     };
     let mut leaves = HashMap::new();
-    let mut parts = HashMap::new();
+    let mut parts = StyleParts::default();
     let mut expressions: HashMap<(StyleCheck, u64), Vec<(Expr, bool)>> = HashMap::new();
     // Every candidate is checked against the same root scope and design. A second path
     // to a list supplies no new value, even when different parents draw it.
@@ -1235,7 +1278,7 @@ pub(crate) fn expanded_input_refusals<'a>(
     }
     #[cfg(test)]
     {
-        work.style_parts += parts.len();
+        work.style_parts += parts.prepared.len();
     }
     for (name, _, kind) in candidates.into_values() {
         if let StyleCheckKind::ScrollLimit { seen } = kind {

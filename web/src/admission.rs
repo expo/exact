@@ -899,20 +899,8 @@ component Editor:
     assert!(findings.is_empty(), "{findings:?}");
 }
 
-/// The session's copy of a plan would stand beside the one that the check projects. Counted in
-/// plans, because the memory of a small app says nothing.
-#[test]
-fn a_check_holds_no_plan_in_its_session() {
-    let dir = tempfile::tempdir().unwrap();
-    let entry = dir.path().join("app.contract");
-    std::fs::write(
-        dir.path().join("app.json"),
-        r#"{"app":{"name":"Kept","id":"org.example.kept"}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        &entry,
-        r#"component App:
+#[cfg(test)]
+const PRUNED_CARD: &str = r#"component App:
   view:
     column:
       Card(busy=false)
@@ -923,9 +911,37 @@ component Card(busy: bool):
         text "Wait"
       else:
         text "Ready"
-"#,
-    )
-    .unwrap();
+"#;
+
+#[test]
+fn a_large_check_releases_pages_before_preparing_each_plan() {
+    let (_dir, options) = crate::regressions_tests::fixture(PRUNED_CARD);
+    let entry = options.app.join("app.contract").canonicalize().unwrap();
+    let mut session = contract::CompileSession::new();
+    let compiled = compile_checked(&mut session, &entry, options.development).unwrap();
+    assert!(compiled.1.unpruned().is_some());
+    for large in [false, true] {
+        let mut census = crate::census::Census::default();
+        census.check_only = true;
+        std::rc::Rc::get_mut(&mut census.publication_work)
+            .unwrap()
+            .large_plan = large;
+        crate::prepare_checked(&options, &mut census, Some(&compiled)).unwrap();
+        let steps = census.publication_work.preparation.borrow();
+        if large {
+            assert_eq!(*steps, ["release", "check", "release", "prepare"]);
+        } else {
+            assert_eq!(*steps, ["check", "prepare"]);
+        }
+    }
+}
+
+/// The session's copy of a plan would stand beside the one that the check projects. Counted in
+/// plans, because the memory of a small app says nothing.
+#[test]
+fn a_check_holds_no_plan_in_its_session() {
+    let (_dir, options) = crate::regressions_tests::fixture(PRUNED_CARD);
+    let entry = options.app.join("app.contract").canonicalize().unwrap();
     for development in [false, true] {
         let mut session = contract::CompileSession::new();
         let compiled = compile_checked(&mut session, &entry, development).unwrap();

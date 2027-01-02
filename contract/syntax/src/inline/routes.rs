@@ -17,7 +17,7 @@ pub(crate) use stacks::normalize_stack_splits;
 mod visits;
 use super::{Component, Owner, SyntaxError};
 pub(super) use visits::{
-    optional_row_answer, restoration_errors, route_resource_lookup_expr, route_visits_expr,
+    restoration_errors, route_resource_lookup_expr, route_visits_expr, row_answer,
     shared_refreshes, visit_inputs, zero_expr_for_type,
 };
 

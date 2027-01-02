@@ -229,26 +229,8 @@ impl Row {
         span: crate::Span,
     ) -> Expr {
         let index = self.index.get_or_insert_with(|| "@rowIndex".into());
-        if matches!(shape, crate::TypeExpr::Option(..)) {
-            let index = Expr::Ident(index.clone(), span);
-            return super::routes::optional_row_answer(name, index, shape, span);
-        }
-        let at = Expr::Call(
-            "at".into(),
-            vec![
-                Expr::Ident(name.into(), span),
-                Expr::Ident(index.clone(), span),
-            ]
-            .into(),
-            span,
-        );
-        Expr::Match {
-            subject: crate::Part::new(at),
-            var: "@answer".into(),
-            some: crate::Part::new(Expr::Ident("@answer".into(), span)),
-            none: crate::Part::new(fallback),
-            span,
-        }
+        let index = Expr::Ident(index.clone(), span);
+        super::routes::row_answer(name, index, shape, fallback, span)
     }
 }
 
