@@ -93,7 +93,11 @@ fn tab_bars<const SELECT: u32>(
             // The compiler admits tabPlacement only on a search tab, including fallback roles.
             word == "tab" && b.is_prop(PropId::TabPlacement)
                 || b.is_prop(PropId::AccessibilityRole)
-                    && b.direct_text(p).is_none_or(|r| r == word)
+                    && b.direct_text(p).is_none_or(|r| {
+                        // The engine finds a tab by any of its role's words.
+                        let mut words = r.split_ascii_whitespace();
+                        r == word || word == "tab" && words.any(|t| t.eq_ignore_ascii_case(word))
+                    })
         })
     };
     let drawn = |n: &NodesRow| {

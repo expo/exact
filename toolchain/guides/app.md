@@ -407,9 +407,11 @@ parts of the manifest from the files at the top of the built app:
   omits the reader from the manifest it approves and checks that no file
   needs it. Pass the reported `manifest_sha256` to `exact sign` with the
   same candidate file. The signer makes the same omission and verifies
-  the digest before signing. If you sign with your own program, sign the
-  manifest that `exact push --check` reports, without the readers it left
-  out.
+  the digest before signing. If you sign with your own program, first
+  remove from `linked_capabilities` each picture reader (`pictures` and
+  `release_icons` in the list below) that the shipped `delivery.json` does
+  not name. The check then omits nothing, and the digest is that of your
+  file.
 - Copy every entry of its `delivery-assets.json` into the manifest's
   `assets`, beside `evolution.json`, and publish the files as blobs. The
   entries are `hello.plan` (`origin.plan` for an app with an origin
