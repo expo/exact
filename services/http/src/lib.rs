@@ -898,7 +898,10 @@ pub(crate) fn apply_redirect(
     }
     let next_url = resolve_redirect_url(req_url, location)?;
     let mut cleared = false;
-    if status == 303 || ((status == 301 || status == 302) && *method == HttpMethod::Post) {
+    // Fetch, HTTP-redirect fetch: 303 keeps GET and HEAD.
+    if (status == 303 && !matches!(method, HttpMethod::Get | HttpMethod::Head))
+        || ((status == 301 || status == 302) && *method == HttpMethod::Post)
+    {
         *method = HttpMethod::Get;
         body.clear();
         // They describe the body that is gone (RFC 9110 §15.4).

@@ -656,7 +656,9 @@ fn apply_direct_redirect(
         });
     }
     let mut method = cur.method;
-    if status == 303 || (matches!(status, 301 | 302) && method == HttpMethod::Post) {
+    if (status == 303 && !matches!(method, HttpMethod::Get | HttpMethod::Head))
+        || (matches!(status, 301 | 302) && method == HttpMethod::Post)
+    {
         if direction == TransferDirection::Upload {
             return Err("upload redirect changed method to GET".into());
         }
@@ -1122,4 +1124,34 @@ fn load_journal(path: &Path) -> BTreeMap<String, Record> {
         );
     }
     map
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use super::*;
+
+    #[test]
+    fn a_303_keeps_get_and_head() {
+        for (method, expected) in [
+            (HttpMethod::Get, HttpMethod::Get),
+            (HttpMethod::Head, HttpMethod::Head),
+            (HttpMethod::Post, HttpMethod::Get),
+        ] {
+            let url = "https://api.example.com/start";
+            let hop = HopRequest {
+                url: url.into(),
+                origin: Origin::new("https", "api.example.com", 443),
+                method,
+                headers: Vec::new(),
+                body: HopBody::Empty,
+                dest: HopDest::Stream,
+                timeout: HopTimeout::Idle,
+                writes: false,
+                report_progress: true,
+                tag: 0,
+            };
+            let next = apply_direct_redirect(&hop, 303, "/next", TransferDirection::Download);
+            assert_eq!(next.unwrap().method, expected, "{method}");
+        }
+    }
 }

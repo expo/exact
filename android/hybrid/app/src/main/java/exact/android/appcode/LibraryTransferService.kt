@@ -574,7 +574,9 @@ internal class LibraryTransferManager(
                                 k.equals("proxy-authorization", ignoreCase = true)
                         }
                     }
-                    if (status == 303 || ((status == 301 || status == 302) && currentMethod == "POST")) {
+                    if ((status == 303 && currentMethod != "GET" && currentMethod != "HEAD") ||
+                        ((status == 301 || status == 302) && currentMethod == "POST")
+                    ) {
                         if (rec.direction == "upload") {
                             failTransfer(rec.id, status, "upload redirect changed method to GET")
                             return false
