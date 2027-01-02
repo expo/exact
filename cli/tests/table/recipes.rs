@@ -523,7 +523,18 @@ fn the_guides_full_screen_stack_needs_its_height() {
         "              for i in range(60) key=i:\n                row:\n                  text ",
     );
     assert_ne!(rows, collapsed);
-    for (source, exit_code) in [(source, 0), (collapsed.as_str(), 1), (rows.as_str(), 1)] {
+    let painted = collapsed.replacen(
+        "main ",
+        r#"main display="flex" flex-direction="column" background-color="-exact-secondary-background" "#,
+        1,
+    );
+    assert_ne!(painted, collapsed);
+    for (source, exit_code) in [
+        (source, 0),
+        (collapsed.as_str(), 1),
+        (rows.as_str(), 1),
+        (painted.as_str(), 1),
+    ] {
         let app = Scratch::new(&[
             (
                 "app.json",
@@ -580,6 +591,7 @@ fn the_guides_full_screen_stack_needs_its_height() {
         ("column ", "view "),
         ("column ", "column min-height=300 "),
         ("list testId", "list min-height=200 testId"),
+        ("flex=1", r#"flex="1 0 300px""#),
     ] {
         let sized = collapsed.replacen(from, to, 1);
         assert_ne!(sized, collapsed);
@@ -592,8 +604,19 @@ fn the_guides_full_screen_stack_needs_its_height() {
             assert_eq!(out.exit_code, 0, "{command} {to}: {:?}", out.findings);
         }
     }
-    for command in ["exact check android --strict", "exact check macos --strict"] {
-        let (out, _) = run(command, &[("app.contract", collapsed.as_bytes())]);
+    // A split view sizes its own panes.
+    let split = collapsed.replacen(
+        r#"home "/""#,
+        "home \"/\" split width=320 minWidth=700:\n    item \"/item\"",
+        1,
+    );
+    assert_ne!(split, collapsed);
+    for (command, source) in [
+        ("exact check ios --strict", &split),
+        ("exact check android --strict", &collapsed),
+        ("exact check macos --strict", &collapsed),
+    ] {
+        let (out, _) = run(command, &[("app.contract", source.as_bytes())]);
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
     let pack = Scratch::new(&[("app.contract", collapsed.as_bytes())]);

@@ -40,7 +40,8 @@ pub(super) fn stack_height(ctx: &admit::AdmissionContext) -> Option<Diagnostic> 
         || literal_text(plan, &main, PropId::SemanticTag) != Some("main")
         || !keyed(&main)
         || !node_bindings(plan, &main).all(|b| match b.style_id() {
-            None | Some(StyleId::Width) => true,
+            None | Some(StyleId::Width | StyleId::BackgroundColor | StyleId::FlexDirection) => true,
+            Some(StyleId::Display) => b.direct_text(plan) == Some("flex"),
             Some(StyleId::PositionType) => b.direct_text(plan) == Some("relative"),
             _ => false,
         })
@@ -80,13 +81,14 @@ pub(super) fn stack_height(ctx: &admit::AdmissionContext) -> Option<Diagnostic> 
         } else if node.node_type == NodeType::List as u8
             && plan.layout_parent(&plan.node(parent)) == Some(root)
         {
-            if sized(&node) {
+            let positive =
+                |b| matches!(binding_literal_value(plan, &b), Some(Value::Number(n)) if n > 0.0);
+            let style = |key| node_bindings(plan, &node).rev().find(|b| b.is_style(key));
+            // A list that does not shrink keeps its `flex-basis` in a screen without height.
+            if sized(&node) || style(StyleId::FlexShrink).is_some_and(|b| !positive(b)) {
                 return None;
             }
-            list |= node_bindings(plan, &node).any(|b| {
-                b.is_style(StyleId::FlexGrow)
-                    && matches!(binding_literal_value(plan, &b), Some(Value::Number(n)) if n > 0.0)
-            });
+            list |= style(StyleId::FlexGrow).is_some_and(positive);
         }
     }
     if !list {
