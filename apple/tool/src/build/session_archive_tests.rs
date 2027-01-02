@@ -342,6 +342,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             image_fade: false,
             localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
+            page_glass: false,
             page: mask & 16 != 0,
             visible_visits: false,
             frame_counts: false,

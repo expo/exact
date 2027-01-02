@@ -1103,6 +1103,7 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
                 bundle_version: false,
                 update_refusals: false,
                 wall_clock: false,
+                page_glass: false,
                 page: false,
                 frame_counts: false,
                 root_settings: false,
