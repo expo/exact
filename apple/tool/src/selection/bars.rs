@@ -68,6 +68,29 @@ pub(super) fn is_header(plan: &Plan, node: &NodesRow) -> bool {
         .any(|b| b.is_prop(PropId::SemanticTag) && literal_string(plan, b.expr) == Some("header"))
 }
 
+/// A stack page can paint its own box or a surface mounted directly inside it.
+pub fn page_fills(plan: &Plan) -> bool {
+    let page = |n: &NodesRow| has_prop(plan, n, PropId::NavigationKey);
+    let paints = |n: &NodesRow| node_styles(plan, n).any(|b| b.is_style(StyleId::BackgroundColor));
+    if plan.nodes.iter().any(|n| page(&n) && paints(&n)) {
+        return true;
+    }
+    let mut found = false;
+    Mounts::new(plan, &mut Default::default()).visit_child_sites(|child, parent, _| {
+        if found || !page(&plan.node(parent)) {
+            return;
+        }
+        let node = plan.node(child);
+        found = matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::View | NodeType::List | NodeType::ScrollView)
+        ) && paints(&node)
+            && !(is_header(plan, &node) && projects_bar(plan, &node))
+            && !bottom_toolbar(plan, &node);
+    });
+    found
+}
+
 pub(crate) fn split_detail_bar(plan: &Plan) -> bool {
     if plan.route_splits.is_empty() {
         return false;

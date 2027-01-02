@@ -244,3 +244,126 @@ fn a_sheet_page_fills_the_sheet_when_the_window_is_covered() -> Result<()> {
     }
     device.delete()
 }
+
+#[test]
+#[ignore = "samples a pushed page and split detail through rotations and changes of paint"]
+fn a_wrapped_surface_follows_its_page() -> Result<()> {
+    let mut failures = Vec::new();
+    for tablet in [false, true] {
+        // Keep the phone on a single stack when it turns sideways.
+        let split = include_str!("surface.contract");
+        let stack = split.replace("minWidth=600", "minWidth=1000");
+        let source = fixture("surface", if tablet { split } else { &stack });
+        let product = build::build_app_from(
+            Options {
+                simulator: true,
+                development: false,
+                reference: false,
+            },
+            "surface",
+            &source,
+        )?;
+        let name = format!("page-surface-{}", std::process::id());
+        let mut device = if tablet {
+            Simulator::pad(&name)?
+        } else {
+            Simulator::named(&name)?
+        };
+        for style in ["light", "dark"] {
+            appearance(&device, style)?;
+            let mut steps = vec![
+                json!({"press":"Paper","wait-for-clock":"settle"}),
+                json!({"orientation":"landscape","wait-for-clock":"settle"}),
+            ];
+            let grouped = if style == "light" {
+                [255; 3]
+            } else {
+                [28, 28, 30]
+            };
+            let mut expected = vec![grouped; 2];
+            if !tablet {
+                steps.push(json!({"orientation":"portrait","wait-for-clock":"settle"}));
+                expected.push(grouped);
+            }
+            if !tablet && style == "light" {
+                let blue = [22, 138, 205];
+                // Each press advances Paper by one mode. Opacity and height change without a new fill.
+                for colour in [
+                    [16, 16, 24],
+                    blue,
+                    ROOT_FILL, // clear
+                    blue,
+                    ROOT_FILL, // half opaque
+                    blue,
+                    ROOT_FILL,    // half height
+                    [28, 28, 30], // dark scope
+                    blue,         // mirrored bottom edge
+                    blue,         // clear overlay
+                    ROOT_FILL,    // inset from the bounds of a transparent bar’s page
+                ] {
+                    steps.push(json!({"press":"Next","wait-for-clock":"settle"}));
+                    expected.push(colour);
+                }
+            }
+            let sample_x = |width| if tablet { 620. } else { width * 0.73 };
+            let record = paint_capture::walk(
+                &mut device,
+                &product,
+                &steps,
+                None,
+                |state, index, scale, shot| {
+                    if index == 0 {
+                        return true;
+                    }
+                    // The simulator can still be presenting the preceding orientation.
+                    let x = sample_x(state["stack"]["navigationFrame"][2].as_f64().unwrap());
+                    x * scale < shot.width as f64
+                        && near(shot.at_point([x, 20.], scale), expected[index - 1])
+                },
+            )?;
+            let scale = record["scale"].as_f64().unwrap();
+            let states = record["walk"].as_array().unwrap();
+            let height = |state: &Value| state["stack"]["navigationFrame"][3].as_f64().unwrap();
+            assert!(
+                height(&states[2]) < height(&states[1]),
+                "the window must turn"
+            );
+            if !tablet {
+                assert_eq!(height(&states[1]), height(&states[3]));
+            }
+            for (index, wanted) in (1..).zip(expected) {
+                let state = &states[index];
+                assert_eq!(state["refusal"], "");
+                assert_eq!(state["url"], "/paper");
+                let stack = &state["stack"];
+                let path = state["screenshot"].as_str().unwrap();
+                let shot = super::super::Screenshot::open(std::path::Path::new(path));
+                let frame = &stack["navigationFrame"];
+                let width = frame[2].as_f64().unwrap();
+                let bottom = frame[1].as_f64().unwrap() + height(state);
+                let x = sample_x(width);
+                let mut points = vec![[x, 20.], [x, bottom - 8.]];
+                if tablet {
+                    assert_eq!(stack["backing"], 0, "the sidebar keeps its material");
+                } else if wanted == ROOT_FILL {
+                    assert_eq!(stack["backing"], 0, "the root shows through");
+                } else if index == 2 {
+                    assert!(width > height(state));
+                    points.extend([[10., 230.], [width - 10., 230.]]);
+                }
+                if index <= 3 {
+                    points.push([x, bottom / 2.]);
+                }
+                for point in points {
+                    let actual = shot.at_point(point, scale);
+                    if !near(actual, wanted) {
+                        failures.push(format!("tablet={tablet} {style} step {index} at {point:?} had {actual:?}, expected {wanted:?}"));
+                    }
+                }
+            }
+        }
+        device.delete()?;
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}

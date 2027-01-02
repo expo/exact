@@ -365,7 +365,7 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
         );
         assert!(
             links.contains(&format!(
-                "let paint = host.{paint} ?? host.views[id]?.layer ?? comingPaint(host, id)"
+                "host.{paint} ?? host.views[id].map {{ boxEdgeFace($0).layer }} ?? comingPaint(host, id)"
             )),
             "{opacity}"
         );
@@ -401,6 +401,11 @@ fn every_page_continues_its_colour_and_only_a_bar_follows_it() {
         assert_eq!(output.contains("func routeGround(_ host"), painted);
         assert_eq!(output.contains("func sheetMaterial("), sheets);
         assert_eq!(output.contains("func stackGround(_ host"), pages);
+        assert_eq!(output.contains("func refreshPageSurfaces("), pages);
+        assert_eq!(
+            output.contains("groupedColours(host, id, paint).0?.resolvedColor"),
+            painted && grouped_rows
+        );
         assert_eq!(output.contains("func syncClock(_ screen"), pages);
         assert_eq!(output.contains("class ClockScreen: LaunchScreen"), pages);
         assert_eq!(
@@ -931,4 +936,30 @@ fn a_button_with_a_menu_has_one_activation_that_opens_it_first() {
         assert_eq!(links.matches(method).count(), 1);
         assert_eq!(links.matches("opensButtonMenu").count(), 1);
     }
+}
+
+#[test]
+fn bar_chrome_alone_does_not_link_page_grounds() {
+    let navigation =
+        contract::compile_path(&crate::root().join("apps/apple-navigation/app.contract")).unwrap();
+    let controls = contract::compile(
+        r##"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          row role="toolbar" toolbarPlacement="bottom" background-color="#168acd":
+            button "Done"
+          button "Edit" width=64 height=32 background-color="#168acd"
+"##,
+    )
+    .unwrap();
+    let selected = [&navigation, &controls].map(|plan| {
+        let mut hooks = SwiftHooks::default();
+        hooks.configure_window_hosts(plan, true, false, false, false, false);
+        hooks.page_grounds
+    });
+    assert_eq!(selected, [false; 2]);
 }

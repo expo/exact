@@ -952,6 +952,7 @@ extension SessionView {
     #endif
     #if APPEARANCE
       groupedLines.apply(self, snapshot, touched, ancestors, revision)
+      if !whole { refreshPageSurfaces(self, snapshot, touched) }
       let rootChanged =
         newRoots.first.map { touched.contains($0) || frameSet.contains($0) } ?? false
       if rootsChanged || rootChanged { updateViewportGround() }
@@ -1155,3 +1156,5 @@ private struct UnrestrictedReuse {
 private func captureTabReuse(
   _: some UIView, _: Snapshot, _: Revision, _: [UInt32], _: [UInt32], _: [UInt32], _: [UInt32]
 ) -> UnrestrictedReuse { UnrestrictedReuse() }
+
+private func refreshPageSurfaces(_: some UIView, _: Snapshot, _: Set<UInt32>) {}

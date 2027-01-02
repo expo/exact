@@ -1,0 +1,45 @@
+routes nav:
+  library "/" split Library width=240 minWidth=600 empty=Empty:
+    paper "/paper" Paper
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" background-color="#be296d":
+      outlet
+component Library:
+  view:
+    column navigationScroll="decks" height="100%":
+      list id="decks" listStyle="sidebar" flex=1 min-height=0:
+        section:
+          link "Paper" href="/paper"
+component Empty:
+  view:
+    text "Choose a page"
+component Paper:
+  state mode = 0
+  action next:
+    mode = mode + 1
+  view:
+    column position="absolute" inset=0 navigationBar=(mode == 11 ? "transparent" : "auto"):
+      header:
+        h1 "Detail"
+      if mode == 0:
+        column width="100%" height="100%" background-color="-exact-secondary-grouped-background":
+          text "Grouped"
+      elif mode < 8:
+        column width="100%" height=(mode == 7 ? "50%" : "100%") opacity=(mode == 5 ? 0.5 : 1) background-color=(mode == 1 ? "#101018" : mode == 3 ? "transparent" : "#168acd"):
+          text "Paint"
+      elif mode == 8:
+        column width="100%" height="100%" color-scheme="dark" background-color="-exact-secondary-grouped-background":
+          text "Scoped"
+      elif mode == 9:
+        column width="100%" height="100%" -exact-safe-area-extend="bottom" background-color="#168acd":
+          text "Edge"
+      elif mode == 10:
+        column width="100%" height="100%" background-color="#168acd":
+          text "Underlay"
+        column position="absolute" inset=0
+      else:
+        column position="absolute" top=30 bottom=16 left=0 right=0 background-color="#168acd"
+      button "Next" position="absolute" top=60 left=60 width=120 height=50 press=next

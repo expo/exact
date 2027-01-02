@@ -887,19 +887,6 @@ fn gesture_carried_style(id: u32) -> bool {
         Some(Translate | TranslatePercent | TranslateZ | Scale | Opacity | TouchAction)
     )
 }
-/// A stack page can paint its own box or a surface mounted directly inside it.
-pub fn page_fills(plan: &Plan) -> bool {
-    let page = |n: &NodesRow| has_prop(plan, n, PropId::NavigationKey);
-    let paints = |n: &NodesRow| node_styles(plan, n).any(|b| b.is_style(StyleId::BackgroundColor));
-    if plan.nodes.iter().any(|n| page(&n) && paints(&n)) {
-        return true;
-    }
-    let mut found = false;
-    Mounts::new(plan, &mut Default::default()).visit_child_sites(|child, parent, _| {
-        found |= page(&plan.node(parent)) && paints(&plan.node(child));
-    });
-    found
-}
 /// A wrapped sheet heading needs the styled presenter to centre each line.
 pub fn text_styles(plan: &Plan) -> bool {
     plan.nodes.iter().any(|n| {
@@ -1397,7 +1384,7 @@ pub(crate) use bars::{
 };
 pub use bars::{
     clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,
-    navigation_controls, search_controls, tab_contexts, tab_drops, tab_fade, tab_menus,
+    navigation_controls, page_fills, search_controls, tab_contexts, tab_drops, tab_fade, tab_menus,
     uikit_search,
 };
 use bars::{is_header, projects_bar};

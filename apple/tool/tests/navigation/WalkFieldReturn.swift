@@ -429,7 +429,8 @@ extension FrameObserver {
 
   /// Whether the window has yet to take the shape that a step asked for.
   @MainActor func isTurning(_ window: UIWindow, _ step: [String: String]) -> Bool {
-    guard let turn = step["toolbar-search"], turn == "portrait" || turn == "landscape",
+    guard let turn = step["orientation"] ?? step["toolbar-search"],
+      turn == "portrait" || turn == "landscape",
       CACurrentMediaTime() - walkStart < 5
     else { return false }
     return (window.bounds.width > window.bounds.height) != (turn == "landscape")
@@ -486,13 +487,15 @@ extension FrameObserver {
       bar.selectedScopeButtonIndex = index
       bar.delegate?.searchBar?(bar, selectedScopeButtonIndexDidChange: index)
     }
-    if let change = step["toolbar-search"], let window = h.window,
+    if let change = step["orientation"] ?? step["toolbar-search"],
+      change == "portrait" || change == "landscape"
+    {
+      let turn: UIInterfaceOrientationMask = change == "portrait" ? .portrait : .landscapeRight
+      h.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: turn))
+    } else if let change = step["toolbar-search"],
       let search = h.navigation.values.first?.topViewController?.navigationItem.searchController
     {
       switch change {
-      case "portrait", "landscape":
-        let turn: UIInterfaceOrientationMask = change == "portrait" ? .portrait : .landscapeRight
-        window.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: turn))
       case "open":
         search.isActive = true
       case "cancel":
