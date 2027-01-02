@@ -4,6 +4,21 @@ use crate::vocab::{NodeType, PropId};
 use alloc::collections::BTreeMap;
 use exact_plan::{bytecode::Instruction, Code, NodesId, NodesRow};
 
+/// On a scroll port the inset sets margins. Only a bar names a target.
+fn targets<'a>(plan: &'a Plan, node: &NodesRow) -> impl Iterator<Item = Code> + 'a {
+    let port =
+        node.node_type == NodeType::ScrollView as u8 || node.node_type == NodeType::List as u8;
+    node_bindings(plan, node)
+        .filter(move |b| !port && b.is_prop(PropId::ScrollContentInset))
+        .map(|b| b.expr)
+}
+
+pub fn has_bottom_bar(plan: &Plan) -> bool {
+    plan.nodes
+        .iter()
+        .any(|node| targets(plan, &node).next().is_some())
+}
+
 /// Whether a bottom bar can name a native view, even one with a computed ID.
 pub fn bar_reaches_native_view(plan: &Plan) -> bool {
     native_bar_target(plan, true).is_some()
@@ -26,7 +41,7 @@ struct Text {
 }
 
 impl Text {
-    fn literal(words: &str) -> Self {
+    fn literal(words: impl Into<String>) -> Self {
         Self {
             words: words.into(),
             holes: Vec::new(),
@@ -117,6 +132,10 @@ fn texts(plan: &Plan, code: Code) -> Option<Vec<Text>> {
                 let text = Text::literal(plan.str(exact_plan::StrId(target as u32)));
                 values.push((index, vec![text]));
             }
+            // The stack represents each value as template text already. Converting a
+            // local to text must preserve the expression bound to it.
+            Opcode::Number => values.push((index, vec![Text::literal(exact_num::js(step.number))])),
+            Opcode::Call if step.args[0] == Stdlib::ToString as u64 => (),
             Opcode::BindLocal => locals.push(values.pop()?),
             Opcode::LoadLocal => values.push((index, locals.get(target)?.1.clone())),
             Opcode::DropLocal => drop(locals.pop()?),
@@ -132,17 +151,25 @@ fn texts(plan: &Plan, code: Code) -> Option<Vec<Text>> {
                 left.words.push_str(&right.words);
                 left.holes.extend(right.holes);
             }
-            Opcode::JumpIfFalse => {
-                values.pop()?;
+            Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+                // An optional match keeps its subject for Unwrap or Pop in the chosen arm.
+                if step.op == Opcode::JumpIfFalse {
+                    values.pop()?;
+                }
                 joins.insert(target, values.clone());
             }
+            Opcode::Pop => drop(values.pop()?),
             Opcode::Jump => {
                 let mut arm = joins.remove(&target);
                 meet(&mut arm, stack.take()?)?;
                 joins.insert(target, arm?);
             }
             _ => {
-                let first = values.len().checked_sub(translate::operands(step)?)?;
+                let inputs = match step.op {
+                    Opcode::Call => Stdlib::from_wire(target as u8)?.arity(),
+                    op => exact_core_eval::fixed_inputs(op)?,
+                };
+                let first = values.len().checked_sub(inputs)?;
                 let start = values.drain(first..).next().map_or(index, |(at, _)| at);
                 values.push((start, vec![hole(start)]));
             }
@@ -214,8 +241,8 @@ fn native_bar_target(plan: &Plan, include_computed: bool) -> Option<(NodesId, St
                 })
                 .contains(&parent)
         };
-        for b in node_bindings(plan, &node).filter(|b| b.is_prop(PropId::ScrollContentInset)) {
-            for bar_text in answers(plan, b.expr) {
+        for code in targets(plan, &node) {
+            for bar_text in answers(plan, code) {
                 let whole = bar_text.words.chars().eq([HOLE]);
                 let target = match exact_schema::safe_area::bottom_bar(&bar_text.words) {
                     // A gap has no hole, so they all belong to the ID.
@@ -225,7 +252,7 @@ fn native_bar_target(plan: &Plan, include_computed: bool) -> Option<(NodesId, St
                 };
                 let target = Text {
                     words: target.into(),
-                    holes: bar_text.holes.clone(),
+                    holes: bar_text.holes,
                 };
                 let literal = target.holes.is_empty();
                 let same = |view: &NodesRow, id: &Text| {

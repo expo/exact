@@ -379,3 +379,34 @@ component App:
         assert_eq!(edges(&mut engine, &scene, "list-1"), (58., 50.));
     }
 }
+
+#[test]
+fn an_empty_target_releases_the_previous_port() {
+    let plan = compile(
+        r##"component App:
+  state target = "books"
+  action clear:
+    target = ""
+  view:
+    column position="relative" height=320:
+      button "Clear" press=clear testId="clear"
+      scroll id="books" flex=1 testId="books" -exact-scroll-content-inset="3px"
+      row position="absolute" bottom=0 height=40 -exact-scroll-content-inset=`bottom #${target} 8px`
+"##,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let books = node_id(&mut engine, "books");
+    let bottom = |scene: &Snapshot| {
+        let (policy, _) = scene.row::<ScrollPolicy>(books).unwrap();
+        (policy.content_bottom, policy.vertical_bottom)
+    };
+    assert_eq!(bottom(&scene), (51., 40.));
+    let node = node_id(&mut engine, "clear");
+    engine.post(exact_engine_api::Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(bottom(&scene), (3., 0.));
+}

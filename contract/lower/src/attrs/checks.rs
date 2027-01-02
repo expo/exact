@@ -1,13 +1,13 @@
 //! Attributes that cannot stand together on one element.
 
-use crate::{err, values, LowerError};
+use crate::{err, labelled_by::untyped, values, LowerError};
 use contract_syntax::{Attr, Expr, TemplatePart};
 
 /// The bottom bar names a scroll target in every branch of its value. In a template the values
 /// that only the running app has can be parts of the ID.
 pub(super) fn names_scroll_target(value: &Expr) -> bool {
     use exact_kernel_style::safe_area::bottom_bar;
-    match value {
+    match untyped(value) {
         Expr::Str(word, _) => bottom_bar(word).is_some(),
         Expr::Template(parts, _) => {
             let mut words = String::new();
@@ -26,12 +26,13 @@ pub(super) fn names_scroll_target(value: &Expr) -> bool {
 fn push_known(parts: &[TemplatePart], words: &mut String) {
     for part in parts {
         match part {
-            TemplatePart::Text(text) | TemplatePart::Expr(Expr::Str(text, _)) => {
-                words.push_str(text);
-            }
-            TemplatePart::Expr(Expr::Number(n, _)) => exact_num::push_js(*n, words),
-            TemplatePart::Expr(Expr::Template(inner, _)) => push_known(inner, words),
-            TemplatePart::Expr(_) => words.push('\0'),
+            TemplatePart::Text(text) => words.push_str(text),
+            TemplatePart::Expr(value) => match untyped(value) {
+                Expr::Str(text, _) => words.push_str(text),
+                Expr::Number(n, _) => exact_num::push_js(*n, words),
+                Expr::Template(inner, _) => push_known(inner, words),
+                _ => words.push('\0'),
+            },
         }
     }
 }

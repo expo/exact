@@ -34,5 +34,5 @@ component App:
               text `Line ${n}` height=44
         if bar:
           row position="absolute" left=0 right=0 bottom="env(safe-area-inset-bottom)" height=(tall ? 72 : 40) background-color="-exact-secondary-background":
-            -exact-scroll-content-inset=`bottom #results-${visit} 8px`
+            -exact-scroll-content-inset=`bottom #results-${visit} ${8}px`
             text "Review"

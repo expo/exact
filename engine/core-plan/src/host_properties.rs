@@ -211,17 +211,6 @@ pub fn activation_point(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityActivationPoint)
 }
 
-/// On a scroll port the inset sets margins. On a bottom bar it names the
-/// port, even when the chosen ID depends on a component argument.
-pub fn has_bottom_bar(plan: &Plan) -> bool {
-    use crate::vocab::{NodeType, PropId};
-    plan.nodes.iter().any(|node| {
-        node.node_type != NodeType::ScrollView as u8
-            && node.node_type != NodeType::List as u8
-            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::ScrollContentInset))
-    })
-}
-
 pub fn scroller_style(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollerStyle)
 }
