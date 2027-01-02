@@ -515,6 +515,25 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
+If a long chain of `derive` declarations in a child hits `syntax-derive-depth`, compute the chain in the root component and pass the result as a prop. This also works when a web style reports too many alternatives for a chain of optional values. Apply the fallback once, where the child needs a number.
+
+```contract
+component App:
+  state shop = false
+  derive preferred = shop ? some(120) : none
+  derive tabWidth = (preferred ?? 0) > 160 ? some(160) : preferred
+  action toggle:
+    shop = !shop
+  view:
+    column:
+      button "Toggle" press=toggle
+      Tab(size=tabWidth ?? 80)
+
+component Tab(size: number):
+  view:
+    view width=size height=10
+```
+
 Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check can hold such a view once for all its places. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body.
 
 A component can't share its body if its view starts with an `if` that calls another component in an arm. When it is part of a form that has state, each wrapper around that form is copied too. Put the `if` in an element:
@@ -601,8 +620,31 @@ Match `component` declarations to `call` sites by `id`. Both give the name, file
 
 - For `single-use`, a copy avoids the cost of a separate body. For `insufficient-context-uses`, too few calls have the same placement. Leave these alone unless many copies come from a parent.
 - For `literal-input`, check the named attribute and argument. For example, if all the widths are in pixels, try a `number` input and pass `width=8` in place of a string such as `width="8px"`.
+- For `repeated-id` on the web, the call gives its element a literal `id` that another element also has, and an action such as `focus("search")` names an element by a literal `id`. Each of these calls keeps its own copy so that the action finds the element in its own row or page. Give each element a different `id`, or leave it out where nothing needs it. In a loop over `stack(nav)` every literal `id` counts as repeated, because two visits of one screen can be open together. An `id` from an `inject`, a `data` constant or a condition on a prop can equal any literal, so beside one each call with such an `id` or a literal one is a copy. Calls without an `id` share.
 - For `has-host-or-ambient-decls`, the named declaration needs its caller's scope. Keep the declaration where it belongs. If most of the cost is in a repeated view, try putting that view in a child that takes its data as arguments.
 - For `nested-dag-pruned`, follow the child in `blocker` and its own `reason`. A child may share at a direct call even when its parent must be copied. A `local-provider` can change an injected value by caller. With `provider-not-state`, the root provider cannot supply a matching state slot. If the dependency is local, try passing the value explicitly.
+
+In this app the `Field` in each row has the id that `find` names, so it is a copy with the reason `repeated-id`. The other two share a body.
+
+```contract
+component App:
+  action find:
+    focus("search")
+  view:
+    column:
+      for panel in ["Mail", "Files"] key=panel:
+        column:
+          button `Find in ${panel}` press=find
+          Field(label=panel, id="search")
+      Field(label="Name")
+      Field(label="City")
+
+component Field(label: string, id: string = ""):
+  view:
+    column:
+      text label
+      input id=id aria-label=label
+```
 
 Each `size` line gives the nodes and bytes stored for a root, shared body or set of copies. Shared bodies count once. Their `bytes` include `call_bytes` for call records and arguments. The terminal summary can charge the same code at several uses. Here, code and arguments shared between components, pooled strings, headers and other common data go in `overhead`. So does all the code of a large app in `exact dev` for a native host, which stores repeated code once. Add the `bytes` of all `size` lines and `overhead` to get the size of the encoded plan in `total`.
 
