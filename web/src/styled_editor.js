@@ -171,23 +171,30 @@ function styledEditor(){
     if(node===n&&(k===0||k===n.childNodes.length))return k?value.length:0;
     return sourceAt(shownBefore(node,k),node.nodeType===3?k===0/*atoms{*/||expand&&k<node.length/*}else{*//*}atoms*/:right);
   }
+  // Only a live selection in this field may supply a copy, cut or drag.
   function read(){
     if(document.activeElement!==n||composing)return;
-    const s=document.getSelection(),points=s&&[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset];
-    if(!s?.rangeCount||!n.contains(s.anchorNode)||!n.contains(s.focusNode)||last?.every((v,i)=>v===points[i]))return;
-    last=points;
-    const r=s.getRangeAt(0);
-    start=offsetAt(r.startContainer,r.startOffset,true/*atoms{*/,!r.collapsed/*}else{*//*}atoms*/);
-    end=r.collapsed?start:offsetAt(r.endContainer,r.endOffset,false);
-    back=!r.collapsed&&(s.anchorNode!==r.startContainer||s.anchorOffset!==r.startOffset);
-    notify();
-  }
+    const s=document.getSelection();
+    if(!s?.rangeCount||!n.contains(s.anchorNode)||!n.contains(s.focusNode))return;
+    const points=[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset];
+    if(!last?.every((v,i)=>v===points[i])){
+      last=points;
+      const r=s.getRangeAt(0);
+      start=offsetAt(r.startContainer,r.startOffset,true/*atoms{*/,!r.collapsed/*}else{*//*}atoms*/);
+      end=r.collapsed?start:offsetAt(r.endContainer,r.endOffset,false);
+      back=!r.collapsed&&(s.anchorNode!==r.startContainer||s.anchorOffset!==r.startOffset);
+      notify();
+    }
+/*copy{*/    return s.rangeCount===1&&start!==end;
+/*}else{*//*}copy*/  }
 /*atoms{*/  function normalizeTokens(){
-    for(const [i,j,,,,kind] of runs){
-      if(!kind)continue;
+    for(const [i,j] of n._atoms.tokens??[]){
       if(i<start&&start<j)start=start===end?j:i;
       if(i<end&&end<j)end=j;
     }
+  }
+  function adjacentToken(at,forward){
+    return n._atoms.tokens?.find(([a,b])=>(forward?a:b)===at);
   }
 /*}else{*//*}atoms*/  function draw(){
     runs=/*fonts{*/n.hasAttribute('data-exact-fonts')?decoratedRuns(n):/*}else{*//*}fonts*//*atoms{*/n._atoms?tokenRuns(n):/*}else{*//*}atoms*//*read{*/editorRuns(n);/*}else{*/[];/*}read*//*atoms{*/
@@ -490,15 +497,25 @@ function styledEditor(){
     if(focused!==value)n.dispatchEvent(new Event('change',{bubbles:true}));
   });
   n.addEventListener('keydown',e=>{
-    if(e.defaultPrevented||composing||e.isComposing||e.altKey||e.ctrlKey===e.metaKey)return;
+    if(e.defaultPrevented||composing||e.isComposing||e.altKey)return;
+/*atoms{*/    // At a field edge a browser may have no editable text to move into beyond a pill.
+    if(n._atoms?.tokens?.length&&!e.ctrlKey&&!e.metaKey&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){
+      read();
+      if(start!==end&&!e.shiftKey)return;
+      const forward=(e.key==='ArrowRight')!==(getComputedStyle(n).direction==='rtl');
+      const token=adjacentToken(back?start:end,forward);
+      if(!token)return;
+      e.preventDefault();
+      const to=forward?token[1]:token[0],anchor=e.shiftKey?(back?end:start):to;
+      n.setSelectionRange(Math.min(anchor,to),Math.max(anchor,to),to<anchor?'backward':'forward');
+    }
+/*}else{*//*}atoms*/    if(e.ctrlKey===e.metaKey)return;
     const k=e.key.toLowerCase();
     if(k==='a'){e.preventDefault();n.select()}
     if(k==='z'||k==='y'){e.preventDefault();/*beforeinput{*/propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')/*}else{*/history(k==='z'&&!e.shiftKey)/*}beforeinput*/}
   });
 /*copy{*/  for(const type of ['copy','cut'])n.addEventListener(type,e=>{
-    if(!n._atoms/*fonts{*/&&!n.hasAttribute('data-exact-fonts')/*}else{*//*}fonts*/||e.defaultPrevented||!e.clipboardData||composing)return;
-    read();
-    if(start===end)return;
+    if(!n._atoms/*fonts{*/&&!n.hasAttribute('data-exact-fonts')/*}else{*//*}fonts*/||e.defaultPrevented||!e.clipboardData||!read())return;
     e.preventDefault();
 /*atoms{*/    if(!n._atoms||!copyAtoms(e.clipboardData,value,runs,start,end))
   /*}else{*//*}atoms*/    e.clipboardData.setData('text/plain',value.slice(start,end));
@@ -530,16 +547,18 @@ function styledEditor(){
     if(run)tick(run);
   });
 /*}else{*//*}task*/  n.addEventListener('paste',e=>{
-    if(e.defaultPrevented||composing||!e.clipboardData)return;
-    e.preventDefault();insert(/*atoms{*/(n._atoms&&e.clipboardData.getData(atomSourceType)||/*}else{*//*}atoms*/e.clipboardData.getData('text/plain')/*atoms{*/)/*}else{*//*}atoms*/.replace(/\r\n?/g,'\n'),'insertFromPaste');
+    const data=e.clipboardData;
+    if(e.defaultPrevented||composing||!data)return;
+    e.preventDefault();
+    const text=/*atoms{*/n._atoms&&data.getData(atomSourceType)||/*}else{*//*}atoms*/data.getData('text/plain');
+    if(text)insert(text.replace(/\r\n?/g,'\n'),'insertFromPaste');
   });
   // The browser deletes dragged text before it inserts it. In a drop on this field the deletion
   // waits for the insertion, because it would replace the elements at the drop.
   let drop=null;
 /*atoms{*/  n.addEventListener('dragstart',e=>{
     drop=null;
-    if(!n._atoms||document.activeElement!==n||e.defaultPrevented||!e.dataTransfer||composing)return;
-    read();
+    if(!n._atoms||e.defaultPrevented||!e.dataTransfer||!read())return;
     copyAtoms(e.dataTransfer,value,runs,start,end);
   });
   // Some browsers expose custom types only during drop.
@@ -599,7 +618,7 @@ function styledEditor(){
       }
       const back=e.inputType==='deleteContentBackward';
       if(back||e.inputType==='deleteContentForward'){
-        const token=runs.find(([a,b,,,,kind])=>kind&&(back?b===start:a===end));
+        const token=adjacentToken(back?start:end,!back);
         if(start!==end||token){
           e.preventDefault();
           const [a,b]=start===end?token:[start,end];

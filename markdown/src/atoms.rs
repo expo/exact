@@ -467,19 +467,15 @@ fn unquote(quoted: &str) -> Option<(usize, Cow<'_, str>)> {
     let mut start = 0;
     while let Some((i, c)) = it.next() {
         match c {
+            '"' if start == 0 => return Some((i + 1, Cow::Borrowed(&quoted[..i]))),
             '"' => {
-                if start == 0 {
-                    return Some((i + 1, Cow::Borrowed(&quoted[..i])));
-                }
                 label.push_str(&quoted[start..i]);
                 return Some((i + 1, Cow::Owned(label)));
             }
             '\n' | '\r' => return None,
-            '\\' => {
-                if let (at, '"' | '\\') = it.next()? {
-                    label.push_str(&quoted[start..i]);
-                    start = at;
-                }
+            '\\' if it.as_str().starts_with(['"', '\\']) => {
+                label.push_str(&quoted[start..i]);
+                start = it.next()?.0;
             }
             _ => {}
         }

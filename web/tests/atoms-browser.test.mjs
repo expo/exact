@@ -53,6 +53,24 @@ ${source}`);
   }
 }
 
+async function checkSelectedMention(field,source){
+  const start=source.indexOf('@ada');
+  expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd])).toEqual([start,start+4]);
+  const after=await field.evaluate(n=>{
+    const copy=new ClipboardEvent('copy',{cancelable:true,clipboardData:new DataTransfer()});
+    n.dispatchEvent(copy);
+    const clipboardData=new DataTransfer();
+    clipboardData.setData('text/html',copy.clipboardData.getData('text/html'));
+    n.dispatchEvent(new ClipboardEvent('paste',{cancelable:true,clipboardData}));
+    return [copy.clipboardData.getData('text/plain'),n.value,n.selectionStart,n.selectionEnd];
+  });
+  expect(after).toEqual(['Ada',source,start,start+4]);
+  await field.press('Backspace');
+  expect(await field.evaluate(n=>n.value)).toBe(source.replace('@ada',''));
+  await field.press('ControlOrMeta+z');
+  expect(await field.evaluate(n=>n.value)).toBe(source);
+}
+
 for(const markdown of [false,true])test('atom faces preserve the source selection, markdown='+markdown,async()=>{
   const source=markdown?'**hi @ada there** tail':'🐈 *word* for @ada there\n# not a heading';
   await atomPage(`
@@ -107,17 +125,8 @@ for(const markdown of [false,true])test('atom faces preserve the source selectio
     if(!markdown){
       expect(await field.getByRole('button').count()).toBe(0);
       await pill.click();
-      expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd])).toEqual([at,at+4]);
       await page.getByTestId('selected').filter({hasText:'@ada'}).waitFor();
-      expect(await field.evaluate(n=>{
-        const copy=new ClipboardEvent('copy',{cancelable:true,clipboardData:new DataTransfer()});
-        n.dispatchEvent(copy);
-        return copy.clipboardData.getData('text/plain');
-      })).toBe('Ada');
-      await field.press('Backspace');
-      expect(await field.evaluate(n=>n.value)).toBe(text.replace('@ada',''));
-      await field.press('ControlOrMeta+z');
-      expect(await field.evaluate(n=>n.value)).toBe(text);
+      await checkSelectedMention(field,text);
       await field.evaluate(n=>n.setSelectionRange(n.value.length,n.value.length));
       await field.press('Enter');
       expect(await field.evaluate(n=>n.value)).toBe(text+'\n');
@@ -898,17 +907,23 @@ for(const engine of ['chromium','firefox','webkit'])test('copy, cut and drag pil
     await second.press('ControlOrMeta+z');
     expect(await second.evaluate(n=>n.value)).toBe(' now');
   }
-  const unfocused=await field.evaluate(n=>{
-    n.focus();n.setSelectionRange(0,2);
-    const copy=new ClipboardEvent('copy',{clipboardData:new DataTransfer(),cancelable:true});
-    n.dispatchEvent(copy);
-    n.select();n.blur();getSelection().removeAllRanges();
-    const dataTransfer=new DataTransfer();
-    dataTransfer.setData('text/plain','other');
-    n.dispatchEvent(new DragEvent('dragstart',{dataTransfer}));
-    return [[...copy.clipboardData.types],dataTransfer.getData('text/plain'),[...dataTransfer.types]];
-  });
-  expect(unfocused).toEqual([['text/plain'],'other',['text/plain']]);
+  for(const blur of [false,true]){
+    const result=await field.evaluate((n,blur)=>{
+      n.focus();n.setSelectionRange(0,2);
+      const copy=new ClipboardEvent('copy',{clipboardData:new DataTransfer(),cancelable:true});
+      n.dispatchEvent(copy);
+      n.select();
+      if(blur)n.blur();
+      getSelection().removeAllRanges();
+      const dataTransfer=new DataTransfer();
+      dataTransfer.setData('text/plain','other');
+      n.dispatchEvent(new DragEvent('dragstart',{dataTransfer}));
+      const cut=new ClipboardEvent('cut',{clipboardData:new DataTransfer(),cancelable:true});
+      n.dispatchEvent(cut);
+      return [[...copy.clipboardData.types],dataTransfer.getData('text/plain'),[...dataTransfer.types],cut.defaultPrevented,n.value];
+    },blur);
+    expect(result).toEqual([['text/plain'],'other',['text/plain'],false,original]);
+  }
   const dropped=await second.evaluate(n=>{
     n.focus();n.setSelectionRange(0,0);
     const dataTransfer=new DataTransfer();
@@ -970,23 +985,21 @@ for(const engine of ['chromium','firefox','webkit'])test('a pill icon stays with
   await field.press('ArrowLeft');
   expect(await field.evaluate(n=>n.selectionStart)).toBe(3);
   await pill.click();
-  expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd])).toEqual([3,7]);
-  expect(await field.evaluate(n=>{
-    const copy=new ClipboardEvent('copy',{cancelable:true,clipboardData:new DataTransfer()});
-    n.dispatchEvent(copy);
-    return copy.clipboardData.getData('text/plain');
-  })).toBe('Ada');
-  await field.press('Backspace');
-  expect(await field.evaluate(n=>n.value)).toBe('hi  there');
-  await field.press('ControlOrMeta+z');
+  await checkSelectedMention(field,'hi @ada there');
   await page.getByText('Hide').click();
   expect(await labels.evaluateAll(ns=>ns.map(n=>getComputedStyle(n,'::before').maskImage!=='none'))).toEqual([true,false,false]);
   await field.evaluate(n=>{n.focus();n.setSelectionRange(7,n.value.length)});
   await field.press('Backspace');
   const value=()=>field.evaluate(n=>[n.value,n.textContent,n.selectionStart]);
   expect(await value()).toEqual(['hi @ada','hi Ada',7]);
+  await field.press('ArrowLeft');
+  await field.press('ArrowRight');
   await page.keyboard.insertText('m');
   expect(await value()).toEqual(['hi @adam','hi @adam',8]);
+  await field.press('ControlOrMeta+a');
+  await page.keyboard.insertText('@ada');
+  await field.press('Shift+ArrowLeft');
+  expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd,getSelection().toString()])).toEqual([0,4,'Ada']);
 },{engine,app:{web_live_markdown:true,userInterfaceStyle:'automatic'}}),30000);
 
 for(const engine of ['chromium','firefox','webkit'])test('pill pictures reserve space before loading in '+engine,async()=>{

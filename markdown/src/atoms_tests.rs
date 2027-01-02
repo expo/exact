@@ -243,8 +243,11 @@ fn a_quoted_token_takes_escapes_and_a_prefix_may_name_several_characters() {
     let faces = atoms(&[(quoted, ""), ("@x", "")]);
     let result = found(&format!("{quoted} "), &faces);
     assert_eq!(result, one(quoted, "mention", "with\t@x inside"));
-    // An unclosed quote, or one across a line break, is none.
-    assert!(found("@\"a b", &a).is_empty());
+    for source in ["@\"a b", "@\"a\\\nb\"", "@\"a\\\rb\""] {
+        let faces = atoms(&[(source, "Ada")]);
+        assert!(faces.in_plain_text(source).is_empty(), "{source:?}");
+        assert!(found(source, &faces).is_empty(), "{source:?}");
+    }
 }
 
 #[test]
