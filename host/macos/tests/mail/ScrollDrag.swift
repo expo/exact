@@ -48,6 +48,7 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("missing window or wrong owner")
     }
+    precondition(SceneScrollView.isCompatibleWithResponsiveScrolling, "scrolls on the main thread")
     window.layoutIfNeeded()
     func id(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func status() -> String { id("status").flatMap { host.snapshot?.text($0) } ?? "missing" }

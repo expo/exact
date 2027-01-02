@@ -168,6 +168,9 @@ impl Detail {
     }
 }
 
+/// The `children` of a call hold state or work that needs a place of its own.
+const OWN_STATE: &str = "children-own-state";
+
 #[derive(Default, Clone, Copy)]
 struct Calls {
     instances: usize,
@@ -198,7 +201,7 @@ impl Calls {
             _ => "mixed",
         });
         if copied != 0 {
-            row["reason"] = json!(reason.unwrap_or("children-own-state"));
+            row["reason"] = json!(reason.unwrap_or(OWN_STATE));
             if let Some(blocker) = blocker {
                 row["blocker"] = blocker.clone();
             }
@@ -373,10 +376,14 @@ impl FramingCensus {
                 call["id"] = json!(c.name);
                 let causes = if whole.is_none() { refused(span) } else { &[] };
                 let most = Refused::most(causes);
+                // No place refuses the other copies. Their own `children` need them.
+                let explained: usize = causes.iter().map(|cause| cause.calls).sum();
+                let own = count.copied().saturating_sub(explained);
+                let most = most.filter(|cause| cause.calls >= own);
                 let why = most.map(|cause| cause.reason).or(reason);
                 let around = most.map_or(blocker.as_ref(), |cause| cause.blocker.as_ref());
                 count.describe(&mut call, why, around);
-                if count.copied() > 0 && causes.len() > 1 {
+                if causes.len() + usize::from(own > 0) > 1 {
                     let causes = causes.iter().map(|cause| {
                         let mut row = json!({"reason": cause.reason, "calls": cause.calls});
                         if let Some(blocker) = &cause.blocker {
@@ -384,7 +391,8 @@ impl FramingCensus {
                         }
                         row
                     });
-                    call["causes"] = causes.collect();
+                    let own = (own > 0).then(|| json!({"reason": OWN_STATE, "calls": own}));
+                    call["causes"] = causes.chain(own).collect();
                 }
                 if let Some(input) = call["blocker"]["argument"].as_str() {
                     if let Some(a) = arguments

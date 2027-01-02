@@ -214,6 +214,10 @@ pub(crate) async fn collapsed(
     let mut last_prev: Option<char> = None;
     let wraps_at = |i: usize| wraps(wrapping_mode(&styles[i]));
     let mut leading = true;
+    // A space that leads the line is removed, and with it all up to the next content.
+    let mut led = false;
+    // A preserved space or a directional mark leads the line, so a later space does not.
+    let mut kept = false;
     // Where the spaces that begin a line segment stand: an edge, an empty box or a place
     // ends their first text item.
     let mut first_item = FirstItem::Ahead;
@@ -296,6 +300,10 @@ pub(crate) async fn collapsed(
                 }
                 c.ch = ' ';
                 c.kind = &ItemKind::Text;
+                // No line can show a space that leads it. What precedes it takes its order from
+                // the text that follows.
+                led |= leading && !kept && flow.cells.last().is_none_or(|c| !c.is_place());
+                emit &= !led;
                 // A collapsible space after a collapsible space is removed
                 // even across an empty inline's paint position, a bidi
                 // control or an out-of-flow box's place, which are not
@@ -315,17 +323,21 @@ pub(crate) async fn collapsed(
             }
         }
         if emit {
+            let forced = matches!(c.kind, ItemKind::ForcedBreak);
+            let mark = is_bidi_control(c.ch) && !c.source.is_empty();
+            kept = !forced && (kept || mark || c.ch == ' ' && !collapses(mode));
             if skipped(c.kind) {
                 first_item.end();
             } else {
-                first_item.read(c.ch, matches!(c.kind, ItemKind::ForcedBreak));
+                first_item.read(c.ch, forced);
             }
             if matches!(c.kind, ItemKind::EmptyInline { .. }) && !c.source.is_empty() {
                 adjacent_space = Some(flow.cells.len());
             } else if !skipped(c.kind) {
                 last_prev = Some(c.ch);
+                led = false;
                 if c.ch != ' ' {
-                    leading = matches!(c.kind, ItemKind::ForcedBreak);
+                    leading = forced;
                 }
                 adjacent_space = (c.ch == ' ' && collapses(mode)).then_some(flow.cells.len());
             }

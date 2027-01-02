@@ -408,6 +408,8 @@ pub fn enable_plan_updates(links: &mut String) {
         GRID_ROWS,
         ITEM_ORDER,
         SAFE_ALIGNMENT,
+        BUTTON_BOXES,
+        COMPUTED_VALUES,
         FIXED_BOXES,
         OUT_OF_FLOW,
         DIALOG_ROWS,

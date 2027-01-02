@@ -346,7 +346,8 @@ impl BoxGeometry {
         for a in 0..2 {
             let most = self.basis[a].unwrap_or_else(|| self.clamp(a, LayoutUnit::MAX));
             if most < LayoutUnit::ZERO {
-                self.edges[a] = self.edges[a] + most;
+                // `ConstraintSpace::fit_edges` can have cut them to a limit already.
+                self.edges[a] = (self.edges[a] + most).max(LayoutUnit::ZERO);
                 self.basis[a] = self.basis[a].map(|v| v - most);
                 self.limits[a] = self.limits[a].map(|v| v - most);
             }

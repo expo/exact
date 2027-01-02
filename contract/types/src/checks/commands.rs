@@ -229,17 +229,6 @@ pub(crate) fn share_send(
     span: Span,
 ) -> Result<Vec<Ty>, TypeError> {
     share_args(args, scope, shapes, span)?;
-    for arg in args {
-        if let Expr::NamedArg(name, _, at) = arg {
-            if name == "preview" {
-                return err(
-                    "type-share-argument",
-                    "a `share` sent to a mutation takes no `preview=`. Call `share(…)` without `send`, or leave `preview=` out",
-                    *at,
-                );
-            }
-        }
-    }
     if *result != Ty::String {
         return err(
             "type-share-outcome",
@@ -249,7 +238,7 @@ pub(crate) fn share_send(
     }
     let text = || Ty::Option(Box::new(Ty::String));
     let files = Ty::Option(Box::new(Ty::List(Box::new(Ty::String))));
-    Ok(vec![text(), text(), text(), files, text()])
+    Ok(vec![text(), text(), text(), files, text(), text()])
 }
 
 /// `files=`: a list of strings; a literal list shares something, and each

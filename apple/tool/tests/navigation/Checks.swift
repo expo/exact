@@ -722,6 +722,53 @@ final class NavigationChecks {
     ]
     let outer = host.window?.rootViewController?.presentedViewController as? UINavigationController
     let inner = outer?.presentedViewController as? UINavigationController
+    if stage >= 2 + steps.count {
+      let step = stage - 2 - steps.count
+      let ready: Bool
+      switch step {
+      case 0: ready = inner == nil && outer?.transitionCoordinator == nil
+      case 1, 5: ready = outer == nil
+      case 4: ready = outer?.viewIfLoaded?.window != nil && outer?.transitionCoordinator == nil
+      case 2:
+        ready = url() == "/detail" && host.navigation.values.first?.transitionCoordinator == nil
+      default: ready = url() == "/" && host.navigation.values.first?.transitionCoordinator == nil
+      }
+      guard ready else {
+        if CACurrentMediaTime() < replyDeadline {
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.next() }
+        } else {
+          check(false, "return transition did not settle")
+          finish()
+        }
+        return
+      }
+      switch step {
+      case 0:
+        check(button("Open form")?.isSelected == true, "nested dismissal cleared the outer row")
+        press("Close form")
+      case 1:
+        check(button("Open form")?.isSelected == false, "dismissal left the form selected")
+        press("Push detail")
+      case 2:
+        check(button("Push detail")?.isSelected == true, "push lost the selected row")
+        press("Return")
+      case 3:
+        check(button("Push detail")?.isSelected == false, "pop left the detail selected")
+        press("Open form")
+      case 4:
+        check(button("Open form")?.isSelected == true, "reopening lost the row")
+        press("Delete")
+      default:
+        check(
+          button("Open form") == nil && button("Push detail")?.isSelected == false,
+          "deletion selected the next row")
+        return finish()
+      }
+      stage += 1
+      replyDeadline = CACurrentMediaTime() + 5
+      DispatchQueue.main.async { self.next() }
+      return
+    }
     if stage == 1 || stage == 2 {
       let current = stage == 1 ? outer : inner
       guard let current, current.viewIfLoaded?.window != nil,
@@ -737,6 +784,14 @@ final class NavigationChecks {
       }
     }
     if stage < 2 {
+      if stage == 1 {
+        check(button("Open form")?.isSelected == true, "presented sheet lost the selected row")
+        if let presentation = outer?.presentationController {
+          host.presentationControllerWillDismiss(presentation)
+          host.cancelledSheetDrag(presentation)
+        }
+        check(button("Open form")?.isSelected == true, "cancelled drag cleared the row")
+      }
       press(stage == 0 ? "Open form" : "Options")
     } else {
       guard let root = host.window?.rootViewController, let parent = outer, let nav = inner,
@@ -765,7 +820,10 @@ final class NavigationChecks {
         top >= steps[index].parent && child >= steps[index].child
           && baseline == rootTop - Int(steps[index].root), "missing additional insets")
       guard index + 1 < steps.count else {
-        finish()
+        press("Done")
+        stage += 1
+        replyDeadline = CACurrentMediaTime() + 5
+        DispatchQueue.main.async { self.next() }
         return
       }
       let next = steps[index + 1]

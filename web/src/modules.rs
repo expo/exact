@@ -632,7 +632,7 @@ impl Modules {
         // A provider can address the files published above, so its own digest covers theirs.
         for (ext, pkg) in own {
             let mut grants = BTreeSet::new();
-            let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut grants)?;
+            let bundle = local::bundle(plan, app, pkg, &mut views, assets, &mut grants, resolve)?;
             if grants.contains("storage.files") {
                 configs.insert(
                     ext.to_owned(),
@@ -646,7 +646,7 @@ impl Modules {
                 .press_free
                 .extend(free.map(|op| (ext.to_owned(), op)));
             modules.workers.own |= bundle.workers;
-            if let Some(path) = local::image_decoder(plan, app, pkg, assets)? {
+            if let Some(path) = local::image_decoder(plan, app, pkg, assets, resolve)? {
                 modules.workers.own = true;
                 modules.image_decoders.push(path);
             }
