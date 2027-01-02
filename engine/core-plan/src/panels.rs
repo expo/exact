@@ -143,7 +143,7 @@ fn tab_bars<const SELECT: u32>(
 
 impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
     /// Only a list with enough eligible tabs becomes a native bar. Keep
-    /// its own component arguments when collecting the icons for publication.
+    /// its own component arguments when collecting the icons. `None` is an open source.
     pub fn visit_native_tab_icons(
         &self,
         mut visit: impl FnMut(BindingsRow, Option<ArmsId>, Option<&str>),
@@ -158,9 +158,7 @@ impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
                 bars.insert(bar);
             },
             |bar, source, arm, word| {
-                if word.is_none_or(crate::native_tables::bundled_tab_icon) {
-                    icons.push((bar, source, arm, word.map(alloc::string::String::from)));
-                }
+                icons.push((bar, source, arm, word.map(alloc::string::String::from)));
             },
         );
         for (bar, source, arm, icon) in icons {

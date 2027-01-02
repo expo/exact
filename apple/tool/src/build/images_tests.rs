@@ -326,6 +326,12 @@ fn remote_tab_icons_follow_the_plan_and_reloadable_hosts() {
     assert_eq!(select(&remote, true, false, false), (false, false));
     assert_eq!(select(&remote, false, false, true), (false, false));
     assert_eq!(select(local, false, false, true), (true, false));
+    for (start, remote) in [("assets/tabs/", false), ("", true), ("https://", true)] {
+        let icon = format!("`{start}${{value}}.png`");
+        let source = local.replace("\"symbol:layers\"", &icon);
+        let linked = select(&source, false, false, false);
+        assert_eq!(linked, (true, remote), "{icon}");
+    }
     let shared = r#"routes nav:
   tab home "/"
   tab saved "/saved"
@@ -591,4 +597,13 @@ fn embedded_button_symbols_survive_a_sibling_image() {
     ] {
         assert!(swift.contains(hook), "{hook}");
     }
+}
+
+#[test]
+fn a_windows_path_names_the_picture_of_the_plan() {
+    let plan =
+        contract::compile("component App:\n  view:\n    image \"assets/tabs/home.png\"\n").unwrap();
+    let name = asset_name(r"assets\tabs\home.png", '\\');
+    let unread = || Err::<Vec<u8>, _>("a literal needs no format check");
+    assert_eq!(page_pictures(&plan).selects(&name, unread), Ok(true));
 }

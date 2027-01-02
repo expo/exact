@@ -736,3 +736,63 @@ fn signed_pictures_respect_a_computed_icon_directory() {
         assert!(why.contains(name) && why.contains(cap), "{why}");
     }
 }
+
+#[test]
+fn signed_pictures_of_a_shared_icon_follow_the_calls_in_a_menu() {
+    let app = |row: &str, rest: &str| {
+        format!(
+            r#"component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    column:
+      Icon(path="assets/page.png")
+      button "Open" popovertarget="more"
+      column id="more" popover="auto" role="menu":
+{row}
+{rest}
+component Icon(path: string):
+  view:
+    image (path) alt=""
+"#
+        )
+    };
+    let button = r#"button appearance="none" press=pick popovertarget="more" popovertargetaction="hide""#;
+    let direct = format!(
+        r#"        {button}:
+          Icon(path="assets/menu.png")
+          text "Choose"
+"#
+    );
+    // The call in the menu passes on what the calls of `Choice` supply.
+    let choice = format!(
+        r#"component Choice(path: string, pick: action()):
+  view:
+    {button}:
+      Icon(path=path)
+      text "Choose"
+"#
+    );
+    let passed = r#"        Choice(path="assets/menu.png", pick=pick)
+        Choice(path="assets/other.png", pick=pick)
+"#;
+    for (source, components) in [(app(&direct, ""), 1), (app(passed, &choice), 2)] {
+        let (plan, mut update) = drawing(&source);
+        assert_eq!(plan.component_defs.len(), components);
+        let cap = "host.ios.v1.release_icons";
+        assert!(update.linked_capabilities.remove(cap));
+        update
+            .assets
+            .insert("assets/page.png".into(), blob(b"page"));
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
+        update
+            .assets
+            .insert("assets/menu.png".into(), blob(b"menu"));
+        let why = check_ios_update(Some(&plan), &plan, &update).unwrap_err();
+        assert!(
+            why.contains("assets/menu.png") && why.contains(cap),
+            "{why}"
+        );
+    }
+}

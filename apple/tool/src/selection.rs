@@ -756,18 +756,36 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
 /// A menu and a picture elsewhere on the page need no thumbnail reader.
 pub fn menu_pictures(plan: &Plan) -> bool {
     let mut found = false;
-    visit_menu_pictures(plan, |_, _| found = true);
+    visit_menu_pictures(plan, |_, _, _| found = true);
     found
 }
 
+type Calls<'a> = &'a dyn Fn(&exact_plan::ComponentUsesRow) -> bool;
+
+/// Visits each picture that can stand in a menu, with the calls that can supply it there.
 pub(crate) fn visit_menu_pictures(
     plan: &Plan,
-    mut visit: impl FnMut(exact_plan::BindingsRow, Option<exact_plan::ArmsId>),
+    mut visit: impl FnMut(exact_plan::BindingsRow, Option<exact_plan::ArmsId>, Calls<'_>),
 ) {
     use exact_apple_stamp::popovers::{all_closed_words, last_prop};
     let roles = ["menu", "menuitem", "menuitemcheckbox", "menuitemradio"];
     let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
+    let mounts: Mounts = Mounts::new(plan, &mut cache);
+    let menu = |node: &exact_plan::NodesRow| {
+        last_prop(plan, node, PropId::AccessibilityRole)
+            .is_some_and(|b| access::may_name_role(plan, &b, &roles))
+    };
+    let in_menu = |parent, arm| {
+        let parents = mounts.ancestors_until(parent, arm, None, |_, _, _| false);
+        parents.iter().any(|&id| menu(&plan.node(id)))
+    };
+    // A menu in a shared component can take its picture from any call.
+    let shared = !plan.component_defs.is_empty()
+        && plan.nodes.iter().filter(menu).any(|node| {
+            let mut bodies = plan.component_defs.iter();
+            bodies.any(|def| plan.frame_cut(node.arm, Some(def.arm)).is_some())
+        });
+    let calls = |call: &exact_plan::ComponentUsesRow| shared || in_menu(call.parent, call.arm);
     for node in plan
         .nodes
         .iter()
@@ -779,12 +797,8 @@ pub(crate) fn visit_menu_pictures(
         if all_closed_words(plan, &binding, |s| !s.starts_with("assets/")) {
             continue;
         }
-        let parents = mounts.ancestors(&node);
-        if parents.iter().any(|&id| {
-            last_prop(plan, &plan.node(id), PropId::AccessibilityRole)
-                .is_some_and(|b| access::may_name_role(plan, &b, &roles))
-        }) {
-            visit(binding, node.arm);
+        if in_menu(node.parent, node.arm) {
+            visit(binding, node.arm, &calls);
         }
     }
 }

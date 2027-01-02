@@ -431,7 +431,7 @@ pub fn release_set(
             let first: SignedUpdateMetadata = serde_json::from_slice(&initial)?;
             let first: BundleManifest = serde_json::from_str(&first.manifest)?;
             let build = ios.filter(|_| app.target == "ios-arm64");
-            let saved = check_plan_needs(
+            let (saved, _) = check_plan_needs(
                 (&installed, &first),
                 (&src, &new),
                 needs,

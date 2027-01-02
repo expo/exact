@@ -1081,3 +1081,29 @@ fn a_source_check_compares_pictures_with_the_archived_app() {
         "{why}"
     );
 }
+
+#[test]
+fn an_unread_plan_keeps_every_picture_reader_it_lists() {
+    let (f, bootstrap) = ios_fixture();
+    let prior = [("evolution.json", STATE), ("hello.plan", b"old".as_slice())];
+    let next = [
+        prior[0],
+        ("hello.plan", b"another format".as_slice()),
+        ("assets/mark.png", b"blue".as_slice()),
+    ];
+    let mut pair = signed(&f, &bootstrap, &prior, &next);
+    assert_eq!(check(&pair, None).verdict, Verdict::Pass);
+    let (_, candidate) = pair
+        .files
+        .iter_mut()
+        .find(|(name, _)| name == "next/manifest.json")
+        .unwrap();
+    let mut manifest: exact_delivery::BundleManifest = serde_json::from_slice(candidate).unwrap();
+    let reader = exact_delivery::prepare::IOS_PICTURES;
+    manifest.linked_capabilities.insert(reader.into());
+    *candidate = serde_json::to_vec(&manifest).unwrap();
+    let out = check(&pair, None);
+    assert_ne!(out.verdict, Verdict::Pass, "{out:?}");
+    assert!(out.findings[0].message.contains(reader), "{out:?}");
+    assert!(out.result["manifest_sha256"].is_null(), "{out:?}");
+}

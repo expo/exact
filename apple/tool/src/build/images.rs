@@ -299,7 +299,7 @@ fn page_pictures(plan: &exact_plan::Plan) -> Pictures {
     let mut pictures = Pictures::default();
     for node in plan.nodes.iter() {
         for binding in exact_core_plan::node_bindings(plan, &node) {
-            contract::visit_image_source(plan, binding, node.arm, |s, prefix| {
+            contract::visit_image_source(plan, binding, node.arm, &|_| true, |s, prefix| {
                 let mut path = picture_path(s);
                 if prefix {
                     if s.ends_with('/') && !path.is_empty() {
@@ -318,8 +318,8 @@ fn page_pictures(plan: &exact_plan::Plan) -> Pictures {
 fn icon_pictures(plan: &exact_plan::Plan) -> Pictures {
     use exact_core_plan::native_tables::bundled_tab_icon;
     let mut pictures = Pictures::default();
-    selection::visit_menu_pictures(plan, |binding, arm| {
-        contract::visit_image_source(plan, binding, arm, |s, prefix| {
+    selection::visit_menu_pictures(plan, |binding, arm, calls| {
+        contract::visit_image_source(plan, binding, arm, calls, |s, prefix| {
             if prefix {
                 add_prefix(&mut pictures.prefixes, s);
             } else if !s.contains(['%', '\\']) && !s.split('/').any(|part| matches!(part, "" | "."))
@@ -328,22 +328,37 @@ fn icon_pictures(plan: &exact_plan::Plan) -> Pictures {
             }
         });
     });
-    let mut cache = exact_core_plan::ComponentCache::default();
-    let mounts: exact_core_plan::Mounts = exact_core_plan::Mounts::new(plan, &mut cache);
-    mounts.visit_native_tab_icons(|binding, arm, source| {
-        if let Some(path) = source {
-            pictures.add(path);
-        } else {
-            contract::visit_image_source(plan, binding, arm, |s, prefix| {
-                if prefix {
-                    add_prefix(&mut pictures.tab_prefixes, s);
-                } else if bundled_tab_icon(s) {
-                    pictures.add(s);
-                }
-            });
+    visit_tab_icons(plan, |s, prefix| {
+        if prefix {
+            add_prefix(&mut pictures.tab_prefixes, s);
+        } else if bundled_tab_icon(s) {
+            pictures.add(s);
         }
     });
     pictures
+}
+
+/// Visits each whole icon of the native tabs, and the literal start of each open one.
+fn visit_tab_icons(plan: &exact_plan::Plan, mut visit: impl FnMut(&str, bool)) {
+    let mut cache = exact_core_plan::ComponentCache::default();
+    let mounts: exact_core_plan::Mounts = exact_core_plan::Mounts::new(plan, &mut cache);
+    mounts.visit_native_tab_icons(|binding, arm, source| match source {
+        Some(path) => visit(path, false),
+        None => contract::visit_image_source(plan, binding, arm, &|_| true, &mut visit),
+    });
+}
+
+/// An open icon needs the remote reader only if its literal start leaves room for an address.
+pub(super) fn remote_tab_icons(plan: &exact_plan::Plan) -> bool {
+    let mut remote = false;
+    visit_tab_icons(plan, |s, prefix| {
+        remote |= if prefix {
+            "https://".starts_with(s) || s.starts_with("https://")
+        } else {
+            exact_core_plan::native_tables::remote_tab_icon(s)
+        };
+    });
+    remote
 }
 
 impl Pictures {
@@ -426,6 +441,11 @@ pub(super) fn record_pictures(
     })
 }
 
+/// A plan and a manifest name files with `/` on every host.
+fn asset_name(path: &str, separator: char) -> String {
+    path.replace(separator, "/")
+}
+
 fn visit_files(
     bundle: &Path,
     pictures: Pictures,
@@ -454,6 +474,7 @@ fn visit_files(
                 .unwrap()
                 .to_str()
                 .ok_or("Picture name is not UTF-8")?;
+            let name = &asset_name(name, std::path::MAIN_SEPARATOR);
             let prefix = || -> std::io::Result<Vec<u8>> {
                 let mut bytes = Vec::new();
                 fs::File::open(&path)?.take(32).read_to_end(&mut bytes)?;

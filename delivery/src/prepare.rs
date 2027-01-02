@@ -69,7 +69,8 @@ pub type AssetPrefix<'a> = dyn Fn(Blob) -> std::result::Result<Vec<u8>, String> 
 #[derive(Clone, Copy)]
 pub struct PlanNeeds {
     /// The candidate, the installed plan and whether its release brought `app.ibc`, one of the
-    /// candidate's plans by name, its bytecode, and the newest release's plan.
+    /// candidate's plans by name, its bytecode, and the newest release's plan. `false` if the
+    /// toolchain cannot read the candidate's plan.
     pub installed: fn(
         &BundleManifest,
         (&[u8], bool),
@@ -77,7 +78,7 @@ pub struct PlanNeeds {
         Option<&[u8]>,
         Option<&[u8]>,
         &AssetPrefix<'_>,
-    ) -> std::result::Result<(), String>,
+    ) -> std::result::Result<bool, String>,
     pub persisted: fn(&[u8], &[u8], Option<&[u8]>) -> std::result::Result<bool, String>,
 }
 
@@ -106,13 +107,14 @@ fn check_saved_states(
     Ok(found && checked)
 }
 
+/// Returns whether the saved states were compared and whether every plan was read.
 fn check_plan_needs(
     prior: (&Directory, &BundleManifest),
     next: (&Directory, &BundleManifest),
     needs: PlanNeeds,
     build: Option<(&dyn PlanCheck, &str, Option<&str>)>,
     newest: Option<(&Directory, &BundleManifest)>,
-) -> Result<bool> {
+) -> Result<(bool, bool)> {
     let ibc = next
         .1
         .assets
@@ -131,6 +133,7 @@ fn check_plan_needs(
     if build.is_some() && plans.is_empty() {
         return Err(Error::MissingAsset("hello.plan".into()));
     }
+    let mut read_all = !plans.is_empty();
     for &name in &plans {
         let read = |(dir, m): (&Directory, &BundleManifest)| {
             (m.assets.contains_key(name))
@@ -145,7 +148,7 @@ fn check_plan_needs(
                 .verify(route, base, &old, (name, &plan), ibc.as_deref())
                 .map_err(invalid)?;
         }
-        (needs.installed)(
+        read_all &= (needs.installed)(
             next.1,
             (&old, prior.1.assets.contains_key("app.ibc")),
             (name, &plan),
@@ -173,7 +176,7 @@ fn check_plan_needs(
         )
         .map_err(invalid)?;
     }
-    check_saved_states(prior, next, newest, needs)
+    Ok((check_saved_states(prior, next, newest, needs)?, read_all))
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -478,8 +481,10 @@ fn signed_candidate(
             if retain_picture_readers(app, &mut manifest.linked_capabilities) {
                 let dir = blobs(candidate)?;
                 let files = (&dir, &manifest);
-                check_plan_needs(files, files, needs, None, None)?;
-                return Err(invalid(format!("{why}. Run exact push --check and sign its digest with the shipped delivery.json.")));
+                if check_plan_needs(files, files, needs, None, None)?.1 {
+                    check_envelope(&manifest, envelope)?;
+                    return Err(invalid(format!("{why}. Run exact push --check and sign its digest with the shipped delivery.json.")));
+                }
             }
             Err(Error::Envelope(why))
         }
@@ -497,7 +502,7 @@ pub fn compare(
 ) -> Result<Comparison> {
     let linux = "Use a publisher with Linux support.";
     let needs = PlanNeeds {
-        installed: |_, _, _, _, _, _| Ok(()),
+        installed: |_, _, _, _, _, _| Ok(false),
         persisted: |_, _, _| Ok(false),
     };
     compare_with(
@@ -554,11 +559,12 @@ pub fn compare_with(
         .map(|_| serde_json::from_slice::<SignedUpdateMetadata>(&bytes))
         .transpose()?;
     let adjusted;
+    let mut full = None;
     let mut manifest_bytes = signed
         .as_ref()
         .map_or(&bytes[..], |m| m.manifest.as_bytes());
     let mut root = held_root(&verified)?;
-    let (release, new) = if let Some(metadata) = &signed {
+    let (release, mut new) = if let Some(metadata) = &signed {
         let current = admit(&state, metadata, now)?;
         let (release, manifest) = signed_candidate(
             &current,
@@ -573,7 +579,9 @@ pub fn compare_with(
         (Some(release), manifest)
     } else {
         let mut m: BundleManifest = serde_json::from_slice(manifest_bytes)?;
+        let listed = m.linked_capabilities.clone();
         if retain_picture_readers(&app, &mut m.linked_capabilities) {
+            full = Some(listed);
             adjusted = serde_json::to_vec(&m)?;
             manifest_bytes = &adjusted;
         }
@@ -619,13 +627,18 @@ pub fn compare_with(
             &evolution(&src, &new)?,
         )?;
     }
-    let saved_states = check_plan_needs(
+    let (saved_states, read) = check_plan_needs(
         (&source, &old),
         (&src, &new),
         needs,
         ios.map(|build| (build, bootstrap_sha256.as_str(), None)),
         None,
     )?;
+    // Only a plan that was read shows that no picture needs the omitted readers.
+    if let Some(listed) = full.filter(|_| !read) {
+        new.linked_capabilities = listed;
+        check_envelope(&new, &config.envelope)?;
+    }
 
     let digest = sha256_bytes(manifest_bytes);
     let mut comp = base.to_vec();

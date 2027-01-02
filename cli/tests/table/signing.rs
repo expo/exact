@@ -883,6 +883,29 @@ component App:
         }
         return;
     }
+    // Checking and signing again helps only if the picture reader is all that is missing.
+    for (other, advised) in [(None, true), (Some("host.ios.v1.other"), false)] {
+        let mut listed = built.clone();
+        listed.extend(other.map(String::from));
+        let digest = prepare("next", &new, &listed, false);
+        let mut boot: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("shipped.json")).unwrap()).unwrap();
+        boot["linked_capabilities"] = serde_json::json!(listed);
+        fs::write(root.join("new.json"), boot.to_string()).unwrap();
+        sign("next", "new", &digest);
+        let out = feed.run(&format!(
+            "push --stage {pair}/update.json --expect {digest} --out stage"
+        ));
+        fs::remove_file(root.join("next/update.json")).unwrap();
+        assert_eq!(out.verdict, Verdict::Findings);
+        let message = &out.findings[0].message;
+        assert_eq!(message.contains("exact push --check"), advised, "{message}");
+        assert!(
+            message.contains(other.unwrap_or("host.ios.v1.")),
+            "{message}"
+        );
+    }
+    prepare("next", &new, &built, false);
     let receipt = feed.check("prior", "next");
     sign(
         "next",
