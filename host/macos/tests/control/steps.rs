@@ -213,3 +213,39 @@ fn back_returns_the_keyboard_focus_to_the_control_that_had_it() {
     assert_eq!(field["focused_test_id"], "note", "{field}");
     assert_eq!(field["texts"][0], "heard=focus focus ", "{field}");
 }
+
+const FILES: &str = r#"component Files:
+  state name = ""
+  state size = 0
+  action picked(files: Picked[]):
+    name = files.at(0)?.name ?? ""
+    size = files.at(0)?.size ?? 0
+  view:
+    column:
+      input type="file" change=picked display="none" aria-label="Sound" testId="sound"
+      if name != "":
+        text `${name} ${size}` testId="picked"
+"#;
+
+#[test]
+#[ignore = "runs a script over a file input in a hidden development window"]
+fn a_script_gives_a_file_to_a_file_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(app.join("app.contract"), FILES).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"name":"Files","id":"org.example.files"}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.join("tone.wav"), b"RIFF").unwrap();
+    let absent = format!("select:sound:{}", app.join("absent.wav").display());
+    let tone = format!("select:sound:{}", app.join("tone.wav").display());
+    let ran = crate::run_with_probe_and_script(
+        &executable(app),
+        &app.join("report.json"),
+        Some(&format!("{absent};{tone};wait-for:picked:5000")),
+    );
+    assert_eq!(ran["script"]["missed"], json!([absent]), "{ran}");
+    assert_eq!(ran["texts"], json!(["tone.wav 4"]), "{ran}");
+}

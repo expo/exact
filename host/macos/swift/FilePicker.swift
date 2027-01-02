@@ -105,6 +105,18 @@ final class MacFilePicker: NSButton {
     }
   }
 
+  /// Gives the input the file at `path`, as if a person had chosen it in the panel.
+  func give(_ path: String) -> Bool {
+    let url = URL(fileURLWithPath: path)
+    guard sheet == nil, let host = owner?.0, !FileFolder(flags, "", owner: host).active,
+      (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+    else { return false }
+    let panel = NSPanel()
+    sheet = panel
+    finish(panel, cancelled: false) { try await $0.copy([url]) }
+    return true
+  }
+
   private func cancel(_ panel: NSWindow) {
     guard take(back: panel) != nil else { return }
     if flags & 64 != 0 { post([.filecancel], "") }
@@ -170,6 +182,10 @@ final class MacFilePicker: NSButton {
     host.take()
     return !taken.isEmpty
   }
+}
+
+@MainActor func scriptMacFile(_ view: NSView, _ path: String) -> Bool {
+  (view as? MacFilePicker)?.give(path) == true
 }
 
 @MainActor private func photoPanel<T>(_: T, _: [UTType], _: UInt32) -> (NSWindow, () -> Bool)? {
