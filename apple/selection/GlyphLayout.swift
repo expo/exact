@@ -114,6 +114,10 @@ struct PlainLineInk: Equatable {
 }
 private func initialLineInk<T>(_: T.Type) -> PlainLineInk { .init() }
 
+@inline(__always) private func drawGlyphStrikes<T>(
+  _: T?, _: CGContext, _: CGFloat, _: CGFloat, _: CGFloat, _: Bool, _: (UInt32) -> CGColor
+) -> Bool { false }
+
 @inline(__always) private func drawGlyphUnderlines<T>(
   _: T?, _: CGContext, _: CTFont, _: [CGGlyph], _: [CGPoint], _: Range<Int>, _: CGFloat,
   _: CGFloat, _: Bool, _: CGColor, _: (UInt32) -> CGColor
@@ -213,7 +217,11 @@ extension ExglWire {
           {
             rule(baseline - max(1.8, size * 0.12), strike: false)
           }
-          if decorations & decoLineThrough != 0 { rule(baseline + size * 0.30, strike: true) }
+          if decorations & decoLineThrough != 0,
+            !drawGlyphStrikes(part.ink?.lines, ctx, left, right - left, baseline, dark, color)
+          {
+            rule(baseline + size * 0.30, strike: true)
+          }
         }
       }
     }

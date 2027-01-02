@@ -291,6 +291,35 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
           "nested underlines at green \(outer), blue \(inner)")
       }
     }
+    scene.parents[8] = nil
+    scene.styles[8] = ExactSceneTextStyle(size: 30, decoration: 2)
+    scene.lines[8] = (red, adaptive)
+    scene.offsets[8] = nil
+    host.applyTypography(sample, 8, text: "H H H")
+    precondition(offsetPixels().tops.count == 1, "standalone strike")
+    scene.parents[8] = 9
+    scene.lines[8] = nil
+    scene.styles[9] = ExactSceneTextStyle(size: 48, decoration: 2)
+    scene.lines[9] = (red, adaptive)
+    scene.offsets[9] = nil
+    host.applyTypography(sample, 8, text: "H H H")
+    let nestedStrike = offsetPixels().tops
+    host.applyTypography(sample, 8, text: "H H H H H H H H")
+    let wrappedStrikes = offsetPixels().tops
+    precondition(wrappedStrikes.count == 2, "strike on both rows: \(wrappedStrikes)")
+    scene.lines[8] = (blue, red)
+    scene.offsets[8] = 10
+    scene.styles[8] = ExactSceneTextStyle(size: 30, decoration: 3)
+    host.applyTypography(sample, 8, text: "H H H")
+    let strike = offsetPixels().tops
+    let under = offsetPixels(blue: true).tops
+    precondition(
+      strike == nestedStrike && strike.count == 1 && under.count == 1 && under[0] - strike[0] > 20,
+      "outer strike at \(strike) and inner underline at \(under)")
+    scene.styles[9] = ExactSceneTextStyle(size: 24, decoration: 2)
+    host.applyTypography(sample, 8, text: "H H H")
+    let smaller = offsetPixels().tops
+    precondition(smaller.count == 1 && smaller[0] > strike[0], "strike follows the owner’s font")
     scene.styles[8] = ExactSceneTextStyle(size: 30)
     scene.lines[8] = nil
     host.applyTypography(sample, 8, text: "H H H")
@@ -397,6 +426,7 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
     scene.parents[2] = 9
     scene.offsets[9] = nil
     scene.styles[9] = ExactSceneTextStyle(size: 96, decoration: 1)
+    scene.lines[9] = (adaptive, red)
     for own in [false, true] {
       scene.lines[2] = own ? (blue, red) : nil
       scene.styles[2] = ExactSceneTextStyle(size: 20, decoration: 1)
