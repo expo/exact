@@ -1290,15 +1290,12 @@ pub(crate) fn private_get(token: bool) -> &'static str {
     pick(token, "if(request.method==='GET'&&request.headers.some(([name])=>/^authorization$/i.test(name)))options.cache='no-store';")
 }
 
-/// Whether the app puts a token into `Authorization` itself. Requests of `auth.web` take nothing
-/// from the browser's cache.
+/// An app can supply its own token even when it also uses a cookie session.
 pub(crate) fn sends_token(plan: &Plan) -> bool {
-    let mut names = plan
-        .fetches
+    plan.fetches
         .iter()
-        .flat_map(|f| plan.fetch_parts(f.headers));
-    !crate::admission::auth::declared(plan)
-        && names.any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .flat_map(|f| plan.fetch_parts(f.headers))
+        .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
 }
 
 fn request_options(

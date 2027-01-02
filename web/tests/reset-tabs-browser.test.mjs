@@ -418,6 +418,12 @@ beforeAll(async()=>{
     .replace('text token testId="token"', 'text rows.join("") testId="rows"\n      text token testId="token"'),{},['--dev']);
   servers.ending=publish('ending',ending);
   servers.kept=publish('kept',kept);
+  const cookie=JSON.parse(readFileSync(join(import.meta.dir,'auth-cookie/app.json'),'utf8'));
+  servers.cookie=publish('cookie','type Account = { state: string, subject: string, error: string }\n'+kept
+    .replace('component App:', 'component App:\n  resource account = exactAccount() as shape Account')
+    .replace('keep 5m for token','keep 5m for account.subject')
+    .replace('action change:', 'action change:\n    bought = none')
+    .replace('      button "Change"', '      text account.subject testId="subject"\n      button "Change"'), cookie);
   servers.sends=publish('sends',sends);
   servers.tokens=publish('tokens',tokens);
   servers.themed=publish('themed',themed,{web_settings:{version:1,slots:{theme:{from:[{key:'old-theme'}]}}}});
@@ -454,10 +460,13 @@ function publish(name,source,manifest={},flags=[]){
       if(searchParams.has('me'))return Response.json({name});
     }
     if(pathname==='/session')return person?Response.json([person]):new Response('',{status:503});
+    if(pathname==='/auth/session')return Response.json({state:'signed-in',subject:'shop',error:''},
+      {headers:{'Exact-Login':'x'.repeat(24),'Cache-Control':'no-store'}});
     if(pathname==='/thumb'||pathname==='/title'){
       const token=request.headers.get('Authorization');
       asked.push(pathname+' '+token);
       const headers={'Cache-Control':'max-age=600','Content-Type':pathname==='/thumb'?'image/png':'application/json'};
+      if(request.headers.has('Exact-Login'))headers['Exact-Login']=request.headers.get('Exact-Login');
       return new Response(pathname==='/thumb'?png:JSON.stringify(token),{headers});
     }
     if(pathname==='/save'){
@@ -1020,5 +1029,23 @@ test('a tab still hears a saved value if the writer left a reset unfinished',asy
       localStorage.setItem(keys.find(key=>localStorage.getItem(key)==='"ann"'),'"bo"');
     });
     await shows(first,'token','bo');
+  }finally{await context.close();}
+},30000);
+
+test('a kept GET with its own Authorization header bypasses the cache in a cookie session',async()=>{
+  const context=await browser.newContext();
+  asked.length=0;
+  try{
+    const page=await context.newPage();
+    await visit(page,servers.cookie);
+    await shows(page,'subject','shop');
+    await press(page,'Buy');
+    await shows(page,'answer','Bearer ann');
+    await press(page,'Change');
+    await shows(page,'answer','-');
+    await press(page,'Buy');
+    await page.waitForFunction(()=>document.querySelector('[data-testid="answer"]').textContent!=='-');
+    expect(await page.getByTestId('answer').textContent()).toBe('Bearer bo');
+    expect(asked).toEqual(['/title Bearer ann','/title Bearer bo']);
   }finally{await context.close();}
 },30000);
