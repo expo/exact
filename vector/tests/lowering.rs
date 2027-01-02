@@ -438,6 +438,26 @@ fn baking_keeps_the_fixture_and_names_the_bound_path_target() {
 }
 
 #[test]
+fn bound_points_allow_longer_outlines_than_server_drawings() {
+    use exact_vector::{lower::points_wire, record::decode_runtime};
+
+    let server = "0 0 ".repeat(2_048);
+    assert!(decode_runtime(&points_wire(&server, false).unwrap()).is_ok());
+    assert!(decode_runtime(&points_wire(&server, true).unwrap()).is_err());
+
+    let points = "0 0 ".repeat(16_383);
+    assert!(points_wire(&points, true).is_some());
+    let full = format!("{points}1 1");
+    assert!(points_wire(&full, false).is_some());
+    assert!(points_wire(&full, true).is_none());
+    assert!(points_wire(&format!("{full} 2 2"), false).is_none());
+
+    let padded = format!("{full}{}", " ".repeat(524_288 - full.len()));
+    assert!(points_wire(&padded, false).is_some());
+    assert!(points_wire(&format!("{padded} "), false).is_none());
+}
+
+#[test]
 fn a_bound_shape_draws_on_each_host() {
     for (shape, property) in [
         ("path d=outline", "d"),
