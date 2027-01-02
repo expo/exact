@@ -334,8 +334,8 @@ A package can be for some platforms only. List it in `packages` once, and
 
 If the entry file has another name or none of those hosts is configured,
 plain `exact check` can miss a required grant. Name the target you plan
-to build. With no target, `exact check --strict` also checks the preview
-used by `exact open` and `exact test`.
+to build. If you name no target and none of those hosts is configured,
+`exact check --strict` also checks the preview used by `exact open`.
 
 | Diagnostic | Cause |
 |---|---|
