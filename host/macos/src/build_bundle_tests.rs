@@ -828,3 +828,28 @@ component App:
     assert!(selected.origin && !selected.archive_plan.ibex_carrier);
     assert!(!selected.archive_plan.script_streams);
 }
+
+#[test]
+fn a_standalone_build_refuses_collection_rows() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "component App:\n  view:\n    text \"Rooms\"\n";
+    fs::write(root.join("app.contract"), source).unwrap();
+    for (key, value) in [("url", json!("/rooms/%s")), ("search", json!(true))] {
+        let room = json!({"title": "Room", "rows": "rooms", (key): value});
+        let manifest = json!({
+            "app": {"id": "org.example.rooms", "name": "Rooms"},
+            "intents": {"entities": {"room": room}},
+        });
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let error = super::super::compile_presented_app(root, None, false)
+            .err()
+            .expect("standalone build accepted rows")
+            .to_string();
+        assert!(
+            error.contains(&format!("intents.entities.room.{key}")),
+            "{error}"
+        );
+    }
+}
