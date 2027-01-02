@@ -518,7 +518,12 @@ fn the_guides_full_screen_stack_needs_its_height() {
     let source = std::str::from_utf8(block(section, "contract")).unwrap();
     let collapsed = source.replacen(r#" height="100%""#, "", 1);
     assert_ne!(collapsed, source);
-    for (source, exit_code) in [(source, 0), (collapsed.as_str(), 1)] {
+    let rows = collapsed.replace(
+        "              row:\n                text ",
+        "              for i in range(60) key=i:\n                row:\n                  text ",
+    );
+    assert_ne!(rows, collapsed);
+    for (source, exit_code) in [(source, 0), (collapsed.as_str(), 1), (rows.as_str(), 1)] {
         let app = Scratch::new(&[
             (
                 "app.json",
@@ -527,8 +532,31 @@ fn the_guides_full_screen_stack_needs_its_height() {
             ("app.contract", source.as_bytes()),
             ("app.test.contract", block(section, "contract-test")),
         ]);
-        let check = exact_cli::run(&["check".into(), "ios".into(), "--strict".into()], &app.0);
-        assert_eq!(check.exit_code, 0, "{:?}", check.findings);
+        for strict in [false, true] {
+            let mut args = vec!["check".into(), "ios".into()];
+            if strict {
+                args.push("--strict".into());
+            }
+            let check = exact_cli::run(&args, &app.0);
+            assert_eq!(
+                check.exit_code,
+                if strict { exit_code } else { 0 },
+                "{:?}",
+                check.findings
+            );
+            let warning = finding(&check, "navigation-root-height");
+            assert_eq!(warning.is_some(), exit_code != 0, "{:?}", check.findings);
+            if let Some(warning) = warning {
+                let line = warning.range.as_ref().unwrap().line;
+                assert!(source
+                    .lines()
+                    .nth(line - 1)
+                    .unwrap()
+                    .trim_start()
+                    .starts_with("main "));
+                assert!(warning.message.contains(r#"height="100%""#));
+            }
+        }
         let test = exact_cli::run(&["test".into(), "--target".into(), "ios".into()], &app.0);
         assert_eq!(test.exit_code, exit_code, "{:?}", test.findings);
         if exit_code != 0 {
@@ -536,6 +564,46 @@ fn the_guides_full_screen_stack_needs_its_height() {
             assert!(findings.contains("measured 0"), "{findings}");
         }
     }
+    for (from, to) in [
+        ("main ", "main height=280 "),
+        ("main ", "main min-height=240 "),
+        ("main ", "main aspect-ratio=1 "),
+        ("main ", "main height=(true ? 300 : 0) "),
+        ("main ", r#"main position="absolute" inset=0 "#),
+        (r#" position="absolute" inset=0"#, ""),
+        ("      for e", "      view height=200\n      for e"),
+        (
+            "      for e",
+            "      if true:\n        view height=200\n      for e",
+        ),
+        ("inset=0", "inset=0 bottom=-300"),
+        ("column ", "view "),
+        ("column ", "column min-height=300 "),
+        ("list testId", "list min-height=200 testId"),
+    ] {
+        let sized = collapsed.replacen(from, to, 1);
+        assert_ne!(sized, collapsed);
+        let files = [
+            ("app.contract", sized.as_bytes()),
+            ("app.test.contract", block(section, "contract-test")),
+        ];
+        for command in ["exact check ios --strict", "exact test --target ios"] {
+            let (out, _) = run(command, &files);
+            assert_eq!(out.exit_code, 0, "{command} {to}: {:?}", out.findings);
+        }
+    }
+    for command in ["exact check android --strict", "exact check macos --strict"] {
+        let (out, _) = run(command, &[("app.contract", collapsed.as_bytes())]);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
+    let pack = Scratch::new(&[("app.contract", collapsed.as_bytes())]);
+    let check = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(&pack.0)
+        .env("EXACT_TOOLCHAIN_ROOT", &pack.0)
+        .args(["check", "ios", "--strict"])
+        .output()
+        .unwrap();
+    assert!(check.status.success(), "{check:?}");
 }
 
 #[test]
