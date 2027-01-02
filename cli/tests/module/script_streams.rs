@@ -102,13 +102,13 @@ export function label(): string {
 
 fn app(page: &str, script: &str, module: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    fs::create_dir_all(dir.path().join("modules/link/linux")).unwrap();
+    fs::create_dir_all(dir.path().join("modules/link/apple")).unwrap();
     for (name, text) in [
         (
             "app.json",
             r#"{"app":{"id":"dev.exact.link","name":"Link"},"packages":["local/link"]}"#,
         ),
-        ("modules/link/linux/lib.rs", ""),
+        ("modules/link/apple/Link.swift", ""),
         ("modules/link/module.contract", module),
         ("app.contract", page),
         ("app.ts", script),
@@ -868,6 +868,7 @@ export async function* received(room: string) {
         ),
     ] {
         let dir = app(page, script, MODULE);
+        fs::create_dir_all(dir.path().join("modules/link/linux")).unwrap();
         fs::write(dir.path().join("modules/link/linux/app.rs"), r#"#[derive(Default)]
 struct Link;
 exact_app::export!(Link: packets, name);
