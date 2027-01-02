@@ -298,7 +298,7 @@ fn boxes_keep_the_underline_owner_across_wrappers_and_out_of_flow_children() {
     let plan = contract::compile(
         r##"component App:
   view:
-    column testId="box" font-size=48 color="#00ff00" text-decoration="underline" text-underline-offset=4:
+    column testId="box" font-size=48 font-family="serif" font-style="italic" font-weight=700 color="#00ff00" text-decoration="underline" text-underline-offset=4:
       column testId="wrap" position="relative":
         text "Small" testId="small" font-size=20 color="#000000" text-decoration="underline #0000ff" text-underline-offset=10
         text "Apart" testId="apart" position="absolute"
@@ -325,6 +325,14 @@ fn boxes_keep_the_underline_owner_across_wrappers_and_out_of_flow_children() {
     assert_eq!(line(wrapper), Some((4, 4.)));
     #[cfg(exact_typography)]
     {
+        let face = |id| {
+            let (row, _) = scene.row::<exact_scene::TextStyle>(id).unwrap();
+            (row.family, row.weight, row.slant)
+        };
+        let (family, weight, slant) = face(inner);
+        assert_ne!(family, 0);
+        assert_eq!((weight, slant), (700, 1));
+        assert_eq!(face(owner), face(inner));
         let underlined = |id| {
             scene
                 .row::<exact_scene::TextStyle>(id)

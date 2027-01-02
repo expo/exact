@@ -37,6 +37,7 @@ internal inline fun Canvas.drawInkedLines(
 ) = draw()
 internal inline fun SceneState.invalidateUnderlines(box: SceneNode) {}
 internal inline fun CanvasPrimitives.linesFor(scene: SceneState?, node: SceneNode, ink: Int): LineInks? = null
+internal inline fun LineInks?.forCaption(button: SceneNode): LineInks? = null
 internal inline fun Canvas.drawInkedLine(
     inks: LineInks?, x: Float, baseline: Float, width: Float, paint: Paint, density: Float, draw: () -> Unit,
 ) = draw()

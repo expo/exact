@@ -220,6 +220,15 @@ internal fun CanvasPrimitives.linesFor(scene: SceneState?, node: SceneNode, ink:
         paint.underlinePosition to paint.underlineThickness()
     } ?: node.lineInks
 
+internal fun LineInks?.forCaption(button: SceneNode): LineInks? {
+    if (this == null || !button.isDisabled) return this
+    return copy(
+        underline = button.captionTint(underline),
+        through = button.captionTint(through),
+        around = around.map { it.copy(ink = button.captionTint(it.ink)) },
+    )
+}
+
 /** Draw the underlines of the boxes around a straight piece of text. */
 internal fun Canvas.drawOuterLines(inks: LineInks?, left: Float, right: Float, baseline: Float, paint: Paint) {
     for (line in inks?.around ?: return) drawLine(line.ink, left, baseline + line.top, right, line.thickness, paint)

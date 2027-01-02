@@ -22,6 +22,12 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+internal fun SceneNode.captionTint(color: Int): Int {
+    if (!isDisabled) return color
+    val alpha = ((color ushr 24) * 0.38f).roundToInt()
+    return (alpha shl 24) or (color and 0xffffff)
+}
+
 internal fun ExactCanvasView.isStackedVideo(node: SceneNode) =
     VIDEO_ALPHA && node.kind == KIND_VIDEO && videoPaint?.stacked?.invoke(node, null, 0f, 0f) == true
 
@@ -369,16 +375,12 @@ internal class CanvasPrimitives(
     ) {
         val caption = scene.buttonCaption(node)
         val symbol = caption.symbol
-        fun tint(part: SceneNode): Int {
-            val color = captionInk(node, part, fallbackInk)
-            val alpha = (color ushr 24) * (if (node.isDisabled) 0.38f else 1f)
-            return (alpha.roundToInt() shl 24) or (color and 0xffffff)
-        }
+        fun tint(part: SceneNode) = node.captionTint(captionInk(node, part, fallbackInk))
         val menu = SELECT_MENUS && scene.isSelect(node.id) && !node.isFieldBare
         if (menu) canvas.drawArrow(node, wPx, hPx, density, fillPaint.apply { color = tint(node) })
         val face = caption.face ?: symbol ?: return
         val paint = measurer.drawPaintFor(face, tint(face))
-        val lines = linesFor(scene, face, fallbackInk)
+        val lines = linesFor(scene, face, fallbackInk).forCaption(node)
         val hints = if (menu) besideArrow(node) else node.fieldHints
         val packed = hints?.traits ?: 0
         val placement = packed and 7

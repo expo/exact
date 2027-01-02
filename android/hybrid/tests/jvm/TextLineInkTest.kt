@@ -166,6 +166,10 @@ object TextLineInkTest {
         box.children = intArrayOf(label.id)
         val caption = drawn { painter.drawButtonCaption(it, scene, box, 100f, 40f, ExactSymbolRenderer(), BLACK) }
         same(listOf("green 10..90 at 30", "blue 10..90 at 36"), caption.filter { ".." in it }, "caption")
+        box.flags = FLAG_DISABLED
+        val disabled = drawn { painter.drawButtonCaption(it, scene, box, 100f, 40f, ExactSymbolRenderer(), BLACK) }
+        same(listOf("6100ff00 10..90 at 30", "610000ff 10..90 at 36"), disabled.filter { ".." in it }, "disabled caption")
+        box.flags = 0
         box.lineInks = null
         box.textFlags = 20
         box.textColor = GREEN

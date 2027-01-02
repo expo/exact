@@ -53,6 +53,27 @@
       ink: NSColor.black.cgColor, inks: [run], dark: false, color: packedCGColor)
     check(Data(bytes: ctx.data!, count: ctx.bytesPerRow * ctx.height), width: ctx.width)
   }
+  let uncoloured = [nested[0], ExactTextLineInk(node: 0, lines: 4, underline_offset: 4)]
+  uncoloured.withUnsafeBufferPointer { rows in
+    scene.raw = rows.baseAddress
+    defer { scene.raw = nil }
+    label.configure(
+      text: "H H H", font: font, lightInk: 255, darkInk: 255, hasInk: true,
+      alignment: .natural, decoration: 3, spacing: 0, lineHeight: 54, clamp: 0,
+      ellipsis: false, whitespace: 0, lineInk: readLineInk(host, scene, 1))
+    for name in [NSAppearance.Name.aqua, .darkAqua, .vibrantLight, .vibrantDark] {
+      let appearance = NSAppearance(named: name)!
+      label.appearance = appearance
+      appearance.performAsCurrentDrawingAppearance { label.updateLayer() }
+      let data = pixels(label, scale: 2, space: CGColorSpace(name: CGColorSpace.sRGB)!)
+      let baseline = label.textLines(label.label!, label.readerText(label.label!)).1[0].y
+      let index = 4 * (Int(label.bounds.width * 2) * (Int(2 * baseline) + 9) + 8)
+      let alpha = UInt8((macLabelInk(appearance).alpha * 255).rounded())
+      precondition(
+        data[index + 3] == alpha, "\(name) underline alpha \(data[index + 3]), label \(alpha)")
+    }
+    label.appearance = NSAppearance(named: .aqua)
+  }
   var initial: Int?
   for distance: Float in [0, 4, 3, -3] {
     withUnsafePointer(to: ExactTextLineInk(lines: 7, underline_offset: distance)) { row in

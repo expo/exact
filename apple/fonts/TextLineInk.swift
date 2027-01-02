@@ -5,7 +5,7 @@
 #endif
 
 struct TextLineInk: Hashable {
-  fileprivate struct Pair: Hashable {
+  struct Pair: Hashable {
     let light, dark: UInt32
   }
 

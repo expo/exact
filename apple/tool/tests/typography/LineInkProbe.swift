@@ -62,7 +62,8 @@ func exact_snapshot_text_line_ink(_ scene: Snapshot, _ id: UInt32) -> LineRow? {
   guard let pair = scene.lines[id] else { return nil }
   return LineRow(
     pointee: ExactTextLineInk(
-      node: id, lines: scene.parents[id] == 9 || id == 60 ? 13 : scene.offsets[id] == nil ? 3 : 7,
+      node: id,
+      lines: (scene.parents[id] == 9 || id == 60 ? 9 : 3) | (scene.offsets[id] == nil ? 0 : 4),
       underline_offset: scene.offsets[id] ?? 0,
       underline_light: pair.underline.light, underline_dark: pair.underline.dark,
       through_light: pair.strike.light, through_dark: pair.strike.dark))
@@ -393,6 +394,27 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
     reader.display(selected)
     precondition(offsetPixels(selectable: true).tops.count == 1)
     scene.offsets[2] = nil
+    scene.parents[2] = 9
+    scene.offsets[9] = nil
+    scene.styles[9] = ExactSceneTextStyle(size: 96, decoration: 1)
+    for own in [false, true] {
+      scene.lines[2] = own ? (blue, red) : nil
+      scene.styles[2] = ExactSceneTextStyle(size: 20, decoration: 1)
+      host.applyTypography(sample, 2, text: "H H H")
+      var base = textDecoration(1)
+      base[.foregroundColor] = UIColor.black
+      markLineInk(&base, host, 2)
+      reader.display(selectableMarkdown(host, 2, "H H H", base)!)
+      for selectable in [false, true] {
+        let outer = offsetPixels(selectable: selectable).tops
+        let inner = offsetPixels(selectable: selectable, blue: true).tops
+        precondition(
+          outer.count == 1 && inner.count == (own ? 1 : 0),
+          "Markdown without offsets, selectable \(selectable), green \(outer), blue \(inner)")
+      }
+    }
+    scene.parents[2] = nil
+    scene.styles[2] = ExactSceneTextStyle(decoration: 3)
 
     scene.insets[8] = ExactSceneFieldInsets(top: 0, right: 30, bottom: 0, left: 20)
     sample.font = UIFont(name: "ArialMT", size: 30)!

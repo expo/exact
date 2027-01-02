@@ -12,7 +12,7 @@ private let underlineBands = NSAttributedString.Key("ExactUnderlines")
 
 private struct OuterUnderline: Hashable {
   let distance, thickness: CGFloat
-  let light, dark: UInt32
+  let colour: TextLineInk.Pair?
 }
 
 private struct Band {
@@ -33,7 +33,10 @@ struct DecorationMetrics: Hashable {
 }
 
 func adaptiveUnderline(_ metrics: DecorationMetrics) -> Bool {
-  metrics.around.contains { $0.light != $0.dark }
+  metrics.around.contains { line in
+    guard let pair = line.colour else { return true }
+    return pair.light != pair.dark
+  }
 }
 
 func strokeWidth(_ metrics: DecorationMetrics) -> Float { metrics.width }
@@ -83,7 +86,7 @@ func includeUnderlinedText(_ changed: inout Set<UInt32>, _ scene: Snapshot) {
           var fonts = MacUpdateFonts()
           let font = fonts.textFont(host, scene, at, style, snapshotTextStyleExtra(style))
         #endif
-        let color: (UInt32, UInt32)
+        let color: (UInt32, UInt32)?
         if let row, flags & 1 != 0 {
           let named = platformLines(host, scene, at)
           color = named.first.flatMap { $0 } ?? (row.underline_light, row.underline_dark)
@@ -91,7 +94,6 @@ func includeUnderlinedText(_ changed: inout Set<UInt32>, _ scene: Snapshot) {
           let letters: ExactSceneTextColour? = scene.row(at, .textcolour)
           color =
             platformPair(host, scene, at, true) ?? letters.map { ($0.light, $0.dark) }
-            ?? (0x0000_00ff, 0xffff_ffff)
         }
         let distance =
           flags & 4 != 0
@@ -99,7 +101,7 @@ func includeUnderlinedText(_ changed: inout Set<UInt32>, _ scene: Snapshot) {
         metrics.around.append(
           OuterUnderline(
             distance: distance, thickness: max(1, CTFontGetUnderlineThickness(font)),
-            light: color.0, dark: color.1))
+            colour: color.map { TextLineInk.Pair(light: $0.0, dark: $0.1) }))
       }
     } else if at == id {
       metrics.inherited = true
@@ -113,8 +115,14 @@ func includeUnderlinedText(_ changed: inout Set<UInt32>, _ scene: Snapshot) {
 private func bands(
   _ metrics: DecorationMetrics, colour: (UInt32, UInt32) -> LineColor?
 ) -> [Band] {
-  var result = metrics.around.reversed().map {
-    Band(distance: $0.distance, thickness: $0.thickness, ink: colour($0.light, $0.dark))
+  var result = metrics.around.reversed().map { line in
+    #if canImport(UIKit)
+      let label = UIColor.label
+    #else
+      let label = NSColor.labelColor
+    #endif
+    let ink = line.colour.flatMap { colour($0.light, $0.dark) } ?? label
+    return Band(distance: line.distance, thickness: line.thickness, ink: ink)
   }
   if !metrics.inherited {
     result.append(Band(distance: metrics.distance, thickness: 0, ink: nil))
@@ -308,25 +316,6 @@ private func includeEdge(
 }
 
 #if canImport(UIKit)
-  // Markdown supplies decoration bits on each span, after the paragraph's own attributes.
-  @MainActor func positionMarkdown(
-    _ text: NSMutableAttributedString?, _ scene: Snapshot, _ id: UInt32
-  ) {
-    guard let text, let row = exact_snapshot_text_line_ink(scene.raw, id)?.pointee else { return }
-    var metrics = DecorationMetrics()
-    readOffset(&metrics, row)
-    guard let distance = metrics.distance else { return }
-    text.enumerateAttribute(.underlineStyle, in: NSRange(location: 0, length: text.length)) {
-      style, range, _ in
-      guard style != nil else { return }
-      text.removeAttribute(.underlineStyle, range: range)
-      if text.attribute(underlineBands, at: range.location, effectiveRange: nil) == nil {
-        let band = Band(distance: distance, thickness: 0, ink: nil)
-        text.addAttribute(underlineBands, value: [band], range: range)
-      }
-    }
-  }
-
   func labelLayout(_: SelectionLayout.Type) -> NSLayoutManager { OffsetLayout() }
 
   @MainActor func underlineEdges(_ label: PlainTypographyLabel, _ strips: [CGRect]) -> [CGRect] {

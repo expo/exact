@@ -112,16 +112,24 @@ impl<const SELECT: u32> Sites<SELECT> {
             line_ink(sides, node, kind, style);
             // The host follows a line through boxes that have no letters of their own.
             if typography.is_none() && underlines_inside(kind, style) {
+                let owner = row.layout.filter(|_| style.text_decoration_line() & 1 != 0);
+                #[cfg(exact_typography)]
+                let text = owner.map(|layout| layout.text).unwrap_or_default();
                 #[cfg(exact_typography)]
                 side(
                     sides,
                     TextStyle {
                         node,
                         decoration: u32::from(style.effective_decoration()),
+                        weight: text.scene_weight(false).into(),
+                        own_weight: text.own_weight().into(),
+                        family: text.face.family.into(),
+                        slant: text.face.slant.into(),
+                        numeric: text.face.numeric.into(),
                         ..Default::default()
                     },
                 );
-                if let Some(layout) = row.layout.filter(|_| style.text_decoration_line() & 1 != 0) {
+                if let Some(layout) = owner {
                     side(sides, Font::new(node, layout.text.size(layout.font_size)));
                     if layout.text.colour() {
                         let [light, dark] = layout.text.ink(layout.color, layout.dark);
