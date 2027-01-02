@@ -187,9 +187,9 @@ Without the flag, the probe shares the installed app's preferences. A bad direct
 
 ## Save changes to a small list
 
-This iOS example edits two quick replies. It keeps them under one key so a retry replaces the same list instead of adding a second copy. Use one editor at a time: another window writing the same key can overwrite your changes.
+This example edits two quick replies on iOS, macOS, Android and the web. It keeps them under one key so a retry replaces the same list instead of adding a second copy. Use one editor at a time: another window writing the same key can overwrite your changes.
 
-[Install the TypeScript tools](start.md#typescript-tools), add `storage.files` to the `grants` array in `app.json` and run `exact module install kv-storage` in the app folder. The command adds `local/kv-storage` to `packages`. With `persistent: true`, [the key-value store](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences) keeps the text in Application Support across launches and sign-outs. Don't put secrets there.
+[Install the TypeScript tools](start.md#typescript-tools), add `storage.files` to the `grants` array in `app.json` and run `exact module install kv-storage` in the app folder. The command adds `local/kv-storage` to `packages`. With `persistent: true`, [the key-value store](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences) keeps the text across launches and sign-outs. Don't put secrets there.
 
 Only a missing key starts with the two defaults. A read error, broken JSON or an unexpected record stops the editor from saving over the old value.
 
@@ -253,9 +253,9 @@ component App:
             text (pending(saved) ? "Saving" : failed(saved) ? "Retry" : "Save")
 ```
 
-On iOS the module replaces the file atomically. Success means the write returned, not that the data will survive a power cut. If the app quits before it saves, edits in memory can be lost.
+A failed write leaves the last saved list in place. Success means the write returned, not that the data will survive a power cut. If the app quits before it saves, edits in memory can be lost.
 
-Run `exact check ios` and `exact test --target ios`. The tests supply the module replies instead of writing a file.
+Run `exact check` for each host the app runs on, then `exact test`. The tests supply the module replies instead of saving anything.
 
 ```contract-test app.test.contract
 test "retry without losing the edit":

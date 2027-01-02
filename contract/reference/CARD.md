@@ -189,7 +189,7 @@ a timer: `every(ms, act)` repeats, `after(ms, act)` once. `vocab timers`: `wait=
   action step:
     now = performanceNow()
   text(`${now}`)
-keeping a value: Small root `state`, record values allowed. Native: 256 KiB per value. Web limits: `vocab persisted-setting`.
+keeping a value: Root `state`, records too. Native: ≤256 KiB each. Web: `vocab persisted-setting`. Long lists: `files-and-grants`.
   state units = "C" persist
 colour: Keep default accents, controls. Prefer roles to hex: `label`, `secondary-fill`.
   main:
