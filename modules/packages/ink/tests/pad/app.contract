@@ -28,7 +28,7 @@ component App:
         view position="absolute" top=100 width=300 height=2 background-color="-exact-separator"
         if shown:
           ink-canvas position="absolute" inset=0 strokes=lines inkColor=color inkWidth=4 undoVersion=undo clearVersion=clear recolorVersion=recolor strokeEnded=finish edited=save testId="ink"
-      text "{ends}" testId="ends"
+      text ends testId="ends"
       button "Toggle" press=toggle
       button "Undo" press=doUndo
       button "Clear" press=doClear
