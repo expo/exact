@@ -113,6 +113,9 @@ pub(in crate::desktop) struct Jump {
     pub completion: std::sync::Arc<std::sync::OnceLock<Option<Target>>>,
 }
 
+/// Hears whether another item than the focused one gets the focus.
+pub(in crate::desktop) type Found = Option<futures_channel::oneshot::Sender<bool>>;
+
 /// Send the arrow keys of [`Action::Spin`], each with its release.
 pub(super) fn spin(host: &mut impl Backend, target: Target, to: f64) -> Result<(), String> {
     let focus = Some((target.node, target.generation));
@@ -244,7 +247,7 @@ pub(in crate::desktop) enum Action {
         u64,
         Option<(u32, u32)>,
         keydown::Stroke,
-        futures_channel::oneshot::Sender<bool>,
+        futures_channel::oneshot::Sender<keydown::Answer>,
     ),
     KeyUp(keydown::Stroke),
     /// The window lost focus with these locks on.
@@ -257,9 +260,23 @@ pub(in crate::desktop) enum Action {
     Scrolled(Target, Option<[f32; 2]>),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
+    /// A key in this listbox or tree, from the focused item. See
+    /// [`exact_core_engine::CoreEngine::reach_item`].
+    Reach(
+        Target,
+        u32,
+        Vec<exact_core_engine::Stop>,
+        exact_core_engine::Reach,
+        Found,
+    ),
+    /// Tab, or Shift+Tab, enters this listbox or tree, whose mounted rows have no item for it.
+    Enter(Target, bool),
     /// Assistive technology asks for this value of the app's own spinbutton.
     Spin(Target, f64),
     Click(Target, exact_engine_api::MouseRelease),
+    /// Open the page of a link in a new window.
+    #[cfg(feature = "commands")]
+    Apart(Target),
     RowPress(Target, Snapshot),
     #[cfg(all(feature = "commands", feature = "origin"))]
     Link(Target, origin::links::Request),
@@ -279,6 +296,8 @@ pub(in crate::desktop) enum Action {
     ),
     /// Show the hint of a button, or none.
     Hint(Option<Target>),
+    /// The focused row and a key or typed prefix for the whole list.
+    Choice(Target, String, bool, Found),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),
     #[cfg(feature = "commands")]
@@ -488,13 +507,13 @@ fn takes_files(surface: &Surface<'_>, target: Target) -> bool {
     })
 }
 
-/// Whether the element that shows as `kind` is a button, or a box or a text with a press of its own.
+/// Whether the element that shows as `kind` is a button, or a box or a text with a press or an address of its own.
 pub(super) fn takes_press(surface: &Surface<'_>, t: Target, kind: Option<Kind>) -> bool {
     match kind {
         Some(Kind::Button | Kind::Pressable) => true,
         Some(Kind::Box | Kind::Text) => {
             let meta = surface.view.companion.node(t.node);
-            meta.is_some_and(|m| m.has_press)
+            meta.is_some_and(|m| m.has_press || m.href.is_some())
         }
         _ => false,
     }

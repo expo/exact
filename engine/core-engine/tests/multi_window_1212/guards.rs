@@ -501,3 +501,307 @@ component NotFound:
     );
     assert_eq!(denied.url(), "/login");
 }
+
+#[test]
+fn sibling_login_ends_queued_calls() {
+    // Compiled sources and app.ts share Calls. Uploads and downloads inside
+    // app.ts end with their enclosing call. Kept sends have separate transport
+    // tickets that survive for the same owner (kept_mutations_tests::reset).
+    sibling_login_queue(false, Handler::Count);
+}
+
+#[test]
+fn sibling_login_ends_queued_http() {
+    sibling_login_queue(true, Handler::Count);
+}
+
+#[test]
+fn sibling_login_keeps_the_send_from_the_first_failure() {
+    sibling_login_queue(true, Handler::Send);
+}
+
+#[test]
+fn sibling_login_survives_a_reset_in_the_handler() {
+    sibling_login_queue(false, Handler::Reset);
+}
+
+#[test]
+fn sibling_login_survives_a_refused_handler() {
+    sibling_login_queue(false, Handler::Refuse);
+}
+
+#[test]
+fn sibling_login_ends_a_save_waiting_after_a_refused_continuation() {
+    sibling_login_queue(false, Handler::RefuseFirst);
+}
+
+enum Handler {
+    RefuseFirst,
+    Count,
+    Send,
+    Reset,
+    Refuse,
+}
+
+fn siblings(app: &Arc<ExactApp>) -> (CoreEngine, CoreEngine) {
+    let start = |id| {
+        let mut engine = CoreEngine::new(app.plan(), id, host(390.)).unwrap();
+        engine.attach_app(app.clone(), id == 1, || {});
+        engine.open("/").unwrap();
+        take_and_ack(&mut engine);
+        engine
+    };
+    (start(1), start(2))
+}
+
+fn press(engine: &mut CoreEngine, name: &str) {
+    let node = find_node(engine, name);
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+}
+
+fn sibling_login_queue(http: bool, handler: Handler) {
+    use exact_engine_api::Calls;
+    use exact_plan::Value;
+
+    let extra = match handler {
+        Handler::Count | Handler::RefuseFirst => "",
+        Handler::Send => "\n      if next == 1:\n        send retry = save()",
+        Handler::Reset => "\n      nav = reset(nav, \"/\")",
+        Handler::Refuse => "\n      successes = range(next + 0.5).length",
+    };
+    let done = if matches!(handler, Handler::RefuseFirst) {
+        "successes = failures == 0 ? range(successes + 0.5).length : successes + 1"
+    } else {
+        "successes = successes + 1"
+    };
+    let declaration = if http {
+        "source save() -> number:\n  method POST\n  url \"https://notes.example/save\"\n"
+    } else {
+        ""
+    };
+    let source = format!(
+        r#"{declaration}
+routes nav:
+  home "/"
+  detail "/detail":
+    when signedIn else redirect home
+component App:
+  state signedIn = true
+  state failures = 0
+  state successes = 0
+  state codes = ""
+  mutation saved as shape number queue then done
+    on failed(e):
+      let next = failures + 1
+      failures = next
+      codes = codes + e.code{extra}
+  mutation retry as shape number queue then done
+  mutation checked as shape number
+  action check:
+    send checked = save()
+  action done:
+    {done}
+  action saveOne:
+    send saved = save()
+  action signOut:
+    nav = reset(nav, "/")
+  view:
+    column:
+      button "Save" press=saveOne testId="save"
+      button "Check" press=check testId="check"
+      button "Sign out" press=signOut testId="reset"
+"#
+    );
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let take = |engine: &mut CoreEngine| {
+        if http {
+            let [work] = engine.take_work().try_into().ok().expect("one request");
+            (
+                work.capability,
+                Reply::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: b"1".to_vec(),
+                },
+            )
+        } else {
+            let [call] = engine.take_calls().try_into().ok().expect("one call");
+            (
+                call.capability,
+                Reply::Called(Ok(Value::Number(1.).to_bytes())),
+            )
+        }
+    };
+    let (mut window, mut other) = siblings(&app);
+    press(&mut window, "check");
+    let (old, reply) = take(&mut window);
+    assert_eq!(window.deliver(&old, reply), Verdict::Accepted);
+    let answer = Value::some(Value::Number(1.));
+    assert_eq!(window.slot_by_name("checked"), Some(&answer));
+    press(&mut window, "save");
+    press(&mut window, "save");
+    let (old, reply) = take(&mut window);
+    if matches!(handler, Handler::RefuseFirst) {
+        assert_ne!(window.deliver(&old, reply), Verdict::Accepted);
+        assert!(window.take_calls().is_empty());
+        let ticket = window.next_ticket();
+        press(&mut other, "reset");
+        assert!(window.sync_auth_fence());
+        assert_eq!(window.next_ticket(), ticket);
+        assert!(window.take_calls().is_empty());
+    } else {
+        press(&mut other, "reset");
+        assert_eq!(window.deliver(&old, reply), Verdict::StaleGeneration);
+    }
+    // The answer from before the fence is the last person's.
+    assert_eq!(window.slot_by_name("checked"), Some(&Value::NONE));
+    // Only the first HTTP write could have reached the server.
+    let (failures, codes) = match handler {
+        Handler::Refuse => (0., ""),
+        Handler::RefuseFirst => (1., "error"),
+        _ if http => (2., "unknownoffline"),
+        _ => (2., "errorerror"),
+    };
+    assert_eq!(
+        window.slot_by_name("failures"),
+        Some(&Value::Number(failures))
+    );
+    assert_eq!(window.slot_by_name("codes"), Some(&Value::str(codes)));
+    if !matches!(handler, Handler::Send) {
+        press(&mut window, "save");
+    }
+    let (new, reply) = take(&mut window);
+    assert_eq!(window.deliver(&new, reply), Verdict::Accepted);
+    assert_eq!(window.slot_by_name("successes"), Some(&Value::Number(1.)));
+    assert_eq!(
+        window.slot_by_name("failures"),
+        Some(&Value::Number(failures))
+    );
+}
+
+#[test]
+fn sibling_login_withdraws_collected_model_commands() {
+    use exact_engine_api::Calls;
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  detail "/detail":
+    when signedIn else redirect home
+component App:
+  state signedIn = true
+  state reason = ""
+  mutation shown as shape bool queue
+    on failed(e):
+      reason = e.message
+  action load:
+    send shown = loadModel("world", "stage", "https://example.org/next.model")
+  view:
+    column:
+      canvas surface=world() width=80 height=48
+      button "Load" press=load testId="load"
+"#,
+    )
+    .unwrap();
+    let app = ExactApp::new(plan);
+    let mut engine = CoreEngine::new(app.plan(), 1, host(390.)).unwrap();
+    engine.attach_app(app.clone(), true, || {});
+    engine.open("/").unwrap();
+    take_and_ack(&mut engine);
+    let node = find_node(&mut engine, "load");
+    for _ in 0..2 {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    assert!(engine.take_calls().is_empty());
+    app.broadcast_fence(2, "/".into());
+    assert!(engine.sync_auth_fence());
+    assert!(engine.pop_model_send().is_none());
+    assert_eq!(
+        engine.slot_by_name("reason"),
+        Some(&exact_plan::Value::str("Login changed"))
+    );
+}
+
+#[test]
+fn sibling_login_ends_old_answers_before_the_failure_handler_writes_and_sends() {
+    use exact_engine_api::Calls;
+    use exact_plan::Value;
+
+    let app = ExactApp::new(contract::compile(r#"
+routes nav:
+  home "/"
+  detail "/detail":
+    when allowed else redirect home
+component App:
+  state allowed = true
+  state count = 0
+  mutation saved as shape string
+    on failed(e):
+      count = count + 1
+      written = some("new")
+      send retry = save()
+      send keyed = save() key="new"
+  mutation fresh as shape string
+  mutation written as shape string
+  mutation retry as shape string
+  mutation keyed as shape string parallel
+  action start:
+    saved = some("old")
+    written = some("old")
+    retry = some("old")
+    keyed = some("old")
+  action saveBoth:
+    send saved = save()
+    send fresh = save()
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      button "Start" press=start testId="start"
+      button "Save" press=saveBoth testId="save"
+      button "Leave" press=leave testId="leave"
+      text `${saved ?? "-"}|${failure(saved)?.code ?? "-"}|${failure(fresh)?.code ?? "-"}|${count}` testId="ended"
+      text `${written ?? "-"}|${retry ?? "-"}|${keyed ?? "-"}|${pending(retry)}|${pending(keyed, "new")}` testId="started"
+      for id in ["local"] key=id:
+        Child(id=id)
+
+component Child(id: string):
+  mutation local as shape string
+  action mark:
+    local = some(id)
+  view:
+    column:
+      button "Mark" press=mark testId="mark"
+      text (local ?? "-") testId="local"
+"#).unwrap());
+    let (mut window, mut other) = siblings(&app);
+    let text = |engine: &mut CoreEngine, name| {
+        let node = find_node(engine, name);
+        let Answered::Texts(values) = engine.sync(Question::Text { node }).unwrap() else {
+            panic!("missing {name}")
+        };
+        values.join("")
+    };
+    press(&mut window, "start");
+    press(&mut window, "mark");
+    press(&mut window, "save");
+    assert_eq!(text(&mut window, "ended"), "old|-|-|0");
+    assert_eq!(text(&mut window, "started"), "old|old|old|false|false");
+    assert_eq!(text(&mut window, "local"), "local");
+    let old = window.take_calls();
+    assert_eq!(old.len(), 2);
+    press(&mut other, "leave");
+    assert!(window.sync_auth_fence());
+    assert_eq!(
+        ["ended", "started", "local"].map(|id| text(&mut window, id)),
+        ["-|error|error|1", "new|-|-|true|true", "local"]
+    );
+    let calls = window.take_calls();
+    assert_eq!(calls.len(), 2);
+    for call in calls {
+        let reply = Reply::Called(Ok(Value::str("ok").to_bytes()));
+        assert_eq!(window.deliver(&call.capability, reply), Verdict::Accepted);
+    }
+    assert_eq!(text(&mut window, "started"), "new|ok|ok|false|false");
+}

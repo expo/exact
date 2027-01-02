@@ -102,13 +102,13 @@ export function label(): string {
 
 fn app(page: &str, script: &str, module: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    fs::create_dir_all(dir.path().join("modules/link/rust")).unwrap();
+    fs::create_dir_all(dir.path().join("modules/link/apple")).unwrap();
     for (name, text) in [
         (
             "app.json",
             r#"{"app":{"id":"dev.exact.link","name":"Link"},"packages":["local/link"]}"#,
         ),
-        ("modules/link/rust/lib.rs", ""),
+        ("modules/link/apple/Link.swift", ""),
         ("modules/link/module.contract", module),
         ("app.contract", page),
         ("app.ts", script),
@@ -471,6 +471,7 @@ export async function* single() {
     }
     fs::write(dir.path().join("app.contract"), with_notes(page)).unwrap();
     passes(dir.path(), suite);
+    passes_on(dir.path(), suite, Some("macos"));
 }
 
 fn with_notes(page: &str) -> String {
@@ -497,7 +498,9 @@ fn block(text: &str, language: &str) -> String {
 fn the_workspace_example_runs_with_test_events_and_no_native_provider() {
     let guide = include_str!("../../../docs/site/pages/typescript.md");
     let section = guide.split_once("## Wait for a promise\n").unwrap().1;
-    let example = section.split("\n## ").next().unwrap();
+    let section = section.split("\n## ").next().unwrap();
+    // The example starts at its `app.json`, below a shorter one about presses.
+    let example = &section[section.find("```json\n").unwrap()..];
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::create_dir_all(app.join("modules/workspace")).unwrap();
@@ -563,6 +566,9 @@ fn the_guides_examples_pass() {
     let collection = with_notes(&page);
     let collected = app(&collection, &script, &module);
     passes(collected.path(), &suite);
+    for target in ["ios", "macos"] {
+        passes_on(collected.path(), &suite, Some(target));
+    }
 
     let rows = section("Follow a stream in each row");
     let keyed = app(&block(rows, "contract"), &script, &module);
@@ -864,6 +870,20 @@ export async function* received(room: string) {
         ),
     ] {
         let dir = app(page, script, MODULE);
+        fs::create_dir_all(dir.path().join("modules/link/linux")).unwrap();
+        fs::write(dir.path().join("modules/link/linux/app.rs"), r#"#[derive(Default)]
+struct Link;
+exact_app::export!(Link: packets, name);
+impl Link {
+    async fn packets(&self, _: exact_types::PacketsOptions, out: exact_app::EveryStream<exact_types::Packet>) -> Result<(), exact_app::Error> {
+        out.close();
+        Ok(())
+    }
+    async fn name(&self, _: exact_types::NameOptions) -> Result<String, exact_app::Error> {
+        Ok(String::new())
+    }
+}
+"#).unwrap();
         let out = exact_cli::run(&["check".into(), "linux".into()], dir.path());
         if exact_js_ts_build::Tools::resolve().is_err() {
             return;
@@ -926,4 +946,45 @@ export async function* dated() {
   expect text "plain" == "1772953200500 3"
 "#;
     passes(dir.path(), suite);
+}
+
+/// Each call of an app with a stream of its own has an engine of its own.
+#[test]
+fn a_failed_test_reports_the_console_of_a_loop() {
+    let script = r#"import { packets } from "local/link";
+export async function* received(room: string) {
+  console.log("open", room);
+  for await (const packet of packets({ room })) {
+    console.log("got", packet.body.length);
+    yield { bytes: packet.body.length, last: packet.room };
+  }
+}
+export async function whole(room: string): Promise<number> {
+  console.warn("whole", room);
+  throw new Error("no");
+}
+export function label(): string {
+  return "plain";
+}
+"#;
+    let dir = app(PAGE, script, MODULE);
+    let suite = r#"test "Two packets":
+  answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}, at 100 {"room":"birds","body":"Aw=="}]
+  clock +100
+  tap "count"
+  expect text "counted" == "3"
+"#;
+    if failures(dir.path(), suite, None).is_none() {
+        return;
+    }
+    let out = exact_cli::run(&["test".into()], dir.path());
+    assert_eq!(
+        out.result["tests"][0]["console"],
+        serde_json::json!([
+            "[log] open birds",
+            "[log] got 3",
+            "[log] got 1",
+            "[warn] whole birds"
+        ])
+    );
 }

@@ -9,6 +9,8 @@ mod asked_again;
 mod baseline_rows;
 #[path = "cold_and_general/block_items.rs"]
 mod block_items;
+#[path = "cold_and_general/blocks_over_ratio.rs"]
+mod blocks_over_ratio;
 #[path = "cold_and_general/buttons.rs"]
 mod buttons;
 #[path = "cold_and_general/calculations.rs"]
@@ -21,6 +23,10 @@ mod column_items;
 mod content_alignment;
 #[path = "cold_and_general/content_columns.rs"]
 mod content_columns;
+#[path = "cold_and_general/content_over_ratio.rs"]
+mod content_over_ratio;
+#[path = "cold_and_general/contents_boxes.rs"]
+mod contents_boxes;
 #[path = "cold_and_general/empty_containers.rs"]
 mod empty_containers;
 #[path = "cold_and_general/fitted_boxes.rs"]
@@ -31,6 +37,8 @@ mod flex_bases;
 mod flex_in_flex;
 #[path = "cold_and_general/flex_order.rs"]
 mod flex_order;
+#[path = "cold_and_general/flex_over_ratio.rs"]
+mod flex_over_ratio;
 #[path = "cold_and_general/floats.rs"]
 mod floats;
 #[path = "cold_and_general/grid_heights.rs"]
@@ -83,6 +91,8 @@ mod scroll;
 mod sheets;
 #[path = "cold_and_general/shown_lines.rs"]
 mod shown_lines;
+#[path = "cold_and_general/shrinking_images.rs"]
+mod shrinking_images;
 #[path = "cold_and_general/sidebars.rs"]
 mod sidebars;
 #[path = "cold_and_general/spans.rs"]
@@ -174,7 +184,7 @@ impl MeasureLeaf for ShrinkingLine {
 }
 
 /// Two words of 40, the second in a font whose line is 24 high with its baseline at 20. A line of
-/// the first alone is 16 high with its baseline at 12.
+/// the first alone is 16 high with its baseline at 12. The baseline stays in the box.
 struct FallbackWord;
 impl MeasureLeaf for FallbackWord {
     fn natural_block_is_final(&self) -> bool {
@@ -189,11 +199,22 @@ impl MeasureLeaf for FallbackWord {
         };
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(units(natural))]);
         metrics.contributions[1] = MinMaxSizes::fixed(units(natural));
-        metrics.baseline = Some(units(baseline));
+        metrics.baseline = Some(units(baseline).min(known[1].unwrap_or(units(natural))));
         metrics.widest_line = units(if natural == 40 { 40 } else { 80 });
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }
+        Ok(metrics)
+    }
+}
+
+/// A native view 3 high, with a baseline at 5 that stays in its box.
+struct NativeView;
+impl MeasureLeaf for NativeView {
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let mut metrics = LeafMetrics::fixed([units(20), units(3)]);
+        metrics.size = [0, 1].map(|axis| known[axis].unwrap_or(metrics.size[axis]));
+        metrics.baseline = Some(units(5).min(metrics.size[1]));
         Ok(metrics)
     }
 }
@@ -211,6 +232,8 @@ enum Source {
     Drawing,
     /// An SVG with a `viewBox` so many times as wide as high, which gives it that ratio and no size.
     ViewBox(u8),
+    /// A [`NativeView`].
+    Native,
     /// A text of three words, which the solver of lines breaks.
     Lines,
 }
@@ -247,6 +270,7 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
     } else if node.1 != Source::None {
         let epoch = tree.epoch(key);
         let source: Rc<dyn MeasureLeaf> = match node.0.leaf_sizing {
+            _ if node.1 == Source::Native => Rc::new(NativeView),
             LeafSizing::Replaced { ratio_from_host } => {
                 let is_loaded = node.1 == Source::Loaded;
                 let size = match node.1 {

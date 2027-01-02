@@ -89,6 +89,7 @@ test('a reveal reuses one style for CSS math and clears an earlier result', () =
 function instantiateReveal(scrollBehavior = 'auto', margin = 0, clearance = 0) {
   let pending;
   const node = {
+    overflowY: 'auto',
     scrollTop: 0, clientTop: 0, clientHeight: 200, scrollHeight: 5000, dataset: { exactList: 'true' },
     scrollIntoView() {},
     getBoundingClientRect: () => ({top: 0}),
@@ -947,9 +948,10 @@ function sharedStreams(count, check = () => {}) {
     log.push([entry.resource, reply.message ?? reply.body]);
   };
   const moduleRefuse = (entry, error) => complete(entry.capability, {message: error.message});
-  const [share, refreshes] = new Function('resources', 'turn', 'moduleSample', 'complete', 'moduleRefuse',
+  const [share, refreshes] = new Function('resources', 'turn', 'moduleSample', 'complete', 'moduleRefuse', 'slideFlush',
     readFileSync(resolve(root, 'web/src/shared-streams.js'), 'utf8') +
-    ';return [moduleShare, rows => { moduleRefreshed = new Set(rows); }];')(resources, turn, moduleSample, complete, moduleRefuse);
+    ';return [moduleShare, rows => { moduleRefreshed = new Set(rows); }];')(
+    resources, turn, moduleSample, complete, moduleRefuse, () => {});
   // As the page does, make the request active, then retire the one it replaces, then send it.
   const ask = (resource, refresh = false) => {
     const entry = {resource, request: {module: ['local/deck', 'pages'], args: [{search: ''}]}, controller: new AbortController()};

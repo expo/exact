@@ -5,20 +5,21 @@ mod line_inks;
 #[cfg(exact_native)]
 mod moves;
 mod over;
+mod pages;
 mod pictures;
 mod run_boxes;
 
 use exact_scene::{
-    exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
-    Snapshot, Text, TextColour,
+    exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Node, Paint, Role,
+    ScrollExtent, Snapshot, Text, TextColour,
 };
-use inset::{has_insets, inset};
+use inset::{has_insets, inset, port};
 use line_inks::{line_inks, stroke};
 pub use line_inks::{LineInk, Stroke};
 #[cfg(exact_native)]
 use moves::{curved, moved, plays};
 #[cfg(exact_native)]
-pub use moves::{movers, stays};
+pub use moves::{movers, stays, together};
 use pictures::{ink_of, picture};
 pub use pictures::{is_symbol, shows, sources};
 use run_boxes::runs;
@@ -299,9 +300,6 @@ pub struct Part<'a> {
     pub materials: Option<&'a [u32]>,
     /// Whether that view casts the `drop-shadow()` of its top.
     pub casts: bool,
-    /// Whether the pages of a navigation in `apart` are under all else in their outlet but what a negative
-    /// `z-index` puts behind it. UIKit's view of a navigation is, and covers the whole outlet.
-    pub pages_under: bool,
     /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
     pub faded: &'a [(u32, f32)],
     /// Nodes in order whose opacity can change while the page is shown. They count as translucent where
@@ -347,9 +345,9 @@ impl Inside {
     fn of(mut self, s: &Snapshot, node: &exact_scene::Node) -> Self {
         self.place = (self.place.0 + node.x, self.place.1 + node.y);
         let cuts = self.clipper == Some(node.node);
-        if let Some((r, _)) = s.row::<ClipRect>(node.node).filter(|_| !cuts) {
-            let (x, y) = (self.place.0 + r.x, self.place.1 + r.y);
-            self.cut(node.node, (x, y, r.width, r.height));
+        if let Some((x, y, width, height)) = port(s, node.node).filter(|_| !cuts) {
+            let (x, y) = (self.place.0 + x, self.place.1 + y);
+            self.cut(node.node, (x, y, width, height));
         }
         self
     }
@@ -370,8 +368,6 @@ fn both(a: Frame, b: Frame) -> Frame {
 #[derive(Default)]
 struct Accum<'a> {
     part: Part<'a>,
-    /// The pages that are under the rest of their outlet, and what is around them in it.
-    under: Vec<u32>,
     display: Vec<Drawing>,
     covered: Vec<u32>,
     layers: Vec<u32>,
@@ -405,7 +401,7 @@ impl Accum<'_> {
     }
 
     /// The nearest node that fades or casts what is in it, this one or around it.
-    fn faded(&mut self, s: &Snapshot, node: u32, within: Inside) -> Option<Arc<Faded>> {
+    fn faded(&mut self, s: &Snapshot, node: &Node, within: Inside) -> Option<Arc<Faded>> {
         let nearest = self.translucent(s, node).or(within.faded);
         self.faded_by(s, nearest)
     }
@@ -419,7 +415,8 @@ impl Accum<'_> {
         let part = self.part;
         let nearest = part
             .around(s, node)
-            .find_map(|node| self.translucent(s, node));
+            .filter_map(|node| s.item(node))
+            .find_map(|item| self.translucent(s, &item.node));
         let faded = Arc::new(Faded {
             node,
             opacity,
@@ -432,9 +429,10 @@ impl Accum<'_> {
     }
 
     /// The node and its opacity, if that is less than 1 or the node casts what it shows.
-    fn translucent(&self, s: &Snapshot, node: u32) -> Option<(u32, f32)> {
-        let part = self.part;
-        if part.faded.is_empty() && part.varied.is_empty() && self.casts.is_empty() && !fades(s) {
+    fn translucent(&self, s: &Snapshot, item: &Node) -> Option<(u32, f32)> {
+        let (part, node) = (self.part, item.node);
+        let is_told = !(part.faded.is_empty() && part.varied.is_empty() && self.casts.is_empty());
+        if !is_told && !fades(s, item) {
             return None;
         }
         let casts = self.casts.contains_key(&node).then_some((node, 1.));
@@ -443,7 +441,7 @@ impl Accum<'_> {
             return casts;
         }
         let known = part.faded.binary_search_by_key(&node, |(node, _)| *node);
-        let known = known.map_or_else(|_| opacity(s, node), |at| Some(part.faded[at].1));
+        let known = known.map_or_else(|_| opacity(s, item), |at| Some(part.faded[at].1));
         let known = match part.varied.binary_search(&node) {
             Ok(_) => Some(known.unwrap_or(1.)),
             Err(_) => known.filter(|by| *by < 1.),
@@ -460,7 +458,7 @@ impl Accum<'_> {
         if decor.shadows.is_empty() {
             return;
         }
-        let (paint, faded) = (s.row::<Paint>(node), self.faded(s, node, within));
+        let (paint, faded) = (s.row::<Paint>(node), self.faded(s, &item.node, within));
         let (x, y) = (within.place.0 + item.node.x, within.place.1 + item.node.y);
         let rectangle = (x, y, item.node.width, item.node.height);
         if let Some(rest) = inset(s, node, rectangle) {
@@ -504,7 +502,9 @@ impl Accum<'_> {
             return true;
         }
         if self.part.top != Some(node) && self.part.posed.binary_search(&node).is_ok() {
-            let faded = self.faded(s, node, within);
+            let faded = s
+                .item(node)
+                .and_then(|item| self.faded(s, &item.node, within));
             let within = clipper(s, self.part, node);
             self.display
                 .push(Drawing::apart(node, within, faded, POSED));
@@ -550,7 +550,7 @@ impl Accum<'_> {
         } else if let Some(whole) = within.paragraph.filter(|_| is_run(s, item)) {
             self.owned.push((node, whole));
             if s.row::<Paint>(node).is_some() && !self.boxed.contains(&node) {
-                let faded = self.faded(s, node, within);
+                let faded = self.faded(s, &item.node, within);
                 self.display
                     .push(Drawing::apart(node, within.clipper, faded, RUN));
             }
@@ -565,21 +565,7 @@ impl Accum<'_> {
             let text = s.row::<Text>(node).map(|(_, text)| text.clone());
             self.draw(s, item, kind, within, text);
         }
-        inside.faded = self.translucent(s, node).or(within.faded);
-        let under = |node: &u32| self.under.contains(node);
-        if !self.under.is_empty() && item.children.iter().any(under) {
-            let mut children = item.children.to_vec();
-            children.sort_by_key(|node| match under(node) {
-                true => (0, false),
-                false => (
-                    s.row::<exact_scene::PaintOrder>(*node)
-                        .map_or(0, |(row, _)| row.rank),
-                    true,
-                ),
-            });
-            let mut children = children.into_iter();
-            return children.try_for_each(|child| self.read(s, child, inside));
-        }
+        inside.faded = self.translucent(s, &item.node).or(within.faded);
         let (mut few, mut many) = ([(0, 0); 16], Vec::new());
         match s.rank_children(&item.children, &mut few, &mut many) {
             Some(ranked) => {
@@ -643,7 +629,7 @@ impl Accum<'_> {
         if !casts.is_empty() && !(self.part.casts && self.part.top == Some(node)) {
             self.casts.insert(node, casts);
         }
-        let faded = self.faded(s, node, within);
+        let faded = self.faded(s, &item.node, within);
         self.display.push(Drawing {
             node,
             rectangle,
@@ -796,6 +782,8 @@ fn inks(s: &Snapshot, node: u32, lines: &ExglDocument) -> Vec<Ink> {
 pub const APART: &str = "a part of the page in a view of its own";
 /// [`Drawing::unread`] of the top of another part that this one shows itself.
 pub const POSED: &str = "a box that a transform moves";
+/// [`Drawing::unread`] of a transform outside the top of a part.
+pub const TRANSFORM: &str = "a transform";
 /// [`Drawing::unread`] of a run whose words are in the glyph lines of its paragraph, where the scene does
 /// not say what place it has there.
 pub const RUN: &str = "the background or border of a run of text";
@@ -888,7 +876,7 @@ fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
         ),
         (
             !own && s.row::<Transform>(node).is_some_and(|(row, _)| moved(row)),
-            "a transform",
+            TRANSFORM,
         ),
     ]
     .into_iter()
@@ -1037,23 +1025,24 @@ fn decor(_: &Snapshot, _: u32) -> (Option<Decor>, Vec<Cast>) {
 }
 
 #[cfg(exact_native)]
-fn fades(s: &Snapshot) -> bool {
-    !s.rows::<exact_scene::Effect>().is_empty()
+fn fades(s: &Snapshot, node: &Node) -> bool {
+    !s.rows::<exact_scene::Effect>().is_empty() || node.drawn_opacity(1., false) < 1.
 }
 
 #[cfg(exact_native)]
-fn opacity(s: &Snapshot, node: u32) -> Option<f32> {
-    let row = s.row::<exact_scene::Effect>(node);
-    row.map(|(row, _)| row.opacity)
+fn opacity(s: &Snapshot, node: &Node) -> Option<f32> {
+    let row = s.row::<exact_scene::Effect>(node.node).map(|(row, _)| row);
+    let (own, styled) = row.map_or((1., false), |row| (row.opacity, row.disabled_styled == 1));
+    Some(node.drawn_opacity(own, styled))
 }
 
 #[cfg(not(exact_native))]
-fn fades(_: &Snapshot) -> bool {
+fn fades(_: &Snapshot, _: &Node) -> bool {
     false
 }
 
 #[cfg(not(exact_native))]
-fn opacity(_: &Snapshot, _: u32) -> Option<f32> {
+fn opacity(_: &Snapshot, _: &Node) -> Option<f32> {
     None
 }
 
@@ -1143,8 +1132,8 @@ fn clippers(s: &Snapshot, part: Part, display: &[Drawing]) -> Vec<Clipper> {
         out.extend(new.filter_map(|node| {
             let frame = s.window_frame(node)?;
             let own = || {
-                let (r, _) = s.row::<ClipRect>(node)?;
-                Some((frame.0 + r.x, frame.1 + r.y, r.width, r.height))
+                let (x, y, width, height) = port(s, node)?;
+                Some((frame.0 + x, frame.1 + y, width, height))
             };
             Some(Clipper {
                 node,
@@ -1282,14 +1271,6 @@ pub fn read_part(s: &Snapshot, part: Part) -> Result<Read, String> {
         part,
         ..Accum::default()
     };
-    if part.pages_under {
-        let entries = s.rows::<exact_scene::Entry>().values().map(|(row, _)| row);
-        for page in entries.filter(|row| part.apart.contains(&row.node)) {
-            let around = std::iter::successors(Some(page.node), |&node| s.parent(node));
-            acc.under
-                .extend(around.take_while(|node| *node != page.outlet));
-        }
-    }
     match part.top {
         None => {
             acc.display.reserve(s.node_count());

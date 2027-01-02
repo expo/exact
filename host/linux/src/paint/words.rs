@@ -59,19 +59,13 @@ pub fn label(snapshot: &Snapshot, control: u32) -> String {
         .join(" ")
 }
 
-/// Whether `id` is a `group` inside the tree item `item`. As in a browser, the name of the item leaves out
-/// what such a group holds.
-pub fn named_apart(scene: &Snapshot, item: u32, id: u32) -> bool {
-    scene.role(id) == Some(Role::Group) && scene.role(item) == Some(Role::Treeitem)
-}
-
 /// Whether a reader goes on with the element `part` inside an element that speaks for its contents. Only a
 /// tree item holds others.
 pub fn read_apart(speaker: Option<Role>, part: Option<Role>) -> bool {
     speaker == Some(Role::Treeitem) && matches!(part, Some(Role::Treeitem | Role::Group))
 }
 
-fn words(snapshot: &Snapshot, control: u32) -> impl Iterator<Item = (u32, &str)> {
+pub(super) fn words(snapshot: &Snapshot, control: u32) -> impl Iterator<Item = (u32, &str)> {
     let mut stack = vec![control];
     core::iter::from_fn(move || loop {
         let id = stack.pop()?;

@@ -86,7 +86,7 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
         let fetch = &plan.fetches[source];
         (
             format!("requestFor({source},args)"),
-            plan.str(fetch.origin),
+            plan.fetch_place(fetch),
             super::selected(plan, fetch.pointer, "v"),
         )
     };
@@ -98,6 +98,7 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
         true,
         super::app_reply(plan, row),
         super::Marks::of(plan, plan.str(row.source)),
+        false,
     )?;
     let decode = format!("pageDecoder((v,charge,text)=>{decode})");
     Ok(format!(
@@ -130,6 +131,7 @@ pub(super) fn wire(
     app: bool,
     streams: bool,
     account: bool,
+    settle: &str,
 ) -> Checked<String> {
     if keyed {
         runtime.patch("if(!f.entries)return;",
@@ -176,6 +178,7 @@ pub(super) fn wire(
     if app {
         let login = pick(account, "entry.request.gen===accountGen&&");
         helpers.patch("/*page.login*/", login)?;
+        helpers.patch("/*page.slide*/", settle)?;
         let launch = "for(const entry of wanted)if(!entry.capability){";
         let send = "if(entry.request.pageArgs)continue;";
         runtime.after(launch, send)?;

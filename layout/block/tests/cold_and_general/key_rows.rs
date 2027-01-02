@@ -216,6 +216,105 @@ fn a_wrapping_column_keeps_the_lines_by_its_ratio_in_a_row() {
     );
 }
 
+/// A minimum in pixels that decides an item's width keeps the lines and the percentage gap by its
+/// ratio, as a width in pixels does, in a row that its own column gives the same height, and not in a
+/// higher one. A minimum below the width does not in a centred row, nor does a percentage in a row
+/// that is a line of a wrapping column. Both browsers lay it out so.
+#[test]
+fn an_item_at_its_minimum_width_keeps_the_layout_by_its_ratio() {
+    let sized = |width, height| {
+        let mut s = style(Display::Block);
+        s.size = [px(width), px(height)];
+        node(s, vec![])
+    };
+    let of_basis = |basis, minimum| {
+        let mut s = flex(FlexDirection::Column);
+        s.aspect_ratio = Some(AspectRatio::new(3., 1.));
+        s.flex_basis = px(basis);
+        s.min_size[0] = minimum;
+        s
+    };
+    let mut stretched = flex(FlexDirection::Column);
+    stretched.size = [px(51.), px(100.)];
+    let mut centred = stretched.clone();
+    centred.align_items = AlignItems::Center;
+    let last = |around: &BoxStyle, item: &BoxStyle, kids: Vec<Node>, beside| {
+        let row = vec![node(item.clone(), kids), sized(3., beside)];
+        let root = node(around.clone(), vec![node(flex(FlexDirection::Row), row)]);
+        let [cold, general, turn] = LAYOUTS.map(|solve| boxes(&solve(&root)));
+        assert_eq!(cold, general);
+        assert_eq!(turn, general);
+        general[general.len() - 2]
+    };
+    let wrapped = |around: &BoxStyle, mut item: BoxStyle, beside| {
+        item.flex_wrap = FlexWrap::Wrap;
+        let first = node(style(Display::Block), vec![sized(8., 16.)]);
+        let kids = vec![first, node(style(Display::Block), vec![])];
+        last(around, &item, kids, beside)
+    };
+    let mut at_maximum = of_basis(30., px(20.));
+    at_maximum.max_size[0] = px(20.);
+    for around in [&stretched, &centred] {
+        for item in [&of_basis(10., px(20.)), &at_maximum] {
+            assert_eq!(wrapped(around, item.clone(), 5.), [14., 0., 6., 0.]);
+            assert_eq!(wrapped(around, item.clone(), 40.), [0., 16., 20., 0.]);
+            let mut gap = item.clone();
+            gap.gap[1] = LengthValue::Percent(0.5);
+            let kids = || vec![sized(8., 4.), sized(8., 4.)];
+            assert_eq!(last(around, &gap, kids(), 5.)[1], 7.328125);
+            assert_eq!(last(around, &gap, kids(), 40.)[1], 24.);
+        }
+    }
+    let below = of_basis(20., px(0.));
+    assert_eq!(wrapped(&centred, below, 5.), [0., 16., 20., 0.]);
+    let mut lines = stretched.clone();
+    lines.flex_wrap = FlexWrap::Wrap;
+    let percentage = of_basis(10., LengthValue::Percent(0.4));
+    assert_eq!(wrapped(&lines, percentage, 5.)[..2], [0., 16.]);
+}
+
+/// An item with a ratio in it keeps the lines and the percentage gap by its own ratio too, where the
+/// row is as high as the item already. Both browsers lay it out so.
+#[test]
+fn an_item_around_a_ratio_keeps_the_lines_and_the_gap_by_its_ratio() {
+    let block = |size: [LengthValue; 2], ratio: Option<f32>, children| {
+        let mut s = style(Display::Block);
+        (s.size, s.aspect_ratio) = (size, ratio.map(|v| AspectRatio::new(v, 1.)));
+        node(s, children)
+    };
+    let auto = LengthValue::Auto;
+    let in_rows = |item: BoxStyle, children| {
+        let row = || flex(FlexDirection::Row);
+        let root = node(row(), vec![node(row(), vec![node(item, children)])]);
+        let [cold, general, turn] = LAYOUTS.map(|solve| boxes(&solve(&root)));
+        assert_eq!(cold, general);
+        assert_eq!(turn, general);
+        general
+    };
+    let mut item = flex(FlexDirection::Column);
+    (item.size[0], item.aspect_ratio) = (px(50.), Some(AspectRatio::new(1.5, 1.)));
+    // The first line is 75px high, more than the 33⅓px by the ratio.
+    let mut wraps = item.clone();
+    wraps.flex_wrap = FlexWrap::Wrap;
+    let mut first = flex(FlexDirection::Row);
+    first.size[0] = px(150.);
+    let mut grows = block([auto; 2], Some(2.), vec![]);
+    grows.0.flex_grow = 1.;
+    let first = node(first, vec![grows]);
+    let boxes = in_rows(wraps, vec![first, block([auto; 2], None, vec![])]);
+    assert_eq!(boxes[2], [0., 0., 50., 75.]);
+    assert_eq!(boxes.last(), Some(&[150., 0., 0., 0.]));
+
+    (item.size[0], item.aspect_ratio) = (px(150.), Some(AspectRatio::new(1., 1.)));
+    item.gap[1] = LengthValue::Percent(0.1);
+    let content = block([px(80.), px(40.)], None, vec![]);
+    let ratio = block([auto; 2], Some(2.), vec![content]);
+    let second = node(flex(FlexDirection::Row), vec![ratio]);
+    let boxes = in_rows(item, vec![block([auto, px(120.)], None, vec![]), second]);
+    assert_eq!(boxes[3], [0., 0., 150., 120.]);
+    assert_eq!(boxes[4], [0., 135., 150., 40.]);
+}
+
 /// A percentage gap between an item's lines follows the height by the item's ratio, 13⅓px here. The
 /// item keeps it where it is already as high as the row gets, at a percentage width too if the row
 /// has a given width. Both browsers lay it out so.

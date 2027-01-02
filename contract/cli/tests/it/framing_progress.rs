@@ -304,35 +304,45 @@ fn a_stopped_compile_keeps_the_records_before_it() {
 }
 
 /// The refusal needs neither the copies past the look ahead nor the checks after it. An error
-/// found before the limit is still reported.
+/// found before the limit is still reported, and a request in the children changes nothing.
 #[test]
 fn a_page_far_past_the_copy_limit_is_refused_after_one_expansion() {
-    let leaf = "text(\"secret words\")";
-    let pad = "  ".repeat(3 + 14);
-    let wide = format!("column:\n{}", format!("{pad}  {leaf}\n").repeat(8));
-    let source = page(14).replace(leaf, wide.trim_end()).replacen(
-        "    column:\n",
-        "    column:\n      Missing()\n",
-        1,
-    );
-    let refused = check(&source, Some("progress"));
-    assert!(!refused.status.success());
-    let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
-    let errors = answer["diagnostics"].as_array().unwrap();
-    let ids: Vec<_> = errors.iter().map(|e| e["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["syntax-unknown-component", "syntax-inline-copies"]);
-    let line = source.lines().position(|l| l == format!("{pad}column:"));
-    assert_eq!(errors[1]["line"], line.unwrap() + 1);
-    let message = errors[1]["message"].as_str().unwrap();
-    assert!(message.contains("several places: `Wrap`."), "{message}");
+    for child in ["text \"child\"", "Ask()"] {
+        let leaf = "text(\"secret words\")";
+        let pad = "  ".repeat(3 + 14);
+        let wide = format!(
+            "column:\n{pad}  {child}\n{}",
+            format!("{pad}  {leaf}\n").repeat(8)
+        );
+        let source = page(14).replace(leaf, wide.trim_end()).replacen(
+            "    column:\n",
+            "    column:\n      Missing()\n",
+            1,
+        ) + "type Name = { name: string }
+component Ask:
+  resource page = load() as shape Name
+  view:
+    text page.name
+";
+        let refused = check(&source, Some("progress"));
+        assert!(!refused.status.success());
+        let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        let errors = answer["diagnostics"].as_array().unwrap();
+        let ids: Vec<_> = errors.iter().map(|e| e["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["syntax-unknown-component", "syntax-inline-copies"]);
+        let line = source.lines().position(|l| l == format!("{pad}column:"));
+        assert_eq!(errors[1]["line"], line.unwrap() + 1);
+        let message = errors[1]["message"].as_str().unwrap();
+        assert!(message.contains("several places: `Wrap`."), "{message}");
 
-    let (records, _) = split(&refused);
-    let expansions: Vec<&Value> = records.iter().filter(|r| r["sites"].is_u64()).collect();
-    let ended = expansions.iter().filter(|r| !r["expanded"].is_null());
-    assert_eq!(ended.count(), 1, "{records:?}");
-    assert!(expansions
-        .iter()
-        .all(|r| r["sites"].as_u64() <= Some(8_192)));
+        let (records, _) = split(&refused);
+        let expansions: Vec<&Value> = records.iter().filter(|r| r["sites"].is_u64()).collect();
+        let ended = expansions.iter().filter(|r| !r["expanded"].is_null());
+        assert_eq!(ended.count(), 1, "{records:?}");
+        assert!(expansions
+            .iter()
+            .all(|r| r["sites"].as_u64() <= Some(8_192)));
+    }
 }
 
 /// An app that passes through every phase of the compiler. Its arm for another platform makes a
@@ -630,4 +640,580 @@ component Card(value: string):
         .output()
         .unwrap();
     assert_eq!(twice.status.code(), Some(2), "{twice:?}");
+}
+
+/// The slot holds a second call, so counting the controls alone would miss a copied fill.
+#[test]
+fn settled_controls_expand_like_two_single_site_components() {
+    let build = |split_controls: bool| {
+        let mut source = String::from(
+            "component App:\n  state n = 0\n  action tap:\n    n = n + 1\n  view:\n    column:\n      text n.toString()\n",
+        );
+        for i in 0..200 {
+            let call = match (split_controls, i % 2) {
+                (true, 0) => "Open(act=tap)",
+                (true, _) => "Pick(act=tap)",
+                (false, 0) => "Control(kind=\"link\", act=tap)",
+                (false, _) => "Control(kind=\"button\", act=tap)",
+            };
+            source += &format!("      {call}:\n        Caption(label=\"item {i}\")\n");
+        }
+        source += r#"component Caption(label: string):
+  view:
+    row role="group" aria-label=label:
+      text label
+"#;
+        source += if split_controls {
+            r#"component Open(act: action()):
+  slot
+  view:
+    link href="/help":
+      children
+component Pick(act: action()):
+  slot
+  view:
+    button press=act:
+      children
+"#
+        } else {
+            r#"component Control(kind: enum<"link", "button">, act: action()):
+  slot
+  view:
+    if kind == "link":
+      link href="/help":
+        children
+    else:
+      button press=act:
+        children
+"#
+        };
+        let app = Folder::app(&[("app.contract", &source)]);
+        let output = contract(
+            app.parent().unwrap(),
+            &["build", "app.contract", "--target", "web"],
+        )
+        .args(["--json", "-o", "app.plan", "--progress"])
+        .output()
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let sites: Vec<_> = records
+            .iter()
+            .filter(|r| r["expanded"] == "App")
+            .map(|r| r["sites"].as_u64().unwrap())
+            .collect();
+        let nodes = |phase: &str| {
+            records
+                .iter()
+                .filter(|r| r["ended"] == phase)
+                .filter_map(|r| r["nodes"].as_u64())
+                .collect::<Vec<_>>()
+        };
+        (sites, nodes("check"), nodes("lower"))
+    };
+    let split = build(true);
+    assert_eq!(split, (vec![602, 402], vec![602], vec![404]));
+    assert_eq!(build(false), split);
+}
+
+#[test]
+fn progress_counts_who_decides_a_branch_that_still_copies_its_fill() {
+    let source = r#"component App:
+  state open = false
+  view:
+    column:
+      Outer(show=open):
+        Frame(wide=true):
+          text "one"
+        Frame(wide=false):
+          text "two"
+      Frame(wide=open):
+        text "three"
+component Frame(wide: bool):
+  slot
+  view:
+    if wide:
+      row:
+        text "wide"
+        children
+    else:
+      column:
+        children
+component Outer(show: bool):
+  slot
+  view:
+    if show:
+      row:
+        children
+    else:
+      column:
+        children
+"#;
+    let output = check(source, Some("progress"));
+    assert!(output.status.success(), "{output:?}");
+    let (records, _) = split(&output);
+    let first = records.iter().find(|r| r["expanded"] == "App").unwrap();
+    assert!(!first["fills"].as_array().unwrap().is_empty());
+    let branch = &first["branches"][0];
+    assert_eq!(branch["name"], "Frame");
+    assert!(first["held"].as_u64().unwrap() < first["sites"].as_u64().unwrap());
+    assert_eq!(branch["line"], 15);
+    assert_eq!(branch["callers"], 5);
+    assert_eq!(branch["settled"], 4);
+    // The settled calls share one copy of their text. Only the live one can show either place.
+    assert_eq!(branch["kept"], 1);
+    assert!(branch["hint"].as_str().unwrap().contains("two components"));
+    assert_eq!(output.stdout, check(source, None).stdout);
+}
+
+fn web_build(source: &str) -> Vec<Value> {
+    let app = App::new();
+    app.write("app.contract", source);
+    let output = contract(
+        &app.0,
+        &["build", "app.contract", "--target", "web", "--dev"],
+    )
+    .args(["--json", "-o", "app.plan", "--progress"])
+    .output()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    split(&output).0
+}
+
+#[test]
+fn finish_skips_a_text_suffix_and_shares_equal_image_calls() {
+    let source = r#"fn suffix() -> string = ".svg"
+component App:
+  view:
+    column:
+      text suffix()
+"#;
+    let records = web_build(source);
+    assert_eq!(only(&records, "phase", "svg_images")["trace"], 0);
+    let finish = records.iter().skip_while(|r| r["phase"] != "finish");
+    assert!(finish.clone().next().is_some());
+    assert!(!finish
+        .take_while(|r| r["ended"] != "finish")
+        .any(|r| r["expand"].is_string()));
+
+    // Enough calls to share even after the first 8,192 sites.
+    let calls = "      Photo(path=\"assets/picture.svg\")\n".repeat(3_000);
+    let records = web_build(&format!(
+        "{source}{calls}component Photo(path: string):
+  view:
+    column:
+      image path alt=\"\"
+      text \"photo\"
+      text \"caption\"
+"
+    ));
+    assert_eq!(only(&records, "phase", "svg_images")["trace"], 1);
+    let mut trace = records.iter().skip_while(|r| r["phase"] != "svg_images");
+    let root = trace.find(|r| r["expanded"] == "App").unwrap();
+    assert!(
+        root["held"].as_u64().unwrap() < root["sites"].as_u64().unwrap(),
+        "{root}"
+    );
+    assert_eq!(
+        trace.find(|r| r["ended"] == "svg_images").unwrap()["paths"],
+        1
+    );
+}
+
+#[test]
+fn selecting_a_nested_status_again_keeps_the_root() {
+    let records = web_build(
+        r#"component App:
+  state shade = "red"
+  view:
+    column:
+      Card()
+      Card()
+      Outer(tint=shade)
+      Outer(tint=shade)
+      Mark(tint="red")
+      Mark(tint="blue")
+component Card:
+  view:
+    column:
+      Badge()
+component Badge:
+  view:
+    row role="status":
+      text "Loading"
+component Outer(tint: string):
+  view:
+    column:
+      Mark(tint=tint)
+component Mark(tint: string):
+  view:
+    svg width=16 height=16 viewBox="0 0 24 24" color=tint:
+      path d="M2 2h20v20H2z" fill="currentColor"
+"#,
+    );
+    let admission = records
+        .iter()
+        .skip_while(|r| r["phase"] != "admit")
+        .take_while(|r| r["ended"] != "admit");
+    // Inlining Badge changes only Card. Inlining Outer changes the page,
+    // as does selecting just the two Mark calls with literal colors.
+    let roots: Vec<_> = admission
+        .filter(|r| r["expanded"] == "App")
+        .map(|r| r["sites"].as_u64().unwrap())
+        .collect();
+    assert_eq!(roots, [1, 3, 7]);
+    assert_eq!(only(&records, "ended", "lower")["component_uses"], 4);
+}
+
+fn layouts(tabs: usize, cards: usize, live: usize) -> String {
+    let mut source = String::from(
+        r#"routes nav:
+  home "/" Home
+  help "/help" Help
+component App:
+  view:
+    main:
+      outlet
+component Help:
+  view:
+    text "Help"
+component Home:
+  state kind = "standard"
+  state count = 0
+  action tap:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+"#,
+    );
+    for i in 0..tabs {
+        let variant = if i >= tabs - live {
+            "kind"
+        } else {
+            [
+                r#""scrollable""#,
+                r#""scrollable""#,
+                r#""standard""#,
+                r#""full""#,
+            ][i % 4]
+        };
+        let compact = i % 2 == 0;
+        source += &format!(
+            r#"      Tabs(variant={variant}, compact={compact}):
+        link href="/help":
+          text "Tab {i}"
+"#
+        );
+    }
+    for i in 0..cards {
+        let variant = ["link", "button", "surface"][i % 3];
+        let href = if i % 3 == 0 {
+            r#"some("/help")"#
+        } else {
+            "none"
+        };
+        source += &format!(
+            r#"      Card(loading=false, variant="{variant}", href={href}, onPress=tap):
+        row:
+          text "Card {i}"
+"#
+        );
+    }
+    source
+        + r#"style Small:
+  padding=4
+  gap=2
+style Roll:
+  padding=8
+  overflow-x="auto"
+style Standard:
+  padding=12
+  display="flex"
+style Full:
+  padding=16
+  width="100%"
+component Tabs(variant: string, compact: bool):
+  slot
+  view:
+    if variant == "scrollable" && compact:
+      view class=Small:
+        children
+    elif variant == "scrollable":
+      view class=Roll:
+        children
+    elif variant == "standard":
+      view class=Standard:
+        children
+    else:
+      view class=Full:
+        children
+style Surface:
+  padding=12
+  border-radius=4
+component Card(loading: bool, variant: string, href: string?, onPress: action()):
+  slot
+  view:
+    if loading:
+      view height=16
+    elif variant == "link":
+      link href=(href ?? "/"):
+        children
+    elif variant == "button":
+      button press=onPress:
+        children
+    else:
+      view class=Surface:
+        children
+"#
+}
+
+#[test]
+fn settled_layouts_expand_only_the_chosen_outlet() {
+    let run = |src: &str| {
+        let output = check(src, Some("progress"));
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let first = records
+            .into_iter()
+            .find(|r| r["expanded"] == "App")
+            .unwrap();
+        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+        (first, answer)
+    };
+    for (name, source, counts) in [
+        ("Tabs", layouts(51, 0, 0), (772, 466)),
+        ("Card", layouts(0, 18, 0), (241, 169)),
+    ] {
+        let (first, _) = run(&source);
+        assert_eq!(first["sites"], counts.0, "{name}: {first}");
+        assert_eq!(first["held"], counts.1, "{name}: {first}");
+        assert!(
+            first["branches"].as_array().unwrap().is_empty(),
+            "{name}: {first}"
+        );
+    }
+    let (first, answer) = run(&layouts(53, 18, 2));
+    assert_eq!(first["sites"], 1036);
+    assert_eq!(first["held"], 646);
+    let branches = first["branches"].as_array().unwrap();
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0]["name"], "Tabs");
+    assert_eq!(branches[0]["callers"], 53);
+    assert_eq!(branches[0]["settled"], 51);
+    assert_eq!(branches[0]["kept"], 2);
+    let ids: Vec<_> = answer["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["id"])
+        .collect();
+    assert_eq!(ids, ["lower-width-padding", "lower-flex-on-block"]);
+}
+
+/// 53 calls of a tab layout around a button that holds `label`. The last two read the layout from
+/// state.
+fn buttons(call: &str, label: &str) -> String {
+    let mut source = String::from(
+        r#"component App:
+  state n = 0
+  state selected = "a"
+  action tap:
+    n = n + 1
+  view:
+    column:
+      text n.toString()
+"#,
+    );
+    for i in 0..53 {
+        let mode = [r#""a""#, r#""b""#, r#""c""#, r#""d""#][i % 4];
+        let mode = if i < 51 { mode } else { "selected" };
+        let call = call.replace("MODE", mode);
+        source += &format!("      {call}:\n        button press=tap:\n          {label}\n");
+    }
+    source
+        + r#"style Box0:
+  padding=4
+style Box1:
+  padding=8
+style Box2:
+  padding=12
+style Box3:
+  padding=16
+component Wrap(mode: string):
+  slot
+  view:
+    if mode == "a":
+      view class=Box0:
+        children
+    elif mode == "b":
+      view class=Box1:
+        children
+    elif mode == "c":
+      view class=Box2:
+        children
+    else:
+      view class=Box3:
+        children
+component Pass(mode: string):
+  slot
+  view:
+    Wrap(mode=mode):
+      children
+component Label:
+  view:
+    text "Label"
+component Title(of: string):
+  derive shown = of + "!"
+  view:
+    text shown
+component Switch:
+  state on = true
+  view:
+    text (on ? "on" : "off")
+component Asks:
+  resource badge = load() as shape Badge
+  view:
+    text badge.name
+component Sends:
+  mutation saved as shape Badge
+  action save:
+    send saved = load()
+  view:
+    text (pending(saved) ? "Saving" : "Save")
+component Ticks:
+  state n = 0
+  action add:
+    n = n + 1
+  task count mount:
+    every(1000, add)
+  view:
+    text n.toString()
+component Named:
+  derive target = localId("label")
+  view:
+    text "Label" id=target
+type Badge = {
+  name: string,
+}
+"#
+}
+
+/// A component in the children costs what its view costs written there, in a wrapper that forwards
+/// them too. So does one that asks, sends, runs a task or names an element.
+#[test]
+fn settled_layouts_expand_a_component_in_their_children_once() {
+    let first = |call: &str, label: &str| {
+        let output = check(&buttons(call, label), Some("progress"));
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let first = records.into_iter().find(|r| r["expanded"] == "App");
+        let first = first.unwrap();
+        let [wrap] = &first["branches"].as_array().unwrap()[..] else {
+            panic!("{first}");
+        };
+        let counts = ["callers", "settled", "kept"].map(|count| wrap[count].as_u64().unwrap());
+        assert_eq!(counts, [53, 51, 2], "{call} {label}: {first}");
+        ["sites", "held"].map(|count| first[count].as_u64().unwrap())
+    };
+    for call in ["Wrap(mode=MODE)", "Pass(mode=MODE)"] {
+        for label in [
+            r#"text "Label""#,
+            "Label()",
+            r#"Title(of="Label")"#,
+            "Switch()",
+            "Asks()",
+            "Sends()",
+            "Ticks()",
+            "Named()",
+        ] {
+            assert_eq!(first(call, label), [797, 479], "{call} {label}");
+        }
+    }
+}
+
+/// One card is too few calls for a shared definition. The page is then lowered from the nodes
+/// that were checked, and expanded once more without the other arms.
+#[test]
+fn a_settled_layout_needs_no_second_expansion_to_lower() {
+    let output = check(&layouts(0, 1, 0), Some("progress"));
+    assert!(output.status.success(), "{output:?}");
+    let (records, _) = split(&output);
+    let expanded = records.iter().filter(|r| r["expanded"] == "App");
+    let counts: Vec<_> = expanded.map(|r| (&r["sites"], &r["held"])).collect();
+    assert_eq!(counts.len(), 2, "{counts:?}");
+    assert_eq!(*counts[0].0, 20);
+    assert_eq!(*counts[0].1, 16);
+}
+
+/// The ordinary check expands every outlet. The first pass of compilation
+/// can share the chosen one, including when the publisher refuses a class.
+#[test]
+fn checking_a_settled_layout_agrees_with_publication() {
+    use contract_lower::{lower_all, tags::style, Profile};
+    let mut seed = 37_u32;
+    let mut next = |bound| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 16) as usize % bound
+    };
+    for case in 0..32 {
+        let mut source = layouts(1 + next(4), 1 + next(4), next(2));
+        for class in ["Small", "Roll", "Standard", "Full", "Surface"] {
+            let tag = ["view", "column", "row"][next(3)];
+            source = source.replace(
+                &format!("view class={class}"),
+                &format!("{tag} class={class}"),
+            );
+        }
+        let change = match case % 4 {
+            0 => ("view height=16", "view height=-1"),
+            1 => ("class=Full", "class=Missing"),
+            2 => ("loading=false", "loading=true"),
+            _ => ("compact=true", "compact=false"),
+        };
+        source = source.replace(change.0, change.1);
+        for text in ["Tab", "Card"] {
+            for i in 0..4 {
+                let label = [
+                    format!(r#"text "{text} {i}""#),
+                    "Label()".into(),
+                    format!(r#"Title(of="{text} {i}")"#),
+                    "Switch()".into(),
+                    ["Sends()", "Named()"][next(2)].into(),
+                    "Tabs(variant=\"full\", compact=false):\n            Label()".into(),
+                ];
+                source = source.replace(&format!(r#"text "{text} {i}""#), &label[next(6)]);
+            }
+        }
+        source += &buttons("", "")[buttons("", "").find("component Label").unwrap()..];
+        let file = contract_syntax::parse(&source).unwrap();
+        let compile = |shared| {
+            let checked = if shared {
+                contract_types::check_all_with_holes(&file, true, style, None).0
+            } else {
+                contract_types::check_all(&file, true, style, None)
+            }
+            .unwrap();
+            let analysis = contract_analyze::check(&checked).unwrap();
+            let mut warnings = Vec::new();
+            let plan = lower_all(
+                &checked,
+                &analysis,
+                None,
+                true,
+                Profile::Web,
+                Some(&mut warnings),
+            )
+            .map(|(plan, _)| plan.encode());
+            (plan, warnings)
+        };
+        let full = compile(false);
+        assert_eq!(full.0.is_ok(), case % 4 >= 2, "{source}");
+        let shared = compile(true);
+        assert!(shared == full, "case {case}\n{source}");
+    }
 }

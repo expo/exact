@@ -7,6 +7,7 @@ use exact_scene::{flag, state, Authored, Role, Text};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+mod control;
 mod frame;
 mod input;
 pub(super) mod intersect;
@@ -14,147 +15,18 @@ pub(super) mod lines;
 mod project;
 pub(super) mod sizes;
 pub(super) use crate::host::motion_ends::Ended;
+pub(super) use control::{Background, Control, Inner, Modal};
 #[cfg(feature = "app-code")]
 pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
 pub(super) use input::End;
 use input::Visits;
-pub(super) use input::{watch_parent, Action, Around, Interactions, Jump, Port, Receipt, Target};
+pub(super) use input::{
+    watch_parent, Action, Around, Found, Interactions, Jump, Port, Receipt, Target,
+};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};
-
-#[cfg(feature = "providers")]
-impl Control {
-    pub fn child_data(&self) -> Result<(&str, &str), String> {
-        self.child
-            .as_deref()
-            .and_then(|data| data.split_once('\0'))
-            .ok_or_else(|| "invalid Linux view payload".into())
-    }
-}
-
-pub(super) struct Control {
-    pub palette: paint::Palette,
-    pub around: Option<Box<Around>>,
-    #[cfg(feature = "providers")]
-    child: Option<String>,
-    #[cfg(feature = "commands")]
-    pub picker: Option<std::sync::Arc<exact_core_engine::forms::Picker>>,
-    #[cfg(feature = "commands")]
-    pub files: Option<exact_core_engine::forms::FileInput>,
-    #[cfg(feature = "commands")]
-    pub form: Option<Box<forms::Form>>,
-    #[cfg(feature = "commands")]
-    pub choices: Option<std::sync::Arc<exact_core_engine::forms::Choices>>,
-    #[cfg(feature = "transfers")]
-    pub transfer: Option<Box<drag::Site>>,
-    #[cfg(feature = "reader")]
-    pub document: Option<Box<reader::Packet>>,
-    #[cfg(feature = "surfaces")]
-    pub drawn: Option<Box<surface::Packet>>,
-    #[cfg(feature = "videos")]
-    pub video: Option<Box<video::Packet>>,
-    #[cfg(feature = "showcase")]
-    pub region: Option<Box<regions::Packet>>,
-    pub port: Option<Port>,
-    pub sticky: Option<scroll::Sticky>,
-    /// It stays in place while the window's own content scrolls.
-    pub pinned: bool,
-    pub material: Option<u32>,
-    pub background: Option<exact_scene::Paint>,
-    pub row: Option<lines::Row>,
-    /// For a presenter that composes every box, and for GTK text areas.
-    pub inner: Option<Box<Inner>>,
-    /// The width its text was measured with, before it moved to whole pixels.
-    #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
-    pub span: f32,
-    pub target: Target,
-    pub kind: Kind,
-    pub rect: Rect,
-    pub enabled: bool,
-    pub title: String,
-    pub runs: Vec<text::Run>,
-    /// The lines of a text, as layout placed them.
-    #[cfg(feature = "uniform")]
-    pub words: String,
-    pub name: String,
-    /// The text of the elements in `aria-describedby`.
-    pub description: String,
-    pub meta: exact_core_engine::TerminalNodeMeta,
-    pub motion: Option<Box<motion::Motion>>,
-    pub hover: Option<Box<native::hover::Hover>>,
-    /// What moves inside can leave this box without being cut off.
-    pub spills: bool,
-    /// Its opacity is below 1 or can change, so its widget draws it and its contents as one.
-    pub fades: bool,
-    pub menu: Option<Box<layers::Command>>,
-    #[cfg(all(feature = "commands", feature = "origin"))]
-    pub link: Option<std::sync::Arc<origin::links::Link>>,
-    pub handle: Option<Box<height::Handle>>,
-    pub role: Role,
-    /// The role that the author wrote. A link keeps it for the keys of the grid around it.
-    pub written: Role,
-    /// The keys that Exact supplies in a toolbar or a grid. A listbox or a tree has `items` too.
-    pub keys: Option<exact_core_engine::recovery::GroupKeys>,
-    pub items: Option<std::sync::Arc<crate::focus_group::Choices>>,
-    pub state: u32,
-    pub value: u32,
-    pub symbol: Option<&'static str>,
-    /// The line runs right to left, so a theme icon that points along it is mirrored.
-    pub rtl: bool,
-    pub graphic: Option<vector::Graphic>,
-    pub photo: Option<raster::Photo>,
-    pub multiline: bool,
-    pub hidden: bool,
-    /// A button with `aria-actions`.
-    pub acts: bool,
-    pub parent: Option<Target>,
-    pub group: bool,
-    pub passive: bool,
-    /// A text in a button that the app leaves to the pointer. A press on it is the button's.
-    pub in_button: bool,
-    pub modal: bool,
-    #[cfg(feature = "custom-sidebar")]
-    pub sidebar: bool,
-    pub font: Option<f32>,
-    pub ink: Option<u32>,
-    pub language: exact_schema::Language,
-    pub style: Option<exact_scene::TextStyle>,
-}
-
-/// Where a box shows its content, as whole-pixel or authored insets from its
-/// top, right, bottom and left edges.
-#[derive(Clone, PartialEq, Default)]
-pub(super) struct Inner {
-    pub parts: inline::Parts,
-    /// The border of a box that clips what it contains, or of a field that clips its hint.
-    pub clip: Option<[i32; 4]>,
-    /// The padding and border around the box's own text.
-    pub text: [f32; 4],
-}
-
-pub(super) struct Modal {
-    pub target: Target,
-    pub dark: bool,
-    pub opacity: f32,
-    pub motion: Option<Box<motion::Motion>>,
-    pub veil: Option<u32>,
-    pub material: Option<u32>,
-    pub radius: f32,
-    pub title: String,
-    pub rect: Rect,
-    pub alert: bool,
-    /// Where the focus can go when the dialog opens, the best first. Only its first frame says.
-    pub stops: Option<Vec<Target>>,
-    /// What the dialog itself hears.
-    pub meta: Box<exact_core_engine::TerminalNodeMeta>,
-}
-
-pub(super) enum Background {
-    Pixels(Vec<u8>),
-    Fills(std::sync::Arc<[paint::Quad]>),
-}
 
 mod live;
 use live::{limit_fills, next_ground, LiveRegions, ShownGround, MAX_MOVING};
@@ -163,6 +35,8 @@ use live::{limit_fills, next_ground, LiveRegions, ShownGround, MAX_MOVING};
 #[path = "../../tests/desktop/projection.rs"]
 pub(super) mod tests;
 
+mod returning;
+pub(super) use returning::Keeps;
 mod start;
 #[cfg(feature = "facts")]
 pub(super) use start::work_session;
@@ -196,6 +70,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(feature = "event-streams")]
             streams: _,
         settings,
+        mut record,
         entry: _,
         mut seen,
         input,
@@ -214,7 +89,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
 ) -> Result<(), String> {
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
-    let drain_on_close = drain_on_close || settings.as_ref().is_some_and(|s| s.has_settings());
+    let saves = settings.as_ref().is_some_and(|s| s.has_settings()) || record.is_some();
+    let drain_on_close = drain_on_close || saves;
     let read_only = settings.is_some_and(|s| !s.writable());
     let mut live = LiveRegions::default();
     #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
@@ -288,11 +164,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(feature = "videos")]
         let mut fence = video::Fence::default();
         #[cfg(feature = "surfaces")]
-        let mut drawn = surface::Told::default();
+        let mut drawn = surface::Told::new(&ends);
         let mut edit = 0;
         let mut previous = None;
         let mut activated = false;
         let mut changed = false;
+        // The person closed the window in this pass, or quit the app.
+        let mut close_requested = false;
         // When the pictures that came are due at the latest, and when the last frame was.
         let mut pictures = (None::<f64>, 0.);
         let mut moved = intersect::Moved::default();
@@ -355,11 +233,21 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             #[cfg(feature = "web-links")]
             host.take_links().into_iter().for_each(&open_web);
+            let asked_to_close = std::mem::take(&mut close_requested);
             if host.take_close() {
+                #[cfg(feature = "commands")]
+                if let Some(port) = &mut port {
+                    port.leave();
+                }
                 let _ = frames.unbounded_send(Ok(Frame {
                     closes: true,
                     ..Default::default()
                 }));
+            } else if asked_to_close {
+                #[cfg(all(feature = "commands", feature = "tray"))]
+                if let Some(port) = &port {
+                    port.stay();
+                }
             }
             let motions = host.take_motions();
             if !motions.is_empty() {
@@ -453,6 +341,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
+            }
+            if let Some(record) = &mut record {
+                returning::follow(host, record)?;
             }
             if MOTION && pending.is_none() && queued.is_empty() {
                 host.advance_height(clock())?;
@@ -713,12 +604,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         exact_core_plan::visibility::outlasts_hidden(surface.engine.plan())
                     });
                 let observed = watch.hears(surface.engine);
-                let (has_details, has_actions, has_active) = *detailed.get_or_insert_with(|| {
-                    let plan = surface.engine.plan();
-                    use exact_core_plan::{access_actions, access_details, active_descendants};
-                    let active = active_descendants(plan);
-                    (access_details(plan), access_actions(plan), active)
-                });
+                let (has_details, has_actions, has_active, apart) =
+                    *detailed.get_or_insert_with(|| {
+                        let plan = surface.engine.plan();
+                        use exact_core_plan::{access_actions, access_details, active_descendants};
+                        let active = active_descendants(plan);
+                        let apart = cfg!(feature = "commands") && api::opens_windows(plan);
+                        (access_details(plan), access_actions(plan), active, apart)
+                    });
                 let mut fills = Vec::new();
                 let (staged, controls, mut dialog) = project::<MOTION>(
                     &mut fills,
@@ -751,6 +644,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         observed,
                         nests,
                         acts: has_actions,
+                        apart,
                         drawings,
                         photos,
                         #[cfg(feature = "videos")]
@@ -895,6 +789,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     back: (dialog.is_some() || surface.nav.back).then_some(active),
                     dialog,
                     palette,
+                    pin: appearance::pinned(surface.engine.app_scheme()),
                     edit,
                     receipt,
                     blur: host.blur(),
@@ -916,10 +811,15 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 pending = Some((staged, sizes, outcomes, palette, next));
             }
             #[cfg(feature = "surfaces")]
-            if let Some(frame) = drawn.turn(host, palette, !can_stage && pending.is_some()) {
+            if let Some(frame) = drawn.turn(host, palette, !can_stage && pending.is_some())? {
                 if frames.unbounded_send(Ok(frame)).is_err() {
                     return Ok(());
                 }
+            }
+            // A model that failed changed the page after it was staged.
+            #[cfg(feature = "surface-models")]
+            if can_stage && pending.is_none() && host.stale() {
+                continue;
             }
             #[cfg(feature = "app-code")]
             if (stream_showed || host.has_pending_latest_streams()) && !stream_frame_requested {
@@ -1018,8 +918,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 #[cfg(feature = "surfaces")]
-                Action::Drawn(_) => {
-                    host.input(action)?;
+                Action::Drawn(event) => {
+                    drawn.hear(host, event)?;
                     continue;
                 }
                 #[cfg(all(feature = "videos", feature = "account"))]
@@ -1059,8 +959,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 #[cfg(feature = "commands")]
-                Action::Open(..) => {
-                    host.input(action)?;
+                Action::Open(at, ref url) => {
+                    if port.as_ref().is_none_or(|port| port.take(at, url)) {
+                        host.input(action)?;
+                    }
                     continue;
                 }
                 #[cfg(feature = "tray")]
@@ -1190,12 +1092,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             if matches!(action, Action::RequestClose) {
                 host.input(action)?;
-                changed = true;
+                (changed, close_requested) = (true, true);
                 continue;
             }
             if let Action::KeyUp(stroke) = action {
                 if let Some(release) = downs.release(stroke) {
-                    host.input(release)?;
+                    host.input(Action::Release(release))?;
                 }
                 continue;
             }
@@ -1204,7 +1106,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     // This release can itself stage a frame that will never paint.
                     flushing = true;
                     queued.push_front(action);
-                    host.input(release)?;
+                    host.input(Action::Release(release))?;
                 }
                 continue;
             }
@@ -1293,7 +1195,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scroll(t, _) | Action::Hover(t, ..) if live(*t) => {}
+                Action::Scroll(t, _)
+                | Action::Hover(t, ..)
+                | Action::Reach(t, ..)
+                | Action::Enter(t, _)
+                    if live(*t) => {}
                 Action::Hover(t, None, _) if ends(*t) => {}
                 #[cfg(feature = "context-menus")]
                 Action::Context(t, ..) if live(*t) => {}
@@ -1335,7 +1241,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         // The field can become secure while GTK waits for a frame.
                         Some((id, _)) if companion.node(*id).is_some_and(|m| m.secure) => {
                             if let Action::Key(.., answer) = action {
-                                let _ = answer.send(false);
+                                let _ = answer.send(keydown::Answer::Goes);
                             }
                             continue;
                         }
@@ -1348,14 +1254,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if let Some(release) = downs.press(*focus, dialog, key) {
                         // The release can change the page. Check the repeat again after it.
                         queued.push_front(action);
-                        host.input(release)?;
+                        host.input(Action::Release(release))?;
                         continue;
                     }
                 }
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 Action::Link(t, _)
                     if surface.collection_modal.is_some()
-                        && matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) =>
+                        && input::takes_press(&surface, *t, shown(*t)) =>
                 {
                     host.input(action)?;
                     activated = true;
@@ -1368,6 +1274,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
+                #[cfg(feature = "commands")]
+                Action::Apart(t) if input::takes_press(&surface, *t, shown(*t)) => {}
+                Action::Choice(t, ..) if live(*t) => changed = true,
                 Action::Spin(t, to) if live(*t) => {
                     input::spin(host, *t, *to)?;
                     continue;
@@ -1476,6 +1385,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         }
         break result;
     };
+    if let Some(record) = &mut record {
+        returning::end(&host, record);
+    }
     let finish = host.finish(
         &events,
         #[cfg(feature = "commands")]

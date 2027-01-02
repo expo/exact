@@ -1,7 +1,53 @@
 //! The names, slots and frames that a scope gives to the script inside it.
 use super::*;
 
+// Shorter texts stay, so that two conditions which read the same values still compare equal.
+pub(super) const NAMED: usize = 256;
+
 impl Scope {
+    /// A probe whose caller reads the alternatives and drops the script.
+    pub(crate) fn unprinted(mut self) -> Self {
+        self.unprinted = true;
+        self
+    }
+
+    fn drops_script(&self) -> bool {
+        (self.unprinted || self.validate_only) && self.budget.is_some()
+    }
+
+    /// Whether [`Scope::shorten`] changes this value.
+    pub(super) fn shortens(&self, value: &Entry) -> bool {
+        let length = if self.drops_script() {
+            value.longest()
+        } else if self.string_choices {
+            value.condition_identity().len()
+        } else {
+            return false;
+        };
+        length > NAMED && !value.pure_known()
+    }
+
+    /// Without this, a derive or local that reads the one before it twice doubles its text and
+    /// its key at each link. Every long value of a probe passes here, so that a condition gets
+    /// the same name in a derive and written out. A script that is printed keeps its text.
+    pub(super) fn shorten(&self, value: &mut Entry) {
+        if !self.shortens(value) {
+            return;
+        }
+        let name = |text: &mut String| {
+            if text.len() > NAMED {
+                *text = format!("${}", crate::chunk_api::digest(text.as_bytes()));
+            }
+        };
+        if !self.drops_script() {
+            name(value.condition_key.get_or_insert_with(|| value.js.clone()));
+            return;
+        }
+        name(&mut value.js);
+        value.condition_key.as_mut().map(name);
+        value.const_literal = false;
+    }
+
     /// The scope of an action that this one names. It has neither this action's event nor its arguments.
     pub(crate) fn for_another_action(&self) -> Self {
         Self {
@@ -10,6 +56,26 @@ impl Scope {
             command_args: None,
             callback_event: false,
             ..self.clone()
+        }
+    }
+
+    /// The scope of a derive's own function, which prints the same for every reader.
+    pub(super) fn derive_function(&self) -> Self {
+        Self {
+            in_derive_function: true,
+            shares_fns: true,
+            ordered: self.ordered,
+            turns: self.turns,
+            gesture: self.gesture,
+            initializing: self.initializing,
+            flat: self.flat,
+            instances: self.instances,
+            qualified_keys: self.qualified_keys,
+            guarded_resource: self.guarded_resource,
+            component_def: self.component_def,
+            frames: self.frames.clone(),
+            shift: self.shift,
+            ..Self::default()
         }
     }
 

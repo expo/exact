@@ -23,6 +23,7 @@ use ibex_vm::Vm;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -78,6 +79,7 @@ pub(crate) fn carrier_error_js(vm: &mut Vm, error: CarrierError) -> JsValue {
 #[derive(Clone)]
 struct HttpBinding {
     carrier: Arc<ExactHttpCarrier>,
+    waited: Option<Arc<AtomicBool>>,
     files: Result<upload::Read, &'static str>,
     replies: Result<download::Read, &'static str>,
 }
@@ -113,31 +115,32 @@ impl CapSecResolver {
         self.attach_http(backend, None)
     }
 
-    /// Like [`Self::with_http`], but a request leaves only while `armed` is set. The host sets
-    /// it for the duration of a declared operation, so evaluating the module or calling any
-    /// other export sends nothing.
-    pub fn with_gated_http(
+    /// Like [`Self::with_http`], but a request leaves only while the gate is armed. The host
+    /// arms it for the duration of a declared operation, so evaluating the module or calling
+    /// any other export sends nothing.
+    pub(crate) fn with_gated_http(
         self,
         backend: Arc<dyn JsHttpTransport>,
-        armed: Arc<std::sync::atomic::AtomicBool>,
+        gate: &crate::CallGate,
     ) -> Self {
-        self.attach_http(backend, Some(armed))
+        self.attach_http(backend, Some(gate))
     }
 
     fn attach_http(
         mut self,
         backend: Arc<dyn JsHttpTransport>,
-        armed: Option<Arc<std::sync::atomic::AtomicBool>>,
+        gate: Option<&crate::CallGate>,
     ) -> Self {
         let files = backend.file_bodies();
         let replies = backend.file_replies();
         let carrier = ExactHttpCarrier::new(self.session.clone(), backend);
-        let carrier = match armed {
-            Some(armed) => carrier.gated(armed),
+        let carrier = match gate {
+            Some(gate) => carrier.gated(gate.armed.clone()),
             None => carrier,
         };
         self.http = Some(HttpBinding {
             carrier: Arc::new(carrier),
+            waited: gate.map(|gate| gate.waited.clone()),
             files,
             replies,
         });
@@ -186,13 +189,17 @@ impl CapSecResolver {
             .mint_host_cap(
                 "exact:http.fetch",
                 Box::new(move |vm, _this, args| {
+                    // Set before the request, so a failure or a refusal ends the press too.
+                    if let Some(waited) = &binding.waited {
+                        waited.store(true, Ordering::Relaxed);
+                    }
                     let Some(url) = args.first().copied().and_then(|v| js_str(vm, v)) else {
                         return Err(vm.make_type_error("http.fetch(url, method?) requires a URL"));
                     };
                     if let Some(options) = args.get(1).copied().filter(|v| v.is_object()) {
                         let url = url.into_owned();
                         let (method, headers, body, to) =
-                            http_options(vm, options, binding.files, binding.replies)?;
+                            http_options(vm, options, binding.files, binding.replies, false)?;
                         let limit = http_headroom(vm);
                         let began = Instant::now();
                         let answer = binding
@@ -475,6 +482,7 @@ pub(crate) fn http_options(
     options: JsValue,
     files: Result<upload::Read, &str>,
     replies: Result<download::Read, &str>,
+    timed: bool,
 ) -> Result<HttpOptions, JsValue> {
     use ibex_seam::views::ArrayView;
     let mut scope = vm.root_scope();
@@ -513,6 +521,11 @@ pub(crate) fn http_options(
         Ok(read) => Some(read(vm, to, &method)?),
         Err(why) => return Err(vm.make_type_error(why)),
     };
+    // The actor reads its own. A call that waits here for the reply has no deadline.
+    if !timed && !field(vm, "exactTimeout")?.is_undefined() {
+        let why = "exactTimeout needs a source in dataActor.sources. Leave it out here";
+        return Err(vm.make_type_error(why));
+    }
     let headers = field(vm, "headers")?;
     if headers.is_undefined() {
         return Ok((method, Vec::new(), body, to));
@@ -559,7 +572,7 @@ fn an_oversized_body_is_refused_before_reading_headers() {
         let options =
             wrap_frozen_binding(&mut vm, &[("body", body), ("headers", JsValue::FALSE)]).unwrap();
         vm.heap.max_heap_bytes = vm.heap.charged_bytes() + 8192;
-        let exception = http_options(&mut vm, options, Err(""), Err("")).unwrap_err();
+        let exception = http_options(&mut vm, options, Err(""), Err(""), true).unwrap_err();
         let name = vm.roots.atoms.intern("name");
         let kind = get_prop_result(&mut vm, exception, name, None).unwrap();
         assert_eq!(js_str(&vm, kind).as_deref(), Some("RangeError"));

@@ -42,6 +42,9 @@ pub struct LowerOptions {
     /// The host that a check or a build names. Also set for the compile of the whole program,
     /// which has no publication target.
     pub named_host: Option<&'static str>,
+    /// The program keeps the arms that the named host never shows. The program without them is
+    /// compiled for that host as well, and only that compile refuses what the host lacks.
+    pub every_arm: bool,
     /// The plan runs without a host, so nothing in it may depend on the machine that compiles it.
     pub hostless: bool,
     /// True only for an explicit Android publication or check.
@@ -102,6 +105,8 @@ pub struct LowerCapture {
     pub delays: Vec<contract_syntax::Task>,
     /// The calls that include each image and dialog that has no name, by its span and message.
     pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
+    /// What the places share in the view that the findings are from, if it came to these.
+    pub shared: Option<contract_syntax::inline::Shared>,
 }
 
 /// Inputs read during lowering, after source and manifest loading.
@@ -135,8 +140,12 @@ pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
 impl LowerReads {
     /// A framing census needs a fresh lowering pass for each report.
     pub fn reusable(&self, root: Option<&Path>, manifest: Option<&serde_json::Value>) -> bool {
-        !crate::components_census::env_enabled()
-            && self.targets == crate::icons::targets(root, manifest)
+        !crate::components_census::env_enabled() && self.inputs_match(root, manifest)
+    }
+
+    /// Check every lowering input even when a progress report can describe a cache hit.
+    pub fn inputs_match(&self, root: Option<&Path>, manifest: Option<&serde_json::Value>) -> bool {
+        self.targets == crate::icons::targets(root, manifest)
             && self.assets.iter().all(|asset| match asset {
                 AssetRead::Svg(path, expected) => {
                     std::fs::read(path).ok().as_deref().map(digest) == *expected
@@ -164,6 +173,8 @@ impl LowerReads {
 pub(crate) struct LowerCx {
     pub shortcut_platform: Option<&'static str>,
     pub named_host: Option<&'static str>,
+    /// [`LowerOptions::every_arm`].
+    pub every_arm: bool,
     pub hostless: bool,
     pub android_target: bool,
     pub ios_target: bool,
@@ -253,11 +264,17 @@ pub(crate) struct LowerCx {
 }
 
 impl LowerCx {
+    /// The named host, when this compile refuses what it lacks ([`LowerOptions::every_arm`]).
+    pub(crate) fn refusing_host(&self) -> Option<&'static str> {
+        self.named_host.filter(|_| !self.every_arm)
+    }
+
     /// Build a fresh compilation context from `options`.
     pub(crate) fn from_options(options: LowerOptions) -> Self {
         Self {
             shortcut_platform: options.shortcut_platform,
             named_host: options.named_host,
+            every_arm: options.every_arm,
             hostless: options.hostless,
             android_target: options.android_target,
             ios_target: options.ios_target,
@@ -307,6 +324,7 @@ impl LowerCx {
             framing_census: self.framing_census.take(),
             delays: std::mem::take(&mut self.delays),
             unnamed_calls: std::mem::take(&mut self.unnamed_calls),
+            shared: None,
         }
     }
 }
@@ -502,6 +520,14 @@ fn placement_extent(GridPlacement { start, end }: &GridPlacement) -> u32 {
     }
 }
 
+/// Both the compiler and a host projecting a compiled plan need these style grammars.
+pub fn link_style_grammars() {
+    exact_kernel_style::style::link_backdrop_filter();
+    exact_kernel_style::style::link_segments();
+    exact_kernel_style::style::link_wide_colors();
+    exact_kernel_style::timeline::link();
+}
+
 /// Only the kernel's row grammar is independent of the node's fonts and scope.
 #[derive(Default)]
 pub(crate) struct StyleValidationCache {
@@ -518,10 +544,7 @@ impl StyleValidationCache {
         web: bool,
     ) -> Result<(), StyleValueError> {
         let probe = self.probe.get_or_insert_with(|| {
-            exact_kernel_style::style::link_backdrop_filter();
-            exact_kernel_style::style::link_segments();
-            exact_kernel_style::style::link_wide_colors();
-            exact_kernel_style::timeline::link();
+            link_style_grammars();
             StyleProps::default()
         });
         match value {

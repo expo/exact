@@ -69,6 +69,41 @@ fn a_page_visits_each_arm_as_often_however_long_the_chain_of_routes_is() {
     }
 }
 
+/// The nodes, action bodies and records that a build reads, for each route, for what every page
+/// asks about the app. With `apart`, each page finds the answers for itself. The pages have
+/// buttons and no live data: a document that reads its own data has a plan of its own (`page_data`).
+fn shared_visits(routes: usize, apart: bool) -> usize {
+    let source = site(routes, true)
+        .replace(
+            "  resource latest = posts() as shape Post[] else empty()\n",
+            "",
+        )
+        .replace(
+            "          for p in latest key=p.id:\n            text p.title\n",
+            "",
+        );
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let mut census = crate::census::Census::default();
+    let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+    work.available_threads = Some(1);
+    work.rebuild_view_index = apart;
+    crate::prepare_recorded(&request, &mut census).unwrap();
+    census.publication_work.shared_visits.get() / routes
+}
+
+#[test]
+fn the_pages_of_an_app_share_what_they_ask_about_all_of_it() {
+    let [few, many] = [12, 36].map(|routes| shared_visits(routes, false));
+    assert!(
+        few > 0 && many <= few + few / 4,
+        "{few} visits for each route, then {many}"
+    );
+    // Without the shared answers the visits grow with the square of the app.
+    let [few, many] = [12, 36].map(|routes| shared_visits(routes, true));
+    assert!(many > 2 * few, "{few} visits for each route, then {many}");
+}
+
 /// A chain of two routes, then `last`.
 fn ending(last: &str) -> String {
     format!(
@@ -122,7 +157,7 @@ fn a_view_that_no_route_shows_is_left_out() {
 
 /// The build does not evaluate these conditions for each route.
 #[test]
-fn a_view_that_a_route_might_show_is_refused_at_its_line() {
+fn a_view_that_a_route_might_show_is_refused_at_its_condition() {
     for test in [
         "top(nav).name.length > 20",
         "[\"x\", \"y\"].includes(top(nav).name)",
@@ -133,10 +168,12 @@ fn a_view_that_a_route_might_show_is_refused_at_its_line() {
         let (_temp, envelope) = built(&source);
         let finding = &envelope.findings[0];
         assert!(
-            finding.message.contains("whether a route shows this view"),
+            finding
+                .message
+                .contains(&format!("which routes show the view under `if {test}`")),
             "{finding:?}"
         );
-        let line = source.lines().position(|line| line.contains("Missing $"));
+        let line = source.lines().position(|line| line.contains(test));
         let range = finding.range.as_ref().unwrap();
         assert_eq!(range.line as usize, line.unwrap() + 1, "{finding:?}");
     }
@@ -145,17 +182,27 @@ fn a_view_that_a_route_might_show_is_refused_at_its_line() {
 /// A branch that a literal argument omits is checked on every page, in the routes' order and with
 /// its own place, although the check keeps no page. `Mark` is reached only from that branch and
 /// `Both` from the published view too. The menu has a script in the head of each published page.
-#[test]
-fn omitted_branches_report_their_own_places() {
+fn check_reports_places(field: bool, shell: bool) {
     const MISSING: &str = "aria-labelledby=\"missing\"";
     let source = |branch: &str, mark: &str, both: &str| {
         let mut source = String::from("routes nav:\n  home \"/\" Home\n");
         for i in 0..20 {
             source += &format!("  page{i} \"/page/{i}\" Page{i}\n");
         }
-        source += "component App:\n  view:\n    column:\n      button \"Sort\" popovertarget=\"sort\"\n      column id=\"sort\" role=\"menu\" popover=\"auto\":\n        button \"Name\" role=\"menuitem\"\n      main:\n        outlet\ncomponent Home:\n  view:\n    link \"Start\" href=\"/page/0\"\n";
+        source += "component App:\n  view:\n    column:\n      button \"Sort\" popovertarget=\"sort\"\n      column id=\"sort\" role=\"menu\" popover=\"auto\":\n        button \"Name\" role=\"menuitem\"\n      main:\n        outlet\ncomponent Home:\n";
+        if field {
+            source += "  state draft = \"\"\n  action write(next: string):\n    draft = next\n";
+        }
+        source += "  view:\n    column:\n";
+        if field {
+            source +=
+                "      textarea aria-label=\"Draft\" markup=\"markdown\" value=draft input=write\n";
+        }
         for i in 0..20 {
-            source += &format!("component Page{i}:\n  state count = 0\n  action more:\n    count = count + 1\n  view:\n    column:\n      button `{i}: ${{count}}` press=more\n      Both(loading=false, press=more)\n      Item(loading=false, press=more)\n");
+            source += &format!("      link \"Page {i}\" href=\"/page/{i}\"\n");
+        }
+        for i in 0..20 {
+            source += &format!("component Page{i}:\n  state count = 0\n  action more:\n    count = count + 1\n  view:\n    column:\n      head title=\"Page {i}\"\n      button `{i}: ${{count}}` press=more\n      Both(loading=false, press=more)\n      Item(loading=false, press=more)\n");
         }
         source
             + &format!(
@@ -189,7 +236,16 @@ component Both(loading: bool, press: action):
         let places = |source: &str| {
             let (_temp, mut request) = crate::regressions_tests::fixture(source);
             request.development = development;
+            let manifest = format!(
+                r#"{{"app":{{"id":"dev.exact.omitted","name":"Omitted"}},"web_routes":{{"client_shell":{shell}}}}}"#
+            );
+            std::fs::write(request.app.join("app.json"), manifest).unwrap();
             let result = crate::build(&request);
+            let documents = result
+                .artifacts
+                .iter()
+                .filter(|a| a.path.ends_with(".html"));
+            assert!(result.exit_code != 0 || documents.count() > 20);
             let places: Vec<_> = (result.findings.iter())
                 .map(|d| {
                     assert!(d.message.contains("\"missing\""), "{d:?}");
@@ -222,18 +278,212 @@ component Both(loading: bool, press: action):
 }
 
 #[test]
-fn large_plans_use_two_workers_for_checks_and_publication() {
-    let (_temp, mut request) = fixture(&site(32, false));
-    request.development = true;
-    let workers = [(true, true), (true, false), (false, true)].map(|(check_only, large)| {
+fn omitted_branches_report_their_own_places() {
+    check_reports_places(false, false);
+}
+
+#[test]
+fn omitted_branches_beside_a_markdown_field_report_their_own_places() {
+    check_reports_places(true, false);
+}
+
+#[test]
+fn omitted_branches_of_a_client_shell_report_their_own_places() {
+    check_reports_places(false, true);
+}
+
+#[test]
+fn large_plans_use_the_workers_that_fit_in_free_memory() {
+    let (_temp, mut request) = fixture(&site(34, false));
+    let mut workers = |development, check_only, large, free| {
+        request.development = development;
         let mut census = crate::census::Census::default();
         census.check_only = check_only;
         let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
         work.available_threads = Some(8);
         work.large_plan = large;
-        crate::prepare_recorded(&request, &mut census).unwrap();
+        work.free_memory = Some(free);
+        let site = crate::prepare_recorded(&request, &mut census).unwrap();
         let threads = census.publication_work.projection_threads.borrow();
-        threads.len()
-    });
-    assert_eq!(workers, [2, 8, 2]);
+        (threads.len(), site.files)
+    };
+    let (ample, none) = (1 << 50, 0);
+    for (development, check_only) in [(false, false), (false, true), (true, false), (true, true)] {
+        let few = workers(development, check_only, true, none);
+        let many = workers(development, check_only, true, ample);
+        let kind = format!("development: {development}, check_only: {check_only}");
+        // What a release publishes does not depend on the free memory.
+        let most = if development || check_only { 8 } else { 2 };
+        assert_eq!((few.0, many.0), (2, most), "{kind}");
+        assert!(
+            few.1 == many.1,
+            "the number of workers changed a file, {kind}"
+        );
+        assert_eq!(workers(development, check_only, false, none).0, 8, "{kind}");
+    }
+}
+
+/// Two of the pages have buttons and are projected again. That is fewer than a worker takes.
+#[test]
+fn a_check_of_a_large_plan_projects_its_few_early_pages_again() {
+    let mut routes = String::from("  p0 \"/\" render=build\n");
+    let mut view = String::from("      text top(nav).name\n");
+    for page in 1..20 {
+        routes += &format!("  p{page} \"/p{page}\" render=build\n");
+    }
+    for page in [3, 4] {
+        view += &format!(
+            "      if top(nav).name == \"p{page}\":\n        button `Add ${{n}}` press=add\n"
+        );
+    }
+    let source = format!("routes nav:\n{routes}component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    main:\n{view}");
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    for threads in [1, 8] {
+        let mut census = crate::census::Census::default();
+        census.check_only = true;
+        let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+        work.available_threads = Some(threads);
+        work.large_plan = true;
+        work.free_memory = Some(1 << 50);
+        crate::prepare_recorded(&request, &mut census).unwrap();
+        assert_eq!(census.findings.projected(), 22, "{threads} threads");
+    }
+}
+
+/// A script keeps a long text once and names it where it is used.
+#[test]
+fn guards_with_a_long_route_name_share_its_text() {
+    let long = "account_notification_preferences";
+    let guard = format!("      if top(nav).name == \"{long}\":\n        text `${{n}}`\n").repeat(7);
+    let source = format!(
+        r#"source posts() -> string[]:
+  url "https://api.example/posts"
+routes nav:
+  home "/" render=build
+  {long} "/preferences" render=build
+component App:
+  resource latest = posts() as shape string[] else empty()
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    main:
+      button `${{n}}` press=add
+      if top(nav).name == "home":
+        for p in latest key=p:
+          text p
+{guard}"#
+    );
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let mut census = crate::census::Census::default();
+    let site = crate::prepare_recorded(&request, &mut census).unwrap();
+    let page = String::from_utf8_lossy(&site.files["index.html"]);
+    assert_eq!(page.matches(long).count(), 1, "{page}");
+}
+
+/// The page of `Item` is projected again to keep its early presses. The refusal that this finds
+/// leaves the page without a script.
+#[test]
+fn a_page_refused_when_projected_again_reports_why() {
+    let source = r#"routes nav:
+  home "/" Home
+  item "/item" Item
+component App:
+  view:
+    column id="sort" role="menu" popover="auto":
+      outlet
+component Home:
+  view:
+    link "Item" href="/item"
+component Item:
+  action flip:
+  view:
+    column:
+      head title="Item"
+      Field(label="A", loading=false, act=flip)
+      Flip(label="B", loading=false, act=flip)
+component Flip(label: string, loading: bool, act: action):
+  action flip:
+  view:
+    column:
+      if loading:
+        text "on"
+      else:
+        button "b" id="twice" press=flip
+component Field(label: string, loading: bool, act: action):
+  state typed = "red"
+  action more:
+  action write(next: string):
+  view:
+    column:
+      button press=more:
+        text label
+      Flip(label=label, loading=false, act=act)
+      input aria-label="Name" value=typed input=write
+      button press=more:
+        text label
+"#;
+    let (_temp, mut request) = fixture(source);
+    request.development = false;
+    let manifest =
+        r#"{"app":{"id":"dev.exact.item","name":"Item"},"web_routes":{"client_shell":true}}"#;
+    std::fs::write(request.app.join("app.json"), manifest).unwrap();
+    let result = crate::build(&request);
+    assert_eq!(result.exit_code, 1);
+    assert!(result.findings.iter().any(|d| d.message.contains("twice")));
+}
+
+/// The documents of `page` are projected again, because only some of them record a media event.
+/// By then the app is refused, which leaves them without a script.
+#[test]
+fn a_refused_app_with_early_media_events_reports_only_the_refusal() {
+    for media in [
+        r#"image "https://example.com/a.svg" alt="" load=hear"#,
+        r#"iframe src="https://example.com/a" sandbox="" title="A" load=hear"#,
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+  page "/page/:slug" render=build pages=["one", "two"]
+  last "/last" render=build
+component App:
+  state heard = 0
+  state name = ""
+  action hear:
+    heard = heard + 1
+  action write(value: string):
+    name = value
+  view:
+    column:
+      if top(nav).name == "page" && top(nav).params.slug == "one":
+        {media}
+      text `${{heard}} ${{name}}`
+      input value=name input=write aria-label="Name"
+      if top(nav).name == "last":
+        button "Hear" press=hear aria-labelledby="missing"
+"#
+        );
+        let (_temp, mut request) = fixture(&source);
+        request.development = false;
+        let manifest = r#"{"app":{"id":"dev.exact.media","name":"Media"},"web_previews":{"origin":"https://example.com"}}"#;
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+        let found = crate::build(&request).findings;
+        assert_eq!(found.len(), 1, "{media}: {found:?}");
+        assert!(found[0].message.contains("\"missing\""), "{found:?}");
+    }
+}
+
+#[test]
+fn checking_each_reply_reads_the_navigation_bindings_once() {
+    let raw = contract::compile(&site(3, true)).unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let visits = &plan.facts.publication_work.shared_visits;
+    for _ in 0..3 {
+        let page = plan.selection();
+        assert!(!crate::routes::split::selected(&page));
+        assert!(!crate::route_window::has_link_window(&page));
+        assert_eq!(visits.get(), 2 * plan.bindings.len());
+    }
 }

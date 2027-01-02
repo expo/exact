@@ -110,6 +110,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     }),
     ("--has-line-room", features::line_room),
     ("--has-link-role", link::plan_uses_link_role),
+    ("--has-list-marks", features::lists::uses_marks),
     ("--has-list-pins", features::lists::uses_pins),
     ("--has-list-placement", features::lists::places),
     ("--has-list-reveals", link::plan_uses_element_scroll),
@@ -159,6 +160,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-popover-anchor", |plan| {
         // A context menu opens at a point, as another menu opens at its anchor or its button.
         native_tables::popover_anchor(plan)
+            || native_tables::names_popover_source(plan)
             || plan
                 .bindings
                 .iter()

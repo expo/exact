@@ -1,13 +1,13 @@
 //! The commands of `exact-android-tool`, which the Android build script runs.
 use crate::{
-    self as host, build, build_game, build_rust_modules, parse_verify_hybrid_args, preflight,
-    read_plan, stage_assets, stage_delivery, surfaces, verify_hybrid_apk, Baker, Product, Result,
+    self as host, build, build_game, parse_verify_hybrid_args, preflight, read_plan, stage_assets,
+    stage_delivery, surfaces, verify_hybrid_apk, Baker, Product, Result,
 };
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir> [play], exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool app-code-info <app-dir> <plan-file> <has-collection> <has-pack>, exact-android-tool build-app-code <app-dir> <work-dir> <target> <api-level> <dev|release> <out-so>, exact-android-tool merge-kotlin-aars <kotlin-work> <nv-src> <stage> <base-manifest> <package> <api-level> <abis> <lib-secrets> <lib-bg> <kotlin-stdlib> [<app-dir>], exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [app-dir], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--offline] [--allow-cleartext], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery] [--expect-app-code-dev]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir> [play], exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool app-code-info <app-dir> <plan-file> <has-collection> <has-pack>, exact-android-tool build-app-code <app-dir> <work-dir> <target> <api-level> <dev|release> <out-so>, exact-android-tool merge-kotlin-aars <kotlin-work> <nv-src> <stage> <base-manifest> <package> <api-level> <abis> <lib-secrets> <lib-bg> <kotlin-stdlib> [<app-dir>], exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [<app-dir> <profile>], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--dependencies <stage> <work> <profile>] [--offline] [--allow-cleartext], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery] [--expect-app-code-dev]";
 
 pub(crate) fn shares_streams(plan: &exact_plan::Plan) -> bool {
     use exact_module_schema::local::{device, provider_interface};
@@ -19,18 +19,21 @@ pub(crate) fn shares_streams(plan: &exact_plan::Plan) -> bool {
     })
 }
 
-/// Only a native binding retained in the TypeScript bundle exports the reply pump.
-/// A call from Contract alone can also generate Kotlin providers.
+/// The bundler tells the calls of the actor from those of other sources, except in a build with a
+/// source map. There the reply pump, which the bundle exports if any source calls, stands for both.
+/// Kotlin providers alone say nothing, because Contract can call them too.
 fn actor_calls_modules(plan: &Path) -> Result<bool> {
     #[derive(serde::Deserialize)]
     struct Bundle {
+        actor_modules: Option<bool>,
         exports: Vec<String>,
     }
     let path = plan.with_file_name("app.bundle.json");
     let bytes = std::fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let bundle: Bundle =
         serde_json::from_slice(&bytes).map_err(|e| format!("read {}: {e}", path.display()))?;
-    Ok(bundle.exports.iter().any(|name| name == "__exactLocalPump"))
+    let pump = || bundle.exports.iter().any(|name| name == "__exactLocalPump");
+    Ok(bundle.actor_modules.unwrap_or_else(pump))
 }
 
 fn command(args: Vec<OsString>) -> Result<()> {
@@ -124,7 +127,10 @@ fn command(args: Vec<OsString>) -> Result<()> {
             let info =
                 host::app_code::info(Path::new(app_dir), &plan, collection == "1", pack == "1")?;
             println!("has_app_code={}", u8::from(info.has_app_code));
-            println!("is_kotlin={}", u8::from(info.is_kotlin));
+            println!("is_kotlin={}", u8::from(info.kotlin.is_some()));
+            if let Some(folder) = info.kotlin {
+                println!("kotlin_folder={}", folder.display());
+            }
             println!("needs_ts={}", u8::from(info.needs_ts));
             println!("sends_http={}", u8::from(info.sends_http));
             println!("plain_http={}", u8::from(info.plain_http));
@@ -198,7 +204,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 .map_err(|e| format!("read {}: {e}", Path::new(file).display()))?;
             print!("{}", exact_js_ibex::links::for_module(&ibc));
         }
-        [command, file, app @ ..] if command == "ibex-features" && app.len() <= 1 => {
+        [command, file, app @ ..] if command == "ibex-features" && matches!(app.len(), 0 | 2) => {
             let ibc = std::fs::read(file)
                 .map_err(|e| format!("read {}: {e}", Path::new(file).display()))?;
             let requests = exact_js_ibex::fetch_grants(&ibc).map_err(|e| e.to_string())?;
@@ -229,6 +235,13 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("app_direct={}", u8::from(has_direct));
             let streams = exact_js_ibex::IbexAppCarrier::reads_local_streams(&ibc);
             println!("module_streams={}", u8::from(streams));
+            let sockets = match app {
+                [app, profile] => {
+                    host::data_actor::admit(Path::new(app), &ibc, profile == "host-dev")?
+                }
+                _ => false,
+            };
+            println!("actor_sockets={}", u8::from(sockets));
         }
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;
@@ -269,6 +282,18 @@ fn command(args: Vec<OsString>) -> Result<()> {
             let offline = rest.last().is_some_and(|arg| arg == "--offline");
             if offline {
                 rest = &rest[..rest.len() - 1];
+            }
+            if let [args @ .., flag, stage, work, profile] = rest {
+                if flag == "--dependencies" {
+                    exact_library_build::stage_android_dependencies(
+                        Path::new(app_dir),
+                        Path::new(stage),
+                        Path::new(work),
+                        &host::app_code_aars::java_bin("jar"),
+                        profile != "host-dev",
+                    )?;
+                    rest = args;
+                }
             }
             if rest.len() > 1 {
                 return Err(USAGE.into());
@@ -352,11 +377,6 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 profile.to_str().ok_or(USAGE)?,
                 features,
             )?;
-        }
-        [command, plan_file, app_dir, cache, out_dir] if command == "build-rust-modules" => {
-            let plan = read_plan(Path::new(plan_file))?;
-            let path = |arg| Path::new(arg);
-            build_rust_modules(&plan, path(app_dir), path(cache), path(out_dir))?;
         }
         [command, app, stage] if command == "stage-assets" => {
             stage_assets(Path::new(app), Path::new(stage))?;

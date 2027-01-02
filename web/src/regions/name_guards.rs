@@ -56,6 +56,11 @@ pub(crate) fn route_candidates(
 // guards absent from its rows. Explicit arm maps keep their ordinary meaning.
 pub(super) const SPARSE_NAME_GUARDS: u32 = u32::MAX;
 
+/// Reads the guards, for the plans that take them from this one.
+pub(crate) fn prepare_name_guards(plan: &Plan) {
+    name_guards(plan);
+}
+
 pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
     plan.facts.name_guards.get_or_init(|| {
         let mut guards = NameGuards::default();
@@ -168,6 +173,11 @@ pub(super) fn guarded_name<'a>(plan: &'a Plan<'_>, ops: &[(Opcode, u64)]) -> Opt
     plan.strings.get(name)
 }
 
+/// The route name that the region compares with the current one, and nothing else.
+pub(crate) fn route_guard<'a>(plan: &'a Plan, id: u32) -> Option<&'a str> {
+    name_guards(plan).names.get(&id).map(String::as_str)
+}
+
 pub(crate) fn unmatched_name_guard(plan: &Plan, id: u32) -> bool {
     plan.facts.route_arms.as_ref().is_some_and(|arms| {
         arms.contains_key(&SPARSE_NAME_GUARDS)
@@ -225,7 +235,35 @@ pub(super) fn route_name_guard(plan: &Plan, code: Code, split: bool) -> Option<b
 /// holds and in whichever order the guard reads it.
 pub(super) fn can_pass(plan: &Plan, guard: Code, name: &str) -> bool {
     let mut steps = 1_024;
-    known(plan, guard, 0, (vec![], vec![]), name, &mut steps) != Known::Bool(false)
+    known(plan, guard, None, 0, (vec![], vec![]), name, &mut steps) != Known::Bool(false)
+}
+
+/// A pane can only present a route if the route can reach its arm. A guard
+/// or presentation that depends on live state leaves the possibility open.
+pub(crate) fn may_present(
+    plan: &Plan,
+    site: usize,
+    code: Code,
+    name: &str,
+    accepts: fn(&str) -> bool,
+) -> bool {
+    let arm = plan.node(exact_plan::NodesId(site as u32)).arm;
+    let mut steps = 1_024;
+    let mut eval = |code, arm| known(plan, code, arm, 0, (vec![], vec![]), name, &mut steps);
+    for (id, region) in plan.arm_path(arm) {
+        let row = plan.region(region);
+        if row.kind != RegionKind::When {
+            continue;
+        }
+        let yes = row.arms.iter().next() == Some(id);
+        if eval(row.subject, row.arm) == Known::Bool(!yes) {
+            return false;
+        }
+    }
+    match eval(code, arm) {
+        Known::Text(value) => accepts(value),
+        _ => true,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -242,6 +280,7 @@ enum Known<'p> {
 fn known<'p>(
     plan: &'p Plan,
     code: Code,
+    arm: Option<ArmsId>,
     mut at: usize,
     (mut stack, mut locals): (Vec<Known<'p>>, Vec<Known<'p>>),
     name: &'p str,
@@ -262,11 +301,15 @@ fn known<'p>(
             Opcode::Str => Text(plan.str(exact_plan::StrId(arg as u32))),
             Opcode::Bool => Bool(arg != 0),
             Opcode::LoadDerive => {
-                let body = plan.derives[arg as usize].body;
-                known(plan, body, 0, (vec![], vec![]), name, steps)
+                let row = &plan.derives[arg as usize];
+                known(plan, row.body, row.owner, 0, (vec![], vec![]), name, steps)
             }
+            Opcode::LoadItem => match plan.lexical_arm(arm, arg as usize) {
+                Some((_, id)) if crate::route_scroll::visits(plan, id).is_some() => Visit,
+                _ => Any,
+            },
             Opcode::Field => match pop() {
-                Visit => Text(name),
+                Visit if arg == 1 => Text(name),
                 _ => Any,
             },
             Opcode::Eq | Opcode::Ne => match (pop(), pop()) {
@@ -323,8 +366,8 @@ fn known<'p>(
                     Bool(false) => at = target,
                     _ => {
                         let other = (stack.clone(), locals.clone());
-                        let passed = known(plan, code, at, other, name, steps);
-                        let failed = known(plan, code, target, (stack, locals), name, steps);
+                        let passed = known(plan, code, arm, at, other, name, steps);
+                        let failed = known(plan, code, arm, target, (stack, locals), name, steps);
                         return if passed == failed { passed } else { Any };
                     }
                 }
@@ -376,21 +419,28 @@ pub(crate) fn route_selections<'a>(
     plan: &'a Plan,
     documents: &[(String, String)],
 ) -> &'a [Option<BTreeMap<u32, usize>>] {
-    plan.facts.route_selections.get_or_init(|| {
-        let mut selections = vec![None; plan.routes.len()];
-        for (url, _) in documents {
-            let route = plan
-                .route_pattern(url)
-                .or_else(|| plan.route_index().fallback());
-            let Some(selected) = route.map(|route| &mut selections[route]) else {
-                continue;
-            };
-            if selected.is_none() {
-                *selected = plan.boot(url).ok().map(|page| selection(plan, &page));
-            }
+    plan.facts
+        .route_selections
+        .get_or_init(|| document_selections(plan, documents))
+}
+
+pub(crate) fn document_selections(
+    plan: &Plan,
+    documents: &[(String, String)],
+) -> Vec<Option<BTreeMap<u32, usize>>> {
+    let mut selections = vec![None; plan.routes.len()];
+    for (url, _) in documents {
+        let route = plan
+            .route_pattern(url)
+            .or_else(|| plan.route_index().fallback());
+        let Some(selected) = route.map(|route| &mut selections[route]) else {
+            continue;
+        };
+        if selected.is_none() {
+            *selected = plan.boot(url).ok().map(|page| selection(plan, &page));
         }
-        selections
-    })
+    }
+    selections
 }
 
 /// The view that each route selects. A route without a document decides only the guards that name

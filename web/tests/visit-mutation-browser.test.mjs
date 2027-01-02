@@ -431,3 +431,346 @@ test('each screen save refreshes the injected list once', async () => {
     expect(calls).toEqual(['/notes', '/save', '/notes', '/save', '/notes']);
   });
 }, 30000);
+
+test('a keyed editor owns the draft, read and hint deadline', async () => {
+  await exerciseSource(editor('keyed'), [[], ['--dev']], async (page, {click, edit}) => {
+    await page.clock.install({time:0});
+    await page.clock.pauseAt(1000);
+    await page.addInitScript(() => {
+      // Let even a cancelled read deliver its response.
+      const fetch = window.fetch;
+      window.notes = [];
+      window.fetch = (url, options) => {
+        if (!String(url).startsWith('https://notes.example/')) return fetch(url, options);
+        return new Promise(resolve => notes.push({
+          path:new URL(url).pathname,
+          finish:(title, status) => resolve(Response.json({title}, {status})),
+        }));
+      };
+    });
+    await page.goto('https://app.test/');
+    const answer = (i, title, status = 200) =>
+      page.evaluate(args => notes[args.i].finish(args.title, args.status), {i, title, status});
+    const status = async text => expect(await page.getByTestId('status').textContent()).toBe(text);
+    const paths = () => page.evaluate(() => notes.map(n => n.path));
+    const reply = edit('Reply');
+    await click('A');
+    await reply.fill('draft');
+    await page.clock.runFor(500);
+    await click('A');
+    await status('draft||-|false');
+    expect(await paths()).toEqual(['/A']);
+    await page.clock.runFor(500);
+    await click('B');
+    expect(await reply.inputValue()).toBe('');
+    await reply.fill('different');
+    await page.clock.runFor(1000);
+    await click('A');
+    expect(await reply.inputValue()).toBe('');
+    expect(await paths()).toEqual(['/A', '/B', '/A']);
+    await reply.fill('fresh');
+    await answer(0, 'old');
+    await status('fresh||-|false');
+    await answer(2, 'new');
+    await status('fresh||new|false');
+    await answer(1, '', 500);
+    await page.clock.runFor(500);
+    await click('Rename');
+    await page.clock.runFor(2499);
+    await status('fresh||new|false');
+    await page.clock.runFor(1);
+    await status('fresh|second|new|false');
+    await click('B');
+    await page.clock.runFor(1000);
+    await click('Close');
+    expect(await reply.count()).toBe(0);
+    await click('B');
+    await answer(3, 'gone');
+    await page.clock.runFor(2000);
+    await status('||-|false');
+    await page.clock.runFor(1000);
+    await status('|second|-|false');
+    expect(await paths()).toEqual(['/A', '/B', '/A', '/B', '/B']);
+  });
+}, 30000);
+
+// A constant initializer leaves the page fewer reasons to give each row a full key.
+for (const initial of ['id', '""']) test(`a keyed request takes the draft of the current mount, first ${initial}`, async () => {
+  const source = editor('keyed')
+    .replace('  task later mount:\n    after(3000, reveal)\n', '')
+    .replace('state reply = ""', `state reply = ${initial}`)
+    .replace('loadNote(id)', 'loadNote(reply)')
+    .replace('example/{id}', 'example/x{id}');
+  const first = id => initial === 'id' ? id : '';
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
+    const paths = [];
+    await page.route('https://notes.example/**', route => {
+      const title = new URL(route.request().url()).pathname.slice(1);
+      paths.push(title);
+      return route.fulfill({json:{title}});
+    });
+    const fresh = id => show(`${first(id)}||x${first(id)}|false`);
+    await page.goto('https://app.test/');
+    await click('A');
+    await fresh('A');
+    await edit('Reply').fill('draft');
+    await show('draft||xdraft|false');
+    await click('Rename');
+    await click('B');
+    await fresh('B');
+    await click('A');
+    await fresh('A');
+    expect(paths).toEqual(['x' + first('A'), 'xdraft', 'x' + first('B'), 'x' + first('A')]);
+  });
+}, 30000);
+
+// A large release page keeps the constant states of a wide row in one record.
+test('a keyed request takes the draft of an editor with many states', async () => {
+  const names = Array.from({length:512}, (_, i) => `pad${i}`);
+  const source = editor('keyed')
+    .replace('  task later mount:\n    after(3000, reveal)\n', '')
+    .replace('  state reply = ""\n', names.map(name => `  state ${name} = ""\n`).join('') + '  state reply = ""\n')
+    .replace('loadNote(id)', 'loadNote(reply)')
+    .replace('example/{id}', 'example/x{id}')
+    .replace('      input bind=reply', names.map(name => `      text ${name}\n`).join('') + '      input bind=reply');
+  await exerciseSource(source, [[]], async (page, {click, edit, show}) => {
+    await page.route('https://notes.example/**', route =>
+      route.fulfill({json:{title:new URL(route.request().url()).pathname.slice(1)}}));
+    await page.goto('https://app.test/');
+    await click('A');
+    await show('||x|false');
+    await edit('Reply').fill('draft');
+    await show('draft||xdraft|false');
+    await click('B');
+    await show('||x|false');
+  });
+}, 30000);
+
+test('a replaced keyed editor ignores the end of its save', async () => {
+  const source = rows
+    .replace('      for id in (both ? ["one", "two"] : ["one"]) key=id:\n        Editor(id=id)', '      Editor(id="one") key=both')
+    .replace('component App:', 'source load(id: string) -> string:\n  url "https://notes.example/{id}"\ncomponent App:')
+    .replace('  state note', '  resource preview = load(id)\n  task bell mount:\n    after(100, done)\n  state note');
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+    await page.clock.install({time:0});
+    await page.clock.pauseAt(1000);
+    const first = Promise.withResolvers(), second = Promise.withResolvers();
+    const reads = [first, second];
+    await page.route('https://notes.example/**', route => { reads.shift().resolve(route); });
+    await page.goto('https://app.test/');
+    await first.promise;
+    const held = await save(page, 'one');
+    await page.clock.runFor(50);
+    await click('Toggle');
+    await second.promise;
+    await show('false|false||');
+    await held.fulfill({status:500});
+    await page.clock.runFor(99);
+    await show('false|false||');
+    await page.clock.runFor(1);
+    await show('false|false||one');
+    expect(reads).toEqual([]);
+  });
+}, 30000);
+
+test('a reader inside a keyed editor follows its draft under a match', async () => {
+  const source = editor('keyed')
+    .replace('component App:', 'enum Mode = Open | Closed\ncomponent App:')
+    .replace('      if selected != "":\n        Editor', '      match (selected == "" ? Mode.Closed : Mode.Open):\n        Closed:\n          text "Closed"\n        Open:\n          Editor')
+    .replace('key=selected', 'key=(selected == "A" ? 1 : 2)')
+    .replace('  resource note = loadNote(id)\n  state reply = ""', '  state reply = id')
+    .replace('      text `', `      Preview(reply=reply, hint=hint)
+
+component Preview(reply: string, hint: string):
+  resource note = loadNote(reply)
+  view:
+    text \``);
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, edit, show}) => {
+    await page.clock.install({time:0});
+    await page.clock.pauseAt(1000);
+    const paths = [];
+    await page.route('https://notes.example/**', route => {
+      const title = new URL(route.request().url()).pathname.slice(1);
+      paths.push(title);
+      return route.fulfill({json:{title}});
+    });
+    await page.goto('https://app.test/');
+    await click('A');
+    await show('A||A|false');
+    await edit('Reply').fill('edited');
+    await show('edited||edited|false');
+    await click('Rename');
+    await page.clock.runFor(3000);
+    await show('edited|second|edited|false');
+    await click('B');
+    await show('B||B|false');
+    await click('Close');
+    await click('B');
+    await show('B||B|false');
+    expect(paths).toEqual(['A', 'edited', 'B', 'B']);
+  });
+}, 30000);
+
+test('a constant key scopes the child timer to each preview', async () => {
+  const source = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/preview.contract', import.meta.url), 'utf8');
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+    await page.clock.install({time:0});
+    await page.clock.pauseAt(1000);
+    await page.goto('https://app.test/');
+    await click('Next');
+    await page.clock.runFor(500);
+    await click('Next');
+    await page.clock.runFor(500);
+    await show('Waiting');
+    await page.clock.runFor(500);
+    await show('Done');
+    await click('Second');
+    await show('Waiting');
+    await click('Next');
+    await page.clock.runFor(500);
+    await click('Close');
+    await show('Closed');
+    await click('Second');
+    await page.clock.runFor(1500);
+    await show('Waiting');
+    await click('Next');
+    await page.clock.runFor(1000);
+    await show('Done');
+    await click('First');
+    await show('Waiting');
+  });
+}, 30000);
+
+const feed = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/keyed-feed.contract', import.meta.url), 'utf8');
+const posts = feed
+  .replace('  resource post = feed(user.name) when current(user)\n', '')
+  .replace('      text `', `      Posts(name=user.name, ready=current(user))
+
+component Posts(name: string, ready: bool):
+  resource post = feed(name) when ready
+  view:
+    text \``)
+  .replace('${user.name}', '${name}');
+for (const [form, source] of Object.entries({
+  'its own call': feed,
+  'a child': posts,
+  'a child through a view let': posts.replace('      Posts(name=user.name,', '      let who = user.name\n      Posts(name=who,'),
+})) test(`a keyed request asks with the answer of an earlier one in ${form}`, async () => {
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+    await page.addInitScript(() => {
+      // Let even a cancelled read deliver its response.
+      const fetch = window.fetch;
+      window.asked = [];
+      window.fetch = (url, options) => {
+        if (!String(url).startsWith('https://notes.example/')) return fetch(url, options);
+        return new Promise(resolve => asked.push({
+          path:new URL(url).pathname,
+          signal:options.signal,
+          finish:body => resolve(Response.json(body)),
+        }));
+      };
+    });
+    await page.goto('https://app.test/');
+    const answer = (i, body) => page.evaluate(args => asked[args.i].finish(args.body), {i, body});
+    const asks = paths => page.waitForFunction(
+      paths => JSON.stringify(asked.map(a => a.path)) === JSON.stringify(paths), paths);
+    const live = () => page.evaluate(() => asked.flatMap((a, i) => a.signal.aborted ? [] : [i]));
+    const paths = ['/user/a', '/user/b'];
+    // The key changes while the first read waits.
+    await click('A');
+    await click('B');
+    await asks(paths);
+    expect(await live()).toEqual([1]);
+    await answer(0, {name:'old'});
+    await answer(1, {name:'bo'});
+    paths.push('/feed/bo');
+    await asks(paths);
+    // The key changes while the second read waits.
+    await click('A');
+    paths.push('/user/a');
+    await asks(paths);
+    expect(await live()).toEqual([1, 3]);
+    await answer(2, {title:'late'});
+    await show('|-');
+    // Both answer. The second asks again only for another answer of the first.
+    await answer(3, {name:'al'});
+    paths.push('/feed/al');
+    await asks(paths);
+    await answer(4, {title:'hello'});
+    await show('al|hello');
+    await click('Again');
+    paths.push('/user/a');
+    await asks(paths);
+    await answer(5, {name:'al'});
+    await show('al|hello');
+    await click('Again');
+    paths.push('/user/a');
+    await asks(paths);
+    await answer(6, {name:'ann'});
+    paths.push('/feed/ann');
+    await asks(paths);
+    await answer(7, {title:'new'});
+    await show('ann|new');
+    // The key changes after both, and closing leaves no request either.
+    await click('B');
+    paths.push('/user/b');
+    await asks(paths);
+    await show('|-');
+    await click('Close');
+    await answer(8, {name:'bo'});
+    await asks(paths);
+    expect((await live()).includes(8)).toBe(false);
+  });
+}, 30000);
+
+test('a keyed task without state fires once and ends with its key', async () => {
+  const source = `component App:
+  state id = 1
+  state open = true
+  state fired = ""
+  action next:
+    id = id + 1
+  action toggle:
+    open = !open
+  action done(n: number):
+    fired = \`\${fired}\${n}\`
+  view:
+    column:
+      button "Next" press=next
+      button "Toggle" press=toggle
+      text \`fired \${fired}\` testId="fired"
+      if open:
+        Card(id=id, done=done) key=id
+component Card(id: number, done: action(number)):
+  action end:
+    done(id)
+  task later mount:
+    after(3000, end)
+  view:
+    text "card"
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+    await page.clock.install({time:0});
+    await page.clock.pauseAt(1000);
+    await page.goto('https://app.test/');
+    const fired = async text => expect(await page.getByTestId('fired').textContent()).toBe('fired ' + text);
+    await page.clock.runFor(1000);
+    await click('Next');
+    await page.clock.runFor(2999);
+    await fired('');
+    await page.clock.runFor(1);
+    await fired('2');
+    await page.clock.runFor(9000);
+    await fired('2');
+    await click('Next');
+    await page.clock.runFor(1000);
+    await click('Toggle');
+    await page.clock.runFor(4000);
+    await fired('2');
+    await click('Toggle');
+    await page.clock.runFor(2999);
+    await fired('2');
+    await page.clock.runFor(1);
+    await fired('23');
+  });
+}, 30000);

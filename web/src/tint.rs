@@ -1,6 +1,11 @@
 //! `AccentColor` on the web, from the design or an `accent-color`: the accent of controls, links
 //! and fills.
-use crate::{census::Census, dial, mode, plan::Plan, projection::styles};
+use crate::{
+    census::Census,
+    dial, mode,
+    plan::Plan,
+    projection::{props, styles},
+};
 use exact_kernel_style::{gradient::color_css, style::roles, ColorValue, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Code, StrId, Value};
 
@@ -25,22 +30,35 @@ fn value(plan: &Plan) -> Option<StrId> {
 }
 
 pub(crate) fn mentions_accent(text: &str) -> bool {
-    text.contains("AccentColor")
+    text.contains("AccentColor") || text == contract_lower::dataset::BAR_ACTION_KEY
 }
 
-/// Whether an `accent-color` colours text and fills too: the design has an accent, or the app sets
-/// one and reads the role. Other apps pay no bytes for the variables.
+fn local(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.kind == BindingKind::Style && b.id == StyleId::AccentColor as u16)
+}
+
+/// Whether a role or the track of a switch reads a local `accent-color`.
+fn read(plan: &Plan) -> bool {
+    local(plan)
+        && (plan.strings.iter().any(mentions_accent)
+            || (0..plan.nodes.len()).any(|site| props::switches(plan, site)))
+}
+
+/// Publish the accent variables for a design accent, or when a role, a preferred alert button or the
+/// track of a switch reads a local `accent-color`.
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    let sets = |b: BindingsRow| b.kind == BindingKind::Style && b.id == StyleId::AccentColor as u16;
     value(plan).is_some()
-        || plan.bindings.iter().any(sets) && plan.strings.iter().any(mentions_accent)
+        || read(plan)
+        || local(plan) && crate::press_keys::ALERT_DEFAULT.emitted(plan)
 }
 
 /// The document's rules, empty for a design without an accent whose app publishes none of its own.
 /// A link keeps the page's accent where an `accent-color` replaces it for the controls.
 pub(crate) fn sheet(plan: &Plan, census: &Census) -> Result<Accent, String> {
     let Some(accent) = value(plan) else {
-        if !enabled(plan) {
+        if !read(plan) {
             return Ok(Accent::default());
         }
         let root = match &census.fragment {

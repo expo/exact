@@ -13,7 +13,7 @@ use std::fmt::Write;
 mod css;
 #[cfg(feature = "glass-trial")]
 mod glass;
-use css::{push_fill, push_insets};
+use css::{push_fill, push_insets, push_surface};
 pub(super) use css::{push_radii, Background};
 
 /// GTK keeps a direction for each widget, so the parts of a control do not follow it by themselves.
@@ -263,6 +263,8 @@ pub(super) struct Native {
     /// None until the control first says whether it is expanded.
     expanded_state: Option<bool>,
     described: bool,
+    /// `aria-disabled`, here or on an element around it.
+    pub off: bool,
     /// What the player shows of its `visibility` hides it.
     pub unseen: bool,
     /// Whether the app hides it from a screen reader, from the first time that it does.
@@ -602,17 +604,16 @@ mod rows;
 mod selection;
 mod sets;
 mod spin;
+mod words;
 pub(super) mod yields;
 pub(super) use acting::{button, front};
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
 pub(super) use fields::named;
-#[cfg(feature = "commands")]
-pub(super) use fields::target;
 #[cfg(feature = "context-menus")]
 pub(super) use fields::{around, name_around, node};
-pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
+pub(super) use fields::{editor, focused_node, keep_language, name_node, target, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
 pub(super) use pressable::{marker, plain_caption, solid};
@@ -624,6 +625,9 @@ pub(super) use roles::structures;
 use roles::{role, standalone_image};
 pub(super) use rows::{plain as plain_row, Mounts};
 use selection::selection_keys;
+#[cfg(test)]
+pub(super) use words::word;
+pub(super) use words::{is_word, member, place_word, skipped, Word};
 pub(super) mod history;
 
 /// Whether the uniform renderer draws what this control shows.
@@ -641,7 +645,14 @@ impl Native {
 
     /// Whether other controls can be inside this one.
     pub fn holds(&self) -> bool {
-        self.content.is_some() || self.scroll.is_some() || self.widget.is::<Fixed>()
+        let words = || {
+            let text = self.widget.downcast_ref::<inline::Paragraph>();
+            text.is_some_and(|text| text.has_words())
+        };
+        self.content.is_some()
+            || self.scroll.is_some()
+            || self.widget.is::<Fixed>()
+            || self.kind == Kind::Text && words()
     }
 
     /// Whether it is a list that paints its rows without a widget for each.
@@ -915,11 +926,15 @@ impl Native {
                 let menu = c.menu.clone();
                 #[cfg(all(feature = "commands", feature = "origin"))]
                 let link = c.link.clone();
+                #[cfg(feature = "commands")]
+                if c.apart {
+                    pressed::middle(button.upcast_ref(), target, &tx);
+                }
                 let click = move |_button: &Button| {
                     let release = release.as_ref().and_then(|read| read());
                     #[cfg(all(feature = "commands", feature = "origin"))]
                     if let Some(link) = &link {
-                        return link.activate(_button, target, release, &tx);
+                        return link.activate(_button.upcast_ref(), target, release, &tx);
                     }
                     let action = match (&menu, release) {
                         (Some(cmd), release) => Action::Menu(target, cmd.clone(), release),
@@ -987,6 +1002,7 @@ impl Native {
         }
         #[cfg(feature = "commands")]
         if let Some(paragraph) = widget.downcast_ref::<inline::Paragraph>() {
+            paragraph.follow_pointer(mounts.pointer.clone());
             if c.meta.hears_selection {
                 paragraph.report_selection(target, contacts);
             }
@@ -1010,19 +1026,7 @@ impl Native {
         }
         if takes_focus(c) {
             mounts.focus_ring(&widget);
-            let click = gtk4::GestureClick::new();
-            click.set_propagation_phase(gtk4::PropagationPhase::Capture);
-            click.connect_pressed(|click, _, x, y| {
-                let Some(group) = click.widget() else { return };
-                let hit = group.pick(x, y, gtk4::PickFlags::DEFAULT);
-                // A selectable label reports focusable even when it cannot take focus.
-                let mut path = std::iter::successors(hit, WidgetExt::parent);
-                let owner = path.find(|w| w.can_focus() && w.is_focusable());
-                if owner.as_ref() == Some(&group) && group.gets_focus_on_click() {
-                    group.grab_focus();
-                }
-            });
-            widget.add_controller(click);
+            pressed::take_focus_on_click(&widget);
         }
         fields::name_node(&widget, target);
         if let Some(role) = role(c).filter(|_| fresh) {
@@ -1051,7 +1055,7 @@ impl Native {
             #[cfg(feature = "showcase")]
             region: None,
             background: Background::default(),
-            owners: hover::Owners::default(),
+            owners: hover::Owners::new(mounts),
             drawing: raster::Drawing::default(),
             parent: c.parent,
             rest: None,
@@ -1068,6 +1072,7 @@ impl Native {
             pressed_state: false,
             expanded_state: None,
             described: false,
+            off: false,
             unseen: false,
             unread: None,
             widget_facts: None,
@@ -1172,15 +1177,22 @@ impl Native {
         let prominent = look == ButtonLook::Prominent && c.enabled && !c.meta.destructive;
         let tinted = prominent && c.palette.accent.is_some();
         // GTK draws the face without an accent of the app, and the face of a disabled button.
-        let themed = !tinted && (look == ButtonLook::Prominent || look == ButtonLook::Flat);
+        // A flat button has the page for its ground, so its letters are the page's in the other scheme.
+        let bare = look == ButtonLook::Flat && c.palette.apart();
+        let themed = !tinted && !bare && look != ButtonLook::Raised;
         if !themed && (c.palette.styled || (c.kind == Kind::Button && c.palette.accent.is_some())) {
             use exact_scene::ColourRole;
             let (face, label) = match c.kind {
                 _ if tinted => (Some(ColourRole::AccentColor), ColourRole::AccentColorText),
+                _ if bare && !c.enabled => (None, ColourRole::GrayText),
+                _ if bare => (None, ColourRole::CanvasText),
                 Kind::Button => (Some(ColourRole::ButtonFace), ColourRole::ButtonText),
                 Kind::Field => (Some(ColourRole::Field), ColourRole::FieldText),
                 _ => (None, ColourRole::CanvasText),
             };
+            if bare {
+                properties.push_str("background: none;");
+            }
             if let Some(fill) = face.and_then(|role| c.palette.role(role)) {
                 write!(properties, "background: #{fill:08x};").unwrap();
             }
@@ -1206,17 +1218,7 @@ impl Native {
             }
             w.update_state(&[State::Expanded(Some(false))]);
         }
-        let panel = || c.meta.popover.as_ref()?.panel.as_ref();
-        if cfg!(feature = "context-menus") && panel().is_some_and(|p| p.default_surface) {
-            properties.push_str(
-                "background-color: @theme_bg_color; border-radius: 8px; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
-            );
-        }
-        if c.role == Role::Menu {
-            properties.push_str(
-                "background-color: @theme_bg_color; box-shadow: 0 4px 12px #0003, 0 0 0 1px #0002;",
-            );
-        }
+        push_surface(&mut properties, c);
         if let Some(colour) = c.material {
             properties.push_str(&format!(
                 "background: #{colour:08x}; box-shadow: inset 0 0 0 1px #18224020, inset 0 1px #ffffffaa;"
@@ -1323,7 +1325,6 @@ impl Native {
         let selected = c.state & state::SELECTED != 0;
         let checked = c.state & state::CHECKED != 0;
         let pressed = c.state & state::PRESSED != 0;
-        let tri = |yes| if yes { Tri::True } else { Tri::False };
         if c.state & (state::EXPANDED | state::COLLAPSED) != 0 {
             if self.expanded_state.replace(true).is_none() && front.is::<Button>() {
                 disclosure::press_once(front);
@@ -1333,31 +1334,18 @@ impl Native {
             w.reset_state(gtk4::AccessibleState::Expanded);
             self.expanded_state = Some(false);
         }
-        match c.role {
-            Role::Tab | Role::Treeitem | Role::Option => {
-                w.update_state(&[State::Selected(Some(selected))])
-            }
-            Role::Row | Role::Gridcell if selected => {
-                w.update_state(&[State::Selected(Some(true))])
-            }
-            Role::Row | Role::Gridcell => w.reset_state(gtk4::AccessibleState::Selected),
-            Role::Radio | Role::Menuitemradio | Role::Menuitemcheckbox => {
-                w.update_state(&[State::Checked(tri(checked))])
-            }
-            Role::Checkbox | Role::Switch if roles::toggles(c) => {
-                w.update_state(&[State::Checked(tri(checked))])
-            }
-            _ if c.meta.toggle || pressed => {
-                self.pressed_state = true;
-                w.update_state(&[State::Pressed(tri(pressed))]);
-            }
-            _ if self.pressed_state => {
-                // An unpressed toggle still has a state. An ordinary button has none.
-                w.reset_state(gtk4::AccessibleState::Pressed);
-                self.pressed_state = false;
-            }
-            _ => {}
+        // GTK writes this state itself when the widget turns on or off.
+        let off = c.state & state::ARIADISABLED != 0;
+        if off || self.off {
+            spoken.update_state(&[State::Disabled(off || !c.enabled)]);
         }
+        self.off = off;
+        let role = match c.role {
+            // GTK's own widget says whether it is on.
+            Role::Checkbox | Role::Switch if !roles::toggles(c) => Role::None,
+            role => role,
+        };
+        roles::say_on(w, role, c.state, c.meta.toggle, &mut self.pressed_state);
         class(
             "suggested-action",
             selected || checked || pressed || prominent,
@@ -1400,7 +1388,6 @@ impl Native {
             graphic.apply(w, c.palette.dark);
         } else if let Some(field) = w.downcast_ref::<Entry>() {
             field.set_editable(field_state(field, c));
-            field.set_placeholder_text(c.meta.placeholder.as_deref());
             field.set_visibility(!c.meta.secure);
             let (purpose, hints) = field_hints(&c.meta);
             field.set_input_purpose(purpose);

@@ -239,7 +239,7 @@ pub(crate) struct Fns {
     /// The instances a patch leaves, when they differ from those that stand.
     pub staged: fn(&dyn Any) -> Option<&Instances<Value>>,
     pub reads_any: fn(&dyn Any, &BTreeSet<usize>) -> bool,
-    /// The nodes a patch rendered, for the unit tests' work checks.
+    /// The nodes a patch evaluated, including individual label refreshes.
     #[cfg(test)]
     pub rendered: fn(&dyn Any) -> usize,
     /// What the kept rows retain, as text; development builds only.
@@ -342,6 +342,12 @@ impl Sole for Nest<'_> {
         self.program
             .hook
             .is_some_and(|hook| hook.borrow().keeps_window(region))
+    }
+
+    fn surround(&mut self, node: &str, children: &[Node<Value>], footer: bool) {
+        if let Some(hook) = self.program.hook {
+            hook.borrow().surround(node, children, footer);
+        }
     }
 
     fn windows(&self) -> bool {
@@ -759,7 +765,11 @@ impl Rows {
         };
         let subject_changed = !self.subject.is_disjoint(changed);
         let selected = (!self.duplicates && !subject_changed && self.projection.is_none())
-            .then(|| program.forest()?.selected_keys(p, self.region, scope))
+            .then(|| {
+                program
+                    .forest()?
+                    .selected_rows(p, self.region, scope, Some(self.kept.len()))
+            })
             .flatten();
         let all_readers_dirty = selected.is_none()
             && !self.kept.is_empty()
@@ -784,8 +794,10 @@ impl Rows {
         let mut dirty = BTreeSet::new();
         // Occurrences whose nested regions a change reaches, with the writes under them.
         let mut inner: BTreeMap<&str, LocalWrites<Value>> = BTreeMap::new();
-        if let Some(keys) = selected {
-            for row in keys.iter().filter_map(|key| self.get(key)) {
+        if let Some(rows) = selected {
+            let keyed = rows.keys.iter().filter_map(|key| self.get(key));
+            let ranged = rows.spans.into_iter().flat_map(|span| &self.kept[span]);
+            for row in keyed.chain(ranged) {
                 if !row.reads.is_disjoint(changed) {
                     dirty.insert(&*row.identity);
                 } else if !row.nested.is_empty() {
@@ -875,22 +887,38 @@ impl Rows {
                             return Ok(Some(patch));
                         }
                     }
-                    if whole && previous.len() == 0 && program.enclosing.is_empty() {
-                        if let Some(labels) =
-                            self.labels(program, forest, p, turn, parent, scope, previous)?
-                        {
+                    let all = all_readers_dirty || dirty.len() == self.kept.len();
+                    let dirty_indices = if all {
+                        Vec::new()
+                    } else {
+                        let mut indices: Vec<usize> =
+                            dirty.iter().map(|&id| self.position(id)).collect();
+                        indices.small_sort();
+                        indices
+                    };
+                    let count = if all {
+                        self.kept.len()
+                    } else {
+                        dirty_indices.len()
+                    };
+                    let indices = (0..count).map(|pos| if all { pos } else { dirty_indices[pos] });
+                    if program.enclosing.is_empty() {
+                        if let Some(labels) = self.labels(
+                            program,
+                            forest,
+                            p,
+                            turn,
+                            parent,
+                            scope,
+                            previous,
+                            indices.clone(),
+                        )? {
                             return Ok(Some(labels));
                         }
                     }
-                    if let Some(updates) = self.retained_host_styles(
-                        forest,
-                        p,
-                        turn,
-                        scope,
-                        previous,
-                        all_readers_dirty,
-                        &dirty,
-                    )? {
+                    if let Some(updates) =
+                        self.retained_host_styles(forest, p, turn, scope, previous, indices)?
+                    {
                         self.publish_host_styles(updates, turn, previous, program, &mut patch)?;
                         return Ok(Some(patch));
                     }

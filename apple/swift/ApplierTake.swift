@@ -7,6 +7,7 @@ private func tapPosted(_: some UIView) {}
 private func tapRan(_: some UIView) -> Bool { false }
 private func tapFrame(_: some UIView, _: UnsafeMutableRawPointer) -> Int { 0 }
 private func tapApplied(_: some UIView, _: Int) {}
+@inline(__always) private func finishRouteRowTurn(_: some UIView) {}
 private func finishSelectPicks(_: some UIView) {}
 @inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
 private struct NoControlRecovery {
@@ -30,6 +31,7 @@ private func refreshComboboxes(_: some UIView, _: Revision) {}
 private func refreshSpokenText(_: some UIView, _: Revision?) {}
 private func deferForSheetLayout(_: some UIView) -> Bool { false }
 private func settlingRotor(_: some UIView) -> Bool { false }
+private func settlingChoice(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
@@ -138,6 +140,7 @@ extension SessionView {
     }
     let tapped = tapFrame(self, session)
     defer { tapApplied(self, tapped) }
+    defer { finishRouteRowTurn(self) }
     if taken != nil { publication.unapplied = true }
     #if RESIDENT
       // An empty take leaves the opening for any synchronous successor.
@@ -464,8 +467,10 @@ extension SessionView {
     #endif
     // UIKit can commit a push or deliver another drag position before the
     // run loop waits. Finish the measured layout while the scene is held.
-    // A rotor can seek again before UIKit returns to the run loop.
-    if flushOwnerLayout(self, revision) || resizingDialog || settlingRotor(self) {
+    // A rotor or a keyboard can seek again before UIKit returns to the run loop.
+    if flushOwnerLayout(self, revision) || resizingDialog || settlingRotor(self)
+      || settlingChoice(self)
+    {
       acknowledge(acknowledgement, .beforeWaiting)
     }
   }

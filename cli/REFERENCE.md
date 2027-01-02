@@ -1006,15 +1006,15 @@ Usage: exact update [--trust-root <path>] [--check] [--releases] [--all-pages]
 
 Uses the HTTPS origin in EXACT_TOOLCHAIN_ORIGIN; for a directory, run exact-bootstrap
 APP DIRECTORY CACHE --airgapped-origin -- update. Verifies the pack before changing
-app.json. A check reads no pack.
+the pin. A check reads no pack.
 
 Hosts: none; it takes no host.
 Target: none.
 Optional arguments:
   --trust-root <path>  Root trust file or enrolled directory for read-only --releases verification.
 Flags:
-  --check      Report the qualified pin without changing app.json.
-  --releases   With --check, verify and list the releases of the signed catalog.
+  --check      Report the qualified pin without changing the app's. May record the verification in app.json and .exact/trust-state.json.
+  --releases   With --check, verify and list the releases of the signed catalog; writes nothing.
   --all-pages  Walk hash-chained catalog history pages back to sequence 1 (requires --releases).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1324,11 +1324,11 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
 iOS alarms, scenes, watch-pulse
 watchOS watch-workout
-iOS/Android face-tracking, gallery
+iOS/Android face-tracking, gallery, image-cache
 Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, process-speech, shortcut-holds, system-audio
+Mac desktop-accessibility, files, process-speech, shortcut-holds, system-audio
 Mac/Windows desktop-window, global-pointer, window-capture
 Desktop login-item
 Apple/Android documents, storage
@@ -1451,7 +1451,7 @@ Its result, when it passes:
 ```text
 exact check: Check Contract and hosts.
 
-Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--progress] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
 
 Preview with --strict. Check buffers with --stdin --stdin-as.
 
@@ -1466,6 +1466,7 @@ Optional arguments:
   --stdin-as <string>  Virtual path for relative imports.
 Flags:
   --release             Check release providers, streams and packaging. Compile app.ts for release.
+  --progress            Write compiler progress and provisional web findings to stderr.
   --unsigned            Unsigned device build.
   --stdin               Contract on stdin.
   --overlays-stdin      Web buffers as JSON on stdin.
@@ -5058,6 +5059,13 @@ Its result, when it passes:
               "null"
             ]
           },
+          "console": {
+            "description": "What app.ts wrote to its console in a hostless test that did not pass.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "failures": {
             "items": {
               "type": "string"
@@ -5617,6 +5625,16 @@ Its result, when it passes:
       ]
     },
     "host": {
+      "properties": {
+        "basis": {
+          "description": "Source of iOS host capabilities for stamping or module linking. The value 'explicit' means Exact checked the supplied host template.",
+          "enum": [
+            "default",
+            "toolchain",
+            "explicit"
+          ]
+        }
+      },
       "type": [
         "object",
         "null"
@@ -5699,13 +5717,17 @@ Its result, when it passes:
         "path": {
           "type": "string"
         },
+        "places": {
+          "type": "string"
+        },
         "sha256": {
           "type": "string"
         }
       },
       "required": [
         "path",
-        "sha256"
+        "sha256",
+        "places"
       ],
       "type": "object"
     },
@@ -6268,6 +6290,27 @@ Its result, when it passes:
     },
     "fleet_sha256": {
       "type": "string"
+    },
+    "ios_compiled": {
+      "description": "An older record cannot establish which functions the installed library supplies.",
+      "properties": {
+        "routes": {
+          "description": "Routes whose compiled functions the record cannot confirm.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
     },
     "ios_expressions": {
       "properties": {

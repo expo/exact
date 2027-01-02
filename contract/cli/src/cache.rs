@@ -36,6 +36,7 @@ pub(crate) struct LoweredKey {
     pub(crate) web_target: bool,
     pub(crate) web_mounted_references: bool,
     pub(crate) spaced_views: bool,
+    pub(crate) warnings: bool,
     pub(crate) declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
 }
 
@@ -47,7 +48,11 @@ pub(crate) struct Lowered {
     pub(crate) plan: exact_plan::Plan,
     pub(crate) sites: Option<contract_lower::Sites>,
     pub(crate) icon_paths: Vec<PathBuf>,
+    pub(crate) warnings: Vec<crate::CompileError>,
 }
+
+/// Bound both the parsed views and the plans kept for a development shell.
+pub(crate) const WEB_VIEW_LIMIT: usize = 16_384;
 
 /// Maximum retained entries per cache map before LRU eviction (`LLP 1243.003` D2).
 pub const MAX_CACHE_ENTRIES: usize = 1_024;
@@ -111,15 +116,33 @@ pub struct SessionCache {
 }
 
 impl crate::CompileSession {
-    /// A web build collects warnings, so it cannot use an earlier lowered plan.
+    /// Let go of the last lowered plan. Its next compile lowers again.
+    pub fn forget_plan(&mut self) {
+        self.cache.lowered = None;
+    }
+
+    /// How many plans this session holds: the last one, and the one it was pruned from.
+    pub fn kept_plans(&self) -> usize {
+        let sites = |last: &Arc<Lowered>| last.sites.as_ref().is_some_and(|s| s.unpruned.is_some());
+        (self.cache.lowered.as_ref()).map_or(0, |last| 1 + usize::from(sites(last)))
+    }
+
+    /// Only a development shell can use a plan with its lowering warnings.
     /// Keep the most recent parses that fit and report their authored view nodes.
     pub fn trim_for_web_publication(&mut self) -> usize {
-        const LIMIT: usize = 16_384;
-        self.cache.lowered = None;
+        if !self.spaced_views
+            || self
+                .cache
+                .lowered
+                .as_ref()
+                .is_some_and(|last| !last.key.warnings)
+        {
+            self.forget_plan();
+        }
         let files = &mut self.cache.files;
         let mut recent: Vec<_> = files.values().collect();
         recent.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.last_used));
-        let mut remaining = LIMIT;
+        let mut remaining = WEB_VIEW_LIMIT;
         let mut discard = std::collections::HashSet::new();
         for entry in recent {
             let file = &entry.value.file;
@@ -137,7 +160,7 @@ impl crate::CompileSession {
             }
         }
         files.retain(|_, entry| !discard.contains(&entry.last_used));
-        LIMIT - remaining
+        WEB_VIEW_LIMIT - remaining
     }
 }
 
@@ -189,12 +212,17 @@ impl SessionCache {
 
     pub(crate) fn reuse_lowered(&mut self, file: &File, key: &LoweredKey) -> Option<&Lowered> {
         let last = self.lowered.as_deref()?;
-        if last.key != *key
-            || last.file != *file
-            || !last
-                .reads
-                .reusable(key.asset_root.as_deref(), key.manifest.as_ref())
-        {
+        if last.key != *key || last.file != *file {
+            return None;
+        }
+        let root = key.asset_root.as_deref();
+        let manifest = key.manifest.as_ref();
+        let reusable = if key.warnings && contract_syntax::progress::asked() {
+            last.reads.inputs_match(root, manifest)
+        } else {
+            last.reads.reusable(root, manifest)
+        };
+        if !reusable {
             return None;
         }
         self.stats.plan_hits += 1;

@@ -26,16 +26,22 @@ use windows_sys::{
 pub(super) mod access;
 #[cfg(feature = "post-attention")]
 pub(crate) mod attention;
+mod class;
 #[cfg(feature = "before-unload")]
 mod closing;
 #[cfg(feature = "drops")]
 mod drops;
 mod engine;
+#[cfg(feature = "app-windows")]
+mod family;
+#[cfg(feature = "app-windows")]
+pub use family::run_windows;
 #[cfg(feature = "global-shortcuts")]
 mod hotkey;
 #[cfg(feature = "surfaces")]
 pub(crate) mod ime;
-mod keys;
+pub(crate) mod keys;
+use keys::{message_keys, modifiers};
 #[cfg(feature = "authored-tests")]
 pub(super) mod observations;
 #[cfg(feature = "authored-tests")]
@@ -98,12 +104,13 @@ pub(crate) mod tray;
 #[cfg(feature = "system-theme")]
 pub use theme::app_dark_mode;
 
+use class::{create, Class, CLASS};
 use engine::engine;
 
 const STOPPED: u32 = WM_APP + 1;
 const CAPTION: u32 = WM_APP + 4;
 #[cfg(feature = "app-code")]
-const PLATFORM_MAIN: u32 = WM_APP + 55;
+const PLATFORM_MAIN: u32 = WM_APP + 59;
 #[cfg(feature = "post-attention")]
 const ATTENTION: u32 = WM_APP + 10;
 #[cfg(feature = "copy-text")]
@@ -210,15 +217,24 @@ struct App<C: crate::Sources> {
     choice: Option<(&'static str, mpsc::SyncSender<String>)>,
     #[cfg(feature = "shell")]
     shell: Option<shell::Shell>,
+    /// Its place among the windows of an app that can open more.
+    #[cfg(feature = "app-windows")]
+    seat: Option<crate::app_windows::Seat>,
 }
 
-fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
-    let style = if cfg!(feature = "warp") {
+fn window_style() -> WINDOW_EX_STYLE {
+    if cfg!(feature = "warp") {
         WS_EX_NOREDIRECTIONBITMAP
     } else {
         0
-    };
-    unsafe { window(Some(procedure), style, |hwnd| pump(hwnd, app)) }
+    }
+}
+
+fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
+    unsafe {
+        let _class = Class::register(Some(procedure), CLASS)?;
+        window(window_style(), |hwnd| pump(hwnd, app))
+    }
 }
 
 /// Run one window on an OLE STA.
@@ -231,7 +247,8 @@ pub unsafe fn with_window(
     proc: WNDPROC,
     pump: impl FnOnce(HWND) -> Result<(), String>,
 ) -> Result<(), String> {
-    window(proc, 0, pump)
+    let _class = Class::register(proc, CLASS)?;
+    window(0, pump)
 }
 
 #[cfg(feature = "file-picker")]
@@ -264,8 +281,8 @@ fn apartment() -> Result<impl Drop, String> {
     Ok(Apartment)
 }
 
+/// Run one window of the registered `CLASS`.
 unsafe fn window(
-    proc: WNDPROC,
     style: WINDOW_EX_STYLE,
     pump: impl FnOnce(HWND) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -274,7 +291,7 @@ unsafe fn window(
         return Err(error("SetThreadDpiAwarenessContext"));
     }
     let sized = |hwnd| prepare_preview(hwnd).and_then(|()| pump(hwnd));
-    with_window_class(proc, w!("ExactWindow"), w!("Exact"), style, INITIAL, sized)
+    create(CLASS, w!("Exact"), style, INITIAL, sized)
 }
 
 /// Own the hidden top-level window for a custom message pump. The caller
@@ -294,49 +311,8 @@ pub unsafe fn with_window_class(
     size: (i32, i32),
     pump: impl FnOnce(HWND) -> Result<(), String>,
 ) -> Result<(), String> {
-    let class = WNDCLASSW {
-        hInstance: GetModuleHandleW(null()),
-        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-        lpszClassName: name,
-        lpfnWndProc: proc,
-        ..Default::default()
-    };
-    if RegisterClassW(&class) == 0 {
-        return Err(error("RegisterClassW"));
-    }
-    let hwnd = CreateWindowExW(
-        style,
-        class.lpszClassName,
-        caption,
-        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        size.0,
-        size.1,
-        null_mut(),
-        null_mut(),
-        class.hInstance,
-        null(),
-    );
-    struct Window(HWND, WNDCLASSW);
-    impl Drop for Window {
-        fn drop(&mut self) {
-            unsafe {
-                if IsWindow(self.0) != 0 {
-                    DestroyWindow(self.0);
-                }
-                UnregisterClassW(self.1.lpszClassName, self.1.hInstance);
-            }
-        }
-    }
-    let _window = Window(hwnd, class);
-    if hwnd.is_null() {
-        if GetLastError() == 0 {
-            return Err("CreateWindowExW failed. Check WM_NCCREATE and WM_CREATE.".into());
-        }
-        return Err(error("CreateWindowExW"));
-    }
-    pump(hwnd)
+    let _class = Class::register(proc, name)?;
+    create(name, caption, style, size, pump)
 }
 
 /// Read the client extent in the calling thread's coordinate system.
@@ -367,6 +343,8 @@ struct Port {
     ime: Box<ime::Ime>,
     #[cfg(feature = "shell")]
     kind: Option<shell::WindowKind>,
+    #[cfg(feature = "app-windows")]
+    windows: Option<crate::app_windows::AppWindows>,
     #[cfg(feature = "resident")]
     keep: bool,
     #[cfg(feature = "tray")]
@@ -389,6 +367,8 @@ struct Port {
     tree: Option<tree::Provider>,
     #[cfg(feature = "slider")]
     drag: std::cell::RefCell<Drag>,
+    #[cfg(feature = "app-windows")]
+    middle: crate::viewport::Middle,
     #[cfg(feature = "before-unload")]
     guard: Option<closing::Guard>,
     #[cfg(feature = "folder-drop")]
@@ -585,6 +565,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         ime: Default::default(),
         #[cfg(feature = "shell")]
         kind: app.shell.as_ref().map(|s| s.kind),
+        #[cfg(feature = "app-windows")]
+        windows: app.seat.as_ref().map(|seat| seat.windows().clone()),
         #[cfg(feature = "resident")]
         keep: app.shell.as_ref().is_some_and(|s| s.keep),
         #[cfg(feature = "tray")]
@@ -617,6 +599,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         tree: Some(tree::Provider::new()),
         #[cfg(feature = "slider")]
         drag: Default::default(),
+        #[cfg(feature = "app-windows")]
+        middle: Default::default(),
         #[cfg(feature = "before-unload")]
         guard,
         #[cfg(feature = "folder-drop")]
@@ -678,8 +662,14 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "controls")]
     let platform_events =
         platform_events || exact_core_plan::needs_file_picker(app.program.app.plan());
+    #[cfg(feature = "app-windows")]
+    let platform_events = platform_events || app.seat.is_some();
     let notifier = app.program.notifier(&port.tx, platform_events);
     let sender = notifier.as_ref().map(std::sync::Arc::downgrade);
+    #[cfg(feature = "app-windows")]
+    if let Some(seat) = &app.seat {
+        family::join(seat, hwnd, &targets, &sender);
+    }
     #[cfg(feature = "drops")]
     let _drops = targets
         .tree
@@ -826,36 +816,6 @@ unsafe extern "system" fn procedure(
         PostQuitMessage(1);
         0
     })
-}
-
-/// Snapshot modifiers and toggles together on the thread that took the message.
-unsafe fn message_keys() -> Held {
-    let mut state = [0; 256];
-    let ready = GetKeyboardState(state.as_mut_ptr()) != 0;
-    let key = |vk: u16| {
-        if ready {
-            state[usize::from(vk)]
-        } else {
-            let value = GetKeyState(vk.into());
-            (value as u8 & 1) | if value < 0 { 0x80 } else { 0 }
-        }
-    };
-    let down = |vk| key(vk) & 0x80 != 0;
-    let held = Held {
-        shift: down(VK_SHIFT),
-        control: down(VK_CONTROL),
-        alt: down(VK_MENU),
-        meta: down(VK_LWIN) || down(VK_RWIN),
-        locks: 0,
-    };
-    crate::turns::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK), key(VK_SCROLL))
-}
-
-unsafe fn modifiers() -> Held {
-    Held {
-        locks: 0,
-        ..message_keys()
-    }
 }
 
 #[cfg(feature = "copy-text")]
@@ -1051,6 +1011,17 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         return 0;
     }
     #[cfg(feature = "tray")]
+    if message == popover::PRESS {
+        return popover::press(&targets, wparam as u32, lparam, |mut event| {
+            if foreground() {
+                event.press = Some(targets.copies.lock().unwrap().interval());
+            }
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }) as LRESULT;
+    }
+    #[cfg(feature = "tray")]
     if message == popover::CHANGED {
         if let Some(event) = popover::show(hwnd, &targets, foreground) {
             if let Err(TrySendError::Full(_)) = tx.try_send(event) {
@@ -1122,6 +1093,11 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             }
             _ => event,
         };
+        #[cfg(feature = "forms")]
+        let event = match message {
+            WM_KEYDOWN | WM_SYSKEYDOWN => event.with_key(crate::key_code(wparam, lparam)),
+            _ => event,
+        };
         #[cfg(feature = "copy-text")]
         let event = {
             let mut event = event;
@@ -1151,6 +1127,14 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     if hwnd == (*sender).hwnd && (*sender).kept_mutations && wake::wakes(message, wparam) {
         post(Input::Tick);
     }
+    #[cfg(feature = "forms")]
+    if hwnd == (*sender).hwnd
+        && targets.keys.releases
+        && message == WM_ACTIVATE
+        && wparam as u32 & 0xffff == WA_INACTIVE
+    {
+        post(Input::KeysLeft);
+    }
     #[cfg(feature = "dialog-blur")]
     if hwnd == (*sender).hwnd {
         if let Some(result) =
@@ -1174,6 +1158,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     let x = lparam as i16 as i32;
     let y = (lparam >> 16) as i16 as i32;
+    // The person closes none of the windows that end with the session.
+    #[cfg(feature = "app-windows")]
+    if message == WM_ENDSESSION && wparam != 0 {
+        if let Some(windows) = &(*sender).windows {
+            windows.end();
+        }
+    }
     match message {
         WM_CLOSE => post(Input::Close),
         WM_QUERYENDSESSION => return 1,
@@ -1289,7 +1280,18 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 ReleaseCapture();
             }
         }
+        #[cfg(feature = "app-windows")]
+        WM_MBUTTONDOWN => (*sender).middle.down(&targets, (x, y)),
+        #[cfg(feature = "app-windows")]
+        WM_MBUTTONUP => {
+            let click = (*sender).middle.up((x, y)).map(|click| tx.try_send(click));
+            if let Some(Err(TrySendError::Full(_))) = click {
+                PostQuitMessage(2);
+            }
+        }
         WM_CAPTURECHANGED | WM_KILLFOCUS | WM_CANCELMODE => {
+            #[cfg(feature = "app-windows")]
+            (*sender).middle.cancel();
             #[cfg(feature = "surfaces")]
             if message == WM_KILLFOCUS {
                 post(Input::BlurCanvas);
@@ -1298,7 +1300,22 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             if message != WM_CAPTURECHANGED {
                 post(Input::ClearSelection);
             }
-            post(Input::Cancel);
+            // The press that gave a field the focus goes on in the field.
+            #[cfg(all(feature = "pointers", feature = "forms"))]
+            let goes_on = {
+                let to = match message {
+                    WM_KILLFOCUS => wparam as isize,
+                    WM_CAPTURECHANGED => lparam,
+                    _ => 0,
+                };
+                let editor = (*sender).children.forms.as_ref();
+                editor.is_some_and(|editor| editor.takes_over(to))
+            };
+            #[cfg(not(all(feature = "pointers", feature = "forms")))]
+            let goes_on = false;
+            if !goes_on {
+                post(Input::Cancel);
+            }
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }
         WM_CONTEXTMENU if wparam == hwnd as usize => {
@@ -1387,6 +1404,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                     return 0;
                 }
                 Some(Value::Name(_)) => return 0,
+            }
+            #[cfg(feature = "forms")]
+            if let Some((name, sample)) = targets.modifier(wparam, lparam, sample) {
+                post(Input::Stroke(name, sample, repeat));
             }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);

@@ -1047,7 +1047,9 @@ fn play_checks_kotlin_services_alongside_the_module_marker() {
     let check = |classes: &std::collections::HashSet<String>| {
         crate::hybrid_verify::check_play_providers(dir, classes)
     };
-    assert!(check(&dex).is_err());
+    check(&dex).unwrap();
+    dex.insert("exact.app.JniBridge".into());
+    assert!(check(&dex).unwrap_err().contains("ExactAppEntry"));
     dex.insert("ExactAppEntry".into());
     check(&dex).unwrap();
     let missing_order = br#"{"services":{"sdk.Probe":["sdk.Provider"]}}"#;
@@ -1362,4 +1364,59 @@ fn kotlin_merge_receives_the_release_shrinker() {
         .1
         .contains(r#"R8_JAR="$r8_jar""#));
     assert!(!build.contains("$app_code_work/kotlin/proguard"));
+}
+
+#[test]
+fn combine_refuses_different_classes_in_two_libraries() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let folders = [PathBuf::from("deck"), PathBuf::from("hand")];
+    let write = |folder: &Path, value: u8| {
+        let root = work.join(folder);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("app.jar"),
+            build_stored_zip(&[("util/Helper.class", vec![value])]),
+        )
+        .unwrap();
+    };
+    for folder in &folders {
+        write(folder, 31);
+    }
+    let combine_pair = || combine(work, Path::new("both"), &folders);
+    combine_pair().unwrap();
+    write(&folders[1], 42);
+    let why = combine_pair().unwrap_err();
+    for name in ["deck", "hand", "util/Helper.class"] {
+        assert!(why.contains(name), "{why}");
+    }
+}
+
+#[test]
+fn root_manifest_or_libraries_justify_a_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let bytes = serde_json::to_vec(&KotlinAarsReceipt {
+        author_cleartext: true,
+        ..Default::default()
+    })
+    .unwrap();
+    let dex = Default::default();
+    let read = || parse_receipt(Some(&bytes), Some(app), &dex);
+    assert!(read().unwrap_err().contains("P9"));
+    for (name, text) in [
+        ("AndroidManifest.xml", "<manifest/>"),
+        (
+            "app.json",
+            r#"{"code":{"kotlin":{"dependencies":["dev.test:a:1"]}}}"#,
+        ),
+    ] {
+        let file = app.join(name);
+        fs::write(&file, text).unwrap();
+        assert!(read().unwrap().is_some());
+        for check in [crate::check_contract_app, crate::check_plain_app] {
+            assert!(check(app).unwrap_err().contains(name));
+        }
+        fs::remove_file(file).unwrap();
+    }
 }

@@ -4,19 +4,20 @@
 //! `cold_path()` marks a branch few items take, so its code is placed after the common
 //! path's and a first layout reads less code.
 mod abs;
+mod children;
 mod entry;
 mod grower;
 mod height_readers;
 mod images;
 mod leaf_cross;
 mod line;
+mod over_ratio;
 mod patch;
 mod record;
 mod support;
 use crate::alignment::{share_prefix, Packing};
 use crate::distribution::factor;
 use crate::geometry::*;
-use crate::item::keeps_width_at_a_height;
 use crate::layout::loses_height;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -24,6 +25,7 @@ use crate::no_std_prelude::*;
 use core::hint::cold_path;
 
 use abs::{place_absolute_boxes, solve_abs_only_flex};
+use children::{block_has_only_abs_children, validate_flex_children};
 use entry::solve_simple_flex;
 pub(crate) use entry::try_answer_simple_flex;
 use exact_layout::*;
@@ -35,12 +37,11 @@ use leaf_cross::{
 use patch::{filled_its_row, resolve_flex_child_container, try_patch_prev_flex};
 use record::record_flex_child_obs;
 use support::{
-    block_has_only_abs_children, breaks_at_new_width, child_layout_space, content_minimum,
-    fill_minimum, height_from_width, height_sets_width, held_max_content_width, is_fit_content,
-    leaf_widths, measure_item_leaf, ratio_minimum, ratio_transfer, root_container_is_simple,
-    row_item_content_width, sides_along, sized_by_ratio, stands_at_its_size,
-    validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem,
-    SimpleLine, ALLOW_ORDER, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    breaks_at_new_width, child_layout_space, content_minimum, fill_minimum, height_from_width,
+    height_sets_width, held_max_content_width, is_fit_content, leaf_widths, measure_item_leaf,
+    ratio_transfer, root_container_is_simple, row_item_content_width, sides_along,
+    stands_at_its_size, ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem, SimpleLine,
+    ALLOW_ORDER, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -146,12 +147,8 @@ fn solve_simple_flex_items(
             cold_path();
             shares_baselines = true;
         }
-        let reads_ratio = || match has_kids {
-            true => sized_by_ratio(cs),
-            false => leaf_src.is_none(),
-        };
-        let pref_ratio = if cs.aspect_ratio.is_some() && reads_ratio() {
-            AspectRatio::preferred(cs.aspect_ratio).ok()?
+        let pref_ratio = if cs.aspect_ratio.is_some() {
+            line::item_ratio(cs, a, has_kids, leaf_src.is_some())?
         } else {
             None
         };
@@ -287,9 +284,9 @@ fn solve_simple_flex_items(
             if let (Some(own), Some(other)) = (size[a], size[b]) {
                 cold_path();
                 if let Some(r) = AspectRatio::preferred(cs.aspect_ratio).ok()? {
-                    if ratio_transfer(r, cs, edges, a, other) >= own {
+                    if ratio_transfer(r, cs, edges, a, it.clamp(b, other)) >= own {
                         automatic_min = false;
-                        min_content_main = own - edges[a];
+                        min_content_main = own.min(max[a].unwrap_or(U::MAX)) - edges[a];
                     } else if !cs.leaf_sizing.is_replaced() {
                         return None;
                     }
@@ -297,22 +294,9 @@ fn solve_simple_flex_items(
             }
         }
         if let Some(r) = pref_ratio {
-            cold_path();
-            it.set_has_ratio(!has_kids || cross_known.is_none());
-            if opt_base.is_none()
-                && cross_known.is_none()
-                && (has_kids
-                    || ratio_transfer(r, cs, edges, a, min[b]) > edges[a]
-                    || max[b].is_some())
-            {
-                return None;
-            }
-            if automatic_min {
-                min_content_main =
-                    ratio_minimum(r, cs, edges, a, cross_known, min[b], max, size[a]);
-            }
-            // A height given to the row later gives the box its width, or its least width.
-            proved &= a != 0 || !stretch || keeps_width_at_a_height(cs, false, opt_base.is_some());
+            let given = opt_base.is_some();
+            proved &=
+                line::least_by_ratio(&mut min_content_main, r, it, cs, a, automatic_min, given)?;
         }
         it.set_needs_auto_min(
             automatic_min && (has_kids || (leaf_src.is_some() && opt_base.is_some())),
@@ -356,17 +340,18 @@ fn solve_simple_flex_items(
                     it.set_obs_content_main(true);
                     grower = Some(n);
                 } else if a == 1 {
-                    // Measured only here, the boxes in it would be laid out twice at each level.
-                    let id = line::content_height_before(it, n, prev, m, space.env, ctx, cold)?;
-                    it.set_obs_content_main(true);
-                    it.set_needs_auto_min(false);
-                    it.set_reads_definite_main(info_may_read_basis(&cinfo, 1));
-                    it.take_layout(guard, n, id, cs);
-                    if it.prebuilt_proof == HeightProof::Unproved {
-                        return None;
-                    }
-                    let height = it.prebuilt_size[1];
-                    min_content_main = content_minimum(height, size[1], max[1], edges[1]);
+                    let at = (n, prev, space.env, depth);
+                    line::content_minimum_before(
+                        &mut min_content_main,
+                        pref_ratio,
+                        it,
+                        at,
+                        guard,
+                        m,
+                        ctx,
+                        cold,
+                        budget,
+                    )?;
                 } else {
                     min_content_main = line::auto_min_for_opt_base(
                         base, it, grows, m, space.env, ctx, cold, budget, depth,
@@ -579,6 +564,7 @@ fn solve_simple_flex_items(
                     src.as_ref(),
                     space.env,
                     [Some(known_w), None],
+                    edges,
                     cold.leaf_memos,
                 )?;
                 it.set_measured_constrained(true);
@@ -630,6 +616,7 @@ fn solve_simple_flex_items(
                             src.as_ref(),
                             space.env,
                             [Some(fit_w), None],
+                            edges,
                             cold.leaf_memos,
                         )?;
                         (height, baseline)
@@ -738,12 +725,14 @@ fn solve_simple_flex_items(
             return None;
         }
     }
-    let used_main = c_inner[a].unwrap_or_else(|| {
-        m.clamp(
-            a,
-            LayoutSum::from_raw(first_hyp).saturate_to_unit() + c_edges[a],
-        ) - c_edges[a]
-    });
+    let used_main = match c_inner[a] {
+        Some(height) if a == 1 && m.rises => over_ratio::raised(height, first_hyp, m),
+        Some(size) => size,
+        None => {
+            let content = LayoutSum::from_raw(first_hyp).saturate_to_unit();
+            m.clamp(a, content + c_edges[a]) - c_edges[a]
+        }
+    };
     // A maximum or a negative margin leaves it less room than its content takes.
     if widest_fit > i64::from(used_main.raw()) {
         return None;
@@ -880,8 +869,17 @@ fn solve_simple_flex_items(
         }
     }
 
-    let used_cross =
-        c_inner[b].unwrap_or_else(|| m.clamp(b, natural_cross + c_edges[b]) - c_edges[b]);
+    let used_cross = match c_inner[b] {
+        Some(height) if a == 0 && m.rises => {
+            let inner = over_ratio::raised(height, cross_sum, m);
+            if inner > height {
+                over_ratio::stretch_texts(items, inner, tree, space.env, cold.leaf_memos)?;
+            }
+            inner
+        }
+        Some(size) => size,
+        None => m.clamp(b, natural_cross + c_edges[b]) - c_edges[b],
+    };
     let inner = if a == 0 {
         [used_main, used_cross]
     } else {
@@ -1082,7 +1080,8 @@ fn solve_simple_flex_items(
                 let cs_rel = tree.style(it.node);
                 let shift = relative_offset(
                     cs_rel.inset,
-                    [Some(inner[0]), c_definite[1].then_some(inner[1])],
+                    // Its own content does not raise the height that a percentage refers to.
+                    [Some(inner[0]), m.c_inner[1].filter(|_| c_definite[1])],
                     Writing::default(),
                     calc,
                 )

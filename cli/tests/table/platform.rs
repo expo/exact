@@ -623,7 +623,7 @@ else:
 }
 
 #[test]
-fn a_page_leaves_out_an_alert_button_that_only_other_hosts_take() {
+fn only_a_reachable_preferred_alert_button_ships_return_handling() {
     let alert = |condition: &str| {
         app(
             "  state busy = false\n  action toggle:\n    busy = !busy\n",
@@ -664,22 +664,20 @@ dialog id="d" role="alertdialog" aria-label="Test":
     let bytes = |site: &BTreeMap<_, Vec<u8>>| site.values().map(Vec::len).sum::<usize>();
     assert!(bytes(&direct) < bytes(&kept));
 
-    // The button is refused where the page can show it.
-    let refusal = "`web` does not support `-exact-return-presses=\"default\"`. Remove it or use an explicit confirmation control.";
+    let has_default = |site: &BTreeMap<_, Vec<u8>>| {
+        site.values()
+            .any(|bytes| String::from_utf8_lossy(bytes).contains("data-exact-default"))
+    };
+    assert!(!has_default(&direct));
+    assert!(!has_default(&kept));
     for condition in [
         "page.platform == \"web\"",
         "busy && page.platform == \"web\"",
     ] {
         let source = alert(condition);
         let out = run_app("exact check web", &source);
-        assert_eq!(out.exit_code, 1, "{condition}");
-        assert!(
-            out.findings[0].message.contains(refusal),
-            "{:?}",
-            out.findings
-        );
-        let printed = publish(&source).unwrap_err();
-        assert!(printed.contains(refusal), "{printed}");
+        assert_eq!(out.exit_code, 0, "{condition}: {:?}", out.findings);
+        assert!(has_default(&page(&source)), "{condition}");
     }
 }
 
@@ -805,12 +803,17 @@ fn a_native_host_names_the_overflow_that_a_state_cannot_choose() {
         let out = run_app(command, &app("visible"));
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
         for scrolls in ["auto", "scroll"] {
-            let out = run_app(command, &app(scrolls));
-            let refused = finding(&out, "style-binding.computed").unwrap();
+            let text = format!(
+                "component App:\n  state open = false\n  view:\n    text \"Milk\" height=20 overflow=(open ? \"{scrolls}\" : \"hidden\")\n"
+            );
             let fix = format!(
                 "Take `{scrolls}` out of the choice and put content that scrolls in a `scroll`."
             );
-            assert!(refused.message.contains(&fix), "{command}: {refused:?}");
+            for source in [app(scrolls), text] {
+                let out = run_app(command, &source);
+                let refused = finding(&out, "style-binding.computed").unwrap();
+                assert!(refused.message.contains(&fix), "{command}: {refused:?}");
+            }
         }
         // What scrolls already needs no other scroll around it.
         let scroll =
@@ -820,6 +823,17 @@ fn a_native_host_names_the_overflow_that_a_state_cannot_choose() {
             .message
             .clone();
         assert!(!refused.contains("in a `scroll`"), "{command}: {refused}");
+    }
+}
+
+#[test]
+fn a_flex_grid_or_scrolling_text_can_shrink_its_line() {
+    for host in ["ios", "macos", "android", "linux", "windows"] {
+        for container in [r#"overflow-x="auto""#, r#"display="flex""#] {
+            let source = format!("component App:\n  view:\n    text \"Milk\" width=20 white-space=\"nowrap\" text-fit=\"shrink 50%\" {container}\n");
+            let out = run_app(&format!("exact check {host}"), &source);
+            assert_eq!(out.exit_code, 0, "{host} {container}: {:?}", out.findings);
+        }
     }
 }
 

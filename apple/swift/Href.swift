@@ -6,7 +6,9 @@ extension SessionView {
     if selectingListRow(self, id) { return false }
     let destination = s.hrefValue(id)
     if r.external == 0 {
-      if let target = s.nativeTarget(id) { nativeInput(target, .navigate, value: destination) }
+      if let target = s.nativeTarget(id), postNativeInput(target, .navigate, value: destination) {
+        runPosted(shown: true, completion: rememberRouteRow(self, id, destination))
+      }
     } else {
       guard let url = URL(string: destination) else {
         refuse("href is not a URL; include its scheme")
@@ -22,6 +24,7 @@ extension SessionView {
   }
   func hrefFace(_ id: UInt32) {
     guard let link = views[id] as? LinkFeedbackControl, let s = snapshot else { return }
+    followHoldHook(self, link, id)
     link.dimsLink =
       s.row(id, .href) as ExactSceneHref? != nil
       && s.row(id, .pressfeedback) as ExactScenePressFeedback? == nil
@@ -34,4 +37,10 @@ extension Snapshot {
   }
 }
 
+@inline(__always) private func rememberRouteRow(_: some UIView, _: UInt32, _: String) -> (
+  (Bool) -> Void
+)? { nil }
+
 private func selectingListRow(_: some UIView, _: UInt32) -> Bool { false }
+
+@MainActor private func followHoldHook(_: some UIView, _: UIControl, _: UInt32) {}

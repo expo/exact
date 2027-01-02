@@ -53,13 +53,24 @@ pub(super) fn label_click(row: &Widget) {
     click.set_button(1);
     let pressed = Rc::new(Cell::new(None));
     let start = pressed.clone();
-    click.connect_pressed(move |click, n, x, y| {
+    click.connect_pressed(move |click, _, x, y| {
         let input = label_target(click, x, y);
         if let Some(state) = input.as_ref().and_then(label_press) {
-            state.clicks.pressed(click, n);
+            state.clicks.pressed(click);
         }
         start.set(input.map(|w| w.downgrade()));
     });
+    let held = pressed.clone();
+    let moved = move |click: &gtk4::GestureClick, _: Option<&_>| {
+        let input = held.take();
+        let widget = input.as_ref().and_then(|w| w.upgrade());
+        if let Some(state) = widget.as_ref().and_then(label_press) {
+            state.clicks.moved(click);
+        }
+        held.set(input);
+    };
+    click.connect_update(moved.clone());
+    click.connect_cancel(moved);
     click.connect_released(move |click, _, x, y| {
         let Some(input) = pressed.take().and_then(|w| w.upgrade()) else {
             return;
@@ -354,13 +365,6 @@ impl Kept {
     }
 }
 
-/// The pointer that holds a thumb.
-#[derive(PartialEq)]
-pub(super) enum Holder {
-    Button(u32),
-    Touch(gdk::EventSequence),
-}
-
 /// How much shorter than the slider the line of its marks is, in pixels.
 const MARK_INSET: f64 = 30.;
 
@@ -372,7 +376,7 @@ pub(super) struct Form {
 }
 
 struct Drag {
-    holder: Holder,
+    holder: gesture::Holder,
     from: f64,
     offered: f64,
     /// Where the pointer was last, for a pointer that the app hears.
@@ -463,6 +467,8 @@ impl Slide {
         let lost = lose.clone();
         slide.widget.connect_unmap(move |_| lost(true));
         let events = gtk4::EventControllerLegacy::new();
+        // Without a listener of its own, the element around the slider hears its press.
+        events.set_name(slide.hears.any().then_some(native::yields::PRESSES));
         events.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let weak = Rc::downgrade(&slide);
         events.connect_event(move |_, event| {
@@ -523,9 +529,12 @@ impl Slide {
 
     fn press(&self, event: &gdk::Event) {
         let mut drag = self.drag.borrow_mut();
-        if let (None, Some(holder)) = (drag.as_ref(), holder(event)) {
+        if let (None, Some(holder)) = (drag.as_ref(), gesture::holder(event)) {
             let from = self.widget.value();
-            let told = matches!(holder, Holder::Button(1) | Holder::Touch(_));
+            let told = matches!(
+                holder,
+                gesture::Holder::Button(1) | gesture::Holder::Touch(_)
+            );
             let contact = told.then(|| contact(self.widget.upcast_ref(), event));
             let contact = contact.flatten();
             *drag = Some(Drag {
@@ -553,11 +562,12 @@ impl Slide {
     }
 
     fn tell(&self, contact: Option<Contact>, edge: ContactEdge) {
-        if let Some(contact) = contact {
-            // As in a browser, the slider holds the pointer.
+        if let Some(contact) = contact.filter(|_| self.hears.any()) {
+            // As in a browser, the slider holds the pointer. The engine reads what a press is on.
+            let aim = contact.aim.filter(|_| edge == ContactEdge::Down);
             let contact = Contact {
                 edge,
-                aim: None,
+                aim,
                 ..contact
             };
             (self.trail).tell(self.hears, self.target, &self.tx, contact);
@@ -567,7 +577,7 @@ impl Slide {
     fn held_by(&self, event: &gdk::Event) -> bool {
         let drag = self.drag.borrow();
         drag.as_ref()
-            .is_some_and(|drag| Some(&drag.holder) == holder(event).as_ref())
+            .is_some_and(|drag| Some(&drag.holder) == gesture::holder(event).as_ref())
     }
 
     fn release(&self) {
@@ -591,33 +601,14 @@ impl Slide {
     }
 }
 
-impl Holder {
-    /// Whether an event is a move of this button or finger.
-    pub fn moves(&self, event: &gdk::Event) -> bool {
-        match holder(event) {
-            Some(holder) => holder == *self,
-            None => matches!(self, Holder::Button(_)),
-        }
-    }
-}
-
-pub(super) fn holder(event: &gdk::Event) -> Option<Holder> {
-    match event.downcast_ref::<gdk::ButtonEvent>() {
-        Some(button) => Some(Holder::Button(button.button())),
-        None => event
-            .is::<gdk::TouchEvent>()
-            .then(|| Holder::Touch(event.event_sequence())),
-    }
-}
-
 /// The pointer of an event, pressed.
 pub(super) fn contact(widget: &Widget, event: &gdk::Event) -> Option<Contact> {
     let at = native::aim::place(widget, event, 1)?;
     let pen = event
         .device()
         .is_some_and(|device| device.source() == gdk::InputSource::Pen);
-    let pointer = match holder(event) {
-        Some(Holder::Touch(_)) => PointerType::Touch,
+    let pointer = match gesture::holder(event) {
+        Some(gesture::Holder::Touch(_)) => PointerType::Touch,
         _ if pen => PointerType::Pen,
         _ => PointerType::Mouse,
     };
@@ -632,7 +623,7 @@ pub(super) fn contact(widget: &Widget, event: &gdk::Event) -> Option<Contact> {
         pointer,
         pressure: pressure.map_or(0.5, |p| p.clamp(0., 1.) as f32),
         moved: [0.; 2],
-        aim: at.border,
+        aim: native::aim::over(widget, event, &at),
     })
 }
 
@@ -643,8 +634,14 @@ pub(super) fn apply(w: &Widget, form: &Form, width: i32, kept: Option<&Kept>) {
                 check.set_inconsistent(mixed);
                 check.set_active(checked);
             } else if let Some(switch) = w.downcast_ref::<gtk4::Switch>() {
-                switch.set_active(checked);
-                switch.set_state(checked);
+                // Each of these ends the slide of a switch that was pressed, which toggles it only
+                // at its end.
+                if switch.is_active() != checked {
+                    switch.set_active(checked);
+                }
+                if switch.state() != checked {
+                    switch.set_state(checked);
+                }
             }
         }
         FormState::Range {

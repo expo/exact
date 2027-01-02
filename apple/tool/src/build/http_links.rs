@@ -8,16 +8,50 @@ pub const LIBRARY_TRANSFERS_STUB: &str =
     "@inline(__always) func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }\n";
 pub const LIBRARY_TRANSFER_WAKE_HEADER: &str = "\
 int32_t exact_library_transfer_wake(const void *, const ExactLibraryHttpHooks *, const ExactLibraryTransferHooks *, const uint8_t *, size_t, const uint8_t *, size_t, uint64_t);\n";
-pub const LIBRARY_TRANSFERS_APP_DELEGATE: &str = "\
-extension AppDelegate {\n\
-  func application(\n\
-    _ application: UIApplication,\n\
-    handleEventsForBackgroundURLSession identifier: String,\n\
-    completionHandler: @escaping () -> Void\n\
-  ) {\n\
-    _ = exactHandleLibraryTransferEvents(self, identifier: identifier, completionHandler: completionHandler)\n\
-  }\n\
-}\n";
+pub(super) fn background_session_delegate(out: &mut String, transfers: bool, modules: bool) {
+    if !transfers && !modules {
+        return;
+    }
+    out.push_str(
+        r#"extension AppDelegate {
+  func application(
+    _ application: UIApplication,
+    handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+"#,
+    );
+    if transfers {
+        out.push_str(r#"    if identifier == defaultLibraryTransferIdentifier() {
+      _ = exactHandleLibraryTransferEvents(self, identifier: identifier, completionHandler: completionHandler)
+      return
+    }
+"#);
+    }
+    if modules {
+        out.push_str(
+            r#"    var available = true
+    var pending: (() -> Void)? = completionHandler
+    let claim: @MainActor () -> (@MainActor () -> Void)? = {
+      guard available else { return nil }
+      available = false
+      return {
+        let finish = pending
+        pending = nil
+        finish?()
+      }
+    }
+    NotificationCenter.default.post(
+      name: .init("ExactBackgroundURLSession"), object: identifier, userInfo: ["claim": claim])
+    claim()?()
+"#,
+        );
+    } else {
+        out.push_str("    completionHandler()\n");
+    }
+    out.push_str("  }\n}\n");
+}
+
 pub const LIBRARY_TRANSFER_EVENTS: &str = "\
 import Foundation\n\
 func exactHandleLibraryTransferEvents(_ owner: AnyObject, identifier: String, completionHandler: @escaping () -> Void) -> () -> Void {\n\
@@ -90,9 +124,15 @@ pub const LIBRARY_STREAMS_STUB: &str = "\
 @inline(__always) func pumpLibraryStreamFrame(_ worker: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer) -> Bool { true }\n\
 @inline(__always) func hasPendingLibraryLatestStream(_ worker: UnsafeMutableRawPointer) -> Bool { false }\n";
 
-pub const LIBRARY_STREAMS_HEADER: &str = "\
-bool exact_mac_calls_has_pending_latest(void *);\n\
-bool exact_mac_calls_pump_frame(void *, void *);\n";
+pub fn library_streams_header(collection: bool) -> &'static str {
+    if collection {
+        "bool exact_mac_calls_has_pending_latest(void *);\n\
+         bool exact_origin_app_calls_pump_frame(void *, void *) __attribute__((swift_name(\"exact_mac_calls_pump_frame(_:_:)\")));\n"
+    } else {
+        "bool exact_mac_calls_has_pending_latest(void *);\n\
+         bool exact_mac_calls_pump_frame(void *, void *);\n"
+    }
+}
 
 pub const LIBRARY_BG_OP_STUB: &str = "\
 @inline(__always) func exactLibraryBackgroundOp(_ host: AnyObject?, _ action: UInt8, _ taskId: String, _ kind: String, _ source: String, _ earliestMs: Int64, _ reqNet: Bool, _ reqPower: Bool) -> String? { \"Add background_tasks to app.json to schedule background work\" }\n";

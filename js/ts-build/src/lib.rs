@@ -5,7 +5,7 @@ mod admit;
 mod bindings;
 mod bun;
 mod bundler;
-use bundler::{run_bundler, Target};
+use bundler::{run_bundler, PackageTarget, Target};
 pub mod calls;
 pub mod check;
 mod collected;
@@ -34,13 +34,15 @@ use exact_js_admit::secrets;
 /// presence policy on a host that applies none.
 pub use exact_js_admit::secrets::{secret_store, unapplied_policy, Reservations};
 pub use exact_js_admit::{
-    app_grant_export, check_app_grants, GrantExport, GrantedCapabilities, CONVEX,
+    app_grant_export, check_app_grants, contract_types, GrantExport, GrantedCapabilities, CONVEX,
     CONVEX_NEEDS_ACTOR, CONVEX_NEEDS_MODULE,
 };
 use exact_native_cache::Cache;
-pub use local::{bundle_local_esm, other_declaration};
+pub use local::{bundle_local_esm, other_declaration, package_hosts};
 pub use snapshot::watch_hoisted_inputs;
-pub use web::{bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule};
+pub use web::{
+    bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule, PAGE_PACKAGE,
+};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -235,7 +237,9 @@ fn platform_checker() -> PathBuf {
 fn missing_tools(reason: &str) -> BuildError {
     BuildError::new(
         "contract-ts-tools-missing",
-        format!("{reason}; set `{TOOLS_DIR_ENV}` to the folder that holds `{TOOLS_CACHE_SUBDIR}`"),
+        format!(
+            "{reason}. Leave `{TOOLS_DIR_ENV}` unset for the default cache or set it to the folder that holds `{TOOLS_CACHE_SUBDIR}`. Install or repair the TypeScript tools: https://exact.expo.dev/docs/start#typescript-tools"
+        ),
     )
 }
 
@@ -289,6 +293,9 @@ pub struct BundleManifest {
     pub defined_env: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub runtime_keys: BTreeMap<String, usize>,
+    /// Whether a source of the session actor can call a module, if the caller named them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_modules: Option<bool>,
     pub bundle_sha256: String,
     pub tools: ToolDigests,
 }
@@ -610,7 +617,7 @@ fn build_staged(
         if !publication.actor() {
             return Err(BuildError::new(
                 "contract-ts-admission",
-                "Use `exact:fetch` inside a dataActor source, in a Linux app or a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
+                "Use `exact:fetch` inside a dataActor source, in a Linux app, a standalone Android app or a standalone Apple app. For a complete response in a mutation, import `exact:http`.",
             ));
         }
         fs::write(
@@ -707,8 +714,8 @@ fn build_staged(
         }
     }
     fs::write(stage.join("app.contract.d.ts"), types.as_bytes())?;
-    let attempt = |condition| {
-        snapshot.work.package_condition.set(condition);
+    let attempt = |target| {
+        snapshot.work.package_target.set(target);
         let checker = (!skip)
             .then(|| {
                 check::types(
@@ -753,14 +760,17 @@ fn build_staged(
     };
     // A browser export may need a DOM, so it only replaces a default that
     // cannot be bundled.
-    let built = attempt(None).or_else(|default| {
-        if !publication.confined()
-            || default.code != "contract-ts-bundle"
-            || !stage.join("node_modules").is_dir()
-        {
+    let built = attempt(PackageTarget::Native).or_else(|default| {
+        let Some(retry) = publication.retry_target() else {
+            return Err(default);
+        };
+        if default.code != "contract-ts-bundle" || !stage.join("node_modules").is_dir() {
             return Err(default);
         }
-        attempt(Some("browser")).map_err(|_| default)
+        match attempt(retry) {
+            Err(error) if error.code == "contract-ts-bundle" => Err(default),
+            result => result,
+        }
     });
     if refused_grants.is_some() {
         let reasons = refused_grants.into_iter().chain(built.err());
@@ -960,6 +970,43 @@ impl Output {
         Ok(raw)
     }
 
+    /// The bundler keeps an import from outside the bundle after the last function that read its
+    /// names has gone. Blank lines replace it, so the source map still holds.
+    fn drop_unread_secrets(&mut self, stage: &Path) -> Result<(), BuildError> {
+        use oxc_ast::ast::{ImportDeclarationSpecifier, Statement};
+        if !self.imports.iter().any(|i| i.path == secrets::IMPORT) {
+            return Ok(());
+        }
+        let mut source =
+            self.read_source(stage, exact_js_ibex_compile::max_bundle_source_bytes())?;
+        let arena = oxc_allocator::Allocator::default();
+        let text = arena.alloc_str(&source);
+        let parsed = oxc_parser::Parser::new(&arena, text, oxc_span::SourceType::mjs()).parse();
+        let semantic = oxc_semantic::SemanticBuilder::new().build(&parsed.program);
+        let scope = semantic.semantic.scoping();
+        let mut read = false;
+        for statement in &parsed.program.body {
+            let Statement::ImportDeclaration(import) = statement else {
+                continue;
+            };
+            if import.source.value != secrets::IMPORT {
+                continue;
+            }
+            let names = import.specifiers.iter().flatten();
+            let mut names = names.map(ImportDeclarationSpecifier::local);
+            if names.any(|name| !scope.symbol_is_unused(name.symbol_id())) {
+                read = true;
+                continue;
+            }
+            let range = import.span.start as usize..import.span.end as usize;
+            let blank = source[range.clone()].replace(|c| c != '\n', " ");
+            source.replace_range(range, &blank);
+        }
+        fs::write(stage.join(BUNDLE_FILENAME), source)?;
+        self.imports.retain(|i| read || i.path != secrets::IMPORT);
+        Ok(())
+    }
+
     fn too_large(&self, bytes: u64, limit: usize) -> BuildError {
         let mut inputs: Vec<_> = self
             .inputs
@@ -1076,7 +1123,7 @@ fn bundle(
     let mut kept = out.exports.clone();
     kept.retain(|name| {
         req.entry_file != "app.ts"
-            || !WEB_EXPORTS.contains(&name.as_str())
+            || (!WEB_EXPORTS.contains(&name.as_str()) && !public_env.omitted_exports.contains(name))
             || req.expected_sources.contains(name)
     });
     if kept.len() < out.exports.len() {
@@ -1100,6 +1147,9 @@ fn bundle(
         }
         (meta, out) = run(entry)?;
         local = false;
+    }
+    if !public_env.omitted_exports.is_empty() {
+        out.drop_unread_secrets(stage)?;
     }
     meta.inputs.remove(NATIVE_ENTRY);
     out.inputs.remove(NATIVE_ENTRY);
@@ -1206,6 +1256,20 @@ fn bundle(
             bytes_in_output: contribution.bytes_in_output,
         })
         .collect();
+    // An actor evaluates the whole module, so its own exports also keep what initialization calls.
+    let actor_modules = match publication {
+        native::Publication::Actor(sources) if !sources.is_empty() => Some(
+            local
+                && (req.expected_sources.iter().all(|s| sources.contains(s)) || {
+                    let mut own = sources.to_vec();
+                    own.retain(|name| actual.contains(name));
+                    reexport(&own)?;
+                    let (_, own) = run(NATIVE_ENTRY)?;
+                    own.inputs.keys().any(|p| local::binding(p))
+                }),
+        ),
+        _ => None,
+    };
     let manifest = BundleManifest {
         format_version: 1,
         // Bun targets an environment and preserves modern syntax for Ibex admission.
@@ -1224,6 +1288,7 @@ fn bundle(
             .map(String::from)
             .collect(),
         runtime_keys: bundle_mjs.runtime_keys.clone(),
+        actor_modules,
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
             bundler: tools.bundler_digest(checker.as_ref(), cache, output)?,

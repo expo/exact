@@ -1339,3 +1339,27 @@ fn split_sidebar_route_scroll() {
             .replace("id=\"decks\"", "id=`decks-${top(nav).id}`"),
     );
 }
+
+#[test]
+fn only_routed_lists_with_links_select_route_rows() {
+    let list = include_str!("../../tests/navigation/nested-sheet.contract");
+    let plain = include_str!("../../tests/navigation/sheet_return.contract");
+    for (source, navigation, expected) in [
+        (plain, true, false),
+        (list, false, false),
+        (list, true, true),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = SwiftHooks {
+            hrefs: crate::selection::hrefs(&plan),
+            window_host: navigation,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("RouteRow.swift")),
+            expected
+        );
+    }
+}

@@ -194,6 +194,56 @@ impl List {
         window(shifted(compact))
     }
 
+    /// A row that was never measured counts as high as the estimate. Where the mounted rows are
+    /// higher, a scroll would make more rows than fit, measure them and drop them again. So its
+    /// first pass counts such a row as high as the mounted ones are on average, and the next pass
+    /// takes what is still missing.
+    pub(in crate::state::list) fn fit_window(
+        &self,
+        index: &SizeIndex,
+        window: &mut Window,
+        height: f64,
+    ) {
+        let Range { start, end } = window.overscan;
+        // Rows lower than their estimate pull the end up. If too few are measured to see the
+        // higher ones too, the offset is clamped and the page jumps.
+        if end == self.len() {
+            return;
+        }
+        let rows = self.contiguous_rows();
+        let Some((first, last)) = rows.filter(|&(first, last)| first < end && start <= last) else {
+            return;
+        };
+        let size = |rows: Range<usize>| {
+            index.prefix(rows.end).unwrap() - index.prefix(rows.start).unwrap()
+        };
+        let mean = size(first..last + 1) / (last + 1 - first) as f64;
+        let known = |row| index.range_measured(row..row + 1) || index.stale_height(row).is_some();
+        // The row past which nothing is missing. Without an unknown row before it, no pass follows.
+        let past = |rows: &mut dyn Iterator<Item = usize>, mut missing: f64| {
+            let mut guessed = false;
+            for row in rows {
+                if missing <= 0. {
+                    return guessed.then_some(row);
+                }
+                let known = known(row);
+                missing -= if known { size(row..row + 1) } else { mean };
+                guessed |= !known;
+            }
+            None
+        };
+        let lead = self.lead_mult.map(|lead| lead * height);
+        let above = size(0..first) - self.offset + lead[0];
+        let below = self.offset + height + lead[1] - size(0..last + 1);
+        let kept = past(&mut (start..first).rev(), above).map_or(start, |row| row + 1)
+            ..past(&mut (last + 1..end), below).unwrap_or(end);
+        for run in &mut window.segments {
+            *run = run.start.max(kept.start)..run.end.min(kept.end);
+        }
+        window.segments.retain(|run| !run.is_empty());
+        window.overscan = kept;
+    }
+
     fn trim_window(mut wider: Window, mut skip: usize, mut take: usize) -> Window {
         wider.segments.retain_mut(|r| {
             let cut = skip.min(r.len());
@@ -473,6 +523,7 @@ impl List {
         stands: bool,
         bands: [Range<usize>; 4],
         (handles_start, handles_end): (bool, bool),
+        marks: [f32; 2],
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
         let measured = index.bands_measured(bands) && self.sections_measured();
@@ -483,8 +534,25 @@ impl List {
             let rows = index
                 .window_band(self.offset, height, margin)
                 .map_err(|_| CoreFault::InvalidPlan)?;
-            let start = rows.contains(&0);
-            let end = !rows.is_empty() && rows.end == index.len();
+            // In row coordinates the first view ends at zero and the last
+            // starts at the end of the rows. Padding lies outside both boxes.
+            let intersects = |top: f64, bottom: f64| {
+                index.len() != 0
+                    && bottom > top
+                    && top < self.offset + height + margin[1]
+                    && bottom > self.offset - margin[0]
+            };
+            let start = if exact_core_regions::template::LIST_MARKS && self.marks[0] {
+                intersects(-f64::from(marks[0]), 0.)
+            } else {
+                rows.contains(&0)
+            };
+            let end = if exact_core_regions::template::LIST_MARKS && self.marks[1] {
+                let top = index.total_height();
+                intersects(top, top + f64::from(marks[1]))
+            } else {
+                !rows.is_empty() && rows.end == index.len()
+            };
             let settled = measured && !self.stepping_back();
             self.start_armed |= settled && !start;
             self.edge_armed |= settled && !end;
@@ -530,7 +598,7 @@ impl crate::paint::Reader<'_> {
     }
 
     /// The index used for keyed reveals and the position of each displayed child.
-    /// A spacer occupies a child slot but has no row.
+    /// Spacers and fixed views occupy child slots but have no row.
     pub fn indexed_rows(
         &self,
         id: SlotId,
@@ -543,6 +611,72 @@ impl crate::paint::Reader<'_> {
             Child::Row(i) => Some(i),
             Child::Space(..) => None,
         });
+        let [head, foot] = if exact_core_regions::template::LIST_MARKS {
+            list.marks
+        } else {
+            [false; 2]
+        };
+        let children = head
+            .then_some(None)
+            .into_iter()
+            .chain(children)
+            .chain(foot.then_some(None));
         Some((list.index.borrow(), children))
     }
+}
+
+#[test]
+fn fixed_views_must_intersect_even_in_deep_padding() {
+    let plan = contract::compile(
+        r#"component App:
+  state count = 100
+  action reached:
+    count = count + 1
+  view:
+    list testId="list" virtualized=true listStyle="none" height=90 width=120 box-sizing="border-box" padding-top=200 padding-bottom=240 estimated-item-height=30 reach-margin="7px 11px" reachstart=reached reachend=reached:
+      view height=17
+      for i in range(count) key=i:
+        view height=30
+      view height=23
+"#,
+    ).unwrap();
+    let mut s = crate::boot_selected(
+        &plan,
+        1,
+        exact_core::layout_seam::Constraints::new(120 * 64, 480 * 64),
+        "/",
+        0.,
+        crate::DYNAMIC.in_column(crate::StyleColumn::Ios),
+    )
+    .unwrap();
+    let id = s.target("list").unwrap();
+    s.report_window(id, 1000.).unwrap();
+    let (_, marks) = s.port_with_marks(id).unwrap();
+    let mut list = s.list(id).unwrap().clone();
+    let before = {
+        let index = list.index.borrow();
+        (index.leading(), index.scroll_extent())
+    };
+    // A 90 point clip can lie entirely in either padding.
+    // The views span 200..217 and 3217..3240. Touching the expanded port is not enough.
+    let edges = [99., 100., 224., 3247., 3246., 3116., 3117.].map(|at| {
+        list.offset = at - before.0;
+        let bands = core::array::from_fn(|_| 0..0);
+        list.feedback(90., before, true, bands, (true, true), marks)
+            .unwrap()
+            .edge
+    });
+    use EventKind::{Reachend, Reachstart};
+    assert_eq!(
+        edges,
+        [
+            None,
+            Some(Reachstart),
+            None,
+            None,
+            Some(Reachend),
+            None,
+            Some(Reachend)
+        ]
+    );
 }

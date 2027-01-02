@@ -1,10 +1,14 @@
-use super::super::layers::tests::{in_app, in_window, labelled, Hand};
+use super::super::layers::tests::{
+    cancel_around_a_claim, in_app, in_window, labelled, until, Hand,
+};
 use super::*;
 
 #[path = "contacts_tests/areas.rs"]
 mod areas;
 #[path = "contacts_tests/captures.rs"]
 mod captures;
+#[path = "contacts_tests/controls.rs"]
+mod controls;
 #[path = "contacts_tests/menus.rs"]
 mod menus;
 #[path = "contacts_tests/rest.rs"]
@@ -105,6 +109,22 @@ async fn at(hand: &Hand, top: f32, [x, y]: [f32; 2], then: &[&str]) {
         .await;
 }
 
+/// Wait until the window has placed what says `text`. GTK shows a dialog or a panel before it lays
+/// it out, and until then all that is in it has its place in the corner of the page.
+async fn placed(hand: &Hand, text: &str) -> Widget {
+    hand.shows(text).await;
+    let words = labelled(hand.0.upcast_ref(), text).unwrap();
+    hand.eventually(|_| words.width() > 0).await;
+    words
+}
+
+/// Let the presses of a double click be a minute apart. A test that waits for the window between
+/// them can take longer than the half a second that a person has.
+fn slow_clicks() {
+    let settings = gtk4::Settings::default().unwrap();
+    settings.set_gtk_double_click_time(60_000);
+}
+
 async fn cleared(hand: &Hand) {
     hand.click("1", "Clear").await;
     logs(hand, "").await;
@@ -147,11 +167,14 @@ async fn use_page() {
     hand.shows(&status(25, 0)).await;
     hand.run(&["mouseup", "1"]).await;
     cleared(&hand).await;
-    // The other buttons send nothing, and neither does a field or an element that hears it inside.
+    // The other buttons send nothing, and neither does an element that hears it inside.
     at(&hand, GRIP, [40., 10.], &["click", "3"]).await;
     cleared(&hand).await;
     hand.click("1", "Field").await;
     hand.focused("Field").await;
+    let field = "area:down 0 1 mouse true 50,50 0.5 false; area:up 0 0 50; ";
+    logs(&hand, field).await;
+    cleared(&hand).await;
     at(&hand, INSIDE, [5., 5.], &["click", "1"]).await;
     logs(&hand, "inside:down 0 1 mouse true 5,5 0.5 false; ").await;
     cleared(&hand).await;
@@ -206,9 +229,8 @@ async fn use_page() {
     let ends = "lock:down; lock:cancel 0; drop:down; ask:down; ask:cancel 0; ";
     logs(&hand, ends).await;
     hand.run(&["mouseup", "1"]).await;
-    hand.shows("Further").await;
     // So does a dialog that opens from another one.
-    let further = labelled(hand.0.upcast_ref(), "Further").unwrap();
+    let further = placed(&hand, "Further").await;
     let place = further.compute_point(&hand.0, &gtk4::graphene::Point::new(5., 5.));
     let (place, (dx, dy)) = (place.unwrap(), hand.0.surface_transform());
     let place = [f64::from(place.x()) + dx, f64::from(place.y()) + dy];
@@ -256,12 +278,7 @@ async fn logs_as(hand: &Hand, text: &str, read: impl Fn(&str) -> String) {
         said.or_else(|| children.into_iter().find_map(|child| log(&child)))
     }
     let seen = || log(hand.0.upcast_ref()).map(|log| read(&log));
-    for _ in 0..250 {
-        if seen().as_deref() == Some(text) {
-            return;
-        }
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
+    until(|| seen().as_deref() == Some(text)).await;
     assert_eq!(seen().as_deref(), Some(text));
 }
 
@@ -473,26 +490,24 @@ async fn use_panes() {
     at(&hand, OVER, [150., 30.], &[]).await;
     let over = "inner:over; outer:over; ";
     logs(&hand, over).await;
-    // A checkbox, a date and a scroll bar keep their press. A release beside the date opens nothing.
+    // The row hears the press of its checkbox and its date, and the box none of its scroll bar. A
+    // release beside the date opens nothing.
     at(&hand, FORM, [15., 15.], &["click", "1"]).await;
     at(&hand, FORM, [100., 20.], &["mousedown", "1"]).await;
     at(&hand, 0., [300., 20.], &["mouseup", "1"]).await;
     at(&hand, 0., [197., 20.], &["mousedown", "1"]).await;
     at(&hand, 0., [197., 40.], &["mouseup", "1"]).await;
+    let over = format!("{over}form:down mouse; form:down mouse; ");
+    logs(&hand, &over).await;
+    let moves = until(|| scrolled(&hand, [50., 30.]) > 0.).await;
+    assert!(moves, "the bar scrolls");
     // A finger scrolls what is under it, unless that has `touch-action="none"`.
     swipes(&hand, [50., STILL + 50.]).await;
     logs(&hand, &format!("{over}still:down touch; still:up; ")).await;
     assert_eq!(scrolled(&hand, [50., STILL + 30.]), 0.);
-    let before = scrolled(&hand, [50., 30.]);
-    assert!(before > 0., "the bar scrolls");
     at(&hand, 0., [197., 40.], &["mousedown", "1"]).await;
     at(&hand, 0., [197., 0.], &["mouseup", "1"]).await;
-    for _ in 0..250 {
-        if scrolled(&hand, [50., 30.]) == 0. {
-            break;
-        }
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
+    until(|| scrolled(&hand, [50., 30.]) == 0.).await;
     // This move follows the release of the bar, which holds the pointer until then.
     at(&hand, OVER, [30., 30.], &[]).await;
     let log = format!("{over}still:down touch; still:up; inner:over; ");
@@ -517,8 +532,8 @@ async fn use_panes() {
 
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
-fn seeded_scrollers_and_controls_keep_their_press_in_a_real_window() {
-    let name = "contacts::tests::seeded_scrollers_and_controls_keep_their_press_in_a_real_window";
+fn seeded_scrollers_keep_their_press_from_a_box_in_a_real_window() {
+    let name = "contacts::tests::seeded_scrollers_keep_their_press_from_a_box_in_a_real_window";
     in_window(name, contract::compile(PANES).unwrap(), use_panes());
 }
 
@@ -597,8 +612,7 @@ async fn use_targets() {
     logs(&hand, "down:outer 1x1; up:outer 1x1; ").await;
     // Outside a dialog is its backdrop.
     hand.click("1", "Ask").await;
-    hand.shows("Grip").await;
-    let grip = labelled(hand.0.upcast_ref(), "Grip").unwrap();
+    let grip = placed(&hand, "Grip").await;
     let [x, y] = native::aim::bounds(&grip).map(|b| [b.x(), b.y()]).unwrap();
     at(&hand, y, [x + 5., 5.], press).await;
     at(&hand, OUTER, [5., 5.], lift).await;
@@ -677,7 +691,7 @@ async fn use_places() {
     swiped(&hand, "down:thumb; move:thumb; move:rail; up:rail; ").await;
     cleared(&hand).await;
     hand.click("1", "Ask").await;
-    hand.shows("Grip").await;
+    placed(&hand, "Grip").await;
     let place = |text| {
         let widget = labelled(hand.0.upcast_ref(), text).unwrap();
         native::aim::bounds(&widget).map(|b| [b.x() + 5., b.y() + 5.])
@@ -752,8 +766,7 @@ async fn use_holds() {
         cleared(&hand).await;
     }
     hand.click("1", "More").await;
-    hand.shows("Knob").await;
-    let knob = labelled(hand.0.upcast_ref(), "Knob").unwrap();
+    let knob = placed(&hand, "Knob").await;
     let [x, y] = native::aim::bounds(&knob)
         .map(|b| [b.x() + 5., b.y() + 5.])
         .unwrap();
@@ -1022,16 +1035,16 @@ async fn use_fixed_controls() {
     // Nor does the box hear a press that its fixed child ignores.
     hand.click("1", "Ignored").await;
     hand.click("3", "Ignored").await;
-    // The log would show the press of a control before this one.
+    // Each press of the primary button on a control, and this one.
     hand.click("1", "Outer").await;
-    logs(&hand, "down; ").await;
+    logs(&hand, &"down; ".repeat(9)).await;
     hand.0.close();
 }
 
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
-fn seeded_a_fixed_control_keeps_its_press_in_a_real_window() {
-    let name = "contacts::tests::seeded_a_fixed_control_keeps_its_press_in_a_real_window";
+fn seeded_a_box_hears_a_press_on_its_fixed_controls_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_box_hears_a_press_on_its_fixed_controls_in_a_real_window";
     in_window(
         name,
         contract::compile(CONTROLS).unwrap(),

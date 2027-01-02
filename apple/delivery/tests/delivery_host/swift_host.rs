@@ -36,6 +36,17 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         base_now,
         b"swift-v1",
     );
+    let mut cfg: HostConfig = serde_json::from_slice(&cfg).unwrap();
+    let script = b"embedded";
+    fs::write(cfg.embedded_dir.join("app.ibc"), script).unwrap();
+    cfg.embedded_assets.insert(
+        "app.ibc".into(),
+        Blob {
+            sha256: sha256(script),
+            bytes: script.len() as u64,
+        },
+    );
+    let cfg = serde_json::to_vec(&cfg).unwrap();
     let v2 = build_signed_bundle(&keys, 2, base_now + 100, b"swift-v2");
     let v2_meta = SignedUpdateMetadata {
         root_chain: v2.root_chain.clone(),
@@ -100,7 +111,7 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     let updates = [
         signed_v3,
         signed_v4,
-        build_signed_bundle(&keys, 5, base_now + 110, b"unlinked"),
+        build_release(&keys, 5, base_now + 110, b"unlinked", Some(b"new")),
         build_release(&keys, 6, base_now + 110, b"linked", Some(b"good")),
         build_release(&keys, 7, base_now + 110, b"unlinked", Some(b"new")),
         build_release(&keys, 8, base_now + 110, b"new plan", Some(b"throws")),
@@ -119,6 +130,9 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     fs::write(
         &harness,
         SWIFT_HARNESS.replace("SIGNED_UPDATES", &format!("[{}]", updates.join(", ")))
+            // The test view has no UIKit state and runs on the test thread.
+            + &include_str!("../../swift/Pictures.swift").replace("MainActor.assumeIsolated", "onTestThread")
+            + include_str!("../../../scene/MenuPicture.swift")
             + include_str!("../../swift/SessionCheck.swift")
             + include_str!("../../swift/StageCheck.swift"),
     )
@@ -168,6 +182,7 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         .args(["-import-objc-header", &s(&header)])
         .args(["-module-cache-path", &s(&cache), "-o", &s(&library)])
         .args([s(&swift_host), s(&harness)])
+        .arg(manifest.join("../image-pipeline/ImagePixels.swift"))
         .output()
         .expect("xcrun swiftc runs");
     assert!(
@@ -220,6 +235,12 @@ fn seeded_swift_host_mutations_are_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let redirect = "    failure = Self.err(\"delivery fetch refused HTTP redirect (\\(response.statusCode))\")\n    completionHandler(nil)\n    task.cancel()\n";
     for (name, from, to, refused) in [
+        (
+            "keeps_reading_demoted_pictures",
+            "guard let h = raw, exact_delivery_launch_sequence(h) == planFiles.sequence else {",
+            "guard let h = raw else {",
+            Some(-95),
+        ),
         (
             "keeps_polling_when_blocked",
             "timer.schedule(deadline: .distantFuture)",
@@ -392,6 +413,10 @@ func verifySchedule() -> Bool { MacDeliverySchedule.verifySchedule() }
 /// host's own queue, and two crash marks (one through a handle retained past close) rolling back.
 const SWIFT_HARNESS: &str = r#"import Foundation
 
+final class ImageLoader {}
+final class SessionView: NSObject { let imageLoader = ImageLoader() }
+func onTestThread<T>(_ body: () -> T) -> T { body() }
+
 // A refused constructor returns a session carrying the diagnostic.
 func createAppSession(_ bytes: UnsafePointer<UInt8>?, _ count: Int, _ id: UInt64,
   _ width: Float, _ height: Float, _ font: Float, _ open: Bool) -> Data? {
@@ -481,7 +506,7 @@ public func exactSwiftVerifyDelivery(
   // An origin start reads the active release's plan from a file before any view exists, and
   // the view it mounts takes the host, reports first pixel and exits cleanly.
   let startup = NSObject()
-  let mounted = NSObject()
+  let mounted = SessionView()
   guard
     let originPlan = DeliveryHost.originPlanPath(
       attachedTo: startup, name: "app.plan", open: { try? DeliveryHost(configJSON: cfg) }),
@@ -492,7 +517,23 @@ public func exactSwiftVerifyDelivery(
   guard DeliveryHost.attached(to: startup) == nil, DeliveryHost.attached(to: mounted) === started,
     (try? started.markFirstPixel(nowMs: 100)) != nil, (try? started.markCleanExit()) != nil
   else { return -10 }
-  DeliveryHost.detach(from: mounted)
+  let loader = mounted.imageLoader
+  guard let read = releasePictureReader(loader, "./assets/mark.png"),
+    (try? read()?.0) == Data("swift-v2".utf8),
+    (try? releaseIcon(mounted, "assets/mark.png")) == Data("swift-v2".utf8) else { return -90 }
+  guard let icon = menuPicture(mounted, "assets/icon.png", pixels: 32),
+    icon.width == 32, icon.height == 8,
+    menuPicture(mounted, "./assets/icon.png", pixels: 32) == nil,
+    menuPicture(mounted, "assets//icon.png", pixels: 32) == nil else { return -97 }
+  guard releasePictureReader(loader, "assets/../app.plan") == nil,
+    let relative = try? releasePictureReader(loader, ".//assets/./mark.png")?(),
+    relative.0 == Data("swift-v2".utf8),
+    let big = try? releasePictureReader(loader, "./assets//star.svg")?(),
+    big.0 == Data("three".utf8), big.1 == 3,
+    let small = try? releasePictureReader(loader, "assets/moon.svg")?(),
+    small.0 == Data("one".utf8), small.1 == 1 else { return -91 }
+  DeliveryHost.detach(from: loader)
+  guard DeliveryHost.attached(to: mounted) == nil else { return -96 }
   // A refused plan read abandons, closes and detaches the view's host; the app runs its embedded plan.
   let view = NSObject()
   DeliveryHost.attach(try? DeliveryHost(configJSON: cfg), to: view)
@@ -553,7 +594,7 @@ public func exactSwiftVerifyDelivery(
   if let missingIbcHost = try? DeliveryHost(configJSON: cfg) {
     let pairOwner = NSObject()
     DeliveryHost.attach(missingIbcHost, to: pairOwner)
-    guard DeliveryHost.loadPlanAndAsset(attachedTo: pairOwner, planName: "app.plan", assetName: "app.ibc") == nil,
+    guard DeliveryHost.loadPlanAndAsset(attachedTo: pairOwner, planName: "app.plan", assetName: "missing.ibc") == nil,
       DeliveryHost.attached(to: pairOwner) == nil
     else { return -47 }
   } else { return -48 }
@@ -570,12 +611,24 @@ public func exactSwiftVerifyDelivery(
     host.close()
     guard let release = try? DeliveryHost(configJSON: cfg) else { return -55 }
     defer { release.close() }
+    let page = SessionView()
+    DeliveryHost.attach(release, to: page)
+    guard DeliveryHost.loadPlan(attachedTo: page, name: "app.plan") != nil,
+      let picture = releasePictureReader(page.imageLoader, "assets/mark.png") else { return -92 }
+    do {
+      let file = try picture()
+      let icon = try releaseIcon(page, "assets/mark.png")
+      guard file?.0 == (reason == "rollback" ? nil : Data("swift-v4".utf8)),
+        icon == file?.0 else { return -93 }
+    } catch { return -94 }
     var demotions: [Data] = []
     release.onDemoted = { demotions.append($0) }
     guard (try? release.reportUnhealthy("too early", nowMs: 100)) == nil, demotions.isEmpty,
       (try? release.markFirstPixel(nowMs: 200)) != nil
     else { return -56 }
     let result = try? release.reportUnhealthy(reason, nowMs: 300)
+    do { _ = try picture(); return -95 } catch {}
+    do { _ = try releaseIcon(page, "assets/mark.png"); return -98 } catch {}
     if reason == "rollback" {
       guard let result, !result.isEmpty, demotions == [result] else { return -57 }
     } else {
@@ -593,7 +646,11 @@ public func exactSwiftVerifyDelivery(
     DeliveryHost.attach(candidate, to: owner)
     defer { DeliveryHost.detach(from: owner) }
     if index == 0 {
-      guard DeliveryHost.loadPlan(attachedTo: owner, name: "app.plan") == finalAsset,
+      var pinned: Data?
+      guard DeliveryHost.originPlanPath(attachedTo: owner, name: "app.plan", withScript: true,
+        pinScript: { pinned = $0 }) == nil, pinned == nil,
+        !candidate.runsStaged,
+        DeliveryHost.loadPlan(attachedTo: owner, name: "app.plan") == finalAsset,
         DeliveryHost.attached(to: owner) === candidate
       else { return -63 }
       continue

@@ -6,6 +6,7 @@
 //! whole: without its view, later passes would refuse the component itself.
 
 use super::*;
+use crate::grammar_table::MEMBER_KINDS;
 use crate::members::MembersLine;
 
 impl Parser<'_> {
@@ -38,13 +39,21 @@ impl Parser<'_> {
         self.component_body("members")
     }
 
+    /// A `store` declaration: the members of one feature, without a view (LLP 1035.005.004).
+    pub(super) fn store(&mut self) -> R<Component> {
+        self.component_body("store")
+    }
+
     fn component_body(&mut self, keyword: &'static str) -> R<Component> {
         let cm = self.mark();
         let block = keyword == "members";
+        let store = keyword == "store";
         let span = self.expect_word(keyword)?;
         // Reset with each top-level declaration.
         self.in_block = block;
+        self.scan_stores();
         let name = self.named_ident(span)?;
+        let header = self.pos;
         let inline_props = if !block {
             self.parse_component_inline_params(&name)?
         } else {
@@ -55,6 +64,15 @@ impl Parser<'_> {
             .vnext()
             .and_then(|v| v.named_slots.get(&name))
             .is_some_and(|s| !s.is_empty());
+        if store && has_inline_slots {
+            let header = &self.tokens[header..self.pos];
+            let at = header.iter().find(|t| t.kind == TokenKind::Punct("@"));
+            let refused = self.store_section("slot").map(|e| SyntaxError {
+                span: at.map_or(span, |t| t.span),
+                ..e
+            });
+            return Err(refused.expect("a store has no slot"));
+        }
         if self.at_punct("{") {
             return self.err(
                 "syntax-legacy-brace-block",
@@ -86,6 +104,10 @@ impl Parser<'_> {
             params: Default::default(),
             anatomy: Default::default(),
             members: Default::default(),
+            stores: crate::stores::Stores {
+                declared: keyword == "store",
+                ..Default::default()
+            },
             span,
         };
         if !matches!(self.peek_kind(), TokenKind::Indent) {
@@ -161,16 +183,48 @@ impl Parser<'_> {
                         "parts" => Some("parts"),
                         _ => None,
                     };
-                    if block && (section_kind.is_some() || w == "members") {
-                        let w = w.clone();
+                    // A word that is no section at all gets its own refusal below.
+                    let section = section_kind.is_some()
+                        || matches!(
+                            w.as_ref(),
+                            "slot"
+                                | "members"
+                                | "in"
+                                | "in-out"
+                                | "event"
+                                | "out"
+                                | "fragment"
+                                | "chrome"
+                                | "always"
+                                | "after"
+                                | "never"
+                                | "requires"
+                                | "tool"
+                        );
+                    if block && section && !MEMBER_KINDS.contains(&w.as_ref()) {
+                        let allowed = MEMBER_KINDS.join("`, `");
                         return self.err(
                             "syntax-members-section",
                             format!(
-                                "a `members` block holds `state`, `derive`, `resource`, \
-                                 `mutation`, `action`, `task` and `sequence`; write `{w}` in \
-                                 the component's own body"
+                                "a `members` block can hold only `{allowed}`. \
+                                 Write `{w}` in the component's own body"
                             ),
                         );
+                    }
+                    if store {
+                        if let Some(error) = self.store_section(&w.clone()) {
+                            if !self.recover {
+                                return Err(error);
+                            }
+                            self.recovered.push(error);
+                            self.skip_member(self.pos);
+                            continue;
+                        }
+                    }
+                    if w == "store" {
+                        let used = self.store_line(&c, block)?;
+                        c.stores.owned.push(used);
+                        continue;
                     }
                     if let Some(sec) = section_kind {
                         let section_span = self.peek().span;

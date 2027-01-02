@@ -25,6 +25,8 @@ use std::{
 
 /// What a view reaches of its origin.
 pub(crate) trait Shown {
+    #[cfg(all(exact_app_library, exact_app_streams))]
+    fn library_streams(&mut self, mount: u64, flush: bool) -> bool;
     #[cfg(feature = "account-modules")]
     fn modules(&mut self, mount: u64) -> Option<&mut dyn crate::modules::Modules>;
     #[cfg(feature = "account-streams")]
@@ -47,6 +49,15 @@ pub(crate) trait Shown {
 impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Shown
     for AccountOrigin<B, D, W>
 {
+    #[cfg(all(exact_app_library, exact_app_streams))]
+    fn library_streams(&mut self, mount: u64, flush: bool) -> bool {
+        let Ok(engine) = self.engine_for(mount) else {
+            return false;
+        };
+        let window = engine.engine().session();
+        self.compiled_frame(window, flush)
+    }
+
     #[cfg(feature = "account-modules")]
     fn modules(&mut self, mount: u64) -> Option<&mut dyn crate::modules::Modules> {
         self.engine_for(mount).ok()?;
@@ -329,11 +340,16 @@ entry!(exact_account_view_image_sizes(v, records: *const exact_scene::NaturalIma
     let Some(sizes) = v.remember(result) else {
         return false;
     };
-    let ok = v.verdict("report sizes for the shown image", |engine| engine.image_sizes(&sizes),
-        &[Verdict::Accepted, Verdict::Idle, Verdict::Dropped]);
-    v.prune();
-    if ok {
-        v.origin().woke();
+    let mut ran = false;
+    let ok = v.verdict("report sizes for the shown image", |engine| {
+        let before = engine.next_turn_index();
+        let verdict = engine.image_sizes(&sizes);
+        ran = before != engine.next_turn_index();
+        verdict
+    }, &[Verdict::Accepted, Verdict::Idle, Verdict::Dropped]);
+    if ran {
+        v.prune();
+        v.post_released();
     }
     ok
 });
@@ -443,6 +459,18 @@ entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i
     }
 });
 
+#[cfg(all(exact_app_library, exact_app_streams))]
+entry!(exact_account_view_has_pending_latest(v) -> bool {
+    let mount = v.mount;
+    v.origin().library_streams(mount, false)
+});
+
+#[cfg(all(exact_app_library, exact_app_streams))]
+entry!(exact_account_view_calls_pump_frame(v) -> bool {
+    let mount = v.mount;
+    v.origin().library_streams(mount, true)
+});
+
 entry!(exact_account_view_run(v) -> bool { v.run() });
 
 entry!(exact_account_view_take_delivery_check(v) -> bool {
@@ -529,7 +557,17 @@ entry!(exact_account_view_url(v, len: *mut usize) -> *const u8 {
 // it lends lasts until the next call.
 #[cfg(feature = "windows")]
 entry!(exact_account_view_take_window_intent(v, url: *mut *const u8, url_len: *mut usize, target: *mut *const u8, target_len: *mut usize, reuse: *mut bool, epoch: *mut u64) -> u32 {
-    let intent = v.call(|engine| Ok(engine.pop_window_intent())).flatten();
+    let mut ran = false;
+    let intent = v.call(|engine| {
+        let before = exact_plan::collection::KEPT_MUTATIONS.then(|| engine.next_turn_index());
+        let intent = engine.pop_window_intent();
+        ran = before.is_some_and(|index| index != engine.next_turn_index());
+        Ok(intent)
+    }).flatten();
+    if ran {
+        v.prune();
+        v.post_released();
+    }
     let io = &mut v.window;
     exact_apple_session::window::write_window_intent_out(io, intent, url, url_len, target, target_len, reuse, epoch)
 });

@@ -167,12 +167,18 @@ pub(super) fn app_module(
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
     let release = request.flags.get("release") == Some(&true);
-    if ctx.host == "android" && exact_android_tool::app_code::sources(root).is_err() {
-        // `app_code::check_android` already reports the malformed export line.
+    let sources = exact_core_plan::app_sources(ctx.plan);
+    let host = if ctx.host == "android" {
+        exact_library_build::Host::Android
+    } else {
+        exact_library_build::Host::Ios
+    };
+    if exact_library_build::check_all_sources(root, host, &sources).is_err() {
+        // The check of the compiled code reports which file answers what.
         return None;
     }
     let message = if ctx.host == "android" {
-        exact_apple_tool::build::actor::check_android_module(ctx.plan, ctx.map, release)
+        exact_apple_tool::build::actor::check_android_module(ctx.plan, ctx.map, release).map(drop)
     } else {
         check_module(ctx.plan, ctx.map, release, bundles)
     }
@@ -219,16 +225,12 @@ const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source d
 
 const DROP_ACCEPT: &str = "value.prop.dropAccept";
 
-/// Report the refusals that name their places, or expand the link refusal the presenter actually
-/// returned. An earlier packaging error (for example an invalid app id) keeps its own diagnostic.
-pub(super) fn linux_findings(
-    ctx: &AdmissionContext<'_>,
-    refusals: &exact_linux_api::Refusals,
-    findings: &mut Vec<Diagnostic>,
-) -> bool {
-    let message: &str = refusals;
+/// What the links of a Linux window lack when that is why it refused the plan, and where.
+pub(super) fn linux_missing(
+    plan: &Plan,
+    message: &str,
+) -> Option<(BTreeMap<String, usize>, Sites)> {
     use exact_linux_api as linux;
-    let plan = ctx.plan;
     let windows = [
         linux::window_links(plan),
         linux::providers::links(plan),
@@ -241,7 +243,7 @@ pub(super) fn linux_findings(
             .into_iter()
             .chain([linux::delivery::live_links(drawn)])
     });
-    let Some((missing, mut sites)) = links.into_iter().find_map(|links| {
+    links.into_iter().find_map(|links| {
         let mut sites = Sites::new();
         let missing = links
             .admit_with_sites(plan, |id, key| {
@@ -250,7 +252,19 @@ pub(super) fn linux_findings(
             .ok()?
             .missing;
         (!missing.is_empty() && linux::unsupported(&missing) == message).then_some((missing, sites))
-    }) else {
+    })
+}
+
+/// Report the refusals that name their places, or expand the link refusal the presenter actually
+/// returned. An earlier packaging error (for example an invalid app id) keeps its own diagnostic.
+pub(super) fn linux_findings(
+    ctx: &AdmissionContext<'_>,
+    refusals: &exact_linux_api::Refusals,
+    findings: &mut Vec<Diagnostic>,
+) -> bool {
+    use exact_linux_api as linux;
+    let plan = ctx.plan;
+    let Some((missing, mut sites)) = linux_missing(plan, refusals) else {
         return push_placed(ctx, refusals, findings);
     };
     if let Some(drops) = sites.get_mut(DROP_ACCEPT) {
@@ -588,8 +602,7 @@ pub(super) fn prefer_style_refusals(
     }
 }
 
-/// iOS opens a header's menu from the navigation bar only if each button there is the platform's
-/// own. Name the buttons that a style made a box, in place of the refusals of the menu.
+/// A bad opener or action can disqualify the whole menu. Report the cause once.
 pub(super) fn name_bar_buttons(
     ctx: &AdmissionContext<'_>,
     refusals: &mut Vec<exact_apple_tool::IosAdmissionRefusal>,
@@ -597,13 +610,22 @@ pub(super) fn name_bar_buttons(
     let popover = Some("host.ios.unpresented-popover");
     let menu = refusals.iter_mut().find(|r| r.key.as_deref() == popover);
     let Some(menu) = menu else { return };
-    let boxed = ctx.map.boxed_bar_buttons(ctx.plan, &menu.nodes);
-    let Some((_, style)) = boxed.first() else {
-        return;
-    };
-    menu.message = format!("iOS opens this header's menu from the navigation bar only if each button in the header is the platform's own. This one is not: {style}.");
-    menu.guidance = Some("Take that style off, or write `appearance=\"none\"` on the `header` to draw it in the page.".into());
-    menu.nodes = boxed.into_iter().map(|(id, _)| id).collect();
+    if let Some((id, rule)) = exact_apple_stamp::classify::menu_button_error(ctx.plan, &menu.nodes)
+    {
+        menu.message = rule;
+        menu.guidance = None;
+        menu.nodes = vec![id];
+    } else {
+        let boxed = ctx.map.boxed_bar_buttons(ctx.plan, &menu.nodes);
+        let Some((_, style)) = boxed.first() else {
+            return;
+        };
+        menu.message = format!(
+            "A native iOS header menu needs a native button. On this header button, {style}."
+        );
+        menu.guidance = Some("Remove the unsupported style, or set `appearance=\"none\"` on the `header` to draw it in the page.".into());
+        menu.nodes = boxed.into_iter().map(|(id, _)| id).collect();
+    }
     let menus = |k: &String| k.starts_with("host.ios.unpresented-role.menu");
     refusals.retain(|r| !r.key.as_ref().is_some_and(menus));
 }

@@ -60,6 +60,33 @@ pub(crate) fn bell_app_with_sound() -> crate::diagnostics::App {
 }
 
 #[test]
+fn a_source_that_takes_its_server_uses_the_grant_for_every_server() {
+    let app = bell_app();
+    let path = app.write(
+        "app.contract",
+        r#"source load(server: string) -> string:
+  url "{server}/item"
+component App:
+  resource item = load("https://one.example") else empty()
+  resource answer = probe() as shape string else empty()
+  view:
+    text `${item} ${answer}`
+"#,
+    );
+    for (grant, warnings) in [("https:", 0), ("http:", 1)] {
+        app.write(
+            "app.ts",
+            &format!("export const grants = 'net.fetch {grant}';\nexport function probe() {{ return ''; }}"),
+        );
+        let report = contract::check_path(&path);
+        assert!(report.ok, "{:?}", report.diagnostics);
+        let found = report.diagnostics.iter();
+        let found = found.filter(|d| d.error.id == "grant-stateless-fetch");
+        assert_eq!(found.count(), warnings, "{grant}");
+    }
+}
+
+#[test]
 fn only_a_used_module_name_consumes_the_fetch_grant() {
     let app = bell_app();
     let path = app.write(
@@ -545,7 +572,7 @@ component App:
             .iter()
             .any(|e| e.id == "contract-module-target-unsupported"
                 && e.message.contains("observeDeck")
-                && e.message.contains("modules/meter/linux/lib.rs")),
+                && e.message.contains("modules/meter/linux/app.rs")),
         "{errors:?}"
     );
     for (args, id, repair) in [
@@ -1412,7 +1439,7 @@ fn only_a_call_that_app_ts_can_make_is_sent_there_for_its_bytes() {
         "app.json",
         r#"{"app":{"id":"sample.lens","name":"Lens"},"packages":["local/lens"]}"#,
     );
-    app.write("modules/lens/rust/lib.rs", "");
+    app.write("modules/lens/linux/lib.rs", "");
     app.write(
         "modules/lens/module.contract",
         "type Frame = { pixels: bytes, width: number }
@@ -1461,3 +1488,5 @@ component App:
     let error = compile(&src.replace("string?", "number?")).unwrap_err();
     assert!(error.message.contains("sound"), "{error:?}");
 }
+
+mod compiled;

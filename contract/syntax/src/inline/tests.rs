@@ -64,9 +64,8 @@ fn call_chain_interner_distinguishes_distinct_ancestries_and_matches_across_reor
         a_in1, b_in1,
         "distinct parents with same inner span get distinct IDs"
     );
-    assert!(!i1.same_chain(a_in1, &i1, b_in1));
 
-    // Second interner inserts in reverse order so numeric IDs swap, yet same_chain is exact.
+    // Second interner inserts in reverse order so numeric IDs swap, yet ids_of is exact.
     let mut i2 = super::CallChainInterner::new();
     let b2 = i2.intern(super::CallChainInterner::ROOT, s_b);
     let b_in2 = i2.intern(b2, s_inner);
@@ -76,38 +75,45 @@ fn call_chain_interner_distinguishes_distinct_ancestries_and_matches_across_reor
         a_in1, a_in2,
         "numeric IDs differ when interned in opposite order"
     );
-    assert!(i1.same_chain(a_in1, &i2, a_in2));
-    assert!(i1.same_chain(b_in1, &i2, b_in2));
-    assert!(!i1.same_chain(a_in1, &i2, b_in2));
+    let other = i2.intern(a_in2, s_inner);
+    let ids = i1.ids_of(&i2);
+    assert_eq!(ids[a_in2 as usize], Some(a_in1));
+    assert_eq!(ids[b_in2 as usize], Some(b_in1));
+    assert_eq!(ids[other as usize], None);
 
     // lookup_instance / matches_instance verify exact ancestry against Instance tables.
     let instances = vec![
         super::Instance {
             component: "App".into(),
+            number: 0,
             parent: None,
             call: Span::point(1, 1),
             span: None,
         },
         super::Instance {
             component: "Outer".into(),
+            number: 1,
             parent: Some(0),
             call: s_a,
             span: None,
         },
         super::Instance {
             component: "Inner".into(),
+            number: 2,
             parent: Some(1),
             call: s_inner,
             span: None,
         },
         super::Instance {
             component: "Outer".into(),
+            number: 3,
             parent: Some(0),
             call: s_b,
             span: None,
         },
         super::Instance {
             component: "Inner".into(),
+            number: 4,
             parent: Some(3),
             call: s_inner,
             span: None,
@@ -1166,4 +1172,20 @@ component Counted(left: number[], right: number[])
             matches!(arg, Expr::Binary(_, _, b, _) if matches!(**b, Expr::Number(n, _) if n == i as f64))
         );
     }
+}
+
+#[test]
+fn a_record_named_action_shares_computed_reads() {
+    let source = r#"type action = { values: number[] }
+component App:
+  state n = 3
+  view:
+    Counted(data=action(values=range(n)))
+component Counted:
+  props:
+    data: action
+  view:
+    text `${data.values.length}/${data.values.length > 0}`
+"#;
+    assert_eq!(range_calls(source), 1);
 }

@@ -8,10 +8,10 @@ use crate::{
 use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_motion::{Easing, TimingFunction, Transition, TransitionProperty, native};
-use exact_painted::{Part, Read, shows, sources};
+use exact_painted::{APART, Part, Read, shows, sources};
 use exact_scene::{
-    ClipRect, Effect, Gesture, KeyframeAnim, Material, MenuCommand, ParagraphLinks, PressFeedback,
-    Revision, ScrollExtent, Site, Snapshot, Transform, flag, motion::press_flag,
+    ClipRect, Dialog, Effect, Gesture, KeyframeAnim, Material, MenuCommand, ParagraphLinks,
+    PressFeedback, Revision, ScrollExtent, Site, Snapshot, Transform, flag, motion::press_flag,
 };
 use exact_uniform::{
     Colours, Face, Layer, Letter, LetterKey, Lettering, Look, Manner, Other, Page, Pictures,
@@ -189,8 +189,8 @@ pub struct View {
     casters: Vec<u32>,
     /// What parts that ended drew with, for the next parts.
     spare: Vec<Tiles>,
-    /// The same, while the GPU still draws their last frames.
-    closing: Vec<(Layers, Tiles)>,
+    /// The parts that ended, while the GPU still draws their last frames or the host still shows them.
+    closing: Vec<Surface>,
     scrollers: HashMap<u32, Scroller>,
     /// What states change in the scene, and the elements that are in them.
     looks: Vec<Look>,
@@ -473,6 +473,12 @@ fn scroll_nodes(scene: &Snapshot) -> Vec<u32> {
     clippers.filter(scrolls).collect()
 }
 
+const HOST: exact_scene::Host = if cfg!(target_os = "macos") {
+    exact_scene::Host::Appkit
+} else {
+    exact_scene::Host::Uikit
+};
+
 /// The nodes that [`View::apart`] gives.
 fn apart(scene: &Snapshot, casters: &[u32]) -> Vec<u32> {
     let moved = scene.rows::<Transform>().values().map(|(row, _)| row);
@@ -489,6 +495,7 @@ fn apart(scene: &Snapshot, casters: &[u32]) -> Vec<u32> {
             around.nth(row.target_depth as usize).filter(|_| moves)
         });
     let mut nodes: Vec<u32> = moved.map(|row| row.node).collect();
+    let transforms = nodes.len();
     nodes.extend(casters);
     nodes.extend(animated.map(|(row, _)| row.node));
     nodes.extend(dragged);
@@ -506,6 +513,10 @@ fn apart(scene: &Snapshot, casters: &[u32]) -> Vec<u32> {
             .values()
             .map(|(row, _)| row.node),
     );
+    // An animation, gesture, material or continuation still needs its own layer.
+    if transforms == nodes.len() && exact_painted::together(scene, HOST, nodes.iter().copied()) {
+        return Vec::new();
+    }
     nodes.sort_unstable();
     nodes.dedup();
     nodes
@@ -590,14 +601,12 @@ impl View {
     /// Shows the node `top` and what is in it in a layer of its own from now on, and leaves it out
     /// of the part around it. `moves` says whether the platform turns or scales that layer. The second
     /// layer is that of the view that has the node. Without layers, leaves out what moves while it is far
-    /// from the screen, and ends any other part.
+    /// from the screen, and ends any other part. That shows what it does until the host removes its layer.
     pub fn part(&mut self, top: u32, layers: Option<[Retained<CALayer>; 2]>, moves: bool) {
         let mut was_apart = self.far.remove(&top);
-        if let Some(mut closed) = self.surfaces.remove(&top) {
+        if let Some(closed) = self.surfaces.remove(&top) {
             was_apart = true;
-            closed.layers.clear();
-            closed.cast(&self.scene, None, Scheme::Light);
-            self.closing.push((closed.layers, closed.tiles));
+            self.closing.push(closed);
             self.end_closed();
         }
         if let Some([root, whole]) = layers {
@@ -893,6 +902,19 @@ impl View {
         }
     }
 
+    /// The surrounding part can draw a plain translated leaf. A box with
+    /// its own layer or too far away reads as APART.
+    fn translate_leaf(&self, drawing: &mut exact_painted::Drawing) {
+        let node = drawing.node;
+        if let Some((row, _)) = self.scene.row::<Transform>(node)
+            && self.scene.plain_leaf(node, HOST, [row.tx, row.ty])
+        {
+            drawing.rectangle.0 += row.tx;
+            drawing.rectangle.1 += row.ty;
+            drawing.unread = None;
+        }
+    }
+
     /// A snapshot of one element and the live page use the same resolved paint.
     fn read(&mut self, part: Part) -> Result<Read, String> {
         #[cfg_attr(not(exact_platform_paint), allow(unused_mut))]
@@ -1044,12 +1066,18 @@ impl View {
             return;
         }
         let done = self.gpu.poll();
-        for (mut layers, mut tiles) in std::mem::take(&mut self.closing) {
-            layers.hear(&mut tiles, done);
-            if layers.is_drawing() {
-                self.closing.push((layers, tiles));
+        for mut closed in std::mem::take(&mut self.closing) {
+            closed.layers.hear(&mut closed.tiles, done);
+            let stays = closed.layers.is_up();
+            if !stays {
+                closed.layers.clear();
+                closed.cast(&self.scene, None, Scheme::Light);
+            }
+            if stays || closed.layers.is_drawing() {
+                self.closing.push(closed);
                 continue;
             }
+            let (mut layers, mut tiles) = (closed.layers, closed.tiles);
             layers.let_go(&mut self.gpu);
             self.gpu.end(&tiles.clear());
             self.gpu.submit(tiles.forget().commands);
@@ -1234,13 +1262,29 @@ impl View {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
                 casts: surface.layers.moves && self.casters.contains(&top),
-                pages_under: cfg!(target_os = "ios"),
                 varied: &varied,
                 materials: Some(&materials),
                 ..Part::default()
             };
             match self.read(part) {
                 Ok(mut read) => {
+                    // An open dialog is over what comes after it in the page too (HTML, "top layer").
+                    let covers = |node| {
+                        let presented = |part: &Surface| !part.layers.moves;
+                        self.surfaces.get(&node).is_some_and(presented)
+                            && self.scene.row::<Dialog>(node).is_some()
+                    };
+                    read.display.retain_mut(|it| match it.unread {
+                        Some(APART) => !covers(it.node),
+                        Some(exact_painted::TRANSFORM) => {
+                            self.translate_leaf(it);
+                            true
+                        }
+                        _ => true,
+                    });
+                    if cfg!(target_os = "ios") {
+                        read.place_pages(&self.scene);
+                    }
                     read.raise();
                     if links {
                         self.mark(&mut read, scheme);

@@ -25,19 +25,19 @@ func macMarkdownRuns(_: SessionView, _: Snapshot, _: UInt32, _: String, _: inout
 { [] }
 func snapshotTextStyleExtra(_ row: ExactSceneTextStyle) -> ExactSceneTextStyle { row }
 struct MacUpdateFonts {
-  func textFont(
+  mutating func textFont(
     _: SessionView, _ scene: Snapshot, _ id: UInt32, _: ExactSceneTextStyle?,
     _: ExactSceneTextStyle?
-  ) -> NSFont { scene.runs[Int(id) - 1].font }
+  ) -> NSFont { id == 0 ? NSFont.systemFont(ofSize: 48) : scene.runs[Int(id) - 1].font }
 }
 extension Snapshot {
   func children(_ id: UInt32) -> [UInt32] { id == 0 ? runs.indices.map { UInt32($0 + 1) } : [] }
   func displayNone(_: UInt32) -> Bool { false }
   func role(_: UInt32) -> Role { .text }
-  func parent(_: UInt32) -> Int64 { 0 }
+  func parent(_ id: UInt32) -> Int64 { id == 0 ? -1 : 0 }
   func text(_ id: UInt32) -> String { runs[Int(id) - 1].text }
   func row(_ id: UInt32, _: SceneTable) -> ExactSceneTextStyle? {
-    ExactSceneTextStyle(decoration: raw?.pointee.node == id ? 3 : 0)
+    ExactSceneTextStyle(decoration: exact_snapshot_text_line_ink(raw, id) != nil ? 3 : 0)
   }
   func row(_: UInt32, _: SceneTable) -> ExactSceneTextColour? { nil }
   func textInk(_: UInt32) -> (UInt32, UInt32)? { nil }
@@ -180,7 +180,7 @@ class MacGrowingBase: NSTextView {
     let own = box([font])
     let line = own.above + own.below
     for (kind, room): (String, CGFloat) in [
-      ("fixed", 0), ("growing", 0), ("growing", 4), ("reader", 0),
+      ("fixed", 0), ("fixed", 4), ("growing", 0), ("growing", 4), ("reader", 0),
     ] {
       let area = MacGrowingArea(usingTextLayoutManager: true)
       area.frame = NSRect(x: 0, y: 0, width: 200, height: 3 * line + 2 * room)
@@ -208,7 +208,7 @@ class MacGrowingBase: NSTextView {
           area.minSize.height = 0
           manager.ensureLayout(for: manager.documentRange)
           precondition(
-            manager.usageBoundsForTextContainer.height == 3 * line + extra,
+            manager.usageBoundsForTextContainer.height == 3 * line + 2 * room + extra,
             "fixed editor lost a tall line at zero")
           area.minSize.height = area.frame.height
         }
@@ -244,18 +244,18 @@ class MacGrowingBase: NSTextView {
         area.textContainerInset.height = 8
         layout.ensureLayout(for: layout.documentRange)
         precondition(
-          layout.usageBoundsForTextContainer.height == 3 * line + extra,
+          layout.usageBoundsForTextContainer.height == 3 * line + 2 * room + extra,
           "fixed editor lost a tall line under padding")
         area.textContainerInset = .zero
         area.minSize.height = line
         var style = ExactSceneTextStyle()
         style.line_height_set = 1
-        for height in [Float(line), -Float(bitPattern: 4 * 64)] {
-          style.line_height = height
-          area.applyGrowingEditor(style, grows: false)
-          let content = layout.textContentManager as! NSTextContentStorage
-          precondition(content.delegate == nil, "fixed editor overrode authored height")
-        }
+        style.line_height = Float(line + 8)
+        area.applyGrowingEditor(style, grows: false)
+        layout.ensureLayout(for: layout.documentRange)
+        precondition(
+          layout.usageBoundsForTextContainer.height == 3 * (line + 8),
+          "fixed editor lost its authored height")
       }
       if kind != "reader" && room == 0 {
         area.frame.size.width = size * 2.2

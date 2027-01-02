@@ -1301,3 +1301,83 @@ fn seeded_a_save_during_a_requested_build_is_a_save() {
     assert_eq!(revisions[1], revisions[2]);
     assert_ne!(revisions[2], revisions[3]);
 }
+
+#[test]
+fn a_spare_connection_closes_without_an_http_response() {
+    let state = Publication {
+        ios_requested: None,
+        active: Mutex::default(),
+        changed: Condvar::new(),
+    };
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let bound = listener.local_addr().unwrap();
+    let mut spare = TcpStream::connect(bound).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    stream.set_nonblocking(true).unwrap();
+    let socket = stream.try_clone().unwrap();
+    spare.shutdown(std::net::Shutdown::Write).unwrap();
+    handle_connection(stream, bound, &state, None);
+    #[cfg(unix)]
+    assert!(!rustix::fs::fcntl_getfl(&socket)
+        .unwrap()
+        .contains(rustix::fs::OFlags::NONBLOCK));
+    drop(socket);
+    let mut reply = String::new();
+    spare.read_to_string(&mut reply).unwrap();
+    assert!(reply.is_empty(), "{reply}");
+}
+
+#[test]
+fn only_verified_region_scripts_revalidate_on_the_main_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let scripts = dir.path().join("regions");
+    fs::create_dir(&scripts).unwrap();
+    let digest = exact_static_web::chunk_api::digest(b"first");
+    let path = format!("/regions/{digest}.js");
+    let file = scripts.join(format!("{digest}.js"));
+    fs::write(&file, "first").unwrap();
+    fs::write(dir.path().join("index.html"), "<body></body>").unwrap();
+    fs::write(scripts.join("ordinary.js"), "first").unwrap();
+    fs::write(scripts.join(format!("{digest}.sites.json")), "first").unwrap();
+    let mut server = serve_files(dir.path());
+    let get = |path: &str, headers: &str| request(&server, "GET", path, headers);
+    let tag = format!("ETag: \"{digest}\"");
+    let conditional = format!("If-None-Match: \"other\", W/\"{digest}\"\r\n");
+    for (headers, status, body) in [
+        ("If-None-Match: \"old\"\r\n", 200, "first"),
+        (conditional.as_str(), 304, ""),
+    ] {
+        let (code, head, text) = get(&path, headers);
+        assert_eq!((code, text.as_str()), (status, body));
+        assert!(head.contains("Cache-Control: private, no-cache"), "{head}");
+        assert!(head.contains(&tag));
+        assert_eq!(head.contains("Content-Length:"), status == 200);
+    }
+    for (url, extra, status) in [
+        (path.as_str(), "Origin: https://other.example\r\n", 403),
+        (&path, "Range: bytes=0-2\r\n", 206),
+        (&format!("{path}?key=value"), "", 200),
+        ("/", "", 200),
+        ("/regions/ordinary.js", "", 200),
+        (&format!("/regions/{digest}.sites.json"), "", 200),
+        ("/__exact_dev/version", "", 200),
+    ] {
+        let (code, head, _) = get(url, &format!("{conditional}{extra}"));
+        assert_eq!(code, status, "{url}");
+        assert!(head.contains("Cache-Control: no-store"), "{head}");
+    }
+    let (code, _, body) = request(&server, "HEAD", &path, &conditional);
+    assert_eq!((code, body.as_str()), (304, ""));
+    fs::write(&file, "other").unwrap();
+    let (code, head, text) = get(&path, &conditional);
+    assert_eq!((code, text.as_str()), (200, "other"));
+    assert!(head.contains("Cache-Control: no-store"));
+
+    fs::write(file, "first").unwrap();
+    fs::write(dir.path().join("exact-preview.x.mjs"), "previewPaths").unwrap();
+    server.serve_previews(dir.path()).unwrap().unwrap();
+    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, server.preview_port.unwrap())).unwrap();
+    let (code, head, _) = super::super::dev_tests::http_request(stream, "GET", &path, &conditional);
+    assert_eq!(code, 200);
+    assert!(head.contains("Cache-Control: no-store"));
+}

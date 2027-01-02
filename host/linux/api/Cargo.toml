@@ -16,6 +16,8 @@ pull-refresh = []
 web-links = ["exact-core-plan/web-links"]
 # With `commands` or `providers`, admit menus in a window that shows a collection.
 collections = []
+# Admit `openWindow` in an app with a collection.
+collection-windows = []
 tray = ["exact-core-plan/kept-window"]
 # Admit context menus in a window with Rust queries.
 context-menus = []
@@ -24,7 +26,8 @@ popover-commands = ["context-menus", "exact-core-plan/popover-commands", "dep:ex
 reader = ["exact-core-plan/frame-moves", "web-links"]
 event-streams = []
 socket-streams = ["event-streams"]
-surfaces = []
+surfaces = ["dep:exact-plan-analysis"]
+surface-models = ["surfaces"]
 videos = ["exact-core-plan/gtk-video"]
 sounds = ["exact-core-plan/window-sounds"]
 # Keep the original pictures below `assets/`, for the calls that hand them to other apps.
@@ -39,7 +42,8 @@ bundled-page = []
 page-activities = ["drawing-activities", "bundled-page"]
 activity-compiler = ["activity-queries", "dep:contract"]
 saved-pictures = []
-providers = ["saved-pictures", "dep:exact-module-schema"]
+# With the analysis of `surfaces`, so that one lockfile fits a package with and without a canvas.
+providers = ["saved-pictures", "dep:exact-module-schema", "dep:exact-plan-analysis"]
 facts = []
 signed-updates = ["facts", "dep:exact-delivery"]
 signed-live = ["facts", "exact-core-plan/gtk-live", "dep:exact-plan-observe"]
@@ -91,4 +95,5 @@ sha2 = "0.10"
 [dev-dependencies]
 exact-linux-api = { path = ".", features = ["local-photos", "pasted", "photos", "popover-commands", "queries", "signed-live", "signed-updates", "videos"] }
 contract = { path = "../../../contract/cli" }
+contract-lower = { path = "../../../contract/lower" }
 tempfile = "3"

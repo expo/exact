@@ -26,8 +26,9 @@ exact-core-plan = { path = "../../engine/core-plan" }
 exact-grants = { path = "../../grants" }
 exact-library-build = { path = "../../app-library/build" }
 exact-origin-state = { path = "../../engine/origin-state" }
-exact-delivery = { path = "../../delivery" }
+exact-delivery = { path = "../../delivery", features = ["android-pictures"] }
 exact-native-cache = { path = "../../js/native-cache" }
+exact-js-admit = { path = "../../js/admit" }
 exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 exact-loader = { path = "../../loader" }
 exact-pkg-media = { path = "../../modules/packages/media" }

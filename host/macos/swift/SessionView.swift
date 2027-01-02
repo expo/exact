@@ -67,6 +67,7 @@ final class SessionView: SessionViewBase {
   var press = MacPress()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
+  let restingCursor = MacRestingCursor()
   let pointerInput = AppPointerInput()
   var scrollReportsStorage, fieldStorage, transportStorage, callsStorage: AnyObject?
   private(set) var retired = false
@@ -584,7 +585,8 @@ final class SessionView: SessionViewBase {
         joinRunLoopTransaction()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        let frameStart = beginMacFrameHealth(self, outermost: outermost)
+        defer { commitMacFrameHealth(self, frameStart) }
         try apply(revision)
         let accepted = acknowledgeAppRevision(self, session, &ack)
         if accepted {
@@ -712,6 +714,7 @@ final class SessionView: SessionViewBase {
       } else {
         focusMacNodeById(arg, notifyEngine: true)
       }
+    case 136: focusMacChoice(self, arg)
     case 66: clearMacDocumentSelection(self)
     case 80...85: videoSeek.apply(self, kind, arg)
     case 103 where macOpenEditorFind(self, arg): return
@@ -1265,7 +1268,7 @@ final class SessionView: SessionViewBase {
             return timed { scriptAppScroll(self, id, offset) }
           case "scroll-settle": return scriptAppScrollSettle(self, id)
           case "contextmenu":
-            guard let view = views[id] else { return false }
+            guard let view = mountedMacView(self, id) else { return false }
             let mid = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
             return triggerContextMenu(for: id, at: view.convert(mid, to: self))
           default: return false
@@ -1391,7 +1394,7 @@ final class SessionView: SessionViewBase {
             continue
           }
           let name = parts[1].lowercased()
-          applyWindowScheme(name == "dark" ? 2 : name == "light" ? 1 : 0)
+          applyWindowScheme(scriptScheme(self, name == "dark" ? 2 : name == "light" ? 1 : 0))
         case "hover":
           let found = target()
           guard let v = found.id.flatMap({ mountedMacView(self, $0) }),
@@ -1488,9 +1491,8 @@ final class SessionView: SessionViewBase {
 
 @MainActor private func macPointerLook<T>(_: T, _: NSEvent) {}
 
-/// Opens the run loop's own transaction, which ends with this turn of it. A transaction that begins
-/// now is inside it, so a frame commits once. By itself it would commit at its end, and what is
-/// changed after it would be a second commit of the same frame.
+/// Nest the revision inside the run loop’s transaction so later changes in this turn
+/// commit in the same frame.
 @MainActor func joinRunLoopTransaction() {
   CATransaction.setValue(true, forKey: "exactJoins")
 }

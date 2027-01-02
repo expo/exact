@@ -351,7 +351,7 @@ fn publishing_names_the_missing_expression_without_listing_body_digests() {
             serde_json::to_vec(candidate).unwrap(),
         )
         .unwrap();
-        mac_manifest(&installed, dir, &roots)
+        mac_manifest(&installed, dir, dir, &roots)
             .unwrap_err()
             .to_string()
     };
@@ -387,4 +387,273 @@ fn publishing_names_the_missing_expression_without_listing_body_digests() {
     candidate.grants.insert("clipboard.write".into());
     let grant = refusal(&candidate);
     assert!(grant.contains("grant clipboard.write"), "{grant}");
+}
+
+#[cfg(feature = "mac-collection")]
+#[test]
+fn mac_collection_launch_and_rollback_keep_the_envelope_and_script_together() {
+    let mut fixture = Fixture::new();
+    let host = &FEATURE_HOSTS[0];
+    fixture.envelope.target = host.target.into();
+    fixture.envelope.linked_capabilities.extend(linked(
+        host,
+        &["origin", "core.ibex_carrier", "collection#rooms"],
+    ));
+    let files = [
+        ("origin.plan", PLAN),
+        ("app.ibc", b"script"),
+        (VECTORS, b"drawings"),
+    ];
+    let mut release = fixture.manifest(&files);
+    release
+        .linked_capabilities
+        .extend(host.plan_files(&release.assets));
+    let mut store = fixture.open();
+    for (i, name) in ["origin.plan", "app.ibc", VECTORS].iter().enumerate() {
+        let mut wrong = release.clone();
+        wrong.assets.remove(*name);
+        if *name == "origin.plan" {
+            wrong.assets.insert("plan.bin".into(), blob(PLAN));
+        }
+        wrong
+            .linked_capabilities
+            .retain(|name| !name.starts_with(MAC_PLAN));
+        wrong
+            .linked_capabilities
+            .extend(host.plan_files(&wrong.assets));
+        assert!(
+            store
+                .stage_update(fixture.signed(2 + i as u64, &wrong).input(), SCHEMA)
+                .is_err(),
+            "accepted without {name}"
+        );
+    }
+    let mut other = release.clone();
+    other
+        .assets
+        .insert("origin.plan".into(), blob(b"another envelope"));
+    assert!(store
+        .stage_update(fixture.signed(5, &other).input(), SCHEMA)
+        .is_err());
+    let mut migrated = release.clone();
+    migrated.schema.max_read += 1;
+    migrated.schema.writes += 1;
+    assert!(matches!(
+        store.stage_update(fixture.signed(6, &migrated).input(), SCHEMA),
+        Err(Error::Schema(_))
+    ));
+    let mut renamed = release.clone();
+    renamed
+        .linked_capabilities
+        .remove("host.macos.v1.collection#rooms");
+    assert!(store
+        .stage_update(fixture.signed(7, &renamed).input(), SCHEMA)
+        .is_err());
+    let id = store
+        .stage_update(fixture.signed(8, &release).input(), SCHEMA)
+        .unwrap();
+    for (name, bytes) in files {
+        store.stage_blob(id, blob(bytes).sha256, bytes).unwrap();
+        assert_eq!(store.staged_asset(id, name).unwrap().as_ref(), bytes);
+    }
+    store.activate_at(id, SCHEMA, || Some(NOW)).unwrap();
+    for _ in 0..2 {
+        let attempt = boot(&mut store, id);
+        store.mark_abnormal_exit(attempt, 0).unwrap();
+        store = fixture.restart(store);
+    }
+    assert_eq!(
+        store.begin_launch(SCHEMA).unwrap().active,
+        ActiveRelease::Embedded
+    );
+}
+
+#[cfg(not(feature = "mac-collection"))]
+#[test]
+fn ordinary_hosts_skip_mac_collection_checks() {
+    let host = &FEATURE_HOSTS[0];
+    assert!(!host.files.iter().any(|file| file.feature == MAC_ORIGIN));
+    let caps = linked(host, &["collection#rooms"]).collect();
+    assert!(missing_capabilities(&Default::default(), &caps).is_ok());
+}
+
+#[cfg(all(
+    not(feature = "mac-collection"),
+    any(target_os = "macos", target_os = "linux", windows)
+))]
+#[test]
+fn a_signer_without_the_collection_checks_refuses_a_mac_collection() {
+    let mut fixture = Fixture::new();
+    let host = &FEATURE_HOSTS[0];
+    fixture.envelope.target = host.target.into();
+    fixture
+        .envelope
+        .linked_capabilities
+        .extend(linked(host, &["origin"]));
+    let files = [("origin.plan", PLAN), (VECTORS, b"drawings")];
+    let mut release = fixture.manifest(&files);
+    release
+        .linked_capabilities
+        .extend(host.plan_files(&release.assets));
+    let error = fixture
+        .open()
+        .stage_update(fixture.signed(2, &release).input(), SCHEMA)
+        .unwrap_err();
+    assert!(error.to_string().contains("mac-collection"), "{error}");
+}
+
+#[cfg(feature = "android-pictures")]
+mod android_pictures {
+    use super::*;
+
+    fn android_picture_candidate() -> (Fixture, BundleManifest) {
+        let mut fixture = Fixture::new();
+        let host = FEATURE_HOSTS
+            .iter()
+            .find(|h| h.name == ANDROID_HOST)
+            .unwrap();
+        let features = &["images", "pictures"];
+        fixture
+            .envelope
+            .linked_capabilities
+            .extend(linked(host, features));
+        let update = candidate(&fixture, host, features, PLAN);
+        (fixture, update)
+    }
+
+    fn picture_binding(path: &str, bytes: &[u8]) -> String {
+        let digest = encode_hex(blob(bytes).sha256);
+        format!("{ANDROID_HOST}.file:{path}#{}", &digest[..16])
+    }
+
+    fn refused_picture(fixture: &Fixture, update: &BundleManifest, name: &str) -> String {
+        let signed = fixture.signed(2, update);
+        let why = fixture
+            .open()
+            .stage_update(signed.input(), SCHEMA)
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains(name), "{why}");
+        why
+    }
+
+    #[test]
+    fn an_android_picture_needs_its_own_binding_even_if_the_apk_has_the_name() {
+        let name = "assets/mark.png";
+        for binding in [Some(b"red".as_slice()), None, Some(b"green")] {
+            let (mut fixture, mut update) = android_picture_candidate();
+            fixture
+                .envelope
+                .linked_capabilities
+                .insert(picture_binding(name, b"red"));
+            update.assets.insert(name.into(), blob(b"blue"));
+            if let Some(bytes) = binding {
+                update
+                    .linked_capabilities
+                    .insert(picture_binding(name, bytes));
+            }
+            refused_picture(&fixture, &update, name);
+        }
+    }
+
+    #[test]
+    fn only_android_picture_paths_can_replace_bundled_files() {
+        for name in [
+            "assets/.hidden.png",
+            "assets/.dir/mark.png",
+            "ExactImages/foo.png",
+            "assets/font.ttf",
+        ] {
+            let (fixture, mut update) = android_picture_candidate();
+            update.assets.insert(name.into(), blob(b"blue"));
+            update
+                .linked_capabilities
+                .insert(picture_binding(name, b"blue"));
+            refused_picture(&fixture, &update, name);
+        }
+    }
+
+    #[test]
+    fn android_accepts_only_picture_bindings_satisfied_by_the_release() {
+        let (mut fixture, mut update) = android_picture_candidate();
+        let name = "assets/mark.png";
+        fixture
+            .envelope
+            .linked_capabilities
+            .insert(picture_binding(name, b"red"));
+        for path in [name, "ExactImages/mark.svg.png"] {
+            update.assets.insert(path.into(), blob(b"blue"));
+            update
+                .linked_capabilities
+                .insert(picture_binding(path, b"blue"));
+        }
+        fixture
+            .envelope
+            .linked_capabilities
+            .remove(ANDROID_PICTURES);
+        assert!(
+            refused_picture(&fixture, &update, "ExactImages/mark.svg.png")
+                .contains(ANDROID_PICTURES)
+        );
+        fixture
+            .envelope
+            .linked_capabilities
+            .insert(ANDROID_PICTURES.into());
+        let signed = fixture.signed(5, &update);
+        let mut store = fixture.open();
+        let id = store.stage_update(signed.input(), SCHEMA).unwrap();
+        for bytes in [PLAN, b"blue"] {
+            store.stage_blob(id, blob(bytes).sha256, bytes).unwrap();
+        }
+        store.activate_at(id, SCHEMA, || Some(NOW)).unwrap();
+        assert_eq!(
+            fixture.restart(store).select_launch().unwrap(),
+            ActiveRelease::Staged(id)
+        );
+    }
+
+    #[test]
+    fn an_older_apk_keeps_taking_the_pictures_it_shipped() {
+        let (mut fixture, mut update) = android_picture_candidate();
+        let name = "assets/mark.png";
+        fixture
+            .envelope
+            .linked_capabilities
+            .remove(ANDROID_PICTURES);
+        update.linked_capabilities.remove(ANDROID_PICTURES);
+        fixture
+            .envelope
+            .linked_capabilities
+            .insert(picture_binding(name, b"red"));
+        let mut newer = update.clone();
+        for (release, bytes) in [(&mut newer, b"blue".as_slice()), (&mut update, b"red")] {
+            release.assets.insert(name.into(), blob(bytes));
+            release
+                .linked_capabilities
+                .insert(picture_binding(name, bytes));
+        }
+        assert!(refused_picture(&fixture, &newer, name).contains(ANDROID_PICTURES));
+        let signed = fixture.signed(3, &update);
+        fixture.open().stage_update(signed.input(), SCHEMA).unwrap();
+    }
+
+    #[test]
+    fn apk_only_readers_refuse_changed_bundled_artwork() {
+        let (mut fixture, mut update) = android_picture_candidate();
+        let name = "assets/cover.png";
+        update.assets.insert(name.into(), blob(b"blue"));
+        update
+            .linked_capabilities
+            .insert(picture_binding(name, b"blue"));
+        for reader in ["app-files", "maps", "clipboard"] {
+            fixture
+                .envelope
+                .linked_capabilities
+                .insert(format!("{ANDROID_HOST}.apk-pictures:{reader}"));
+            let reason = refused_picture(&fixture, &update, name);
+            assert!(reason.contains(reader), "{reason}");
+        }
+        let reason = refused_picture(&fixture, &update, name);
+        assert!(reason.contains("app-files, clipboard, maps"), "{reason}");
+    }
 }

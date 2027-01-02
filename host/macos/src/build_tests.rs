@@ -2,48 +2,10 @@
 mod bundle;
 #[path = "relay_tests.rs"]
 mod relay;
+#[path = "build_widget_tests.rs"]
+mod widgets;
 use super::compiler_work_dir;
 use std::{fs, os::unix::fs::symlink};
-
-#[test]
-fn quit_drains_only_providers_with_rust_streams() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    let module = app.join("modules/meter");
-    fs::create_dir_all(module.join("rust")).unwrap();
-    fs::write(module.join("rust/lib.rs"), "").unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"name":"Meter","id":"org.example.meter"},"packages":["local/meter"]}"#,
-    )
-    .unwrap();
-    fs::write(
-        app.join("app.contract"),
-        r#"use read from "local/meter"
-component App:
-  mutation answer as shape string
-  action start:
-    send answer = read(label="a")
-  view:
-    button "Read" press=start
-"#,
-    )
-    .unwrap();
-    for streams in [false, true] {
-        let mut declaration = String::from("module:\n  async read(label: string) -> string\n");
-        if streams {
-            declaration.push_str("  stream newest: number latest-value\n");
-        }
-        fs::write(module.join("module.contract"), declaration).unwrap();
-        let compiled = super::compile_presented_app(app, None, false).unwrap();
-        let mut config = super::MacosAppConfig::defaults_for("Meter");
-        let selected = compiled.select(&mut config, true);
-        assert!(selected.archive_plan.app_modules);
-        let links = super::emit_links(&selected).1;
-        assert_eq!(links.contains("func finishMacStreams() {}"), !streams);
-        assert_eq!(links.contains("ExactMacClosingStreams"), streams);
-    }
-}
 
 #[test]
 fn seeded_output_alias_keeps_one_compiler_path() {
@@ -1104,9 +1066,12 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
     let out = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
     write("app.contract", "component App:\n  view:\n    text \"Hi\"\n");
-    write("app.json", r#"{"app":{"id":"dev.example.hi","name":"Hi"}}"#);
-    // The build refuses this file after it has chosen where to compile.
-    write("delivery.json", "{}");
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.example.hi","name":"Hi"},"host":{"macos":{"appGroups":["group.dev.example.hi"]}}}"#,
+    );
+    // The build refuses this unrecorded file after it has chosen where to compile.
+    fs::write(out.path().join("Hi.entitlements.plist"), "").unwrap();
     let options = MacosBuildOptions {
         release: true,
         unsigned: true,
@@ -1119,7 +1084,8 @@ fn exact_build_compiles_in_the_folder_of_the_app_for_every_output() {
             shares_caches,
             ..Default::default()
         };
-        assert!(build_artifacts(app.path(), &options, &release).is_err());
+        let error = build_artifacts(app.path(), &options, &release).unwrap_err();
+        assert!(error.to_string().contains("digest record"), "{error}");
         assert_eq!(caches.exists(), shares_caches);
     }
     assert!(out.path().join("work/.mac-build.lock").exists());

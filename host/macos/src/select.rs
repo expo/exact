@@ -73,6 +73,7 @@ macro_rules! selection_flags {
             pub archive_plan: CoreArchivePlan,
             release_links: Option<Result<String, crate::MacosAdmissionRefusal>>,
             pub(crate) account: Option<exact_apple_tool::build::account_origin::Account>,
+            pub(crate) header_origins: Vec<(String, String)>,
             pub(crate) picture_cache: Option<exact_apple_tool::build::images::PictureCache>,
             pub(crate) workspace_columns: Vec<String>,
             pub(crate) workspace_save: Option<String>,
@@ -174,6 +175,7 @@ macro_rules! selection_flags {
                     reader_scrolls: crate::reader::listeners($plan, Scroll),
                     sound_files: exact_apple_tool::build::sounds::files($plan),
                     worker_font_weights: worker_font_weights($plan),
+                    header_origins: selection::header_origins($plan),
                     picture_cache: $config.picture_cache.clone(),
                     launch: $config.launch.clone(),
                     tooltip_delays: $config.tooltip_delays,
@@ -305,6 +307,7 @@ selection_flags! {
         list_primary: false [input, account_control] from plan.has_list_primary(),
         list_text: true from exact_core_plan::uses_row_text(plan),
         list_strip: false [input] from exact_core_plan::lists::uses_strip(plan),
+        list_marks: true from exact_core_plan::lists::uses_marks(plan),
         list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_alert_quit: true [hint] from exact_core_plan::alert_quit(plan),
@@ -404,6 +407,7 @@ selection_flags! {
         app_module_views: false from local_views,
         native_measure: false,
         account_windows: false,
+        origin_requests: false,
         wakelock: false from exact_core_plan::wakelock_required(plan),
         sounds: true from exact_core_plan::sounds_required(plan),
         worker_haptics: false,
@@ -536,6 +540,7 @@ selection_flags! {
             || !plan.reveal_actions().is_empty(),
         strip_placement: false => "macosHasListStrip" derived(base.archive_plan.list_strip),
         overscroll: true [hint] derived(base.scroll && has_style(plan, StyleId::OverscrollBehaviorY)),
+        window_choices: true [input] from exact_core_link::window_choices(plan),
         virtual_lists: true derived(base.scroll && exact_core_plan::lists::uses_window(plan)),
         pinned_headers: true derived(base.scroll && selection::pinned_headers(plan)),
         grouped_rows: true [hint] from presentation::has_grouped_rows(plan),
@@ -667,6 +672,7 @@ selection_flags! {
         menu_submenus: true => "macMenuSubmenus" from menu_popovers(plan, menus::Placement::Bar),
         page_menus: true from menu_popovers(plan, menus::Placement::Page),
         menu_pictures: true from selection::menu_pictures(plan),
+        release_pictures: true from exact_apple_tool::build::images::uses_release_pictures(plan),
         menu_palettes: true from role_inside(plan, "menuitemradio", "group"),
         menu_groups: true => "macMenuGroups" derived(menu_groups(plan, base.page_menus)),
         menu_alternates: true => "macMenuAlternates",
@@ -729,7 +735,7 @@ selection_flags! {
         url_queries: true from exact_core_plan::calls_command(plan, "canOpenURL"),
         url_replies: true from url_replies(plan),
         indicator_flash: true from exact_core_plan::calls_command(plan, "flashScrollIndicators"),
-        reveal: true from exact_core_link::plan_uses_element_scroll(plan)
+        reveal: true from exact_core_link::element_scroll(plan, true)
             || exact_core_plan::lists::uses_selection(plan),
         cancel_close: false => "macDefersQuit" from exact_core_plan::calls_command(plan, "cancelClose"),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
@@ -766,7 +772,6 @@ selection_flags! {
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
         module_launch: false,
-        rust_streams: false,
         native_slots: false from exact_core_link::plan_uses_native_slots(plan),
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),
@@ -1027,6 +1032,10 @@ pub fn swift_defines(selected: &SelectedPlan) -> Vec<String> {
 pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = &'static str> {
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
+        (
+            selected.archive_plan.origin_requests && !selected.header_origins.is_empty(),
+            "MAC_HEADER_SECRETS",
+        ),
         (shown, "CAPTURED_SHOWN"),
         (selected.picture_cache.is_some(), "KEPT_PICTURES"),
         (selected.exits, "MAC_EXITS"),
@@ -1396,16 +1405,17 @@ pub(crate) fn select_with_modules(
     // A handler can remove its editor or change the first eligible listener
     // without issuing a focus command.
     s.ordered_keys = s.worker_engine
-        && (keyboard || s.focus_events && s.menus)
-        && (can_focus
-            || s.focus_events
-            || s.held_keys
-            || (s.shortcuts && (s.field || keys.any))
-            || keys.multiple
-            || (s.host_commands
-                && exact_core_plan::any_command(plan, |name, _| {
-                    matches!(name, "focus" | "blur" | "setRangeText" | "format")
-                })));
+        && (s.window_choices
+            || (keyboard || s.focus_events && s.menus)
+                && (can_focus
+                    || s.focus_events
+                    || s.held_keys
+                    || (s.shortcuts && (s.field || keys.any))
+                    || keys.multiple
+                    || (s.host_commands
+                        && exact_core_plan::any_command(plan, |name, _| {
+                            matches!(name, "focus" | "blur" | "setRangeText" | "format")
+                        }))));
     s.archive_plan.mac_split_resize =
         s.worker_engine && (!s.route_dividers.is_empty() || s.archive_plan.pane_choice);
     s.archive_plan.mac_view_commands = s.worker_engine && local::has_view_commands(plan);

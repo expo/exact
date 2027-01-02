@@ -101,6 +101,77 @@ pub(crate) fn build_library(
     })
 }
 
+/// The verifier caches each answer by source, arguments and target. Give an uncached call
+/// a fresh opening so a previous fork cannot affect it. As for app.ts, leave calls that
+/// request external work or start streams pending.
+pub(crate) fn verification_worker(
+    built: BuiltLibrary,
+    plan: &exact_plan::Plan,
+) -> crate::ModuleWorker {
+    use exact_library_session::{ClockSample, Request, ServiceOp, Services, Token};
+
+    enum Notice {
+        Ready,
+        Withheld,
+    }
+    struct Offline(Sender<Notice>);
+
+    impl Services for Offline {
+        fn send(&mut self, _: Token, _: Request) {
+            let _ = self.0.send(Notice::Withheld);
+        }
+        fn service(&mut self, _: ServiceOp) {
+            let _ = self.0.send(Notice::Withheld);
+        }
+        fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
+        fn clock(&mut self) -> Option<ClockSample> {
+            None
+        }
+    }
+
+    let plan = plan.clone();
+    let expected = built.sources.join("\n");
+    Box::new(move |issued, source, args| {
+        let (tell, hear) = std::sync::mpsc::channel();
+        let wake = tell.clone();
+        let mut libraries = Libraries::new(move || {
+            let _ = wake.send(Notice::Ready);
+        });
+        if let Err(why) =
+            libraries.install_loaded_all(&built.entries, &built.grants, &expected, |_| {
+                let tell = tell.clone();
+                Ok((move |_| Offline(tell), ()))
+            })
+        {
+            return Some(crate::carried::failed(&source, &why));
+        }
+        libraries.set_plan(&plan);
+        let call = EngineCall {
+            capability: issued.capability.ticket,
+            target: issued.target,
+            source,
+            args,
+        };
+        let mut calls = vec![call];
+        libraries.take(&mut calls, |ticket| *ticket);
+        if !calls.is_empty() {
+            return None;
+        }
+        while let Ok(Notice::Ready) = hear.recv_timeout(crate::test_driver::VERIFY_CALL_TIMEOUT) {
+            if let Some((_, reply)) = libraries.answers().pop() {
+                return Some(reply);
+            }
+            let mut stream = false;
+            libraries.drain_streams(true, |_| stream = true);
+            if stream {
+                break;
+            }
+        }
+        None
+    })
+}
+
 /// Synthetic capability for session-owned (`EXACT_SESSION`) requests, which belong to no call.
 /// Engine tickets start at 1, so ticket 0 never collides with an engine capability.
 fn session_capability() -> CapabilityInfo {
@@ -115,6 +186,7 @@ fn session_capability() -> CapabilityInfo {
 
 #[derive(Clone)]
 struct LibraryCall {
+    reader: Option<crate::scripts::loops::Reader>,
     key: u64,
     issued: Issued,
 }
@@ -148,6 +220,7 @@ pub(crate) struct HostlessLibraries {
     services: Arc<TestServices>,
     libraries: Libraries<LibraryCall>,
     scripts: Option<Scripts>,
+    pub(crate) queries: Option<Box<Hostless>>,
     next_request: u64,
     epoch: ActorEpoch,
     now_ms: f64,
@@ -252,6 +325,7 @@ impl HostlessLibraries {
             services,
             libraries,
             scripts,
+            queries: None,
             // Disjoint from `Scripts`'s 1.. request ids so both share `State::held_replies`.
             next_request: 1u64 << 32,
             epoch: ActorEpoch::default(),
@@ -269,6 +343,7 @@ impl HostlessLibraries {
         if self.libraries.owner(&asked.source).is_some() {
             let call = EngineCall {
                 capability: LibraryCall {
+                    reader: None,
                     key: asked.key,
                     issued,
                 },
@@ -282,6 +357,11 @@ impl HostlessLibraries {
         }
         if let Some(scripts) = &mut self.scripts {
             scripts.ask(issued, asked);
+        } else if let Some(worker) = &mut self.queries {
+            let cap = (asked.key, issued.capability.ticket);
+            for ((key, _), reply) in worker.ask(asked.key, cap, issued, asked.source, asked.args) {
+                (self.hear)(Heard::Answered(Answered { key, reply }));
+            }
         } else {
             let reply = crate::carried::failed(
                 &asked.source,
@@ -481,12 +561,20 @@ impl HostlessLibraries {
         moved
     }
 
-    fn drain_answers(&mut self, faults: Option<&Faults>) -> bool {
+    fn drain_answers(&mut self, faults: Option<&Faults>, plan: &exact_plan::Plan) -> bool {
         let answers = self.libraries.answers();
         if answers.is_empty() {
             return false;
         }
         for (call, reply) in answers {
+            if let Some(reader) = call.reader {
+                let action = match reply {
+                    Reply::Called(Err(error)) => StreamAction::Failed(error),
+                    _ => StreamAction::Ended,
+                };
+                reader.send(action, plan);
+                continue;
+            }
             if let Some(faults) = faults {
                 match &reply {
                     Reply::Called(result) => faults.lock().called(call.issued.target, result),
@@ -574,7 +662,7 @@ impl HostlessLibraries {
     /// Whether any compiled turn, incoming hop/socket work, or unparked call is still actively
     /// running.
     pub fn busy(&self) -> bool {
-        if self.libraries.is_busy() {
+        if self.libraries.is_busy() || self.queries.as_ref().is_some_and(|q| q.pending()) {
             return true;
         }
         if self
@@ -622,9 +710,25 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
             host.reset("the account changed");
         }
 
+        if let Some(worker) = &mut host.queries {
+            worker.begin_pump(true);
+            for ((key, _), reply) in worker.receive(Duration::ZERO, |(_, ticket)| {
+                !restarted && state.live(*ticket)
+            }) {
+                (host.hear)(Heard::Answered(Answered { key, reply }));
+                moved = true;
+            }
+            if worker.take_woken() {
+                (host.hear)(Heard::Woke);
+            }
+            worker.arm(false);
+        }
         host.now_ms = state.now_ms();
-        host.libraries
-            .retain(|call| !restarted && state.live(call.issued.capability.ticket));
+        host.libraries.retain(|call| {
+            !restarted
+                && state.live(call.issued.capability.ticket)
+                && call.reader.as_ref().is_none_or(|r| r.live())
+        });
         host.stream_quiet
             .retain(|ticket, _| !restarted && state.live(*ticket));
         host.retain_fetches(|ticket| !restarted && ticket.is_none_or(|t| state.live(t)));
@@ -633,13 +737,10 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         moved |= host.advance_streams(host.now_ms);
         moved |= host.advance_sockets(host.now_ms, faults);
         moved |= host.drain_requests(state, faults);
-        moved |= host.drain_answers(faults);
+        moved |= host.drain_answers(faults, state.engine.read_engine().plan());
         host.libraries.drain_streams(true, |notice| {
-            let (ticket, action) = match notice {
-                StreamNotice::Opened { cap, lossless } => (
-                    cap.issued.capability.ticket,
-                    StreamAction::Opened { lossless },
-                ),
+            let (cap, action) = match notice {
+                StreamNotice::Opened { cap, lossless } => (cap, StreamAction::Opened { lossless }),
                 StreamNotice::Sample {
                     cap,
                     sequence,
@@ -652,13 +753,12 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
                             StreamAction::RawBytes { sequence, bytes }
                         }
                     };
-                    (cap.issued.capability.ticket, act)
+                    (cap, act)
                 }
-                StreamNotice::Ended { cap } => (cap.issued.capability.ticket, StreamAction::Ended),
-                StreamNotice::Failed { cap, failure } => {
-                    (cap.issued.capability.ticket, StreamAction::Failed(failure))
-                }
+                StreamNotice::Ended { ref cap } => (cap, StreamAction::Ended),
+                StreamNotice::Failed { ref cap, failure } => (cap, StreamAction::Failed(failure)),
             };
+            let ticket = cap.issued.capability.ticket;
             let quiet = match &action {
                 StreamAction::Opened { .. } => Some(QUIET_BEFORE_FIRST),
                 StreamAction::Ended | StreamAction::Failed(_) => None,
@@ -668,7 +768,12 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
                 Some(quiet) => host.stream_quiet.insert(ticket, Instant::now() + quiet),
                 None => host.stream_quiet.remove(&ticket),
             };
-            moved |= state.apply_compiled_stream(ticket, action);
+            if let Some(reader) = &cap.reader {
+                reader.send(action, state.engine.read_engine().plan());
+                moved = true;
+            } else {
+                moved |= state.apply_compiled_stream(ticket, action);
+            }
         });
         let refreshes = host.libraries.take_refreshes();
         if !refreshes.is_empty() {
@@ -678,6 +783,21 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         if let Some(scripts) = &mut host.scripts {
             scripts.end(|ticket| !restarted && state.live(ticket));
             scripts.advance(state, faults);
+            scripts.open_streams(|issued, source, args, reader| {
+                host.next_request += 1;
+                let call = EngineCall {
+                    capability: LibraryCall {
+                        key: host.next_request,
+                        issued,
+                        reader: Some(reader),
+                    },
+                    target: String::new(),
+                    source,
+                    args,
+                };
+                host.libraries.take(&mut vec![call], |c| c.key);
+                moved = true;
+            });
         }
 
         let Some(ready) = state.next_released() else {
@@ -720,3 +840,6 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     }
     moved
 }
+
+#[cfg(test)]
+mod notes;

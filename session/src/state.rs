@@ -669,6 +669,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Op::TestBurst
             | Op::TestPointerMount { .. }
+            | Op::TestGrip(_)
             | Op::TestMenu { .. }
             | Op::TestDismissBrowser
                 if self.require_test().is_err() =>
@@ -683,13 +684,25 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 return self.hold_replies(op);
             }
             Op::TestPointerMount { node, by } => {
-                return Ok(match self.engine.read_engine().pointer_mount(node) {
+                let engine = self.engine.read_engine();
+                return Ok(match engine.pointer_mount(node) {
+                    Ok(None) if engine.test_pans(node, by) => self
+                        .pan_drag(node, by)
+                        .unwrap_or(Answer::TestPointerMount(None)),
                     Ok(None) => self
                         .scroll_drag(node, by)
                         .unwrap_or(Answer::TestPointerMount(None)),
                     Ok(mount) => Answer::TestPointerMount(mount),
                     Err(verdict) => Answer::Verdict(verdict),
                 });
+            }
+            Op::TestGrip(node) => {
+                return Ok(Answer::Verdict(
+                    match self.engine.read_engine().test_in_grip(node) {
+                        true => Verdict::Accepted,
+                        false => Verdict::AppRefused,
+                    },
+                ));
             }
             Op::TestMenu { node, at, scrolled } => {
                 return Ok(Answer::TestMenu(self.menu_reach(node, at, scrolled)));
@@ -1045,20 +1058,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let turns = self.engine.turns(self.turns());
         let moved = !turns.is_empty();
         for turn in turns {
-            let refused = turn.verdict == Verdict::CommitRefused;
-            let unchanged = refused
+            // A refused edit can follow a committed focus transfer in the same turn.
+            let detail = self.engine.read_engine().detail(turn.index);
+            let unchanged = turn.verdict == Verdict::CommitRefused
+                && turn.writes.is_empty()
+                && turn.released.is_empty()
+                && turn.cancelled.is_empty()
+                && !detail.is_some_and(|d| d.focus_changed)
                 && matches!(&turn.cause, Cause::Event(event) if !matches!(event, Event::Clock { .. }));
             let entry = match turn.cause {
                 Cause::Open(url) => Entry::Open(url),
-                Cause::Event(_)
-                    if self
-                        .engine
-                        .read_engine()
-                        .detail(turn.index)
-                        .is_some_and(|d| d.secure_input) =>
-                {
-                    Entry::SecureInput
-                }
+                Cause::Event(_) if detail.is_some_and(|d| d.secure_input) => Entry::SecureInput,
                 Cause::Event(Event::Clock { .. })
                     if matches!(admitted, Some((_, Entry::StreamChange))) =>
                 {

@@ -16,6 +16,10 @@ use std::sync::Arc;
 pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
+
+/// A verifier walk cannot wait indefinitely for an app call that never replies.
+pub const VERIFY_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub use crate::test_faults::{call_names, offline_account};
 pub use crate::test_faults::{Failure, Hit};
 pub use exact_js_ibex::LocalRequest;
@@ -34,6 +38,7 @@ pub type DirectAnswers = Arc<dyn Fn(&str, &[u8]) -> Option<exact_engine_api::Rep
 
 mod calls;
 pub(crate) mod clock;
+pub(crate) mod console;
 mod cookies;
 mod drag;
 mod emit;
@@ -530,6 +535,8 @@ pub struct TestResult {
     pub canvases: Vec<serde_json::Value>,
     /// The file with the last errors that the app itself printed.
     pub stderr: Option<String>,
+    /// What `app.ts` wrote to its console, if the test did not pass.
+    pub console: Vec<String>,
     pub(crate) watch: unarranged::Unarranged,
 }
 
@@ -575,6 +582,17 @@ pub(crate) fn host_requirement_at(
             } if phase.is_some() || duration.is_some() => "a key phase or held key",
             Step::Drag {
                 to: None,
+                into: None,
+                mouse: false,
+                path,
+                during,
+                ..
+            } if path.is_empty() && during.is_empty() => return None,
+            // A grip that moves its row to another needs no point on either.
+            Step::Drag {
+                to: Some((_, None)),
+                from: None,
+                release: None,
                 into: None,
                 mouse: false,
                 path,
@@ -736,7 +754,10 @@ fn run_case<T>(
             case.clock = Some(launch::wall_time(epoch + elapsed, zone)?);
         }
         if let Some(previous) = handle.take() {
+            // Closing an iterator can run app.ts. Keep only what the test steps wrote.
+            let console = std::mem::take(&mut faults.lock().console);
             close(previous)?;
+            faults.lock().console = console;
         }
         let started = app.start(dir.path(), mode, Some((case.clone(), setup)))?;
         let Started::New(session) = started else {
@@ -773,6 +794,10 @@ fn run_case<T>(
             }
         }
         result.failures.append(&mut table.errors);
+        let passed = result.failures.is_empty() && result.assertions.is_empty();
+        if result.unknown.is_some() || !passed {
+            result.console = table.console_report();
+        }
         result.hits = std::mem::take(&mut table.hits);
         result.carrier_asks = table.carrier_asks;
         table.active_step = test.span;
@@ -869,7 +894,11 @@ fn drive(
             let node = require(target, "file input")?;
             let (root, _) = case.ok_or("pick needs a test file")?;
             let root = root.canonicalize().map_err(|err| err.to_string())?;
-            let batch = step.span().line;
+            let batch = faults.map_or(1, |faults| {
+                let mut faults = faults.lock();
+                faults.picks += 1;
+                faults.picks
+            });
             let mut rows = Vec::new();
             for (i, path) in paths.iter().enumerate() {
                 let (name, mime, size) = photo(&root, path).ok_or_else(|| {
@@ -988,13 +1017,12 @@ fn drive(
                     why
                 }
             })?;
-            let text = if *append {
-                let current = read_text(client, node, target)?;
-                format!("{current}{text}")
+            let text = text.clone();
+            if *append {
+                Event::Append { node, text }
             } else {
-                text.clone()
-            };
-            Event::Text { node, text }
+                Event::Text { node, text }
+            }
         }
         Step::Emit {
             target,

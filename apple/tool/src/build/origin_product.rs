@@ -11,12 +11,28 @@ pub(super) const TEXT: &str = "exact_tier2_text";
 pub(super) const UNIFORM: &str = "exact-apple-session/uniform-text";
 
 impl OriginArchive {
+    pub(super) fn request_feature(self) -> &'static str {
+        if self.header_secrets {
+            "header-secrets"
+        } else {
+            "requests"
+        }
+    }
+
     pub(super) fn colour_suffix(self) -> String {
         selected([
             (self.code.theme_modes, "-theme-modes"),
             (self.code.dials, "-dials"),
         ])
         .collect()
+    }
+
+    pub(super) fn for_target(envelope: &[u8], plan: &CoreArchivePlan) -> Result<Self> {
+        let mut archive = Self::for_envelope(envelope)?.with_updates(plan.mac_updates);
+        if plan.any_expression {
+            archive.code = archive.code.with_any_expression();
+        }
+        Ok(archive)
     }
 
     pub(crate) fn with_updates(mut self, updates: bool) -> Self {
@@ -105,7 +121,11 @@ pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.appkit_host && plan.development, "exact_names_issuers"),
         (plan.development, "exact_preview_clock"),
         (plan.root_settings, "exact_root_settings"),
-        (plan.restoration_state, "exact_restoration_state"),
+        (
+            // A relaunch hands each window's page and saved state to the next process.
+            plan.restoration_state || plan.mac_updates && plan.mac_relaunch,
+            "exact_restoration_state",
+        ),
         (plan.kept_mutations, "exact_kept_mutations"),
         (
             plan.kept_mutations && !plan.development,
@@ -122,16 +142,33 @@ pub fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
             plan.app_direct && plan.app_code && plan.ibex_carrier,
             "exact_app_direct",
         ),
+        (
+            plan.piece != "account-origin" && plan.app_socket,
+            "exact_app_socket",
+        ),
+        (
+            plan.piece != "account-origin" && (!plan.data_actor.is_empty() || plan.script_streams),
+            "exact_data_actor",
+        ),
         (plan.app_upload && plan.ibex_carrier, "exact_app_upload"),
         (plan.app_download && plan.ibex_carrier, "exact_app_download"),
         // An account app keeps secrets too, and its door owns the carrier.
         (plan.app_secrets, "exact_app_secrets"),
+        (plan.mac_updates, "exact_origin_updates"),
+        (plan.mac_updates && plan.ibex_carrier, "exact_update_script"),
+        (
+            plan.mac_updates && plan.ibex_carrier,
+            "exact_update_collection",
+        ),
+        (
+            plan.mac_updates && plan.ibex_carrier && plan.app_http,
+            "exact_update_http",
+        ),
     ]));
     flags
 }
 
 pub(super) fn account_actor(sources: &[String], sockets: bool, args: &mut Vec<String>) {
-    let sources = sources.join("\n");
     args.extend([
         "--features".into(),
         if sockets {
@@ -140,6 +177,13 @@ pub(super) fn account_actor(sources: &[String], sockets: bool, args: &mut Vec<St
             "account-actor"
         }
         .into(),
+    ]);
+    actor_sources(sources, args);
+}
+
+fn actor_sources(sources: &[String], args: &mut Vec<String>) {
+    let sources = sources.join("\n");
+    args.extend([
         "--config".into(),
         format!("env.EXACT_DATA_ACTOR.value={sources:?}"),
         "--config".into(),
@@ -164,6 +208,9 @@ pub(super) fn target_directory(
     if plan.app_modules {
         directory.as_mut_os_string().push("-app-modules");
     }
+    if plan.script_streams {
+        directory.as_mut_os_string().push("-streams");
+    }
     if plan.app_socket {
         directory.as_mut_os_string().push("-socket");
     }
@@ -181,9 +228,11 @@ pub(super) fn target_directory(
             plan.debug_info,
             plan.app_module_views,
             plan.account_windows,
+            plan.origin_requests,
+            selected.header_secrets,
             plan.uniform,
         ];
-        let set = format!("{flags:?}{choices:?}");
+        let set = format!("{flags:?}{choices:?}{}", selected.code);
         let set = exact_apple_stamp::host_manifest::sha256_hex(set.as_bytes());
         directory
             .as_mut_os_string()
@@ -204,7 +253,7 @@ pub fn build_target_origin_archive_with_options(
     timer: bool,
     plan: &CoreArchivePlan,
 ) -> Result<(PathBuf, String, String)> {
-    let selected = OriginArchive::for_envelope(envelope)?;
+    let selected = OriginArchive::for_target(envelope, plan)?;
     let mut flags = target_flags(plan);
     let directory = target_directory(out, selected, timer, plan, &flags);
     let dir_str = directory
@@ -219,14 +268,23 @@ pub fn build_target_origin_archive_with_options(
     let mut args = rust_archive_in(&plan.target, dir_str, package);
     if !account {
         args.extend(strings(selected.collection.features()));
-        if plan.ibex_carrier {
+        if !plan.data_actor.is_empty() {
+            args.extend(strings(&["--features", "data-actor"]));
+            actor_sources(&plan.data_actor, &mut args);
+        } else if plan.ibex_carrier {
             args.extend(strings(&["--features", "script"]));
+        }
+        if plan.script_streams {
+            args.extend(strings(&["--features", "script-streams"]));
         }
         if timer {
             args.extend(strings(&["--features", "timer"]));
         }
         if plan.app_modules {
             args.extend(strings(&["--features", "app-modules"]));
+        }
+        if plan.origin_requests {
+            args.extend(strings(&["--features", selected.request_feature()]));
         }
         if plan.clipboard_writer {
             args.extend(strings(&[
@@ -350,6 +408,7 @@ pub(super) fn account_archive<'a>(
         catalogue,
         archive,
         origin,
+        update_plan: matches!(hooks.delivery, swift_hooks::DeliveryHooks::Account { .. }),
         update_script: hooks.checks_script(),
         button_hints: hooks.button_hints,
         pointer_titles: hooks.pointer_titles,
@@ -405,7 +464,7 @@ pub(super) fn command(
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
     let mut flags = Vec::new();
-    let images = selected.list_selection && hooks.images;
+    let images = hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
     let needs_native = selected.list_selection
         || selected.markdown_runs
@@ -438,12 +497,18 @@ pub(super) fn command(
         probe,
         (selected.collection, hooks.clock),
     );
-    directory.as_mut_os_string().push(selected.colour_suffix());
+    let code = exact_apple_stamp::host_manifest::sha256_hex(selected.code.to_string().as_bytes());
+    directory
+        .as_mut_os_string()
+        .push(format!("-{}", &code[..12]));
     if images {
         directory.as_mut_os_string().push("-img");
     }
     if catalogue != "rust" {
         directory.as_mut_os_string().push(format!("-{catalogue}"));
+    }
+    if hooks.origin_requests {
+        directory.as_mut_os_string().push("-requests");
     }
     if hooks.account_windows {
         directory.as_mut_os_string().push("-windows");
@@ -612,6 +677,11 @@ pub(super) fn command(
             "-list-selection",
             "exact_list_selection",
         ),
+        (
+            hooks.collection_script,
+            "-script-streams",
+            "exact_data_actor",
+        ),
         (hooks.app_code, "-app-code", "exact_app_library"),
         (
             hooks.app_code && hooks.app_http,
@@ -644,10 +714,15 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
+    if hooks.origin_requests {
+        args.extend(strings(&["--features", "requests"]));
+    }
     if hooks.account_windows {
         args.extend(strings(&["--features", "windows"]));
     }
-    if hooks.app_modules {
+    if hooks.collection_script {
+        args.extend(strings(&["--features", "script-streams"]));
+    } else if hooks.app_modules {
         args.extend(strings(&["--features", "app-modules"]));
     }
     if hooks.clock {
@@ -819,5 +894,21 @@ let exact_session_take_renewed = exact_origin_view_take_renewed
             *swift += "@inline(__always) func originProbeBackground(_ app: SessionView) {}\n";
         }
         *swift += "@inline(__always) func originProbeReading(_ startup: OriginStartup) -> [String: Any] { [:] }\n@inline(__always) func originProbeTeardown(_ startup: OriginStartup, _ write: @escaping () -> Void) {}\n";
+    }
+}
+
+impl swift_hooks::SwiftHooks {
+    pub(super) fn link_origin_requests(&mut self, transport: bool, out: &mut String) {
+        self.origin_requests = self.local_collection && transport;
+        if self.origin_requests {
+            *out += r#"func stagesKeptAnswers(_: SessionView) -> Bool { true }
+@MainActor func installOriginTransport(_ scene: OriginStartup, _ view: SessionView) {
+  let primary = scene.isFirstScene
+  let delegate = UIApplication.shared.delegate as? TransportAppDelegate
+  let early = primary ? delegate?.takeEarlyTransport() : nil
+  view.installTransport(early ?? TransportOwner(), persistKept: primary)
+}
+"#;
+        }
     }
 }

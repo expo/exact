@@ -12,6 +12,8 @@ mod calls;
 mod dials;
 pub(crate) mod local_ids;
 mod motion;
+mod reads;
+mod stores;
 mod styles;
 mod summary;
 mod view_targets;
@@ -21,6 +23,7 @@ pub use dials::{
     dial_name, dial_read, dial_slot, dial_word, expand_dials, shown_state, Dials, RuntimeDial,
     DIAL_SLOT,
 };
+pub(crate) use stores::{collect_store_reads, read_stores};
 pub use summary::{
     component_sources, component_sources_with_commands, sources, summary, FileRefSummary,
 };
@@ -254,6 +257,11 @@ pub fn calls(file: &mut File) -> HashSet<String> {
     collect(file).called
 }
 
+/// What the components of `file` read.
+pub(crate) fn reads(file: &mut File) -> reads::Reads {
+    collect(file).reads
+}
+
 /// Each source and the first construct that uses it in the scope walk.
 pub fn source_sites(file: &mut File) -> HashMap<String, Span> {
     collect(file).sources
@@ -285,6 +293,7 @@ struct Seen {
     bound: HashSet<String>,
     called: HashSet<String>,
     typed: HashSet<String>,
+    reads: reads::Reads,
     sources: HashMap<String, Span>,
 }
 
@@ -404,6 +413,12 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
         r.unbind(mark);
     }
     r.place(dials::Place::Root);
+    // A guard reads the root's resources and stores.
+    let first = components.first().map(|c| c.name.as_str());
+    let app = names.vnext.as_deref().and_then(|v| v.app.as_ref());
+    r.reads_in(app.map(|app| app.root.as_str()).or(first).unwrap_or(""));
+    let root = r.enter_stores(first);
+    let root = r.bind(root);
     if let Some(routes) = routes {
         for row in &mut routes.rows {
             if let Some(comp) = &mut row.component {
@@ -412,9 +427,12 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
             if let Some(guard) = row
                 .guard
                 .as_mut()
-                .filter(|_| r.defaults.is_some() || r.dials.is_some())
+                .filter(|_| r.defaults.is_some() || r.dials.is_some() || r.stores.is_some())
             {
                 r.expr(&mut guard.condition)?;
+            }
+            if let Some(guard) = row.guard.as_ref().filter(|_| r.seen.is_some()) {
+                r.reads_guard(&guard.condition);
             }
             for field in &mut row.fields {
                 // `pages=source(args)` names an external data source ONLY when `source`
@@ -443,11 +461,13 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
     for prop in properties {
         r.property(prop)?;
     }
+    r.unbind(root);
     for (i, c) in components.iter_mut().enumerate() {
         let orig_name = c.name.clone();
         if let Some(words) = r.dials.as_deref_mut() {
             words.enter(&orig_name, i == 0);
         }
+        r.enter_stores(Some(&c.name));
         r.component(c, true, names.vnext.as_deref_mut(), &orig_name)?;
     }
     // A members block's name is the component's that lists it, not a
@@ -456,6 +476,7 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
         let orig_name = block.name.clone();
         r.component(block, false, names.vnext.as_deref_mut(), &orig_name)?;
     }
+    r.enter_stores(None);
     if let Some(vn) = names.vnext.as_deref_mut() {
         r.place(dials::Place::Fixed);
         r.rescope_vnext(vn)?;
@@ -482,6 +503,7 @@ struct Rewriter<'a> {
     command: Option<&'a mut dyn FnMut(&str)>,
     targets: Option<local_ids::Targets<'a>>,
     dials: Option<&'a mut dials::Words>,
+    stores: Option<&'a mut crate::stores::Reads>,
 }
 
 /// The written types no declaration can be (`types` reads them first).
@@ -502,6 +524,7 @@ impl<'a> Rewriter<'a> {
             command: None,
             targets: None,
             dials: None,
+            stores: None,
         }
     }
 
@@ -542,19 +565,25 @@ impl<'a> Rewriter<'a> {
             params: _,
             anatomy: _,
             members,
+            stores,
             span,
         } = c;
         if declared {
             self.scope.rename(Kind::Component, name, *span)?;
         }
         let mark = self.locals.len();
+        self.reads_in(orig_name);
         self.bind_callable(members.props.iter().cloned());
         self.bind_callable(props.iter().chain(injects.iter()).map(|p| p.name.clone()));
         self.params(props)?;
         if let Some(vn) = vnext.as_deref_mut() {
             vn.unmark_noops(orig_name, props);
         }
+        for p in injects.iter_mut() {
+            self.store_type(p)?;
+        }
         self.params(injects)?;
+        self.bind(stores.aliases().map(String::from));
         // A local state shadows file data even before its declaration or
         // across a members line. An initializer cannot call an action.
         self.bind(
@@ -581,6 +610,12 @@ impl<'a> Rewriter<'a> {
                 .chain(mutations.iter().map(|m| m.name.clone())),
         );
         self.bind_callable(actions.iter().map(|a| a.name.clone()));
+        self.reads_in(orig_name);
+        for used in stores.lines_mut() {
+            self.scope
+                .rename(Kind::Component, &mut used.store, used.span)?;
+            self.exprs(&mut used.args)?;
+        }
         for b in provides.iter_mut().chain(exposes).chain(derives) {
             self.expr(&mut b.expr)?;
         }
@@ -638,6 +673,12 @@ impl<'a> Rewriter<'a> {
             }
             if let Some(close) = &m.closes {
                 self.source(&close.source, close.span);
+            }
+            for (name, _) in &m.refreshes {
+                self.reads(name);
+            }
+            if self.stores.is_some() {
+                self.store_refreshes(&m.refreshes)?;
             }
         }
         for a in &mut *actions {
@@ -712,6 +753,7 @@ impl<'a> Rewriter<'a> {
             }
         }
         self.unbind(mark);
+        self.reads_in("");
         Ok(())
     }
 
@@ -799,12 +841,17 @@ impl<'a> Rewriter<'a> {
         for sc in &mut vn.assert_scenarios {
             self.scope
                 .rename(Kind::Component, &mut sc.component, sc.span)?;
+            let stores = self.enter_stores(Some(&sc.component));
+            let stores = self.bind(stores);
             for arg in &mut sc.args {
                 self.expr(&mut arg.value)?;
             }
             for step in &mut sc.steps {
                 match step {
-                    crate::ast::vnext::AssertStep::Do { args, .. } => {
+                    crate::ast::vnext::AssertStep::Do { action, args, span } => {
+                        if self.stores.is_some() {
+                            self.store_command(action, *span)?;
+                        }
                         for arg in args {
                             self.expr(arg)?;
                         }
@@ -817,13 +864,24 @@ impl<'a> Rewriter<'a> {
                     }
                 }
             }
+            self.unbind(stores);
         }
+        self.enter_stores(None);
         self.place(dials::Place::Root);
         for p in &mut vn.previews {
             for opt in &mut p.options {
                 self.expr(&mut opt.value)?;
             }
             for b in &mut p.provides {
+                if let Expr::Call(name, args, span) = &mut b.expr {
+                    if self.scope.get(Kind::Call, name).is_none()
+                        && self.scope.get(Kind::Component, name).is_some()
+                    {
+                        self.scope.rename(Kind::Component, name, *span)?;
+                        self.exprs(args)?;
+                        continue;
+                    }
+                }
                 self.expr(&mut b.expr)?;
             }
             self.nodes(&mut p.body)?;
@@ -991,6 +1049,9 @@ impl<'a> Rewriter<'a> {
                         let words = self.dials.as_deref_mut().expect("just seen");
                         words.write(name, args, *span, declared);
                     }
+                    if self.stores.is_some() {
+                        self.store_command(name, *span)?;
+                    }
                     self.source(name, *span);
                     self.scope.rename_source(name, &[], *span);
                     if self.targets.is_some()
@@ -1024,7 +1085,9 @@ impl<'a> Rewriter<'a> {
                         self.expr(key)?;
                     }
                 }
-                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
+                Stmt::Refresh { target, .. }
+                | Stmt::More { target, .. }
+                | Stmt::Retry { target, .. } => self.reads(target),
                 Stmt::If {
                     cond,
                     then,
@@ -1055,6 +1118,7 @@ impl<'a> Rewriter<'a> {
                 } => {
                     self.expr(subject)?;
                     if let Some(o) = outcome {
+                        self.store_outcome(&o.name);
                         if let Some(g) = &mut o.gate {
                             self.expr(g)?;
                         }
@@ -1116,6 +1180,7 @@ impl<'a> Rewriter<'a> {
                     // A component's argument is a value: `class`, `animation`
                     // and the like are the child's props. A size names styles.
                     let sized = self.scope.sized.contains(name);
+                    self.store_binding(args)?;
                     for arg in args.iter_mut() {
                         if sized && arg.name == "style" {
                             self.style_list(&mut arg.value)?;
@@ -1170,6 +1235,7 @@ impl<'a> Rewriter<'a> {
                 } => {
                     self.expr(subject)?;
                     if let Some(o) = outcome {
+                        self.store_outcome(&o.name);
                         if let Some(g) = &mut o.gate {
                             self.expr(g)?;
                         }
@@ -1223,6 +1289,7 @@ impl<'a> Rewriter<'a> {
     /// `surface=name(args)` head the drawing module's; on any other element
     /// or component argument it is a call like any other.
     fn element_attrs(&mut self, tag: Option<&str>, attrs: &mut [Attr]) -> R {
+        self.store_binding(attrs)?;
         for a in attrs {
             let name = a
                 .name
@@ -1277,6 +1344,9 @@ impl<'a> Rewriter<'a> {
         if self.targets.is_some() && self.private_target(e, false)? {
             return Err(local_ids::escape(e.span()));
         }
+        if self.stores.is_some() && self.store_read(e)? {
+            return Ok(());
+        }
         if self.dials.is_some() {
             let set = matches!(&*e, Expr::Call(name, ..) if name == "setDial")
                 && !self.callable("setDial");
@@ -1288,6 +1358,7 @@ impl<'a> Rewriter<'a> {
         }
         match e {
             Expr::Ident(name, span) => {
+                self.reads(name);
                 if !self.local(name) {
                     if self.data.is_some_and(|data| data.contains(name)) {
                         name.push('@');
@@ -1347,6 +1418,7 @@ impl<'a> Rewriter<'a> {
             } => {
                 self.expr(subject)?;
                 if let Some(o) = outcome {
+                    self.store_outcome(&o.name);
                     if let Some(g) = &mut o.gate {
                         self.expr(g)?;
                     }

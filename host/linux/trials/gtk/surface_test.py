@@ -3,23 +3,33 @@
     surface_test.py exact            the example, its wheel, keys and messages, its rest, and four terminals. It
                                      sets the keyboard of the display to the US layout.
     surface_test.py --panes exact    the four terminals alone, beside a live Rust query
+    surface_test.py --game exact     the games that an app brings as its own: the one that `game new` copies, and
+                                     one that plays a sound, reads a baked asset and goes on after a restart
+    surface_test.py --models exact   the models that a page loads over HTTPS into a game that the app names. The
+                                     presenters have `surface-models` too.
     surface_test.py --pace exact     the pictures a second of 200 by 60 changing cells
 
-`exact` is the CLI beside presenters that have the `script-http`, `queries` and `surfaces` features. The surfaces
+`exact` is the CLI beside presenters that have the `script-http`, `app-code` and `surfaces` features. The surfaces
 draw with the Vulkan device of the machine, and their builds need `spirv-val` of SPIRV-Tools 2025.1. The screen has
 at least 1100 by 900 pixels.
 """
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 import pyatspi as spi
 from Xlib import X, display
+from Xlib.ext import damage
 
 from desktop_test import interaction, request_close, until
+from focus import give_focus
+from model_test import certificate, serve, triangle
 
 ROOT = Path(__file__).resolve().parents[4]
 CONTRACT = """
@@ -114,22 +124,16 @@ component Pane:
       button `Close ${id}` press=close min-height=30
       canvas inputmode="text" surface=terminal(name=`shell ${id}`, work=work) message=said error=said width="100%" flex-grow=1 min-height=0 aria-label=`Shell ${id}`
 """
-QUERY = """
-use exact_data_seam::{DataError, DataSource, Value};
-pub struct Panes;
-impl DataSource for Panes {
-    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
-        match (source, args) {
-            ("report", [Value::Number(count)]) => Ok(Value::str(&format!("Rust counts {count}"))),
-            _ => Err(DataError::UnknownSource(source.into())),
-        }
+QUERY = """exact_app::export!(Panes: report);
+
+#[derive(Default)]
+struct Panes;
+
+impl Panes {
+    async fn report(&self, count: f64) -> Result<String, exact_app::Error> {
+        Ok(format!("Rust counts {count}"))
     }
 }
-"""
-CRATE = """[package]
-name = "panes-NAME"
-version = "0.1.0"
-edition = "2021"
 """
 SCRIPT = """import { fetch } from "exact:http"
 export const grants = "net.fetch https://example.invalid"
@@ -283,13 +287,23 @@ JAPANESE = [
 ]
 
 
-def built(cli, folder):
-    """Builds the app in `folder` and answers its program."""
-    report = subprocess.run([cli, "build", "linux", "--json"], cwd=folder, text=True,
+def reported(cli, folder, *options):
+    """Builds the app in `folder` and answers what the build reports."""
+    report = subprocess.run([cli, "build", "linux", "--json", *options], cwd=folder, text=True,
                             stdout=subprocess.PIPE)
     answer = json.loads(report.stdout)
     assert report.returncode == 0, answer
-    return answer["result"]["product_path"]
+    return answer["result"]
+
+
+def built(cli, folder):
+    """Builds the app in `folder` and answers its program."""
+    return reported(cli, folder)["product_path"]
+
+
+def plays_sound(program):
+    """Whether the library beside `program` links ALSA."""
+    return b"libasound.so" in Path(program).with_name("surface.so").read_bytes()
 
 
 def probe(cli, folder, columns, rows, size, pace):
@@ -309,15 +323,15 @@ def probe(cli, folder, columns, rows, size, pace):
 class Shown:
     """An app in a window of this size, whose controls are named and whose pixels are read."""
 
-    def __init__(self, program, title, size):
-        self.app = subprocess.Popen([program])
+    def __init__(self, program, title, size, env=None):
+        self.app = subprocess.Popen([program], env=os.environ | (env or {}))
         self.get, self.click, self.send = interaction(self.app)
         self.display = display.Display()
         search = ["xdotool", "search", "--sync", "--onlyvisible", "--name", f"^{title}$"]
         found = subprocess.run(search, text=True, stdout=subprocess.PIPE, timeout=30, check=True)
         self.window = found.stdout.split()[0]
         self.send("windowsize", "--sync", self.window, *size)
-        self.send("windowfocus", "--sync", self.window)
+        give_focus(self.window)
 
     def __enter__(self):
         return self
@@ -351,6 +365,23 @@ class Shown:
         """The pixels of a canvas."""
         x, y, w, h = self.bounds(name)
         return self.display.screen().root.get_image(x, y, w, h, X.ZPixmap, 0xFFFFFF).data
+
+    def paints(self, seconds):
+        """How often the window is painted in this time, also with the pixels that it has."""
+        def reports():
+            self.display.sync()
+            events = [self.display.next_event() for _ in range(self.display.pending_events())]
+            return sum(e.type == self.display.extension_event.DamageNotify for e in events)
+
+        self.display.damage_query_version()
+        window = self.display.create_resource_object("window", int(self.window))
+        watch = window.damage_create(damage.DamageReportRawRectangles)
+        # The first report is of the window as it is.
+        reports()
+        time.sleep(seconds)
+        count = reports()
+        self.display.damage_destroy(watch)
+        return count
 
     def pixel(self, x, y):
         root = self.display.screen().root
@@ -512,6 +543,16 @@ def strokes(shown, keys):
             shown.send("keyup", held)
 
 
+def refuses_another_build(program):
+    """A library that is not the one which the app was sealed with is not loaded."""
+    library = Path(program).with_name("surface.so")
+    whole = library.read_bytes()
+    library.write_bytes(whole + b"x")
+    refused = subprocess.run([program, "--verify"], text=True, stderr=subprocess.PIPE)
+    assert "of another build" in refused.stderr, refused
+    library.write_bytes(whole)
+
+
 def scripted(cli, folder):
     """The same surface in an app whose `app.ts` can send requests, which another program shows."""
     (folder / "app.ts").write_text(SCRIPT)
@@ -520,12 +561,7 @@ def scripted(cli, folder):
     contract = contract.replace("text `Failed", "text greeting\n      text `Failed")
     (folder / "app.contract").write_text(contract)
     program = built(cli, folder)
-    library = Path(program).with_name("surface.so")
-    whole = library.read_bytes()
-    library.write_bytes(whole + b"x")
-    refused = subprocess.run([program, "--verify"], text=True, stderr=subprocess.PIPE)
-    assert "of another build" in refused.stderr, refused
-    library.write_bytes(whole)
+    refuses_another_build(program)
     with Shown(program, "Probe", (560, 420)) as shown:
         shown.get("Hello from app.ts")
         shown.click(shown.get("Ask"))
@@ -541,39 +577,14 @@ def panes(cli):
     """Four terminals beside a live Rust query. Each keeps its own lines, size and rest."""
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        for part in ("logic/src", "data/src"):
-            (folder / part).mkdir(parents=True)
         (folder / "app.contract").write_text(PANES)
         (folder / "app.json").write_text(json.dumps({
             "app": {"id": "org.exact3.panes", "name": "Panes"}, "host": {"linux": {}},
-            "surfaces": {"terminal": "terminal_view::Terminal"},
-            "rust": {"module": {"package": "panes-logic"}}}))
-        (folder / "Cargo.toml").write_text(f"""[workspace]
-exclude = ["logic", "data"]
-[package]
-name = "panes"
-version = "0.1.0"
-edition = "2024"
-[lib]
-path = "lib.rs"
-[dependencies]
+            "surfaces": {"terminal": "terminal_view::Terminal"}}))
+        (folder / "Cargo.toml").write_text(f"""[dependencies]
 terminal-view = {{ path = "{ROOT}/apps/surface-terminal" }}
 """)
-        (folder / "lib.rs").write_text("")
-        (folder / "logic/Cargo.toml").write_text(CRATE.replace("NAME", "logic") + f"""
-[lib]
-crate-type = ["cdylib"]
-[dependencies]
-panes-data = {{ path = "../data" }}
-exact-logic-abi = {{ path = "{ROOT}/logic/abi" }}
-""")
-        (folder / "logic/src/lib.rs").write_text(
-            "exact_logic_abi::export!(panes_data::Panes, panes_data::Panes);\n")
-        (folder / "data/Cargo.toml").write_text(CRATE.replace("NAME", "data") + f"""
-[dependencies]
-exact-data-seam = {{ path = "{ROOT}/data/seam" }}
-""")
-        (folder / "data/src/lib.rs").write_text(QUERY)
+        (folder / "app.rs").write_text(QUERY)
         with Shown(built(cli, folder), "Panes", (1080, 860)) as shown:
             drive_panes(shown)
     print("Panes passed")
@@ -656,6 +667,445 @@ def drive_panes(shown):
         shown.until(f"new lines in pane {pane}", lambda: shown.picture(f"Shell {pane}") != before)
 
 
+GAME = """
+type Marker = { at: number }
+component App:
+  state away = false
+  resource marker = exactSurface("arena") as shape Marker
+  action left:
+    postMessage("left", "arena")
+  action right:
+    postMessage("right", "arena")
+  action hide:
+    away = !away
+  view:
+    main padding=20 gap=8 display="flex" flex-direction="column":
+      canvas surface=arena() display=(away ? "none" : "flex") width=320 height=180 aria-label="Board"
+      text `At ${marker.at}`
+      button "Left" press=left
+      button "Right" press=right
+      button "Hide" press=hide
+"""
+
+
+def game(cli):
+    """The app's own game draws, hears the page and a key, answers the page, rests and stands still while
+    it is hidden."""
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        (folder / "app.contract").write_text(GAME)
+        (folder / "app.json").write_text(json.dumps({
+            "app": {"id": "org.exact3.arena", "name": "Arena"},
+            "host": {"linux": {}}, "worlds": {"arena": "exact-game-starter-2d"}}))
+        program = built(cli, folder)
+        refuses_another_build(program)
+        assert not plays_sound(program)
+        with Shown(program, "Arena", (560, 420), {"XDG_DATA_HOME": str(folder / "data")}) as shown:
+            def puck():
+                """The left edge of the orange marker on the middle line of the canvas."""
+                x, y, w, h = shown.bounds("Board")
+                line = (near(shown.pixel(x + at, y + h // 2), (252, 106, 68)) for at in range(w))
+                return next((at for at, orange in enumerate(line) if orange), None)
+
+            shown.get("At 0")
+            start = shown.until("the marker", puck)
+            shown.click(shown.get("Right"))
+            shown.get("At 4")
+            shown.until("the marker on its way", lambda: (puck() or 0) > start)
+            shown.click(shown.get("Board"))
+            shown.send("keydown", "Right")
+            shown.get("At 160")
+            shown.send("keyup", "Right")
+            shown.until("a game at rest", lambda: shown.paints(0.5) == 0)
+            stop = puck()
+            shown.click(shown.get("Hide"))
+            shown.until("no canvas", lambda: shown.says("Board") is None)
+            # The game has this message and takes no step for it.
+            shown.click(shown.get("Left"))
+            time.sleep(1)
+            assert shown.says("At ") == "At 160"
+            shown.click(shown.get("Hide"))
+            shown.get("At 156")
+            shown.until("the marker on its way back", lambda: (puck() or stop) < stop)
+            shown.until("a game at rest again", lambda: shown.paints(0.5) == 0)
+    print("Game passed")
+
+
+KEPT = """
+type Seen = { at: number, art: number }
+component App:
+  state shown = true
+  mutation answer as shape string
+  resource seen = exactSurface("arena") as shape Seen
+  action right:
+    postMessage("right", "arena")
+  action swap:
+    shown = !shown
+  action ask:
+    send answer = requestPermission("accelerometer", "arena")
+  view:
+    main padding=20 gap=8 display="flex" flex-direction="column":
+      if shown:
+        canvas surface=arena() width=320 height=180 aria-label="Board"
+      text `At ${seen.at}, art ${seen.art}`
+      text `Sensor ${answer ?? "unasked"}`
+      button "Right" press=right
+      button "Swap" press=swap
+      button "Shake" press=ask
+"""
+
+KEPT_MANIFEST = """[workspace]
+[package]
+name = "kept-game"
+version = "0.1.0"
+edition = "2021"
+[package.metadata.exact.world]
+renderer = "baked"
+assets = true
+[dependencies]
+exact-game-2d = { path = "ROOT/game/2d" }
+exact-game-audio = { path = "ROOT/game/audio" }
+exact-game-audio-player = { path = "ROOT/game/player" }
+exact-game-core = { path = "ROOT/game/core" }
+exact-game-hosted = { path = "ROOT/game/hosted" }
+exact-game-input = { path = "ROOT/game/input" }
+exact-game-render-core = { path = "ROOT/game/render-core" }
+exact-game-session = { path = "ROOT/game/session" }
+exact-game-sound = { path = "ROOT/game/sound" }
+exact-gpu-device = { path = "ROOT/gpu/device" }
+[dev-dependencies]
+exact-game-bake = { path = "ROOT/game/bake" }
+"""
+
+KEPT_GAME = r"""use exact_game_2d::{Atlas, Shape, Sprites};
+use exact_game_audio::{self as audio, Audio, Envelope, Oscillator, SoundId, Source, Wave};
+use exact_game_core::math::{Pose, Vec3};
+use exact_game_core::*;
+use exact_game_hosted::exact_game_host::{Origin, Refusal};
+use exact_game_hosted::HostedWorld;
+use exact_game_session::{Origin as Start, Renderer, Session};
+use exact_gpu_device::Capabilities;
+
+mod sound;
+
+const STEP: SoundId = SoundId::named("kept.step");
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Data)]
+pub struct Args {
+    pub paused: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Data)]
+pub struct Dot {
+    pub at: i32,
+}
+components! {
+    saved: [Dot],
+}
+
+pub struct Kept;
+impl Game for Kept {
+    type Args = Args;
+    fn registration() -> Registration {
+        Registration::new()
+            .hz(60)
+            .pause("paused")
+            .list(list())
+            .list(audio::list())
+            .list(exact_game_2d::list())
+            .list(exact_game_render_core::list())
+    }
+    fn setup(world: &mut World, _: &Args) {
+        world.spawn((Dot { at: 0 }, Transform(Pose::IDENTITY)));
+    }
+    fn tick(world: &mut World, input: &Input, _: &Args) {
+        let words = input.messages().iter().filter(|m| m.topic == "right").count() as i32;
+        let steps = words - i32::from(input.player(Player(0)).pressed("left"));
+        if steps == 0 {
+            return;
+        }
+        let dot = world.query::<&Dot>().iter().next().map(|(entity, _)| entity).unwrap();
+        world.require_mut::<Dot>(dot).at += steps;
+        let at = world.require::<Dot>(dot).at;
+        world.require_mut::<Transform>(dot).0.translation = Vec3::new(at as f32 * 0.25, 0.0, 0.0);
+        audio::play(world, STEP);
+    }
+    fn view(read: &Read, view: &mut ViewTick) {
+        view.camera(Camera::new(Pose::IDENTITY, Lens::orthographic(4.0)));
+        read.query::<&Dot>().for_each_entity(|entity, _| {
+            view.look(entity, Shape::circle(0.5, [252, 106, 68, 255]));
+        });
+    }
+}
+
+pub fn producers(renderer: &mut Renderer) {
+    renderer.add(Sprites::new(Atlas::flat(1, 1, &[[255; 4]])).shapes());
+}
+
+fn sounds() -> Audio {
+    let step = Oscillator {
+        wave: Wave::Sine,
+        hz: 392.0,
+        seconds: 0.4,
+        envelope: Envelope { attack: 0.002, decay: 0.05, sustain: 0.6, release: 0.05 },
+    };
+    Audio::new().sound("kept.step", Source::Oscillator(step))
+}
+
+pub fn hosted_world(_: &str, _: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
+    Err(Refusal("this game needs its assets".into()))
+}
+
+pub fn hosted_world_with_assets(
+    _: &str,
+    bundle: Option<&[u8]>,
+    assets: Option<&[u8]>,
+    _: Capabilities,
+) -> Result<HostedWorld, Refusal> {
+    let art = *assets.and_then(<[u8]>::last).ok_or_else(|| Refusal("no assets".into()))?;
+    world(bundle, art, Capabilities::default(), false)
+}
+
+pub fn world(
+    bundle: Option<&[u8]>,
+    art: u8,
+    capabilities: Capabilities,
+    eager: bool,
+) -> Result<HostedWorld, Refusal> {
+    let refused = |why: exact_game_session::Refusal| Refusal(why.to_string());
+    let mut session = Session::new(0, 0);
+    if bundle.is_some() {
+        session.record_shader_selections().map_err(Refusal)?;
+    }
+    let args = data::encode(&Args { paused: false });
+    let identity = Identity { logic: 7, content: 0 };
+    let start = Start::of::<Kept>(identity, args, 1, producers);
+    let renderer = move |generation, lifetime| {
+        let mut renderer = Renderer::new(capabilities, generation, lifetime);
+        if eager {
+            renderer.materialize_pipelines();
+        }
+        renderer
+    };
+    session.make_with(|| Ok(start), renderer).map_err(refused)?;
+    let mut keys = exact_game_input::Bindings::new();
+    keys.bind_action(Player(0), "left", "MouseBack").expect("free button");
+    session.devices(keys).map_err(refused)?;
+    let shaders = bundle.map(<[u8]>::to_vec);
+    let mut told = None;
+    Ok(sound::hosted(session, shaders, &sounds())?
+        .with_posts(command)
+        .with_record(move |sim| {
+            let at = sim.world().query::<&Dot>().iter().next().map(|(_, dot)| dot.at);
+            (told.replace(at) != Some(at))
+                .then(|| format!("{{\"at\":{},\"art\":{art}}}", at.unwrap_or(0)))
+        }))
+}
+
+fn command(_: Origin, text: &str) -> Result<Inbound, Refusal> {
+    match text {
+        "right" => Ok(Inbound { topic: text.into(), payload: data::encode(&1u32) }),
+        _ => Err(Refusal(format!("no command {text:?}; send right"))),
+    }
+}
+"""
+
+KEPT_BAKE = r"""use exact_game_bake::*;
+use exact_game_hosted::exact_game_host::ViewFacts;
+
+fn main() -> Result<(), String> {
+    let spec = BakeSpec {
+        name: "kept-game",
+        renderer: RendererKind::Standard,
+        producers: kept_game::producers,
+        make_world: |caps, eager| kept_game::world(None, 0, caps, eager),
+        view: ViewFacts { points: [320.0, 180.0], scale: 1.0, safe: [0.0; 4] },
+        frames: 8,
+        period_ns: 16_666_667,
+        probes: &[],
+        compute_shaders: None,
+        render_shaders: None,
+    };
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        ["--bake-assets", file] => {
+            std::fs::write(file, b"EXASBND1\x01\0\0\0\x07").map_err(|e| e.to_string())
+        }
+        ["--verify", target, file, ..] => {
+            let bundle = std::fs::read(file).map_err(|e| e.to_string())?;
+            verify_bundle(&spec, &bundle, TargetKind::parse(target)?).map(drop)
+        }
+        ["--contract", target, file, "--meta", meta, ..] => {
+            let report = bake_spec(&spec, TargetKind::parse(target)?)?;
+            write_meta(meta.as_ref(), &report)?;
+            write_bundle(file.as_ref(), &report)
+        }
+        _ => Err("unknown arguments".into()),
+    }
+}
+"""
+
+# Takes sound at the speed of a real output and makes the file `heard` once some of it is no silence.
+OUTPUT = """import pathlib, sys, time
+while part := sys.stdin.buffer.read(19200):
+    if any(part):
+        pathlib.Path(sys.argv[1]).touch()
+    time.sleep(0.05)
+"""
+
+
+def kept(cli):
+    """A game of the app's own crate is heard, reads its baked asset, takes the back button of a mouse, and
+    goes on where it was after its canvas left and after a restart."""
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        for part in ("src", "examples"):
+            (folder / part).mkdir()
+        (folder / "app.contract").write_text(KEPT)
+        (folder / "app.json").write_text(json.dumps({
+            "app": {"id": "org.exact3.kept", "name": "Kept"},
+            "host": {"linux": {}}, "worlds": {"arena": "kept-game"}}))
+        (folder / "Cargo.toml").write_text(KEPT_MANIFEST.replace("ROOT", str(ROOT)))
+        (folder / "src/lib.rs").write_text(KEPT_GAME)
+        # The guide's own example.
+        guide = (ROOT / "game/guide/CRATES.md").read_text().split("## Play sound in an app\n")[1]
+        (folder / "src/sound.rs").write_text(guide.split("```rust\n")[1].split("```")[0])
+        (folder / "examples/bake_shaders.rs").write_text(KEPT_BAKE)
+        # The versions that the engine's own games have. Cargo adds this crate to them.
+        shutil.copy(ROOT / "game/Cargo.lock", folder)
+        subprocess.run(["cargo", "metadata", "--format-version=1"], cwd=folder, check=True,
+                       stdout=subprocess.DEVNULL)
+        heard, output, settings = folder / "heard", folder / "output.py", folder / "asound.conf"
+        output.write_text(OUTPUT)
+        settings.write_text(f"""pcm.silent {{ type null }}
+pcm.!default {{
+    type file
+    slave.pcm silent
+    format raw
+    file "|{sys.executable} {output} {heard}"
+}}
+""")
+        report = reported(cli, folder, "--release")
+        program = report["product_path"]
+        assert plays_sound(program)
+        depends = subprocess.run(["dpkg-deb", "--field", report["debian_package"], "Depends"],
+                                 check=True, text=True, stdout=subprocess.PIPE).stdout
+        assert "libasound2t64" in depends, depends
+        env = {"XDG_DATA_HOME": str(folder / "data"), "ALSA_CONFIG_PATH": str(settings)}
+        with Shown(program, "Kept", (560, 480), env) as shown:
+            shown.get("At 0, art 7")
+            assert not heard.exists()
+            shown.click(shown.get("Right"))
+            shown.get("At 1, art 7")
+            shown.until("a sound", heard.exists)
+            shown.click(shown.get("Shake"))
+            shown.get("Sensor unavailable")
+            # The next canvas of the game goes on from the save of this one.
+            shown.click(shown.get("Swap"))
+            shown.until("no canvas", lambda: shown.says("Board") is None)
+            shown.click(shown.get("Swap"))
+            shown.get("Board")
+            shown.click(shown.get("Right"))
+            shown.get("At 2, art 7")
+            shown.click(shown.get("Right"))
+            shown.get("At 3, art 7")
+        with Shown(program, "Kept", (560, 480), env) as shown:
+            shown.get("At 3, art 7")
+            x, y, w, h = shown.bounds("Board")
+            shown.send("mousemove", x + w // 2, y + h // 2, "click", 8)
+            shown.get("At 2, art 7")
+    print("Kept passed")
+
+
+MODELS = """
+component App:
+  state shown = true
+  mutation model as shape bool
+  action load(name: string):
+    send model = loadModel("arena", "stage", `SITE/${name}.model`)
+  action clear:
+    send model = unloadModel("arena", "stage")
+  action swap:
+    shown = !shown
+  action open:
+    shown = true
+    send model = loadModel("arena", "stage", "SITE/still.model")
+  view:
+    main padding=20 gap=8 display="flex" flex-direction="column":
+      if shown:
+        canvas surface=arena() width=320 height=180 aria-label="Board"
+      text `Model ${pending(model) ? "pending" : (model ?? false) ? "loaded" : "none"}`
+      text match failure(model) { case some(why) => `Refused: ${why.message}`, case none => "Fine" }
+      button "Load" press=load("still")
+      button "Missing" press=load("missing")
+      button "Stall" press=load("stalled")
+      button "Clear" press=clear
+      button "Swap" press=swap
+      button "Open" press=open
+"""
+
+
+def models(cli):
+    """A page fills, empties and fills again the place of a game on a canvas of any name. A request whose
+    canvas leaves fails, and the action that shows the next canvas also loads its model. A page at rest shows
+    that a download ended."""
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        site, app = folder / "site", folder / "app"
+        site.mkdir()
+        app.mkdir()
+        certificate(site)
+        (site / "still.glb").write_bytes(triangle())
+        subprocess.run(["cargo", "run", "--locked", "--manifest-path", ROOT / "game/Cargo.toml", "-p",
+                        "exact-game-model-preview", "--example", "convert", site / "still.glb"], check=True)
+        asked, release = [], threading.Event()
+        server = serve(site, asked, release)
+        (app / "app.contract").write_text(
+            MODELS.replace("SITE", f"https://localhost:{server.server_port}"))
+        (app / "app.json").write_text(json.dumps({
+            "app": {"id": "org.exact3.models", "name": "Models"},
+            "host": {"linux": {}}, "worlds": {"arena": "exact-game-model-preview"}}))
+        env = {"XDG_DATA_HOME": str(folder / "data"), "SSL_CERT_FILE": str(site / "ca.pem")}
+        try:
+            with Shown(built(cli, app), "Models", (560, 560), env) as shown:
+                def lit():
+                    """The bright pixels of the canvas, which only the model draws."""
+                    data = shown.picture("Board")
+                    return sum(min(pixel) > 100 for pixel in zip(data[0::4], data[1::4], data[2::4]))
+
+                def press(name):
+                    shown.click(shown.get(name))
+
+                shown.get("Model none")
+                shown.until("an empty stage", lambda: lit() == 0)
+                for _ in range(2):
+                    press("Load")
+                    shown.get("Model loaded")
+                    shown.until("the model", lambda: lit() > 200)
+                    press("Clear")
+                    shown.get("Model none")
+                    shown.until("an empty stage again", lambda: lit() == 0)
+                press("Missing")
+                shown.get("Refused: The server did not return a model (HTTP 404).")
+                press("Stall")
+                shown.until("the request", lambda: "/stalled.model" in asked)
+                press("Swap")
+                shown.get("Refused: Game canvas `arena` closed before the request finished.")
+                press("Open")
+                shown.get("Model loaded")
+                shown.until("the model on the next canvas", lambda: lit() > 200)
+                asked.clear()
+                press("Stall")
+                shown.until("the second request", lambda: "/stalled.model" in asked)
+                shown.until("a game at rest", lambda: shown.paints(0.5) == 0)
+                release.set()
+                shown.until("the failure", lambda: shown.says("Refused: The model did not arrive"))
+        finally:
+            release.set()
+            server.shutdown()
+    print("Models passed")
+
+
 def pace(cli):
     with tempfile.TemporaryDirectory() as folder:
         program = probe(cli, folder, 200, 60, (1600, 1020), True)
@@ -669,6 +1119,11 @@ def pace(cli):
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--pace":
         pace(str(Path(sys.argv[2]).resolve()))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--game":
+        game(str(Path(sys.argv[2]).resolve()))
+        kept(str(Path(sys.argv[2]).resolve()))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--models":
+        models(str(Path(sys.argv[2]).resolve()))
     elif len(sys.argv) == 3 and sys.argv[1] == "--panes":
         panes(str(Path(sys.argv[2]).resolve()))
     elif len(sys.argv) == 2:
@@ -676,5 +1131,7 @@ if __name__ == "__main__":
         meter(cli)
         heard(cli)
         panes(cli)
+        game(cli)
+        kept(cli)
     else:
-        sys.exit("usage: surface_test.py [--panes | --pace] exact")
+        sys.exit("usage: surface_test.py [--game | --models | --panes | --pace] exact")

@@ -574,12 +574,19 @@ internal class LibraryTransferManager(
                                 k.equals("proxy-authorization", ignoreCase = true)
                         }
                     }
-                    if (status == 303 || ((status == 301 || status == 302) && currentMethod == "POST")) {
+                    if ((status == 303 && currentMethod != "GET" && currentMethod != "HEAD") ||
+                        ((status == 301 || status == 302) && currentMethod == "POST")
+                    ) {
                         if (rec.direction == "upload") {
                             failTransfer(rec.id, status, "upload redirect changed method to GET")
                             return false
                         }
                         currentMethod = "GET"
+                        // They describe the body that is gone (RFC 9110 §15.4).
+                        currentHeaders = currentHeaders.filterNot { (k, _) ->
+                            listOf("type", "encoding", "language", "location")
+                                .any { k.equals("content-$it", ignoreCase = true) }
+                        }
                     }
                     currentUrl = nextUrl
                     hop += 1
@@ -613,7 +620,8 @@ internal class LibraryTransferManager(
                 }
 
                 val isResume = status == 206 && resumeOffset > 0L
-                val contentLen = conn.contentLengthLong.takeIf { it >= 0L }
+                // The length in a reply to HEAD is that of the body GET would get (RFC 9110 §8.6).
+                val contentLen = conn.contentLengthLong.takeIf { it >= 0L && currentMethod != "HEAD" }
                 val expectedTotal: Long? = if (isResume) {
                     parseContentRangeTotal(conn) ?: contentLen?.let { it + resumeOffset }
                 } else {
@@ -1135,8 +1143,7 @@ internal class TransferGrantPolicy private constructor(
     ) {
         fun matches(url: URL): Boolean {
             if (!url.protocol.equals(scheme, ignoreCase = true)) return false
-            val uPort = if (url.port > 0) url.port else url.defaultPort
-            if (port > 0 && uPort != port) return false
+            if (url.portOrDefault != port) return false
             val uHost = url.host.lowercase()
             val hostOk = if (wildcardSubdomain) {
                 uHost.endsWith(".$host")

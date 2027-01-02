@@ -162,7 +162,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
         let mut kept_intents = Vec::new();
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
-        let collecting_kept = !self.kept_mutations.projecting;
+        let collecting_kept = self.kept_mutations.projected.is_none();
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
         let kept_owners: BTreeMap<_, _> = self
             .plan
@@ -359,6 +359,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             } else {
                 None
             };
+            // Add these after processing assignments, which would cancel a newest send
+            // and erase the failure the handler needs to see.
+            #[cfg(exact_fenced_sends)]
+            if fenced {
+                writes.extend(
+                    scheduled::fenced_answers(&self.plan, state).map(|id| (id, Value::NONE)),
+                );
+            }
+            #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+            if let Some(projected) = &mut self.kept_mutations.projected {
+                writes.append(projected);
+            }
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
                 writes.extend(mutations.value.clone());
                 demands.extend(
@@ -1348,6 +1360,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         // The turn's own requests take their tickets later, so their answers are kept.
         if turn_did_reset {
             state.end_kept();
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            if let Some(data) = &state.data {
+                state.reset_at = Some(Box::new((state.kept_from, data.send_count())));
+            }
         }
         if let Some(data) = state.data.as_mut().filter(|_| DATA) {
             // Installing the turn notes the answers that it brings.

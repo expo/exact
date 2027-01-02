@@ -282,10 +282,10 @@ pub fn embedded_swift_mapped(
     reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
         || exact_core_plan::calls_command(plan, "cancelClose") =>
         "Remove beforeunload and cancelClose() from the embedded session. They require a standalone app.");
+    EmbeddedSwift::check_inputs(app, plan)?;
     if let Some((_, message)) = delivery::check_mac(plan, app, false) {
         return Err(message);
     }
-    EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     reject_if!(config.picture_cache.is_some() =>
         "Remove host.macos.pictureCache or build a standalone app. An embedded session supplies its own transport.");
@@ -303,8 +303,16 @@ pub fn embedded_swift_mapped(
     if app.join("app.ts").is_file() {
         if exact_core_plan::has_app_sources(plan) {
             let widgets = exact_apple_tool::mac_widgets::select(app, plan)?;
-            crate::calls::compile_mapped(plan, app, map, &config, false, true, widgets.as_ref())
-                .map_err(|e| e.message)?;
+            crate::calls::compile_mapped(
+                plan,
+                app,
+                map,
+                &config,
+                crate::select::Session::Embedded,
+                true,
+                widgets.as_ref(),
+            )
+            .map_err(|e| e.message)?;
         }
     } else if app.join("app.ibc").is_file() {
         EmbeddedSwift::read_bytecode(&app.join("app.ibc"), plan)?;
@@ -387,14 +395,14 @@ fn compile_presentation(
     if preview.is_some() {
         let actor = manifest.data_actor();
         if !actor.is_empty() {
-            let (full, sites, origin, _) = compile_mapped_app(None, app_dir, inputs)?;
+            let (full, sites, origin, full_account) = compile_mapped_app(None, app_dir, inputs)?;
             let config = MacosAppConfig::load_mapped(app_dir, Some(&sites))?;
             let provider = crate::calls::compile_mapped(
                 &full,
                 app_dir,
                 Some(&sites),
                 &config,
-                origin.is_some(),
+                crate::select::Session::product(origin.is_some(), full_account.is_some()),
                 release,
                 None,
             )?;
@@ -402,7 +410,7 @@ fn compile_presentation(
                 "macos",
                 &plan,
                 &actor,
-                &app_code::sources(app_dir)?,
+                &app_code::sources(app_dir, exact_apple_tool::build::app_code::Host::Macos)?,
                 provider.ibc.as_deref(),
             )
             .map_err(BuildError::Admission)?;
@@ -478,9 +486,10 @@ fn admit_manifest(
     plan: &Plan,
     standalone: bool,
     account: bool,
+    use_pack: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
-    manifest.admit_data_actor(standalone || account, true)?;
+    manifest.admit_data_actor(!use_pack, true)?;
     let streams =
         exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
     Ok((manifest, streams))
@@ -533,7 +542,6 @@ fn check_update_styles(
     plan: &Plan,
 ) -> Result<(), String> {
     use exact_core_plan::AdmissionSite;
-    use sha2::{Digest, Sha256};
 
     let (links, host) = contract::target_links("macos", plan);
     links.admit_update::<true, { u32::MAX }>(host, plan)?;
@@ -545,20 +553,26 @@ fn check_update_styles(
     if required.is_empty() {
         return Ok(());
     }
-    let own = fs::read(bootstrap.with_file_name("plan.bin")).map_err(|e| {
-        format!("Cannot check Mac styles ({e}). Supply the shipped .app or keep plan.bin beside delivery.json.")
+    let name = delivery::mac_plan_name(installed);
+    let own = fs::read(bootstrap.with_file_name(name)).map_err(|e| {
+        format!("Cannot check Mac styles ({e}). Supply the shipped .app or keep {name} beside delivery.json.")
     })?;
-    let digest = format!("host.macos.v1.plan:{:x}", Sha256::digest(&own));
-    if !installed.contains(&digest) {
-        return Err("Use plan.bin and delivery.json from the same shipped Mac app.".into());
+    if !installed.contains(&delivery::mac_plan_binding(name, &own)) {
+        return Err(format!(
+            "Use {name} and delivery.json from the same shipped Mac app."
+        ));
     }
-    exact_core_link::each_appkit_style(
-        &crate::bundle_plan::decode(&own)?,
-        false,
-        &mut |_, key| {
-            required.remove(key);
-        },
-    )?;
+    let shipped = if name == "origin.plan" {
+        use exact_plan::collection::{Admission, CollectionPlan};
+        CollectionPlan::decode(&own, Admission::Open)
+            .map_err(|e| e.to_string())?
+            .into_plan()
+    } else {
+        crate::bundle_plan::decode(&own)?
+    };
+    exact_core_link::each_appkit_style(&shipped, false, &mut |_, key| {
+        required.remove(key);
+    })?;
     if let Some(id) = required.values().min() {
         let location = AdmissionSite::Binding(*id)
             .style_location(plan)
@@ -617,10 +631,11 @@ fn select_session(
     release: bool,
     dir: &Path,
     manifest: &serde_json::Value,
-) -> SelectedPlan {
+) -> Result<SelectedPlan, String> {
     let services = config
         .app_code
-        .then(|| app_code::services_need(dir, manifest))
+        .then(|| app_code::services_for_plan(dir, manifest, &app.plan, macos_target_triple()))
+        .transpose()?
         .unwrap_or_default();
     // The display callback and refresh handler both enter Session directly.
     // A list worker owns a different session type on its engine thread.
@@ -629,11 +644,13 @@ fn select_session(
     }
     let mut selected = app.select(config, release);
     selected.archive_plan.app_services = services;
-    selected
+    Ok(selected)
 }
 
-fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
+pub(crate) fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
     selected.archive_plan.mac_updates = updates;
+    // An update can start reading the version or build number of the installed app.
+    selected.archive_plan.bundle_version |= updates && selected.origin;
     selected.worlds = worlds;
     selected.archive_plan.worlds = worlds;
     selected.no_std = selected.archive_plan.uses_no_std();
@@ -678,6 +695,7 @@ fn build_compiled(
         plan,
         standalone,
         !use_pack && compiled.account.is_some(),
+        use_pack,
         options.release,
     )?;
     local::check_apple_client(plan, &manifest.json, &config.bundle_id)
@@ -703,7 +721,7 @@ fn build_compiled(
         app_dir,
         Some(&compiled.map),
         &config,
-        origin.is_some(),
+        crate::select::Session::product(origin.is_some(), compiled.account.is_some()),
         options.release,
         compiled.packages.declared_widgets(),
     )?;
@@ -720,7 +738,6 @@ fn build_compiled(
             compiled.account.is_some() || !streams.is_empty(),
         );
     }
-    let packages = &compiled.packages;
     // Only a release that takes signed updates pays for them.
     config.any_expression = manifest.updates_use_any_expression("macos")?
         && options.release
@@ -731,7 +748,7 @@ fn build_compiled(
         options.release,
         app_dir,
         &manifest.json,
-    );
+    )?;
     let live = queries.is_some();
     if live {
         reject_if!(use_pack => BuildError::Admission(exact_apple_tool::build::queries::MAC_STANDALONE.into()));
@@ -743,6 +760,10 @@ fn build_compiled(
         selected.archive_plan.ibex_carrier &= ibc.is_some();
         selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
     }
+    compiled
+        .packages
+        .select_mac_streams(&mut selected.archive_plan);
+    let packages = &compiled.packages;
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http = (compiled.account.is_none()
         && exact_apple_tool::build::app_http(ibc.as_deref()))
@@ -924,6 +945,13 @@ fn build_compiled(
         crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibex, framed);
     if compiled.map.preview_launch().is_some() {
         preview_links(&mut links_swift, &selected);
+    }
+    if delivery_json.is_some() && selected.origin && ibex {
+        links_swift += &app_code::delivery_sources(
+            selected.archive_plan.app_code,
+            app_dir,
+            app_code::Host::Macos,
+        )?;
     }
     links_h.push_str(&delivery_header);
     widgets::app_links(packages, widget_group.as_deref(), &mut links_swift);
@@ -1192,25 +1220,34 @@ fn build_compiled(
         false => delivery::NO_VECTORS.to_vec(),
     };
     let app_code_digest = if selected.archive_plan.app_code {
-        app_code::delivery_digest(app_dir, plan, &manifest.json)?
+        app_code::delivery_digest(
+            app_dir,
+            exact_apple_tool::build::app_code::Host::Macos,
+            plan,
+            &manifest.json,
+        )?
     } else {
         None
+    };
+    if let Some(bytes) = &ibc {
+        fs::write(resources_dir.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
+    }
+    let (plan_name, bytes) = match origin {
+        Some(envelope) => ("origin.plan", envelope),
+        None => ("plan.bin", compiled.plan_bytes.as_slice()),
     };
     let delivery_json = crate::links::updates::record_host(
         delivery_json,
         &selected,
         &resources_dir,
-        (plan, &compiled.plan_bytes),
+        (plan, bytes),
         &vectors,
         is_update,
         app_code_digest.as_deref(),
     )?;
     apple_tool!("write Mac update manifest" =>
-        delivery::record(&resources_dir, delivery_json.as_deref(), "plan.bin",
-            &compiled.plan_bytes, ibc.as_deref(), None));
-    if let Some(bytes) = &ibc {
-        fs::write(resources_dir.join("app.ibc"), bytes).map_err(|e| e.to_string())?;
-    }
+        delivery::record(&resources_dir, delivery_json.as_deref(), plan_name,
+            bytes, ibc.as_deref(), None, is_update.then_some(plan)));
     if signed {
         let child = declared_helper.map(|path| contents_dir.join(path));
         signer.sign(

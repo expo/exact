@@ -7,15 +7,23 @@ Run a timer inside a child component, and stop it when the component's own condi
 **Targets** Web, iOS, Android, macOS, Linux
 
 Each use of a child component can run its own [timer](timers.md). Inside
-an `if` or view `match` arm, an unkeyed child's timer runs only while the arm shows and
+an `if` or view `match` arm without a keyed call, a child's timer runs only while the arm shows and
 the task's own `when` holds. The child's state initializes at launch and
 keeps its value while hidden.
 
-Outside a row or route screen, an unkeyed child's timer runs at the root.
+Outside a keyed call, row or route screen, a child's timer runs at the root.
 Its schedule, action and the child's state
 initializers cannot use a value bound by the arm or state that belongs
 to the arm (`syntax-child-request-state`). Pass those values and actions
 from outside the arm.
+
+To let a child timer read a panel's state until the panel closes, give the
+panel a constant key. In an `if shown` arm, write `Panel() key="preview"`.
+Inside the panel, pass its counter to `Delay(value=n)`. The child can use
+`task tick when value > 0 key=value` with `after(10, settle)`. Each change
+to a positive value replaces the deadline. Closing the panel cancels the
+timer. Reopening starts both components with fresh state, even with the
+same key. A child resource can also read the panel's draft through a prop.
 
 When the action changes the state of a component around the child, declare the
 task in that component. The state then keeps its value while the arm is hidden.
@@ -28,9 +36,7 @@ It continues while another tab is selected.
 To restart a child's state and timer together, give its call a key.
 With `Card(id=selected, title=title) key=selected`, a title edit keeps the
 deadline of a `mount` task. Switching cards starts a fresh timer, even on a
-return to the first card. This requires a child with local state, no mutation,
-data resource or `provide`, and `after`, `every`, `every(frame)` or `change`,
-without scheduling options.
+return to the first card. The child can own any task, also without a `state`.
 
 Here, the button starts the charge, and a second press pauses it.
 
@@ -74,7 +80,8 @@ test "the capsule charges until it is paused":
 
 **Targets** Web, iOS, Android, macOS, Linux. The row example also works on Windows.
 
-A child that keeps its own frame in a keyed row can use the same timers as a keyed call. Each avatar below
+A child with a `state` in a keyed row can run `after`, `every`, `every(frame)` and
+`change` without scheduling options. Each avatar below
 shows its initials 600 ms after it mounts. Moving a row or changing a prop
 keeps the deadline. Removing the row cancels its timer.
 
@@ -120,8 +127,8 @@ task to restart it when a value changes. Tasks due together run in mount
 order and share a presentation. One clock advance allows 4,096 fires.
 
 On the web, iOS, Android, macOS, Linux and Windows, a screen shown by `outlet`
-can run a timer for each visit. Declare `state` on the screen and omit
-scheduling options such as `wait=`.
+can run a timer for each visit. The screen needs no `state` and can
+use scheduling options such as `wait=` where the host supports them.
 
 A child that supplies the screen's outer element, such as `Clock()` as the
 screen's whole view, follows the same rule, even if it also has a mutation or a

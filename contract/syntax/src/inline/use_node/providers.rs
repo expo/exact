@@ -170,12 +170,13 @@ pub(in crate::inline) fn bind_injects<'a>(
     mut bind: impl FnMut(String, Expr),
 ) {
     let mut missing = Vec::new();
+    let absent_stores = refusals::refuse_stores(c, span, ctx);
     for (index, p) in c.injects.iter().enumerate() {
         if let Some(value) = status::read(p, c, inputs.as_deref(), span, ctx) {
             bind(p.name.clone(), value);
             continue;
         }
-        let action = p.ty.as_ref().is_some_and(is_action);
+        let action = ctx.file.callback(p);
         let provided = ctx
             .provides
             .iter()
@@ -189,7 +190,9 @@ pub(in crate::inline) fn bind_injects<'a>(
         }
         let supplied = provided.map(|b| b.value.clone());
         let value = input_value(ctx, c, p, supplied, typed).unwrap_or_else(|| {
-            missing.push(index);
+            if !refusals::of_stores(c, &absent_stores, &p.name) {
+                missing.push(index);
+            }
             absent(span)
         });
         bind(p.name.clone(), value);

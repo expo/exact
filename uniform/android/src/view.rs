@@ -13,7 +13,7 @@ use crate::{
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
-use exact_painted::{APART, Part, Read, movers};
+use exact_painted::{APART, Part, Read};
 use exact_scene::{Kind, Placed, Revision, Snapshot, flag};
 use exact_uniform::{
     Again, Bytes, Card, Encoded, Face, Letter, LetterKey, Page, Picture, Pictures, Port, Pull,
@@ -522,9 +522,8 @@ impl View {
         self.controls.take_wanted()
     }
 
-    /// Lets go of what only the next scroll could use, once nothing was drawn for a while. Says whether
-    /// a whole frame is on the screen, so that the host's window shows nothing.
-    pub fn rest(&mut self) -> bool {
+    /// Lets go of what only the next scroll could use, once nothing was drawn for a while.
+    pub fn rest(&mut self) {
         match self.wholes {
             0 => self.gpu.end_ring(),
             _ => {
@@ -543,7 +542,6 @@ impl View {
         let surfaces = self.surfaces.values_mut();
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
         surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
-        self.wholes > 0 && self.gpu.is_shown()
     }
 
     /// Lets go of a picture that all was made of that is wanted, and gives its source, so that the host
@@ -1089,10 +1087,10 @@ impl View {
     /// Gives a surface of its own to each box that moves, and to no other. Whether that changed any.
     fn split(&mut self) -> bool {
         let hosts = self.roots.values().flatten().map(|moved| moved.node);
-        let mut parts: QuickSet<u32> = movers(&self.scene)
-            .chain(hosts)
-            .chain(self.views.iter().copied())
-            .collect();
+        let hosts = hosts.chain(self.views.iter().copied());
+        let only_page =
+            self.left.is_empty() && self.roots.len() == 1 && self.roots.contains_key(&PAGE);
+        let mut parts = first::surfaces(&self.scene, only_page, hosts.clone());
         let around =
             |part| std::iter::successors(self.scene.parent(part), |at| self.scene.parent(*at));
         self.faded.retain(|faded| {
@@ -1105,8 +1103,9 @@ impl View {
             !self.roots.contains_key(node) && self.scene.window_frame(*node).is_some()
         });
         if parts.len() > MOST {
+            let required = hosts.chain(self.faded.iter().copied());
+            parts = first::limited(&self.scene, parts, required, MOST);
             self.say(format!("more than {MOST} boxes that move"));
-            parts = parts.into_iter().take(MOST).collect();
         }
         parts.extend(self.left.iter().map(|part| part.node));
         let shown = |node: &&u32| !self.roots.contains_key(node);

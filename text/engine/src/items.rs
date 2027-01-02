@@ -215,6 +215,11 @@ impl Items {
             )
         }
     }
+    /// The text that follows is another source text, though it can share the style of the
+    /// text before it. An inline box without edges has a rectangle for each of its texts.
+    pub fn begin_text(&mut self, source: usize, style: usize) {
+        self.append(ItemKind::Text, "", source..source, style);
+    }
     pub fn push(&mut self, kind: ItemKind, source: Range<usize>, style: usize) {
         match kind {
             ItemKind::InlineBoxStart {
@@ -329,8 +334,8 @@ pub struct AtomicCell {
 pub struct Cell {
     byte: u32,
     /// Bits 0..21 hold the scalar, bit 21 the collapsed wrap, bits 22..24
-    /// a place's following separator, bits 24..28 the tag and bit 28 whether
-    /// letter spacing follows.
+    /// a place's following separator, bits 24..28 the tag, bit 28 whether
+    /// letter spacing follows and bit 29 whether another source text begins.
     ch_and_tag: u32,
 }
 
@@ -340,6 +345,7 @@ const BEFORE_SPACE: u32 = 1 << 22;
 const BEFORE_BREAK: u32 = 1 << 23;
 const TAG_SHIFT: u32 = 24;
 const LETTER_SPACING: u32 = 1 << 28;
+const BEGINS_TEXT: u32 = 1 << 29;
 const CHAR_MASK: u32 = 0x001F_FFFF;
 
 impl Cell {
@@ -367,6 +373,14 @@ impl Cell {
     }
     pub(crate) fn collapsed_wrap(self) -> bool {
         self.ch_and_tag & COLLAPSED_WRAP != 0
+    }
+
+    pub(crate) fn begin_text(&mut self) {
+        self.ch_and_tag |= BEGINS_TEXT;
+    }
+
+    pub(crate) fn begins_text(self) -> bool {
+        self.ch_and_tag & BEGINS_TEXT != 0
     }
 
     pub(crate) fn space_letter(&mut self) {
@@ -526,6 +540,12 @@ impl Flow {
         flow
     }
 
+    pub(crate) fn mark_line_feed(&mut self, byte: usize) {
+        let i = self.index(byte);
+        self.cells[i] = Cell::new(byte, '\n', TAG_FORCED_BREAK);
+        self.has_non_text = true;
+    }
+
     /// Single-pass constructor for plain single-style text with only repeated
     /// ASCII spaces to collapse, avoiding temporary `RawCell` storage and reallocs.
     pub(crate) async fn from_collapsed_spaces_steps(
@@ -673,14 +693,34 @@ impl Flow {
             self.cell_styles.shrink_to_fit();
         }
         if !self.is_ascii() && self.cells.len() > 1024 {
-            let mut indices = Vec::with_capacity(self.text.len());
-            for (i, c) in self.cells.iter().enumerate() {
+            // After the first multibyte cell every byte offset exceeds its cell index.
+            let mut start = 0;
+            let mut last = self.cells.len() - 1;
+            while start < last {
+                let mid = (start + last) / 2;
+                if self.cells[mid + 1].byte() == mid + 1 {
+                    start = mid + 1;
+                } else {
+                    last = mid;
+                }
+            }
+            let mut indices = Vec::with_capacity(self.text.len() - start);
+            for (i, c) in self.cells.iter().enumerate().skip(start) {
                 charge!(work);
                 let idx = i as u32;
                 indices.push(idx);
                 indices.extend(core::iter::repeat_n(idx + 1, c.ch().len_utf8() - 1));
             }
             self.indices = indices;
+        }
+    }
+
+    /// Number of leading ASCII bytes omitted from the byte-to-cell table.
+    pub(crate) fn unindexed_ascii(&self) -> usize {
+        if self.indices.is_empty() {
+            0
+        } else {
+            self.text.len() - self.indices.len()
         }
     }
 
@@ -813,8 +853,12 @@ impl Flow {
         if self.is_ascii() {
             byte.min(self.cells.len())
         } else if !self.indices.is_empty() {
+            let start = self.unindexed_ascii();
+            if byte < start {
+                return byte;
+            }
             self.indices
-                .get(byte)
+                .get(byte - start)
                 .map_or(self.cells.len(), |&i| i as usize)
         } else {
             self.cells.partition_point(|c| c.byte() < byte)

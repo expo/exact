@@ -38,6 +38,8 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 
 `exact check` refuses a `class=` that names no style in the file or its imports (`lower-unknown-class`), a parameterized style without arguments or a plain one with parentheses (`syntax-style-args`), a computed row in a style without parameters (`contract-style-literal`), a row written as CSS, such as `padding: 8` (`syntax-expected-attr`), `@media (prefers-color-scheme: dark)` in place of `light-dark()` (`syntax-media-unsupported`), and an attribute in `with style(...)` that children do not inherit (`syntax-with-style-non-inherited`).
 
+`exact check` checks computed values even in styles no element uses. In `width=w`, `w` must be a style parameter. An expression such as `width=(w + GAP)` can also read a file-level `data` value. To use a component's state or prop, pass it as an argument. Reading it directly in the style gives `type-unknown-name`.
+
 ### Leave a property to the class
 
 Pass a `number?` or `string?` to a CSS property that takes that kind of value. With `some(64)`, the card below is 64 pixels wide. With `none`, the class supplies its width of 120 pixels. If neither a class nor an earlier declaration sets the property, the element keeps its usual value.
@@ -61,9 +63,29 @@ component App:
 
 You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
+On the web, a row can choose its colour from a list of fields with different string enums. Every member of both enums must be a colour, including members the initial state leaves unused.
+
+```contract
+type A = {first: enum<"red", "blue">}
+type B = {second: enum<"green", "gold">}
+component App:
+  state a = A(first="red")
+  state b = B(second="green")
+  view:
+    column:
+      for x, i in [a.first, b.second] key=i:
+        text "Colour" color=x
+```
+
 A choice can give a property a number in one arm and `"unset"` in another. For example, given `enum Status = Ready | Busy`, use `opacity=(match status { case Ready => "unset", case Busy => 0.5 })` to dim a busy control and restore its usual opacity when ready.
 
-A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`. To remember the choice with `persist`, save the `bool` and not the keyword.
+Use `display=(shown ? "block" : "none")` to show or hide a paragraph, a button with one caption, an input, a text area, a progress bar, an image or an SVG. For example, `input aria-label="Name" display=(hidden ? "none" : "block")` hides the field when `hidden` is true. Keep the button and its caption in normal flow. Omit `flex-basis` and use numeric sizes if you set them.
+
+A state can also clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. To remember the choice with `persist`, save the `bool`.
+
+To scroll a text, give it a size and set `overflow="auto"`, as in `text "A long passage" width=160 height=60 padding=8 overflow="auto"`. The padding scrolls with the words. You can also set `overflow-x` or `overflow-y` to `"auto"` or `"scroll"`. To switch between scrolling and clipping, put the two versions under an `if`.
+
+With `display="flex"` or `display="inline-flex"`, the words of a text form one item. For example, `text "AB" display="flex" width=80 height=80 align-items="center" justify-content="center"` centres the letters in the square. With `display="grid"`, the words go in the first available cell. Each child is a separate item. When only the children hold words, give each child its own paragraph styles such as `line-clamp` and `text-decoration`. Write the keyword in the attribute, also in a choice such as `display=(open ? "flex" : "none")`. On a native host, a text whose `display` is only the name of a state or a `derive` keeps its words in a block.
 
 A `scroll` or a virtualized list inside a part that `display="none"` hides keeps its place on the web, iOS, macOS and Android. A person who switches between two such parts finds each where they left it.
 
@@ -607,6 +629,7 @@ component App:
 - Both pictures have the same box and `object-fit`. Give a small copy the proportions of the picture. On the web, a stand-in with `none` or `scale-down` fits inside the box until the size of the picture is known.
 - A picture in memory shows at once. On iOS and macOS it skips the stand-in request. A picture that arrives within 50 ms skips the fade. So does any picture when the viewer prefers reduced motion.
 - `load` runs for the picture, not for the stand-in. If the picture fails, the stand-in stays and `error` runs.
+- On iOS, macOS, Android, Linux and Windows, the web address of an `image` can redirect up to five times, each time to an `https:` address. On iOS, macOS, Android and Linux, the same limit applies to its `placeholder`. A sixth redirect, or one to an `http:` address, stops that picture from loading. If the server redirects more often, use the final address.
 - An `image` with either attribute takes no `background-image`. Put it on a box around the image.
 - Firefox replaces the stand-in without a fade, and fades in a picture that has none.
 
@@ -689,7 +712,8 @@ component App:
         button "More" buttonStyle="glass" press=turn width="5.5rem" height=44
 ```
 
-- The shape stays in one piece while Previous is disabled or pressed. When Next goes on the last page, the shape shrinks to Previous in one animated move.
+- The shape stays in one piece while Previous is disabled or pressed. On the last page, Next disappears and the glass shrinks to fit Previous. Press Previous and the glass expands to cover both buttons again.
+- The glass animates when a button joins or leaves. With Reduce Motion on, it changes size immediately. A change in layout, such as turning the row into a column with More, always takes effect immediately.
 - The gap plays no part, so More stays apart at the same distance.
 - Each button keeps its own action, disabled look and VoiceOver element.
 - The name joins only children of the same element. Every row of a list can use `"pages"` again.
@@ -750,13 +774,13 @@ A state block restyles an element while it is in that state. Write it in a style
 | State | When | Rows |
 | --- | --- | --- |
 | `:hover`, `:focus-visible` | The pointer is over the element, or it has keyboard focus. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `scale`, `outline` and its longhands |
-| `:active` | The element is pressed. | `background-color`, `color`, `cursor`, `opacity`, `scale` |
+| `:active` | The element is pressed. | `background-color`, `color`, `cursor`, `opacity`, `scale`. A row can follow your app's state. |
 | `:has(:active)` | A descendant is pressed. | A literal `background-color` |
 | `:disabled`, `:checked`, `:destructive` | The matching flag is true. `:checked` also reads `aria-checked`, `aria-selected` and `aria-pressed`. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `-exact-tint-color` |
 
 Edit and Delete can share one button style. Put `:destructive:` in the style and write `destructive=true` on Delete. If the flag changes, the style follows it. Where several states set the same property, `:disabled` wins over `:checked`, which wins over `:destructive`. Only a `button` can use a style with `:destructive:`.
 
-On the web, `:hover` rows apply only on a device whose pointer can hover, so a tap on a phone doesn't leave them on. `:hover` and `:focus-visible` rows are literals. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
+On the web, `:hover` rows apply only on a device whose pointer can hover, so a tap on a phone doesn't leave them on. `:hover` and `:focus-visible` rows are literals. In `:active`, `opacity` and `scale` also take a number that your app works out, such as `opacity=(1 / level)`, and a colour or a cursor takes a choice between literals. Keep the scale above 0: the page reports another number as an error and keeps the last one. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
 
 ```contract
 style Tool:
@@ -833,7 +857,7 @@ On the web, Android and Linux it changes at once unless the element has a [`tran
 The table describes the default renderer and leaves out Windows:
 
 - **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
-- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
+- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them. In `:active` it draws `opacity` and `scale`, and a `transition` eases both. It refuses the other rows of `:active`, also `background-color`.
 - **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, also under `#name:`. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows. A `transition` eases the background, the opacity and the scale.
 
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
@@ -887,7 +911,7 @@ A component that you use more than once needs a name that nothing else refers to
 
 The child's `opacity` and `scale` replace the ones it rests at, so a dot with `scale=0` can appear when the row's `:active` says `scale=1`. iOS, Android and Linux play the press without running a line of your app. They show one press on an element, so `exact check` refuses `:active` rows of its own on a child that an element's `:active` names, and a child that two elements name. A child's pressed `scale` is one number from 0 up there.
 
-A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing. On Linux, and on Windows with the [uniform renderer](platforms/windows.md#before-you-ship), only a `transition` eases a press.
+A press eases `opacity` and `scale` in and out over 120 ms, or changes them at once with reduced motion. On the web, a `transition` on the element replaces that timing. On Linux and Windows, a press changes the style at once unless you set a `transition`.
 
 "Not yet" means that `exact check` accepts the look and the host shows the resting style. A native button, one without its own background, border or corner radius, keeps the platform's states: it takes `:active` only, and other states on it are refused with `lower-state-target`. So is `:checked` on `input type="checkbox"`. The [controls reference](controls.md) says when a button is native.
 
@@ -1117,7 +1141,35 @@ component Price:
 
 `text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. On iOS and macOS, a [token with a platform colour](forma.md) can give the line its own system colour with either renderer. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
 
-An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
+An inner `text` stands on the line of the `text` around it, in that line's colour. The caption of a `button` stands on the underline of the button in the same way.
+
+If a `column`, a `button` or another `text` underlines the words inside it, an inner `text` can add a second line. Each underline keeps the colour, font size and offset of the element that declares it. Give them different offsets so the inner line leaves the outer one visible.
+
+```contract
+component Reply:
+  view:
+    column padding=16 font-size=20 text-decoration="underline #245c46" text-underline-offset="4px":
+      text line-height=2:
+        text "Please read "
+        text "the last point" text-decoration="underline #c0392b" text-underline-offset="9px"
+        text " again."
+```
+
+In this example the green line runs under the whole sentence. The red line starts under “the” and ends under “point”.
+
+On iOS, macOS and Android, a strike through a label keeps the colour and size of the element that declares it. A smaller word can add its own underline. The green strike in this example continues across both words, even when they wrap. The blue underline belongs to “today” alone.
+
+```contract
+component Offer:
+  view:
+    text font-size=24 color="#245c46" text-decoration="line-through":
+      text "Ends "
+      text "today" font-size=18 color="#222222" text-decoration="underline #245bcc"
+```
+
+On Linux and Windows, set the strike colour explicitly if the letters change colour. Each run places the strike using its own font and shows only the innermost strike.
+
+A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
 
 Every host draws the colour. On Linux and Windows, the line is as opaque as the letters above it, and high contrast draws it in their colour.
 
@@ -1134,7 +1186,7 @@ The offset is the distance from the baseline of the letters to the top of the li
 
 Give the line room below the letters with `line-height`, as in the example. On iOS a native button keeps the font’s placement for an underline it gets from a surrounding element. On macOS a native push button omits that underline. For a custom distance on either host, put the decoration and offset on the button itself and omit `buttonStyle` and `appearance="auto"`.
 
-On native hosts each run of letters has one underline. Where an inner `text` has an underline of its own inside an underlined `text`, these hosts draw the inner one. The web draws both. On iOS, macOS and Android, `exact check` refuses an offset that reads `env()`.
+On iOS, macOS and Android, `exact check` refuses an offset that reads `env()`.
 
 On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
 
@@ -1337,6 +1389,33 @@ On iOS and macOS, a symbol that points along the line, such as `symbol:forward-c
 `symbol:forward` is the curved arrow for forwarding a message, on Android too. For the next page or a row that opens one, use `symbol:forward-chevron`.
 
 To change a symbol, write each one in the image's source, as in `image (liked ? "symbol:heart-fill" : "symbol:heart") alt=""`. On the web, the name can also come from [a state, a record](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists) or a function call. To choose between a symbol and a file, use two images and an `if`, because the web can refuse a source that lists both.
+
+On macOS, the first `role="tablist"` in a route’s `header` puts the tabs in the window toolbar. Set `font-size` on the symbol to choose its point size, even when a row wraps the symbol and its text. Leave the size out to use the system size. Selecting a tab keeps each symbol at its own size.
+
+A native `button role="tab"` can also take equal positive numbers for `width` and `height` on a fixed symbol directly inside the button. Write both roles as literals for this form. Use `font-size` if the symbol changes or appears inside an `if`.
+
+Here the 16-point star stands alone, so `aria-label` names its tab. The 18-point calendar appears beside its tab’s text.
+
+```contract
+routes nav:
+  home "/"
+component App:
+  state tab = "saved"
+  action pick(name: string):
+    tab = name
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      column navigationKey=`${top(nav).id}`:
+        header:
+          h2 "Events"
+          row role="tablist" aria-label="Show":
+            button role="tab" aria-label="Saved" aria-selected=(tab == "saved") press=pick("saved"):
+              image "symbol:star" width=16 height=16 aria-hidden=true
+            button role="tab" aria-selected=(tab == "today") press=pick("today"):
+              image "symbol:calendar" font-size=18
+              text "Today"
+        text (tab == "today" ? "Today’s events" : "Saved events")
+```
 
 On iOS and macOS, set `-exact-symbol-variant="fill"` on a container to request filled symbols for its images. A component can take an icon without knowing the name of its filled form.
 

@@ -87,6 +87,10 @@ fn closed_input(event: exact_engine_api::Event) {
             let _ = (event, payload);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        Event::Append { node, text } => {
+            let _ = (node, text);
+        }
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         Event::Key { node, key } => {
             let _ = (node, key);
         }
@@ -95,8 +99,12 @@ fn closed_input(event: exact_engine_api::Event) {
             let _ = (node, to);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-        Event::Pan { node, by } => {
+        Event::Pan { node, by } | Event::Drag { node, by } => {
             let _ = (node, by);
+        }
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        Event::Drop { grip, onto } => {
+            let _ = (grip, onto);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         Event::MotionEnd {

@@ -72,6 +72,8 @@ pub(super) struct Pictures<'a> {
     pub nests: bool,
     /// Whether an element of the app has `aria-actions`.
     pub acts: bool,
+    /// Whether the app opens other windows.
+    pub apart: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
     #[cfg(feature = "videos")]
@@ -88,9 +90,10 @@ impl Control {
         }
     }
 
-    /// A box or a text that takes a press itself, such as an `option` of the app.
+    /// A box or a text that takes a press itself, such as an `option` of the app or a link.
     pub fn presses_itself(&self) -> bool {
-        matches!(self.kind, Kind::Box | Kind::Text) && self.meta.has_press
+        matches!(self.kind, Kind::Box | Kind::Text)
+            && (self.meta.has_press || self.meta.href.is_some())
     }
 }
 
@@ -191,6 +194,7 @@ pub(super) fn project<const MOTION: bool>(
         observed,
         nests,
         acts,
+        apart,
         mut drawings,
         mut photos,
         #[cfg(feature = "videos")]
@@ -205,6 +209,11 @@ pub(super) fn project<const MOTION: bool>(
     let skip = MOTION && crate::skip_transitions(companion, previous);
     #[cfg(all(feature = "commands", feature = "origin"))]
     let addresses = std::cell::OnceCell::new();
+    #[cfg(all(feature = "commands", feature = "origin"))]
+    let link_of = |meta: &exact_core_engine::TerminalNodeMeta| {
+        host.collection_modal?;
+        origin::links::Link::read(meta, scene.header.revision)
+    };
     for meta in companion.nodes.values() {
         if let Some(data) = &meta.dataset {
             api::check_dataset_for::<MOTION>(data, meta.has_gesture)?;
@@ -247,6 +256,8 @@ pub(super) fn project<const MOTION: bool>(
     let mut controls = Vec::new();
     let mut delegated = std::collections::HashSet::new();
     let mut groups = HashMap::new();
+    // The buttons that hold something.
+    let mut buttons = HashMap::<u32, crate::Rect>::new();
     let mut unsupported = None;
     let mut unread = None;
     let mut movers = std::collections::HashSet::new();
@@ -274,7 +285,6 @@ pub(super) fn project<const MOTION: bool>(
     // A compiled list draws its rows' captions itself.
     let mut compiled = false;
     let blends = std::cell::Cell::new(false);
-    #[cfg(feature = "surfaces")]
     let window = palette;
     let mut native = |node: u32, kind: Kind, mut rect: crate::Rect, palette: paint::Palette| {
         blends.set(false);
@@ -306,7 +316,7 @@ pub(super) fn project<const MOTION: bool>(
             .cloned()
             .unwrap_or_else(exact_core_engine::TerminalNodeMeta::plain);
         let button = matches!(kind, Kind::Button | Kind::Pressable);
-        if button || matches!(kind, Kind::Box | Kind::Text) && meta.has_press {
+        if button || paint::text_action(kind, Some(&meta)) {
             meta.retain_focus = companion.retains_focus(scene, node);
         }
         if button {
@@ -326,11 +336,7 @@ pub(super) fn project<const MOTION: bool>(
         } else {
             scene.role(node).unwrap_or(Role::None)
         };
-        let named = match role {
-            Role::Treeitem => scene.name_without(node, |id| paint::named_apart(scene, node, id)),
-            _ => scene.name(node),
-        };
-        let mut name = named.unwrap_or_default();
+        let mut name = scene.name(node).unwrap_or_default();
         if let Role::Option | Role::Treeitem | Role::Row = role {
             number_from_row(host, scene, node, role, &mut meta.widget);
         }
@@ -356,7 +362,7 @@ pub(super) fn project<const MOTION: bool>(
                         node,
                         generation: item.node.generation,
                     },
-                    dark: palette.dark,
+                    palette,
                     opacity: meta.opacity,
                     motion: motion.transpose().unwrap_or_else(|why| {
                         unread.get_or_insert(why);
@@ -410,6 +416,7 @@ pub(super) fn project<const MOTION: bool>(
         let row = lines.and_then(|rows| rows.get(&node)).copied();
         let mut group = false;
         let mut passive = false;
+        let mut widens = false;
         let mut in_button = false;
         let mut port = None;
         // The box that holds a fixed box is the first that can move it.
@@ -449,7 +456,7 @@ pub(super) fn project<const MOTION: bool>(
             {
                 in_port = true;
                 if meta.sticky {
-                    if let Some(&(owner, _, _, _)) = groups.get(&id) {
+                    if let Some(&(owner, _, _, _, _)) = groups.get(&id) {
                         let parent = scene.parent(node).and_then(|p| scene.item(p)).unwrap();
                         let travel = (parent.node.height - item.node.y - item.node.height).max(0.);
                         sticky = Some(scroll::Sticky { owner, top, travel });
@@ -499,8 +506,7 @@ pub(super) fn project<const MOTION: bool>(
                     .clone()
                     .filter_map(|id| {
                         let meta = companion.node(id)?;
-                        let hears = meta.has_hover && !meta.pointer_ignored;
-                        hears.then_some((named(id)?, layers::crosses(meta)))
+                        (meta.has_hover).then_some((named(id)?, layers::crosses(meta)))
                     })
                     .collect(),
                 looks: path
@@ -620,7 +626,7 @@ pub(super) fn project<const MOTION: bool>(
                 runs = text::runs(
                     scene,
                     companion,
-                    palette,
+                    [window, palette],
                     child,
                     &mut text,
                     target.visit,
@@ -659,14 +665,14 @@ pub(super) fn project<const MOTION: bool>(
                 runs = text::runs(
                     scene,
                     companion,
-                    palette,
+                    [window, palette],
                     node,
                     &mut text,
                     target.visit,
                     &mut parts,
                     motion.is_some(),
                 );
-                if scene.row::<exact_scene::Label>(node).is_none() {
+                if scene.label(node).is_none() {
                     name = if parts.spaces.is_empty() {
                         scene
                             .row::<Text>(node)
@@ -857,6 +863,21 @@ pub(super) fn project<const MOTION: bool>(
                 let holds = holds || fades || lifted || meta.anchor_name || row.is_some();
                 // Only a box with a role can have actions.
                 let plain = role == Role::None || native::structure(role).is_none() && !offers(node);
+                // A box without a look of its own still takes the pointer where the element around it
+                // does not: outside its button, and in an element that ignores the pointer.
+                let outside = || {
+                    let mut around = std::iter::successors(Some(node), |&id| scene.parent(id));
+                    let button = around.find_map(|id| buttons.get(&id));
+                    button.is_some_and(|area| area.intersect(rect) != rect)
+                };
+                let ignored = || {
+                    let around = scene.parent(node).and_then(|id| companion.node(id));
+                    around.is_some_and(|around| around.pointer_ignored)
+                };
+                widens = passive
+                    && !meta.pointer_ignored
+                    && (!buttons.is_empty() && outside() || ignored());
+                passive &= !widens;
                 if passive && !holds && plain {
                     return false;
                 }
@@ -875,7 +896,7 @@ pub(super) fn project<const MOTION: bool>(
             let parts = &mut inner.get_or_insert_with(Default::default).parts;
             parts.line_looks = line_looks;
         }
-        let spills = (MOTION || hovers || fades) && !clips;
+        let spills = (MOTION || hovers || fades || widens) && !clips;
         // A box that has lost its last child still holds that child's exit, one with `hover` tells
         // of the pointer over a fixed box in it, and what the window puts elsewhere still inherits
         // from a box without an area.
@@ -888,6 +909,12 @@ pub(super) fn project<const MOTION: bool>(
         let mut parent = None;
         let mut inside = Within::Page;
         let mut hidden = authored.state & state::HIDDEN != 0;
+        // `aria-disabled` holds for the controls in the element too.
+        let mut off = authored.state & state::ARIADISABLED;
+        let states = |id| {
+            let row = scene.row::<Authored>(id);
+            row.map_or(0, |(row, _)| row.state)
+        };
         if let Some(icon) = &graphic {
             if name.is_empty() {
                 name = icon.label().to_owned();
@@ -903,19 +930,18 @@ pub(super) fn project<const MOTION: bool>(
         let mut offset = dialog.as_ref().filter(|_| !root).map(|d| d.rect);
         if lifted {
             // What hides its authored parent hides it too.
-            let mut around = std::iter::successors(ancestor, |&id| scene.parent(id));
-            hidden |= around.any(|id| {
-                scene
-                    .row::<Authored>(id)
-                    .is_some_and(|(row, _)| row.state & state::HIDDEN != 0)
-            });
+            let around = std::iter::successors(ancestor, |&id| scene.parent(id));
+            let around = around.fold(0, |all, id| all | states(id));
+            hidden |= around & state::HIDDEN != 0;
+            off |= around & state::ARIADISABLED;
             ancestor = above(node).filter(|_| !pane_root);
         }
         let mut above_card = false;
         while let Some(id) = ancestor {
             above_card |= Some(id) == card;
-            if let Some(&(owner, origin, concealed, within)) = groups.get(&id) {
+            if let Some(&(owner, origin, concealed, disabled, within)) = groups.get(&id) {
                 hidden |= concealed;
+                off |= disabled;
                 if !above_card {
                     inside = within;
                     parent = Some(owner);
@@ -923,9 +949,8 @@ pub(super) fn project<const MOTION: bool>(
                 }
                 break;
             }
-            hidden |= scene
-                .row::<Authored>(id)
-                .is_some_and(|(row, _)| row.state & state::HIDDEN != 0);
+            hidden |= states(id) & state::HIDDEN != 0;
+            off |= states(id) & state::ARIADISABLED;
             if Some(id) == pane {
                 break;
             }
@@ -937,25 +962,55 @@ pub(super) fn project<const MOTION: bool>(
                 Kind::Box if meta.has_press && inside == Within::Page => Within::Box,
                 _ => inside,
             };
-            groups.insert(node, (target, rect, hidden, within));
+            groups.insert(node, (target, rect, hidden, off, within));
+            if kind == Kind::Pressable {
+                buttons.insert(node, rect);
+            }
             // Shift the port while keeping children relative to its original origin.
             if let Some((_, amount)) = host.nav.expand.iter().find(|(id, _)| *id == node) {
                 rect.y -= amount;
                 rect.h += amount;
             }
         }
-        // The text of a button cannot be selected and has no links, so a press on it reaches the
-        // button. In a box with a press, a text with links keeps them.
+        let words = inner.iter_mut().flat_map(|inner| &mut inner.parts.spans);
+        for (target, word) in words.filter_map(|s| Some((s.target, s.word.as_mut()?))) {
+            if hidden {
+                word.hide();
+            }
+            let Some(meta) = companion.node(target.node) else {
+                continue;
+            };
+            if let Some(ids) = &meta.described_by {
+                word.describe(describe(target.node, ids));
+            }
+            if let Some(address) = &meta.href {
+                let open = routed || meta.has_press || api::web_link(address);
+                #[cfg(all(feature = "commands", feature = "origin"))]
+                let open = word
+                    .follow(link_of(meta))
+                    .map_or(open, |link| link.enabled(host.engine.plan(), &addresses));
+                word.goes(open, apart);
+            }
+        }
+        // The text of a button cannot be selected and has no links and no words with a press, so a
+        // press on it reaches the button. In a box with a press, a text with any keeps them.
         if kind == Kind::Text {
-            let links = inner.as_ref().is_some_and(|i| !i.parts.links.is_empty());
+            let parts = inner.as_ref().map(|inner| &inner.parts);
+            let links = parts.is_some_and(|p| {
+                !p.links.is_empty() || p.spans.iter().any(|span| span.word.is_some())
+            });
             let own = links || meta.has_press || meta.href.is_some();
             if inside == Within::Button || inside == Within::Box && !own {
                 in_button = inside == Within::Button && !meta.pointer_ignored;
                 meta.pointer_ignored = true;
                 meta.has_press = false;
+                meta.href = None;
                 if let Some(inner) = &mut inner {
                     inner.parts.links.clear();
+                    inner.parts.drop_words();
                 }
+            } else if let Some(inner) = inner.as_mut().filter(|_| inside == Within::Box) {
+                inner.parts.in_press = true;
             }
         }
         if let Some(origin) = offset {
@@ -994,9 +1049,7 @@ pub(super) fn project<const MOTION: bool>(
         #[cfg(feature = "transfers")]
         let routed = routed || transfer.as_ref().is_some_and(|s| s.source.is_some());
         #[cfg(all(feature = "commands", feature = "origin"))]
-        let link = host
-            .collection_modal
-            .and_then(|_| origin::links::Link::read(&meta, scene.header.revision));
+        let link = link_of(&meta);
         #[cfg(all(feature = "commands", feature = "origin"))]
         let resolved = resolved
             && link
@@ -1019,7 +1072,15 @@ pub(super) fn project<const MOTION: bool>(
                 Role::Grid => Some(Grid),
                 Role::Listbox | Role::Tree => {
                     let rtl = host.engine.is_rtl(node);
-                    items = Choices::read(scene, companion, node, rtl).map(std::sync::Arc::new);
+                    items = Choices::read(
+                        scene,
+                        companion,
+                        node,
+                        rtl,
+                        host.engine.list_rows(node).is_some(),
+                        host.engine.group_rows(node),
+                    )
+                    .map(std::sync::Arc::new);
                     items.as_ref().map(|_| Column)
                 }
                 _ => None,
@@ -1116,8 +1177,9 @@ pub(super) fn project<const MOTION: bool>(
             acts: acts
                 && matches!(kind, Kind::Button | Kind::Pressable)
                 && companion.names_actions(host.engine, node),
+            apart: apart && meta.href.is_some(),
             multiline,
-            state: authored.state,
+            state: authored.state | off,
             value: authored.value,
             enabled,
             group,

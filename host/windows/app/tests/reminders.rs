@@ -2,7 +2,7 @@
 #![cfg(feature = "reminders")]
 mod support;
 use exact_module_schema::local;
-use exact_windows::{Display, Program, Targets};
+use exact_windows::{modules::SharedPackage, Display, Program, Targets};
 use exact_windows_api::{admit, describe, encode, Art};
 use exact_windows_app::{
     check_linked,
@@ -96,7 +96,7 @@ fn open_with(
     activation: Option<(Activation, &str)>,
     wrap: impl FnOnce(Package) -> Package,
 ) -> Page {
-    open_in(None, service, start, source, activation, wrap)
+    open_in(None, service, start, source, activation, None, wrap)
 }
 
 /// `data` is the folder of the app's own files.
@@ -106,6 +106,7 @@ fn open_in(
     start: &str,
     source: &str,
     activation: Option<(Activation, &str)>,
+    all: Option<&std::sync::OnceLock<SharedPackage>>,
     wrap: impl FnOnce(Package) -> Package,
 ) -> Page {
     let app = tempfile::tempdir().unwrap();
@@ -141,6 +142,9 @@ fn open_in(
     };
     let linked = check_linked(&bytes, runner, link("this build", packages, |_| data));
     let (app, plan, page) = linked.unwrap();
+    if let (Some(all), Some(modules)) = (all, &page.modules) {
+        modules.together(all);
+    }
     let expected = activation.as_ref().map(|(_, label)| *label);
     #[cfg(feature = "toast-activation")]
     let page = {
@@ -555,6 +559,91 @@ fn seeded_a_reply_after_exit_reaches_the_first_frame_once() {
     assert!(!activator().press(&argument, "again").unwrap());
 }
 
+/// Windows cannot start a development session again, so its toasts carry their own clicks.
+#[test]
+fn a_click_on_a_reminder_of_a_closed_window_goes_to_the_oldest_open_one() {
+    let all = std::sync::OnceLock::new();
+    let (send, changed) = mpsc::channel();
+    let screen = Screen {
+        #[cfg(feature = "toast-activation")]
+        activation: None,
+        toasts: Arc::default(),
+        changed: send,
+    };
+    let open = || {
+        let service = Box::new(Reminders(screen.clone()));
+        let wrap = |p: Package| p.for_window(&all);
+        open_in(None, service, "/", APP, None, Some(&all), wrap)
+    };
+    let mut windows = [(); 3].map(|()| open());
+    let press = |page: &mut Page| {
+        click(&mut page.display, "remind");
+        changed.recv_timeout(Duration::from_secs(20)).unwrap();
+        while page.display.host.unanswered() != 0 {
+            page.woken.recv_timeout(Duration::from_secs(20)).unwrap();
+            support::send(&mut page.display, exact_windows::Input::Tick);
+        }
+        let (_, click) = screen.toasts.lock().unwrap().pop_first().unwrap().1;
+        click.unwrap()
+    };
+    windows.iter_mut().for_each(|page| page.says("Start page"));
+    // While its window is open, a click goes there.
+    press(&mut windows[1])("", "");
+    windows[1].says("Note 42");
+    let click = press(&mut windows[0]);
+    let [first, second, mut third] = windows;
+    drop((first, second));
+    click("", "");
+    third.says("Note 42");
+    // No window is left.
+    let click = press(&mut third);
+    drop(third);
+    click("", "");
+}
+
+/// One provider serves both windows, so the second window's own never opens. A reminder outlives
+/// the window that posted it.
+#[cfg(feature = "toast-activation")]
+#[test]
+fn two_windows_share_the_reminders_of_their_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let active = listening(dir.path());
+    let all = std::sync::OnceLock::new();
+    let (send, changed) = mpsc::channel();
+    let open = |toasts: &Arc<Mutex<_>>| {
+        let screen = Screen {
+            activation: Some(active.clone()),
+            toasts: toasts.clone(),
+            changed: send.clone(),
+        };
+        let service = Box::new(Reminders(screen));
+        let clicks = Some((active.clone(), "Start page"));
+        open_with(service, "/", BUTTONS, clicks, |p| p.for_window(&all))
+    };
+    let [first, second] = [(); 2].map(|()| Arc::<Mutex<BTreeMap<_, _>>>::default());
+    let mut windows = [open(&first), open(&second)];
+    for (page, button) in windows.iter_mut().zip(["plain", "route"]) {
+        page.says("Start page");
+        click(&mut page.display, button);
+        changed.recv_timeout(Duration::from_secs(20)).unwrap();
+        while page.display.host.unanswered() != 0 {
+            page.woken.recv_timeout(Duration::from_secs(20)).unwrap();
+            support::send(&mut page.display, exact_windows::Input::Tick);
+        }
+    }
+    assert!(second.lock().unwrap().is_empty());
+    let shown = first.lock().unwrap()["42"].0.clone();
+    assert!(shown.contains("<text>Open</text>"), "{shown}");
+    let [first, mut second] = windows;
+    assert_eq!(active.connected_windows(), 2);
+    drop(first);
+    assert_eq!(active.connected_windows(), 1);
+    assert!(active.press(launch(&shown), "").unwrap());
+    second.says("Note 42");
+    drop(second);
+    assert_eq!(active.connected_windows(), 0);
+}
+
 #[cfg(feature = "toast-activation")]
 #[test]
 fn seeded_two_clicks_share_one_launch_and_a_cancel_retires_the_ticket() {
@@ -728,6 +817,20 @@ impl Pc {
         }
     }
 
+    /// Close the app, and wait until its threads have let go of this computer.
+    #[track_caller]
+    fn close(&self, page: Page) {
+        drop(page);
+        let start = Instant::now();
+        while Arc::strong_count(&self.0) > 1 {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the app still runs"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Time for the app to do something that it must not do.
     fn rest(&self) {
         std::thread::sleep(Duration::from_millis(100));
@@ -737,9 +840,15 @@ impl Pc {
         let pc = self.clone();
         let source = TIMED.replace("DUE", &(NOW + HOUR).to_string());
         let toasts = Box::new(Reminders(self.clone()));
-        let mut page = open_in(Some(data.into()), toasts, "/", &source, None, |package| {
-            package.with_times(Ahead(pc.clone()), pc)
-        });
+        let mut page = open_in(
+            Some(data.into()),
+            toasts,
+            "/",
+            &source,
+            None,
+            None,
+            |package| package.with_times(Ahead(pc.clone()), pc),
+        );
         page.says("Start page");
         page
     }
@@ -866,8 +975,7 @@ fn windows_shows_reminders_of_a_closed_app_and_the_next_start_repeats_none() {
     click(&mut page.display, "once");
     click(&mut page.display, "each");
     pc.until("schedule", |pc| pc.waiting.len() == 31);
-    drop(page);
-    pc.rest();
+    pc.close(page);
     pc.wait_until(NOW + 2 * HOUR);
     let copies = [
         named("tea", NOW + HOUR + 5 * SECOND),
@@ -880,8 +988,7 @@ fn windows_shows_reminders_of_a_closed_app_and_the_next_start_repeats_none() {
     pc.until("the next month", |pc| pc.waiting.len() == 30);
     pc.rest();
     assert_eq!(pc.get(|pc| pc.log.len()), 2);
-    drop(page);
-    pc.rest();
+    pc.close(page);
     // The computer is off for three mornings.
     let evening = NOW + 4 * DAY + 10 * HOUR;
     pc.off_until(evening);
@@ -892,8 +999,7 @@ fn windows_shows_reminders_of_a_closed_app_and_the_next_start_repeats_none() {
     // This run cancels what an earlier one set.
     click(&mut page.display, "clear");
     pc.until("cancel", |pc| pc.waiting.is_empty() && pc.shown.is_empty());
-    drop(page);
-    pc.rest();
+    pc.close(page);
     let page = pc.open(data.path());
     pc.rest();
     assert_eq!(pc.get(|pc| (pc.log.len(), pc.waiting.len())), (3, 0));
@@ -946,8 +1052,7 @@ fn windows_keeps_the_next_days_while_a_toast_cannot_show() {
     pc.get(|pc| (pc.refuses.0, pc.refused) = (true, 0));
     pc.wait_until(NOW + 2 * DAY);
     pc.until("a try", |pc| pc.refused >= 2);
-    drop(page);
-    pc.rest();
+    pc.close(page);
     pc.wait_until(NOW + 3 * DAY + HOUR);
     pc.get(|pc| pc.refuses.0 = false);
     let _page = pc.open(data.path());
@@ -999,6 +1104,7 @@ fn the_toasts_windows_shows_after_exit_have_independent_clicks() {
             "/",
             &source,
             Some((active, heard)),
+            None,
             |package| package.with_times(Ahead(pc.clone()), pc.clone()),
         )
     };

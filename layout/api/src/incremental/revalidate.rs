@@ -290,7 +290,8 @@ impl LayoutJob {
                 return true;
             }
             // Asked its width without the height it was given, it would be asked again at that one.
-            if above.display.child_solver() != Solver::Block
+            // A block gives one only to a positioned box, by its insets.
+            if (above.display.child_solver() != Solver::Block || !in_flow(style))
                 && obs.is_some_and(|obs| asked(obs) && obs.questions.widths_without_height())
                 && !keeps_content_width(&self.tree, &self.state.arena, node)
             {
@@ -306,9 +307,9 @@ impl LayoutJob {
     }
 
     /// Whether `above` changes its height whenever `node` in it does: it adds up its children,
-    /// and nothing limits the sum. An edit may miss such a box, or take another for one: both
-    /// only cost it a layout. A longer column of texts is not one: alone it keeps the texts
-    /// that did not change, and from above it asks all of them.
+    /// and neither a limit nor a ratio holds the sum. An edit may miss such a box, or take
+    /// another for one: both only cost it a layout. A longer column of texts is not one: alone it
+    /// keeps the texts that did not change, and from above it asks all of them.
     fn height_follows(&self, node: NodeKey, above: NodeKey) -> bool {
         use LengthValue::{Auto, Px};
         let style = self.tree.style(above);
@@ -321,6 +322,7 @@ impl LayoutJob {
             && style.size[1] == Auto
             && matches!(style.min_size[1], Auto | Px(0.))
             && style.max_size[1] == Auto
+            && style.aspect_ratio.is_none()
             && self.state.caches.observation(&above).is_some_and(|obs| {
                 !obs.questions.iter().any(|q| {
                     q.space(&self.state.arena)

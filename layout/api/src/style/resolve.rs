@@ -1,6 +1,6 @@
 //! Length resolution from computed style values into layout units.
 use super::*;
-use crate::MinMaxSizes;
+use crate::{LeafSizing, MinMaxSizes};
 
 impl BoxStyle {
     /// A parent can read the host's ratio before it measures the leaf.
@@ -15,6 +15,34 @@ impl BoxStyle {
     /// Only the automatic minimum of a flex item still reads the ratio.
     pub fn uses_ratio(&self) -> bool {
         self.aspect_ratio.is_some() && !self.has_unread_ratio()
+    }
+
+    /// The ratio that the style of an image gives it, before that of its source.
+    pub fn own_image_ratio(&self) -> Result<Option<AspectRatio>, UnitDiagnostic> {
+        match self.leaf_sizing {
+            LeafSizing::Replaced {
+                ratio_from_host: false,
+            } => AspectRatio::preferred(self.aspect_ratio),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether the box is an image with a ratio in its style whose natural width has a limit. The
+    /// general solver takes such a width back from the height that the ratio gives it, which can
+    /// round it.
+    pub fn limits_width_by_ratio(&self) -> bool {
+        self.leaf_sizing.is_replaced()
+            && self.uses_ratio()
+            && [self.min_size[0], self.max_size[0]] != [LengthValue::Auto; 2]
+    }
+
+    /// Whether the box is an image with a ratio in its style that only the general solver reads: one
+    /// that its host took from the source, one of zero, which is none, or one beside a scrollbar
+    /// gutter.
+    pub fn has_odd_ratio(&self) -> bool {
+        self.leaf_sizing.is_replaced()
+            && self.uses_ratio()
+            && (self.has_gutter() || !matches!(self.own_image_ratio(), Ok(Some(_))))
     }
 
     /// Whether the box is an image that fills the width it is given if it has a ratio alone.
@@ -190,13 +218,15 @@ impl BoxStyle {
             && !self.needs_general_sizing()
     }
 
-    /// Whether the cold flex path can place and size an in-flow item of this style in its place.
+    /// Whether the cold flex path can place and size an in-flow item of this style in its place. A
+    /// node mostly keeps the answer, so the loops over items ask out of line.
+    #[inline(never)]
     pub fn is_plain_item(&self) -> bool {
         self.order == 0 && self.is_plain_once_ordered()
     }
 
     /// [`Self::is_plain_item`], for an item that already stands where its `order` puts it.
-    #[inline]
+    #[inline(never)]
     pub fn is_plain_once_ordered(&self) -> bool {
         crate::in_flow(self)
             && self.float == FloatSide::None
@@ -205,7 +235,6 @@ impl BoxStyle {
             && self.flex_item_keywords == FlexItemKeywords::default()
             && !self.has_intrinsic_bounds(0)
             && (!self.size[0].is_intrinsic_keyword() || self.fits_content())
-            && !self.size[1].is_intrinsic_keyword()
             && !self.needs_general_sizing()
     }
 
@@ -473,7 +502,8 @@ impl InlineTransfer {
         block: Option<LayoutUnit>,
         [lo, hi]: [LayoutUnit; 2],
     ) -> Self {
-        let transfer = |v| style.transfer_border_size(ratio, edges, 0, v).max(edges[0]);
+        let least = edges[0] - style.gutter_extent(0);
+        let transfer = |v| style.transfer_border_size(ratio, edges, 0, v).max(least);
         let upper = if hi == LayoutUnit::MAX {
             hi
         } else {
@@ -633,7 +663,22 @@ impl crate::ConstraintSpace {
     }
 
     /// Numeric and stretch bounds before resolving intrinsic keywords.
+    #[inline]
     pub fn border_limits(
+        &self,
+        style: &BoxStyle,
+        axis: usize,
+        edges: LayoutUnit,
+        calc: &CalcTable,
+    ) -> Result<[LayoutUnit; 2], UnitDiagnostic> {
+        if style.min_size[axis].is_auto() && style.max_size[axis].is_auto() {
+            return Ok([edges - style.gutter_extent(axis), LayoutUnit::MAX]);
+        }
+        self.border_limits_given(style, axis, edges, calc)
+    }
+
+    #[inline(never)]
+    fn border_limits_given(
         &self,
         style: &BoxStyle,
         axis: usize,
@@ -642,7 +687,7 @@ impl crate::ConstraintSpace {
     ) -> Result<[LayoutUnit; 2], UnitDiagnostic> {
         Ok([
             self.border_minimum(style, axis, edges, calc)?
-                .unwrap_or(edges),
+                .unwrap_or_else(|| style.least_border_size(axis, edges)),
             self.border_size(style, axis, style.max_size[axis], edges, calc)?
                 .unwrap_or(LayoutUnit::MAX),
         ])
@@ -668,12 +713,29 @@ impl crate::ConstraintSpace {
     /// In a box of a given size a scrollbar gutter takes its room from the content area (CSS Overflow
     /// 3 §5.1). Where the edges, with the gutter, take more than the box has, they take what it has.
     #[inline]
-    pub fn fit_edges(&self, style: &BoxStyle, edges: &mut [LayoutUnit; 2]) {
+    pub fn fit_edges(
+        &self,
+        style: &BoxStyle,
+        edges: &mut [LayoutUnit; 2],
+        calc: &CalcTable,
+    ) -> Result<(), UnitDiagnostic> {
         if style.has_gutter() {
-            for (edges, fixed) in edges.iter_mut().zip(self.fixed) {
-                *edges = fixed.map_or(*edges, |(size, _)| size.min(*edges));
+            core::hint::cold_path();
+            for (a, edges) in edges.iter_mut().enumerate() {
+                let size = match self.fixed[a] {
+                    Some((size, _)) => Some(size),
+                    None if self.ignore_own_size[a] => None,
+                    None => self.border_size(style, a, style.size[a], *edges, calc)?,
+                };
+                let mut most = size.unwrap_or(LayoutUnit::MAX);
+                if !self.ignore_own_bounds[a] {
+                    let [min, max] = self.border_limits(style, a, *edges, calc)?;
+                    most = most.min(max).max(min);
+                }
+                *edges = most.min(*edges);
             }
         }
+        Ok(())
     }
 
     /// Resolve a preferred size or limit to the border box (CSS Sizing 4 §3.2).
@@ -703,6 +765,7 @@ impl crate::ConstraintSpace {
     ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
         let basis = self.percent_basis[axis];
         if value.is_stretch() {
+            let edges = edges - style.gutter_extent(axis);
             if let Some(room) = self.stretch_fit[axis] {
                 return Ok(Some(room.max(edges)));
             }

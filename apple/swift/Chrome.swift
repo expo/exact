@@ -16,6 +16,11 @@ let barMenuTap: UInt32 = 1 << 30
   _: some UIView, _: Snapshot, _: Set<UInt32>, _: Set<UInt32>, _: Set<UInt32>
 ) {}
 
+@MainActor @inline(__always) private func fitBarPriorities(_: some UINavigationBar) {}
+@MainActor @inline(__always) private func resetBarPriorities(_: some UIViewController) {}
+@MainActor @inline(__always) private func fitShownBar(
+  _: some UINavigationController, _: UIViewController
+) {}
 @MainActor func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
 @MainActor func projectedTitleCommands(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
 @MainActor private func installTitleCommands(
@@ -662,6 +667,7 @@ extension SessionView {
     _ nav: UINavigationController, _ page: UIViewController, stack: (UInt32, [ExactSceneEntry])?,
     animated: Bool = true
   ) {
+    fitShownBar(nav, page)
     showToolbar(nav, page, animated: animated)
     // Read the destination bar from the stack that still includes the departing page.
     guard let (outlet, entries) = stack,
@@ -784,7 +790,17 @@ extension SessionView {
     if applyChromeBarItems(controller, routeNode: route, chrome: chrome(route), in: s) {
       notifyNavigationObservers(controller, itemsOnly: true)
     }
+    // A segment or title button can change width while the bar items stay the same.
+    if let nav = controller.navigationController { fitBarPriorities(nav.navigationBar) }
   }
+  private func barImage(_ symbol: String, _ id: UInt32, _ scene: Snapshot) -> UIImage? {
+    guard !symbol.isEmpty else { return nil }
+    let points = scene.firstChild(id, only: true).flatMap { scene.font($0) }
+    let image = symbolImage(symbol, points: points.map { CGFloat($0) } ?? 22)
+    guard let points, image?.isSymbolImage == true else { return image }
+    return image?.applyingSymbolConfiguration(.init(pointSize: CGFloat(points)))
+  }
+
   @discardableResult func applyChromeBarItems(
     _ controller: UIViewController, routeNode: UInt32, chrome: ExactSceneChrome?, in s: Snapshot
   ) -> Bool {
@@ -875,6 +891,7 @@ extension SessionView {
     guard cache.updateSignature(projecting ? sig : nil, for: controller) || title.changed else {
       return false
     }
+    resetBarPriorities(controller)
     func makeBarItem(_ item: ChromeBarItemKey) -> UIBarButtonItem? {
       let (id, generation) = (item.id, item.generation)
       if let current = cache.itemsByNode[id] as? ProjectedBarButton, current.owner === controller {
@@ -898,7 +915,7 @@ extension SessionView {
         barButton.toolbarGroup = item.group
       } else {
         let (title, symbol, label) = decodeChromeItemSpec(item.spec)
-        let image = symbolImage(symbol, points: 22)
+        let image = barImage(symbol, id, s)
         let role = barRole(item.flags)
         // UIKit draws a role that shows nothing of the app's, and ignores a title set on it.
         let spinner = barSpinner(symbol)
@@ -1199,6 +1216,7 @@ extension SessionView {
       applyChromeBarItems(c, routeNode: entry.node, chrome: r, in: s)
       notifyNavigationObservers(c)
     }
+    fitBarPriorities(nav.navigationBar)
     if pending { return }
     if !hidden { setBarHidden(nav, false) }
     if layout { nav.view.layoutIfNeeded() }
@@ -1216,6 +1234,12 @@ extension SessionView {
           (item as? ProjectedBarButton)?.applyFace(id, in: s, host: self)
         }
       #endif
+      for (id, item) in projectedBarItems where ancestors.contains(id) && item.image != nil {
+        guard let child = s.firstChild(id, only: true), touched.contains(child)
+        else { continue }
+        let symbol = decodeChromeItemSpec(chromeSideText(.chromeitem, id)).1
+        if !symbol.isEmpty { item.image = barImage(symbol, id, s) }
+      }
       refreshChromeBadges(self, touched, ancestors)
       if !changed { refreshWordmarks(self, ancestors, itemRoutes) }
     }
@@ -1332,7 +1356,7 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
 @MainActor private func projectTitleSegments(
   _: some UIView, _: UIViewController, _: [UInt32], in _: Snapshot
 ) {}
-@MainActor private func leadingTitleItem(_: some UINavigationItem)
+@MainActor func leadingTitleItem(_: some UINavigationItem)
   -> (button: UIBarButtonItem?, changed: Bool)
 { (nil, false) }
 @MainActor private func leadingSubtitle(_: some UINavigationItem, _: String?) -> Bool { false }

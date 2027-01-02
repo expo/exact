@@ -39,6 +39,10 @@ fn a_routes_projection_shares_the_facts_that_read_the_plan_alone() {
     let (shared, own) = (&plan.facts, &route.facts);
     assert!(std::rc::Rc::ptr_eq(&shared.effects, &own.effects));
     assert!(std::rc::Rc::ptr_eq(&shared.indexed, &own.indexed));
+    assert!(std::rc::Rc::ptr_eq(
+        &shared.id_declarations,
+        &own.id_declarations
+    ));
     assert!(std::rc::Rc::ptr_eq(&shared.url_input, &own.url_input));
     assert!(std::ptr::eq(plan.viewport_reads(), route.viewport_reads()));
 }
@@ -510,23 +514,37 @@ fn projection_workers_share_style_analysis() {
     )
     .unwrap();
     let page = Plan::new(&raw);
+    let body = |plan: &Plan, code| {
+        let mut ptr = None;
+        crate::active::visit(plan, vec![code], |ops, _| {
+            ptr = Some(ops.as_ptr());
+        });
+        ptr.unwrap()
+    };
+    let width = page.derives[0].body;
+    let grow = page.actions[0].body;
+    let original = body(&page, width);
+    let route = Plan::with_facts(&raw, page.facts.worker()());
+    assert_eq!(original, body(&route, width));
+    assert_eq!(route.facts.publication_work.decoded_locks.get(), 0);
+
+    let later = body(&route, grow);
+    assert_eq!(route.facts.publication_work.decoded_locks.get(), 1);
+    let next = Plan::with_facts(&raw, page.facts.worker()());
+    assert_eq!(later, body(&next, grow));
+    assert_eq!(next.facts.publication_work.decoded_locks.get(), 1);
+
+    let mut rewritten = Plan::new(&raw);
+    rewritten.facts.view = crate::plan::ViewIndex::of_page(&page);
+    assert_ne!(original, body(&rewritten, width));
+
     let worker = page.view_worker()();
     page.facts.derive_cache.set(true);
     let first = page.style_probe();
     assert!(first.facts.derive_cache.get());
     let second = worker.style_probe();
-    let body = |plan: &Plan| {
-        let mut ptr = None;
-        crate::active::visit(plan, vec![plan.derives[0].body], |ops, _| {
-            ptr = Some(ops.as_ptr());
-        });
-        ptr.unwrap()
-    };
-    let mut rewritten = Plan::new(&raw);
-    rewritten.facts.view = page.facts.view.of_page();
-    assert_ne!(body(&page), body(&rewritten));
-    assert_eq!(body(&page), body(&first));
-    assert_eq!(body(&first), body(&second));
+    assert_eq!(original, body(&first, width));
+    assert_eq!(original, body(&second, width));
     let reach = crate::active::reached(&first);
     assert!(std::ptr::eq(reach, crate::active::reached(&second)));
     assert!(!std::ptr::eq(reach, crate::active::reached(&page)));
@@ -548,10 +566,10 @@ fn large_plans_limit_projection_workers() {
     std::rc::Rc::get_mut(&mut census.publication_work)
         .unwrap()
         .available_threads = Some(8);
-    assert_eq!(census.projection_workers(16_384), 8);
-    assert_eq!(census.projection_workers(16_385), 2);
+    assert_eq!(census.projection_workers(16_384).count, 8);
+    assert_eq!(census.projection_workers(16_385).count, 2);
     census.jobs.limit = std::num::NonZeroUsize::new(1);
-    assert_eq!(census.projection_workers(16_385), 1);
+    assert_eq!(census.projection_workers(16_385).count, 1);
 }
 
 #[test]

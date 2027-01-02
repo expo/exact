@@ -1,5 +1,5 @@
-//! Build-time native evaluation of compiled app code (`app.rs`, `app.c`, `app.swift`) for static
-//! web pages (`render=build`, `web.url_states`) and pure fixed-answer apps across hosts (LLP 1279).
+//! Build-time native evaluation of compiled app code for static
+//! web pages (`render=build`, `web.url_states`) (LLP 1279).
 
 use super::{code, fold, resource_steps, rust_plan::known_at_entry};
 use crate::{active, diagnostic, plan as web_plan, provenance};
@@ -293,8 +293,6 @@ pub(super) fn specialize_build_time(
     source_owners: &BTreeMap<String, Language>,
     ts_sources: &[String],
     ts_uses_direct: bool,
-    has_direct: bool,
-    grants: &code::FetchGrants,
     resolve: &mut crate::ResolveInput,
 ) -> Result<(), Box<Diagnostic>> {
     let files_label = if langs.is_empty() {
@@ -311,7 +309,6 @@ pub(super) fn specialize_build_time(
             .get(source)
             .map_or(files_label.as_str(), |l| l.file_name())
     };
-    let has_kotlin = langs.contains(&Language::Kotlin);
     let refuse = |source: Option<&str>, message: String, fix: &str| {
         let mut d = diagnostic::refusal(diagnostic::STATIC, message, fix);
         if let Some(src) = source {
@@ -347,8 +344,8 @@ pub(super) fn specialize_build_time(
     let fixable = fixable_resources(compiled, &reads, &rust_set);
     let view = web_plan::Plan::new(compiled);
 
-    let mut build_route_ids = BTreeSet::new();
-    let mut snapshot_ids = BTreeSet::new();
+    // The pages that read each resource as they are built, as the app names them.
+    let mut readers = BTreeMap::<u32, BTreeSet<String>>::new();
 
     for (index, route) in compiled.routes.iter().enumerate() {
         if route.render != RenderPolicy::Build {
@@ -356,6 +353,7 @@ pub(super) fn specialize_build_time(
         }
         let pattern = compiled.str(route.pattern);
         let pages = compiled.str(route.pages);
+        let page = format!("`{}`", if route.notfound { "notfound" } else { pattern });
         if !pages.is_empty() && pages != exact_plan::STATIC_PAGES {
             return Err(refuse(
                 None,
@@ -383,7 +381,7 @@ pub(super) fn specialize_build_time(
                             "Use fixed inputs for build-time route guards or render the route on the client",
                         ));
                     }
-                    build_route_ids.insert(res_idx);
+                    readers.entry(res_idx).or_default().insert(page.clone());
                 }
             }
         }
@@ -402,7 +400,7 @@ pub(super) fn specialize_build_time(
             for res_idx in route_reached_ids(&view, &url) {
                 let source = compiled.str(compiled.resources[res_idx as usize].source);
                 if rust_set.contains(source) {
-                    build_route_ids.insert(res_idx);
+                    readers.entry(res_idx).or_default().insert(page.clone());
                 }
             }
         }
@@ -426,70 +424,41 @@ pub(super) fn specialize_build_time(
                             "Use fixed build-time arguments without clock reads or remove the URL from web.url_states",
                         ));
                     }
-                    snapshot_ids.insert(res_idx);
+                    let page = format!("`{url}` of web.url_states");
+                    readers.entry(res_idx).or_default().insert(page);
                 }
             }
         }
     }
 
-    let strict = build_route_ids
-        .iter()
-        .chain(snapshot_ids.iter())
-        .any(|&id| fixable[id as usize]);
-    let all_rust_fixable = compiled
-        .resources
-        .iter()
-        .enumerate()
-        .all(|(i, row)| !rust_set.contains(compiled.str(row.source)) || fixable[i]);
-    let closed_pure = !strict
-        && !compiled.routes.is_empty()
-        && ts_sources.is_empty()
-        && !has_direct
-        && grants.rules.is_empty()
-        && compiled.mutations.is_empty()
-        && !has_kotlin
-        && all_rust_fixable
-        && fixable.iter().any(|&f| f);
-
-    if !strict && !closed_pure {
+    let mut selected = vec![false; compiled.resources.len()];
+    readers.retain(|&id, _| fixable[id as usize]);
+    for &id in readers.keys() {
+        selected[id as usize] = true;
+    }
+    if !selected.contains(&true) {
         return Ok(());
     }
-    if strict && has_kotlin {
-        return Err(refuse(
-            None,
-            "Build-time rendering cannot run app.kt natively on the build host yet; render the route on the client or use app.rs or app.c.".into(),
-            "Render the route on the client or switch to app.rs",
-        ));
-    }
-
-    let selected = if strict {
-        (0..compiled.resources.len())
-            .map(|i| {
-                fixable[i]
-                    && (build_route_ids.contains(&(i as u32)) || snapshot_ids.contains(&(i as u32)))
-            })
-            .collect()
-    } else {
-        fixable
-    };
 
     match evaluate_and_fold(compiled, app, langs, &reads, selected, resolve) {
         EvalOutcome::Folded(folded) => {
             *compiled = folded;
             Ok(())
         }
-        EvalOutcome::Impure(err) if closed_pure => {
-            // Non-build-time routes may run stateful, clock-reading, or HTTP sources in the
-            // browser; never silently fix them at build time.
-            let _ = err;
-            Ok(())
-        }
         EvalOutcome::Impure(err) => {
             let src = err.source().map(str::to_owned);
+            // A clock read names no source, so it can be behind any of them.
+            let reached = |id: u32| compiled.str(compiled.resources[id as usize].source);
+            let pages: BTreeSet<&str> = readers
+                .iter()
+                .filter(|(&id, _)| src.as_deref().is_none_or(|s| s == reached(id)))
+                .flat_map(|(_, pages)| pages.iter().map(String::as_str))
+                .collect();
+            let pages = pages.into_iter().collect::<Vec<_>>().join(", ");
             Err(refuse(
                 src.as_deref(),
                 format!(
-                    "Cannot fix compiled app code at build time: {err}. Render the route on the client or keep build-time sources pure."
+                    "Cannot fix compiled app code at build time: {err}. These pages are built ahead and read it: {pages}. Write `render=client` on each of these routes, `notfound` too, and take a URL out of `web.url_states`; or keep these sources pure."
                 ),
                 "Remove HTTP requests, system clock reads, and cross-call state from build-time sources, or render the route on the client",
             ))
@@ -507,7 +476,11 @@ pub(super) fn specialize_build_time(
 
 /// Returns which names in `rust_sources` are still referenced by a runtime resource or `Send`
 /// mutation in `compiled` after build-time folding.
-pub(super) fn remaining_sources(compiled: &Plan, rust_sources: &[String]) -> Vec<String> {
+pub(super) fn remaining_sources(
+    compiled: &Plan,
+    rust_sources: &[String],
+    has_ts: bool,
+) -> Vec<String> {
     let mut used: BTreeSet<&str> = compiled
         .resources
         .iter()
@@ -521,7 +494,8 @@ pub(super) fn remaining_sources(compiled: &Plan, rust_sources: &[String]) -> Vec
     }
     rust_sources
         .iter()
-        .filter(|name| used.contains(name.as_str()))
+        // Imports used only by app.ts have no resource or Send instruction.
+        .filter(|name| used.contains(name.as_str()) || has_ts && name.contains('/'))
         .cloned()
         .collect()
 }

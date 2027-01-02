@@ -23,6 +23,7 @@ use exact_kernel_style::PropId;
 use exact_plan::RoutesRow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Default)]
 struct Mouse {
@@ -374,7 +375,7 @@ fn boot(
     cold: ColdControls,
     markup: &[u8],
     guarded: bool,
-    texts: Option<&str>,
+    texts: Option<(&str, bool)>,
 ) -> (String, String) {
     let imports: String = routes
         .iter()
@@ -384,14 +385,18 @@ fn boot(
     let names = serde_json::to_string(&names).unwrap();
     let runtime = resource::quote(runtime);
     let start = pick(guarded, "document.body.exactStart=");
-    let (setup, load) = match texts {
-        Some(texts) => (hold_texts(texts), format!(",texts.open({names})")),
+    let (setup, load, versioned) = match texts {
+        Some((texts, versioned)) => (
+            hold_texts(texts),
+            format!(",texts.open({names})"),
+            versioned,
+        ),
         None => Default::default(),
     };
     let open = format!(
         "{start}Promise.all([import({runtime}){imports}{load}]).then(([m])=>m.default(s,{names},d))"
     );
-    capture(&setup, &open, mouse, drawings, cold, markup)
+    capture(&setup, &open, mouse, drawings, cold, markup, versioned)
 }
 
 /// The boot asks for the texts beside the modules. The session finds the object on the root.
@@ -414,6 +419,7 @@ fn capture(
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
+    versioned: bool,
 ) -> (String, String) {
     let media = cold.media;
     let logged = cold.media_log && cold.edits();
@@ -488,7 +494,7 @@ fn capture(
         concat!(
             "<script>{{{setup}let s=document.currentScript,r=s.parentNode,d={door},w,o,t,",
             "go={wake}e=>{{if(e)w=250;o||={open}.catch(e=>{{{refuse}console.error(e);",
-            "if(s.isConnected)o=0,{retry}['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}})}};",
+            "{gone}if(s.isConnected)o=0,{retry}['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}})}};",
             "{clear}{defer}go(1)}}</script>"
         ),
         setup = setup,
@@ -498,6 +504,7 @@ fn capture(
         clear = pick(capture, "delete r._door;"),
         defer = pick(!capture && cold.deferred, "d.defer=r._boot={};"),
         refuse = pick(capture, choose(media, "d.held&&=d.held.filter(x=>x[2]?.call);", "d.held=[];")),
+        gone = pick(versioned, "if(e.gone){document.querySelector('style[data-exact-texts]')?.remove();r.removeEventListener('click',d,1);r.removeEventListener('submit',d,1);return}"),
         retry = RETRY,
     );
     (recorder, boot)
@@ -583,10 +590,11 @@ fn shell_boot(
     let load = if let Some(texts) = texts {
         setup.push_str(&hold_texts(texts));
         ",texts.open(names)".to_owned()
-    } else if crate::texts::base_file(plan, census) {
+    } else if crate::texts::separate(plan, census) {
         inspect = crate::texts::COLD_PREVIEW;
-        let read = crate::texts::fetch_base(plan);
-        format!(",{read}.then(table=>r.exactBase=table)")
+        let read =
+            crate::texts::fetch_opening(plan, census).expect("the session admitted its picker");
+        format!(",{read}")
     } else {
         String::new()
     };
@@ -608,6 +616,7 @@ fn shell_boot(
         drawings,
         cold,
         markup,
+        texts.is_some() && crate::texts::requested(plan),
     )
 }
 
@@ -690,15 +699,29 @@ pub(crate) fn holds_view(module: &[u8]) -> bool {
     module.windows(export.len()).any(|at| at == export)
 }
 
-fn activation_body<'a>(html: &'a [u8], range: Range<usize>, file: &str) -> Result<&'a str, String> {
-    html.get(range)
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+/// The place of each document's script in the document, and the scripts that stand outside it.
+pub(crate) type Scripts<'a> = (
+    &'a BTreeMap<String, Range<usize>>,
+    &'a crate::route_documents::Modules,
+);
+
+fn activation_body<'a>(
+    html: &'a [u8],
+    range: Range<usize>,
+    outside: Option<&'a Arc<String>>,
+    file: &str,
+) -> Result<&'a str, String> {
+    let inside = || std::str::from_utf8(html.get(range)?).ok();
+    (outside.map(|script| script.as_str()))
+        .or_else(inside)
         .and_then(|activation| activation.strip_prefix(crate::expr::SCRIPT_START))
         .and_then(|rest| rest.strip_suffix(SCRIPT_END))
         .ok_or_else(|| format!("Expected one emitted script for the activation in {file}"))
 }
 
 fn route_module(body: &str, _census: &Census) -> String {
+    #[cfg(test)]
+    crate::census::record_visit(&_census.publication_work.route_modules);
     #[cfg(test)]
     if _census.publication_work.evaluate_in_data_module {
         return format!("export default function(r){{{body}eval('0');}}");
@@ -776,14 +799,14 @@ fn select_parts<'a>(
 pub(crate) fn split(
     plan: &Plan,
     documents: &[(String, String)],
-    activations: &BTreeMap<String, Range<usize>>,
+    (activations, outside): Scripts<'_>,
     files: &mut Files,
     census: &mut Census,
     import_map: &mut crate::chunk_api::ImportMap,
 ) -> Result<crate::native_route::SplitOutcome, String> {
     let mut outcome = crate::native_route::SplitOutcome::default();
     let fallback = plan.route_index().fallback();
-    let mut routes: BTreeMap<&str, (Option<String>, bool)> = BTreeMap::new();
+    let mut routes: BTreeMap<&str, (Option<Arc<String>>, bool)> = BTreeMap::new();
     let mut placed = Vec::new();
     let shell = census.shell_codec.is_some();
     // The documents of a shell share a start, unless only one of them sends a request at once.
@@ -791,6 +814,7 @@ pub(crate) fn split(
         .map(|i| format!("{START}{i}"))
         .collect();
     let mut starts = BTreeMap::new();
+    let mut read = BTreeMap::new();
     for (url, file) in documents {
         let Some(range) = activations.get(file) else {
             continue;
@@ -800,23 +824,37 @@ pub(crate) fn split(
             .or(fallback)
             .ok_or_else(|| format!("{file} serves no route"))?;
         let route = plan.str(plan.routes[index].name);
-        let html = files.get(file).ok_or("Missing data split document")?;
-        let module = route_module(activation_body(html, range.clone(), file)?, census);
-        let key = if shell {
-            let mut known = routes.iter();
-            let same = known.find(|(_, row)| row.0.as_ref() == Some(&module));
-            let key = same.map_or(names[routes.len()].as_str(), |(key, _)| *key);
-            starts.insert(file.as_str(), key);
-            key
+        let script = outside.get(file);
+        let address = script.map(Arc::as_ptr);
+        let (module, key) = if let Some((module, key)) = address.and_then(|id| read.get(&id)) {
+            (Arc::clone(module), if shell { *key } else { route })
         } else {
-            route
+            let html = files.get(file).ok_or("Missing data split document")?;
+            let body = activation_body(html, range.clone(), script, file)?;
+            let module = Arc::new(route_module(body, census));
+            let key = if shell {
+                let same = routes
+                    .iter()
+                    .find(|(_, row)| row.0.as_ref() == Some(&module));
+                same.map_or(names[routes.len()].as_str(), |(key, _)| *key)
+            } else {
+                route
+            };
+            if let Some(id) = address {
+                read.insert(id, (module.clone(), key));
+            }
+            (module, key)
         };
+        if shell {
+            starts.insert(file.as_str(), key);
+        }
         let (shared, agrees) = routes.entry(key).or_insert((None, true));
         *agrees &= shared.as_ref().is_none_or(|first| *first == module);
         shared.get_or_insert(module);
         placed.push((file.clone(), index, range.clone()));
     }
-    let mut modules: BTreeMap<&str, String> = routes
+    drop(read);
+    let modules: BTreeMap<_, _> = routes
         .into_iter()
         .filter_map(|(route, (module, agrees))| Some((route, module.filter(|_| agrees)?)))
         .collect();
@@ -839,9 +877,8 @@ pub(crate) fn split(
         }
     }
     census.kept_split = kept;
-    let library = match shared {
-        Some((library, rest)) => {
-            modules = rest;
+    let (library, mut modules) = match shared {
+        Some((library, mut modules)) => {
             let mut library = split.unwrap_or(library);
             if !views.is_empty() {
                 share_start(&mut library, &mut modules)?;
@@ -850,9 +887,15 @@ pub(crate) fn split(
             if census.publication_work.duplicate_data_runtime {
                 modules.values_mut().for_each(|m| m.push_str(&library));
             }
-            Some(library)
+            (Some(library), modules)
         }
-        None => None,
+        None => (
+            None,
+            modules
+                .into_iter()
+                .map(|(name, module)| (name, Arc::unwrap_or_clone(module)))
+                .collect(),
+        ),
     };
     let moved = !views.is_empty();
     let guarded = shell && !plan.route_guards.is_empty();
@@ -1046,10 +1089,17 @@ pub(crate) fn split(
             // Give the inline activation the same root as the module.
             let mut parts = crate::media::parts(cold.media, true, cold.early.sources).to_vec();
             parts.extend(view_texts::parts(false));
-            let body = activation_body(html, range.clone(), &file)?;
+            let body = activation_body(html, range.clone(), outside.get(&file), &file)?;
+            let (start, open) = if texts.is_some() {
+                ("<script>(async()=>{", crate::texts::open(plan, census)?)
+            } else {
+                (
+                    crate::expr::SCRIPT_START,
+                    "document.currentScript.remove();".into(),
+                )
+            };
             let inline = format!(
-                "{}const r=document.currentScript.parentElement;document.currentScript.remove();{press}{}{}",
-                crate::expr::SCRIPT_START,
+                "{start}const r=document.currentScript.parentElement;{open}{press}{}{}",
                 select_parts(body, false, &parts, None)?,
                 SCRIPT_END
             );
@@ -1130,7 +1180,9 @@ pub(crate) fn split(
                 cold,
                 markup,
                 guarded,
-                object.as_deref(),
+                object
+                    .as_deref()
+                    .map(|js| (js, crate::texts::requested(plan))),
             )
         };
         map.attach(import_map, &file, range.start + recorder.len());
@@ -1218,8 +1270,10 @@ const START: &str = "$start:";
 const SHARED_START: &str = "regionLibrary.start=function";
 
 /// The declarations of a start that act on the page: they import the module host, open the channels
-/// between windows, start the worker that signs in, and watch the clock.
-const ACTING: [&str; 5] = [
+/// between windows, start the worker that signs in, open the sends that outlast the page, and watch
+/// the clock.
+const ACTING: [&str; 6] = [
+    "const keptMutationAdapters",
     "const $modReady=",
     "let routeWinBc=",
     "const accountChannel=",
@@ -1230,7 +1284,9 @@ const ACTING: [&str; 5] = [
 /// Moves what the start in `source` runs before its question (`route_requests::OPENING`) to after
 /// it, so that a start that is only asked attaches no listener, claims no request and changes no
 /// page. The declarations that the question can read stay, and so do the loops and the `try` that
-/// fill them.
+/// fill them. `turn.listen` still runs before the moved listeners: an arrival must end the old wait
+/// for a view before the router's listener begins a new one, and Chromium calls the listeners of
+/// `navigation` in the order they were added, capturing or not.
 fn ask_first(source: &str) -> Result<String, String> {
     use oxc_ast::ast::{ExportDefaultDeclarationKind as Default, Expression, Statement};
     use oxc_span::GetSpan;
@@ -1255,11 +1311,17 @@ fn ask_first(source: &str) -> Result<String, String> {
             _ => None,
         });
     let (mut cuts, mut late) = (Vec::new(), String::new());
+    let mut asked = false;
     for statement in &body.ok_or("A guarded shell has no start")?.statements {
         let span = statement.span();
         let range = span.start as usize..span.end as usize;
         let text = &source[range.clone()];
         if text.starts_with(crate::routes::requests::OPENING) {
+            asked = true;
+            continue;
+        }
+        // The statement after the question is `turn.listen()`.
+        if asked {
             let points = [(range.end, late)];
             return Ok(super::data_library::splice(
                 source,

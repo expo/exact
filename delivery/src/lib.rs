@@ -454,6 +454,20 @@ fn feature_host(envelope: &BinaryEnvelope) -> Option<&'static FeatureHost> {
 /// Checks a manifest with its assets, which the receipt of an installed release leaves out.
 fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
     check_needs(manifest, envelope)?;
+    #[cfg(feature = "mac-collection")]
+    if envelope.linked_capabilities.contains(MAC_ORIGIN) {
+        check_mac_files(&envelope.linked_capabilities, manifest).map_err(Error::Envelope)?;
+    }
+    // A signer built without these checks must not pass an update that they would refuse.
+    #[cfg(all(
+        not(feature = "mac-collection"),
+        any(target_os = "macos", target_os = "linux", windows)
+    ))]
+    if envelope.linked_capabilities.contains(MAC_ORIGIN) {
+        return Err(Error::Envelope(
+            "build with the mac-collection feature to check a Mac collection".into(),
+        ));
+    }
     let files = feature_host(envelope).map_or(&IOS_FILES[..], |host| host.files);
     let lacks = |file: &&HostFile| {
         let kept = file.kept && envelope.linked_capabilities.contains(file.feature);
@@ -491,12 +505,51 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
     if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
         return Err(Error::Envelope(format!("grant {grant}")));
     }
-    let mut missing =
+    #[cfg(feature = "android-pictures")]
+    let android =
+        envelope.target == "android-arm64" || envelope.linked_capabilities.contains(ANDROID_HOST);
+    #[cfg(feature = "android-pictures")]
+    if android {
+        let apk_readers = envelope
+            .linked_capabilities
+            .iter()
+            .filter_map(|cap| cap.strip_prefix(ANDROID_APK_PICTURES))
+            .collect::<Vec<_>>();
+        for (name, file) in &manifest.assets {
+            if !android_picture(name) {
+                continue;
+            }
+            let binding = picture_binding(name, file);
+            // Every APK can read the bytes that it shipped.
+            let shipped = envelope.linked_capabilities.contains(&binding);
+            if !shipped && !envelope.linked_capabilities.contains(ANDROID_PICTURES) {
+                return Err(Error::Envelope(format!(
+                    "picture {name} (requires an APK with {ANDROID_PICTURES})"
+                )));
+            }
+            if !shipped && !apk_readers.is_empty() && name.starts_with("assets/") {
+                return Err(Error::Envelope(format!(
+                    "picture {name} is read from the APK by {}",
+                    apk_readers.join(", ")
+                )));
+            }
+            if !manifest.linked_capabilities.contains(&binding) {
+                return Err(Error::Envelope(format!(
+                    "picture {name} requires {binding}"
+                )));
+            }
+        }
+    }
+    let missing =
         missing_capabilities(&manifest.linked_capabilities, &envelope.linked_capabilities)
             .map_err(|what| {
                 Error::Envelope(format!("{what}, which only a new binary can change"))
             })?;
-    if let Some(cap) = missing.next() {
+    for cap in missing {
+        #[cfg(feature = "android-pictures")]
+        if android && supplied_picture(manifest, cap) {
+            continue;
+        }
         return Err(Error::Envelope(format!("capability {cap}")));
     }
     if !manifest.schema.reads(manifest.schema.writes)
@@ -532,7 +585,7 @@ pub fn missing_capabilities<'a>(
             .clone()
             .find_map(|name| Some((what, name.strip_prefix(prefix)?)))
     };
-    if let Some((what, _)) = FIXED_TABLES.into_iter().find_map(named) {
+    if let Some((what, _)) = FIXED_TABLES.iter().copied().find_map(named) {
         return Err(what.to_owned());
     }
     let kinds = [("widget", IOS_WIDGET), ("live activity", IOS_ACTIVITY)];
@@ -657,14 +710,22 @@ impl FeatureHost {
     /// of the plan, and the name and digest of each other file. They are never a need.
     pub fn plan_files(&self, assets: &BTreeMap<String, Blob>) -> BTreeSet<String> {
         let names = self.files.iter().map(|file| file.asset);
-        let names = names.chain([self.asset]);
-        let digest = |name| Some((name, encode_hex(assets.get(name)?.sha256)));
-        let files = names.filter_map(digest);
-        let name = |(name, digest)| match name == self.asset {
-            true => format!("{}{digest}", self.plan),
-            false => format!("{}{name}#{digest}", self.plan),
-        };
-        files.map(name).collect()
+        let collection = self.name == MAC_HOST && assets.contains_key("origin.plan");
+        names
+            .chain([self.asset])
+            .chain(collection.then_some("origin.plan"))
+            .chain(collection.then_some("app.ibc"))
+            .filter_map(|name| Some(self.binding(name, assets.get(name)?.sha256)))
+            .collect()
+    }
+
+    fn binding(&self, name: &str, digest: BlobDigest) -> String {
+        let digest = encode_hex(digest);
+        if name == self.asset {
+            format!("{}{digest}", self.plan)
+        } else {
+            format!("{}{name}#{digest}", self.plan)
+        }
     }
 }
 
@@ -709,7 +770,9 @@ pub const ANDROID_APP_CODE: &str = "host.android.v1.app-code#";
 /// The same for a Linux build.
 pub const LINUX_APP_CODE: &str = "host.linux.v1.app-code#";
 /// Bindings and tables compiled into the binary, and what a refusal calls them.
-const FIXED_TABLES: [(&str, &str); 9] = [
+const FIXED_TABLES: &[(&str, &str)] = &[
+    #[cfg(feature = "mac-collection")]
+    ("Mac collection layout", "host.macos.v1.collection#"),
     ("route settings", IOS_ROUTES),
     ("route settings", MAC_ROUTES),
     ("workspace Save binding", MAC_WORKSPACE_SAVE),
@@ -729,8 +792,112 @@ pub const MAC_HOST: &str = "host.macos.v1";
 /// The Mac host takes [`VECTORS`] from the release. `host.macos.v1.vectors` names its drawing
 /// code, which earlier binaries have too.
 pub const MAC_VECTORS: &str = "host.macos.v1.vectors-file";
+pub const MAC_ORIGIN: &str = "host.macos.v1.origin";
+
+/// A local collection carries its plan inside the envelope. No second plan can drift from it.
+pub fn mac_plan_name(capabilities: &BTreeSet<String>) -> &'static str {
+    if capabilities.contains(MAC_ORIGIN) {
+        "origin.plan"
+    } else {
+        "plan.bin"
+    }
+}
+
+#[cfg(any(
+    feature = "mac-collection",
+    target_os = "macos",
+    target_os = "linux",
+    windows
+))]
+fn check_mac_files(
+    installed: &BTreeSet<String>,
+    manifest: &BundleManifest,
+) -> std::result::Result<(), String> {
+    let [host, _] = &FEATURE_HOSTS;
+    let assets = &manifest.assets;
+    let files = manifest
+        .linked_capabilities
+        .iter()
+        .filter(|name| name.starts_with(host.plan));
+    if installed.contains(MAC_ORIGIN) != manifest.linked_capabilities.contains(MAC_ORIGIN)
+        || assets.contains_key("origin.plan") == assets.contains_key("plan.bin")
+        || !installed.contains(MAC_HOST)
+        || !manifest.linked_capabilities.contains(MAC_HOST)
+        || !assets.contains_key(mac_plan_name(installed))
+        || !assets.contains_key(VECTORS)
+        || !files.eq(&host.plan_files(assets))
+    {
+        return Err(format!(
+            "use linked_capabilities, {} and vectors.bin from the same Mac build",
+            mac_plan_name(installed)
+        ));
+    }
+    if installed.contains("host.macos.v1.core.ibex_carrier") && !assets.contains_key("app.ibc") {
+        return Err("the installed Mac app requires app.ibc".into());
+    }
+    Ok(())
+}
+
+pub fn mac_plan_binding(name: &str, bytes: &[u8]) -> String {
+    FEATURE_HOSTS[0].binding(name, sha256_bytes(bytes))
+}
+
 pub const MAC_PLAN: &str = "host.macos.v1.plan:";
 pub const ANDROID_HOST: &str = "host.android.v1";
+pub const ANDROID_APK_PICTURES: &str = "host.android.v1.apk-pictures:";
+pub const ANDROID_PICTURES: &str = "host.android.v1.pictures";
+
+pub const ANDROID_PICTURE_EXTENSIONS: [&str; 8] = [
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
+];
+
+#[cfg(feature = "android-pictures")]
+pub fn android_picture(name: &str) -> bool {
+    if name.contains('\\')
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part.starts_with('.'))
+    {
+        return false;
+    }
+    if name.starts_with("ExactImages/") {
+        return name
+            .strip_suffix(".png")
+            .and_then(|s| s.rsplit_once('.'))
+            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"));
+    }
+    name.starts_with("assets/")
+        && name.rfind('.').is_some_and(|dot| {
+            ANDROID_PICTURE_EXTENSIONS
+                .iter()
+                .any(|ext| name[dot..].eq_ignore_ascii_case(ext))
+        })
+}
+
+#[cfg(feature = "android-pictures")]
+fn picture_binding(name: &str, file: &Blob) -> String {
+    format!(
+        "{ANDROID_HOST}.file:{name}#{}",
+        &encode_hex(file.sha256)[..16]
+    )
+}
+
+// A release can replace a bundled picture only with the bytes its build named.
+#[cfg(feature = "android-pictures")]
+fn supplied_picture(manifest: &BundleManifest, cap: &str) -> bool {
+    let Some((name, _)) = cap
+        .strip_prefix("host.android.v1.file:")
+        .and_then(|s| s.rsplit_once('#'))
+    else {
+        return false;
+    };
+    android_picture(name)
+        && manifest
+            .assets
+            .get(name)
+            .is_some_and(|file| cap == picture_binding(name, file))
+}
+
 pub const ANDROID_PLAN: &str = "host.android.v1.plan:";
 pub const ANDROID_COLLECTION: HostFile = HostFile {
     feature: "host.android.v1.collection",
@@ -787,7 +954,13 @@ pub fn plan_asset_names(manifest: &BundleManifest) -> impl Iterator<Item = &'sta
     FEATURE_HOSTS
         .iter()
         .filter(|h| h.target == manifest.target)
-        .map(|h| h.asset)
+        .map(|h| {
+            if h.name == MAC_HOST {
+                mac_plan_name(&manifest.linked_capabilities)
+            } else {
+                h.asset
+            }
+        })
         .chain(
             ["hello.plan", "origin.plan"]
                 .into_iter()

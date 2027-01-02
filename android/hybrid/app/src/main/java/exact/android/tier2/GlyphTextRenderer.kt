@@ -73,7 +73,10 @@ class GlyphTextRenderer {
 
         // The wire names only the light color of a run, and joins neighbours that differ in the dark one.
         val inks = if (INLINE_PARAGRAPHS) scene.runInks(node, defaultArgb) else null
-        val lineInks = scene.runLineInks(node)
+        val lineInks = scene.runLineInks(node, defaultArgb, density) { owner, strike ->
+            val size = owner.fontSize * density
+            (if (strike) -size * 0.30f else underlineTop(size, density)) to lineThickness(size)
+        }
         for (line in doc.lines) {
             for (run in line.runs) {
                 val count = run.glyphIds.size
@@ -115,6 +118,10 @@ class GlyphTextRenderer {
         return if (at < sourceStarts.size) runs.higherEntry(sourceStarts[at])?.value else null
     }
 
+    private fun lineThickness(fontSizePx: Float) = max(1f, round(fontSizePx / 16f))
+
+    private fun underlineTop(fontSizePx: Float, density: Float) = max(1.8f * density, fontSizePx * 0.12f)
+
     private inline fun drawDecorated(
         canvas: Canvas, run: ExglWire.GlyphRun, from: Int, to: Int,
         baseline: Float, fontSizePx: Float, density: Float, inks: LineInks?, glyphs: () -> Unit,
@@ -129,10 +136,11 @@ class GlyphTextRenderer {
             maxX = max(maxX, max(x0, x0 + adv))
         }
         if (maxX <= minX) return glyphs()
-        val thickness = max(1f, round(fontSizePx / 16f))
-        val uy = baseline + inks.underlineAt(max(1.8f * density, fontSizePx * 0.12f), density)
+        val thickness = lineThickness(fontSizePx)
+        val uy = baseline + inks.underlineAt(underlineTop(fontSizePx, density), density)
         val sy = baseline - fontSizePx * 0.30f
-        canvas.drawInkedLines(inks, minX, maxX, uy, sy, thickness, paint, glyphs)
+        canvas.drawOuterLines(inks, minX, maxX, baseline, paint)
+        canvas.drawInkedLines(inks, minX, maxX, baseline, uy, sy, thickness, paint, glyphs)
         val plain = run.decorations and inks.plain
         if (plain and ExglWire.DECO_UNDERLINE != 0) canvas.drawRect(minX, uy, maxX, uy + thickness, paint)
         if (plain and ExglWire.DECO_LINE_THROUGH != 0) canvas.drawRect(minX, sy, maxX, sy + thickness, paint)

@@ -43,9 +43,9 @@ fn replaced(edits: &[(&str, &str)]) -> String {
     })
 }
 
-fn render(
+fn render<'a>(
     server: &Server,
-    url: &str,
+    url: impl Into<Target<'a>>,
     limits: Limits,
     reply: impl Fn(&str) -> (u16, String) + Sync,
 ) -> Answer {
@@ -1009,4 +1009,116 @@ fn an_unconditional_choice_needs_no_answer_to_replay() {
     assert_eq!(page.status, 200);
     assert!(page.html.contains("r._picks="));
     assert!(!page.html.contains("p.request.answered"));
+}
+
+#[test]
+fn a_request_chooses_the_language_before_the_first_read() {
+    let source = replaced(&[
+        (
+            r#"link href="/" testId="back""#,
+            r#"link href=(item.name == "bad" ? "/missing" : "/") testId="back""#,
+        ),
+        ("product(route.params.id)", "product(t(\"id\"))"),
+        (
+            "        SaveButton()",
+            "        text t(\"label\")\n        SaveButton()",
+        ),
+    ]);
+    let dir = app(FIXTURE);
+    let manifest = dir.path().join("app.json");
+    let config = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(manifest, config.replacen('{', r#"{"lang":"en-GB","#, 1)).unwrap();
+    let target = || Target {
+        url: "/products/7",
+        languages: &["ja"],
+    };
+    let plain = render(&prepare(dir.path()).unwrap(), target(), LIMITS, found);
+    assert!(plain.html.contains(r#"<html lang="en-GB">"#));
+    assert!(!plain.html.contains("data-exact-language"));
+
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let strings = dir.path().join("strings");
+    std::fs::create_dir(&strings).unwrap();
+    std::fs::write(
+        strings.join("en.json"),
+        r#"{"label":"English label","id":"1"}"#,
+    )
+    .unwrap();
+    std::fs::write(strings.join("ar.json"), r#"{"label":"مصباح","id":"2"}"#).unwrap();
+    let server = prepare(dir.path()).unwrap();
+    let arabic = || Target {
+        url: "/products/7",
+        languages: &["ja", "ar-EG"],
+    };
+    let expired = render(
+        &server,
+        arabic(),
+        Limits {
+            render_timeout: Duration::ZERO,
+            ..LIMITS
+        },
+        |_| panic!("expired before the first read"),
+    );
+    assert_eq!(expired.status, 504);
+    let log = expired.log.unwrap();
+    assert!(
+        log.contains("/products/:id") && log.contains("component App"),
+        "{log}"
+    );
+    assert!(
+        expired.html.contains(r#"<html lang="ar" dir="rtl">"#),
+        "{}",
+        expired.html
+    );
+    assert!(expired.html.contains("الصفحة غير متاحة"));
+    let refused = render(&server, arabic(), LIMITS, |url| {
+        (200, answer(url).replace("Lamp 2", "bad"))
+    });
+    assert_eq!(refused.status, 500, "{refused:?}");
+    assert!(refused.html.contains("<title>500</title>"));
+    assert!(refused.html.contains("الصفحة غير متاحة"));
+    let fallback = render(
+        &server,
+        target(),
+        Limits {
+            render_timeout: Duration::ZERO,
+            ..LIMITS
+        },
+        |_| panic!(),
+    );
+    assert_eq!(fallback.status, 504);
+    assert!(
+        fallback.html.contains(r#"<html lang="en-GB">"#),
+        "{}",
+        fallback.html
+    );
+    let page = render(&server, arabic(), LIMITS, found);
+    assert_eq!(page.status, 200, "{:?}", page.refusal);
+    assert!(page.html.contains("Lamp 2"));
+    assert!(page.html.contains(r#"<html lang="ar" dir="rtl">"#));
+    assert!(page.html.contains("مصباح"));
+    assert!(!page.html.contains("English label"));
+    let base = render(&server, target(), LIMITS, found);
+    assert!(base.html.contains(r#"<html lang="en-GB">"#));
+    assert!(base.html.contains(r#"data-exact-language="en""#));
+}
+
+#[test]
+fn an_untranslated_error_page_uses_english() {
+    let dir = app(FIXTURE);
+    let manifest = dir.path().join("app.json");
+    let config = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(manifest, config.replacen('{', r#"{"lang":"nl","#, 1)).unwrap();
+    let page = render(
+        &prepare(dir.path()).unwrap(),
+        "/products/7",
+        Limits {
+            render_timeout: Duration::ZERO,
+            ..LIMITS
+        },
+        found,
+    );
+    assert_eq!(page.status, 504);
+    assert!(page.html.contains(r#"<html lang="en">"#));
+    assert!(page.html.contains("This route cannot be served"));
 }

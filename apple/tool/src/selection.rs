@@ -10,6 +10,7 @@ use exact_core_plan::{
     enclosing_row, handles, node_bindings, presentation, AdmissionHost, BindingKey, ComponentCache,
     Mounts, StyleOptOuts,
 };
+pub use exact_engine_origin::header_origins;
 use exact_engine_origin::ClockEntries;
 use exact_plan::bytecode::instructions_of;
 use exact_plan::collection::{Admission, CollectionPlan};
@@ -104,7 +105,7 @@ pub(crate) fn swift_registry(bytes: &[u8]) -> Result<((String, String), bool)> {
     ))
 }
 
-fn open_collection(envelope: &[u8]) -> Result<CollectionPlan> {
+pub(crate) fn open_collection(envelope: &[u8]) -> Result<CollectionPlan> {
     CollectionPlan::decode_with_account(envelope, Admission::Open, CollectionPlan::decode)
         .map_err(|e| e.to_string().into())
 }
@@ -266,6 +267,7 @@ pub fn native_hints(plan: &Plan) -> bool {
         || selects_style(plan, |id| {
             exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
         })
+        || editor_lines(plan)
         || exact_core_plan::field_decorations(plan)
         || !plan.result_actions().is_empty()
 }
@@ -411,6 +413,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
         || (exact_core_plan::max_zoom(plan)
             && plan.bindings.iter().any(|b| b.is_style(StyleId::TouchAction)))
         || exact_core_plan::scroll_drags(plan)
+        || listens(plan, EventKind::Zoomend)
         || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
@@ -755,20 +758,52 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
 
 /// A menu and a picture elsewhere on the page need no thumbnail reader.
 pub fn menu_pictures(plan: &Plan) -> bool {
+    let mut found = false;
+    visit_menu_pictures(plan, |_, _, _| found = true);
+    found
+}
+
+type Calls<'a> = &'a dyn Fn(&exact_plan::ComponentUsesRow) -> bool;
+
+/// Visits each picture that can stand in a menu, with the calls that can supply it there.
+pub(crate) fn visit_menu_pictures(
+    plan: &Plan,
+    mut visit: impl FnMut(exact_plan::BindingsRow, Option<exact_plan::ArmsId>, Calls<'_>),
+) {
     use exact_apple_stamp::popovers::{all_closed_words, last_prop};
     let roles = ["menu", "menuitem", "menuitemcheckbox", "menuitemradio"];
     let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
-    plan.nodes.iter().any(|node| {
-        node.node_type == NodeType::Image as u8
-            && last_prop(plan, &node, PropId::ImageSource)
-                .is_some_and(|b| !all_closed_words(plan, &b, |s| !s.starts_with("assets/")))
-            && mounts.ancestors(&node).into_iter().any(|id| {
-                let parent = plan.node(id);
-                last_prop(plan, &parent, PropId::AccessibilityRole)
-                    .is_some_and(|b| access::may_name_role(plan, &b, &roles))
-            })
-    })
+    let mounts: Mounts = Mounts::new(plan, &mut cache);
+    let menu = |node: &exact_plan::NodesRow| {
+        last_prop(plan, node, PropId::AccessibilityRole)
+            .is_some_and(|b| access::may_name_role(plan, &b, &roles))
+    };
+    let in_menu = |parent, arm| {
+        let parents = mounts.ancestors_until(parent, arm, None, |_, _, _| false);
+        parents.iter().any(|&id| menu(&plan.node(id)))
+    };
+    // A menu in a shared component can take its picture from any call.
+    let shared = !plan.component_defs.is_empty()
+        && plan.nodes.iter().filter(menu).any(|node| {
+            let mut bodies = plan.component_defs.iter();
+            bodies.any(|def| plan.frame_cut(node.arm, Some(def.arm)).is_some())
+        });
+    let calls = |call: &exact_plan::ComponentUsesRow| shared || in_menu(call.parent, call.arm);
+    for node in plan
+        .nodes
+        .iter()
+        .filter(|n| n.node_type == NodeType::Image as u8)
+    {
+        let Some(binding) = last_prop(plan, &node, PropId::ImageSource) else {
+            continue;
+        };
+        if all_closed_words(plan, &binding, |s| !s.starts_with("assets/")) {
+            continue;
+        }
+        if in_menu(node.parent, node.arm) {
+            visit(binding, node.arm, &calls);
+        }
+    }
 }
 
 pub(crate) fn row_menus(plan: &Plan) -> bool {
@@ -790,14 +825,22 @@ pub(crate) fn has_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(prop))
 }
 
-/// Whether a popover of the plan handles `toggle`.
-pub(crate) fn popover_toggle(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
-        node.handlers
-            .iter()
-            .any(|h| plan.handler(h).event == EventKind::Toggle)
-            && has_prop(plan, &node, PropId::Popover)
-    })
+/// Whether a panel or an alert, and whether a menu of the plan handles `toggle`.
+pub(crate) fn popover_toggles(plan: &Plan) -> (bool, bool) {
+    let mut found = (false, false);
+    for node in plan.nodes.iter() {
+        let mut events = node.handlers.iter().map(|h| plan.handler(h).event);
+        if events.any(|event| event == EventKind::Toggle) && has_prop(plan, &node, PropId::Popover)
+        {
+            // UIKit takes a menu only with this constant role.
+            let menu = crate::admit::last_prop(plan, &node, PropId::AccessibilityRole)
+                .and_then(|role| exact_apple_stamp::popovers::single_constant_word(plan, &role))
+                .as_deref()
+                == Some("menu");
+            found = (found.0 | !menu, found.1 | menu);
+        }
+    }
+    found
 }
 
 pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item = Code> + '_ {
@@ -962,8 +1005,7 @@ pub(crate) fn style_refusals_for_product(
                         && *promoted_here;
                     let (name, carried) = style(&b, conflicts);
                     if canvas
-                        && (id == StyleId::BackgroundImage as u32
-                            || id == StyleId::Rotate as u32
+                        && (id == StyleId::Rotate as u32
                             || id == StyleId::Transform as u32
                             || id == StyleId::LayoutTransition as u32
                             || (!gesture && id == StyleId::Scale as u32)
@@ -1056,6 +1098,7 @@ pub fn reports(plan: &Plan) -> bool {
                     | EventKind::Scrollend
                     | EventKind::Scrolldragstart
                     | EventKind::Scrolldragend
+                    | EventKind::Zoomend
                     | EventKind::Intersect
             )
         })
@@ -1101,17 +1144,29 @@ pub fn frame_timers(plan: &Plan) -> bool {
     plan.timers.iter().any(|t| t.frame)
 }
 
-/// An image below a pressable control must pass the hit to that control.
-pub(crate) fn image_control_hit(plan: &Plan) -> bool {
+fn image_under(plan: &Plan, matches: impl Fn(&NodesRow) -> bool) -> bool {
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
     plan.nodes.iter().any(|node| {
         node.node_type == NodeType::Image as u8
-            && mounts.ancestors(&node).into_iter().any(|parent| {
-                let parent = plan.node(parent);
-                parent.node_type == NodeType::Control as u8
-                    || keys::custom_control(plan, &parent, native_kind(plan, &parent))
-            })
+            && mounts
+                .ancestors(&node)
+                .into_iter()
+                .any(|parent| matches(&plan.node(parent)))
+    })
+}
+
+/// An image below a pressable control must pass the hit to that control.
+pub(crate) fn image_control_hit(plan: &Plan) -> bool {
+    image_under(plan, |parent| {
+        parent.node_type == NodeType::Control as u8
+            || keys::custom_control(plan, parent, native_kind(plan, parent))
+    })
+}
+
+pub(crate) fn button_symbols(plan: &Plan) -> bool {
+    image_under(plan, |parent| {
+        native_kind(plan, parent) == Some(exact_scene_images::Kind::Button)
     })
 }
 

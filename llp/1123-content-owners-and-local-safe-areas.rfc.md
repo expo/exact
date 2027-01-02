@@ -270,6 +270,13 @@ leave the map under it. The insets and margins of an absolute box read
 the overlap of its containing block, because its own overlap changes as
 they move it. So `bottom="calc(12px + var(--exact-safe-area-inset-bottom, 0px))"`
 keeps a floating button 12 points above the home indicator.
+On a box in flow, a margin or relative offset that reads an inset is
+measured at the edge where the box would be without it. So
+`margin-left="max(16px, var(--exact-safe-area-inset-left, 0px))"` clears
+the band, as the same padding around the box would, and padding on the box
+takes only what that margin leaves. A negative margin reaches into the
+band, and its edge is measured where the box is.
+The controller's margins and the readable content are measured alike.
 Use `env(safe-area-inset-top)` for a photo
 whose height should follow the window while the title collapses.
 Use the mounted native chain for raw ancestor measurements. A missing
@@ -299,7 +306,9 @@ On a descendant box, `-exact-safe-area-padding="20px"` adds 20 points
 inside the box on each edge. It leaves the box's own reading alone.
 Ordinary padding adds space but contributes no unsafe depth. Project the
 incoming band into the box, add its reservation, then intersect the
-result with each reader. A scroll view consumes the incoming band.
+result with each reader. A scroll view consumes the incoming band. A box
+that only clips, as with `overflow: hidden` or `line-clamp`, leaves it
+to what it holds.
 A reservation inside its document still reaches the children there.
 Keep keyboard and region readings in their original coordinate space.
 

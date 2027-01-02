@@ -1,4 +1,5 @@
 //! Only live bindings and admitted action bodies enter the activation closure.
+mod bodies;
 #[path = "events.rs"]
 pub(crate) mod events;
 mod fields;
@@ -10,6 +11,7 @@ use crate::events::Template;
 use crate::lowering::{live, lower, Expr, Stage, REPEATS};
 use crate::plan::Plan;
 use crate::projection::props::{disposition, Disposition, Printer};
+pub(crate) use bodies::{visit, visit_bodies, walk, walks_through, Bodies, Decoded};
 use exact_kernel_style::{NodeType, PropId, PropList};
 use exact_plan::{
     bytecode::Instruction, ArmsId, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode,
@@ -25,7 +27,6 @@ pub(crate) use reach::{reached, reads_context, Reached};
 use std::{
     collections::{btree_map::Entry, BTreeMap, BTreeSet},
     rc::Rc,
-    sync::{Arc, Mutex},
 };
 
 type Writes = Vec<(u32, Expr)>;
@@ -905,97 +906,6 @@ impl Active {
     }
 }
 
-pub(crate) fn walk(plan: &Plan, pending: Vec<Code>) -> Vec<Instruction> {
-    let mut result = vec![];
-    visit(plan, pending, |ops, _| result.extend_from_slice(ops));
-    result
-}
-
-#[derive(Default)]
-pub(crate) struct Bodies {
-    walk: u64,
-    decoded: std::collections::HashMap<Code, (u64, Arc<Body>)>,
-}
-
-struct Body {
-    ops: Box<[Instruction]>,
-    inputs: Box<[Code]>,
-}
-
-#[derive(Default)]
-pub(crate) struct Decoded(Mutex<std::collections::HashMap<Code, Arc<Body>>>);
-
-impl Decoded {
-    fn body(&self, plan: &Plan, code: Code) -> Arc<Body> {
-        let mut shared = self.0.lock().unwrap();
-        let body = shared.entry(code).or_insert_with(|| {
-            let ops: Box<[_]> = exact_plan::bytecode::instructions(plan.code(code))
-                .map(Result::unwrap)
-                .collect();
-            let mut inputs = vec![];
-            for i in &ops {
-                if i.op == Opcode::LoadDerive {
-                    inputs.push(plan.derives[i.args[0] as usize].body);
-                }
-                inputs.extend(plan.direct_call(i).map(|id| plan.action(id).body));
-                if uses_resource(i.op) {
-                    inputs.extend(resource_inputs(plan, &plan.resources[i.args[0] as usize]));
-                }
-            }
-            crate::route_results::codes(plan, code, &mut inputs);
-            Arc::new(Body {
-                ops,
-                inputs: inputs.into_boxed_slice(),
-            })
-        });
-        body.clone()
-    }
-}
-
-pub(crate) fn visit(
-    plan: &Plan,
-    pending: Vec<Code>,
-    mut emit: impl FnMut(&[Instruction], &mut Vec<Code>),
-) {
-    visit_bodies(plan, pending, |_, ops, inputs, pending| {
-        pending.extend_from_slice(inputs);
-        emit(ops, pending);
-    })
-}
-
-// Only the first visit in this projection locks the shared table. Nested
-// walks take their own marks and can visit the same body again.
-pub(crate) fn visit_bodies(
-    plan: &Plan,
-    mut pending: Vec<Code>,
-    mut emit: impl FnMut(Code, &[Instruction], &[Code], &mut Vec<Code>),
-) {
-    let mut bodies = plan.facts.bodies.take();
-    bodies.walk += 1;
-    while let Some(code) = pending.pop() {
-        let (seen, body) = bodies
-            .decoded
-            .entry(code)
-            .or_insert_with(|| (0, plan.facts.view.analysis.decoded.body(plan, code)));
-        if *seen == bodies.walk {
-            continue;
-        }
-        *seen = bodies.walk;
-        emit(code, &body.ops, &body.inputs, &mut pending);
-    }
-    plan.facts.bodies.set(bodies);
-}
-
-/// Whether the evaluation of `root` can run `code`.
-pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
-    let mut found = false;
-    visit_bodies(plan, vec![root], |_, _, inputs, pending| {
-        found |= inputs.contains(&code);
-        pending.extend_from_slice(inputs);
-    });
-    found
-}
-
 pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     let mut key = (code.offset, code.len);
     let cache = &plan.facts.slot_reads;
@@ -1148,53 +1058,38 @@ pub(crate) fn resource_inputs<'a>(
 }
 
 pub(crate) fn handler_roots(plan: &Plan, include: impl Fn(EventKind) -> bool) -> Vec<Code> {
-    plan.view_handlers()
+    let actions = plan
+        .view_handlers()
         .filter(|h| include(h.event))
-        .map(|h| h.action)
-        .chain(plan.component_use_actions.iter().map(|a| a.target))
-        .map(|id| plan.action(id).body)
-        .collect()
+        .map(|h| h.action);
+    plan.called_bodies(actions, |call| plan.baked_path(plan.caller_arm(call)))
 }
 
 pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
-        let nodes = plan.view_nodes();
-        written_by(plan, nodes.flat_map(|(_, node)| node.handlers.iter()))
+        let actions = action_roots(plan, |_, arm| plan.baked_path(arm));
+        let mut result = stores(plan, actions, false);
+        result.extend(crate::local_collection::writable(plan));
+        result
     })
 }
 
-/// The slots that these handlers, or an action without a handler, can write.
-pub(crate) fn written_by(plan: &Plan, handlers: impl Iterator<Item = HandlersId>) -> BTreeSet<u32> {
-    let passed = plan.component_use_actions.iter().map(|a| a.target);
-    written_through(plan, handlers, passed)
-}
-
-/// The slots that the page whose view is `plan` can write. An action that a component call passes
-/// counts where that call shows.
-pub(crate) fn written_on(plan: &Plan, handlers: impl Iterator<Item = HandlersId>) -> BTreeSet<u32> {
-    let frames = plan.component_use_frames.iter().filter(|frame| {
-        let call = plan.component_use(frame.use_id);
-        crate::regions::included(plan, call.parent, call.arm)
-    });
-    let passed = frames
-        .flat_map(|frame| frame.action_args.iter())
-        .map(|id| plan.component_use_actions[id.0 as usize].target);
-    written_through(plan, handlers, passed)
-}
-
-fn written_through(
+/// A handler and each call that supplies one of its callbacks must be in the view.
+/// Timers and replies can run without a handler.
+pub(crate) fn action_roots(
     plan: &Plan,
-    handlers: impl Iterator<Item = HandlersId>,
-    passed: impl Iterator<Item = exact_plan::ActionsId>,
-) -> BTreeSet<u32> {
-    let actions = handlers
+    shows: impl Fn(Option<NodesId>, Option<ArmsId>) -> bool,
+) -> Vec<Code> {
+    let actions = plan
+        .nodes
+        .iter()
+        .filter(|node| !node.handlers.is_empty() && shows(node.parent, node.arm))
+        .flat_map(|node| node.handlers.iter())
         .map(|id| plan.handler(id).action)
-        .chain(passed)
         .chain(plan.facts.replies.actions())
         .chain(plan.timers.iter().map(|t| t.action))
         .chain(plan.eventless_actions());
-    let bodies = actions.map(|id| plan.action(id).body).collect();
-    stores(plan, bodies, false)
+    plan.called_bodies(actions, |call| shows(call.parent, plan.caller_arm(call)))
 }
 
 pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSet<u32> {
@@ -1242,6 +1137,8 @@ pub(crate) fn changing_regions(plan: &Plan) -> bool {
 }
 
 fn changes_regions(plan: &Plan) -> bool {
+    #[cfg(test)]
+    crate::census::record_visit(&plan.facts.publication_work.whole_walks);
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.
     let roots = plan
@@ -1408,15 +1305,24 @@ pub(crate) fn view_inputs(
     });
 }
 
+/// Whether a slot can change after its owner mounts.
 // A static document settles its own route. Live navigation has a separate runtime.
 fn changing_slot(plan: &Plan, id: u32) -> bool {
-    plan.router != Some(exact_plan::SlotsId(id)) && !crate::bindings::fixed_slot(plan, id)
+    plan.router != Some(exact_plan::SlotsId(id)) && !crate::bindings::only_starts(plan, id)
 }
 
 pub(crate) fn reads_changing_state(plan: &Plan, code: Code) -> bool {
     access(plan, code, Opcode::LoadSlot)
         .into_iter()
         .any(|id| changing_slot(plan, id))
+}
+
+/// Whether `code` can give another value than the document's markup has. A state that nothing
+/// writes still starts again each time its owner mounts.
+pub(crate) fn outgrows_markup(plan: &Plan, code: Code) -> bool {
+    access(plan, code, Opcode::LoadSlot).into_iter().any(|id| {
+        plan.router != Some(exact_plan::SlotsId(id)) && !crate::bindings::fixed_slot(plan, id)
+    })
 }
 
 #[cfg(test)]

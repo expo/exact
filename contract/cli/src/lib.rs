@@ -49,6 +49,7 @@ pub use formatting::format_source_at;
 pub mod testing;
 pub use excerpt::cap_diagnostics;
 mod declaration;
+mod decorations;
 mod design_faults;
 mod dials;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
@@ -115,6 +116,7 @@ mod route_pages;
 mod shape_schema;
 mod shortcuts;
 pub mod stack;
+mod store_lines;
 pub mod surfaces;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 pub use shortcuts::shortcut_findings;
@@ -169,7 +171,7 @@ pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
-pub use image_sources::{needs_network_source, uses_image_data};
+pub use image_sources::{needs_network_source, uses_image_data, visit_image_source};
 pub use manifest::{
     admit_external_paths, apply_variant, delivery_file, external_paths, for_variant, macos_name,
     separate_routes, variant, web_auth, Activity, AlternateIcon, AuthManifest, CapturedManifest,
@@ -473,15 +475,19 @@ fn prepared(
 ) -> Result<contract_syntax::File, CompileError> {
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
-    share::name_sends(&mut file, |_| "app.contract".into()).map_err(first)?;
-    game_sends::name_sends(&mut file);
-    placed::name_kinds(&mut file).map_err(first)?;
+    file.with_stores(|file| {
+        share::name_sends(file, |_| "app.contract".into())?;
+        game_sends::name_sends(file);
+        placed::name_kinds(file)
+    })
+    .map_err(first)?;
     params(&mut file)?;
     warned.extend(vars(&mut file)?);
     sources::check_text_inputs(&file)?;
     for component in &mut file.components {
         lowered::host_checks::reader_actions(&mut component.view, None)?;
     }
+    contract_types::stores::type_injects(&mut file);
     Ok(file)
 }
 /// Compile one source text to a validated plan. A text has no path, so a

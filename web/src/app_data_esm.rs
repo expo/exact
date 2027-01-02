@@ -4,7 +4,7 @@ use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote, resource::sources};
-use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
+use exact_js_ts_build::{contract_types, Factory, GrantExport, GrantedCapabilities, MapWriter};
 use exact_plan::{ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
@@ -209,8 +209,12 @@ pub(crate) fn prepare_with_direct(
             Some(bytes) => bytes,
             None => read_module(&file, &name)?,
         };
-        let source =
-            std::str::from_utf8(&bytes).map_err(|_| format!("{name} must be valid UTF-8"))?;
+        let mut text =
+            String::from_utf8(bytes).map_err(|_| format!("{name} must be valid UTF-8"))?;
+        if let std::borrow::Cow::Owned(bound) = exact_js_ts_build::direct::module_imports(&text) {
+            text = bound;
+        }
+        let source = text.as_str();
         let parent = file.parent().expect("canonical app file");
         let allocator = oxc_allocator::Allocator::default();
         let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
@@ -228,6 +232,11 @@ pub(crate) fn prepare_with_direct(
             .semantic;
         if modules.is_empty() && (map.imports_module_stream() || client.is_some()) {
             iterator_sources = admit::iterator_sources(&semantic, required_exports);
+        }
+        let file = Path::new(&name);
+        let mut declarations = contract_types::Imports::collect(file, &semantic);
+        if !type_only {
+            declarations = declarations.for_runtime()?;
         }
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
@@ -261,6 +270,12 @@ pub(crate) fn prepare_with_direct(
             }
             if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
+                    let qualified = format!("{specifier}.{name}");
+                    if super::app_source(plan, &qualified)
+                        && plan.sources.iter().any(|s| plan.str(s.name) == qualified)
+                    {
+                        continue;
+                    }
                     if !plan.modules.iter().any(|m| {
                         (m.send || m.live && specifier.starts_with("local/"))
                             && plan.str(m.package) == specifier
@@ -290,9 +305,11 @@ pub(crate) fn prepare_with_direct(
             Ok(format!("./m{index}.mjs"))
         };
         if !type_only {
+            admit::check_imports(root, client.is_some(), &parsed.program, &name, source)?;
             let mut positions = maps.as_ref().map(|_| MapWriter::default());
             let module = transpile_and_admit(
                 &semantic,
+                &declarations,
                 (grants, granted),
                 client.is_some(),
                 link,
@@ -319,11 +336,14 @@ pub(crate) fn prepare_with_direct(
                 _ => None,
             });
         for specifier in imports.keys().map(|s| s.as_str()).chain(inline) {
-            if specifier.starts_with("./") || specifier.starts_with("../") {
+            if !contract_types::is_declaration(file, specifier)
+                && (specifier.starts_with("./") || specifier.starts_with("../"))
+            {
                 types.insert(relative_module(root, parent, specifier, resolve)?);
             }
         }
-        inputs.insert(name, bytes);
+        declarations.normalize(&mut text);
+        inputs.insert(name, text.into_bytes());
     }
     let account = crate::admission::auth::declared(plan);
     let grouped = !local && !account && client.is_none() && required.len() > 1;
@@ -337,11 +357,6 @@ pub(crate) fn prepare_with_direct(
                 .into());
             }
         }
-    }
-    if local && client.is_some() {
-        return Err(
-            "dataActor on the web cannot call a package from app.ts. Call it from Contract".into(),
-        );
     }
     let has_direct_imports = !direct_fns.is_empty() || direct_table;
     if !packages.is_empty() {
@@ -520,6 +535,7 @@ pub(crate) fn prepare_with_direct(
 
 fn transpile_and_admit(
     semantic: &oxc_semantic::Semantic<'_>,
+    declarations: &contract_types::Imports,
     (grants, granted): (GrantedCapabilities, Option<GrantExport>),
     // The module keeps its state, and has the names that the build binds to its host.
     client: bool,
@@ -557,7 +573,7 @@ fn transpile_and_admit(
     for stmt in &semantic.nodes().program().body {
         match stmt {
             ast::Statement::ImportDeclaration(import) => {
-                if import.import_kind.is_type() {
+                if import.import_kind.is_type() || declarations.erases(import.span) {
                     edits.push((import.span, String::new()));
                 } else {
                     if import.with_clause.is_some() || import.phase.is_some() {
@@ -591,7 +607,10 @@ fn transpile_and_admit(
                 }
             }
             ast::Statement::ExportAllDeclaration(_) | ast::Statement::ExportFromDeclaration(_) => {
-                return Err("app.ts re-exports are not admitted in static web ESM".into());
+                if !declarations.erases(stmt.span()) {
+                    return Err("app.ts re-exports are not admitted in static web ESM".into());
+                }
+                edits.push((stmt.span(), String::new()));
             }
             ast::Statement::ExportDefaultDeclaration(_) => {
                 return Err("app.ts must use named exports matching Contract resources".into());
@@ -633,36 +652,16 @@ fn transpile_and_admit(
                 }
             },
             ast::Statement::ExportNamedDeclaration(decl) => {
-                if decl.export_kind.is_type() {
-                    edits.push((decl.span, String::new()));
-                    continue;
-                }
-                let mixed = decl.specifiers.iter().any(|s| s.export_kind.is_type());
-                let mut values = Vec::new();
-                for spec in decl.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
-                    let name = spec.exported.name();
-                    exports.insert(name.as_str().to_owned());
-                    if mixed {
-                        let local = spec.local.name();
-                        values.push(if local == name {
-                            local.to_string()
-                        } else {
-                            format!("{local} as {name}")
-                        });
-                    }
-                }
-                if mixed {
-                    let js = optional(!values.is_empty(), || {
-                        format!("export {{{}}};", values.join(","))
-                    });
-                    edits.push((decl.span, js));
-                }
+                edits.extend(erase::export_list(semantic, decl, &mut exports));
             }
             ast::Statement::TSTypeAliasDeclaration(_)
             | ast::Statement::TSInterfaceDeclaration(_)
             | ast::Statement::FunctionDeclaration(_)
             | ast::Statement::ClassDeclaration(_)
             | ast::Statement::EmptyStatement(_) => {}
+            ast::Statement::TSImportEqualsDeclaration(import) if import.import_kind.is_type() => {
+                edits.push((import.span, String::new()));
+            }
             ast::Statement::TSEnumDeclaration(_)
             | ast::Statement::TSNamespaceDeclaration(_)
             | ast::Statement::TSGlobalDeclaration(_)
@@ -909,10 +908,15 @@ pub(crate) fn encode_arg(
     })
 }
 
-pub(crate) fn source_arguments(
+pub(crate) fn source_arguments(plan: &Plan, name: &str, args: &[String]) -> Result<String, String> {
+    encode_arguments(plan, name, args, |_, ty, arg| encode_arg(plan, ty, arg, 0))
+}
+
+pub(crate) fn encode_arguments(
     plan: &Plan,
     source_name: &str,
     args: &[String],
+    encode: impl Fn(usize, TypesId, &str) -> Result<String, String>,
 ) -> Result<String, String> {
     let source_row = plan
         .sources
@@ -926,7 +930,8 @@ pub(crate) fn source_arguments(
         .params
         .iter()
         .zip(args)
-        .map(|(id, arg)| encode_arg(plan, plan.source_params[id.0 as usize].ty, arg, 0))
+        .enumerate()
+        .map(|(index, (id, arg))| encode(index, plan.source_params[id.0 as usize].ty, arg))
         .collect::<Result<Vec<_>, _>>()?
         .join(","))
 }
@@ -1156,7 +1161,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         (String::new(), "", "settle(true,v)")
     };
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
-    let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
+    let live = "{resource:i,read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
     let release_inner = match (owned, wasm) {
         (true, true) => {
             "m['exact:with']?m['exact:with']($ac.signal,()=>$sourceCall(fn,args)):$sourceCall(fn,args)"
@@ -1199,7 +1204,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                return m.bind((pkg,op,args)=>$modReady.then(h=>{{\
                  if(lease.signal.aborted||(live&&(hidden||!live())))throw Error('retired');\
                  return {call};\
-               }}));\
+               }}),lease.signal);\
              }}"
         );
         // The first yield clears pending. Its iterator still owns the module calls.
@@ -1296,6 +1301,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         "if($appAborts.get(i)?.[0]===seq)$appAborts.delete(i);",
     );
     let wasm_aborted = pick(wasm, "||$ac.signal.aborted");
+    let flush = crate::routes::slide::settle(plan);
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
@@ -1334,7 +1340,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
            {release}\
              if(!prom&&({stale}hidden||resources[i]?.seq!==seq))continue;\
              {wasm_start}const settle=(ok,val)=>{{\
-               {wasm_done}const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
+               {wasm_done}{flush}const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
                const verdict=turn(()=>{{\
                  cur.pending=false;\
                  if(ok){{\
@@ -1381,7 +1387,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
                     "$sourceCall(mod[source],entry.request.pageArgs,mod)",
                     original,
                 );
-                let read = "{read:entry,live:current}";
+                let read = "{resource:entry.resource,read:entry,live:current}";
                 let call = crate::test_hooks::source_call(plan, "source", args, call, read);
                 runtime.patch(original, &call)?;
             }
@@ -1471,19 +1477,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
     Ok(runtime)
 }
 
-/// Check that all `app.ts` resource rows are supported by the browser ESM carrier.
-pub(crate) fn admit_resources(plan: &exact_plan::Plan, names: &[String]) -> Result<(), String> {
-    let wrapped = Plan::new(plan);
-    for row in &plan.resources {
-        let src = plan.str(row.source);
-        if !names.iter().any(|n| n == src) {
-            continue;
-        }
-        let member = crate::resource::sources::family_member(&wrapped, row)?;
-        crate::resource::sources::resource(&wrapped, &member)?;
-    }
-    Ok(())
-}
+pub(crate) use admit::admit_resources;
 
 #[cfg(test)]
 #[path = "app_data_esm_tests.rs"]

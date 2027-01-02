@@ -22,6 +22,31 @@ fn appkit_admits_escape_and_refuses_ios_actions() {
 }
 
 #[test]
+fn macos_refuses_a_canvas_that_nothing_draws() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |canvas: &str| {
+        let source = format!("component App:\n  view:\n    column:\n      {canvas}\n");
+        admit_plan(&contract::compile(&source).unwrap(), dir.path(), false)
+    };
+    for canvas in [
+        "canvas width=100 height=40",
+        "canvas surface=meter width=100 height=40",
+    ] {
+        let errors = check(canvas).unwrap_err();
+        assert_eq!(errors[0].key.as_deref(), Some("host.macos.undrawn-canvas"));
+        assert!(errors[0].guidance.as_ref().unwrap().contains("surfaces"));
+    }
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"surfaces":{"meter":"meter_view::Meter"}}"#,
+    )
+    .unwrap();
+    let drawn = check("canvas surface=meter width=100 height=40");
+    let key = Some("host.macos.undrawn-canvas");
+    assert!(!drawn.is_err_and(|e| e.iter().any(|e| e.key.as_deref() == key)));
+}
+
+#[test]
 fn macos_refuses_a_dblclick_position_after_bound_arguments() {
     let src = r#"component App:
   state x = 0
@@ -463,14 +488,15 @@ fn only_native_menus_require_checkable_actions_to_dismiss() {
 }
 
 #[test]
-fn spotlight_needs_a_standalone_mac_app() {
+fn spotlight_opens_a_local_mac_collection_but_keeps_account_data_private() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../apple/tool/tests/fixtures/spotlight");
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
-    let errors = check_macos_plan(&plan, &app, None, true, false).unwrap_err();
-    assert!(errors.iter().any(|e| e
-        .message
-        .contains("app.spotlight needs a standalone Mac app")));
+    check_macos_plan(&plan, &app, None, true, false).unwrap();
+    let errors = check_macos_product(&plan, &app, None, true, true, false, false).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("app.spotlight") && e.message.contains("account")));
 }
 
 #[test]

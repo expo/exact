@@ -471,7 +471,7 @@ fn an_element_that_stops_the_pan_around_it() {
 }
 
 #[test]
-fn web_accepts_keyboard_context_but_only_ios_provides_the_accessory() {
+fn shared_editors_accept_keyboard_context_but_only_ios_provides_the_accessory() {
     for (attribute, role) in [
         ("-exact-keyboard-context", "definition"),
         ("-exact-keyboard-accessory", "done"),
@@ -494,8 +494,7 @@ fn web_accepts_keyboard_context_but_only_ios_provides_the_accessory() {
                     ),
                 ],
             );
-            let accepted =
-                host == "ios" || (host == "web" && attribute == "-exact-keyboard-context");
+            let accepted = host == "ios" || attribute == "-exact-keyboard-context";
             assert_eq!(report.exit_code, i32::from(!accepted), "{host} {report:?}");
             if !accepted {
                 assert!(
@@ -578,7 +577,10 @@ fn select_reports_formats_on_the_web_and_linux() {
     }
     let refused = check("windows", source).findings;
     let mut messages = refused.iter().map(|f| &f.message);
-    assert!(messages.any(|m| m.contains("event Select")), "{refused:?}");
+    assert!(
+        messages.any(|m| m.contains("event `select`")),
+        "{refused:?}"
+    );
 }
 
 #[test]

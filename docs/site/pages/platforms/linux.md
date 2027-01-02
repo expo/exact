@@ -22,7 +22,7 @@ For one choice among several, use a [`select`](../controls.md#switches-pickers-a
 - The mouse pointer is the desktop's own. `cursor` can be `auto`, `default` or `pointer`, and none of them changes it. A button keeps the arrow.
 - In an app without a split route, `navigationSplit` can only be `"none"`.
 
-The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time, color and file inputs. See [forms and events](../interactions.md) for examples.
+The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time, color and file inputs. See [forms and events](../interactions.md) for examples. A [word inside a text](../controls.md#press-one-control-inside-another) can take a press, follow an address, hear the pointer and open a context menu.
 
 In a `textarea` with `markup="markdown"`, the marks that begin a block, such as `#`, `>` and `- [ ]`, stay visible in gray, and so do code fences. The marks inside a line, such as `**`, show only while the caret or the selection is in that paragraph.
 
@@ -42,7 +42,25 @@ cargo install --locked --profile linux --path host/linux --features local,sends,
 
 The `linux` profile keeps the presenters small, and compiles for speed what a page waits for while it opens. The `wayland-desktop` feature lets a [plain app draw its own window](#run-and-build-the-app) and adds about 2 MB to every app you build. Leave it out if your apps open in GTK windows.
 
-`exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
+`exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one.
+
+Some apps need more presenters. Add a feature for each of these that your apps have:
+
+| Your app has | Feature |
+| --- | --- |
+| [A collection](../data.md) | `origin` |
+| [An account](../sign-in.md) | `account`, which needs `libsecret-1-dev` |
+| A document store | `documents` |
+| Live activities | `activities`, or `activity-queries` with queries in Rust |
+| Server regions | `region-provider` |
+
+This command installs the presenters for collections and accounts beside the core ones:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,account,wayland-desktop --bins
+```
+
+`exact dev linux` and `exact build linux` name the presenter that is missing, or the feature that an installed one lacks.
 
 An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection, a document store or signed updates.
 
@@ -56,11 +74,13 @@ An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON
 
 Such an app can also use styles that `exact check linux` refuses in other apps, on boxes, texts, pictures and buttons: `dashed` and `dotted` borders, `box-shadow`, [`text-shadow`, `-webkit-text-stroke` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), [`blur()`](../styles.md#blur-a-picture) and, on boxes, [gradients](../styles.md#layer-gradients-behind-a-container). GTK draws text fields and other form controls, which refuse them.
 
-An app with [translations](../contract.md#translated-text), `exactTime()` or a countdown needs these two presenters.
+An app with [translations](../contract.md#translated-text), `exactTime()` or a countdown needs these presenters.
 
 ```sh
-cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
+cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands --bin exact-linux-timed-commands-motion
 ```
+
+The last one shows such an app if it has [motion](../motion.md). The same holds for an app that reads `exactDelivery()`.
 
 If it also makes requests or has sample rows, it needs core presenters with the `wall-clock` feature. Install them again with it:
 
@@ -121,11 +141,13 @@ An app also opens in GTK if it has a field without a background color, a button 
 
 A built or installed app keeps its data, including root state declared with `persist`, in `exact/apps/<app.id>` under `$XDG_DATA_HOME` (or `$HOME/.local/share` when that is unset), and `exact dev linux` keeps a separate directory at `exact/dev/<app.id>`.
 
+A built app with a [`restore` state](../data.md#keep-a-value-with-its-window) opens the windows that were open when it ended, each with its own page and values.
+
 To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.id` in `app.json`. If the window title warns that settings won’t be saved, use the first copy you opened. If only one copy is open, check the error in the terminal. Set `XDG_DATA_HOME` or `HOME` to an absolute path and make sure the app can open its private settings directory.
 
 Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
 
-An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together.
+An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together. The same feature shows [a game of your own](../../../@main/game/GUIDE.md#in-an-app-on-linux), which you name under `worlds` in `app.json`. If the page [loads models into that game](../../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer), install the presenters with `surface-models` in place of `surfaces`.
 
 ## Play short sounds
 
@@ -492,10 +514,10 @@ At login, an app with an [icon in the panel](#put-an-icon-in-the-panel) starts w
 
 An app without an icon opens its window at login.
 
-An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, call `openWindow`, show remote images, or use native views and modules other than these:
+An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, show remote images, or use native views and modules other than these:
 
-- With a collection that stays on the device, the clipboard and reminders. The app cannot send network requests.
-- With a collection that belongs to an account, the clipboard without `readImage`. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
+- With a collection that stays on the device, the clipboard and reminders. The app can [open more windows](#show-a-collection-in-several-windows). It cannot send network requests.
+- With a collection that belongs to an account, the clipboard without `readImage`. The app has one window. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
 
@@ -573,7 +595,60 @@ component App:
 
 A click on the notification brings forward the window that the person used last, and only that window runs `answered`. A reminder stays when the window that set it closes, and one with `at` or `daily` shows at its time while any window is open.
 
-An app with a collection or an account has one window on Linux.
+## Show a collection in several windows
+
+The windows of an app share its [local collection](../data.md#keep-records-in-a-collection), unless a route of the app has a [guard](../contract-grammar.md#routes). Such an app needs presenters with the `collection-windows` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,collection-windows,wayland-desktop --bins
+```
+
+If the app's `app.ts` [keeps a client](../typescript.md#keep-a-client-on-linux) with `dataActor`, install its presenters with the same feature:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features origin,script-actor,collection-windows --bin exact-linux-origin-script-actor --bin exact-linux-origin-script-actor-motion
+```
+
+An app with native modules, the clipboard or [compiled app code](../compiled-app-code.md) needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps opens a second window over a collection.
+
+Save this as `app.contract`, with an `app.id` in `app.json`, and run `exact dev linux`:
+
+```contract
+routes nav:
+  shelf "/"
+type Book = {
+  id: string,
+  title: string,
+}
+collection books: Book key id origin:
+  order (id)
+component Books:
+  state draft = ""
+  action edit(text: string):
+    draft = text
+  action add:
+    write books.add(Book(title=draft))
+    draft = ""
+  action another:
+    openWindow(path("shelf"), reuse=false)
+  view:
+    column gap=8:
+      input value=draft input=edit submit=add aria-label="Title"
+      button "Add" press=add
+      button "New window" press=another
+      list virtualized=true height=300 estimated-item-height=32:
+        for book in books:
+          row height=32:
+            text book.title
+```
+
+Press New window and add a book in either window. Both lists show it once it is saved. Each window keeps its own draft and its own place in the app.
+
+- Edits are saved one at a time, and those of one window in the order it made them. Two windows can show the same record, so change it with [`set`](../data.md#change-records), which leaves the other fields as another window saved them.
+- A window that closes saves its edits first. The last one closes the store.
+- If the store fails, every window shows it: [`failed(books)`](../data.md#read-records) becomes true.
+- Each window runs its own copy of `app.ts`, [compiled app code](../compiled-app-code.md) and [modules](../windows.md#use-native-modules-in-several-windows).
+- `exact check linux` refuses `openWindow` in an app with an account, and in one with a collection and a route guard, because a sign-out reaches only the window that asks for it.
 
 ## Show a sidebar
 
@@ -617,7 +692,7 @@ component App:
 - `load` runs once each time the page has loaded. It does not run for a page that the server answers with an error, such as 404.
 - A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). It also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). To choose the pages that a web page can open, also on other sites, [decide in its `navigate` action](../contract-grammar.md#decide-where-a-web-page-goes). A page saves no file and reads no file of the computer.
 - `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module, reminders or `copyText` needs no other presenter, because `exact build` compiles its window.
-- In `openURL(url, id)`, the `id` names the element that receives `opened` or `failed`. Linux cannot report that result, so `exact check linux` refuses the two-argument call. For a Help button, call `openURL("https://photos.example.com/help")`. To [open a route in another window of your app](../windows.md), use `openWindow(path("help"))` with a route named `help`.
+- In `openURL(url, id)`, the `id` names the element that receives `opened` or `failed`. Linux cannot report that result, so `exact check linux` refuses the two-argument call. For a Help button, call `openURL("https://photos.example.com/help")`. To [open a route in another window of your app](../windows.md), use `openWindow(path("help"))` or `link "Help" href="/help" window="new"` with a route named `help`.
 - A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
 - Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.
@@ -854,43 +929,14 @@ With that renderer, the pictures in a window share 256 MiB of decoded pixels, wh
 
 Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. When a file is missing or too large, the `error` action runs and `exact dev linux` prints the reason.
 
-**Use your own decoder on Linux.** If the computer cannot read a format, the Rust provider can decode the original file directly. For example, a photo library can save a decrypted HEIC under `data_dir()` and return its address. Linux tries the installed codec first. The module can then use a crate to read the photo without writing a second file as PNG. The same decoder reads [pictures from the web, from the package and from chosen files](#show-heic-and-avif-photos).
+For a shared operation, use a [compiled provider](../rust.md#share-an-operation-between-apps).
+Picture decoding uses a separate hook on the host adapter.
 
-Here is a small format to try with the page above. Every file contains the three bytes `DOT` and describes a blue picture of 4000 by 3000 pixels. Put this in `modules/snapshots/rust/lib.rs` and set the image’s `width=100 height=100`.
-
-```rust
-use super::api::{Context, Operations, StillArgs};
-
-#[derive(Default)]
-pub struct Provider;
-
-impl Operations for Provider {
-    fn still(&mut self, context: &Context, _: StillArgs) -> Result<String, String> {
-        let dir = context.data_dir()?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("blue.dot"), b"DOT").map_err(|e| e.to_string())?;
-        Ok("app:/data/modules/snapshots/blue.dot".into())
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows", target_family = "wasm"))]
-    const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, (width, height)| {
-        use super::api::picture::Srgb;
-        if file != b"DOT" {
-            return None;
-        }
-        let width = width.clamp(1, 4000);
-        let height = height.clamp(1, 3000);
-        let rgba = [0, 0, 255, 255].repeat((width * height) as usize);
-        Some(Ok(Srgb { natural: (4000, 3000), width, height, rgba }))
-    });
-}
-```
-
-Linux and [Windows](windows.md#use-a-rust-crate) have `IMAGE_DECODER` and `api::picture`. The `#[cfg]` lets the same `rust/lib.rs` compile for the app's other platforms. On the web, [one line in the module's `web` folder](../../../@main/modules/AUTHORING.md#use-the-rust-decoder-on-the-web) uses this decoder.
-
-The first picture that needs the decoder loads the module's library, also before the page has called the module. A file under a module's folder goes only to that module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. The image’s `error` action gets the reason. A panic, a wrong buffer length or a library that does not load also runs the `error` action.
-
-The target is the box in device pixels, or `u32::MAX` on both axes for original size. It is 2048 on both axes while the page does not know the box yet, as with `height="auto"`, and always with the uniform renderer. A decoder can return fewer pixels than the target. When the box outgrows the target and the original has more pixels, the worker asks again. Return the whole upright picture, with four bytes per pixel in RGBA order, straight alpha and sRGB colour, top row first. Give the original upright dimensions in `natural` so that fit and layout use the right proportions. Two images of the same address share one result. The example uses 40,000 bytes of the window’s pixel budget.
+**Use your own decoder on Linux.** Export [`decodeImage`](../rust.md#decode-a-picture-in-compiled-code)
+from the module that saves the picture. Linux tries installed codecs first.
+The image worker also reads web, packaged and chosen files. Images of one
+address share a result. The target is the box in device pixels, or 2048 on
+each axis while the size is unknown. A larger box can request more detail.
 
 ## Show HEIC and AVIF photos
 
@@ -905,7 +951,7 @@ Not every computer has them, but an app can bring a decoder of its own, as descr
 
 A photo can have 8 MiB and 16 megapixels. When the computer decodes it, its longer side is reduced to 1024 pixels, or to 2048 pixels when it comes from the app's package. A decoder of the app gets [the size of the box](#show-a-picture-that-a-module-saved) instead. The place on the page keeps the proportions and the size of the original. To show a photo on every computer, package a JPEG, PNG or WebP.
 
-**Read these photos with a decoder of the app.** Set [`IMAGE_DECODER`](#show-a-picture-that-a-module-saved) in the Rust provider of a module whose function the page uses. Linux then asks it for each photo that the computer cannot read. The page names the photo as usual:
+**Read these photos with a decoder of the app.** Set [`decodeImage`](../rust.md#decode-a-picture-in-compiled-code) in the Rust provider of a module whose function the page uses. Linux then asks it for each photo that the computer cannot read. The page names the photo as usual:
 
 ```contract
 use still from "local/snapshots"

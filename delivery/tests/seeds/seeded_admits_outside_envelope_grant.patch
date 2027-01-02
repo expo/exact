@@ -1,12 +1,12 @@
 --- a/delivery/src/lib.rs
 +++ b/delivery/src/lib.rs
-@@ -488,9 +488,6 @@
+@@ -502,9 +502,6 @@
              manifest.plan_format
          )));
      }
 -    if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
 -        return Err(Error::Envelope(format!("grant {grant}")));
 -    }
-     let mut missing =
-         missing_capabilities(&manifest.linked_capabilities, &envelope.linked_capabilities)
-             .map_err(|what| {
+     #[cfg(feature = "android-pictures")]
+     let android =
+         envelope.target == "android-arm64" || envelope.linked_capabilities.contains(ANDROID_HOST);

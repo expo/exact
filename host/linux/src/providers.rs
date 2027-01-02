@@ -126,9 +126,6 @@ pub trait Service: Send {
 pub struct Package {
     pub(crate) schema: ModuleSchema,
     pub(crate) open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
-    /// The path and the build of a library that has a decoder for pictures. On Windows any
-    /// library is here, and the program names those with a decoder.
-    pub(crate) library: Option<(PathBuf, u64)>,
 }
 
 impl Package {
@@ -140,7 +137,6 @@ impl Package {
         Ok(Self {
             schema,
             open: Box::new(open),
-            library: None,
         })
     }
 }
@@ -154,7 +150,6 @@ mod arrays;
 #[cfg(feature = "app-code")]
 mod compiled;
 mod later;
-mod library;
 #[cfg(feature = "login-item")]
 pub(crate) mod login;
 #[cfg(feature = "nearby")]
@@ -167,10 +162,15 @@ pub use notifications::allowed;
 mod portal_tests;
 #[cfg(feature = "reminders")]
 pub(crate) mod reminders;
-#[cfg(all(feature = "notifications", feature = "commands"))]
+#[cfg(any(
+    all(feature = "notifications", feature = "commands"),
+    all(feature = "reminders", feature = "app-windows")
+))]
 mod shared;
 #[cfg(feature = "reminder-clicks")]
 pub use reminders::Opener;
+#[cfg(all(feature = "reminders", feature = "app-windows"))]
+pub use shared::SharedPackage;
 #[cfg(feature = "reminders")]
 pub mod schedule;
 #[cfg(feature = "script-worker")]
@@ -187,8 +187,6 @@ pub use stream::Sender;
 
 struct Export {
     folders: Option<Arc<Folders>>,
-    #[cfg(feature = "provider-images")]
-    decoder: Option<Arc<library::Decoder>>,
     package: String,
     operation: String,
     access: LinuxAccess,
@@ -752,12 +750,7 @@ impl Services {
         let mut methods = BTreeMap::new();
         let mut workers = BTreeMap::new();
         let mut schemas = Vec::new();
-        for Package {
-            mut schema,
-            open,
-            library: _library,
-        } in packages
-        {
+        for Package { mut schema, open } in packages {
             let package = &schema.package_id;
             let access = match target {
                 Target::Linux => linux_access(&schema)?,
@@ -795,8 +788,6 @@ impl Services {
             } else {
                 None
             };
-            #[cfg(feature = "provider-images")]
-            let decoder = _library.map(|library| Arc::new(library::Decoder::new(library)));
             if workers.contains_key(package) {
                 return Err(format!("invalid module {package}"));
             }
@@ -833,8 +824,6 @@ impl Services {
                     source.to_string(),
                     Export {
                         folders: folders.clone(),
-                        #[cfg(feature = "provider-images")]
-                        decoder: decoder.clone(),
                         package: package.clone(),
                         operation: op.name.clone(),
                         access,
@@ -927,7 +916,7 @@ impl Services {
                 exports,
                 workers: Mutex::new(workers),
                 #[cfg(feature = "reminders")]
-                reminders: reminders::Delivery::link(plan)?,
+                reminders: reminders::Delivery::link(plan, target)?,
             }),
             #[cfg(feature = "reminders")]
             reminders: Vec::new(),
@@ -1013,7 +1002,7 @@ impl Gate {
             job.context.clicks = self.reminders.as_ref().is_some_and(|d| d.clicks);
             #[cfg(feature = "reminder-clicks")]
             {
-                job.context.opener = Some(Opener::to(answer.mailbox()));
+                job.context.opener = Some(self.opener(Arc::downgrade(answer.mailbox())));
             }
         }
         job.context.output = line.clone().map(|line| {

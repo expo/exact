@@ -602,7 +602,7 @@ book! {
         }
     }
 
-    #[cfg(any(not(exact_core_product), exact_push_wakes))]
+    #[cfg(any(not(exact_core_product), exact_push_wakes, exact_data_actor))]
     fn send_count(&self) -> u64 {
         self.sent
     }
@@ -623,6 +623,54 @@ book! {
     #[cfg(any(not(exact_core_product), exact_push_wakes))]
     fn inherit_wake(&mut self, root: u64, before: u64) {
         self.update_wakes(Some((root, before)));
+    }
+
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    fn old_actor_send(
+        &self,
+        index: &mut usize,
+        through: u64,
+        actor: &dyn Fn(exact_plan::StrId) -> bool,
+    ) -> Option<(Capability, exact_plan::StrId)> {
+        // A failure can release the next send in this same queue. Leave the
+        // cursor here until every earlier send in the row has ended.
+        while let Some(row) = self.mutations.get(*index) {
+            for &(cap, id) in &row.active {
+                if id.accepted > through {
+                    continue;
+                }
+                if let Some(Target::Mutation { source, fetch: None, .. }) = self.target(cap) {
+                    if actor(source) {
+                        return Some((cap, source));
+                    }
+                }
+            }
+            *index += 1;
+        }
+        None
+    }
+
+    #[cfg(exact_fenced_sends)]
+    fn fence_sends(&mut self, plan: &Plan, door: &mut exact_core::door::CompletionDoor) -> Vec<usize> {
+        self.withdraw_sends(plan, door)
+    }
+
+    #[cfg(exact_fenced_sends)]
+    fn armed_send(&self, row: usize) -> Option<Due> {
+        self.mutations.get(row)?.armed.map(|(_, due)| due)
+    }
+
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    fn actor_send(&self, cap: Capability) -> Option<u64> {
+        let Target::Mutation { index, .. } = self.target(cap)? else { return None };
+        self.mutations[index].active.iter().find(|(c, _)| *c == cap).map(|(_, id)| id.accepted)
+    }
+
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    fn dispatch_actor(&mut self, cap: Capability) -> bool {
+        let Some(Target::Mutation { index, .. }) = self.target(cap) else { return false };
+        self.mutations[index].active.iter_mut().find(|(c, _)| *c == cap)
+            .is_some_and(|(_, id)| !core::mem::replace(&mut id.dispatched, true))
     }
 
     /// The ticket of the next request.
@@ -691,6 +739,7 @@ book! {
     #[cfg(exact_live_reads)]
     fn ask_feed(
         &mut self,
+        plan: &Plan,
         index: usize,
         work: Option<Work>,
         now: f64,
@@ -711,8 +760,7 @@ book! {
         }
         let (mut work, mut held) = (work, false);
         if let Some(Work::Http(work)) = &mut work {
-            let origin = |i: usize| self.resources[i].fetch.as_ref().map(|(row, _)| row.origin);
-            let tag = self.feeds.tag(index, |i| origin(i) == origin(index));
+            let tag = self.feeds.tag(index, |i| feeds::same_server(plan, &self.resources, i, index));
             #[cfg(exact_timeouts)]
             let tag = tag.filter(|_| work.timeout.is_none_or(|limit| limit >= feeds::LIMIT_MS));
             if let Some(tag) = tag {
@@ -753,10 +801,10 @@ book! {
     }
 
     #[cfg(exact_live_reads)]
-    fn feed_heard(&mut self, index: usize, heard: feeds::Heard<'_>, shared: bool, now: f64) {
+    fn feed_heard(&mut self, plan: &Plan, index: usize, heard: feeds::Heard<'_>, shared: bool, now: f64) {
         if matches!(heard, feeds::Heard::Answer(..)) {
-            let origin = |i: usize| self.resources[i].fetch.as_ref().map(|(row, _)| row.origin);
-            (self.feeds).answered(index, |i| origin(i) == origin(index), now);
+            let same = |i| feeds::same_server(plan, &self.resources, i, index);
+            self.feeds.answered(index, same, now);
         }
         // Settling the reply can close the resource or ask it something else.
         let held = &self.resources[index].held;
@@ -1257,7 +1305,7 @@ book! {
                         return;
                     }
                 }
-                if CALLS { row.reset_stream(); }
+                if CALLS || ACTORS { row.reset_stream(); }
                 row.held.active = None;
             }
             Target::Member { family, id } => {

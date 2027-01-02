@@ -45,6 +45,9 @@ pub struct Shell {
     pub kind: WindowKind,
     /// Where the last place of a framed window is kept.
     pub place: Option<std::path::PathBuf>,
+    /// What the window comes back with, in an app with a `restore` state.
+    #[cfg(feature = "app-windows")]
+    pub record: Option<display::returns::Record>,
     /// Hide the window where another app's would close.
     #[cfg(feature = "resident")]
     pub keep: bool,
@@ -65,18 +68,37 @@ impl<C: crate::Sources> super::App<C> {
 }
 
 /// Names the window from another thread. A closed window ignores each request.
-#[derive(Clone, Copy)]
-pub struct Window(usize);
+#[derive(Clone)]
+pub struct Window {
+    handle: usize,
+    #[cfg(feature = "app-windows")]
+    windows: Option<crate::app_windows::AppWindows>,
+}
 
 impl Window {
     pub(super) fn new(handle: usize) -> Self {
-        Self(handle)
+        Self {
+            handle,
+            #[cfg(feature = "app-windows")]
+            windows: None,
+        }
+    }
+
+    /// Speak for every window of the app.
+    #[cfg(feature = "app-windows")]
+    pub(super) fn among(mut self, windows: Option<crate::app_windows::AppWindows>) -> Self {
+        self.windows = windows;
+        self
     }
 
     /// Ask as the close button does, so the page can decline. This also ends an app
     /// that keeps running: Windows leaves the first number of `WM_CLOSE` at zero.
     pub fn close(self) {
-        unsafe { PostMessageW(self.0 as HWND, WM_CLOSE, 1, 0) };
+        #[cfg(feature = "app-windows")]
+        if let Some(windows) = self.windows {
+            return windows.close();
+        }
+        unsafe { PostMessageW(self.handle as HWND, WM_CLOSE, 1, 0) };
     }
 }
 
@@ -438,35 +460,7 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
             return None;
         }
         WM_MOUSEMOVE => {
-            #[cfg(feature = "pointers")]
-            let before = port.moved.press.borrow().dragged;
-            #[cfg(feature = "pointers")]
-            const MK_LBUTTON: usize = 0x0001;
-            let motion = Motion {
-                at: (x, y),
-                #[cfg(feature = "pointers")]
-                held: super::message_keys(),
-                #[cfg(feature = "pointers")]
-                button: if w & MK_LBUTTON != 0 {
-                    let dpi = port.targets.look.dpi(hwnd);
-                    let mut press = port.moved.press.borrow_mut();
-                    press.travel((x, y), dpi, w, sent())
-                } else {
-                    crate::Button::Up.with_buttons(crate::turns::other_buttons(w))
-                },
-            };
-            if let Some(slot) = port.moved.keep(motion) {
-                let mut event = port.targets.capture(Input::Tick);
-                event.moved = Some(slot.clone());
-                if port.tx.try_send(event).is_err() {
-                    slot.lock().unwrap().take();
-                }
-            }
-            // The first move of a drag decides its direction, so no later one replaces it.
-            #[cfg(feature = "pointers")]
-            if port.moved.press.borrow().dragged != before {
-                port.moved.part();
-            }
+            follow(port, (x, y), w);
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
@@ -479,21 +473,8 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
             port.moved.part();
             #[cfg(feature = "pointers")]
             match message {
-                WM_LBUTTONDOWN => {
-                    port.moved.press.replace(Press::new((x, y), sent()));
-                }
-                WM_LBUTTONUP => {
-                    let dpi = port.targets.look.dpi(hwnd);
-                    let mut press = port.moved.press.borrow_mut();
-                    let before = press.dragged;
-                    let button = press.travel((x, y), dpi, w, sent());
-                    let begins = press.dragged && !before;
-                    drop(press);
-                    // The release can be the first message from its place.
-                    if begins {
-                        post(Input::MouseMove(x, y, super::message_keys(), button));
-                    }
-                }
+                WM_LBUTTONDOWN => begin(port, (x, y)),
+                WM_LBUTTONUP => lift(port, (x, y), w),
                 _ => (),
             }
             return None;
@@ -530,6 +511,64 @@ pub(super) unsafe fn handle(port: &Port, message: u32, w: usize, l: isize) -> Op
         _ => return None,
     }
     Some(0)
+}
+
+/// Tell the page where the pointer moved to, in the window.
+pub(super) unsafe fn follow(port: &Port, at: (i32, i32), flags: usize) {
+    #[cfg(feature = "pointers")]
+    let before = port.moved.press.borrow().dragged;
+    #[cfg(feature = "pointers")]
+    const MK_LBUTTON: usize = 0x0001;
+    #[cfg(not(feature = "pointers"))]
+    let _ = flags;
+    let motion = Motion {
+        at,
+        #[cfg(feature = "pointers")]
+        held: super::message_keys(),
+        #[cfg(feature = "pointers")]
+        button: if flags & MK_LBUTTON != 0 {
+            let dpi = port.targets.look.dpi(port.hwnd);
+            let mut press = port.moved.press.borrow_mut();
+            press.travel(at, dpi, flags, sent())
+        } else {
+            crate::Button::Up.with_buttons(crate::turns::other_buttons(flags))
+        },
+    };
+    if let Some(slot) = port.moved.keep(motion) {
+        let mut event = port.targets.capture(Input::Tick);
+        event.moved = Some(slot.clone());
+        if port.tx.try_send(event).is_err() {
+            slot.lock().unwrap().take();
+        }
+    }
+    // The first move of a drag decides its direction, so no later one replaces it.
+    #[cfg(feature = "pointers")]
+    if port.moved.press.borrow().dragged != before {
+        port.moved.part();
+    }
+}
+
+/// Measure the drag of a press that begins here.
+#[cfg(feature = "pointers")]
+pub(super) unsafe fn begin(port: &Port, at: (i32, i32)) {
+    port.moved.part();
+    port.moved.press.replace(Press::new(at, sent()));
+}
+
+/// Tell the page of a drag whose first message is its release.
+#[cfg(feature = "pointers")]
+pub(super) unsafe fn lift(port: &Port, (x, y): (i32, i32), flags: usize) {
+    port.moved.part();
+    let dpi = port.targets.look.dpi(port.hwnd);
+    let mut press = port.moved.press.borrow_mut();
+    let before = press.dragged;
+    let button = press.travel((x, y), dpi, flags, sent());
+    let begins = press.dragged && !before;
+    drop(press);
+    if begins {
+        let moved = Input::MouseMove(x, y, super::message_keys(), button);
+        let _ = port.tx.try_send(port.targets.capture(moved));
+    }
 }
 
 #[cfg(test)]
@@ -596,6 +635,8 @@ mod tests {
                 minimum: (100., 100.),
             },
             place: Some(place),
+            #[cfg(feature = "app-windows")]
+            record: None,
             keep: true,
             #[cfg(feature = "hints")]
             hints: [None; 2],

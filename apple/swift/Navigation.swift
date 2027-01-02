@@ -6,6 +6,12 @@ import UIKit
   }
 }
 
+@inline(__always) private func returnToRouteRow(
+  _: some UIView, _: UIViewController, _: UIViewControllerTransitionCoordinator?
+) {}
+
+@inline(__always) private func syncRouteRows(_: some UIView) {}
+
 @inline(__always) private func finishSheetSelection(
   _: some UIView, blocked: @autoclosure () -> Bool
 ) {}
@@ -145,9 +151,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       let nav =
         entry.column > 0 ? splitColumnNav(entry.outlet, entry.column) : navigation[entry.outlet]
       let page = controllers[entry.visit] ?? nav?.topViewController
-      // A freshly covered entry has no bounds until UIKit presents it.
-      let front = page?.navigationController?.topViewController?.viewIfLoaded
-      let guide = page?.view.bounds.isEmpty == true ? front ?? page?.view : page?.view
+      // A covered page keeps its previous safe area until UIKit shows it again.
+      let stack = page?.navigationController ?? (entry.modal_group == 0 ? nav : nil)
+      let guide = stack?.topViewController?.viewIfLoaded ?? page?.view
       return guide?.safeAreaLayoutGuide.layoutFrame ?? bounds
     #endif
   }
@@ -285,6 +291,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     for visit in Array(controllers.keys) where !liveVisits.contains(visit) {
       controllers.removeValue(forKey: visit)
     }
+    syncRouteRows(self)
   }
   func hostViewController(for view: UIView? = nil) -> UIViewController? {
     sequence(first: (view ?? self) as UIResponder, next: \.next).first { $0 is UIViewController }
@@ -598,6 +605,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
     // A displacement retries the presentation before calling onSettled.
     guard retired else { return }
+    syncRouteRows(self)
     guard modals.needsEntryReconcile else { return presentWaitingModals() }
     modals.needsEntryReconcile = false
     reconcileEntriesWithoutAnimation()
@@ -623,6 +631,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     installing = true
     defer { installing = false }
     presentModals(desired, animateTransitions: animate)
+    syncRouteRows(self)
     if transitionView == nil && requested && snapshot?.header.whole == 0 && waiting() {
       modals.pendingAnimated = true
     }
@@ -945,7 +954,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         #if DEVELOPMENT && OBSERVATION
           if countCoverWork { operationWork["placed-outlets", default: 0] += 1 }
         #endif
-        var chrome = nav.navigationBar.frame.maxY + bottom
+        var chrome = (nav.isNavigationBarHidden ? 0 : nav.navigationBar.frame.maxY) + bottom
         #if VIEWPORT
           func readCover() -> Bool {
             #if DEVELOPMENT && OBSERVATION
@@ -1030,11 +1039,12 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             if content.isOpaque == clear { content.isOpaque = !clear }
           }
         } else {
-          target = nav.view.superview ?? target
+          if let held = nav.view.superview, held.isDescendant(of: self) { target = held }
         }
       #else
-        let target = placed?.0 ?? self
+        var target = placed?.0 ?? self
       #endif
+      if placed != nil, let own = views[outlet] { target = own }
       let inserting = nav.view.superview !== target
       if inserting || !tabbedDelta { orderParents.insert(ObjectIdentifier(target)) }
       if inserting {
@@ -1079,11 +1089,13 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             }
           #endif
         }
-        guard let nav = navigation[id], !tabBarOwnsOutletHook(self, id) else { continue }
-        if splitColumnCount(id) > 1 {
+        // What stands after the pages in the outlet, like a message, is drawn over them.
+        let outlet = entryByNode[id]?.outlet ?? id
+        guard let nav = navigation[outlet], !tabBarOwnsOutletHook(self, outlet) else { continue }
+        if splitColumnCount(outlet) > 1 {
           guard orderParents.contains(ObjectIdentifier(self)) else { continue }
           if nav.view.superview === self { bringSubviewToFront(nav.view) }
-          for sec in splitColumnNavs() where splitColumnOwner(sec)?.outlet == id {
+          for sec in splitColumnNavs() where splitColumnOwner(sec)?.outlet == outlet {
             let container = columnContainer(sec)
             container.view.superview?.bringSubviewToFront(container.view)
           }
@@ -1195,7 +1207,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       postedPops[id] = nil
     }
     let stack = installing ? nil : popStack(nav)
-    historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
+    let history = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
+    historyPops[id] = history
+    // A history jump can still be refused at didShow. Wait for its published stack.
+    if history == nil { returnToRouteRow(self, page, change) }
     followShownPage(self, nav, page)
     VoiceOverPlace.keep(nav)
     #if NAV_CHROME

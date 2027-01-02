@@ -75,6 +75,9 @@ pub(super) fn check_standalone(
     if let Some((manifest, _)) = map.admitted_manifest().filter(|_| host == "ios") {
         use exact_apple_stamp::{plist, SdkTarget};
         use exact_apple_tool::build::extensions;
+        if request.verb == "build" {
+            manifest.admit_watch_build()?;
+        }
         let has_products = manifest.json.pointer("/host/ios/extensions").is_some();
         if has_products && !source_ios {
             return Err(format!("host.ios.extensions needs a standalone iOS build. Omit host packs. {STANDALONE_BUILD}"));
@@ -126,7 +129,7 @@ pub(super) fn check_standalone(
         }
     }
     use exact_apple_tool::build::app_code;
-    if app_code::file(root).is_some() {
+    if app_code::file(root, exact_library_build::Host::for_target(Some(host))).is_some() {
         if host == "ios" {
             let lang = app_code::detect_all_for(root, app_code::Host::Ios)?[0].0;
             if !source_ios {
@@ -194,6 +197,7 @@ pub(super) fn check_standalone(
                         && (m.json.get("auth").is_some()
                             || m.json.get("event_streams").is_some()
                             || m.launch_needs_standalone()
+                            || m.handles_background_url_sessions()
                             || m.maps_spotlight()
                             || lists(m, "widgets")
                             || lists(m, "live_activities")
@@ -221,6 +225,10 @@ pub(super) fn check_standalone(
             ("live_activities", lists(manifest, "live_activities")),
             ("host.ios.widgetBundle", bundle(manifest)),
             ("background_tasks", manifest.launch_needs_standalone()),
+            (
+                exact_module_schema::local::BACKGROUND_URL_SESSION,
+                manifest.handles_background_url_sessions(),
+            ),
             (
                 exact_module_schema::local::SPOTLIGHT,
                 manifest.maps_spotlight(),
@@ -259,21 +267,25 @@ pub(super) fn check_standalone(
         {
             return Err("Android dataActor requires a standalone APK. Run `exact build android` from a source checkout on macOS or Linux without a host pack or the Play profile, or remove dataActor from app.json.".into());
         }
-        exact_apple_tool::build::actor::check_android_module(plan, map, release)?;
+        let module = exact_apple_tool::build::actor::check_android_module(plan, map, release)?;
+        if let Some(module) = module {
+            exact_android_tool::data_actor::admit(root, &module, !release)?;
+        }
     } else if host != "linux" {
         let mac_release =
             host == "macos" && release && (direct || profile.eq_ignore_ascii_case("app-store"));
-        manifest.admit_data_actor(standalone, mac_release || !release && direct)?;
+        let ios_profile = host == "ios" && source_ios;
+        manifest.admit_data_actor(standalone, mac_release || ios_profile || !release && direct)?;
     }
     manifest
         .admit_frame_health_host(host == "ios" && direct_source_ios)
         .map_err(|why| format!("{why} {STANDALONE_BUILD}"))?;
     if host == "ios" {
         let windows_build = cfg!(windows) && request.verb == "build";
-        if !windows_build && !release {
+        if !windows_build && !release && direct {
             exact_apple_stamp::classify::standalone_sdk(arg("sdk"), device_build)?;
         }
-        let actor = !release && !manifest.data_actor().is_empty();
+        let actor = !manifest.data_actor().is_empty();
         // Collection checks skip `app_module`. Check their compiled grants here too.
         let check_collection = request.verb == "check" && map.collection_source().is_some();
         let kept = keeps

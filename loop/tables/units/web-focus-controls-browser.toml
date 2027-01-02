@@ -11,10 +11,15 @@ gate = false
 package = "exact-static-web"
 
 paths = [
+    "engine/core-engine/tests/contract/window-keys.contract",
+    "engine/core-engine/tests/contract/window-keys.txt",
     "apps/hello",
     "apps/web-fixture/dialog-command",
     "cli",
     "engine/core-engine/tests/contract/choice-keys.json",
+    "engine/core-engine/tests/contract/nested_press.contract",
+    "host/linux/tests/desktop/items.contract",
+    "host/linux/tests/desktop/items.json",
     "web/src",
     "web/tests/focus-controls-browser.test.mjs",
     "web/tests/focus-controls.mjs",
@@ -25,9 +30,12 @@ paths = [
     "web/tests/fixtures/dialog-shared-button.contract",
     "web/tests/support/browser.mjs",
     "web/tests/support/dialog-regressions.mjs",
+    "web/tests/support/group-keys.mjs",
+    "web/tests/support/published-pages.mjs",
     "web/tests/support/published-rows.mjs",
     "web/tests/support/scroll-commands.mjs",
     "web/tests/support/selection-regressions.mjs",
+    "web/tests/support/windowed-listbox.mjs",
     "tools/browser",
     "package.json",
     "bun.lock",

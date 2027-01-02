@@ -88,6 +88,10 @@ fn corpus_missing_tools_refusal_names_tool_directory() {
     let msg = err.to_string();
     assert!(msg.contains(TOOLS_DIR_ENV), "{msg}");
     assert!(msg.contains("bin/esbuild"), "{msg}");
+    assert!(
+        msg.contains("https://exact.expo.dev/docs/start#typescript-tools"),
+        "{msg}"
+    );
     assert!(!msg.contains("toolchain install"), "{msg}");
 }
 
@@ -706,7 +710,9 @@ fn corpus_public_fields_and_standard_methods_compile_to_ibex() {
 class Title { label = "Today"; }
 export function countLetters(text: string): number {
     const parent = new Title();
-    const words = text.replaceAll("-", " ").split(" ");
+    const options: ErrorOptions = { cause: text };
+    const error = new Error("Invalid title", options);
+    const words = String(error.cause).replaceAll("-", " ").split(" ");
     return Object.hasOwn(parent, "label") ? words.findLast(word => word.length > 0)?.length ?? 0 : 0;
 }"#;
     with_source(dir.path(), source, |req| {
@@ -879,7 +885,7 @@ export async function load(): Promise<number> {
     let call = r#"fetch("https://api.example.test").length"#;
     let actor = source.replace(
         call,
-        r#"(await fetch("https://api.example.test", {})).status"#,
+        r#"(await fetch("https://api.example.test", {exactTimeout: 5000})).status"#,
     );
     assert_ne!(actor, source);
     std::fs::write(&entry, actor).unwrap();
@@ -917,6 +923,96 @@ export async function load(): Promise<number> {
             "export const grants = 'secret.keep test';\n{plain}"
         ))
     );
+}
+
+#[test]
+fn seeded_the_manifest_says_whether_the_actor_calls_a_module() {
+    if resolve_tools_or_skip("actor_modules").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = app.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["local/probe"]}"#,
+    );
+    write(
+        "modules/probe/module.contract",
+        "module:\n  async read(label: string) -> string\n",
+    );
+    let build = |first: &str, notes: &str, actor: &[&str]| {
+        write(
+            "app.ts",
+            &format!(
+                r#"import {{ read }} from "local/probe";
+const first = {first};
+async function shared(): Promise<string> {{ return read({{ label: "shared" }}) }}
+export async function notes(): Promise<string> {{ return {notes} }}
+export async function ask(): Promise<string> {{ return (await first) + await shared() }}"#
+            ),
+        );
+        let [_, manifest, _] = driver_output(serde_json::json!({
+            "app_dir": app.path(),
+            "contract_dts": "export interface TypeScriptSources { notes(): Promise<string>; ask(): Promise<string> }",
+            "sources": ["notes", "ask"], "dev": false, "skip_typecheck": false,
+            "actor": true, "actor_native": true, "actor_sources": actor
+        }))
+        .unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&manifest.unwrap()).unwrap();
+        let exports = manifest["exports"].as_array().unwrap();
+        assert!(exports.iter().any(|name| name == "__exactLocalPump"));
+        manifest["actor_modules"].as_bool()
+    };
+    let (idle, calls) = (r#""""#, r#"read({ label: "first" })"#);
+    assert_eq!(build(idle, idle, &["notes"]), Some(false));
+    assert_eq!(build(idle, "shared()", &["notes"]), Some(true));
+    // The actor runs the initializer too.
+    assert_eq!(build(calls, idle, &["notes"]), Some(true));
+    assert_eq!(build(idle, idle, &["notes", "ask"]), Some(true));
+    assert_eq!(build(idle, idle, &[]), None);
+}
+
+#[test]
+fn seeded_naming_the_actor_sources_adds_no_refusal() {
+    if resolve_tools_or_skip("missing_actor_source").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = app.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["local/probe"]}"#,
+    );
+    write(
+        "modules/probe/module.contract",
+        "module:\n  async read(label: string) -> string\n",
+    );
+    write(
+        "app.ts",
+        r#"import { read } from "local/probe";
+export async function ask(): Promise<string> { return read({ label: "ask" }) }"#,
+    );
+    let build = |types: &str, sources: &[&str], actor: &[&str]| {
+        driver_output(serde_json::json!({
+            "app_dir": app.path(),
+            "contract_dts": format!("export interface TypeScriptSources {{ {types} }}"),
+            "sources": sources, "dev": false, "skip_typecheck": false,
+            "actor": true, "actor_native": true, "actor_sources": actor
+        }))
+    };
+    let ask = "ask(): Promise<string>";
+    build(ask, &["ask"], &["notes"]).unwrap();
+    let both = format!("{ask}; notes(): Promise<string>");
+    let refusal = |actor: &[&str]| build(&both, &["ask", "notes"], actor).unwrap_err();
+    assert_eq!(refusal(&["notes"]), refusal(&[]));
 }
 
 #[test]

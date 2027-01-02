@@ -60,9 +60,10 @@ the variant's app id.
   under `host.ios.v1` and `exact.module.v1` (see
   [Sign an iOS update](#sign-an-ios-update)). Do not declare these names
   yourself.
-- On macOS, build from source without a host pack, collections or bundled
-  HTML pages to include the validated file. The build adds the host
-  features it linked to the bundled file's `linked_capabilities`, under
+- On macOS, build from source without a host pack, account collections,
+  served collections or bundled HTML pages to include the validated file.
+  The build adds the host features it linked to the bundled file's
+  `linked_capabilities`, under
   `host.macos.v1` and `exact.module.v1` (see
   [Sign a Mac update](#sign-a-mac-update)). Do not declare these names
   yourself.
@@ -400,12 +401,23 @@ Stage the update to check its blobs and compatibility before publishing.
 Build the candidate from source with the same `delivery.json`. Take two
 parts of the manifest from the files at the top of the built app:
 
-- Copy `linked_capabilities` from its `delivery.json` unchanged.
+- Copy `linked_capabilities` from the candidate’s `delivery.json` unchanged.
+  Use the **shipped** `delivery.json` for `--bootstrap` when checking and
+  signing. If that build lacks a picture reader, `exact push --check`
+  omits the reader from the manifest it approves and checks that no file
+  needs it. Pass the reported `manifest_sha256` to `exact sign` with the
+  same candidate file. The signer makes the same omission and verifies
+  the digest before signing. If you sign with your own program, first
+  remove from `linked_capabilities` each picture reader (`pictures` and
+  `release_icons` in the list below) that the shipped `delivery.json` does
+  not name. The check then omits nothing, and the digest is that of your
+  file.
 - Copy every entry of its `delivery-assets.json` into the manifest's
   `assets`, beside `evolution.json`, and publish the files as blobs. The
   entries are `hello.plan` (`origin.plan` for an app with an origin
   collection) and `vectors.bin`, and `app.ibc` and `launch.exls` if the app
-  has them. An app downloads only the blobs it does not have.
+  has them. Add [pictures you want to replace](#update-a-picture) under
+  their own names. An app downloads only the blobs it does not have.
 
 `vectors.bin` holds the app's drawings. A plan names a drawing by its place
 in the app, so an element added above an `svg` changes the numbers, and each
@@ -418,6 +430,9 @@ records](#values-that-an-update-cannot-change).
 
 The list can also hold these names, which start with `host.ios.v1.`:
 
+- `host.ios.v1.pictures` for local pictures and `host.ios.v1.release_icons`
+  for files shown in native menus or tabs. A menu that shows pictures
+  also needs `host.ios.v1.menu_pictures`.
 - `host.ios.v1.vectors`, for an app with an `svg` or an icon drawn from a
   template. The installed app then refuses every update without a
   `vectors.bin`.
@@ -455,8 +470,8 @@ binary without it. Such a binary keeps the drawings it was built with, so pass
 the snapshot of its embedded generation as `--recovery`, also for a later
 update. The check cannot tell a world from a `canvas` that the app draws: leave
 out `host.ios.v1.worlds` only if no element above a `canvas` came or went. The
-check reads `hello.plan` only, so compare the parts of an app with an origin
-collection yourself.
+check reads both `hello.plan` and `origin.plan`. Use `--ios-build` to check
+the account collection against the app that opens it.
 
 ### Sign a Mac update
 
@@ -467,7 +482,15 @@ To change text and calculations later, [allow new expressions](#let-updates-use-
 before you ship. Keep the original `delivery.json`, or the one from
 [renewing its root](#renew-the-root), in the app source and save the shipped
 `.app`. If you keep just the build records, keep
-`Contents/Resources/delivery.json` and `Contents/Resources/plan.bin` together.
+`delivery.json` and the plan together from `Contents/Resources`. The plan is
+`origin.plan` for a device-local collection and `plan.bin` otherwise.
+
+For a local collection, keep the app ID, collection name, row shape, key
+and order. The signed update carries the collection declaration and view
+in one file, along with the matching drawings and any TypeScript bytecode.
+The installed app opens the same records after an update or a rollback.
+`deliveryCheck()` and `relaunch()` work as in an app without a collection.
+Ship a new binary for a change to the record layout.
 
 After editing Contract or TypeScript, run these commands from the app
 directory with a CLI built from source on a Mac. Here the shipped release
@@ -487,8 +510,9 @@ installed apps are too many renewals behind. Only the push looks at the key
 files, so only it notices one that is newer than `roots.json`.
 
 The check builds a private unsigned release. It compares the candidate's
-`linked_capabilities` with the shipped build and verifies the plan, drawings
-and any TypeScript bytecode against the candidate's asset list. To publish
+`linked_capabilities` with the shipped build and verifies the plan, drawings,
+[local pictures](#update-a-picture) and any TypeScript bytecode against
+the candidate's asset list. To publish
 only the bytes you checked, pass the reported digest with `--expect`.
 You can omit `macos` if `app.json` lists `host.macos`.
 
@@ -560,7 +584,7 @@ in `app.json` as in the shipped build.
 
 `exact push macos --against` applies the style rules of `exact check macos`
 and checks which values the shipped app can read before signing.
-For values that need generated code, it verifies the shipped `plan.bin`
+For values that need generated code, it verifies the shipped plan
 against the digest in `delivery.json` and compares the two plans' style cases.
 The prepared release check with `--bootstrap`, `--recovery` and `--candidate`
 verifies the Mac manifest and files. It leaves plan decoding pending.
@@ -648,6 +672,79 @@ APK that is newer than the published update, set `targets_seq_floor` in
 `delivery.json` to that update's sequence. The APK then refuses it and
 every earlier one, and waits for a higher sequence.
 
+### Update a picture
+
+An Android, iOS or standalone Mac app can replace a picture without changing
+its name. Put a PNG in `assets/mark.png` and use the same file on the page
+and in a menu. Use the exact `assets/mark.png` spelling in native menus
+and tabs. Page images also accept `./assets/mark.png`.
+
+```contract
+component App:
+  state picked = false
+  action pick:
+    picked = true
+  view:
+    column:
+      image "assets/mark.png" alt=""
+      button "Open" popovertarget="more"
+      column id="more" popover="auto" role="menu":
+        button press=pick popovertarget="more" popovertargetaction="hide":
+          image "assets/mark.png" alt=""
+          text "Choose"
+```
+
+Replace the PNG and build the candidate. For [iOS](#sign-an-ios-update),
+add `assets/mark.png` to the manifest's `assets`. Set `bytes` to the file's
+length and `sha256` to its digest as an array of 32 bytes. Publish the
+file at `blobs/<sha256>` using the digest in lowercase hexadecimal. For an
+SVG, include the rasters the build produced, such as
+`ExactImages/assets/mark.svg.png` and `ExactImages/assets/mark.svg.3x.png`.
+For [Android](#sign-an-android-update), take the PNG from the candidate
+APK at `assets/app_assets/mark.png`. Add it as `assets/mark.png` with
+the length and digest as above. For a new menu picture, change the second
+image in the example to `image "assets/menu.png" alt=""` and publish that
+file too. For `assets/mark.svg`, publish the baked `ExactImages/mark.svg.png`.
+Copy the candidate APK’s `linked_capabilities` from `delivery.json`. Each
+picture you supply needs its matching file binding, such as
+`host.android.v1.file:assets/mark.png#` followed by the first 16 hexadecimal
+digits of the file’s SHA-256 digest.
+The installed APK must list `host.android.v1.pictures`. Playback controls
+use the same files for cover art. Map markers, clipboard image writes and
+compiled code using the files service still read pictures from the APK.
+If the APK includes any of these readers, ship a new APK to add or
+replace a raster picture under `assets/`. The refusal names the picture
+and all affected readers.
+
+For a text change on an older APK, omit unchanged pictures and use the manifest digest
+from `exact push --check` when signing. Windows has no signed update target.
+
+On [Mac](#sign-a-mac-update), `exact push macos` includes the pictures
+from the candidate app.
+
+Run the publication check against the shipped build. If it names the
+picture and a missing reader, ship a new binary with that reader first.
+For a text change, keep the original picture beside the shipped plan.
+With `--against`, both hosts compare the file with the archived copy
+when the reader is missing. Mac publication leaves an identical file
+out of the update. For a prepared iOS update, leave it out of `assets`
+yourself.
+For a tab icon such as `` `assets/tabs/${name}.png` ``, replacing
+`assets/page.png` alone needs only the page reader. Replacing
+`assets/tabs/home.png` needs the icon reader too. If a computed source
+can name a local picture without an extension, the check looks at the
+file’s first bytes. An address that always starts with `https://` needs
+no local picture reader.
+
+The running release supplies each picture it lists. Leave out a name
+to use the file in the installed app. A failed read of a listed file
+never falls back to an older picture.
+
+Widgets and share extensions can run while the app is closed. They read
+pictures from their installed bundles. Ship a new binary to replace one,
+or bundle the alternatives up front and have the extension choose one
+from its input.
+
 ### Values that an update cannot change
 
 An iOS or Mac build writes the split widths, sheet stops, sheet sizes and
@@ -700,9 +797,9 @@ Use this workflow when a release operator has supplied all of the following.
   use a signed snapshot of the embedded generation.
 - `next/manifest.json` contains the proposed bundle manifest. Each generation
   has its own `blobs/<sha256>` files. Mobile manifests include `evolution.json`.
-  Mac manifests keep the shipped schema version and include `plan.bin`,
-  `vectors.bin` and any `app.ibc`. For Mac style checks, run
-  [`exact push macos --against`](#sign-a-mac-update) from source.
+  Mac manifests keep the shipped schema version and include `plan.bin`
+  (or `origin.plan` for a local collection), `vectors.bin` and any `app.ibc`.
+  For Mac style checks, run [`exact push macos --against`](#sign-a-mac-update) from source.
   Linux manifests list `app.exact` alone for next launch and also include
   the build's unchanged `evolution.json` for live updates.
 
@@ -744,9 +841,9 @@ a worker build, use `files["linked-expressions.json"].sha256` from the
 verified `input.json`. Calculating the digest from the record you are
 checking would let edits to the link record pass undetected.
 
-To check a standalone app before preparing an update, run this in the
-directory with `app.contract`. Point to the executable inside the archived
-app. Keep the bundled `delivery.json` beside the executable.
+To check a standalone view or an account collection before preparing an
+update, run this in the directory with `app.contract`. Point to the
+executable inside the archived app. Keep the bundled `delivery.json` beside the executable.
 
 ```sh
 exact push ios --check --against "$record_sha256:App.app/App"
@@ -786,10 +883,19 @@ verifies that it exports each function the plan calls. If the check names
 a missing function, compile `app.ts` with the updated plan and include the
 resulting `app.ibc` in the manifest. If the recovery release has no
 `app.ibc`, the check takes the functions that its plan calls as part of
-the installed binary. In a mixed app, only the installed
-binary knows which functions the compiled code supplies. It checks the
-remaining exports before selection. Use the bundled bootstrap, which can
-differ from the source file.
+the installed binary. Use the bundled bootstrap, which can differ from
+the source file.
+
+For an app that mixes compiled code and TypeScript, both checks use the
+build record to identify the functions in the binary. If the library
+supplies `caption` and the plan calls `caption()` and `heading()`, the
+script must export `heading`. A direct import from `exact:app` needs the
+same name and types in the installed library. Changing that library
+requires a new binary. If an older record omits the list of compiled
+functions, `ios_compiled.status` reads `not checked` for a plan with app
+calls. In a release set, `ios_compiled.routes` names the affected routes,
+even when another comparison refuses the update. Test the signed update
+on that build before publication.
 
 ```sh
 exact push --check --ios-build "$record_sha256:App.app/App" \
@@ -797,26 +903,35 @@ exact push --check --ios-build "$record_sha256:App.app/App" \
   --candidate next/manifest.json --json
 ```
 
-With `--ios-build`, the prepared check refuses an `app.ibc` that needs
-`exact:http` if the selected build lacks the TypeScript HTTP transport.
+Both checks refuse a script that needs `exact:http` if the selected build
+lacks the TypeScript HTTP transport.
 Remove the request or ship a new build. For an older record that omits
 this field, `ios_http.status` reads `not checked`. Test the signed update
 on that build before publication.
 
-Without `--ios-build`, the check cannot compare transports. It checks
+Without `--ios-build`, the prepared check cannot compare transports. It checks
 TypeScript exports for plans named `hello.plan` and `origin.plan` when
 TypeScript supplies all the sources. It does not establish that a plan
 named `origin.plan` has the collection format the app needs. Other
-`.plan` files are refused. A build with a record opens only `hello.plan`,
-so `--ios-build` also refuses `origin.plan`.
+`.plan` files are refused. With `--ios-build`, use `hello.plan` for a
+standalone view and `origin.plan` for an account collection. The account
+check opens the envelope and compares the view, registry entries and
+archive readers with those in the build. For example, an app that
+formats decimal numbers may lack the file size formatter. Build with
+`"expressions": "any"` to include it. Account views read style values
+dynamically, but a first numeric text transition still needs the
+`archive.numerals` reader. If an older record cannot establish support,
+`ios_kinds.status` reads `not checked` and the message names the reader.
 
 An installed app that loads TypeScript opens `app.ibc` from every update.
 Removing the last call from your source does not change that. The app
 quarantines an update without the file. Include the `app.ibc` of the
-earlier release. Its unused functions do no harm. With `--ios-build`, the
-check refuses a manifest without the file when the record says that the
-build loads TypeScript. Older records do not say it, and a check without
-`--ios-build` cannot know it.
+earlier release. Put it beside `app.contract` for the source check and
+include it in the update manifest. Both checks require the file when the
+record says the build loads TypeScript. Older records omit that fact.
+For a script that keeps secrets, both checks require
+`host.ios.v1.exact:secrets`. The source check reads the archived
+`delivery.json` and the prepared check reads the manifest.
 
 Run the check for each installed build. When the recorded keys match,
 `result.ios_expressions.status` reads `checked` and `result.ios_styles.status`
@@ -894,11 +1009,14 @@ Full `plan_decoding` stays `pending`.
 
 On iOS, macOS and Android, a build that bundles `delivery.json` checks for
 updates after the first frame and applies a staged release on the next
-launch without an app command.
+launch without an app command. On macOS it also
+[checks while the app stays open](#sign-a-mac-update).
 
-Before selecting an update, a standalone iOS view checks the verified
-`hello.plan` against its installed engine. An account collection skips
-that engine check. On either host, an app that loads TypeScript checks
+Before selecting an update, iOS checks the verified plan against the
+installed engine. A standalone view checks `hello.plan`. An account app
+checks the plan inside `origin.plan`. A refusal quarantines the release
+and leaves the current page and the next launch unchanged. An app that
+loads TypeScript also checks
 `app.ibc` against the staged plan. It loads the module without network or
 secret access and verifies each export that compiled code does not supply.
 It never calls those functions during the check. A build that uses

@@ -403,6 +403,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FAMILY_HEADINGS,
         SWIPE_GROUPS,
         BOTTOM_BAR,
+        FENCED_SENDS,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
@@ -449,23 +450,16 @@ pub fn enable_plan_updates(links: &mut String) {
             links.insert_str(header(true).len(), marker);
         }
     }
-    // A replacement can introduce a table even without any style bindings.
-    use exact_core_layout::{solver_link, FlexMode};
+    if !links.contains(WITH_SERVERS) {
+        for link in ["REFUSAL_FIELDS", "FAILURE_RECORDS", "FETCHES"] {
+            let link = format!("exact_core_fetch::{link}");
+            *links = links.replace(&link, &format!("{WITH_SERVERS}({link})"));
+        }
+    }
     if links.contains(crate::layout::TEXT_DRIVER) {
         enable_text_updates(links);
     }
-    for flex in [FlexMode::Off, FlexMode::Rows, FlexMode::Full] {
-        for buttons in [false, true] {
-            for tier2 in [false, true] {
-                let old = solver_link(flex, false, buttons, tier2);
-                if links.contains(old) {
-                    *links = links
-                        .replace(old, solver_link(flex, true, buttons, tier2))
-                        .replace("grid: false", "grid: true");
-                }
-            }
-        }
-    }
+    crate::layout::enable_updates(links);
     shrink_text(links);
 }
 
@@ -1014,7 +1008,7 @@ impl ProductGaps {
     }
 }
 
-pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
+pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light"). Where the condition calls a function, give the condition a name in a `derive` and choose by that name."#;
 pub const ANDROID_FILTER_REPAIR: &str = "Android supports `filter` only on an `image`, as one `blur()` from 0px to 64px, written out or chosen between written values. An image of a symbol takes no filter. Move the blur to an image or omit `filter`.";
 pub const UIKIT_FILTER_REPAIR: &str = r#"UIKit supports one drop-shadow() or one blur() between 0px and 64px. To combine them or stack shadows, put the shadow on an element around it. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
 

@@ -38,7 +38,6 @@ fn is_simple_block(tree: &dyn LayoutTree, node: NodeKey, info: &NodeInfo<'_>) ->
         || (s.display == Display::Inline
             && matches!(s.position, Position::Absolute | Position::Fixed)))
         && s.writing == Writing::default()
-        && !s.uses_ratio()
         && s.block.is_none()
         && !s.has_intrinsic_bounds(0)
         && (!s.size[0].is_intrinsic_keyword() || s.fits_content())
@@ -88,7 +87,10 @@ fn styled_child<'a>(
     }
     let supported = match cs.display {
         Display::Block => {
-            if cs.uses_ratio()
+            let text = info.has_leaf && !cs.leaf_sizing.is_replaced();
+            // With a stretched height its margins share the room beside the width it has before they
+            // collapse, which only the general solver knows.
+            if cs.uses_ratio() && (text || cs.uses_stretch(1))
                 || !zero_gutter_overflow(cs)
                 || tree.text_style(ch).properties.is_some()
             {
@@ -107,17 +109,16 @@ fn styled_child<'a>(
             let source = tree.leaf_source(ch).flatten();
             return source
                 .filter(|src| {
-                    is_simple_leaf(cs, src.as_ref()) || is_image_of_given_width(cs, src.as_ref())
+                    is_simple_leaf(cs, src.as_ref()) || is_image_in_flow(cs, src.as_ref())
                 })
                 .map(Some);
         }
         Display::Flex => zero_gutter_overflow(cs) && cold.has_builtin(Solver::Flex),
-        Display::Grid | Display::GridLanes => {
-            non_scrolling_overflow(cs) && cold.has_builtin(Solver::Grid)
-        }
+        Display::Grid => zero_gutter_overflow(cs) && cold.has_builtin(Solver::Grid),
+        Display::GridLanes => non_scrolling_overflow(cs) && cold.has_builtin(Solver::Grid),
         _ => false,
     };
-    let sized = info.children.is_empty() || !cs.uses_ratio();
+    let sized = info.children.is_empty() || cs.display == Display::Flex || !cs.uses_ratio();
     let simple = supported && !info.has_leaf && sized;
     simple.then_some(None)
 }
@@ -195,7 +196,7 @@ fn try_answer_cold_block_inner(
     debug_assert!(depth == 0 || simple());
     // A patched port can resume the rows it saved even when the parent kept an older placement.
     if depth == 0 && !simple()
-        || s.is_scroll_container() && cold.has_rows(node) && cold.has_patched(node)
+        || s.is_scroll_container() && cold.has_patched(node) && cold.has_rows((node, info), sp)
     {
         return None;
     }

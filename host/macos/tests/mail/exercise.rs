@@ -21,7 +21,14 @@ pub(in super::super) fn exercise_list_fixture(
     fs::write(dir.join("app.contract"), contract).unwrap();
     if matches!(
         case,
-        "Spring" | "Share" | "Atoms" | "FieldAtoms" | "PaperTitle" | "Title" | "AutoTitle"
+        "Spring"
+            | "Share"
+            | "Atoms"
+            | "FieldAtoms"
+            | "PaperTitle"
+            | "Title"
+            | "AutoTitle"
+            | "TabSymbols"
     ) {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(
@@ -308,4 +315,19 @@ fn capture_in_a_window() {
         include_str!("Capture.contract"),
         include_str!("CaptureWindow.swift"),
     );
+}
+
+#[test]
+#[ignore = "sends the browser's keys to a virtual list in an AppKit window"]
+fn window_keys_on_appkit() {
+    let keys = include_str!("../../../../engine/core-engine/tests/contract/window-keys.txt");
+    let test = include_str!("WindowKeys.swift");
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "WindowKeys",
+            include_str!("../../../../engine/core-engine/tests/contract/window-keys.contract"),
+            &format!("private let windowKeys = {keys:?}\n{test}"),
+        );
+    }
 }

@@ -165,8 +165,8 @@ fn route_workers_compute_each_script_once() {
 }
 
 #[test]
-fn split_templates_carry_description_list_spacing_and_the_font_of_a_textarea() {
-    let area = "                textarea value=\"\" aria-label=\"Note\"\n                dl\n";
+fn split_templates_carry_the_defaults_of_lists_fields_and_switches() {
+    let area = "                textarea value=\"\" aria-label=\"Note\"\n                input type=\"checkbox\" switch checked=true aria-label=\"Loud\"\n                dl\n";
     let source = guide(6)
         .replace("Portal Home", &"Guide ".repeat(210))
         .replace("                dl\n", area);
@@ -185,6 +185,7 @@ fn split_templates_carry_description_list_spacing_and_the_font_of_a_textarea() {
         for rule in [
             "[data-exact-layout=d]{margin-block:1em}",
             "@layer{textarea{font-family:inherit}}",
+            "@layer{input[switch]{",
         ] {
             assert!(template.contains(rule), "{path} has no {rule}");
         }
@@ -324,6 +325,60 @@ fn development_pages_share_a_script() {
     assert!(cache.hits >= 5, "{} hits", cache.hits);
 }
 
+const WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether a worker came to wait for another one in time.
+fn until_waiting(cache: &SharedActivationCache) -> bool {
+    let start = std::time::Instant::now();
+    while cache.lock().waiting == 0 {
+        if start.elapsed() > WAIT {
+            return false;
+        }
+        std::thread::yield_now();
+    }
+    true
+}
+
+/// A worker waits for a script that another one prints, or for room to print its own.
+#[test]
+fn waiting_for_a_script_is_counted_apart_from_printing_it() {
+    let compiled = contract::compile(&guide(1)).unwrap();
+    let plan = Plan::new(&compiled);
+    let key = |n: usize| {
+        let mut key = ActivationCache::key(&plan, &mut Page::default(), &mut Census::default());
+        key.fragment_mode = Some(n.to_string());
+        key
+    };
+    for wanted in [0, 1] {
+        let cache = SharedActivationCache::for_check();
+        let mut claim = cache.output(key(0)).err().unwrap();
+        let second = key(wanted);
+        std::thread::scope(|scope| {
+            let second = scope.spawn(|| cache.output(second).is_ok());
+            let waited = until_waiting(&cache);
+            // Before the assertion, which could not end while the second worker waits.
+            claim.output = Some(ActivationOutput::default());
+            drop(claim);
+            assert!(waited, "the second worker never waited");
+            assert_eq!(second.join().unwrap(), wanted == 0);
+        });
+        let Spent {
+            printed,
+            waiting,
+            held,
+            ..
+        } = cache.spent();
+        let (own, other) = if wanted == 0 {
+            (waiting, held)
+        } else {
+            (held, waiting)
+        };
+        assert_eq!(printed, 1 + wanted);
+        assert!(!own.is_zero());
+        assert!(other.is_zero(), "{other:?}");
+    }
+}
+
 /// A worker whose script fails, or that panics, lets a waiting worker compute it.
 #[test]
 fn a_failed_script_wakes_the_waiting_workers() {
@@ -339,18 +394,13 @@ fn a_failed_script_wakes_the_waiting_workers() {
             let claimed = shared.output(wanted).is_err();
             done.send(claimed).unwrap();
         });
-        let limit = std::time::Duration::from_secs(20);
-        let start = std::time::Instant::now();
-        while cache.lock().waiting == 0 {
-            assert!(start.elapsed() < limit, "the second worker never waited");
-            std::thread::yield_now();
-        }
+        assert!(until_waiting(&cache), "the second worker never waited");
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _claim = claim;
             assert!(!panics, "the script fails");
         }));
         assert_eq!(failed.is_err(), panics);
-        assert_eq!(waited.recv_timeout(limit), Ok(true), "panics: {panics}");
+        assert_eq!(waited.recv_timeout(WAIT), Ok(true), "panics: {panics}");
     }
 }
 
@@ -446,6 +496,7 @@ fn a_check_keeps_a_bounded_amount_of_script() {
     let cache = SharedActivationCache::for_check();
     let keep = |n| {
         let mut claim = cache.output(key(n)).err().expect("a script not kept");
+        claim.printed = CHECK_BYTES / 2;
         claim.output = Some(ActivationOutput {
             activation: Arc::new("x".repeat(CHECK_BYTES / 2)),
             ..Default::default()
@@ -460,11 +511,108 @@ fn a_check_keeps_a_bounded_amount_of_script() {
     drop(again);
 
     cache.clear_entries();
-    let (order, bytes) = cache.lock().bounded.clone().unwrap();
-    assert_eq!((order.len(), bytes), (0, 0));
+    let bounded = cache.lock().bounded.clone().unwrap();
+    assert_eq!((bounded.order.len(), bounded.bytes), (0, 0));
     (0..2).for_each(keep);
     assert!(
         cache.output(key(0)).is_ok(),
         "a cleared cache has its whole limit"
     );
+}
+
+/// The text of a check's script is gone once it is printed. Only its length still counts.
+#[test]
+fn a_check_keeps_a_digest_of_its_script() {
+    let compiled = contract::compile(&guide(1)).unwrap();
+    let print = |cache: Arc<SharedActivationCache>| {
+        let mut census = Census::default();
+        census.activation_cache = Some(cache.clone());
+        let mut page = Page::default();
+        ActivationCache::run(&Plan::new(&compiled), &mut page, &mut census).unwrap();
+        (page.activation, cache)
+    };
+    let (script, _) = print(Arc::default());
+    let (digest, cache) = print(SharedActivationCache::for_check());
+    assert!(script.len() > 1000 && digest.len() < 100);
+    let bounded = cache.lock().bounded.clone().unwrap();
+    assert_eq!(bounded.bytes, digest.len());
+    assert_eq!(bounded.longest, Some(script.len()));
+}
+
+/// A check prints scripts alone until one is finished. Then as many are printed at once as the limit
+/// holds of the longest one.
+#[test]
+fn a_check_prints_a_bounded_amount_of_script_at_once() {
+    let compiled = contract::compile(&guide(1)).unwrap();
+    let plan = Plan::new(&compiled);
+    let key = |n: usize| {
+        let mut key = ActivationCache::key(&plan, &mut Page::default(), &mut Census::default());
+        key.fragment_mode = Some(n.to_string());
+        key
+    };
+    for (length, together) in [(CHECK_BYTES / 2 + 1, 1), (CHECK_BYTES / 3, 3), (0, 9)] {
+        let cache = SharedActivationCache::for_check();
+        let mut first = cache.output(key(0)).err().expect("a script to print");
+        assert!(!cache.lock().can_print());
+        // The check has let the text go.
+        first.printed = length;
+        first.output = Some(ActivationOutput::default());
+        drop(first);
+        let mut claims = Vec::new();
+        while cache.lock().can_print() && claims.len() < 9 {
+            claims.push(cache.output(key(claims.len() + 1)).err().unwrap());
+        }
+        assert_eq!(claims.len(), together, "{length} bytes");
+    }
+    let refused = SharedActivationCache::for_check();
+    drop(refused.output(key(0)).err());
+    let _one = refused.output(key(1)).err().unwrap();
+    assert!(
+        !refused.lock().can_print(),
+        "a refused script does not tell how long the others are"
+    );
+}
+
+#[test]
+fn a_repeated_script_adds_its_records_to_those_of_the_page() {
+    let records = |rows: &[(&str, &'static str)]| {
+        let mut census = Census::default();
+        for (key, class) in rows {
+            census.record((*key).to_owned(), class);
+        }
+        census.emitted
+    };
+    let page = [("binding 1:1", "markup"), ("binding 3:1", "markup")];
+    let script = [
+        ("binding 0:1", "script"),
+        ("binding 2:1", "script"),
+        ("binding 3:1", "script"),
+        ("binding 4:1", "script"),
+    ];
+    let mut together = records(&page);
+    include(&mut together, &records(&script));
+    assert_eq!(together, records(&[&page[..], &script[..]].concat()));
+    assert!(
+        together["binding 3:1"].contains("markup") && together["binding 3:1"].contains("script")
+    );
+}
+
+#[test]
+fn cached_pages_keep_the_targets_of_row_commands() {
+    let source = r#"routes nav:
+  home "/" render=build
+  doc "/docs/:slug" render=build pages=["a", "b", "c"]
+component App:
+  action edit:
+    focus("entry")
+  view:
+    column:
+      for item in ["first", "second"] key=item:
+        button item press=edit
+        input id="entry" aria-label="Entry"
+"#;
+    let (uncached, _) = publish(source, false, 1, false);
+    let (cached, census) = publish(source, false, 1, true);
+    assert!(census.activation_cache.as_ref().unwrap().lock().hits >= 2);
+    assert_eq!(cached.files, uncached.files);
 }

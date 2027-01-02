@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::button_spinner::{spinner_as_image, takes_spinner};
 use crate::controls::literals;
+use crate::repeats::{Once, Repeats};
 use crate::tags::rows;
 
 /// Rows that place, size or show a native button without changing its face.
@@ -153,11 +154,14 @@ impl Lowerer<'_> {
         if shared.is_empty() {
             return (apart, in_box);
         }
+        let repeats = Repeats::of(&full.root.view, full.repeats);
+        let mut once = Once::new(&repeats);
         let mut pending: Vec<_> = full.root.view.iter().map(|n| (n, false)).collect();
         while let Some((node, boxed)) = pending.pop() {
             let inner = boxed || boxes_buttons(node);
-            let children = node.child_lists().into_iter().flatten();
-            pending.extend(children.map(|n| (n, inner)));
+            let children = node.child_lists().into_iter();
+            let unread = children.filter(|list| once.first(list, || inner));
+            pending.extend(unread.flatten().map(|n| (n, inner)));
             let bodies = shared.get(&node.span()).filter(|_| undecided_button(node));
             for &(name, drawn) in bodies.into_iter().flatten() {
                 let (_, look, instance) = self.look(node, false);
@@ -251,7 +255,11 @@ impl Lowerer<'_> {
             let context = boxed.then_some("a `canvas` or a `button`");
             self.button_appearance(tag, &class, own, children, context, *span)
         });
-        (*span, site.ok().flatten().map(|b| b.native), *instance)
+        (
+            *span,
+            site.ok().and_then(|(button, _)| button).map(|b| b.native),
+            *instance,
+        )
     }
 
     /// Decide from authored class-then-own rows, before any grouped-list UA
@@ -264,9 +272,9 @@ impl Lowerer<'_> {
         children: &[Node],
         context: Option<&str>,
         span: Span,
-    ) -> Result<Option<ButtonSite>, LowerError> {
+    ) -> Result<(Option<ButtonSite>, Option<Vec<Node>>), LowerError> {
         if tag != "button" {
-            return Ok(None);
+            return Ok((None, None));
         }
         let attrs: Vec<_> = class.iter().chain(own).cloned().collect();
         let explicit = match attrs.iter().rev().find(|a| a.name == "appearance") {
@@ -277,12 +285,33 @@ impl Lowerer<'_> {
             },
         };
         if explicit == Some("none") {
-            return Ok(Some(ButtonSite {
-                native: false,
-                bare_reason: None,
-                migrate: false,
-            }));
+            return Ok((
+                Some(ButtonSite {
+                    native: false,
+                    bare_reason: None,
+                    migrate: false,
+                }),
+                None,
+            ));
         }
+        let disabled = attrs.iter().find_map(|a| {
+            rows(a)
+                .into_iter()
+                .find(|id| crate::fields::disables(*id))
+                .map(|id| {
+                    let longhand = crate::vocab::style_longhand(id)
+                        .expect("a disabling row has a CSS longhand")
+                        .to_string();
+                    // The reason names the longhand; the edit, what the author wrote.
+                    (longhand, a.name.clone())
+                })
+        });
+        let symbol = if explicit == Some("auto") || context.is_none() && disabled.is_none() {
+            self.bar_symbol(&attrs, children)?
+        } else {
+            None
+        };
+        let children = symbol.as_deref().unwrap_or(children);
         let face = crate::grouped::unsheet(children);
         let children = face.as_deref().unwrap_or(children);
         let shown = crate::controls::shown(children);
@@ -302,10 +331,12 @@ impl Lowerer<'_> {
         if let Some(a) = attrs.iter().rev().find(|a| a.name == "-exact-corner-style") {
             if literals(&a.value).is_some_and(|values| values.contains(&"circle")) {
                 let unsupported = |host: &str| !matches!(host, "ios" | "macos");
-                if self.cx.named_host.map_or_else(
-                    || self.cx.targets.iter().any(|t| unsupported(&t.name)),
-                    unsupported,
-                ) {
+                if !self.cx.every_arm
+                    && self.cx.named_host.map_or_else(
+                        || self.cx.targets.iter().any(|t| unsupported(&t.name)),
+                        unsupported,
+                    )
+                {
                     return err(
                         "lower-button-style-attr",
                         r#"`-exact-corner-style="circle"` needs iOS or macOS. Omit `-exact-corner-style` on this host."#,
@@ -330,25 +361,16 @@ impl Lowerer<'_> {
         let timed = timed.as_deref().unwrap_or(&attrs);
         let composed = self.compose_animation(timed)?;
         let checked = composed.as_deref().unwrap_or(timed);
-        let disabled = attrs.iter().find_map(|a| {
-            rows(a)
-                .into_iter()
-                .find(|id| crate::fields::disables(*id))
-                .map(|id| {
-                    let longhand = crate::vocab::style_longhand(id)
-                        .expect("a disabling row has a CSS longhand")
-                        .to_string();
-                    // The reason names the longhand; the edit, what the author wrote.
-                    (longhand, a.name.clone())
-                })
-        });
         if explicit == Some("auto") {
             self.check_native_button(checked, children, span)?;
-            return Ok(Some(ButtonSite {
-                native: true,
-                bare_reason: None,
-                migrate: false,
-            }));
+            return Ok((
+                Some(ButtonSite {
+                    native: true,
+                    bare_reason: None,
+                    migrate: false,
+                }),
+                symbol,
+            ));
         }
         let titles = attrs.iter().find(|a| a.name == "-exact-sizing-titles");
         let bare = if let Some(context) = context {
@@ -394,11 +416,14 @@ impl Lowerer<'_> {
                 .iter()
                 .any(|a| rows(a).iter().any(|id| !preserves_face(*id) && !tint(*id)))
                 || self.styled_button_face(children, false)?);
-        Ok(Some(ButtonSite {
-            native,
-            bare_reason,
-            migrate,
-        }))
+        Ok((
+            Some(ButtonSite {
+                native,
+                bare_reason,
+                migrate,
+            }),
+            symbol,
+        ))
     }
 
     /// Whether a button that names no native look shrinks its title. Every host shrinks a text in a

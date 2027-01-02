@@ -334,7 +334,15 @@ fn admit(source: &str) -> Result<String, String> {
         .build(&parsed.program)
         .semantic;
     let link = |_: &str, _: Vec<String>| Ok("./m1.mjs".to_owned());
-    transpile_and_admit(&semantic, Default::default(), false, link, None).map(|m| m.0)
+    transpile_and_admit(
+        &semantic,
+        &Default::default(),
+        Default::default(),
+        false,
+        link,
+        None,
+    )
+    .map(|m| m.0)
 }
 
 #[test]
@@ -433,6 +441,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
         .map(|_| ())
         .map_err(|refused| match refused {
             Refused::App(why) => why,
+            Refused::Located(refusal) => refusal.message,
             Refused::Tools(error) => error.to_string(),
         })
     };
@@ -560,4 +569,30 @@ gates();
 if(resources[0].members.length||$appPending.length!==10)throw Error('empty list');
 "#;
     crate::tests::run_js(&format!("const resources=[{row}];{equal}{gates}{check}"));
+}
+
+#[test]
+fn compiled_code_refreshes_a_plain_resource_and_one_of_a_family() {
+    let compiled = contract::compile(
+        r#"component App:
+  state ids = ["a", "b"]
+  resource status = status() as shape string
+  resource chapters = chapter(id) for id in ids key=id as shape string
+  view:
+    column:
+      text status
+      text chapters.join(",")
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.app_module = AppModule::owned(vec!["status".into(), "chapter".into()], None);
+    crate::tests::run_js(&format!(
+        "const hidden=false,asked=[],resources=[{{appEsm:'status'}},{{appMember:()=>{{}}}}];\
+         let forced=new Set();\
+         const turn=body=>{{forced=new Set();body();asked.push([...forced].join());}};{}\
+         for(const names of [['status'],['chapter'],['status','chapter'],['other'],[]])$wasmHost.refresh(names);\
+         if(asked.join(';')!=='0;1;0,1;;0,1')throw Error(asked.join(';'));",
+        super::super::code::pkg::host_object(&plan)
+    ));
 }

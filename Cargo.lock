@@ -1515,6 +1515,7 @@ dependencies = [
  "exact-core-link",
  "exact-core-plan",
  "exact-data-seam",
+ "exact-delivery",
  "exact-engine-api",
  "exact-engine-carrier",
  "exact-engine-origin",
@@ -1532,6 +1533,7 @@ dependencies = [
  "exact-loader",
  "exact-markdown",
  "exact-motion",
+ "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",
  "exact-partition-writer",
@@ -1553,10 +1555,14 @@ dependencies = [
  "exact-store-file-host",
  "exact-svg-parse",
  "exact-text-android",
+ "exact-trust",
  "exact-uniform-text",
  "exact-vector",
  "getrandom 0.4.4",
  "libc",
+ "png",
+ "ring",
+ "rustix",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -1658,6 +1664,7 @@ dependencies = [
  "exact-delivery",
  "exact-engine-carrier",
  "exact-grants",
+ "exact-js-admit",
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-library-build",
@@ -1735,6 +1742,7 @@ dependencies = [
  "contract",
  "core-foundation",
  "core-foundation-sys",
+ "exact-app",
  "exact-apple-auth",
  "exact-apple-session",
  "exact-auth-door",
@@ -1884,6 +1892,7 @@ name = "exact-apple-origin"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-apple-keychain",
  "exact-apple-session",
  "exact-apple-shown",
  "exact-collection-door",
@@ -1892,6 +1901,8 @@ dependencies = [
  "exact-engine-origin",
  "exact-image-api",
  "exact-js-ibex-compile",
+ "exact-kept",
+ "exact-loader",
  "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",
@@ -1902,6 +1913,23 @@ dependencies = [
  "exact-store-file-host",
  "libc",
  "tempfile",
+]
+
+[[package]]
+name = "exact-apple-product-tests"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-app",
+ "exact-apple-session",
+ "exact-engine-api",
+ "exact-js-api",
+ "exact-js-ibex-compile",
+ "exact-library-session",
+ "exact-plan",
+ "exact-scene",
+ "exact-slab",
+ "serde_json",
 ]
 
 [[package]]
@@ -1954,12 +1982,12 @@ dependencies = [
  "exact-service-secrets",
  "exact-service-sockets",
  "exact-service-timers",
- "exact-slab",
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",
  "exact-uniform-text",
  "libc",
+ "libloading",
  "serde_json",
  "sha2 0.10.9",
  "socket2",
@@ -2127,6 +2155,14 @@ dependencies = [
  "exact-image-api",
  "exact-scene",
  "exact-scene-images",
+ "serde_json",
+]
+
+[[package]]
+name = "exact-apple-watch-sync"
+version = "0.1.0"
+dependencies = [
+ "exact-grants",
  "serde_json",
 ]
 
@@ -2299,6 +2335,8 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
+ "unicode-segmentation",
+ "unicode-width",
  "url",
  "wat",
  "windows-sys 0.61.2",
@@ -2384,6 +2422,7 @@ dependencies = [
  "exact-engine-api",
  "exact-engine-cost",
  "exact-kernel-style",
+ "exact-layout",
  "exact-macos",
  "exact-plan",
  "exact-scene",
@@ -2666,6 +2705,7 @@ dependencies = [
 name = "exact-delivery"
 version = "0.1.0"
 dependencies = [
+ "exact-delivery",
  "exact-trust",
  "oxc_allocator",
  "oxc_parser",
@@ -3378,6 +3418,7 @@ name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "cfg-expr",
  "contract-syntax",
  "exact-grants",
  "exact-js-api",
@@ -3530,6 +3571,7 @@ dependencies = [
  "exact-module-door",
  "exact-module-schema",
  "exact-motion",
+ "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",
  "exact-painted",
@@ -3602,6 +3644,7 @@ name = "exact-linux-api"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "contract-lower",
  "exact-auth-oauth",
  "exact-core-link",
  "exact-core-plan",
@@ -3714,6 +3757,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-library-build",
  "exact-module-schema",
  "exact-native-cache",
  "exact-origin-start",
@@ -4455,7 +4499,7 @@ name = "exact-session"
 version = "0.1.0"
 dependencies = [
  "base64",
- "caltrain-data",
+ "caltrain",
  "chrono",
  "contract",
  "contract-lower",
@@ -4502,6 +4546,7 @@ dependencies = [
  "exact-session-host",
  "exact-session-host-engine",
  "exact-session-web",
+ "exact-slab",
  "exact-store-api",
  "exact-store-file-host",
  "exact-store-sqlite",
@@ -4592,7 +4637,6 @@ dependencies = [
 name = "exact-session-verify"
 version = "0.1.0"
 dependencies = [
- "caltrain-data",
  "contract",
  "contract-analyze",
  "contract-certify",
@@ -4607,7 +4651,6 @@ dependencies = [
  "exact-core-plan",
  "exact-core-route",
  "exact-data-actor-api",
- "exact-data-seam",
  "exact-diag",
  "exact-engine-api",
  "exact-engine-carrier",
@@ -5374,6 +5417,7 @@ dependencies = [
  "exact-js-ibex-compile",
  "exact-kept",
  "exact-kept-store",
+ "exact-library-build",
  "exact-linux",
  "exact-linux-api",
  "exact-module-schema",
@@ -5386,6 +5430,7 @@ dependencies = [
  "exact-secrets",
  "exact-service-authority",
  "exact-service-http",
+ "exact-toolchain-api",
  "exact-windows",
  "exact-windows-api",
  "exact-windows-editor",

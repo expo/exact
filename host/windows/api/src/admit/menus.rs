@@ -1,7 +1,8 @@
 //! The menus that buttons open (LLP 1271.005 D7 and D13).
 use super::{literal, Report};
 use exact_core_plan::{
-    native_tables::is_popover_show_action, node_bindings, AdmissionSite, BindingKey,
+    native_tables::{is_popover_hide_action, is_popover_show_action, is_popover_toggle_action},
+    node_bindings, AdmissionSite, BindingKey,
 };
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_plan_analysis::arguments::popover_commands;
@@ -45,7 +46,7 @@ fn bound(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
 }
 
 fn hides(plan: &Plan, node: &NodesRow) -> bool {
-    literal(plan, node, PropId::Popovertargetaction) == Some("hide")
+    literal(plan, node, PropId::Popovertargetaction).is_some_and(is_popover_hide_action)
 }
 
 fn button(plan: &Plan, node: &NodesRow) -> bool {
@@ -318,9 +319,14 @@ impl Report<'_> {
             let target = text(PropId::Popovertarget);
             let closes = hides(plan, node);
             let submenu = !closes && around(plan, node).any(|n| menu(plan, &n));
-            let show = text(PropId::Popovertargetaction).is_some_and(is_popover_show_action);
+            let opens = text(PropId::Popovertargetaction).is_some_and(|action| {
+                is_popover_show_action(action) || is_popover_toggle_action(action)
+            });
             let known = bound(plan, node, PropId::Popovertarget)
-                && menus.named(plan, target, submenu || show);
+                && match opens {
+                    true => menus.on_page(plan, target, false),
+                    false => menus.named(plan, target, submenu),
+                };
             let action = bound(plan, node, PropId::Popovertargetaction);
             if submenu
                 && !action
@@ -331,7 +337,7 @@ impl Report<'_> {
                 let works = if closes {
                     !icon
                 } else if action {
-                    show && !icon && !submenu && button(plan, node)
+                    opens && !icon && !submenu && button(plan, node)
                 } else {
                     icon || button(plan, node)
                 };

@@ -170,16 +170,21 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     if let Some(code) = option_env!("EXACT_ORIGIN_CODE") {
         assert_eq!(cfg!(exact_route_results), code.contains("+route-results"));
         assert_eq!(cfg!(exact_resource_pages), code.contains("+resource-pages"));
+        assert_eq!(
+            cfg!(exact_mutation_failures),
+            code.contains("+mutation-failures")
+        );
         assert_eq!(cfg!(exact_send_keys), code.contains("+send-keys"));
         assert_eq!(cfg!(exact_code_shapes), code.contains("+code-shapes"));
     }
     for bits in (0..524288u64)
-        .chain((19..=34).map(|bit| 1u64 << bit))
+        .chain((19..=37).map(|bit| 1u64 << bit))
         .chain([1572864])
     {
         let code = Archive {
             paged: bits & 1 != 0,
             resource_pages: bits & (1 << 34) != 0,
+            mutation_failures: bits & (1 << 37) != 0,
             defaults: bits & 2 != 0,
             functions: bits & 4 != 0,
             live: bits & 8 != 0,
@@ -204,6 +209,8 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             visit_visible: bits & 33554432 != 0,
             visit_status: bits & 4294967296 != 0,
             pointer_capture: bits & 8589934592 != 0,
+            fenced_sends: bits & (1 << 35) != 0,
+            inline_flex: bits & (1 << 36) != 0,
             swipe_groups: bits & 67108864 != 0,
             action_calls: bits & 134217728 != 0,
             bottom_bar: bits & 268435456 != 0,

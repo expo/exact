@@ -383,7 +383,7 @@ pub fn compile(
             let langs = app_code::detect_all_for(app, app_code::Host::Watchos)?;
             let Some(&(lang, _)) = langs.first() else {
                 return Err(
-                    "To answer locally on Apple Watch, export the watch sources from watchos.ts or compiled app code (app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.swift)."
+                    "To answer locally on Apple Watch, export the watch sources from watchos.ts or compiled app code (app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, app.swift, or app.kt)."
                         .into(),
                 );
             };
@@ -392,10 +392,10 @@ pub fn compile(
             exact_library_build::check_service_grants(
                 app,
                 &manifest.json,
-                Some(app_code::Host::Watchos),
+                app_code::Host::Watchos,
             )?;
             let needed = exact_core_plan::app_sources(plan);
-            let exported: Vec<String> = app_code::check_all_sources(app, &needed)?
+            let exported: Vec<String> = app_code::check_all_sources(app, app_code::Host::Watchos, &needed)?
                 .into_iter()
                 .flat_map(|(_, srcs)| srcs)
                 .collect();
@@ -406,7 +406,7 @@ pub fn compile(
             }
             app_code = true;
             app_http = app_code::sends(&manifest.json);
-            services = exact_library_build::services_need(app, &manifest.json);
+            services = exact_library_build::services_need(app, &manifest.json, app_code::Host::Watchos);
             // With no provider, the carrier answers package calls with E_UNSUPPORTED.
             services.packages &= !plan.modules.is_empty();
             Ok(())
@@ -537,7 +537,7 @@ impl Watch<'_> {
                 args.extend(strings(&["-D", "WATCH_APP_SOCKETS"]));
             }
             if services.streams {
-                declarations.push_str(http_links::LIBRARY_STREAMS_HEADER);
+                declarations.push_str(http_links::library_streams_header(false));
                 args.extend(strings(&["-D", "WATCH_APP_STREAMS"]));
             }
             if services.transfers {

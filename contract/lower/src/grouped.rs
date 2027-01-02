@@ -10,8 +10,8 @@ pub(crate) use cell::value_row;
 pub(crate) mod count;
 mod inputs;
 mod inset;
-pub(crate) use inset::{list_space, section_margins, sheet, CARD_INSET};
-use inset::{look, Look};
+use inset::look;
+pub(crate) use inset::{list_space, section_margins, sheet, Look, Sheet, CARD_INSET};
 mod lines;
 mod messages;
 pub(crate) use messages::folds;
@@ -432,6 +432,40 @@ impl ClassRows<'_> {
     }
 }
 
+impl crate::Lowerer<'_> {
+    pub(crate) fn grouped_segments(
+        &self,
+        row: &Node,
+        rows: &mut std::borrow::Cow<'_, [Attr]>,
+        sheet_len: usize,
+        size: Option<&Attr>,
+    ) {
+        let (sheet, authored) = rows.split_at(sheet_len);
+        if !matches!(self.cx.shortcut_platform, Some("ios" | "macos"))
+            || self.cx.every_arm
+            || !sheet.iter().any(|a| {
+                a.name == "gap"
+                    && matches!(&a.value, Expr::Str(name, _) if *name == metric("row-gap"))
+            })
+            || authored
+                .iter()
+                .any(|a| a.name == "appearance" && !matches!(a.value, Expr::Str(..)))
+            || self
+                .require_segments(row, authored, size, row.span())
+                .is_err()
+        {
+            return;
+        }
+        for a in &mut rows.to_mut()[..sheet_len] {
+            match a.name.as_str() {
+                "gap" => a.value = Expr::Number(0., a.span),
+                "align-items" => a.value = Expr::Str("stretch".into(), a.span),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// A cleared class or inline margin reveals the section's own spacing.
 pub(crate) fn section_margin(sheet: &mut [Attr], authored: &mut [Attr]) {
     let Some(top) = sheet.iter().find(|a| a.name == "margin-top") else {
@@ -643,12 +677,7 @@ fn flagged(attrs: &[Attr], name: &str, yes: Expr, otherwise: Expr, span: Span) -
             ..
         })
         | None => otherwise,
-        Some(a) => Expr::Ternary(
-            Box::new(a.value.clone()),
-            Box::new(yes),
-            Box::new(otherwise),
-            span,
-        ),
+        Some(a) => Expr::choice(a.value.clone(), yes, otherwise, span),
     }
 }
 

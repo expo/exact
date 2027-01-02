@@ -35,6 +35,7 @@ pub(crate) struct Script {
     /// Include nested groups even when they handle their own keys.
     pub(crate) groups: [bool; ROLE_KEYS.len()],
     pub(crate) press: bool,
+    pub(crate) segments: bool,
     /// Close an automatic menu popover when Tab leaves it.
     pub(crate) menu: bool,
     pub(crate) fieldset: bool,
@@ -51,6 +52,8 @@ pub(crate) struct Script {
     pub(crate) widgets: bool,
     pub(crate) grid: bool,
     pub(crate) listbox: bool,
+    /// The options of a virtualized listbox can all be outside its window.
+    pub(crate) rows: bool,
     pub(crate) tree: bool,
     /// Only the page can tell whether a field controls a listbox or a tree.
     pub(crate) popups: bool,
@@ -135,7 +138,7 @@ fn opens_menu(plan: &Plan, site: usize, menus: &BTreeSet<u32>) -> bool {
         && targets(PropId::Popovertarget)
 }
 
-fn values(plan: &Plan, site: usize, prop: PropId) -> BTreeSet<String> {
+pub(crate) fn values(plan: &Plan, site: usize, prop: PropId) -> BTreeSet<String> {
     possible(plan, site, prop).0
 }
 
@@ -147,6 +150,8 @@ fn possible(plan: &Plan, site: usize, prop: PropId) -> (BTreeSet<String>, bool) 
         }
         let mut scope = expr::Scope::at_arm(plan, plan.node(exact_plan::NodesId(site as u32)).arm);
         scope.finite_items = true;
+        // Keyboard rules cover every possible role, even when the initial slot is fixed.
+        scope.optional_style = prop == PropId::AccessibilityRole;
         scope.validate_only = prop != PropId::AccessibilityRole;
         let found = expr::finite(plan, binding.expr, &scope, &mut |value| {
             if let Some(name) = value.as_str() {
@@ -185,6 +190,7 @@ struct Owner {
     changing: bool,
     replaceable: bool,
     in_fieldset: bool,
+    in_header: bool,
 }
 
 struct Member {
@@ -247,6 +253,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut keyed = BTreeSet::new();
     let mut supplied = BTreeSet::new();
     let mut invokers = BTreeSet::new();
+    let mut segments = false;
     let mut seen_toolbars = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
         arms.entry(id).or_insert(arm);
@@ -473,6 +480,14 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let parent = crate::mode::dom_parent(plan, at, arm);
             let mut child = None;
             for parent in crate::mode::ancestry(plan, parent) {
+                if roles.contains("tab")
+                    && !path.owners.is_empty()
+                    && props::direct(plan, parent.0 as usize, PropId::SemanticTag) == Some("header")
+                {
+                    for &index in &path.owners {
+                        owners[index].in_header = true;
+                    }
+                }
                 if fieldsets.contains(&parent.0) {
                     path.in_fieldset = true;
                     path.inherits |=
@@ -517,6 +532,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                             changing: replaceable,
                             replaceable,
                             in_fieldset: false,
+                            in_header: false,
                         });
                         path.owned = groups.len() == 1;
                     }
@@ -599,6 +615,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
+            segments |= (radio || tab && owner.in_header)
+                && plan.events(&node).any(|event| event == EventKind::Press);
             let menu = groups.contains("menu");
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
@@ -672,7 +690,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     if automatic.is_empty() || own_groups {
         group_keys.clear();
     }
-    let script = (keys.is_some() || menu || press).then_some(Script {
+    let script = (keys.is_some() || menu || press || segments).then_some(Script {
+        segments,
         keys,
         groups,
         menu,
@@ -685,6 +704,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         widgets,
         grid,
         listbox,
+        rows: supplied
+            .iter()
+            .any(|&id| crate::list_window::reaches_options(plan, NodesId(id))),
         tree,
         popups: popups && (listbox || tree),
         own_grid: keyed_grid
@@ -836,6 +858,12 @@ fn menu_listener(root: &str) -> String {
 fn install(script: Script, fragment: bool) -> String {
     let root = if fragment { "r" } else { "document" };
     let mut out = String::new();
+    // After a drag the browser clicks the common parent, or the starting button
+    // under pointer capture. Wait for that click so a scroll or cancellation wins.
+    if script.segments {
+        out.extend(include_str!("segment-drag.js").lines().map(str::trim));
+        out.push_str(&format!("({root});"));
+    }
     if script.press {
         out.push_str(&crate::press_keys::install(root));
     }
@@ -862,7 +890,10 @@ fn install(script: Script, fragment: bool) -> String {
         // Reset the arrow at beforetoggle because a close and reopen can share one toggle event.
         // An opening that the app cancels puts back what it replaced.
         // Firefox leaves a focused option that is partly in view where it is, so `navigate` also
-        // scrolls to it.
+        // scrolls to it. Enter and Space press an item, so they end the label that a person types.
+        // A virtualized list with no usable mounted option is a Tab stop itself, and gives a focus
+        // from the keyboard to its first usable option. A click leaves the list where it is. The
+        // search mounts rows, which calls `update`, so only a new focus starts it.
         let mut recovery = include_str!("tab-recovery.js").to_owned();
         for (part, selected) in [
             ("panels", selected == Keys::Panels),
@@ -870,6 +901,7 @@ fn install(script: Script, fragment: bool) -> String {
             ("tree", script.tree),
             // Inside the next one.
             ("claim", fragment || script.own_groups),
+            ("rows", script.rows),
             ("choices", script.tree || script.listbox),
             ("returns", script.returns),
             ("popups", script.popups),

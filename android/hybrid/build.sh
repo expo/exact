@@ -282,7 +282,7 @@ echo "[1/6] Compiling Contract plan from $app_dir/app.contract..." >&3
 # `--json` reports refusals and warnings as one value, before the plan-size prose; it is shown
 # only when the build refuses.
 if ! host_tool contract \
-    build "$app_dir/app.contract" --target android -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
+    build "$app_dir/app.contract" --target android $([ "$profile" != host-dev ] || echo --dev) -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
     cat "$stage/contract.json" >&2
     exit 1
 fi
@@ -321,30 +321,28 @@ if [ -f "$stage/assets/app.collection" ]; then has_collection=1; else has_collec
 
 app_code_dev=0
 app_code_meta_vars="has_app_code:has_app_code needs_ts:app_code_ts sends_http:app_code_http \
-    is_kotlin:app_code_kotlin uses_timers:app_code_timers uses_life:app_code_life \
+    is_kotlin:app_code_kotlin kotlin_folder:kotlin_folder uses_timers:app_code_timers uses_life:app_code_life \
     keeps_secrets:app_code_secrets uses_files:app_code_files has_background:app_code_background \
     uses_packages:app_code_packages uses_platform:app_code_platform uses_streams:app_code_streams \
     uses_refresh:app_code_refresh uses_sockets:app_code_sockets uses_transfers:app_code_transfers"
 for pair in $app_code_meta_vars; do
     eval "${pair#*:}=0"
 done
-if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
-    app_code_pack=0
-    if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
-        app_code_pack=1
-    elif [ "$installed" = 1 ] && [ ! -f "$root/app-library/sdk/Cargo.toml" ]; then
-        app_code_pack=1
-    fi
-    host_tool exact-android-tool app-code-info \
-        "$app_dir" "$stage/assets/app.plan" "$has_collection" "$app_code_pack" > "$stage/app-code.meta"
-    while IFS='=' read -r meta_k meta_v; do
-        for pair in $app_code_meta_vars; do
-            [ "${pair%%:*}" = "$meta_k" ] || continue
-            eval "${pair#*:}=\$meta_v"
-            break
-        done
-    done < "$stage/app-code.meta"
+app_code_pack=0
+if [ -n "$export_kit" ]; then
+    app_code_pack=1
+elif [ "$installed" = 1 ] && [ ! -f "$root/app-library/sdk/Cargo.toml" ]; then
+    app_code_pack=1
 fi
+host_tool exact-android-tool app-code-info \
+    "$app_dir" "$stage/assets/app.plan" "$has_collection" "$app_code_pack" > "$stage/app-code.meta"
+while IFS='=' read -r meta_k meta_v; do
+    for pair in $app_code_meta_vars; do
+        [ "${pair%%:*}" = "$meta_k" ] || continue
+        eval "${pair#*:}=\$meta_v"
+        break
+    done
+done < "$stage/app-code.meta"
 
 dex_kotlin_stdlib="$kotlin_stdlib"
 if [ "$app_code_kotlin" = 1 ] && [ -n "${EXACT_KOTLIN_HOME:-}" ] && [ -f "$EXACT_KOTLIN_HOME/lib/kotlin-stdlib.jar" ]; then
@@ -355,9 +353,15 @@ nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
 nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
 . "$root/android/hybrid/icons.sh"
 . "$root/android/hybrid/widgets.sh"
+app_code_work="${EXACT_APP_CODE_WORK:-$storage/app-code-$pkg}"
+kotlin_work="$stage/kotlin"
+[ "$app_code_kotlin" = 0 ] || kotlin_work="$app_code_work/$kotlin_folder"
 set -- "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 # With all plain HTTP permitted, the bytecode has nothing to add.
 if [ "$allow_cleartext" = 0 ] && [ -s "$stage/assets/app.ibc" ]; then set -- "$@" "$stage/assets/app.ibc"; fi
+if [ "${app_code_kotlin:-0}" = 0 ] && [ -f "$app_dir/app.json" ]; then
+    set -- "$@" --dependencies "$kotlin_work" "$app_code_work" "$profile"
+fi
 if [ "$offline" = 1 ]; then set -- "$@" --offline; fi
 if [ "$allow_cleartext" = 1 ]; then set -- "$@" --allow-cleartext; fi
 EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" EXACT_ANDROID_PACKAGE="$pkg" \
@@ -444,17 +448,19 @@ has_app_upload=0
 has_app_download=0
 has_app_secrets=0
 has_app_direct=0
+has_actor_sockets=0
 if [ "$app_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
         exit 1
     fi
-    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" "$app_dir" >> "$stage/providers.meta"
+    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" "$app_dir" "$profile" >> "$stage/providers.meta"
     has_app_http=$(provider_flag app_http)
     has_app_upload=$(provider_flag app_upload)
     has_app_download=$(provider_flag app_download)
     has_app_secrets=$(provider_flag app_secrets)
     has_app_direct=$(provider_flag app_direct)
+    has_actor_sockets=$(provider_flag actor_sockets)
 else
     if [ "$rust_queries" = 1 ]; then has_app_secrets=$(provider_flag app_secrets); fi
     rm -f "$stage/assets/app.ibc"
@@ -477,7 +483,6 @@ fi
 if [ "$force_tier2" = 1 ] || [ "$has_uniform" = 1 ]; then
     has_tier2="1"
 fi
-delivery_assets
 exclude_libs=" -C link-arg=-Wl,--exclude-libs,ALL"
 # That option would hide the sanitizer's entry points, which a dependency defines.
 [ "$has_clipboard_html$has_clipboard_png" = 00 ] || exclude_libs=""
@@ -546,6 +551,7 @@ if [ "$has_video_poster" = 1 ]; then
     has_images=1
     rustflags="--cfg exact_video_poster $rustflags"
 fi
+delivery_assets
 if [ "$has_field_decorations" = 1 ]; then
     rustflags="--cfg exact_field_decorations $rustflags"
 fi
@@ -625,6 +631,7 @@ for option in \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_list_pins:--cfg exact_list_pins" \
     "$has_list_strip:--cfg exact_list_strip" \
+    "$has_list_marks:--cfg exact_list_marks" \
     "$has_list_transitions:--cfg exact_list_transitions" \
     "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \
@@ -761,6 +768,7 @@ if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
     rustflags="--cfg exact_app_library $rustflags"
     [ "$app_code_dev" = 0 ] && [ "$dev_host" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
     { [ "$has_ibc$has_app_direct" != 11 ] && [ "$dev_host" = 0 ]; } || rustflags="--cfg exact_app_direct $rustflags"
+    [ "$has_app_http${app_code_http:-0}$dev_host" != 100 ] || rustflags="--cfg exact_no_library_http $rustflags"
     [ "${app_code_timers:-0}" = 0 ] || rustflags="--cfg exact_app_timers $rustflags"
     [ "${app_code_life:-0}" = 0 ] || rustflags="--cfg exact_app_life $rustflags"
     [ "${app_code_secrets:-0}" = 0 ] || rustflags="--cfg exact_app_library_secrets $rustflags"
@@ -774,6 +782,9 @@ if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
+fi
+if [ "${has_actor_sockets:-0}" = 1 ]; then
+    rustflags="--cfg exact_actor_sockets $rustflags"
 fi
 if [ "$has_app_upload" = 1 ]; then
     rustflags="--cfg exact_app_upload $rustflags"
@@ -844,9 +855,10 @@ fi
 has_ibex_http=0
 [ "${has_app_http:-0}${has_ibc:-0}" != 11 ] || has_ibex_http=1
 has_library_http=0
-[ "${has_app_http:-0}${host_app_code:-0}" != 11 ] || has_library_http=1
+[ "${app_code_http:-0}${dev_host:-0}" = 00 ] || has_library_http=1
 has_library_sockets=0
 [ "${app_code_sockets:-0}${host_app_code:-0}" != 11 ] || has_library_sockets=1
+[ "${has_actor_sockets:-0}" = 0 ] || has_library_sockets=1
 has_library_services=0
 if [ "${has_app_code:-0}" = 1 ] && [ "${app_code_timers:-0}${app_code_life:-0}${app_code_secrets:-0}${app_code_files:-0}${app_code_background:-0}${app_code_packages:-0}${app_code_platform:-0}${app_code_streams:-0}${app_code_refresh:-0}" != 000000000 ]; then
     has_library_services=1
@@ -871,8 +883,9 @@ for option in \
     "$has_reminder_clicks:reminder-clicks:Java_exact_android_ReminderClicks_*;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
+    "${has_actor_sockets:-0}:data-actor:Java_exact_android_DataActorNative_*;" \
     "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \
-    "$has_library_sockets:library-sockets:Java_exact_android_LibrarySocketsNative_*;" \
+    "$has_library_sockets:library-sockets:Java_exact_android_LibrarySockets*;" \
     "$has_library_services:library-services:Java_exact_android_LibraryServicesNative_*;" \
     "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
@@ -995,6 +1008,11 @@ else
         host_tool exact-core-link "$stage/assets/app.plan" "$stage/core-links.rs" $link_extra_flags
     )
 fi
+# An app.ts that arrives later, by an edit or a signed update, can read a stream that this one does not.
+if [ "$dev_host" = 1 ] || { [ "$app_ibc" = 1 ] && [ "$has_delivery$(provider_flag module_streams)" != 00 ]; }; then
+    rustflags="--cfg exact_script_streams --cfg exact_data_actor $rustflags"
+fi
+
 # Published module previews read layout through the dynamic engine. So does an app with signed
 # updates, which bring another plan, or with a collection, whose engine adds records to the plan.
 links=""
@@ -1008,7 +1026,6 @@ if [ "$use_core" = 1 ] && [ "$dev_host$has_delivery$has_collection" = 000 ] && {
         host_tool exact-android-tool ibex-links "$stage/assets/app.ibc" >> "$links"
     fi
     rustflags="--cfg exact_core_product $rustflags"
-    [ "$has_ibc" != 1 ] || [ "$(provider_flag module_streams)" = 0 ] || rustflags="--cfg exact_script_streams --cfg exact_data_actor $rustflags"
     [ "$has_data_actor${app_code_streams:-0}" = 00 ] || rustflags="--cfg exact_data_actor $rustflags"
     if [ "$viewport_scheme" = 1 ]; then
         rustflags="--cfg exact_viewport_scheme $rustflags"
@@ -1075,7 +1092,7 @@ if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
 elif [ "$installed" = 0 ] && [ -n "$links" ] && ! cmp -s "$links" "$storage/core-links.rs"; then
     echo "Compiling part of the Android host again, because the edit changed the code that this app links." >&3
 fi
-if [ "$abis" != arm64-v8a ] && { [ -f "$nv_stage/src/RustModule.kt" ] || [ -d "$nv_stage/src/jni" ]; }; then
+if [ "$abis" != arm64-v8a ] && [ -d "$nv_stage/src/jni" ]; then
     echo "Native modules with arm64-v8a libraries require host.android.abis set to [\"arm64-v8a\"] or --abis arm64-v8a." >&2
     exit 2
 fi
@@ -1135,20 +1152,15 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
         echo "[2b/6] Building libexact_app_code.so ($rust_target, profile=$profile)..." >&3
         app_code_mode=dev
         [ "$profile" = host-dev ] || app_code_mode=release
-        # Builds for two devices can run at once.
-        app_code_work="${EXACT_APP_CODE_WORK:-$storage/app-code-$pkg}"
         host_tool exact-android-tool build-app-code \
             "$app_dir" "$app_code_work" "$rust_target" "$api_level" "$app_code_mode" \
             "$stage/lib/$abi/libexact_app_code.so" \
             --unstripped "$stage/unstripped/libexact_app_code.so"
-        if [ "$app_code_kotlin" = 1 ] && [ ! -f "$app_code_work/kotlin/kotlin-deps.json" ] && [ -d "$app_code_work/kotlin/jni/$abi" ]; then
-            for kso in "$app_code_work/kotlin/jni/$abi"/*.so; do
+        if [ "$app_code_kotlin" = 1 ] && [ ! -f "$kotlin_work/kotlin-deps.json" ] && [ -d "$kotlin_work/jni/$abi" ]; then
+            for kso in "$kotlin_work/jni/$abi"/*.so; do
                 [ ! -f "$kso" ] || cp "$kso" "$stage/lib/$abi/"
             done
         fi
-    fi
-    if [ -f "$nv_stage/src/RustModule.kt" ]; then
-        . "$root/android/hybrid/rust-modules.sh"
     fi
     if [ "$has_uniform" = 1 ]; then
         . "$root/android/hybrid/uniform.sh"
@@ -1182,27 +1194,20 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
     fi
 done
 
-if [ "${app_code_kotlin:-0}" = 1 ] && { [ -f "$app_code_work/kotlin/kotlin-deps.json" ] || [ -f "$app_dir/AndroidManifest.xml" ]; }; then
+if [ -f "$kotlin_work/kotlin-deps.json" ] || [ -f "$app_dir/AndroidManifest.xml" ]; then
     kotlin_base_manifest="$root/android/hybrid/app/src/main/AndroidManifest.xml"
     if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
         kotlin_base_manifest="$nv_stage/src/AndroidManifest.xml"
     fi
     R8_JAR="$r8_jar" EXACT_AAPT2="$build_tools/aapt2" EXACT_ANDROID_JAR="$android_jar" \
         host_tool exact-android-tool merge-kotlin-aars \
-        "$app_code_work/kotlin" "$nv_stage/src" "$stage" "$kotlin_base_manifest" \
+        "$kotlin_work" "$nv_stage/src" "$stage" "$kotlin_base_manifest" \
         "$pkg" "$api_level" "$abis" "${app_code_secrets:-0}" "${app_code_background:-0}" \
         "$dex_kotlin_stdlib" "$app_dir"
 fi
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
 widget_painters
-has_ibc=$app_ibc has_app_http=$app_http has_app_upload=$app_upload has_app_download=$app_download
-has_ibex_http=0
-[ "$has_app_http$has_ibc" != 11 ] || has_ibex_http=1
-has_library_http=0
-[ "$has_app_http$has_app_code" != 11 ] || has_library_http=1
-has_library_sockets=0
-[ "${app_code_sockets:-0}$has_app_code" != 11 ] || has_library_sockets=1
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 . "$root/android/hybrid/host-sources.sh"
@@ -1336,6 +1341,7 @@ if [ "$has_routes" = "1" ]; then
     set -- "$@" "$host_dir"/predictiveback/*.kt
 fi
 [ "$has_delivery" = 0 ] || set -- "$@" "$host_dir"/delivery/*.kt "$host_dir/delivery/refusals/$refusals_source"
+if [ "$has_delivery" = 1 ] && delivery_pictures; then set -- "$@" "$host_dir/delivery/pictures/ReleasePictures.kt"; fi
 if [ "$has_local_calls" = 1 ]; then
     set -- "$@" "$host_dir"/localcalls/*.kt
     if [ "$has_native_views" = 0 ]; then
@@ -1427,16 +1433,14 @@ else
     fi
 
     set -- "$stage/app-classes.jar"
-    if [ "$app_code_kotlin" = 1 ]; then
-        if [ -f "$stage/kotlin-aars/r8-jars.list" ]; then
-            while IFS= read -r kjar; do
-                [ -z "$kjar" ] || [ ! -f "$kjar" ] || set -- "$@" "$kjar"
-            done < "$stage/kotlin-aars/r8-jars.list"
-        else
-            for kjar in "$app_code_work/kotlin"/*.jar; do
-                [ ! -f "$kjar" ] || set -- "$@" "$kjar"
-            done
-        fi
+    if [ -f "$stage/kotlin-aars/r8-jars.list" ]; then
+        while IFS= read -r kjar; do
+            [ -z "$kjar" ] || set -- "$@" "$kjar"
+        done < "$stage/kotlin-aars/r8-jars.list"
+    elif [ "$app_code_kotlin" = 1 ]; then
+        for kjar in "$kotlin_work"/*.jar; do
+            [ ! -f "$kjar" ] || set -- "$@" "$kjar"
+        done
     fi
     if [ -d "$stage/app-module-classes" ]; then
         (cd "$stage/app-module-classes" && zip -q -r "$stage/app-modules.jar" .)
@@ -1445,12 +1449,11 @@ else
         fi
         set -- "$@" "$stage/app-modules.jar"
         for lib in "$nv_stage"/src/*.jar; do
-            [ ! -f "$lib" ] || {
-                if [ -f "$stage/kotlin-aars/drop-nv-jars.list" ] && grep -Fxq "$lib" "$stage/kotlin-aars/drop-nv-jars.list"; then
-                    continue
-                fi
-                set -- "$@" "$lib"
-            }
+            [ -f "$lib" ] || continue
+            if [ -f "$stage/kotlin-aars/drop-nv-jars.list" ] && grep -Fxq "$lib" "$stage/kotlin-aars/drop-nv-jars.list"; then
+                continue
+            fi
+            set -- "$@" "$lib"
         done
     fi
     app_code_kotlin_dev=0
@@ -1458,12 +1461,12 @@ else
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
             --pg-conf "$root/android/hybrid/app/proguard-rules.pro" --output "$stage/dex" "$@"
-        for option in "$has_ibc:ibex" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets" "$has_world_models:world-models"; do
+        for option in "$has_ibc:ibex" "${has_actor_sockets:-0}:data-actor" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets" "$has_world_models:world-models"; do
             if [ "${option%%:*}" = 1 ]; then
                 set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
             fi
         done
-        if [ "$app_code_kotlin" = 1 ] && [ -f "$stage/kotlin-aars/proguard.list" ]; then
+        if [ -f "$stage/kotlin-aars/proguard.list" ]; then
             while IFS= read -r kpro; do
                 [ -z "$kpro" ] || [ ! -f "$kpro" ] || set -- "$@" --pg-conf "$kpro"
             done < "$stage/kotlin-aars/proguard.list"

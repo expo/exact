@@ -61,7 +61,9 @@ On the web, `measure` gives the height the element would have if its `height` we
 
 ## Is there more below?
 
-`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` mean what they mean in a `scroll` event, and an action can read them before anybody scrolls. This works on all six hosts. Here `resize` runs once when the feed appears, and again when its size changes. Windows has no `resize` or `scrollend`, so call `look` from a button or another action there:
+`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` mean what they mean in a `scroll` event, and an action can read them before anybody scrolls. This works on all six hosts.
+
+The feed calls `sized` when it appears and whenever its content box changes size.
 
 ```contract
 component App:

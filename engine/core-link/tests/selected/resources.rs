@@ -180,6 +180,12 @@ component App:
                 "{selected} in {product}"
             );
         }
+        assert_eq!(
+            exact_core_link::archive_code(p)
+                .to_string()
+                .contains("+mutation-failures"),
+            enabled
+        );
         // Only an action that receives a failure needs its decoded record.
         assert_eq!(product.contains("FAILURE_RECORDS"), std::ptr::eq(p, &plan));
         assert_eq!(
@@ -625,6 +631,25 @@ fn request_writers_follow_the_body_encoding() {
 }
 
 #[test]
+fn a_server_that_an_argument_names_selects_the_address_rule() {
+    let [fixed, chosen] = ["https://one.example", "{server}"].map(|server| {
+        contract::compile(&format!(
+            "source load(server: string) -> string:\n  url \"{server}/item\"\n  header \"X-From\" \"{{server}}\"\n  live\ncomponent App:\n  resource item = load(\"https://one.example\") else empty()\n  view:\n    text item\n"
+        ))
+        .unwrap()
+    });
+    let rule = "exact_core_fetch::with_servers(exact_core_fetch::FETCHES)";
+    assert!(exact_core_link::emit(&chosen).unwrap().contains(rule));
+    let mut links = exact_core_link::emit(&fixed).unwrap();
+    assert!(!links.contains("with_servers"));
+    // A later plan can have such a source.
+    exact_core_link::enable_plan_updates(&mut links);
+    assert_eq!(links.matches(rule).count(), 1, "{links}");
+    let development = exact_core_link::emit_module_development(&fixed, false, false).unwrap();
+    assert!(development.contains(rule));
+}
+
+#[test]
 fn fixed_products_only_link_the_timing_readers_they_use() {
     use exact_plan::code_links::{LIVE_TIME, TRANSITIONS};
     let error = contract::compile("component App\n  view\n    progress end=1000\n").unwrap_err();
@@ -688,5 +713,41 @@ fn font_leading_is_selected_for_both_apple_products() {
             assert_eq!(product.contains(marker), selected, "{source}");
         }
         assert_eq!(exact_core_link::archive_code(&plan).links(marker), selected);
+    }
+}
+
+#[test]
+fn only_guarded_mutations_link_sibling_send_retirement() {
+    let marker = exact_plan::code_links::FENCED_SENDS;
+    for (guard, send) in [(false, true), (true, false), (true, true)] {
+        let condition = if guard {
+            ":\n    when signedIn else redirect home"
+        } else {
+            ""
+        };
+        let mutation = if send {
+            "  mutation saved as shape number queue\n  action save:\n    send saved = saveOne()\n"
+        } else {
+            ""
+        };
+        let source = format!(
+            r#"routes nav:
+  home "/"
+  detail "/detail"{condition}
+component App:
+  state signedIn = true
+{mutation}  view:
+    text "Home"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut links = exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap();
+        assert_eq!(
+            exact_core_link::archive_code(&plan).links(marker),
+            guard && send
+        );
+        assert_eq!(links.contains(marker), guard && send);
+        exact_core_link::enable_plan_updates(&mut links);
+        assert_eq!(links.matches(marker).count(), 1);
     }
 }

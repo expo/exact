@@ -125,8 +125,8 @@ declaration = use | type | enum | fn | data
             | source | api | collection
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
-            | app | routes | component | members | assert | preview ;
-members     = "members" NAME block(member) ;
+            | app | routes | component | store | members | assert | preview ;
+members     = "members" NAME block( member | provision ) ;
 ```
 
 To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component.
@@ -262,7 +262,7 @@ source-line = ( "url" STRING
 
 | Line | Meaning |
 | --- | --- |
-| `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). |
+| `url "https://…/{id}"` | The address. `{id}` inserts the parameter `id`. An `api` can set a shared base URL, including `url "{env:NAME}"` as the entire base URL for a declared build setting (endpoints that inherit `url` can omit their body). A string parameter in braces at the start, as in `url "{server}/v1"`, [names the server at run time](contract.md#let-a-person-choose-the-server). |
 | `socket book` | Sends each `send` call as a JSON message on the open WebSocket of the source `book`, which a root resource in `event_streams` must read. Add only `body json` and return `bool`. See [Subscribe to a WebSocket](../../@main/contract/reference/docs/recipes/socket-ticket.md). |
 | `origin serving` | Lets `url` be a path on the server that serves the web page. A build for another host refuses it unless only the web uses the source. |
 | `method "POST"` | The HTTP method defaults to `GET` for requests without a body. |
@@ -429,7 +429,7 @@ component App:
     textarea value=note input=typed aria-label="Note" decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="mention", start=start, end=end)])
 ```
 
-Offsets count UTF-16 code units from zero. The span includes `start` and stops before `end`. Exact truncates fractions, clips ranges to the text and skips empty spans and unknown names. If a span’s `start` or `end` expression yields infinity or `NaN`, the field shows the new text without decorations. If you calculate an offset in a separate `derive`, guard against division by zero. A non-finite result in a `derive` rejects the whole update.
+Offsets count UTF-16 code units from zero. The span includes `start` and stops before `end`. Exact truncates fractions, clips ranges to the text and skips empty spans and unknown names. A `decoration` of another file is unknown until you [import](#use) it. If a span’s `start` or `end` expression yields infinity or `NaN`, the field shows the new text without decorations. If you calculate an offset in a separate `derive`, guard against division by zero. A non-finite result in a `derive` rejects the whole update.
 
 Use `color` and `background-color` for the text and its background. On Android, iOS, macOS, Linux and Windows, replace a colour from a declared `color-profile` with an sRGB value or a `light-dark` pair. Later spans win for each colour they set. To use `background-color="currentcolor"`, set an explicit `color` on the same decoration. An `unset` colour leaves that part of the range unchanged, as do `color="inherit"` and `color="currentcolor"` for the text.
 
@@ -677,7 +677,9 @@ On iOS, put `-exact-detent-change=recordStop` on the sheet’s keyed root. The a
 
 Use `results "/results" modal sizing="form" width=640 detents="fit-content"` to fit the height to the text at the width the form gets. Compact presentations use the available width. On macOS, resizing the sheet by hand takes precedence over the preference.
 
-Write `article "/articles/:id" Reader restore=position` to hold restoration until `position` answers, such as a saved reading position. On iOS and iPadOS 27 and later, a returning window waits up to one second, except in an app with an account collection. The web, macOS, Android, Linux and Windows accept the field and do not wait. The resource must call a `read` of an app module (`local/name`) that declares no network grants, and cannot use `when`, `for`, `pages` or `keep`.
+Write `article "/articles/:id" Reader restore=position` to hold restoration until `position` answers, such as a saved reading position. On iOS and iPadOS 27 and later, a returning window waits up to one second, except in an app with a [collection](data.md#keep-records-in-a-collection), with or without an account. The web, macOS, Android, Linux and Windows accept the field and do not wait.
+
+The resource of `restore` must call a `read` of an app module (`local/name`) that declares no network grants, and cannot use `when`, `for`, `pages` or `keep`. In an app with a collection, `exact check ios` refuses that `read` unless it comes from the app module that carries [incoming calls](../../@main/modules/PACKAGES.md#exactcalls).
 
 On iOS, write `article "/articles/:id" Article handoff=true` to let a person continue an article on another device. Set `app.origin` in `app.json` to your site's HTTPS origin without a path, such as `"https://example.org"`. Handoff offers the page's address on that site.
 
@@ -686,6 +688,30 @@ Only the routes with `handoff=true` are offered. Leave it off pages with private
 ### component
 
 A `component` holds state, actions and a view. [Components and actions](#components-and-actions) gives its grammar.
+
+### store
+
+```text
+store      = "store" NAME [ "(" param [ "=" expr ] { "," param [ "=" expr ] } [ "," ] ")" ] block( store-part ) ;
+store-part = state | derive | query | resource | mutation | action | task | inject | store-use | "members" STRING NL ;
+store-use  = "store" NAME "=" NAME "(" [ expr { "," expr } [ "," ] ] ")" NL ;
+```
+
+A `store` holds the state, derived values, resources, mutations, actions and tasks of one feature. A component owns an instance with a `store-use` line among its members, such as `store desk = NoteDesk(id)`. The instance lasts as long as the component. [Keep one feature in a store](contract.md#keep-one-feature-in-a-store) has complete examples.
+
+- The arguments follow the order of the parameters, without names. They stay live: a change to one reaches the members that read it. A state keeps its value, because it reads an argument only when it starts.
+- `provide:` with `desk` alone on its line provides the store, and `inject:` with `desk: NoteDesk` takes the nearest `desk`. The compiler refuses a `desk` that is a value or another store, and an `inject:` that gives a store any other type (`syntax-store-inject`).
+- A component reads `desk.draft`, `pending(desk.saved)` and `match desk.note` as it would its own member, and calls `desk.save`. Anything that changes a member from outside the store is refused (`syntax-store-access`), also in the component that owns it.
+- The compiler checks every member, also one that no component reads. The options of a timer, such as `wait`, and a computed interval are checked once a component owns the store. A name that the store does not declare is refused, also where the owner has a member of that name.
+- Each member has the [place](#where-members-can-go) that its kind has without a store. An error in a store also names the `store` line of the component that owns it. Only the root and the screen of a route can own a store that reads the router.
+- A store has no `view`, `props`, `slot`, `provide` or `sequence`, and its actions have no `write` to a collection (`syntax-store-member`).
+- `inject:` in a store takes only other stores, from a component above the owner. An owner that has a store of the same name itself is refused (`syntax-store-inject`). Pass any other value as an argument.
+- A `store-use` line in a store gives it a store of its own, which no component reads. Stores that own or inject each other in a circle are refused (`syntax-store-cycle`), and so is a chain of more than 64 stores that each own or inject the next (`syntax-store-size`).
+- Each `store-use` line makes every member again, also those of the stores inside. A component or store can have at most 4,096 members of the stores that it owns, and the expressions of one instance at most 65,536 parts (`syntax-store-size`).
+- The alias shares one set of names with the other members of its component and with the file's `api` names, also where `inject:` takes the store. A store and a type of the app cannot have one name (`syntax-store-name`).
+- A `where` on a parameter holds for each argument. One on a state or on a parameter of an action holds in the store and in every call, also from a component that takes the store with `inject:`. It is checked in the store by itself, so a parameter that gives such a state its value needs a `where` too. An action whose parameter has a `where` can only be called, with all of its arguments. An event, a prop, `provide:` or the `then` of a mutation cannot take it, as in `input=desk.edit` or `pick = desk.edit("7")`. Write an action without the `where` that checks the value with `if` and then calls `desk.edit`.
+- A mutation of a store can refresh a parameter, as in `store Editor(note: string)` with `refreshes note`. Each `store-use` line then passes the name of a resource alone (`type-refreshes-not-resource`).
+- `store` is a word of the language only at the start of a declaration or a member, so an `api`, an action or a state can be named `store`.
 
 ### app
 
@@ -742,23 +768,29 @@ section    = "props" block( param [ "=" expr ] NL )
            | "event" NAME "(" [ action-param { "," action-param } [ "," ] ] ")" NL
            | "bind" NAME "=" NAME NL
            | "slot" ( [ NAME ] NL | block( NAME [ "=" expr ] NL ) )
-           | "provide" block( NAME [ "=" expr ] NL )
+           | provision
            | "collect" block( NAME ":" "bool" "=" "any" NL )
            | "report" block( NAME "=" expr NL )
            | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
+           | "collect" block( NAME ":" "bool" "=" "any" NL )
+           | "report" block( NAME "=" expr NL )
            | "fragment" NAME [ "(" [ frag-param { "," frag-param } [ "," ] ] ")" ] block( node )
            | "chrome" block( chrome-row NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
            | "params" block( NAME ":" NAME "=" STRING { NAME "=" ( STRING | NUMBER ) } NL )
+           | tool | store-use
            | "members" STRING NL
            | "requires" expr NL
            | ( "always" | "after" | "never" ) ...
            | "view" block( node ) ;
+provision  = "provide" block( NAME [ "=" expr ] NL ) ;
 frag-param = NAME [ ":" type-expr ] ;
 chrome-row = ( "title" | "tab-bar" | "bar" ) "=" expr | "scroll-edge" "=" "primary" ;
 member     = state | derive | query | resource | mutation
-           | task | sequence | tool | action ;
+           | task | sequence | action ;
 ```
+
+A component can have one [`provide:` section](contract.md#provide-and-inject) in its own body and one in each `members` block. All these sections supply one set of names to the component’s view. A duplicate name across files points to both entries (`contract-members-duplicate`). A second section in the same block is refused (`syntax-duplicate-declaration`).
 
 ### Props, events and slots
 
@@ -796,6 +828,9 @@ component Choice(label: string, chosen: action(string)):
 - Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
 - Put `@footer:` directly under the use. For a conditional fill, write `@footer when shown:`. Indent content under either form, even for an optional slot. A bare `@footer` under the use goes to `children`. To forward a slot, put its placeholder inside the fill. The compiler refuses unknown names (`type-unknown-slot`) and misplaced fills (`type-misplaced-slot`).
 - `provide:` supplies a value to components below it. An `inject:` row reads the nearest binding by name. A default such as `compact: bool = true` applies only when no binding supplies that name.
+- `collect:` in the root declares a Boolean, as in `saving: bool = any`. `report:` in a component below supplies a value for it, as in `saving = pending(saved)`. Only the action bound to `beforeunload` can read `saving`. When that event runs the action, `saving` is true if any mounted component reports true. If a button runs the same action, `saving` is false. [Finish work before a window closes](windows.md#finish-work-before-a-window-closes) has an example for macOS and Linux.
+- The web refuses `collect:`. Keep the pending state in the root there.
+- A component inside a `for` row cannot report, except in a navigation's tab panels (outside any inner data loop). For other rows, report `items.some(…)` from the component around the loop.
 - In `component WordField(value: string, edit: action(string))`, declare `bind value = edit` to let the caller write `WordField(bind=draft.front)`. This passes `draft.front` as `value` and supplies an `edit` action that updates the field.
 - `params:` rows accept optional `range`, `step`, `control`, `options`, `label`, `help`, `group` and `priority` fields.
 - Data goes down as props and comes back through actions. Two-way bindings (`in-out`) and `out` members are refused (`syntax-no-two-way-binding`, `syntax-no-out-member`).
@@ -852,7 +887,7 @@ Write the type of a state when its first value does not say it, as in `state ite
 
 `restore` accepts a number, string, bool, string enum or ID, or one option or list of those. It refuses a record, a list of lists and an optional list (`type-persist-type`).
 
-`exact check windows` refuses `restore` (`lower-window-restore`), and so do a tvOS build and the Contract of a watch app. Use an ordinary state there.
+A tvOS build and the Contract of a watch app refuse `restore` (`lower-window-restore`). Use an ordinary state there.
 
 To [check for pending saves before leaving](windows.md#finish-work-before-a-window-closes), declare `saving: bool = any` under `collect:` in the root. In each editor, write `saving = pending(saved)` under `report:`. The root's `beforeunload` action sees true if any mounted editor reports true. With no reports it sees false.
 
@@ -871,8 +906,9 @@ options  = [ "as" ( "shape" type-expr | "remote" "X3RS" ) ]
 mutation = "mutation" NAME [ "as" ( "shape" type-expr | "remote" "X3RS" ) ] [ "queue" | "parallel" ]
            [ "keep" keep-duration [ "for" expr ] ]
            [ "closes" SOURCE "within" keep-duration ]
-           [ "refreshes" NAME { "," NAME } ] [ "then" NAME ]
+           [ "refreshes" resource-name { "," resource-name } ] [ "then" NAME ]
            [ "on" "failed" "(" NAME ")" block( statement ) ] ;
+resource-name = NAME [ "." NAME ] ;
 keep-duration = WHOLE [ "ms" | "s" | "m" | "h" | "d" ] ;
 ```
 
@@ -934,7 +970,7 @@ component App:
 | --- | --- |
 | `when cond` | Asks only while the condition is true. |
 | `with a, b` | Passes these values as further arguments. A change asks again even at the same address. While the same request shows as pending, it finishes first. One or more changes during that read trigger one more read with the latest values. A change replaces a quiet poll immediately. |
-| `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
+| `for x in xs key=x` | One request per item. Answers follow the order of `xs`. Until an item has a successful reply, its place holds the result type’s default value, even if the request fails. For a record, that means an empty record. This form excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
 | `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or [the answer of a second source](contract.md#show-another-source-until-the-first-answer). |
 | `keep` | Keeps the last answer for the next launch, to show while a new one is on its way and without a connection. A `when` that turns false takes it off the screen, as without `keep`. The paragraphs below the table say where this works and what deletes the answer. |
@@ -942,7 +978,7 @@ component App:
 | `keep duration [for owner]` | Keeps a root mutation's request across interruptions. Use a positive duration of at most 30d. `owner` is a string or an option of a string, and is required in an app with sign-in. It combines with `queue`, `refreshes`, `then` and `on failed`, but excludes `parallel` and `key=`. Its source is declared HTTP, without picked files or streaming. Without `queue`, a send while an operation is open does nothing. |
 | `closes source within duration` | Names a declared HTTP write with no parameters, `{operation}` in its address or a header, and an option of the mutation's shape as its reply. It requires `keep`, and `within` must be longer. Omitting `closes` is allowed. |
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either or `keep`, a new `send` replaces the one in flight, and `saved = none` cancels it. A reply to a cancelled send is dropped. |
-| `refreshes a, b` | Asks the named resources again after each successful save. On failure, it asks again only for resources with no other pending writes. Name a local resource or one passed directly through props or injects. A single row passed to a child cannot refresh the list. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
+| `refreshes a, b` | Asks the named resources again after each successful save. On failure, it asks again only for resources with no other pending writes. Name a local resource, one of a store such as `desk.note`, or one passed directly through props or injects. A single row passed to a child cannot refresh the list. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
 | `then act` | Calls the action after a success. The action can take the answer, as in `action act(r: Saved)`. It gets the answer that ran it, also when `saved` has changed since. Several mutations with the same answer type can share one action. On a `parallel` mutation the action must take the answer, and `act(reply, id)` also receives the key of its send. |
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 | `on failed(e, id):` | Also receives the key of the send that failed, on a `parallel` mutation whose sends have `key=`. |
@@ -1030,7 +1066,7 @@ component App:
       button(running ? "Stop" : "Start", press=toggle)
 ```
 
-- A route's screen with local state can own [a timer per visit](contract.md#pause-while-a-page-is-covered) on iOS, macOS, Android, Linux, Windows and the web. A component in an optional `match` arm of the root cannot own a task. A component in a tab panel can, under [these conditions](#a-request-or-timer-in-a-tab-panel). [Timers](contract.md#timers) shows where to declare the task otherwise.
+- A route's screen can own [a timer per visit](contract.md#pause-while-a-page-is-covered) on iOS, macOS, Android, Linux, Windows and the web. A component in an optional `match` arm of the root cannot own a task. A component in a tab panel can, under [these conditions](#a-request-or-timer-in-a-tab-panel). [Timers](contract.md#timers) shows where to declare the task otherwise.
 - `mount` starts the timer when the component appears (at launch in a tab panel, before its tab is selected). `when` runs it while the condition is true. `key=` starts it again when the value changes. Write `when` and `key=` in either order.
 - `every` and `after` can compute their milliseconds, as in `every(pace, poll)`. They read the number when the timer starts and when `key=` changes, never while the timer runs. To slow a poller down, use `key=pace`. The number cannot read `performanceNow()`.
 - A computed number rounds up to a whole millisecond. It must be finite and at most 4,294,967,295. `every` also needs at least 1, and `after` runs a number below 1 as 1. Any other number refuses the action that starts the timer, and undoes its writes.
@@ -1417,6 +1453,24 @@ Both sides of an operator need compatible types (`type-operand`), and the branch
 
 `where` narrows a type. A `number where -10..10` is a number from -10 to 10, and a `string where !isEmpty` or `T[] where !isEmpty` has at least one character or item. The compiler must be able to prove the condition (`type-refinement-unproved`). For example, `max(0, min(10, n))` keeps `n` in range.
 
+When an action parameter has a `where`, supply every argument so the compiler can check the call. An event, a callback passed through a prop or `provide:`, or a mutation reply can supply any value of its type. Give it an action that checks the value first. Here the field can be empty while the saved name stays nonempty.
+
+```contract
+component App:
+  state draft = "Oak"
+  state name: string where !isEmpty = "Oak"
+  action save(value: string where !isEmpty):
+    name = value
+  action edit(value: string):
+    draft = value
+    if value != "":
+      save(value)
+  view:
+    column:
+      input value=draft input=edit aria-label="Name"
+      text name
+```
+
 ### Forms from JavaScript and Exact 2
 
 | Not Contract | Write |
@@ -1436,7 +1490,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 ### Names
 
-- The props, `inject` bindings, states, derived values, resources, mutations and actions of a component share one set of names (`type-duplicate-name`).
+- The props, `inject` bindings, [stores](#store), states, derived values, resources, mutations and actions of a component share one set of names (`type-duplicate-name`).
 - A `let` cannot reuse a name that is already in scope (`type-let-shadow`). A `fn`, `type` or `action` cannot share the name of a built-in method (such as `trim`, `map` or `length`) that the same file calls with dot syntax (`syntax-method-shadowed`).
 - Actions cannot call each other in a loop (`syntax-call-cycle`), derived values cannot depend on each other in one (`type-derive-cycle`), and a component cannot use itself (`syntax-inline-depth`).
 - A state whose type cannot be inferred, such as `state items = []` that nothing writes, needs a type (`type-cannot-infer`).
@@ -1455,14 +1509,16 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | --- | --- |
 | `persist`, `restore`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`, `exactTime`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
-| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). A screen drawn by `outlet` or by a direct `for e in stack(nav) key=e.id` can own one read per visit. In an explicit loop, use a router without tabs or guards. Mount the child throughout an `if` or `elif` arm that tests only route names, such as `e.name == "search" \|\| e.name == "pick"`. Earlier arms must test other route names. Each visit sees its own answer, `pending` and `failed`. On a route screen, the arguments and `when` can read the visit’s own state and the values and status of resources declared earlier on that screen. A screen resource cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
+| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). A single [call with `key=`](contract.md#start-a-component-again-for-each-record) can own it at a fixed place or under `if` or view `match` arms. An option `match` arm cannot own it (`syntax-child-request-place`). A screen drawn by `outlet` or by a direct `for e in stack(nav) key=e.id` can own one read per visit. In an explicit loop, use a router without tabs or guards. Mount the child throughout an `if` or `elif` arm that tests only route names, such as `e.name == "search" \|\| e.name == "pick"`. Earlier arms must test other route names. Each visit sees its own answer, `pending` and `failed`. On a route screen, the arguments and `when` can read the visit’s own state and the values and status of resources declared earlier on that screen. A screen resource cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
-| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list, or a non-virtualized one with `listStyle="none"`, accepts the call directly. If the non-virtualized list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux, Windows and the web, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. The same rule applies to a child that supplies the page element. A child inside that element needs its own state and a component frame, which cannot hold a mutation, a data resource or `provide`. An option `match` arm outside a row or a page cannot hold a child with a task. |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. A call with `key=` outside loops, tab panels and route screens can own any task, also without a `state`. In a keyed `for` row, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list, or a non-virtualized one with `listStyle="none"`, accepts the call directly. If the non-virtualized list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux, Windows and the web, a screen shown by `outlet` can run any task [for each visit](contract.md#pause-while-a-page-is-covered). So can a child that supplies the page element. A child inside that element, even in a tab panel, needs its own state, a task without scheduling options and a component frame, which cannot hold a mutation, a data resource or `provide`. tvOS refuses tasks and routes. An option `match` arm outside a row or a page cannot hold a child with a task. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 Closing an editor leaves accepted saves running, including saves waiting in a `queue`. The same `refreshes` rules apply after the editor closes. A resource passed directly through a prop or an injection keeps its owner. A computed value cannot be refreshed. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
 
-In a keyed `for` row or with `key=`, a child that owns a task cannot also own a mutation, a data resource or `provide` (`syntax-child-request-place`).
+A call with `key=` outside loops, tab panels, route screens and other keyed calls can own a read, mutation and timer together. The read and its `when` can use state held for the whole call, including in a child that stays mounted with it. They can also use the [answer](contract.md#ask-with-the-answer-of-another-read) and status of a read declared above it, as in `feed(user.name) when current(user)`. The key and enclosing conditions must be available at the root. Keep arm bindings out of the request. The [row rules](#a-read-per-keyed-row) for placeholders, `with`, `pages` and `keep` apply.
+
+Inside a `for` row, a child that owns a task cannot also own a mutation, a data resource or `provide` (`syntax-child-request-place`).
 
 If a child cannot own a request or task, declare it in the root and pass the value or action as a prop.
 
@@ -1513,7 +1569,7 @@ Swapping two rows keeps both requests. Removing a key cancels its request and di
 
 The child must stay mounted for the whole row. Use one `for` outside other branches and loops, without virtualization. The key, request arguments and `when` condition can use the item, values available at the root and a view `let` made from them. Keep the index, row state and other row answers out of them.
 
-A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
+A row read starts with the shape's empty value. Add [`else second(id)`](contract.md#show-another-source-until-the-first-answer) to ask another source if the first read fails for that key. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and field overrides in `empty(…)` outside the row.
 
 `pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. Pass it the `reload` action too if it draws the retry button. To refresh all rows together, declare a list resource in the root.
 
@@ -1818,7 +1874,9 @@ component App:
 
 On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
-Outside the web, a `path`, `polygon` or `polyline` whose `d` or `points` follows state can have up to 2,048 segments. Moves and closes count. The text and the encoded outline must each fit in 64 KiB. A shape that exceeds either limit draws nothing. On iOS, Android and macOS, the development log names the shape, its `testId` if set, and the limit it exceeded. Split a long drawing into several shapes.
+Start a computed `d` with a point, such as `M0 0`, even when it has nothing to draw. Browsers log an error for a `d` of only `M`.
+
+Outside the web, a `path`, `polygon` or `polyline` whose `d` or `points` follows state can have up to 16,384 segments. Moves and closes count. The text and the encoded outline must each fit in 512 KiB. A shape that exceeds either limit draws nothing. On iOS, Android and macOS, the development log names the shape, its `testId` if set, and the limit it exceeded. Split a long drawing into several shapes.
 
 Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 dashes and gaps. With `stroke-dasharray="6 4"` that is an outline 5,000 units long. A stroke that needs more is drawn solid, and the log says so. Use longer dashes, or leave out the part of the outline that is out of sight. `exact check` refuses such a list on a shape that never changes.
 
@@ -1960,7 +2018,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | --- | --- |
 | `:hover` | Web, iOS, macOS, Android and Linux. iOS and macOS draw `opacity`, `scale` and `background-color`, with [limits on colour roles](styles.md#states). Android and Linux draw every row but `box-shadow` and `outline`. |
 | `:focus-visible` | Web, iOS, macOS and Linux. iOS and macOS draw `opacity`, `scale` and `background-color` on a keyboard stop. iOS also draws a [solid outline](styles.md#states). Linux draws every row but `box-shadow` and `outline`. The other hosts accept the block and show the resting style. |
-| `:active` | Web, iOS, macOS, Android, Linux. The four native hosts take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows refuses the block. |
+| `:active` | All six. iOS, macOS, Android and Linux take `background-color`, `opacity` and `scale` only (`color` and `cursor` are web-only). Windows takes `opacity` and `scale` only. |
 | `#name:` in one of these three | Web. In `:hover` also Android and Linux. In `:focus-visible` also Linux. In `:active` also iOS, Android and Linux, with the rows of the line above; macOS accepts the same rows and shows the child's resting style, and Windows refuses the block. In `:hover` and `:focus-visible`, the other hosts accept it and show the resting style. |
 | `:has(:active)` | Web and iOS. A literal `background-color` on the container while a descendant is pressed. |
 | `:disabled`, `:checked`, `:destructive` | All five, Windows. `:destructive` reads a `button`'s [`destructive` flag](styles.md#states), and other elements refuse it. |
@@ -2155,7 +2213,7 @@ On Windows, a text `input` and a `textarea` send the four events. The other elem
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `keydown` | A field, a `main` or a focusable element | `key: string` | `KeyboardEvent` | All six |
-| `keyup` | The same | `key: string` | `KeyboardEvent` | All but Windows |
+| `keyup` | The same | `key: string` | `KeyboardEvent` | All six |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All six |
 
 Android sends them from a focused text field, or a `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). It also sends them from a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and from a focused tab in a tab list, to an action on that control or around it. Linux sends all three [between the focused element and the page or the open dialog](interactions.md#keyboard). In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, and nothing sends the other two. `exact check linux` refuses all three in an app with `worlds`. On Windows, a text field without a `keycapture` on it or around it [keeps the keys that it uses](interactions.md#keyboard).
@@ -2321,7 +2379,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
 | `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
 | `toggle` | A row or card [with `delete`](interactions.md#know-when-a-row-shows-delete) | | `ToggleEvent` | iOS, Android, macOS |
-| `toggle` | A `scroll` with `swipeLeading` or `swipeTrailing` actions | | `ToggleEvent` | iOS, macOS, the web. The web takes only `swipeTrailing`. |
+| `toggle` | A `scroll` with `swipeLeading` or `swipeTrailing` actions | | `ToggleEvent` | iOS, macOS, the web |
 | `cancel` | An `input type="search"` inline or in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | | Only iOS sends it. On a native inline field, `cancel=clear` shows Cancel while editing. Clear the bound query in `clear`. Cancel discards marked text and dismisses the keyboard. The × clears the query and keeps editing. Search keeps the query and dismisses the keyboard. |
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All six |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
@@ -2908,7 +2966,7 @@ Three records have more fields. An app that reads none of them sends no more tha
 
 | Field | On | Meaning | Hosts |
 | --- | --- | --- | --- |
-| `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS and Linux, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux, Windows |
+| `target: string` | `KeyboardEvent` | The ID of the focused element, or `""` if it has no ID or nothing has focus. On macOS, iOS, Linux and Windows, `keyup` keeps the target of the press even if focus moves. | Web, macOS, iOS, Android, Linux, Windows |
 | `target: string` | `MouseEvent`, `PointerEvent` | The ID of the innermost element under the pointer. If it has none, the ID of the nearest element around it that does, or `""`. For a press with a key, it starts at the pressed element, and during a hold that follows the pointer, at the element that is held. Before capture, a finger on the web and Linux keeps its press target. On Android and iOS a finger keeps the press point while a pen and a mouse follow the current point. In an open popover on Linux, a mouse released outside the element that heard the press names that element. | Web, macOS, iOS, Android, Linux, Windows |
 | `defaultPrevented: bool` | `KeyboardEvent`, `MouseEvent` | An action that heard this key before called `preventDefault()`. On Windows a parent can also see that a child prevented a press. On the web, other page code can prevent the click. | Web, macOS, iOS, Android, Linux, Windows |
 | `isTrusted: bool` | `MouseEvent` | On the web, the browser sets this to true for a user activation and false for a click sent by page script. On the other hosts every press comes from the system, so this is always true, also for a key, an assistive tool or a test driver. The host cannot tell these from each other. An empty `pointerType` says that no pointer made the press. | Web, macOS, iOS, Android, Linux, Windows |
@@ -3204,7 +3262,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown`, `keycapture`, `contextmenu`, `paste` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut`, `paste` and `dragenter`, and macOS and Linux on `beforeunload`. On `drop`, `dragleave`, `scroll`, `hover`, `close`, `toggle` and focus events, the web accepts it without effect. |
-| `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS, macOS, Android and Linux on `keydown`, `keyup` and `keycapture`. Windows on `keydown` and `keycapture`. Web and Windows also on `press`. Web also on `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). On `copy`, `cut`, `paste`, `scroll`, `hover`, `close`, `toggle`, `focus` and `blur`, the web accepts it without effect. |
+| `stopPropagation()` | Keeps the event from the elements around this one. | All six on `keydown`, `keyup` and `keycapture`. Web and Windows also accept it on `press`, which [never reaches the elements around the one it runs](controls.md#press-one-control-inside-another). Web also on `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). On `copy`, `cut`, `paste`, `scroll`, `hover`, `close`, `toggle`, `focus` and `blur`, the web accepts it without effect. |
 
 ### Scrolling
 
@@ -3222,11 +3280,11 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `showModal(id)`, `close(id)` | Opens and closes a `dialog`. On iOS, `close(id)` also [ends the search](navigation.md#put-controls-beside-the-search-field) of a route's `header`. For a search field outside a `header`, or on any other host, use `blur()`. | All five, Windows |
-| `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows, Linux |
-| `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows, Linux |
+| `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, Android, macOS, Windows, Linux |
+| `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, Android, macOS, Windows, Linux |
 | `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS, Windows |
 | `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS, Windows |
-| `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
+| `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five, Windows |
 | `close()` | Closes the window [that calls it](windows.md#what-each-host-does). | iOS, macOS, Android, Linux, Windows |
 | `showPane(route)`, `hidePane(route)` | Shows and [hides the list](navigation.md#hide-the-list) of a route with `split`. `route` is the literal name of that route, as in `hidePane("library")`. With three columns, only the first can hide. | Standalone iOS, macOS |
 | `cancelClose()` | Declines a [pending quit](windows.md#finish-work-before-a-window-closes) and keeps the window open. | macOS |
@@ -3303,7 +3361,7 @@ On Android, only a file input opens while it has `display="none"`.
 | `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. A macOS frame accepts posts only for a document of the app. iOS refuses `postMessage` to an `iframe` even with `allow-scripts`. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
 | `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. macOS and Linux always answer `"unavailable"`. | Web, iOS, Android, macOS and Linux in an app that mounts a game |
-| `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model, or [a `.glb` that a person chose](../../@main/game/guide/WEB.md#take-a-glb-that-a-person-chooses), into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. On all of them, `shape LoadedModel` also [lists the model's animations](../../@main/game/guide/WEB.md#offer-the-animations-of-a-model). | Web and [iOS, macOS, Android and Linux](../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer) in an app that mounts a game. On Linux the game is the provided `exact-game-animated-preview`. Native hosts take a converted bundle at a direct HTTPS URL. On iOS and macOS, build without an origin collection. Apple games with the `glb` feature can also download a self-contained GLB. Only the web accepts a file chosen on the page. |
+| `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model, or [a `.glb` that a person chose](../../@main/game/guide/WEB.md#take-a-glb-that-a-person-chooses), into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. On all of them, `shape LoadedModel` also [lists the model's animations](../../@main/game/guide/WEB.md#offer-the-animations-of-a-model). | Web and [iOS, macOS, Android and Linux](../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer) in an app that mounts a game. Native hosts take a converted bundle at a direct HTTPS URL. On iOS and macOS, build without an origin collection. Apple games with the `glb` feature can also download a self-contained GLB. Only the web accepts a file chosen on the page. |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows, Linux, iOS and macOS. On iOS and macOS the frame starts again at its declared source. Android takes `reload(id)` only. |
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |
 | `navigate(id, url)`, `traverseHistory(id, delta)`, `stopLoading(id)` | Moves an `iframe` to a page, moves through its history (`-1` is back), or stops it loading. Does nothing when no `iframe` has that `id`. Windows and Linux move only an `iframe` whose `src` is a web page. | Android, Windows, Linux |

@@ -414,6 +414,8 @@ let macKeyFlags = SceneFlag.fieldKey
 "#,
         );
     }
+    swift_sources!(swift; selected.system_scheme => [include_str!("../swift/ScriptScheme.swift")]
+        else "@inline(__always) func scriptScheme(_: some NSView, _ scheme: UInt32) -> UInt32 { scheme }\n");
     emit_host_init_and_window_links(selected, swift);
     crate::links_desktop::emit_live_regions(selected, swift);
     crate::links_desktop::emit_default_focus(selected, swift);
@@ -500,6 +502,9 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
     } else {
         include_str!("../swift/NoAccessSets.swift")
     });
+    if !selected.archive_plan.choice_keys {
+        swift.push_str("@inline(__always) func focusMacChoice(_: SessionView, _: UInt32) {}\n");
+    }
     if selected.archive_plan.choice_keys {
         header.push_str(exact_apple_tool::selection::CHOICE_HEADER);
         writeln!(
@@ -508,11 +513,13 @@ func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
             exact_scene::state::ARIADISABLED | exact_scene::state::HIDDEN
         )
         .unwrap();
+        writeln!(swift, "let windowChoices = {}", selected.window_choices).unwrap();
         swift.push_str(include_str!("../../../apple/scene/ChoiceKeys.swift"));
         swift.push_str(include_str!("../swift/ChoiceCommands.swift"));
     } else if selected.archive_plan.mac_key_groups {
         swift.push_str(r#"
 func choiceControlled(_: Snapshot, _: UInt32) -> Bool { false }
+func choiceList(_: Snapshot, _: UInt32) -> Bool { false }
 func choiceHidden(_: Snapshot, _: UInt32, _: UInt32) -> Bool { false }
 extension MacKeyGroups {
   static func choiceInput(_: NSEvent) -> String? { nil }

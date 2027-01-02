@@ -1,6 +1,8 @@
+use crate::components_inputs::InputVerdicts;
 use crate::cx::{LowerCapture, LowerCx, LowerOptions};
+use crate::findings::Reading;
 use crate::{
-    bundled, check_collection_port, lower_with_sites, origin::Origin, termination, theme, warnings,
+    bundled, check_collection_port, lower_with_sites, origin::Origin, theme, warnings,
     CaptureSites, LowerError, Profile, Sites,
 };
 use contract_analyze::Analysis;
@@ -292,6 +294,7 @@ fn lower_admitted_port(
     options: LowerOptions,
     capture_out: Option<&mut LowerCapture>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    let browser = program.checked().file.browser_collections();
     let mut origin = Origin::new(program.checked().file)?;
     if let Some(origin) = origin.as_mut() {
         origin.finalize_account = finalize_account;
@@ -308,6 +311,10 @@ fn lower_admitted_port(
         capture_out,
     )?;
     let plan = if let Some(mut origin) = origin {
+        if browser {
+            origin.check_windows()?;
+            return Ok((LoweredPlan::Ordinary(plan), sites));
+        }
         let (plan, bytes) = origin.encode(plan)?;
         LoweredPlan::Collection(plan, bytes)
     } else {
@@ -390,9 +397,32 @@ fn lower_for_port_tier(
         &none,
         None,
     )?;
-    let Some(mut next) = full.pruned else {
+    let Some(next) = full.pruned else {
         return Ok(full.output.finish());
     };
+    let inputs = (asset_root, manifest);
+    lower_pruned(
+        file,
+        next,
+        full.output,
+        inputs,
+        (capture, profile),
+        capture_out,
+    )
+}
+
+/// Lower again without the arms that the full expansion dropped. This is a function of its own, so
+/// that the first lowering does not hold the stack of both.
+#[inline(never)]
+fn lower_pruned<'a>(
+    file: &contract_syntax::File,
+    mut next: Box<Pruned<'a>>,
+    full: Box<Output>,
+    (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
+    (capture, profile): (CaptureSites, Profile),
+    capture_out: Option<&mut LowerCapture>,
+) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    let none = Default::default();
     // Only the full expansion can supply all diagnostics and their sites.
     loop {
         let Pruned {
@@ -423,7 +453,7 @@ fn lower_for_port_tier(
             return Err(Vec::new());
         }
         let Ok(lowered) = lowered else {
-            return Ok(full.output.finish());
+            return Ok(full.finish());
         };
         // With fewer calls left, no body may be worth sharing. Lowering then checked the file
         // inline, with both arms, which can be pruned in turn.
@@ -433,12 +463,12 @@ fn lower_for_port_tier(
         }
         // Dropping an arm can make a shared component expand once per call.
         // Compare bytes only if those copies add nodes. A region can cost more than a node.
-        let (before, after) = (&full.output.plan, &lowered.output.plan);
+        let (before, after) = (&full.plan, &lowered.output.plan);
         let compare = after.component_uses.len() < before.component_uses.len()
             && after.nodes.len() > before.nodes.len();
         let (plan, mut sites) = lowered.output.finish();
         if compare || sites.is_some() {
-            let (original, original_sites) = full.output.finish();
+            let (original, original_sites) = full.finish();
             if compare && plan.encode().len() > original.encode().len() {
                 return Ok((original, original_sites));
             }
@@ -461,7 +491,7 @@ fn lower_for_port_tier(
 }
 
 struct Lowered<'a> {
-    output: Output,
+    output: Box<Output>,
     pruned: Option<Box<Pruned<'a>>>,
 }
 
@@ -473,15 +503,16 @@ struct Output {
 }
 
 impl Output {
-    fn finish(mut self) -> (Plan, Option<Sites>) {
-        if let Some(instances) = self.instances {
+    fn finish(mut self: Box<Self>) -> (Plan, Option<Sites>) {
+        if let Some(instances) = self.instances.take() {
             crate::action_bodies::prune(&mut self.plan, self.sites.as_mut(), &instances);
         }
         if let Some(sites) = &mut self.sites {
             crate::action_bodies::event_readers(&mut self.plan, sites);
         }
         crate::sites::compact_strings(&mut self.plan, self.sites.as_mut());
-        (self.plan, self.sites)
+        let Output { plan, sites, .. } = *self;
+        (plan, sites)
     }
 }
 
@@ -506,6 +537,8 @@ struct Rewritten<'c, 'a> {
     /// What a view expanded later needs too.
     chrome: bool,
     a11y: bool,
+    /// What admission learned of this view.
+    inputs: InputVerdicts,
 }
 
 enum Held<'c, 'a> {
@@ -576,7 +609,16 @@ fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<
         fallbacks,
         chrome,
         a11y,
+        inputs: Default::default(),
     })
+}
+
+/// Make the rewrites that lowering and the warnings read in an expansion of a program that had
+/// them. Returns the `var()` fallbacks that are not read.
+pub(crate) fn rewrite(
+    checked: &mut Checked<'_>,
+) -> Result<Vec<(contract_syntax::Span, String)>, Vec<LowerError>> {
+    rewritten(Program::Spent(checked)).map(|rewritten| rewritten.fallbacks)
 }
 
 /// Lower with every component in `apart` expanded.
@@ -599,6 +641,7 @@ fn lower_expanded<'a>(
         fallbacks: carried_fallbacks,
         chrome,
         a11y,
+        inputs,
     } = &mut *program;
     let (needs_chrome, needs_a11y) = (*chrome, *a11y);
     let checked = held.checked();
@@ -613,7 +656,8 @@ fn lower_expanded<'a>(
     let mut admit = |checked: &Checked<'_>,
                      expanded: &contract_syntax::Expanded,
                      census: Option<&mut crate::FramingCensus>,
-                     apart: &mut std::collections::BTreeSet<String>| {
+                     apart: &mut std::collections::BTreeSet<String>,
+                     inputs: Option<&mut InputVerdicts>| {
         let phase = progress::phase("admit", || [("components", checked.file.components.len())]);
         let prepared = crate::components::prepare_with_expanded_tier(
             checked.file,
@@ -625,6 +669,7 @@ fn lower_expanded<'a>(
             apart,
             &options,
             reuse.as_mut().and_then(|r| r.prepared.take()),
+            inputs,
             #[cfg(test)]
             &mut crate::components::AdmissionWork::default(),
         );
@@ -644,7 +689,13 @@ fn lower_expanded<'a>(
     let mut selective = if labelled {
         None
     } else if admits {
-        admit(checked, full_ex, census.as_mut(), &mut expands)
+        admit(
+            checked,
+            full_ex,
+            census.as_mut(),
+            &mut expands,
+            Some(&mut *inputs),
+        )
     } else {
         if let Some(c) = &mut census {
             c.reject_all_unset(if !compile_components {
@@ -665,8 +716,11 @@ fn lower_expanded<'a>(
     // its own expansion.
     let places = selective.is_none() && full_ex.for_checks();
     let readmit = expands.len() > apart.len() || labelled || used_fallback && !apart.is_empty();
+    let shared = full_ex.shared_calls();
+    let shares_fallback = carried_fallbacks.iter().any(|(at, _)| shared.stands(*at));
     let mut fallback = None;
-    let (checked, full_ex) = if used_fallback || places {
+    let other = used_fallback || places;
+    let (checked, full_ex) = if other {
         let inline = if let Some(whole) = whole {
             whole
         } else {
@@ -687,7 +741,11 @@ fn lower_expanded<'a>(
         let inline = fallback.insert(inline);
         let view = &mut inline.expanded.root.view;
         if !var_tokens.carried_rows().is_empty() {
-            crate::var_tokens::carry_view(view, var_tokens);
+            let fallbacks = crate::var_tokens::carry_view(view, var_tokens);
+            // The warnings read this view, where no call stands for others.
+            if shares_fallback {
+                *carried_fallbacks = fallbacks;
+            }
         }
         if needs_chrome {
             crate::chrome::lower_chrome(view, file)?;
@@ -704,7 +762,9 @@ fn lower_expanded<'a>(
     };
     // This page has every component expanded, so its admission is that of any other page.
     if readmit {
-        selective = admit(checked, full_ex, census.as_mut(), &mut expands);
+        // The verdicts hold for the view of the program.
+        let inputs = (!other).then_some(inputs);
+        selective = admit(checked, full_ex, census.as_mut(), &mut expands, inputs);
     }
     if checked.file.excess().is_some() {
         return Err(Vec::new());
@@ -765,22 +825,19 @@ fn lower_expanded<'a>(
         .and_then(|manifest| manifest.get("lang")?.as_str())
         .filter(|lang| !lang.is_empty())
         .map(Into::into);
-    cx.drawn_controls = crate::drawn::chosen(manifest);
+    // The web trial keeps browser text and control paint (LLP 1172.023.009 D2).
+    cx.drawn_controls = cx.named_host != Some("web") && crate::drawn::chosen(manifest);
     let targets = crate::icons::targets(asset_root, manifest);
     if let Some(reads) = &mut cx.reads {
         reads.targets = targets.clone();
     }
-    let (asset_errors, asset_warnings) = asset_root
-        .filter(|_| !cx.stops_at_retention())
-        .map(|root| {
-            bundled::check(
-                crate::repeats::held(full_ex),
-                root,
-                targets.iter().any(|target| target.name != "web"),
-                cx.reads.as_mut(),
-            )
-        })
-        .unwrap_or_default();
+    let native = targets.iter().any(|target| target.name != "web");
+    let assets = asset_root.filter(|_| !cx.stops_at_retention());
+    let assets = assets.map(|root| (root, native));
+    let in_files = assets.map(|(root, native)| {
+        let view = crate::repeats::held(full_ex);
+        bundled::check(view, root, native, cx.reads.as_mut())
+    });
     let phase = progress::phase("lower", || {
         [(
             "definitions",
@@ -878,35 +935,31 @@ fn lower_expanded<'a>(
     let phase = progress::phase("warnings", || {
         [("kept", prepared.as_ref().map_or(0, |p| p.nodes()))]
     });
-    let (mut unnamed, described) = warnings::refusals_view(checked.file, full_ex, &cx);
-    let described = described.into_iter().filter(|(error, _)| {
-        error.id != warnings::described::DIALOG
-            || result.is_ok() && !cx.titled_alerts.contains(&error.span)
-    });
-    let (described, calls): (Vec<_>, _) = described
-        .map(|(error, calls)| (error.clone(), ((error.span, error.message.clone()), calls)))
-        .unzip();
-    cx.unnamed_calls = calls;
+    let reading = Reading {
+        cx: &cx,
+        result: &result,
+        text_styles: &text_styles,
+        estimates: Default::default(),
+        warns: warned.is_some(),
+        assets,
+        callers: capture != CaptureSites::Verification,
+    };
+    let mut found = reading.of(checked, in_files.unwrap_or_default(), carried_fallbacks);
+    let mut shared = full_ex.shared_calls().clone();
+    // If lowering refuses the page, the caller compiles it with these calls apart.
+    if result.is_ok() && !found.standing(&shared).is_empty() {
+        if let Some(own) = held.own() {
+            own.expanded.root.view = Default::default();
+        }
+        (found, shared) = reading.apart(held.checked(), found, shared);
+    }
+    cx.unnamed_calls = found.calls;
     if let Some(cap) = capture_out {
         *cap = cx.take_capture();
-    }
-    let mut extra_warnings = asset_warnings;
-    if warnings::described::refuses(cx.shortcut_platform) {
-        unnamed.extend(described);
-    } else {
-        extra_warnings.extend(described);
+        cap.shared = Some(shared);
     }
     if let Some(out) = warned {
-        if let Some(w) = crate::var_tokens::fallback_warning(carried_fallbacks) {
-            extra_warnings.push(w);
-        }
-        out.extend(warnings::with_text_styles(
-            &cx,
-            checked,
-            &text_styles,
-            extra_warnings,
-        ));
-        termination::append_warnings(&result, checked, out);
+        out.extend(found.warnings);
     }
     // A retry consumes its expansion in `pruned`. Otherwise the warnings were the last reader.
     if retry.is_none() || fallback.is_some() {
@@ -915,7 +968,7 @@ fn lower_expanded<'a>(
         }
     }
     drop(phase);
-    let (plan, mut sites) = finish_lower_result(&cx, result, asset_errors, unnamed)?;
+    let (plan, mut sites) = finish_lower_result(&cx, result, found.assets, found.view)?;
     if let Some(sites) = &mut sites {
         sites.connect_saved_events(&plan);
     }
@@ -941,11 +994,11 @@ fn lower_expanded<'a>(
         return Err(Vec::new());
     }
     Ok(Lowered {
-        output: Output {
+        output: Box::new(Output {
             plan,
             sites,
             instances,
-        },
+        }),
         pruned,
     })
 }

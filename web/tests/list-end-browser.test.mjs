@@ -412,10 +412,34 @@ test('Home reaches the first row of a padded list that snaps', () => open('tall-
   }
 }));
 
-test('a field and a scroller in a row keep the End key', () => open('tall', 'release', async page => {
+test('End in a field follows the browser and a scroller in a row keeps the key', () => open('tall', 'release', async page => {
+  // Some browsers scroll the enclosing box even when a text input has focus.
+  await page.evaluate(() => {
+    const list = document.querySelector('[data-testid=list]');
+    const box = list.cloneNode(false);
+    box.removeAttribute('data-testid');
+    const space = document.createElement('div');
+    space.style.height = list.scrollHeight + 'px';
+    box.append(list.querySelector('input').cloneNode(), space);
+    list.before(box);
+    box.firstChild.focus();
+  });
+  await page.keyboard.press('End');
+  await frames(page);
+  const scrolls = await page.evaluate(() => {
+    const box = document.activeElement.parentElement;
+    const moved = box.scrollTop > 0;
+    box.remove();
+    return moved;
+  });
   for (const [control, y] of [['note-2', 3000], ['more-2', 6000]]) {
     await scrollTo(page, 0);
     await page.getByTestId(control).focus();
+    if (control === 'note-2' && scrolls) {
+      await go(page, 'End');
+      atEnd(await read(page), 999);
+      continue;
+    }
     await page.keyboard.press('End');
     await frames(page);
     expect((await read(page)).y, control).toBe(0);
@@ -505,7 +529,18 @@ test('a list that cannot hold its end is refused, and others carry none of its c
           view height=50:
             text i.toString()
 `;
+  const beside = `component App:
+  view:
+    column:
+      list virtualized=true listStyle="none" height=200 estimated-item-height=50:
+        view height=1
+        for i in range(60) key=i:
+          text i.toString() height="50%"
+`;
+  const unbounded = beside.replace('height=200', 'height="auto" max-height="none"').replace('height="50%"', 'height=50');
   const refused = [
+    [unbounded, 'limit the height of the list'],
+    [beside, 'a window to place a fixed view beside the loop'],
     [grown, 'grows with its page'],
     [apps.measured.replace(measured, 'height="50%"'), 'draws every row'],
     [apps.measured.replace('scrollFollowEnd=true', 'scrollFollowEnd=(next > 3)'), '`true` or `false`'],
@@ -520,3 +555,23 @@ test('a list that cannot hold its end is refused, and others carry none of its c
   const html = readFileSync(join(out, 'index.html'), 'utf8');
   for (const name of ['windowStay', 'windowHold', '_endVisit']) expect(html).not.toContain(name);
 });
+
+test('a field in a shadow root keeps End before an unrelated scroll', () => open('tall', 'release', async page => {
+  const list = page.getByTestId('list');
+  await list.evaluate(node => {
+    const host = document.createElement('div');
+    node.before(host);
+    const root = host.attachShadow({mode: 'open'});
+    for (const style of document.querySelectorAll('style')) root.append(style.cloneNode(true));
+    root.append(node);
+    // End moves the thumb, so the scroll below has a different cause.
+    const field = node.querySelector('input');
+    field.type = 'range';
+    field.focus();
+  });
+  await frames(page);
+  await page.keyboard.press('End');
+  expect(await list.locator('input').first().inputValue()).toBe('100');
+  await moves(page, () => list.evaluate(node => { node.scrollTop = 1500; }));
+  expect(await list.evaluate(node => node.scrollTop)).toBeLessThan(10000);
+}));

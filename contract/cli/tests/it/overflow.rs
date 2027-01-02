@@ -359,6 +359,141 @@ fn many_admitted_scroll_boxes_are_checked_in_one_batch() {
 }
 
 #[test]
+fn refused_scroll_boxes_share_inspections_of_the_plan() {
+    use std::cell::Cell;
+    let gradient = r##"background-image="linear-gradient(#ff0000, #0000ff)""##;
+    let mut source = String::from("component App:\n  view:\n    column:\n");
+    for i in 0..24 {
+        source += &format!(
+            r#"      column testId="refused-{i}" height=40 overflow-y="auto" {gradient}:
+        column testId="inner-{i}" height=40 overflow-y="auto":
+          column testId="deep-{i}" height=40 overflow-y="auto" {gradient}
+      column testId="admitted-{i}" height=40 overflow-y="auto"
+      Card()
+"#
+        );
+    }
+    source += &format!(
+        r#"component Card:
+  view:
+    column testId="card" height=40 overflow-y="auto" {gradient}
+"#
+    );
+    let (mut plan, map) =
+        contract::compile_path_source_mapped(std::path::Path::new("app.contract"), &source)
+            .unwrap();
+    let calls = Cell::new(0);
+    map.select_native_scroll_views(&mut plan, "ios", |_, _| calls.set(calls.get() + 1));
+    // The plan as written, every box at once, and at most two for each of the three layers.
+    assert!(calls.get() <= 8, "{} inspections", calls.get());
+    let gradients = |n: &exact_plan::NodesRow| {
+        n.bindings.iter().any(|id| {
+            let b = plan.binding(id);
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::BackgroundImage as u16
+        })
+    };
+    let scrolls = |n: &exact_plan::NodesRow| n.node_type == NodeType::ScrollView as u8;
+    let refused: Vec<_> = plan.nodes.iter().filter(gradients).collect();
+    assert_eq!(refused.len(), 49);
+    assert!(!refused.iter().any(scrolls));
+    assert_eq!(plan.nodes.iter().filter(scrolls).count(), 48);
+}
+
+/// A presenter can refuse a box without naming it.
+#[test]
+fn a_refusal_without_a_site_leaves_only_its_own_box_alone() {
+    let mut source = String::from("component App:\n  view:\n    column:\n");
+    for i in 0..8 {
+        source += &format!("      column testId=\"box-{i}\" height=40 overflow-y=\"auto\"\n");
+    }
+    for wrong_site in [false, true] {
+        let (mut plan, map) =
+            contract::compile_path_source_mapped(std::path::Path::new("app.contract"), &source)
+                .unwrap();
+        map.select_presented_scroll_views(&mut plan, "ios", |p, _, site| {
+            let refused = p.node(NodesId(4)).node_type == NodeType::ScrollView as u8;
+            if refused && wrong_site {
+                site(exact_core_plan::AdmissionSite::Node(NodesId(2)), "refused");
+            }
+            refused
+        });
+        for id in 1..=8 {
+            let scrolls = plan.node(NodesId(id)).node_type == NodeType::ScrollView as u8;
+            assert_eq!(scrolls, id != 4, "{id} {wrong_site}");
+        }
+    }
+}
+
+/// The choice that the search has to match: each box in plan order, with an inspection of its own.
+fn select_one_by_one<E: Eq>(
+    map: &contract::SourceMap,
+    plan: &mut Plan,
+    inspect: impl Fn(&Plan) -> E,
+) {
+    // A search that refuses nothing marks every box that it tries.
+    let mut all = plan.clone();
+    map.select_scroll_views(&mut all, |_, _| ());
+    let original = inspect(plan);
+    for id in 0..plan.nodes.len() {
+        let was = plan.node(exact_plan::NodesId(id as u32)).node_type;
+        if all.node(exact_plan::NodesId(id as u32)).node_type == was {
+            continue;
+        }
+        plan.nodes.to_mut()[id].node_type = NodeType::ScrollView as u8;
+        if inspect(plan) != original {
+            plan.nodes.to_mut()[id].node_type = was;
+        }
+    }
+}
+
+/// A target that stops at its first kind of refusal, as Linux and Windows do, names the boxes of
+/// the next kind only once those of the first are views again.
+#[test]
+fn the_inspections_do_not_grow_with_the_scroll_boxes() {
+    let inspections = |boxes: u32| {
+        let mut source = String::from("component App:\n  view:\n    column:\n");
+        for i in 0..boxes {
+            source += &format!("      column testId=\"{i}\" height=40 overflow-y=\"auto\"\n");
+        }
+        let (mut plan, map) =
+            contract::compile_path_source_mapped(std::path::Path::new("app.contract"), &source)
+                .unwrap();
+        let count = std::cell::Cell::new(0);
+        let inspect = |p: &Plan| {
+            let refused = |rest: u32| {
+                (1..=boxes)
+                    .filter(|id| id % 3 == rest)
+                    .map(NodesId)
+                    .filter(|&id| p.node(id).node_type == NodeType::ScrollView as u8)
+                    .collect::<Vec<_>>()
+            };
+            let first = refused(1);
+            match first.is_empty() {
+                true => refused(2),
+                false => first,
+            }
+        };
+        let mut sequential = plan.clone();
+        select_one_by_one(&map, &mut sequential, |p| !inspect(p).is_empty());
+        map.select_scroll_views(&mut plan, |p, site| {
+            count.set(count.get() + 1);
+            let refused = inspect(p);
+            for &id in &refused {
+                site(exact_core_plan::AdmissionSite::Node(id), "refused");
+            }
+            !refused.is_empty()
+        });
+        let kinds = |p: &Plan| p.nodes.iter().map(|n| n.node_type).collect::<Vec<_>>();
+        assert_eq!(kinds(&plan), kinds(&sequential));
+        count.get()
+    };
+    let few = inspections(6);
+    assert_eq!(few, inspections(48));
+    assert!(few <= 6, "{few}");
+}
+
+#[test]
 fn batch_scroll_selection_matches_sequential_with_mixed_refusals() {
     let source = r#"component App:
   state on = true
@@ -389,7 +524,7 @@ fn batch_scroll_selection_matches_sequential_with_mixed_refusals() {
                 .unwrap();
         let mut sequential = batched.clone();
         map.select_native_scroll_views(&mut batched, host, |_, _| ());
-        map.select_scroll_views(&mut sequential, |p| {
+        select_one_by_one(&map, &mut sequential, |p| {
             let (links, target) = contract::target_links(host, p);
             let mut sites = Vec::new();
             let missing = links
@@ -438,7 +573,7 @@ fn equal_refusal_counts_can_refer_to_different_scroll_boxes() {
     assert!(missing(&both).is_empty());
     both.nodes.to_mut()[3].node_type = NodeType::ScrollView as u8;
     assert_eq!(missing(&both), missing(&plan));
-    map.select_scroll_views(&mut plan, missing);
+    select_one_by_one(&map, &mut plan, missing);
     for id in [1, 3] {
         assert_eq!(plan.node(NodesId(id)).node_type, NodeType::View as u8);
     }
@@ -453,4 +588,287 @@ fn equal_refusal_counts_can_refer_to_different_scroll_boxes() {
             );
         }
     }
+}
+
+#[test]
+fn text_containers_place_their_words_and_scroll_the_padding() {
+    use exact_scene::{Kind, ScrollExtent};
+    let source = r#"component App:
+  view:
+    column align-items="start" font-size=16:
+      text "AB" testId="center" display="flex" align-items="center" justify-content="center" width=80 height=80
+      text "a abcd abc abcdefg" testId="minimum" display="flex" width=24
+      text "AB CD EF" testId="tracks" display="grid" grid-template-columns="32px 88px" width=120
+      text "first second third fourth fifth sixth seventh" testId="scroller" width=100 height=40 overflow="auto" box-sizing="border-box" padding=6
+      text "abcdefghijklmno" testId="wide" width=80 height=36 padding=6 white-space="nowrap" overflow-x="auto"
+"#;
+    let (snapshot, scene) = crate::exact_runner::first_scene(native(source, "macos"), 402., 700.);
+    let id = |name| snapshot.find_by_test_id(name).unwrap();
+    let item = |name| scene.item(id(name)).unwrap();
+    let words = |name| scene.item(item(name).children[0]).unwrap().node;
+    let center = words("center");
+    assert!((center.x * 2. + center.width - 80.).abs() <= 1. / 64.);
+    assert!((center.y * 2. + center.height - 80.).abs() <= 1. / 64.);
+    assert!((words("minimum").width - 3.5 * center.width).abs() <= 1. / 64.);
+    for name in ["minimum", "tracks"] {
+        assert!(
+            (item(name).node.height - 3. * center.height).abs() <= 1. / 64.,
+            "{name}"
+        );
+    }
+    assert_eq!(words("tracks").width, 32.);
+    assert_eq!(item("scroller").node.kind, Kind::Scroll as u32);
+    let extent = scene.row::<ScrollExtent>(id("scroller")).unwrap().0;
+    let content = words("scroller");
+    assert_eq!((content.x, content.y, content.width), (6., 6., 88.));
+    assert_eq!(extent.height, content.height + 12.);
+    assert!(extent.height > item("scroller").node.height);
+    let horizontal = scene.row::<ScrollExtent>(id("wide")).unwrap().0;
+    assert!(horizontal.width > item("wide").node.width);
+    // The native label must draw the last letter at the far end of the scroll.
+    assert_eq!(horizontal.width, words("wide").width + 12.);
+}
+
+#[test]
+fn text_containers_keep_the_authored_target_and_name_in_the_engine() {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::PropId;
+    use exact_scene::{Kind, Role};
+    for tag in [
+        "text", "p", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em",
+    ] {
+        let source = format!(
+            r#"component App:
+  state on = true
+  action flip:
+    on = !on
+  view:
+    column:
+      {tag} (on ? "Hello" : "Bye") id="title" testId="name" display="flex" width=144 height=48 pointerdown=flip
+"#
+        );
+        let plan = native(&source, "ios");
+        let outer = plan.node(NodesId(1));
+        assert_eq!(outer.handlers.len, 1);
+        assert!(node_bindings(&plan, &outer)
+            .any(|b| b.is_prop(PropId::Id) && b.direct_text(&plan) == Some("title")));
+        let (snapshot, scene) = crate::exact_runner::first_scene(plan, 320., 480.);
+        let id = snapshot.find_by_test_id("name").unwrap();
+        let outer = scene.item(id).unwrap();
+        assert_eq!(outer.node.kind, Kind::Box as u32, "{tag}");
+        assert_eq!(outer.children.len(), 1);
+        let role = match tag {
+            "p" => Role::Paragraph,
+            _ if tag.starts_with('h') => Role::Heading,
+            _ => Role::Text,
+        };
+        assert_eq!(scene.role(id), Some(role), "{tag}");
+        let name = if tag == "p" { "" } else { "Hello" };
+        assert_eq!(scene.name(id).as_deref(), Some(name), "{tag}");
+    }
+}
+
+#[test]
+fn text_containers_inline_flex_and_grid_scroll_without_an_extra_wrapper() {
+    for display in ["inline-flex", "grid"] {
+        let plan = native(
+            &format!(
+                r#"component App:
+  view:
+    column:
+      em "AB" width=80 height=80 display="{display}" overflow-x="scroll" overflow-y="hidden"
+"#
+            ),
+            "android",
+        );
+        assert_eq!(plan.nodes.len(), 3);
+        assert_eq!(plan.node(NodesId(1)).node_type, NodeType::ScrollView as u8);
+        assert_eq!(plan.node(NodesId(2)).node_type, NodeType::Text as u8);
+    }
+}
+
+#[test]
+fn text_containers_inline_flex_shares_a_line_in_block_flow() {
+    let source = r#"component App:
+  view:
+    view width=250:
+      text "A" testId="a" display="inline-flex"
+      text "B" testId="b" display="inline-flex"
+"#;
+    let (snapshot, scene) = crate::exact_runner::first_scene(native(source, "ios"), 320., 480.);
+    let item = |name| {
+        scene
+            .item(snapshot.find_by_test_id(name).unwrap())
+            .unwrap()
+            .node
+    };
+    let (a, b) = (item("a"), item("b"));
+    assert!(a.width > 0. && a.width < 20.);
+    assert_eq!((b.x, b.y), (a.x + a.width, a.y));
+    // The build's check of the first frame has a layout of its own.
+    contract::check(&contract::compile(source).unwrap()).unwrap();
+}
+
+#[test]
+fn text_containers_keep_inline_runs_in_a_paragraph_and_order_flex_items() {
+    let source = r#"component App:
+  view:
+    column:
+      text "A" testId="row" width=200 display="flex" justify-content="space-between":
+        strong "B"
+        em "C"
+      text testId="port" width=80 height=40 overflow-y="scroll":
+        strong "B"
+        em "C"
+"#;
+    let (snapshot, scene) = crate::exact_runner::first_scene(native(source, "macos"), 320., 480.);
+    let item = |test| scene.item(snapshot.find_by_test_id(test).unwrap()).unwrap();
+    let children = &item("row").children;
+    assert_eq!(children.len(), 3);
+    for (&id, name) in children.iter().zip(["A", "B", "C"]) {
+        assert_eq!(scene.name(id).as_deref(), Some(name));
+    }
+    let last = scene.item(children[2]).unwrap().node;
+    assert_eq!(last.x + last.width, 200.);
+    assert_eq!(item("port").children.len(), 1);
+}
+
+#[test]
+fn text_containers_give_the_words_every_style_that_draws_them() {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::StyleId;
+    for container in [r#"display="flex""#, r#"overflow-x="auto""#] {
+        for (style, id) in [
+            (
+                r#"white-space="nowrap" text-fit="shrink 50%""#,
+                StyleId::Fit,
+            ),
+            ("-exact-allows-tightening=true", StyleId::AllowsTightening),
+            (
+                r#"-exact-content-transition="numeric""#,
+                StyleId::ContentTransition,
+            ),
+        ] {
+            let source = format!("component App:\n  view:\n    column:\n      text \"12\" width=80 height=40 {container} {style}\n");
+            let plan = native(&source, "ios");
+            let has =
+                |node| node_bindings(&plan, &plan.node(NodesId(node))).any(|b| b.is_style(id));
+            assert_eq!([has(1), has(2)], [false, true], "{container} {style}");
+        }
+    }
+}
+
+/// The line shrinks to the scrollport, as in a browser. A flex item keeps the width of its words.
+#[test]
+fn text_containers_shrink_a_line_to_the_scrollport() {
+    for (style, width) in [
+        (r#"overflow-x="auto" text-fit="shrink 50%""#, 80.),
+        (r#"overflow-x="auto" text-fit="none""#, 144.),
+        (
+            r#"overflow-x="auto" text-fit=(on ? "shrink 50%" : "none")"#,
+            144.,
+        ),
+        (
+            r#"overflow-x="auto" text-fit=(on ? "none" : "shrink 50%")"#,
+            80.,
+        ),
+        (r#"display="flex" text-fit="shrink 50%""#, 144.),
+    ] {
+        let source = format!("component App:\n  state on = false\n  view:\n    column:\n      text \"abcdefghijklmno\" testId=\"fit\" width=80 height=40 white-space=\"nowrap\" {style}\n");
+        let (snapshot, scene) =
+            crate::exact_runner::first_scene(native(&source, "macos"), 320., 480.);
+        let outer = scene
+            .item(snapshot.find_by_test_id("fit").unwrap())
+            .unwrap();
+        let words = scene.item(outer.children[0]).unwrap().node;
+        assert_eq!(words.width, width, "{style}");
+    }
+}
+
+#[test]
+fn text_containers_draw_and_observe_the_inner_text() {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::{PropId, StyleId};
+    use exact_plan::EventKind;
+    let source = r##"decoration found background-color="#ffe08a"
+atom note link="note:" color="#006600"
+
+component App:
+  state cut = false
+  state selected = ""
+  action check(truncated: bool):
+    cut = truncated
+  action remember(e: Selection):
+    selected = e.text
+  action open(e: AtomEvent):
+    selected = e.href
+  view:
+    column:
+      text "**Words**" display="flex" markup="markdown" decorations=TextDecorations(value="Words", spans=[TextDecorationSpan(name="found", start=0, end=2)])
+      text "Words" overflow="auto" text-shadow="0 1px 2px #000000" -webkit-text-stroke="2px #000000"
+      text "Words Words Words" display="grid" line-clamp=1 truncationchange=check
+      text "Words" overflow="auto" user-select="text" selectionchange=remember
+      text "[Words](note:1)" display="grid" markup="markdown" atoms="note" atomFaces=[] atompress=open
+"##;
+    let p = native(source, "macos");
+    for (node, prop) in [
+        (2, PropId::Markup),
+        (2, PropId::Decorations),
+        (2, PropId::DecorationStyles),
+        (10, PropId::Atoms),
+        (10, PropId::AtomStyles),
+        (10, PropId::AtomFaces),
+    ] {
+        assert!(
+            node_bindings(&p, &p.node(NodesId(node))).any(|b| b.is_prop(prop)),
+            "{prop:?}"
+        );
+    }
+    for row in [
+        StyleId::TextShadow,
+        StyleId::TextStrokeWidth,
+        StyleId::TextStrokeColor,
+    ] {
+        assert!(
+            node_bindings(&p, &p.node(NodesId(4))).any(|b| b.is_style(row)),
+            "{row:?}"
+        );
+    }
+    for (node, event) in [
+        (6, EventKind::Truncationchange),
+        (8, EventKind::Selectionchange),
+        (10, EventKind::Atompress),
+    ] {
+        assert!(
+            p.node(NodesId(node))
+                .handlers
+                .iter()
+                .any(|h| p.handler(h).event == event),
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
+fn a_flex_or_grid_text_with_only_children_names_where_to_style_the_words() {
+    for (display, attr) in [
+        ("flex", r#"text-decoration="underline""#),
+        ("grid", "line-clamp=2"),
+        ("flex", r#"text-fit="shrink 50%""#),
+    ] {
+        let source = format!("component App:\n  view:\n    text display=\"{display}\" overflow=\"auto\" {attr}:\n      strong \"A\"\n");
+        let error = contract::compile(&source).err().expect(attr);
+        assert_eq!(error.id, "lower-attr-tag");
+        assert!(
+            error.message.contains(attr.split('=').next().unwrap())
+                && error.message.contains("child"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn svg_text_keeps_its_kind_with_a_display() {
+    let p = native("component App:\n  view:\n    svg width=100 height=50:\n      text \"A\" x=1 y=2 display=\"flex\"\n", "macos");
+    assert_eq!(p.node(NodesId(1)).node_type, NodeType::SvgText as u8);
 }

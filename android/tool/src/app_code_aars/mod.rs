@@ -30,13 +30,61 @@ pub(crate) use verify_receipt::{
     verify_components_and_services,
 };
 
+/// Check the author's XML even when the plan links no compiled library.
+/// Packaging repeats the merge against the actual module and AAR manifests.
+pub(crate) fn check_inputs(app: &Path, pack: bool) -> Result<()> {
+    let path = app.join("AndroidManifest.xml");
+    let dependencies = exact_library_build::android_dependency_inputs(app)?;
+    if pack {
+        let input = if path.is_file() {
+            "AndroidManifest.xml"
+        } else if !dependencies.is_empty() {
+            "code.kotlin dependencies in app.json"
+        } else if app.join("android/AndroidManifest.xml").is_file() {
+            "android/AndroidManifest.xml"
+        } else {
+            let config = crate::hybrid_verify::app_config(app)?;
+            let android = &config["host"]["android"];
+            if android["features"].get(0).is_some() {
+                "host.android.features"
+            } else if android["queries"].get(0).is_some() {
+                "host.android.queries"
+            } else if config["android"]["permissions"].get(0).is_some() {
+                "android.permissions"
+            } else {
+                return Ok(());
+            }
+        };
+        return Err(format!(
+            "Android host packs cannot merge {input}. Build on macOS or Linux without --host-pack."
+        ));
+    }
+    if path.is_file() {
+        let config = crate::hybrid_verify::app_config(app)?;
+        let package = crate::hybrid_verify::hybrid_package(&config)?;
+        let draws = crate::world_table::parse_worlds_value(&config)?.is_some()
+            || !crate::world_table::surfaces::declared(&config)?.is_empty();
+        let api = crate::minimum_sdk(&config, draws)?;
+        let placeholders = exact_library_build::kotlin_manifest_placeholders(app)?;
+        merge_manifests_with_author(
+            &crate::hybrid_verify::hybrid_manifest(api, crate::TARGET_SDK),
+            &[],
+            Some(&path),
+            &placeholders,
+            &package,
+            api,
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 enum ServiceOrder {
     #[serde(rename = "module-first")]
     ModuleFirst,
 }
 
-/// Only apps with compiled `app.kt` code may carry this receipt (P9).
+/// Records what the root manifest and Android dependencies added to the package.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct KotlinAarsReceipt {
@@ -72,12 +120,14 @@ impl KotlinAarsReceipt {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct DepsManifest {
+    #[serde(default)]
+    jars: Vec<PathBuf>,
     artifacts: Vec<DepArtifact>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(super) struct DepArtifact {
     pub(super) coordinate: String,
     group: String,
@@ -123,6 +173,55 @@ pub struct MergeArgs<'a> {
     pub kotlin_stdlib: &'a Path,
 }
 
+/// One SDK and one set of Maven dependencies serve all the entries in the APK.
+/// Keep paths to the original jars so the normal AAR merge can deduplicate them.
+pub(super) fn combine(work: &Path, output: &Path, folders: &[PathBuf]) -> Result<()> {
+    let mut classes = BTreeMap::new();
+    let mut dependencies = BTreeMap::<_, DepArtifact>::new();
+    let mut jars = Vec::new();
+    for (i, dir) in folders.iter().enumerate() {
+        let dir = work.join(dir);
+        let manifest = dir.join("kotlin-deps.json");
+        let mut tracked = BTreeSet::new();
+        if manifest.is_file() {
+            let bytes = fs::read(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+            let deps: DepsManifest = serde_json::from_slice(&bytes)
+                .map_err(|e| format!("{}: {e}", manifest.display()))?;
+            for art in deps.artifacts {
+                tracked.extend(art.jars.iter().map(PathBuf::from));
+                let key = (art.group.clone(), art.artifact.clone());
+                if dependencies
+                    .get(&key)
+                    .is_none_or(|old| cmp_maven_version(&art.version, &old.version).is_gt())
+                {
+                    dependencies.insert(key, art);
+                }
+            }
+        }
+        for item in fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let jar = item.map_err(|e| e.to_string())?.path();
+            if jar.extension().is_some_and(|ext| ext == "jar")
+                && !tracked.contains(&jar)
+                && (i == 0 || !jar.ends_with("exact-app.jar"))
+            {
+                if jar.ends_with("app.jar") {
+                    check_author_classes(&jar, &mut classes)?;
+                }
+                jars.push(jar);
+            }
+        }
+    }
+    jars.sort();
+    let manifest = DepsManifest {
+        artifacts: dependencies.into_values().collect(),
+        jars,
+    };
+    let out = work.join(output);
+    fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let bytes = serde_json::to_vec(&manifest).map_err(|e| e.to_string())?;
+    fs::write(out.join("kotlin-deps.json"), bytes).map_err(|e| format!("{}: {e}", out.display()))
+}
+
 /// Merges `app.kt` AAR manifests, resources, assets, services, JNI, R8 rules, and an optional
 /// author `<app_dir>/AndroidManifest.xml` into `stage`, resolves version conflicts against Exact's
 /// own Android modules, and deduplicates JAR classes.
@@ -146,6 +245,7 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
             serde_json::from_str(text).map_err(|e| format!("{}: {e}", deps_path.display()))?
         }
         None => DepsManifest {
+            jars: Vec::new(),
             artifacts: Vec::new(),
         },
     };
@@ -293,7 +393,7 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
         }
 
         // Core Exact Kotlin app JARs come first, followed by active dependency JARs and generated R.jar.
-        let mut candidate_jars: Vec<PathBuf> = Vec::new();
+        let mut candidate_jars = deps.jars;
         for core in ["exact-app.jar", "exact-types.jar", "app.jar"] {
             let p = args.kotlin_work.join(core);
             if p.is_file() {
@@ -366,12 +466,10 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
                 include_str!("../../../hybrid/consumer_rules.py"),
                 include_str!("consumer.py"),
             );
-            run_cmd(
-                Command::new("python3")
-                    .args(["-I", "-c", script, "--kotlin"])
-                    .arg(&input),
-                "Read Kotlin consumer rules",
-            )?;
+            let mut read = Command::new("python3");
+            read.args(["-I", "-c", script, "--kotlin"]).arg(&input);
+            crate::rules_java(&mut read);
+            run_cmd(&mut read, "Read Kotlin consumer rules")?;
             proguard_list.push(out_dir.join("consumer.pro"));
         }
 
@@ -934,7 +1032,7 @@ fn collect_java_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn java_bin(name: &str) -> PathBuf {
+pub(crate) fn java_bin(name: &str) -> PathBuf {
     for env_key in ["EXACT_JAVA_HOME", "JAVA_HOME"] {
         if let Some(home) = std::env::var_os(env_key) {
             let candidate = PathBuf::from(home).join("bin").join(name);
@@ -971,6 +1069,31 @@ fn is_dedup_class_entry(name: &str) -> bool {
     name.ends_with(".class")
         && !name.starts_with("META-INF/versions/")
         && name != "module-info.class"
+}
+
+// App classes have no version winner. Check them before the Maven merge can
+// discard either copy. Identical copies can still share one class on ART.
+fn check_author_classes(
+    jar: &Path,
+    seen: &mut BTreeMap<String, (PathBuf, [u8; 32])>,
+) -> Result<()> {
+    let bytes = fs::read(jar).map_err(|e| format!("{}: {e}", jar.display()))?;
+    for (name, entry) in verify::library_entries(&bytes)? {
+        if !is_dedup_class_entry(name) {
+            continue;
+        }
+        let mut class = Vec::new();
+        entry.extract(&mut class)?;
+        let digest = Sha256::digest(class).into();
+        if let Some((first, hash)) = seen.get(name) {
+            if hash != &digest {
+                return Err(format!("{} and {} define different versions of {name}. Give the classes distinct packages.", first.display(), jar.display()));
+            }
+        } else {
+            seen.insert(name.to_owned(), (jar.to_owned(), digest));
+        }
+    }
+    Ok(())
 }
 
 fn collect_jar_classes(jar: &Path, seen: &mut BTreeSet<String>) -> Result<()> {

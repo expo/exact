@@ -21,20 +21,15 @@ pub(super) fn root_defaults(
     ctx: &mut Ctx<'_>,
 ) -> BTreeMap<String, Expr> {
     let mut defaults = BTreeMap::new();
-    if !app_root || root.injects.is_empty() {
+    let source = &ctx.file.components[0];
+    // A store of which the root reads no member has no inject, and is missing all the same.
+    if !app_root || (root.injects.is_empty() && source.stores.injected.is_empty()) {
         return defaults;
     }
     let typed = matches!(ctx.mode, super::Expansion::Typed);
-    super::use_node::bind_injects(
-        &ctx.file.components[0],
-        root.span,
-        ctx,
-        typed,
-        None,
-        |name, value| {
-            defaults.insert(name, value);
-        },
-    );
+    super::use_node::bind_injects(source, root.span, ctx, typed, None, |name, value| {
+        defaults.insert(name, value);
+    });
     let replace = |e: &mut Expr| *e = super::subst_values(e, &defaults);
     for b in root.states.iter_mut().chain(&mut root.derives) {
         replace(&mut b.expr);
@@ -111,7 +106,7 @@ pub(super) fn inline_non_compiled_body_uses(
                     Node::Element { attrs, .. } => is_popover(attrs),
                     Node::Use { name, span, .. } => {
                         expand |= !compiled.contains(name)
-                            || sites.is_some_and(|keep| !keep(name, *span, popover, &[], 0));
+                            || sites.is_some_and(|keep| !keep(name, *span, popover, &[], Some(0)));
                         popover
                     }
                     Node::When { cond, .. } => {
@@ -135,7 +130,7 @@ pub(super) fn inline_non_compiled_body_uses(
         let body = c.clone();
         let root = std::mem::replace(&mut called.components[0], body);
         let body = super::Root::Body(routes.as_ref().map(|r| r.slot.as_str()));
-        let (sub_ex, mut sub_err) =
+        let (mut sub_ex, mut sub_err) =
             super::owned::expand_prepared(called, flags, Some(compiled), sites, body);
         called.components[0] = root;
         if called.excess().is_some() {
@@ -148,6 +143,7 @@ pub(super) fn inline_non_compiled_body_uses(
             && sub_ex.root.resources.len() == c.resources.len()
             && sub_ex.root.mutations.len() == c.mutations.len()
         {
+            sub_ex.own_layouts();
             c.view = sub_ex.root.view;
             repeats |= sub_ex.repeats;
             instances.insert(c.name.clone(), sub_ex.instances);
@@ -209,12 +205,35 @@ pub(super) fn prune_empty_guard_arms(nodes: &mut Vec<Node>, props: &BTreeSet<Str
     go(nodes, props, &mut Vec::new());
 }
 
+/// A popover or a grouped list can constrain descendants even through an ordinary box.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum WrapperParent {
+    Ordinary,
+    Other,
+    Restricted,
+}
+
+impl WrapperParent {
+    fn inside(self, tag: &str, attrs: &ElementAttrs) -> Self {
+        if self == Self::Restricted || tag == "dl" || attrs.popover || attrs.grouped {
+            return Self::Restricted;
+        }
+        match tag {
+            "view" | "column" | "row" | "main" | "section" | "header" | "footer" | "nav"
+            | "article" | "aside" => Self::Ordinary,
+            _ => Self::Other,
+        }
+    }
+}
+
 /// The attributes of an element at one use, and what they say about it.
 struct ElementAttrs {
     attrs: Vec<Attr>,
     nav_key: bool,
     tabpanel: bool,
     virtualized: bool,
+    popover: bool,
+    grouped: bool,
 }
 
 /// Inline an element. The stack holds this frame under every view site below
@@ -245,11 +264,13 @@ pub(super) fn inline_element(
         ctx.tabs = false;
     }
     let popover = ctx.popover_child;
-    ctx.popover_child = ctx.compiled_sites.is_some() && is_popover(attrs);
+    ctx.popover_child = ctx.compiled_sites.is_some() && made.popover;
     let blocked = ctx.row_blocked;
     ctx.row_blocked |= made.virtualized;
     let virtual_panel = ctx.virtual_panel;
     ctx.virtual_panel |= made.tabpanel && made.virtualized;
+    let parent = ctx.wrapper_parent;
+    ctx.wrapper_parent = parent.inside(tag, &made);
     // @ref LLP 1075.003 §9.14 — a tab panel's contents are made
     // when its tab is first selected: they are one arm, which
     // owns child state unless a root request or timer needs it.
@@ -261,14 +282,17 @@ pub(super) fn inline_element(
         let then = ctx.in_arm(tag, 0, super::Gate::Panel, |ctx| {
             inline_children(children, 0, subst, ctx)
         });
+        let mut arm = panel_arm(tag, then, span);
+        reuse_lists(&mut arm[0], ctx.checked);
         ctx.checked = outer;
-        panel_arm(tag, then, span)
+        arm
     } else {
         let in_element = std::mem::replace(&mut ctx.in_element, true);
         let children = inline_children(children, 0, subst, ctx);
         ctx.in_element = in_element;
         children
     };
+    ctx.wrapper_parent = parent;
     ctx.virtual_panel = virtual_panel;
     ctx.row_blocked = blocked;
     ctx.popover_child = popover;
@@ -283,6 +307,8 @@ fn element_attrs(attrs: &[Attr], check_panel: bool, subst: &mut Subst<'_, Expr>)
         nav_key: false,
         tabpanel: false,
         virtualized: false,
+        popover: false,
+        grouped: false,
     };
     // A literal through the type ascriptions typed expansion
     // puts on a prop's argument (`expand_typed`), so both
@@ -320,9 +346,13 @@ fn element_attrs(attrs: &[Attr], check_panel: bool, subst: &mut Subst<'_, Expr>)
             }
             // `none` alone has no type. The size that it clears gives it one.
             let (cleared, own) = (Box::new(value), Box::new(subst_expr(own, subst)));
-            value = Expr::Ternary(Box::new(Expr::Bool(true, a.span)), cleared, own, a.span);
+            value = Expr::choice(Expr::Bool(true, a.span), cleared, own, a.span);
         }
-        if a.name == "navigationKey" {
+        if a.name == "popover" {
+            made.popover = true;
+        } else if a.name == "listStyle" {
+            made.grouped = !matches!(literal(&value), Expr::Str(s, _) if s == "none");
+        } else if a.name == "navigationKey" {
             made.nav_key = true;
         } else if a.name == "virtualized" && !matches!(literal(&value), Expr::Bool(false, _)) {
             made.virtualized = true;
@@ -388,18 +418,65 @@ fn push_element(
             .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
             .collect()
     };
-    let children = match ctx.checked.and_then(|view| view.first()) {
-        Some(Node::Element { children: old, .. }) if same_children(&children, old) => old.clone(),
-        _ => children.into(),
-    };
     out.push(Node::Element {
         tag: tag.to_owned(),
         positional,
         attrs: made.attrs,
-        children,
+        children: children.into(),
         span,
         instance: ctx.instance,
     });
+}
+
+/// Let `node` hold the lists of its equal in the checked view, which `checked` starts with. A list
+/// that still differs keeps all lists above it apart, so this is done for each kind of node.
+pub(super) fn reuse_lists(node: &mut Node, checked: Option<&[Node]>) {
+    let Some(old) = checked.and_then(<[Node]>::first) else {
+        return;
+    };
+    let reuse = |list: &mut Nodes, old: &Nodes| {
+        if same_children(list, old) {
+            list.clone_from(old);
+        }
+    };
+    match (node, old) {
+        (Node::Element { children: a, .. }, Node::Element { children: b, .. })
+        | (Node::Use { children: a, .. }, Node::Use { children: b, .. })
+        | (Node::Each { body: a, .. }, Node::Each { body: b, .. })
+        | (Node::Let { body: a, .. }, Node::Let { body: b, .. })
+        | (Node::WithStyle { body: a, .. }, Node::WithStyle { body: b, .. })
+        | (Node::Section { body: a, .. }, Node::Section { body: b, .. }) => reuse(a, b),
+        (
+            Node::When {
+                then, otherwise, ..
+            },
+            Node::When {
+                then: old,
+                otherwise: old_otherwise,
+                ..
+            },
+        ) => {
+            reuse(then, old);
+            reuse(otherwise, old_otherwise);
+        }
+        (
+            Node::Match { some, none, .. },
+            Node::Match {
+                some: old,
+                none: old_none,
+                ..
+            },
+        ) => {
+            reuse(&mut some.1, &old.1);
+            reuse(none, old_none);
+        }
+        (Node::MatchArms { arms, .. }, Node::MatchArms { arms: old, .. }) => {
+            for (arm, old) in arms.iter_mut().zip(old) {
+                reuse(&mut arm.body, &old.body);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Compare one level only. A child list below this one has already been compared, so a
@@ -452,11 +529,20 @@ pub(super) fn inline_fill(
         return;
     }
     if let Some(draws) = &fill.draws {
-        let drawn = draws.borrow().get(&slot_name.map(str::to_owned)).cloned();
-        if drawn.is_some_and(|drawn| ctx.repeat(&drawn, out)) {
+        if ctx.repeat(draws, &slot_name.map(str::to_owned), out) {
             return;
         }
         ctx.begin_draw();
+    }
+    let call = ctx.fill_call(&fill, slot_name, nodes);
+    if let Some(call) = &call {
+        if ctx.repeat_call(call, None, out) {
+            return;
+        }
+        ctx.begin_draw();
+    }
+    if slot_name.is_none() {
+        fill.expanded.set(fill.expanded.get() + 1);
     }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
@@ -472,6 +558,8 @@ pub(super) fn inline_fill(
     let nodes = if fill.local_ids {
         copy = nodes.clone();
         local_ids::qualify_fill(&mut copy, ctx.instances.len(), &ctx.slot_keys);
+        ctx.held_work
+            .extend(nodes.first().map(|n| (n.span(), false)));
         &copy
     } else {
         nodes
@@ -482,11 +570,12 @@ pub(super) fn inline_fill(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     ctx.path = outer_path;
+    if let Some(call) = call {
+        ctx.end_call(call, &body);
+    }
     if let Some(draws) = &fill.draws {
         if let Some(drawn) = ctx.end_draw(&body) {
-            draws
-                .borrow_mut()
-                .insert(slot_name.map(str::to_owned), drawn);
+            Ctx::keep_draw(draws, slot_name.map(str::to_owned), drawn);
         }
     }
     out.extend(body);
@@ -498,6 +587,7 @@ pub(super) fn inline_compiled_use(
     name: &str,
     args: &[Attr],
     children: &[Node],
+    owns: bool,
     span: Span,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
@@ -507,6 +597,7 @@ pub(super) fn inline_compiled_use(
     ctx.use_parents.push(ctx.instance);
     ctx.instances.push(Instance {
         component: name.to_owned(),
+        number: 0,
         parent: Some(ctx.instance),
         call: span,
         span: ctx.capture_callers.then_some(span),
@@ -564,7 +655,19 @@ pub(super) fn inline_compiled_use(
         Vec::new()
     } else {
         let before = ctx.lifted_work();
-        let fill = inline_children(children, 0, subst, ctx);
+        // The retained body determines the parent of this fill.
+        let parent = std::mem::replace(&mut ctx.wrapper_parent, WrapperParent::Restricted);
+        let fill = if owns {
+            let tag = ctx.tag();
+            let shown = super::Gate::Shown(Expr::Bool(true, span));
+            let fill = ctx.in_arm(tag, 0, shown, |ctx| {
+                inline_children(children, 0, subst, ctx)
+            });
+            vec![Node::owning_fill(tag, fill, span)]
+        } else {
+            inline_children(children, 0, subst, ctx)
+        };
+        ctx.wrapper_parent = parent;
         ctx.check_fill(name, span, before);
         fill
     };
@@ -993,25 +1096,15 @@ impl CallChainInterner {
         self.lookup(parent_id, inst.call)
     }
 
-    /// Check whether `id` in `self` represents the exact same `(parent, span)` chain as
-    /// `other_id` in `other` (even when two interners assigned different numeric IDs).
-    pub fn same_chain(&self, mut id: u32, other: &Self, mut other_id: u32) -> bool {
-        loop {
-            if id == Self::ROOT || other_id == Self::ROOT {
-                return id == other_id;
-            }
-            let (Some(&(p1, s1)), Some(&(p2, s2))) = (
-                self.nodes.get(id as usize),
-                other.nodes.get(other_id as usize),
-            ) else {
-                return false;
-            };
-            if s1 != s2 {
-                return false;
-            }
-            id = p1;
-            other_id = p2;
+    /// The id in `self` of each chain of `other`, by its id there. Two interners can number the same
+    /// chains differently.
+    pub fn ids_of(&self, other: &Self) -> Vec<Option<u32>> {
+        let mut ids = vec![Some(Self::ROOT)];
+        // A chain is interned after its parent.
+        for &(parent, span) in &other.nodes[1..] {
+            ids.push(ids[parent as usize].and_then(|parent| self.lookup(parent, span)));
         }
+        ids
     }
 
     /// Check whether `id` in `self` represents the exact same ancestry as `instances[instance]`.

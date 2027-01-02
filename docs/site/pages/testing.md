@@ -95,16 +95,18 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `rotate landscapeLeft` | Turns the viewport and its safe area to `landscapeLeft`, `landscapeRight`, `portrait` or `portraitUpsideDown`. Without a host it also sets the [`orientationType` and `orientationAngle`](../../@main/modules/BUILTINS.md#viewport-fields) of a phone: `landscapeLeft` gives `landscape-primary` and 90. |
 | `tap "id"` | Presses the node. Without a `press` handler, a tap toggles a checkbox or switch or selects a radio. A disabled control fails the step, and so does one with `aria-disabled` or inside an element that has it, although [a person can press it](accessibility.md#aria-disabled-does-not-stop-a-press). |
 | `tap "pad" drag 90 40 from 100 100 release 200 140` | In a hostless test, sends one `pointermove` at (190, 140) and `pointerup` at (200, 140). Both `from` and `release` count from the target’s top left. Omit `release` to lift at the move endpoint. |
-| `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
+| `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. On an element with `pan` and no pointer actions, it runs `pan` once with the whole distance and then `panrelease` at rest. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `gesture` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. A `pan` also needs a host for a drag of 10 points or less, if the action disables or hides its element, and unless the element has a literal `touch-action` that stops the page from scrolling that way, such as `none`. Without one a browser takes the drag, even on a page that does not scroll. |
+| `tap "grip-c" drag to "row-a"` | Drags a grip with [`reorderFor`](interactions.md#reorder-a-grid-of-tiles) onto another row. Its row takes the place of that row, and `reorderdrop` runs. Without a host the step fails if no row moves, and does not check whether the list would scroll instead. A drag to an element from anything but a grip needs a host. |
 | `tap "qty" action "Reset quantity"` | Runs an action that the element [offers to a screen reader](accessibility.md#offer-a-buttons-press-on-another-element), by the name that it speaks. The focus stays where it was. In a running app, use `exact press ios "qty" --action "Reset quantity"`, or `exact press android` with [a development build](platforms/android.md#press-by-testid). |
 | `tap "card" contextmenu` | Right-clicks the middle of the element, runs the closest `contextmenu` action and opens the closest `contextPopover`. Add `at 30 20` for a place in the element, or `keyboard` for the menu key. See [Test a context menu](#test-a-context-menu). |
-| `type "id" "text"` | Sets a field's text or gives a control a value. The first string is a test ID. To open the app at a route, start the test with `at "/rooms"`. Add `expect refusal` to check that the app rejects the edit. |
-| `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
+| `type "id" "text"` | Sets a field’s text or gives a control a value. The first string is a test ID. A text field, a `select` and a date, time, `datetime-local` or range input take the focus before the edit: the `blur` action of the element that had it runs, then the control’s own `focus` action. If they remove, disable, hide or make the field read-only, or move focus elsewhere, the step fails. Add `expect refusal` to check that the edit is refused. With `--target ios` or `--target android`, date, time, `datetime-local` and range inputs and a `select` take no focus, as when touched. To open the app at a route, start the test with `at "/rooms"`. |
+| `type "id" "text" append`, `type "id" paste "text"` | Focuses the field first, then adds the text to the end of the value the field shows. Only `paste` runs the field’s `paste` action. |
+| `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. Without a host, the `path` of each `Picked` counts the `pick` steps of its test from 1 and the files of a step from 0: `app:/tmp/picked/1/0` is the first file of the first `pick`. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
 | `pick "photo" error` | Fails the copy of the chosen files. The input's `error` action gets `"copy-failed"` once, and `input`, `change` and `cancel` stay silent. |
 | `back` | Goes Back, as the platform's Back does. |
-| `reload` | Reloads the app on the same storage. |
+| `reload` | Reloads the app on the same storage, at the URL that the test opened with `at`, or `/`. It does not return to a page that the app went to since. To reload on `/daily`, start the test with `at "/daily"`. |
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
 | `defer call "search"`, `release call "search"` | Keeps replies to the source or package operation `search` pending, then [delivers them](#check-the-screen-while-a-read-is-pending). |
 | `defer fetch "url" method GET`, `release fetch "url" method GET` | [Keeps replies to matching requests pending](#deliver-an-old-reply-late), then delivers them. |
@@ -113,7 +115,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
 | `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
 | `expect tree has "id"`, `expect tree missing "id"` | Checks that the node is or is not on screen. |
-| `expect state count == 2` | Checks a state, derive or resource. Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
+| `expect state count == 2` | Checks a state, derive or resource of the root. Write `desk.draft` for a member of its [store](contract.md#keep-one-feature-in-a-store). Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
 | `clock until state rooms == ["Tea"] within 1000` | Waits up to 1,000 real milliseconds for that value. The app clock stays still. List order matters. Write a present optional as its value and an absent one as `null`. |
 | `call tool "joinRoom" with {"name":"Tea"} returns 1` | Runs a [declared tool](agents.md#declare-tools-in-your-app) without a host. Add `expect failure` before `returns` to check a failure. Omit `returns` to check just the outcome. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
@@ -667,7 +669,7 @@ request count and fetch fixtures, and the app never sees their cookies.
 
 ## Answer a stream
 
-Use `answer events` with the resource name from `app.json`’s `event_streams` or the resource that reads a stream from a local module or a [standard package](../../@main/modules/PACKAGES.md#send-again-after-a-reconnect). In this chat, the `on_event` action appends `message.text` to the history and `on_end` increments `ends`.
+Name the resource in `answer events`. It can read a stream declared in `app.json`’s `event_streams`, a local module, a [standard package](../../@main/modules/PACKAGES.md#send-again-after-a-reconnect), or compiled app code. For example, if `resource reading = ticks() as shape number` reads a compiled stream, write `answer events "reading" with [at 1 42]` in a hostless or browser test. In this chat, the `on_event` action appends `message.text` to the history and `on_end` increments `ends`.
 
 ```contract-test
 test "Two chat messages":
@@ -1031,7 +1033,7 @@ test "Two callers share a refresh":
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
 - `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` [follows the clock](#test-a-date-in-typescript).
 - [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a `WebSocket`.
-- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, in a standalone Android APK built from source, or in a standalone macOS app or iOS development app, including an [account app](sign-in.md#keep-records-per-account).
+- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, in a standalone Android APK built from source, or in a standalone macOS or iOS app, including an [account app](sign-in.md#keep-records-per-account).
 - The actor can [keep a secret](typescript.md#keep-a-secret). A `reload` starts a new module and keeps the store, so a test can check that a sign-in outlives the app. `stored secret` seeds a token before launch.
 - `expect no failures` allows every caller of a request to fail with it.
 - Run `exact test` without a target to use `dataActor` alongside a device collection or an [account collection](sign-in.md#keep-records-per-account). To check a particular host’s limits, add `--target linux` for a device collection or `--target ios` or `--target macos` for an account collection.
@@ -1280,9 +1282,21 @@ error[verify.false] finding: A fact the app does not hold
   at        app.test.contract:7:3 (bytes 168..174)
 ```
 
+Use `console.log` in `app.ts` to see how a value changes during a test. When a step fails, the report shows the lines in order, even if a function threw or ran too long.
+
+```text
+1 tests, 1 failed
+Console of "Add one raises the count" in app.test.contract:
+  [log] adding {"count":2}
+```
+
+`console.info`, `console.warn` and `console.error` work too. A call keeps up to its first 64 KiB of output. A session actor gets 64 KiB per turn, so the limit resets when a module replies. The report shows the newest lines that fit in 64 KiB for the test. A test that passes shows no console. Neither does one that runs in a browser or on a device.
+
+Use made-up secrets in tests. The report checks each line against the last eight values of each [secret](typescript.md#keep-a-secret) that the test stored or the store was asked to keep, even if the write failed. It checks when the line arrives and again before showing it, in case a later write made the value a secret. A match replaces the line with a note naming the secret. The check looks for strings of 8 or more characters and their JSON-escaped forms, including string values and keys in JSON. It does not find shorter strings, numbers inside JSON or a value the app splits across calls or encodes another way.
+
 If a step names a test ID that no element on screen has, the message says why. It suggests the nearest test ID in the source for a misspelt one. For one the source has, it says that the element is not on screen at that step, so look for the state or reply that shows it.
 
-Add `--json` for each test's file, inputs, failures, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
+Add `--json` for each test's file, inputs, failures, console lines, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
 
 On Windows, run `exact test windows` in the app folder. Each test without `on` or with `windows` in its list opens a real window on a private desktop. Each test starts with fresh app storage. Install the [Windows build tools](platforms/windows.md#install-the-tools) and the matching Windows host source. Exact builds a test program for the app.
 
@@ -1543,7 +1557,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `stored draft "unfinished"` | Restore a root state declared with `persist` or `restore` before the app initializes. The value must match the declared type and fit what the page saves: 16,384 bytes of JSON for a `restore` state or one in `web_settings`, 65,536 UTF-16 code units for any other. An app with [web sign-in](sign-in.md#sign-in-on-the-web) keeps these values for the signed-in account, so the line makes its test `unknown`. |
 | `before data` | Hold the responses, the failures from `fail fetch` and the results of calls so you can check the loading screen, as in a hostless test. `clock data` or the first input releases them. `clock +300` does too, after the timers that are due. |
 | `answer fetch "url" with 200 {…}`, `fail fetch "url"`, `pass fetch "url"` | [Answer requests](#answer-requests) as in a hostless test. Responses use the browser’s network; scripted failures keep their kind. Nothing reaches a server. The response counts as admitted for the page’s origin, so the test does not check the server’s CORS headers. These steps also answer [the requests that `app.ts` or compiled app code makes](#answer-the-requests-of-appts-in-a-browser). |
-| `answer events "message" with [at 100 {…}]` | [Give a stream its events](#answer-a-stream) as in a hostless test, for a resource in `event_streams` that reads server-sent events, NDJSON or a WebSocket. The page gets each one at its time on the test’s clock. An `idle_ms` in `app.json` runs on that clock too, so give a silent stream an event before it ends. A stream of a local module or a standard package runs the module’s own browser code, and this step on one gives `unknown`. |
+| `answer events "message" with [at 100 {…}]` | [Give a stream its events](#answer-a-stream) as in a hostless test, for a resource that reads server-sent events, NDJSON, a WebSocket or a stream from a compiled app or module. The page gets each one at its time on the test’s clock. An `idle_ms` in `app.json` runs on that clock too, so give a silent stream an event before it ends. For a module with its own JavaScript provider the browser runs that code, and this step gives `unknown`. |
 | `answer socket "wss://feed.example.com/" with [at 0 "Hi"]` | [Play the server](#answer-a-websocket-from-typescript) of a `WebSocket` that `app.ts` or [compiled app code](#answer-a-request-from-compiled-app-code) opens. The messages arrive on the test’s clock, and `expect sent "wss://feed.example.com/" == "…"` checks the last message that the app sent. Unlike in a hostless test, a new `answer socket` applies only to sockets that open after it, and a `reload` discards the sent messages that no `expect sent` has read. |
 | `answer call "save" with {…}`, `fail call "save" as unavailable times 1` | [Answer a source or module](#answer-a-source-or-module) as in a hostless test. Other calls run the app’s own function, or the module’s browser code. `as error "busy"` gives a module call the code `busy`. Without a code it has `refused`, as in the published page. |
 | `defer send saved`, `defer fetch "url"`, `defer call "name"` and their `release` steps | [Hold a send](#press-save-while-a-send-is-pending), [the replies to matching requests](#deliver-an-old-reply-late) or [those to a source](#check-the-screen-while-a-read-is-pending) as in a hostless test. |
@@ -1553,7 +1567,7 @@ Put [launch lines](../../@main/contract/reference/docs/contract-grammar.md#launc
 | `reload` | Load the page again at the launch URL, with the storage, date and viewport that the test has reached. Its replies are not held, even if `before data` was active. |
 | `tap "id"` | If a press at the control’s center would miss it, Exact first [scrolls to it as a person can](#point-type-and-drag-in-a-browser). The center must then hit the control, its label or a decoration. A trusted click must reach the requested control. Hitting a nested control fails the tap and identifies that control. A covered, disabled, inert or hidden control fails. |
 | `tap "id" action "name"` | The browser gives the names of the buttons in `aria-actions`. The one with this name is clicked without the pointer, so it can be covered or out of view. |
-| `type "id" "text"` | The field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. In a `select`, it chooses the enabled option with this value, as in a hostless test. In a date, time or range input, it chooses a value that the browser’s picker offers. |
+| `type "id" "text"` | A text field must receive the press, take focus and receive a trusted edit. Both the delivered value and the value read back from that field must match the entire string. Failures show the expected and actual values except for password fields. After the `focus` handler runs and the page settles, a `select` takes the value of an enabled option and a date, time, `datetime-local` or range input takes a value the picker offers. If the handler sets only `aria-disabled`, the browser still allows the edit. Hostless `exact test` refuses it. |
 | `type "id" key "Enter"` | A trusted Enter key press submits the focused single-line input. Give it a `submit` handler. Check the effect separately, for example with `expect tree missing "id"`. On any other element, Enter is a key like the rest and needs the focus there. |
 | Other `tap` forms, `scroll`, `pick`, other keys, `append`, `paste`, `copy`, `cut` | [Send the browser’s own pointer, keys, clipboard and files](#point-type-and-drag-in-a-browser). |
 | `burst` | Send the taps, edits and key presses of the block before the page gets any reply. |
@@ -1682,6 +1696,8 @@ exact inspect ios count
 exact requests ios
 exact wait ios --state 'count == 2' --within 5000
 ```
+
+To wait until an optional selection clears, use `exact wait --state 'pick == none' --within 5000` with `state pick: number? = none`. For a list declared as `state rows: number[] = []`, use `exact wait --state 'rows == []' --within 5000`. Add `ios` after `wait` to read the open app on the device.
 
 `exact style ios` and `exact lookup ios` read it too. Each command answers from the screen as it is now, and again after a save. `exact requests ios` lists the HTTP requests still waiting for an answer. It leaves out calls to `app.ts`.
 
@@ -1850,7 +1866,17 @@ cargo run --locked -p contract -- verify path/to/app.contract
 
 It runs your tests and 20 random walks of up to 40 events, and prints each property as held or false with the number of steps it checked. It also prints properties it observed, which you can copy into the file if the app means them.
 
-In `app.test.contract`, `exact verify` checks properties made up entirely of `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. It skips `never refuses` and any property containing `expect state` or `command`. `exact verify` also checks [properties written inside a component](../../@main/contract/reference/docs/contract-grammar.md#properties). `exact test` does not check properties.
+In `app.test.contract`, `exact verify` checks `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. A property with `never refuses`, `expect state` or `command` is `not proven` unless another line is false or `unknown`. Run `contract verify` to check those forms. `exact verify` also checks [properties written inside a component](../../@main/contract/reference/docs/contract-grammar.md#properties). `exact test` does not check properties.
+
+You can check a write limit and a result in one property. For a counter that starts at 1 and subtracts 1 on each press of Less, put this rule in `app.test.contract`.
+
+```contract-test
+after "dec" "nonzero":
+  only writes n
+  expect n * n >= 1
+```
+
+Run `exact verify` in the app directory. It proves the write limit from the source and checks the expression on the walk. The first press leaves `n = 0`, so the receipt reports `false` and shows the input that reproduced it. If the walk finds no failure and the write limit remains unproved, the property is `unknown`.
 
 Some walks start from other stored values of each `persist` state, so a property must hold for any value the store could give back. For the counter above, `always "the count is at least one"` is false: one walk starts with a stored count of -1. Without `persist` on `count`, it holds.
 

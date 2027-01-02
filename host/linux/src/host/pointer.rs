@@ -351,6 +351,8 @@ impl<
 
     /// What a press on `node` does, apart from opening a menu.
     pub(super) fn run(&mut self, node: u32, event: Event) -> Result<(), String> {
+        let control =
+            matches!(&event, Event::MousePress { release, .. } if release.modifiers & 2 != 0);
         let meta = self.companion.nodes.get(&node);
         if meta.is_some_and(|m| !m.has_press && m.href.is_some()) {
             if self.engine.bubbles_presses() {
@@ -360,7 +362,7 @@ impl<
                     return Ok(());
                 }
             }
-            return self.follow_link(node);
+            return self.follow_link(node, control);
         }
         let command = meta.and_then(|m| m.dialog_command.clone());
         self.prevented = false;
@@ -391,11 +393,22 @@ impl<
         Ok(())
     }
 
-    fn follow_link(&mut self, node: u32) -> Result<(), String> {
+    /// `_control` says that the person held Control, which asks for a new window.
+    fn follow_link(&mut self, node: u32, _control: bool) -> Result<(), String> {
         let Some(path) = self.companion.node(node).and_then(|m| m.href.as_deref()) else {
             return Ok(());
         };
         if path.starts_with('/') && !path.starts_with("//") {
+            #[cfg(any(
+                feature = "app-windows",
+                all(target_os = "linux", feature = "commands")
+            ))]
+            if _control && super::siblings::opens(self.engine.plan()) {
+                self.engine.open_new_window(path);
+                return self.settle();
+            } else if self.engine.open_link_window(node, path) {
+                return self.settle();
+            }
             let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
             if self.engine.open(path).is_ok() {
                 self.finish_link(fragment)?;
@@ -417,6 +430,8 @@ impl<
     /// `at` times the down for the click count.
     pub fn pointer_down_at(&mut self, x: f32, y: f32, at: Instant) -> Result<(), String> {
         self.pointer_leave();
+        #[cfg(feature = "status-item")]
+        self.light_press.take();
         #[cfg(feature = "pointing")]
         if self.grip_bar(x, y) {
             return self.settle();
@@ -433,7 +448,7 @@ impl<
         let before = self.focus;
         self.aim(self.pressed);
         #[cfg(feature = "status-item")]
-        self.dismiss_outside_panel(x, y, before);
+        self.begin_light_press(x, y, before);
         #[cfg(feature = "dialogs")]
         self.press_outside(x, y);
         #[cfg(feature = "slider")]
@@ -479,6 +494,8 @@ impl<
         }
         #[cfg(feature = "pointer-events")]
         self.release_hold(at, held)?;
+        #[cfg(feature = "status-item")]
+        let closes = self.end_light_press(x, y);
         match self.pressed.take() {
             Some(node) if !self.click_canceled && self.hit(x, y) == Some(node) => {
                 self.activate(node, (x, y), at, held)
@@ -493,7 +510,13 @@ impl<
             None => self.release_outside(x, y),
             #[cfg(not(feature = "dialogs"))]
             None => Ok(()),
+        }?;
+        // The app hears `toggle` after the click, as in a browser.
+        #[cfg(feature = "status-item")]
+        if closes {
+            self.settle()?;
         }
+        Ok(())
     }
 
     /// The pointer left the display or the seat lost its pointer: nothing stays pressed.

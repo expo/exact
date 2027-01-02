@@ -25,6 +25,21 @@ struct Hits {
 }
 
 impl Run {
+    /// The same look for other bytes, with the face of `node`.
+    pub fn moved(&self, node: u32, bytes: std::ops::Range<usize>) -> Self {
+        Self {
+            node,
+            bytes,
+            decoration: self.decoration,
+            #[cfg(feature = "line-looks")]
+            line_look: self.line_look.clone(),
+            ink: self.ink,
+            backgrounds: self.backgrounds.clone(),
+            #[cfg(feature = "text-links")]
+            hits: None,
+        }
+    }
+
     pub fn tracks_hits(&self) -> bool {
         #[cfg(feature = "text-links")]
         return self.hits.is_some();
@@ -68,7 +83,13 @@ pub(super) struct Paragraph {
     shapes: bool,
     #[cfg(feature = "text-links")]
     owners: Vec<u32>,
-    decoration: u8,
+    /// The colours of the whole paragraph.
+    #[cfg(feature = "line-looks")]
+    colours: (Palette, Option<u32>),
+    #[cfg(feature = "line-looks")]
+    page: Palette,
+    #[cfg(feature = "line-looks")]
+    node: u32,
     backgrounds: Vec<u32>,
 }
 
@@ -103,7 +124,12 @@ pub(super) fn paragraph<'a>(
 ) -> Option<Paragraph> {
     let mut paragraph = Paragraph {
         shapes,
-        decoration: (view.companion.node(id)).map_or(0, |m| m.text_decoration_line),
+        #[cfg(feature = "line-looks")]
+        colours: (from.palette, from.ink),
+        #[cfg(feature = "line-looks")]
+        page: from.page,
+        #[cfg(feature = "line-looks")]
+        node: id,
         ..Default::default()
     };
     let children = &view.snapshot.item(id)?.children;
@@ -111,28 +137,93 @@ pub(super) fn paragraph<'a>(
     if !space.preserves() {
         paragraph.trim();
     }
+    #[cfg(feature = "line-looks")]
+    take_underlines(&mut paragraph.runs);
     Some(paragraph)
 }
 
-/// The text of `id` as one run, when one of its lines has a colour or a place of its own.
+/// Where a host places an underline in one run, it places those of all.
+#[cfg(feature = "line-looks")]
+fn take_underlines(runs: &mut [Run]) {
+    let placed = (runs.iter())
+        .filter_map(|run| run.line_look.as_deref())
+        .any(|look| !look.underlines.is_empty());
+    for run in runs
+        .iter_mut()
+        .filter(|run| placed && run.decoration & 1 != 0)
+    {
+        let look = run.line_look.get_or_insert_default();
+        look.take_underline(&mut run.decoration);
+    }
+}
+
+/// The text of `id` as one run, when one of its lines has not the colour or the place that its
+/// letters give it.
 #[cfg(feature = "line-looks")]
 pub(super) fn inked(
     view: &View<'_>,
     id: u32,
     text: &str,
     space: WhiteSpace,
-    (palette, ink): (Palette, u32),
+    (page, palette, ink, alpha): (Palette, Palette, u32, u32),
 ) -> Option<Paragraph> {
-    (view.snapshot).row::<exact_scene::TextLineInk>(id)?;
+    (view.companion.node(id)).filter(|meta| meta.text_decoration_line != 0)?;
     let mut paragraph = Paragraph {
-        decoration: (view.companion.node(id)).map_or(0, |m| m.text_decoration_line),
+        colours: (palette, Some(ink)),
+        page,
+        node: id,
         ..Default::default()
     };
-    paragraph.append(view, id, text, space, ink, palette);
+    paragraph.append(view, id, text, space, ink, (palette, alpha));
+    (paragraph.runs.first()?).line_look.as_ref()?;
     if !space.preserves() {
         paragraph.trim();
     }
     Some(paragraph)
+}
+
+/// The captions of the button `id` as runs of `text`, which joins them, when one of their lines has
+/// not the colour or the place that its letters give it.
+#[cfg(feature = "line-looks")]
+pub(super) fn captions(
+    view: &View<'_>,
+    id: u32,
+    text: &str,
+    (page, palette, ink, alpha): (Palette, Palette, u32, u32),
+) -> Vec<Run> {
+    let lined = Lined {
+        scene: view.snapshot,
+        companion: view.companion,
+        node: id,
+        page,
+        palette,
+        ink: Some(ink),
+    };
+    let mut start = 0;
+    let mut runs: Vec<_> = words::words(view.snapshot, id)
+        .map(|(node, part)| {
+            // A space joins it to the next one.
+            let bytes = start..(start + part.len() + 1).min(text.len());
+            start = bytes.end;
+            let (decoration, look) = lined.of(node, palette, Some(ink), alpha);
+            Run {
+                node,
+                decoration,
+                line_look: look.map(Box::new),
+                bytes,
+                ink,
+                backgrounds: Vec::new(),
+                #[cfg(feature = "text-links")]
+                hits: None,
+            }
+        })
+        .filter(|run| !run.bytes.is_empty())
+        .collect();
+    take_underlines(&mut runs);
+    match runs.iter().any(|run| run.line_look.is_some()) {
+        true => runs,
+        false => Vec::new(),
+    }
 }
 
 impl Paragraph {
@@ -164,13 +255,13 @@ impl Paragraph {
             #[cfg(feature = "text-links")]
             let owners = self.owners.len();
             #[cfg(feature = "text-links")]
-            if meta.is_some_and(|m| m.has_press || m.href.is_some() || m.has_hover) {
+            if meta.is_some_and(|m| {
+                m.has_press || m.href.is_some() || m.has_hover || takes(view, &self.owners, m)
+            }) {
                 self.owners.push(id);
             }
             let alpha = palette.opacity(from.alpha, &node, meta);
             let depth = self.backgrounds.len();
-            let decoration = self.decoration;
-            self.decoration |= meta.map_or(0, |m| m.text_decoration_line);
             let (change, paint) = sample(id);
             #[cfg(feature = "motion")]
             let alpha = change.alpha(palette, alpha, from.alpha, &node, meta);
@@ -195,12 +286,11 @@ impl Paragraph {
             }
             if let Some(raw) = text {
                 let ink = faded(ink.unwrap_or_else(|| palette.canvas_text()), alpha);
-                self.append(view, id, raw, space, ink, palette);
+                self.append(view, id, raw, space, ink, (palette, alpha));
             }
             #[cfg(feature = "text-links")]
             self.owners.truncate(owners);
             self.backgrounds.truncate(depth);
-            self.decoration = decoration;
         }
         Some(())
     }
@@ -212,14 +302,27 @@ impl Paragraph {
         raw: &str,
         space: WhiteSpace,
         ink: u32,
-        palette: Palette,
+        (palette, alpha): (Palette, u32),
     ) {
         #[cfg(feature = "line-looks")]
-        let (decoration, look) = palette.text_lines(view.snapshot, node, self.decoration);
+        let (decoration, look) = Lined {
+            scene: view.snapshot,
+            companion: view.companion,
+            node: self.node,
+            page: self.page,
+            palette: self.colours.0,
+            ink: self
+                .colours
+                .1
+                .or_else(|| Some(self.colours.0.canvas_text())),
+        }
+        .of(node, palette, Some(ink), alpha);
         #[cfg(not(feature = "line-looks"))]
         let decoration = {
-            let _ = (view, palette);
-            self.decoration
+            let _ = (palette, alpha);
+            view.companion
+                .node(node)
+                .map_or(0, |m| m.text_decoration_line)
         };
         for (i, part) in raw
             .split(|c| space == WhiteSpace::PreLine && c == '\n')
@@ -242,7 +345,7 @@ impl Paragraph {
                     node,
                     decoration,
                     #[cfg(feature = "line-looks")]
-                    line_look: look.map(Box::new),
+                    line_look: look.clone().map(Box::new),
                     bytes: start..self.text.len(),
                     ink,
                     backgrounds: self.backgrounds.clone(),
@@ -272,6 +375,16 @@ impl Paragraph {
     }
 }
 
+/// Whether an element takes the pointer for one around it that hears it and itself ignores it.
+#[cfg(feature = "text-links")]
+fn takes(view: &View<'_>, around: &[u32], meta: &TerminalNodeMeta) -> bool {
+    let hears = |&id: &u32| {
+        let meta = view.companion.node(id);
+        meta.is_some_and(|m| m.has_hover && m.pointer_ignored)
+    };
+    !meta.pointer_ignored && around.iter().any(hears)
+}
+
 #[cfg(feature = "text-links")]
 pub(super) fn fragments(
     view: &View<'_>,
@@ -282,13 +395,20 @@ pub(super) fn fragments(
     let start = out.controls.len();
     for run in label.runs {
         let Some(hits) = &run.hits else { continue };
-        for &node in &hits.owners {
+        for (i, &node) in hits.owners.iter().enumerate() {
             let meta = view.companion.node(node).unwrap();
             let inert = navigation.inert(view.snapshot, view.companion, node);
             for &rect in hits.rects.borrow().iter() {
                 let part = Control::new(node, rect, label.clip.rect, meta.pointer_ignored);
                 if meta.has_hover && !inert {
                     out.hovers.push(part);
+                }
+                #[cfg(feature = "pointing")]
+                if !meta.has_hover && !inert && takes(view, &hits.owners[..i], meta) {
+                    out.hovers.push(Control {
+                        cover_only: true,
+                        ..part
+                    });
                 }
                 if meta.has_press || meta.href.is_some() {
                     if !inert && out.rows.is_none() {

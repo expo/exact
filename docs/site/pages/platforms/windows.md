@@ -176,6 +176,53 @@ Here `leave` is an action that calls `hideWindow()`, or `close()` to end the app
 
 One page covers all displays, at one scale. The check refuses `width`, `height`, `minWidth` and `minHeight` beside `overlay`. An overlay shows no menu bar. The check also refuses an [`iframe`](#show-an-html-document) in an app with an overlay. To show a document, remove `kind` so that the window has a frame.
 
+## Open another window
+
+In an app with `routes`, `openWindow()` and a link with `target="_blank"` or `window="new"` open a page of the app in another window. Each window has its own page, history, state and title. Run this app, press **New window** and count in both:
+
+```contract
+routes nav:
+  home "/" Home
+  note "/note/:id" Note
+
+component App:
+  view:
+    column:
+      outlet
+
+component Home:
+  state count = 0
+  action add:
+    count = count + 1
+  action another:
+    openWindow(path("home"), reuse=false)
+  view:
+    column gap=12 padding=16:
+      text `Count ${count}`
+      button "Add" press=add
+      button "New window" press=another
+      link "Open note 1" href=path("note", "1") target="_blank"
+
+component Note(id: string):
+  action done:
+    close()
+  view:
+    column gap=12 padding=16:
+      text `Note ${id}`
+      button "Done" press=done
+```
+
+**Done** closes only the note. The app ends with its last window. [Open more than one window](../windows.md) covers `reuse=`, a route's `window=`, and what the windows share. In such an app, a person can also [hold Control or press the middle button](../windows.md#open-a-window-from-a-link-on-linux-and-windows) on any link to a page.
+
+If the app posts reminders, a click on a saved reminder goes to the oldest window still open. Try posting one from the first window, pressing **New window** and closing the first. The second window now receives the click. Under `exact dev`, a click goes to the window that posted the reminder while that window is open, and then to the oldest one.
+
+Background file transfers from compiled app code belong to the app. Start a download, open a second window and look up the same transfer ID there. You can follow it to completion even if you close the first window.
+
+- Values with `persist`, the unfinished writes and the pictures kept on the computer belong to the app, so every window shares them.
+- Each window opens at the size and place where the person last closed one in its place: the first, the second and so on.
+- In an app with a [`restore` state](../data.md#keep-a-value-with-its-window), the windows that were open when the app ended open again with their own pages and values.
+- `exact test windows` drives one window. A test stops at the step that opens another and does not pass.
+
 ## Show a hint
 
 Name an element in `interestfor` to show its text beside a button or link:
@@ -204,7 +251,7 @@ The hint waits for 500 ms. Set other delays in `app.json`:
 
 ## Open a menu from a button
 
-For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. The **Actions** button can use `popovertargetaction="show"` or omit the attribute. With the menu open, another press on it closes the menu, or with `"show"` opens it again. Leave the attribute off **More**, which opens a submenu. Use `"hide"` on **Save** to close the menu.
+For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. The **Actions** button uses `popovertargetaction="show"`, so another press leaves the menu open. Omit the attribute or use `"toggle"` to close the menu on the next press. Leave the attribute off **More**, which opens a submenu. Use `"hide"` on **Save** to close the menu.
 
 ```contract
 component App:
@@ -258,7 +305,7 @@ component App:
 
 The menu opens at the pointer. A held finger does the same. The Menu key and Shift+F10 open it below the focused element, which needs the keyboard focus, as a `button`, a `link` or an element with a `tabindex` can have. If the action calls `preventDefault()`, the menu stays closed, though a web page still opens it. The element can lie inside another one: the closest action runs, and the closest `contextPopover` names the menu. An empty name opens none. `exact check windows` refuses a `contextPopover` that names a panel or the menu of an icon, and one on a text field, on a `text` inside another `text`, on or in a hint or a system menu, or on an icon in the notification area.
 
-**Open a panel.** For a field, a link or a picture other than a button's `symbol:` image, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row. **Done** closes it and the date stays on the page.
+**Open a panel.** For a field, a link or a picture other than a button's `symbol:` image, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row and leaves it open on another press. **Change** opens the same panel or closes it if either button opened it. **Done** closes it and the date stays on the page.
 
 ```contract
 component App:
@@ -267,7 +314,8 @@ component App:
     column gap=12:
       row anchor-name="--field" gap=8:
         text "Start date"
-        button "Choose" popovertarget="calendar"
+        button "Choose" popovertarget="calendar" popovertargetaction="show"
+        button "Change" popovertarget="calendar" popovertargetaction="toggle"
       column id="calendar" popover="auto" position-anchor="--field" width="15rem" gap=8 padding=12:
         input bind=date aria-label="Date"
         link "Help" href="https://example.org"
@@ -277,7 +325,7 @@ component App:
 
 The panel follows the named box, or the button when you omit `position-anchor`. It flips to the other side if it runs out of room and closes when its anchor leaves view. For a long list or a picture gallery, put a `scroll height="12rem"` inside the panel.
 
-With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Choose** toggles either kind, and so does [any other button that names the panel](../interactions.md#popovers), whichever opened it. If focus is inside the panel when it closes, it returns to **Choose**. If you’re typing in a field elsewhere on the page, focus stays there.
+With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Change** toggles either kind, whichever button opened it. [Omitting `popovertargetaction`](../interactions.md#popovers) also means `toggle`. If focus is inside the panel when it closes, it returns to the button that opened it. If you’re typing in a field elsewhere on the page, focus stays there.
 
 With several panels open, Escape closes the most recent automatic panel. That also closes any panels opened from inside it. A separate manual panel stays open while its anchor remains in view.
 
@@ -805,15 +853,15 @@ $to.Dispose(); $copy.Dispose()
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [a hint with its own colour and size](../styles.md#parts), [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines), and [`paste`](../contract-grammar.md#clipboard) with plain and formatted text | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input, a `color` input or a `select`. [Files, text and links from other apps](../interactions.md#take-files-text-and-links-on-windows) with `dropAccept`, `drop`, `dragenter`, `dragover` and `dragleave` | Drag sources, `dropReject`, and `showPicker` with the `id` of a `color` input or a `select` with a literal `display="none"` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
-| Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse, [`contextmenu`](../interactions.md#open-a-menu-at-the-pointer), and [`pan`, `panrelease` and `pancancel`](../interactions.md#drag-a-divider) with a literal `touch-action` | `wheel`, `gesture`, `-exact-pan-start`, `dblclick`, `longpress` and the swipes |
+| Pointer | `press` ([a control in a pressed box acts alone](../controls.md#press-one-control-inside-another)), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse, [`contextmenu`](../interactions.md#open-a-menu-at-the-pointer), and [`pan`, `panrelease` and `pancancel`](../interactions.md#drag-a-divider) with a literal `touch-action` | `wheel`, `gesture`, `-exact-pan-start`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, other packaged formats with a Rust decoder, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
 | Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part or a list of cuts, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these transforms, [`visibility`](../motion.md#hide-a-panel-after-it-has-closed), `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, `-exact-layout-transition`, `sharedElement`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, menus that `contextPopover` names, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, and fields, links and pictures other than a `symbol:` image in a button inside a system menu of the page |
-| Commands | `copyText`, `openURL`, `saveFile` with text, [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file) from a press, `setScheme`, [`setMode`](../forma.md#app-modes), [`setDial`](../forma.md#let-a-person-change-a-dial), [`setLocale`](../contract.md#translated-text), [`setSelectionRange` and `setRangeText`](../contract-grammar.md#focus-and-selection), `motion(id, then=action)`, `motion(transition="none")`, `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `setSelectionRange` with `then=` and `openWindow` |
+| Commands | `copyText`, `openURL`, `saveFile` with text, [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file) from a press, `setScheme`, [`setMode`](../forma.md#app-modes), [`setDial`](../forma.md#let-a-person-change-a-dial), [`setLocale`](../contract.md#translated-text), [`setSelectionRange` and `setRangeText`](../contract-grammar.md#focus-and-selection), `motion(id, then=action)`, `motion(transition="none")`, `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window, and [`openWindow`](#open-another-window) | `then=` in `scrollIntoView` and `setSelectionRange` with `then=` |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
-| Keys | [`keydown` and `keycapture`](../interactions.md#keyboard), [`focusin` and `focusout`](../contract-grammar.md#focus) from text fields, `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) and in [radio groups, listboxes and trees](../controls.md#tabs-and-segmented-choices) | `keyup` |
+| Keys | [`keydown`, `keyup` and `keycapture`](../interactions.md#keyboard), [`focusin` and `focusout`](../contract-grammar.md#focus) from text fields, `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) and in [radio groups, listboxes and trees](../controls.md#tabs-and-segmented-choices) | `keydown`, `keyup` and `keycapture` on an element that cannot have the focus, such as a picture or plain text without `tabindex` |
 | Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `color(…)` arguments, `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, a `canvas` in a transformed box, and `captureScreenshot` or `capture` without a Rust surface |
 | Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can [copy text, HTML or a link](../../../@main/modules/PACKAGES.md#copy-html-or-an-address), [paste text at the selection](../../../@main/modules/PACKAGES.md#exactclipboard) with `readText` and `setRangeText`, follow `clipboardKinds` or call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, [`notificationStatus` and `requestNotificationPermission`](../../../@main/modules/PACKAGES.md#exactnotifications) tell whether the app may show one, and Contract actions can set and clear the taskbar count with `setAppBadge` and `clearAppBadge`. Apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
 
@@ -1185,7 +1233,7 @@ An `image` can show a HEIC or AVIF still from the web, or one that the app's [ow
 
 An app with a [Rust decoder](#use-a-rust-crate) can also show these photos without the extensions and open photos from the package, a file input or a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header). If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
 
-A photo from the web or the package can have 8 MiB and 16 megapixels. The Windows codec reduces its longer side to 1024 pixels. For packaged formats other than JPEG, PNG and WebP, `exact check windows` looks for a Rust provider and checks the header of a HEIC or AVIF. Only `exact build windows` can verify that a compiled provider exports `IMAGE_DECODER`. Your decoder decides which formats it accepts at run time. The clipboard still requires PNG, JPEG or WebP for `writeImage`.
+A photo from the web or the package can have 8 MiB and 16 megapixels. The Windows codec reduces its longer side to 1024 pixels. For packaged formats other than JPEG, PNG and WebP, `exact check windows` looks for a Rust provider and checks the header of a HEIC or AVIF. Only `exact build windows` can verify that a compiled provider exports `decodeImage`. Your decoder decides which formats it accepts at run time. The clipboard still requires PNG, JPEG or WebP for `writeImage`.
 
 ## Show an HTML document
 
@@ -1287,7 +1335,7 @@ If the process of a page or a document ends, the place of the `iframe` says that
 
 ## Data
 
-- **Small values.** A root `state` or a run-time dial with `persist` keeps its value between launches.
+- **Small values.** A root `state` or a run-time dial with `persist` keeps its value between launches. A root `state` with `restore` [returns with its window](../data.md#keep-a-value-with-its-window).
 - **HTTP.** A `source` can `GET`, and `POST` or `PATCH` with a JSON body, over HTTPS or to `127.0.0.1` and `[::1]`. A page loads its data with `GET`, or with a [`POST` that only reads](../contract.md#read-a-resource). A request to `127.0.0.1` or `[::1]` can [name the app to a local service](linux.md#name-your-app-to-a-local-service). A page's `GET` can also send `header "Authorization" "Bearer {token}"` with a `token: string` argument. The window supplies `Accept` and follows no redirects. Windows refuses `{secret:…}`, extra headers on `POST` and `PATCH`, and paths relative to the serving origin. Windows never sends a write twice. If the app stops before the answer arrives, the next launch says that the last change may not have been saved.
 - **Sample rows.** `local` under `host.windows` in `app.json` serves an address from a file in the app and keeps the person's edits, as [Notes](https://github.com/expo/exact/blob/main/apps/notes/app.json) does.
 - **Collections.** An app with a `collection` is refused.
@@ -1303,25 +1351,30 @@ module:
   async computerName() -> string
 ```
 
-Write them for Windows in one file, `modules/<name>/windows/lib.rs`. The build generates `super::api` from the declaration. It has the trait to implement, a type for the arguments of each function, and `windows_sys`, which is the [windows-sys](https://docs.rs/windows-sys) crate.
+For a [compiled provider](../rust.md#share-an-operation-between-apps),
+add `windows-sys` with the `Win32_System_SystemInformation` feature to the
+module's `Cargo.toml`. In `modules/<name>/app.rs`, write the following
+for a Windows app.
 
 ```rust
-use super::api::windows_sys::Win32::System::SystemInformation::{
+use exact_app::Error;
+use windows_sys::Win32::System::SystemInformation::{
     ComputerNamePhysicalDnsHostname, GetComputerNameExW,
 };
-use super::api::{ComputerNameArgs, Context, Operations};
 
 #[derive(Default)]
-pub struct Provider;
+struct Provider;
 
-impl Operations for Provider {
-    fn computer_name(&mut self, _: &Context, _: ComputerNameArgs) -> Result<String, String> {
+exact_app::export!(Provider: computerName);
+
+impl Provider {
+    async fn computer_name(&self) -> Result<String, Error> {
         let mut name = [0u16; 256];
         let mut length = name.len() as u32;
         let kind = ComputerNamePhysicalDnsHostname;
         let ok = unsafe { GetComputerNameExW(kind, name.as_mut_ptr(), &mut length) };
         if ok == 0 {
-            return Err("Windows did not give a name.".into());
+            return Err(Error::code("E_NAME", "Windows did not give a name."));
         }
         Ok(String::from_utf16_lossy(&name[..length as usize]))
     }
@@ -1330,164 +1383,60 @@ impl Operations for Provider {
 
 In the page, write `use computerName from "local/<name>"` and call it from an action. To fill a resource, declare the function with `read` instead of `async`. The page then asks again when an argument changes.
 
-Functions run on a thread of their own, one at a time, so a slow one does not stop the window. Check `cancelled()` on the context in a long one. Save files under the context's `data_dir()`. An app with a module runs one copy at a time, so two copies never write there. A function can take text, numbers and booleans. It can return one of them or a record, and a record can hold lists, optional values and other records. The app's `app.json` lists what the module may use under `grants`, which on Windows can be `clipboard.write` and `device` lines.
+Use `exact_app::blocking` for work that might hold up other calls.
+Get the module's data folder with
+`exact_app::files::dirs().await?.module_dir("local/meter")?`, substituting
+your module's name for `meter`.
 
 A page can show a picture that the module saved. Let the function answer the file's address, `app:/data/modules/<name>/<file>`, and use it as the source of an `image`. The file can be a PNG, a JPEG, a still WebP or a [HEIC or AVIF photo](#show-heic-and-avif-photos) of up to 32 MiB, 16 megapixels and 8192 pixels on a side, which is enough for a display of 3840 by 2160. A baseline JPEG can have [64 megapixels](#show-large-photos). Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. A file that is missing or too large runs the image's `error` action, and `exact dev windows` prints the reason.
 
-A function declared as a `stream` reports values at any time, for example `stream presses: number latest-value`. It also receives a `Sender` and returns at once, and a thread of its own calls `send`. The page opens the stream as a resource, and a `task` with `change` acts on its values. `send` fails after the page has closed the stream, and `on_close` can wake a thread that waits for something else.
-
-- `lossless(n)`: `send` waits while the page has `n` values to take.
-- `loss-tolerant(n)`: `send` does not wait. When `n` values are waiting, the oldest gives way to the new one.
-- `latest-value`: keeps only the newest value for the page.
-
-The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
+For `stream presses: number latest-value`, take a final
+`exact_app::Stream<f64>` and call `push` when the value changes.
+For `lossless(n)` or `loss-tolerant(n)`, take an
+`exact_app::EveryStream<f64>`. The first waits for credit when the
+queue fills. The second drops the oldest queued sample. Use
+`on_close` to stop listening when the screen releases the stream.
 
 `exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need Rust, the C++ build tools and, for some apps, `clang-cl`, as [Install the tools](#install-the-tools) explains. The build names what is missing. The first build compiles the Windows host and takes several minutes.
 
 ## Use a Rust crate
 
-A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust) on iOS, macOS, Android, Linux and Windows. [The same provider also runs on the web](../../../@main/modules/AUTHORING.md#run-a-provider-in-rust-on-the-web) if the module's `web/index.ts` has the line `export * from "exact:rust";`. It has no threads, clock, files or network connection there, but its calls can [send a stream](../../../@main/modules/AUTHORING.md#add-a-stream).
-
-A Rust provider can decode a saved photo when Windows lacks the [extensions from the Microsoft Store](#show-heic-and-avif-photos). This example copies an sRGB HEIC to the module's folder and returns its address. For an encrypted library, write the decrypted bytes there instead. Delete each copy when the viewer no longer needs it. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
-
-```contract modules/photo/module.contract
-module:
-  read picture(path: string) -> string
-```
-
-Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on the other hosts. Windows and Linux call the decoder. On the web, [one line in the module's `web` folder](../../../@main/modules/AUTHORING.md#use-the-rust-decoder-on-the-web) uses it, and a script there answers `picture`.
-
-```rust
-use super::api::{Context, Operations, PictureArgs};
-use std::fs;
-
-#[derive(Default)]
-pub struct Provider {
-    saved: u32,
-}
-
-impl Operations for Provider {
-    fn picture(&mut self, context: &Context, args: PictureArgs) -> Result<String, String> {
-        self.saved += 1;
-        let name = format!("{}.heic", self.saved);
-        let folder = context.data_dir()?;
-        fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-        fs::copy(args.path, folder.join(&name)).map_err(|e| e.to_string())?;
-        Ok(format!("app:/data/modules/photo/{name}"))
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows", target_family = "wasm"))]
-    const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, _target| {
-        use super::api::picture::Srgb;
-        use heic_rs::{DecodeOptions, PixelLayout, decode};
-
-        if !matches!(file.get(4..12)?, b"ftypheic" | b"ftypheix" | b"ftypmif1" | b"ftypmiaf") {
-            return None;
-        }
-        let options = DecodeOptions::default()
-            .with_layout(PixelLayout::Rgba8)
-            .with_transforms(true)
-            .with_max_pixels(Some(16 << 20));
-        Some(decode(file, &options).map_err(|e| e.to_string()).map(|image| Srgb {
-            natural: (image.width, image.height),
-            width: image.width,
-            height: image.height,
-            rgba: image.data,
-        }))
-    });
-}
-```
-
-Name the crates in `modules/photo/rust/Cargo.toml`. Then run `cargo generate-lockfile` in that folder and check in the `Cargo.lock`, which the build needs.
-
-```toml
-[package]
-name = "photo"
-version = "0.1.0"
-edition = "2024"
-
-[lib]
-path = "lib.rs"
-
-[dependencies]
-heic-rs = "0.2"
-
-[workspace]
-```
-
-The page asks for the picture and shows the file that the module saved.
-
-```contract
-use picture from "local/photo"
-
-component App:
-  resource shown = picture(path="C:/Users/me/Pictures/IMG_0001.heic") as shape string
-  view:
-    main:
-      if failed(shown):
-        text "This photo cannot be shown"
-      elif pending(shown):
-        text "Opening the photo"
-      else:
-        image shown alt="The lake at dawn"
-```
-
-Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. For a file under `app:/data/modules/photo/`, the built-in readers and Windows codecs go first. Only `photo` can then try its own `IMAGE_DECODER`. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
-
-Return `None` for another format or `Some(Err(reason))` for a damaged photo. If the first decode fails, the image's `error` action gets the reason. If the decoder refuses a larger size later, the viewer keeps the smaller picture. Windows logs the reason and the action does not run. Return upright pixels in row order from the top left, four bytes per pixel in RGBA order with straight alpha. Convert wide-gamut colours to sRGB first.
-
-This crate decodes the whole photo. A decoder that can reduce it as it reads can use `_target`, the box in device pixels. The worker asks for 2048 by 2048 while the size is unknown. Give the original upright size in `natural` and the decoded size in `width` and `height`. When the box grows beyond the requested and returned sizes, the worker asks again if the original has more detail.
-
-The same provider can open a photo directly from the server, the package or a file input. Keep the `picture` resource above so the app includes the provider. Add this state and action to the component, then put the images and file input inside its `main`.
-
-```text
-  state shot = ""
-  action picked(files: Picked[]):
-    shot = files.at(0)?.path ?? ""
-```
-
-```text
-      image "https://photos.example/IMG_0002.heic" width=400 height=300 alt="On the server"
-      image "assets/photo.heic" width=40 height=30 alt="In the package"
-      input type="file" change=picked aria-label="Open"
-      if shot != "":
-        image shot width=400 height=300 alt="Selection"
-```
-
-Use the path in the same window. A worker asks the decoders in module name order, up to 8 MiB per file. The first answer wins. If all return `None`, Windows tries its codec. PNG, JPEG and WebP stay with the built-in readers. A chosen baseline JPEG can be up to 32 MiB. See [large photo limits](#show-large-photos). [Linux](linux.md#show-heic-and-avif-photos) tries the installed codec first. For a provider without this callback, save a PNG and return its address instead.
-
-The decoders also read what a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header) answers, for example a photo behind a token. The worker calls the decoder twice: first with a target of 1 by 1, for the `width` and `height` of the resource, and then with the size of the box. If it answers an error, the resource fails with the code `error` and `exact dev windows` prints the reason.
-
-The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
-
-`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder or the zip file that `--release` writes. With `--release --out App.exe`, share just `App.exe`. With `--release`, File Explorer shows `app.version` and the largest square PNG in `icons` of `app.json` on the program.
-
-An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it. `exact build windows --release` runs the same check on the finished program and makes no zip file or `App.exe` if it fails.
+Declare dependencies in [`Cargo.toml`](../rust.md) beside the provider’s
+`app.rs` and commit the lock file. To read a format that the installed codecs
+cannot open, export [`decodeImage`](../rust.md#decode-a-picture-in-compiled-code).
+It runs on an image worker. Images of one address share the result. Give
+each saved picture a fresh name.
 
 ### Open a dialog over the app's window
 
-A dialog of Windows needs the window that it belongs to. On Windows, `context.app_window()` gives the provider the `HWND` of the app's window, or `None` if the app has none. This provider asks a question with version 0.62 of the [`windows`](https://crates.io/crates/windows) crate and its feature `Win32_UI_WindowsAndMessaging`. The module declares `async ask() -> boolean`.
+For `async ask() -> bool`, add the `windows` crate with
+`Win32_UI_WindowsAndMessaging` to the module. Borrow the window for the
+duration of the dialog. Keep the handle inside the main-thread closure.
 
 ```rust
-use super::api::{AskArgs, Context, Operations};
+use exact_app::{platform::main_thread, Error};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_YESNO, MessageBoxW};
 use windows::core::w;
 
 #[derive(Default)]
-pub struct Provider;
+struct Provider;
 
-impl Operations for Provider {
-    fn ask(&mut self, context: &Context, _: AskArgs) -> Result<bool, String> {
-        let window = context.app_window().ok_or("the app has no window")?;
-        let (text, title) = (w!("Start the recording?"), w!("Clips"));
-        let answer = unsafe { MessageBoxW(Some(HWND(window)), text, title, MB_YESNO) };
-        Ok(answer == IDYES)
+exact_app::export!(Provider: ask);
+
+impl Provider {
+    async fn ask(&self) -> Result<bool, Error> {
+        main_thread(|platform| {
+            let window = platform.windows_hwnd()
+                .ok_or_else(|| Error::code("E_WINDOW", "The app has no window."))?;
+            let (text, title) = (w!("Start the recording?"), w!("Clips"));
+            let owner = Some(HWND(window.as_ptr()));
+            let answer = unsafe { MessageBoxW(owner, text, title, MB_YESNO) };
+            Ok(answer == IDYES)
+        }).await?
     }
 }
 ```
-
-The person cannot use the page until the question is answered, and the module's other calls wait too. A provider for several systems keeps such a call behind `#[cfg(windows)]`.
 
 ## Build an app with its own Windows host
 

@@ -109,15 +109,18 @@ fn overlap<'c, T>(
 /// program's errors still come first, and the selected program's result counts only when the whole
 /// one is accepted.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn compile_loaded_lowered_with_holes(
+pub(crate) fn compile_loaded_lowered(
     cx: &mut CompileCx<'_>,
     path: &Path,
     app_root: &Path,
     file: File,
     mut sources: sources::Sources,
     target: Target<'_>,
-    mut warned: Option<&mut Vec<CompileError>>,
-    holes_out: Option<&mut TypedHoles>,
+    Outputs {
+        mut warned,
+        holes: holes_out,
+        whole: observe,
+    }: Outputs<'_, '_>,
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     let checked = cx.checked.take();
@@ -190,9 +193,10 @@ pub(super) fn compile_loaded_lowered_with_holes(
             early = compiled;
             whole
         };
-        // The compile for the target gives this advice, or not when the target refuses `delete=`.
+        // The whole program has arms that the target never shows. The compile for the target gives
+        // what concerns only some hosts.
         if let Some(warned) = warned.as_deref_mut().filter(|_| cx.page_target.is_some()) {
-            warned.retain(|warning| warning.id != "lower-row-delete-button");
+            warned.retain(|warning| !contract_lower::warning_rank::some_hosts(&warning.id));
         }
         let selected = cx.selected.take().expect("only this function takes it");
         if checking {
@@ -206,7 +210,17 @@ pub(super) fn compile_loaded_lowered_with_holes(
             }
             return accept(whole?, refused);
         }
-        whole?;
+        let (plan, map, _) = whole?;
+        if let Some(observe) = observe {
+            let plan = match &plan {
+                LoweredPlan::Ordinary(plan) => plan,
+                LoweredPlan::Collection(app, _) => app.plan(),
+            };
+            observe(
+                plan,
+                &map.expect("a build captures the whole program's source map"),
+            );
+        }
         selected
     };
     // The whole program can still replace this one below, with the requests of the other arms.
@@ -280,7 +294,7 @@ pub(crate) fn infer_selected_types(
 pub(super) fn declare_inferred_types(selected: &mut File, checked: &contract_types::Checked<'_>) {
     let written = |ty: &contract_types::Ty, span| {
         let ty = Some(ty).filter(|ty| ty.is_complete())?;
-        previews::ty_to_type_expr(ty, span)
+        contract_types::stores::written(ty, span)
     };
     // The types of the root follow its expansion, which has the router before its states.
     let root = std::iter::once(&checked.expanded.root);

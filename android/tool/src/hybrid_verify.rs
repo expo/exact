@@ -29,11 +29,12 @@ pub(crate) use identity::{hybrid_package, normalize_package};
 
 use crate::build::linked_symbols;
 use crate::game::{self, check_needed, check_platform_needed};
-use crate::native_views::{self, library, protocol};
+use crate::native_views::{self, protocol};
 use crate::sdk::{run, Sdk};
 use crate::verify::{self, elf, launchable, native_extraction, ApkTools};
 use crate::world_table::{surfaces, Baker, WorldPackage};
 use crate::{Result, TARGET_SDK};
+use exact_delivery::ANDROID_PICTURE_EXTENSIONS as BUNDLED_IMAGE_EXTS;
 use exact_module_schema::{local, GrantSpec, Target};
 use manifest::playback_tree;
 pub(crate) use manifest::{
@@ -74,9 +75,6 @@ const HYBRID_MAX_CORE_ENTRIES: usize = 16;
 /// An app with Material Components has about 800.
 const HYBRID_MAX_ENTRIES: usize = 8192;
 const INVALID_ZIP: &str = "hybrid APK ZIP directory is malformed; rebuild the APK";
-const BUNDLED_IMAGE_EXTS: [&str; 8] = [
-    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
-];
 const BUNDLED_VIDEO_EXTS: [&str; 2] = [".mp4", ".m4v"];
 /// The most MiB that one video can take, and all of them.
 const VIDEO_MIB: [u64; 2] = [10, 32];
@@ -560,7 +558,12 @@ fn verify_folder(
     let allow_app_code_assets = match (&expected.manifest, &options.app_dir) {
         (Some(manifest), Some(app)) => {
             crate::app_code::present(app)
-                && exact_library_build::services_need(app, &manifest.json).files
+                && exact_library_build::services_need(
+                    app,
+                    &manifest.json,
+                    exact_library_build::Host::Android,
+                )
+                .files
         }
         _ => false,
     };
@@ -718,8 +721,7 @@ fn verify_folder(
                 widgets::LIB,
                 crate::app_code::LIB,
             ]
-            .contains(&name)
-                || library::is_library(name) =>
+            .contains(&name) =>
             {
                 item.require_stored("zip -0")?;
                 verify::arm_elf(item.data, arm32)?;
@@ -864,14 +866,6 @@ fn verify_folder(
     let decoded_plan = exact_plan::Plan::decode(raw_plan)
         .map_err(|e| format!("{HYBRID_PLAN} decode failed: {e}"))?;
     crate::plan::check_scene_wire(&decoded_plan, &dex_classes, &android_exports_raw)?;
-    let local_ids = library::app_modules(&decoded_plan);
-    library::check_libraries(&local_ids, entries.keys().copied(), &dex_classes, |entry| {
-        let library = entries[entry];
-        Ok([
-            tools.needed(entry, library)?,
-            tools.exported(entry, library)?,
-        ])
-    })?;
     let mut recorded = native_views::push::recorded(&decoded_plan);
     if dex_classes.contains(native_views::sharing::TARGET_CLASS) {
         recorded.insert(native_views::sharing::TARGET_ID);
@@ -959,24 +953,32 @@ fn verify_folder(
         } else if vectors_bytes.is_some() {
             bail!("{HYBRID_VECTORS} present on non-vector plan (violates P9)");
         }
+        let actor_sockets = crate::data_actor::check(
+            expected.manifest.as_ref(),
+            ibc_bytes,
+            options.host_dev,
+            &dex_classes,
+            &android_exports,
+        )?;
         let app_code_sources = app_code::check(
             options,
+            actor_sockets,
             plan,
             &entries,
             &dex_classes,
             &android_exports,
             tools,
         )?;
-        let needs_ibc = match &app_code_sources {
+        let needs_ibc = crate::queries::needs_bytecode(
+            plan,
+            &dex_classes,
+            &android_exports,
+            ibc_bytes.is_some(),
+        )? && match &app_code_sources {
             Some(sources) if options.app_dir.is_some() => exact_core_plan::app_source_names(plan)
                 .any(|name| !sources.iter().any(|own| own == name)),
             Some(_) => ibc_bytes.is_some(),
-            None => crate::queries::needs_bytecode(
-                plan,
-                &dex_classes,
-                &android_exports,
-                ibc_bytes.is_some(),
-            )?,
+            None => true,
         };
         let has_ibex_native_class = dex_classes.contains(IBEX_NATIVE_CLASS);
         if needs_ibc {

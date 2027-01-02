@@ -9,6 +9,28 @@ use super::*;
 use exact_style_api::StyleTrace;
 
 impl Collecting {
+    /// Read a committed root slot value by name.
+    pub fn slot(&self, name: &str) -> Option<&Value> {
+        self.engine.slot_by_name(name)
+    }
+
+    /// Read a committed root derive value by name.
+    pub fn derive(&self, name: &str) -> Option<&Value> {
+        self.engine.derive_by_name(name)
+    }
+
+    /// Read a settled scalar resource value by name.
+    pub fn resource(&self, name: &str) -> Option<&Value> {
+        self.engine.resource_by_name(name)
+    }
+
+    /// Format a sealed secret handle for `name` using this engine's account seal.
+    pub fn sealed_handle(&self, name: &str) -> Option<String> {
+        self.engine
+            .account_seal()
+            .map(|seal| format!("\u{1}{seal}{name}\u{1}"))
+    }
+
     /// The core engine this one runs, for read-only inspection; reading it moves nothing.
     pub fn engine(&self) -> &CoreEngine {
         &self.engine
@@ -35,6 +57,11 @@ impl Collecting {
     #[cfg(all(feature = "development", not(exact_core_product)))]
     pub fn settle_root_state(&mut self, writes: Vec<(SlotsId, Value)>) -> Verdict {
         self.dispatch(|engine| engine.settle_root_state(writes))
+    }
+
+    /// Taking a window intent also checks the shared app for kept replies.
+    pub fn pop_window_intent(&mut self) -> Option<WindowIntent> {
+        self.kept_turn(CoreEngine::pop_window_intent)
     }
 
     forward_methods! { Collecting;
@@ -69,8 +96,6 @@ impl Collecting {
             &mut self,
             voices: &mut exact_core_engine::sounds::Voices,
         ) -> Vec<exact_core_engine::sounds::Op>;
-        /// The next window that the app asked for, on a host that opens one.
-        pub fn pop_window_intent(&mut self) -> Option<WindowIntent>;
         pub fn take_clipboard_writes(&mut self, emit: impl FnMut(&str));
         pub fn take_delivery_check(&mut self) -> bool;
         /// Drain committed feedback from the collection's current engine.
@@ -272,9 +297,9 @@ impl Collecting {
     }
 
     /// Report host-decoded natural image sizes to the inner engine (`exact_origin_view_image_sizes`).
-    #[cfg(exact_canvas_images)]
+    #[cfg(any(not(exact_core_product), exact_canvas_images))]
     pub fn image_sizes(&mut self, sizes: &[exact_image_api::ImageSize]) -> Verdict {
-        let verdict = self.engine.image_sizes(sizes);
+        let verdict = self.kept_turn(|engine| engine.image_sizes(sizes));
         if verdict == Verdict::Accepted {
             let _ = self.run();
         }

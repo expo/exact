@@ -29,6 +29,7 @@ function invoke(op, name) {
 }
 export async function label(word) {
     if (word === "plain") return "no module";
+    if (word === "later") await null;
     if (word === "both") {
         await Promise.all([invoke("local/meter#read", "first"), invoke("local/meter#read", "second")]);
     }
@@ -117,7 +118,6 @@ impl Driver {
         let package = Package {
             schema,
             open: Box::new(move || service(entered, held)),
-            library: None,
         };
         let grants = SessionGrants::default();
         let mut services =
@@ -269,7 +269,9 @@ fn seeded_app_ts_passes_the_checks_that_contract_does() {
     d.call(1, "a", true);
     assert!(d.reply().1.unwrap().contains("ForegroundRequired"));
     d.services.foreground.set(true);
-    // The press is spent once the function has waited.
+    // The press is spent once the function has waited, also for nothing.
+    d.call(1, "later", true);
+    assert!(d.reply().1.unwrap().contains("UserActivationRequired"));
     d.call(1, "twice", true);
     let Notice::Open(editor) = rx.recv_timeout(LIMIT).unwrap() else {
         panic!("expected an editor")
@@ -541,7 +543,6 @@ export function __exactLocalPump() {
         let package = Package {
             schema: local::load(root, "local/meter", Target::Linux).unwrap(),
             open: Box::new(move || Box::new(Counts(opened))),
-            library: None,
         };
         let grants = SessionGrants::default();
         let mut services =

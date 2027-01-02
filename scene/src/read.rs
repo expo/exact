@@ -233,6 +233,19 @@ impl Snapshot {
         self.name_in(node, false, &mut String::new()).map(Cow::into_owned)
     }
 
+    /// An empty or blank `aria-label` leaves the name to the content (Accessible Name and Description
+    /// Computation, step 2D).
+    pub fn label(&self, node: u32) -> Option<&str> {
+        let (_, label) = self.row::<Label>(node)?;
+        Some(label.as_str()).filter(|label| !label.trim_ascii().is_empty())
+    }
+
+    /// Whether `id` is a `group` inside the tree item `item`. As in a browser, the name of the item
+    /// leaves out what such a group holds.
+    pub fn named_apart(&self, item: u32, id: u32) -> bool {
+        self.role(item) == Some(Role::Treeitem) && self.role(id) == Some(Role::Group)
+    }
+
     fn name_in(&self, node: u32, live: bool, name: &mut String) -> Option<Cow<'_, str>> {
         self.name_hiding(node, live, |_| false, name)
     }
@@ -244,12 +257,13 @@ impl Snapshot {
         hides: impl Fn(u32) -> bool,
         name: &mut String,
     ) -> Option<Cow<'_, str>> {
-        if let Some((_, label)) = self.row::<Label>(node) {
+        if let Some(label) = self.label(node) {
             return Some(Cow::Borrowed(label));
         }
         let mut first_part: Option<&str> = None;
         name.clear();
-        if !self.role(node)?.from_content() {
+        let role = self.role(node)?;
+        if !role.from_content() {
             return Some(Cow::Borrowed(""));
         }
         let mut in_paragraph = false;
@@ -257,7 +271,9 @@ impl Snapshot {
             let id = item.node.node;
             let hidden =
                 |(r, _): &(Authored, _)| r.state & (state::HIDDEN | state::DISPLAYNONE) != 0;
-            if id != node && (self.row::<Authored>(id).is_some_and(hidden) || hides(id)) {
+            let apart = || role == Role::Treeitem && self.role(id) == Some(Role::Group);
+            if id != node && (self.row::<Authored>(id).is_some_and(hidden) || hides(id) || apart())
+            {
                 return false;
             }
             let text = item.node.kind == Kind::Text as u32;
@@ -268,8 +284,7 @@ impl Snapshot {
                     .parent(id)
                     .and_then(|p| self.item(p))
                     .is_some_and(|parent| parent.node.kind == Kind::Text as u32);
-            let label =
-                if id == node { None } else { self.row::<Label>(id).map(|(_, s)| s.as_str()) };
+            let label = if id == node { None } else { self.label(id) };
             if let Some(part) = label
                 .or_else(|| self.row::<Text>(id).map(|(_, s)| s.as_str()))
                 .filter(|s| !s.is_empty())

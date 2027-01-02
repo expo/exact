@@ -176,7 +176,15 @@ pub(super) fn ask_memoized(
             if m.compresses {
                 m.compress(tree, node);
             }
-            if !m.cacheable(known[0]) {
+            // A text has a baseline, and no ratio.
+            let may_have_ratio = m.baseline.is_none();
+            if !m.cacheable(known[0])
+                || may_have_ratio && tree.style(node).own_image_ratio() != Ok(None)
+                // A native view may have cut its baseline, which a higher box would not.
+                || known[1].is_none()
+                    && m.baseline >= Some(m.size[1])
+                    && tree.style(node).leaf_sizing.is_replaced()
+            {
                 return None;
             }
             let inv = known[0].and_then(|_| invariant_from(src, tree, node, m.widest_line));

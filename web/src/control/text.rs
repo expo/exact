@@ -223,37 +223,39 @@ impl Hooks {
             )?;
             return Ok(owned(&(runtime + &sync)).into_owned());
         }
-        let deliver = format!(
-            "{}controlRun(n,{{}},n._input,p);",
-            pick(!all_read, "if(!n._input)controlRepair(n);else ")
-        );
-        // With more than one field the focused one is delivered last.
-        let (order, queue, deliver) = if self.many {
-            (
-                "const active=document.activeElement,rows=[];",
-                "rows.push([n,p]);".to_owned(),
-                format!("for(const [n,p]of rows.sort(([a],[b])=>(a===active)-(b===active))){{{deliver}}}"),
-            )
-        } else if all_read {
-            ("", deliver, String::new())
-        } else {
-            ("", format!("{{{deliver}}}"), String::new())
-        };
-        let history = compact_parts(
-            include_str!("text-activate.js"),
-            &[
-                ("order", order),
-                ("bound", pick(self.unbound_text, "&&n.model!==undefined")),
-                ("held", pick(early, "&&p.value!==n._hold?.value")),
+        let mut script = runtime;
+        if !self.keeps_visits {
+            let deliver = format!(
+                "{}controlRun(n,{{}},n._input,p);",
+                pick(!all_read, "if(!n._input)controlRepair(n);else ")
+            );
+            // With more than one field the focused one is delivered last.
+            let (order, queue, deliver) = if self.many {
                 (
-                    "consumed",
-                    pick(early && self.routed, super::CONSUMED_RESTORATION),
-                ),
-                ("queue", &queue),
-                ("deliver", &deliver),
-            ],
-        )?;
-        let mut script = runtime + &history;
+                    "const active=document.activeElement,rows=[];",
+                    "rows.push([n,p]);".to_owned(),
+                    format!("for(const [n,p]of rows.sort(([a],[b])=>(a===active)-(b===active))){{{deliver}}}"),
+                )
+            } else if all_read {
+                ("", deliver, String::new())
+            } else {
+                ("", format!("{{{deliver}}}"), String::new())
+            };
+            script.push_str(&compact_parts(
+                include_str!("text-activate.js"),
+                &[
+                    ("order", order),
+                    ("bound", pick(self.unbound_text, "&&n.model!==undefined")),
+                    ("held", pick(early, "&&p.value!==n._hold?.value")),
+                    (
+                        "consumed",
+                        pick(early && self.routed, super::CONSUMED_RESTORATION),
+                    ),
+                    ("queue", &queue),
+                    ("deliver", &deliver),
+                ],
+            )?);
+        }
         if early && adopting {
             let absent = pick(!all_read, "!read||");
             let remember = self.remember_restoration();
@@ -318,9 +320,9 @@ impl Hooks {
         )
         });
         if self.drops_controls() && self.completion {
-            hooks.listeners.push_str("function controlDrop(n){for(const c of n._control?[n]:n.querySelectorAll('input')){c._retired=true;c._composition=null;}}");
+            hooks.listeners.push_str("function controlDrop(n){for(const c of n._control?[n]:n.firstElementChild?n.querySelectorAll('input'):[]){c._retired=true;c._composition=null;}}");
         } else if self.drops_controls() {
-            hooks.listeners.push_str("function controlDrop(n){if(n._control)n._retired=true;else for(const c of n.querySelectorAll('input'))c._retired=true;}");
+            hooks.listeners.push_str("function controlDrop(n){if(n._control)n._retired=true;else if(n.firstElementChild)for(const c of n.querySelectorAll('input'))c._retired=true;}");
         }
     }
 }

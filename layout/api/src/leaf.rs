@@ -6,6 +6,7 @@ use crate::*;
 use alloc::rc::Rc;
 
 mod memo;
+mod scrollbar;
 mod simple;
 mod unread;
 pub use memo::measure_leaf_over;
@@ -15,7 +16,8 @@ mod metrics;
 use memo::*;
 pub use metrics::*;
 pub use simple::{
-    is_image_of_given_width, is_simple_absolute_image, is_simple_leaf, measure_simple_leaf,
+    is_image_in_flow, is_image_of_given_width, is_simple_absolute_image, is_simple_leaf,
+    measure_image, measure_open_image, measure_simple_leaf, natural_image_width,
 };
 
 type U = LayoutUnit;
@@ -168,19 +170,21 @@ impl SimpleTree {
         if was != present || old_final != new_final {
             self.bump_natural_gen();
         }
-        if was != present || was_unfinal != now_unfinal {
-            let reads_d = |on: bool| SubtreeDeps {
-                available_block: u32::from(on),
+        // A natural height that is final is the same whatever height is offered.
+        let follows_offer = [old_final, new_final].map(|natural| natural == Some(false));
+        if was_unfinal != now_unfinal || follows_offer[0] != follows_offer[1] {
+            let [old, new] = follows_offer.map(|follows| SubtreeDeps {
+                available_block: u32::from(follows),
                 ..Default::default()
-            };
+            });
             let reads_h = |unfinal: bool| SubtreeHints {
                 unproven_natural_height: u32::from(unfinal),
                 ..Default::default()
             };
             self.adjust(
                 Some(node),
-                reads_d(was),
-                reads_d(present),
+                old,
+                new,
                 reads_h(was_unfinal),
                 reads_h(now_unfinal),
             );
@@ -243,13 +247,16 @@ fn fills_block(tree: &dyn LayoutTree, node: NodeKey, style: &BoxStyle) -> bool {
         LeafSizing::Block { .. } => true,
         _ => false,
     };
+    let mut around = tree.parent(node).filter(|_| can_fill);
+    while let Some(parent) = around {
+        match tree.style(parent).display {
+            // What is in such a box stands in the box around it.
+            Display::Contents => around = tree.parent(parent),
+            Display::Block | Display::FlowRoot | Display::InlineBlock | Display::TableCell => break,
+            _ => return false,
+        }
+    }
     can_fill
-        && tree.parent(node).is_none_or(|p| {
-            matches!(
-                tree.style(p).display,
-                Display::Block | Display::FlowRoot | Display::InlineBlock | Display::TableCell
-            )
-        })
 }
 
 pub(crate) fn frame(kind: &QuestionKind, source: Option<Source>) -> Box<dyn SolverFrame> {
@@ -363,61 +370,6 @@ pub fn measure_leaf_cached(
     ))
 }
 
-/// The content size of an image whose host gives its ratio, or whose source has no ratio. A size
-/// that is `None` follows from the other. If both are, they are natural, and an image without a
-/// natural size, such as an `svg` with a `viewBox`, is left to the general solver. So is one with a
-/// natural size and no width or height in its style whose ratio is not that of its rounded size: it
-/// takes its width back from its height.
-#[cold]
-pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U; 2]> {
-    let natural = src.measure([None; 2]).ok()?;
-    let size = natural.size;
-    let Some(ratio) = natural.ratio else {
-        // Neither size gives the other. An image that has not loaded is empty, and a video 300px by
-        // 150px.
-        let is_plain = natural.valid([None; 2])
-            && natural.baseline.is_none()
-            && natural.contributions == size.map(MinMaxSizes::fixed);
-        return is_plain.then(|| [0, 1].map(|axis| known[axis].unwrap_or(size[axis])));
-    };
-    let parts = ratio_components(ratio, size);
-    let given = |v: LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
-    let is_plain = natural.valid([None; 2])
-        && if natural.has_natural_size {
-            parts.is_some() || s.size.into_iter().any(given)
-        } else {
-            known != [None; 2]
-        }
-        && natural.baseline.is_none()
-        && natural.contributions == size.map(MinMaxSizes::fixed);
-    if !is_plain {
-        return None;
-    }
-    let transfer = |axis, from| transfer_natural(ratio, parts, axis, from).ok();
-    Some(match known {
-        [None, None] => size,
-        [Some(w), None] => [w, transfer(0, w)?],
-        [None, Some(h)] => [transfer(1, h)?, h],
-        [Some(w), Some(h)] => [w, h],
-    })
-}
-
-/// The answer for an image with an automatic size. The general solver has to find what the natural
-/// size of an image with two sizes decides.
-#[cold]
-#[inline(never)]
-pub fn measure_open_image(
-    s: &BoxStyle,
-    src: &dyn MeasureLeaf,
-    known: [Option<U>; 2],
-) -> Option<(U, U, U, Option<U>)> {
-    if !s.leaf_sizing.is_replaced() || !s.size.contains(&LengthValue::Auto) {
-        return None;
-    }
-    let [w, h] = measure_image(s, src, known)?;
-    Some((w, w, h, None))
-}
-
 /// A `natural_block_is_final()` leaf's unconstrained `(min_w, max_w, nat_h, baseline)`,
 /// with `min_w` only when it is known without a host question: a source that answers
 /// `unwrapped_text()` is asked for no minimum, and an invalid answer refuses. Any other
@@ -481,7 +433,7 @@ impl LeafConstraints {
                     resolve_length(values[a], space.percent_basis[a], calc)?
                         .map(|v| style.specified_border_size(v, a, edges[a]))
                 };
-                out[a] = size.map(|v| v - edges[a]);
+                out[a] = size.map(|v| (v - edges[a]).max(ZERO));
             }
             Ok(out)
         };
@@ -500,7 +452,7 @@ impl LeafConstraints {
                 if min[a].is_none() {
                     min[a] = space
                         .border_minimum(style, a, edges[a], calc)?
-                        .map(|v| v - edges[a]);
+                        .map(|v| (v - edges[a]).max(ZERO));
                 }
             }
             min.map(Option::unwrap_or_default)
@@ -699,7 +651,22 @@ fn answer(
     let calc = ctx.tree.calc_table();
     let padding = resolve_nonneg_edges(&style.padding, space.padding_basis(), calc)?;
     let mut edges = edge_extents(style.writing, padding, style.padding_edge_inset());
-    space.fit_edges(style, &mut edges);
+    if style.has_gutter() {
+        if scrollbar::is_in_ratio(style)? {
+            return scrollbar::answer_in_ratio(
+                source,
+                space,
+                intrinsic_query,
+                ctx,
+                style,
+                padding,
+                epoch,
+                memos,
+                budget,
+            );
+        }
+        space.fit_edges(style, &mut edges, calc)?;
+    }
     let content =
         if style.has_content_block_limits() && !intrinsic_query && !space.ignore_own_bounds[1] {
             Some(content_block(source, space, ctx, epoch, memos.as_deref_mut(), budget)? - edges[1])
@@ -1085,6 +1052,7 @@ fn answer_complex(
     }
     if has_ratio && !replaced {
         // The block solver's steps for a preferred ratio (CSS Sizing 4 §§5.1–5.2).
+        let measure = |known| scrollbar::read_with_scrollbar(source, ctx, style, known, edges[1]);
         let mut size = known;
         let mut grows = [false; 2];
         if size == [None; 2] && !space.ignore_own_size[0] {

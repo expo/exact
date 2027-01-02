@@ -12,21 +12,34 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The Vulkan library that holds an app's Rust drawers and their shaders (LLP 1009).
+/// The Vulkan library that holds an app's Rust drawers, its games and their shaders (LLP 1009).
 pub(super) struct Surfaces {
     pub(super) rows: std::collections::BTreeMap<String, String>,
     given: shared::GivenToSurfaces,
 }
 
 impl Surfaces {
-    pub(super) fn new(map: &contract::SourceMap, plan: &exact_plan::Plan) -> Result<Self, String> {
+    /// `games` says whether the host draws the games of `worlds`. Such a host links only the rows
+    /// that a canvas of `plan` names.
+    pub(super) fn new(
+        map: &contract::SourceMap,
+        plan: &exact_plan::Plan,
+        games: bool,
+    ) -> Result<Self, String> {
         let root = map.compiled_app_root();
         let manifest = contract::Manifest::read(root)?;
         let mut rows = shared::worlds(&manifest.json).map_err(|e| e.to_string())?;
-        // A game of `worlds` is another host's.
-        rows.retain(|_, row| row.contains("::"));
+        rows.retain(|_, row| games || row.contains("::"));
         if let Some(why) = shared::canvas_refusals(plan, &rows).into_iter().next() {
             return Err(why);
+        }
+        if games {
+            let mounted = plan.surfaces.iter();
+            rows.retain(|name, _| {
+                mounted
+                    .clone()
+                    .any(|surface| plan.str(surface.name) == name)
+            });
         }
         Ok(Self {
             rows,
@@ -34,14 +47,16 @@ impl Surfaces {
         })
     }
 
+    /// `models` says whether the page loads models into the games.
     pub(super) fn write(
         &self,
         sdk: &Path,
         root: &Path,
+        models: bool,
         out: &Path,
         file: &Path,
     ) -> Result<BTreeSet<PathBuf>, String> {
-        let (built, read) = shared::linux_library(sdk, root, &self.rows, &self.given, out)
+        let (built, read) = shared::linux_library(sdk, root, &self.rows, &self.given, models, out)
             .map_err(|e| e.to_string())?;
         std::fs::copy(built, file).map_err(|e| e.to_string())?;
         Ok(read)
@@ -72,6 +87,18 @@ pub(super) fn build_app_code(
     release: bool,
     out_lib: &Path,
 ) -> Result<BTreeSet<PathBuf>, String> {
+    build_with_entries(root, work, host, plan, release, out_lib, Default::default())
+}
+
+pub(super) fn build_with_entries(
+    root: &Path,
+    work: &Path,
+    host: exact_library_build::Host,
+    plan: &exact_plan::Plan,
+    release: bool,
+    out_lib: &Path,
+    entries: std::collections::BTreeMap<String, PathBuf>,
+) -> Result<BTreeSet<PathBuf>, String> {
     let manifest = match std::fs::read(root.join("app.json")) {
         Ok(raw) => serde_json::from_slice::<serde_json::Value>(&raw)
             .map_err(|e| format!("app.json: {e}"))?,
@@ -81,7 +108,9 @@ pub(super) fn build_app_code(
     let host_name = (host != exact_library_build::Host::Hostless).then_some(host.id());
     let langs = exact_library_build::detect_all_for(root, host)?;
     let plans = if langs.iter().any(|(l, _)| l.needs_plans()) {
-        Some(contract::app_code_plans(root, Some(plan), host_name)?)
+        let mut plans = contract::app_code_plans(root, Some(plan), host_name)?;
+        plans.provider_entries = entries;
+        Some(plans)
     } else {
         None
     };
@@ -119,13 +148,14 @@ pub(super) fn build_app_code(
 
 /// Inspects `app.rs` direct functions and Contract table schemas for `app.ts` compilation.
 pub(super) fn direct_surface(
+    host: exact_library_build::Host,
     root: &Path,
     uses_direct: bool,
 ) -> Result<Option<exact_js_ts_build::direct::DirectSurface>, String> {
     if !uses_direct {
         return Ok(None);
     }
-    let inspected = exact_library_build::direct::inspect(root)?;
+    let inspected = exact_library_build::direct::inspect(root, host)?;
     Ok(Some(exact_js_ts_build::direct::DirectSurface {
         tables: inspected.tables,
         functions: inspected.functions,
@@ -133,10 +163,10 @@ pub(super) fn direct_surface(
 }
 
 /// Adds compiled app-code entry file (and C headers) to watched desktop inputs.
-pub(super) fn watch_app_code_files(app: &Path) -> Vec<PathBuf> {
+pub(super) fn watch_app_code_files(host: exact_library_build::Host, app: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let sdk = exact_apple_tool::root();
-    if let Ok(found) = exact_library_build::detect_all(app) {
+    if let Ok(found) = exact_library_build::detect_all_for(app, host) {
         for (lang, path) in found {
             files.push(path);
             if lang == exact_library_build::Language::C {

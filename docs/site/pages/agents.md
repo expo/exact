@@ -18,7 +18,7 @@ Write each part of an app in the first layer that can express it:
 
 1. **Contract** (`app.contract`): views, state, actions, routes, types, HTTP sources, local collections and tests.
 2. **TypeScript** (`app.ts`): logic that Contract cannot express, as one named export for each source. It runs on `ibex3` on iOS, Android, macOS and Linux, and as a browser module on the web. See [Call TypeScript from Contract](typescript.md).
-3. **Compiled app code and Rust**: native or WebAssembly app logic beside `app.contract` (such as `app.rs`, `app.swift` or `app.kt`), deterministic games and simulations, codecs, and crates. See [Compiled app code](compiled-app-code.md), [Write a game](../../@main/game/GUIDE.md) and [Answer data requests in Rust](rust-data.md).
+3. **Compiled app code and Rust**: native or WebAssembly app logic beside `app.contract` (such as `app.rs`, `app.swift` or `app.kt`), deterministic games and simulations, codecs, and crates. See [Compiled app code](compiled-app-code.md), [Write a game](../../@main/game/GUIDE.md) and [Write app logic in Rust](rust.md).
 4. **A module**: a platform API that no layer above reaches. List an `@exact/*` package or your own `local/<name>` module under `packages` in `app.json`, with the `grants` it needs. See [Build an app-owned module](../../@main/modules/AUTHORING.md).
 
 ## Look up the language
@@ -326,6 +326,8 @@ curl -fsSL -H 'Accept: text/markdown' https://exact.expo.dev/docs/start
 ## Terminal lookups
 
 After [installing the CLI](start.md#install-exact), run `exact help` to list its commands. Use `exact help build` to inspect build options, `exact ops build --json` for schemas and `exact explain` followed by a diagnostic ID to look up an error. Two-word verbs need no quotes. Try `exact help keys renew` or `exact ops studio tick --json`.
+
+For an iOS [build plan](platforms/ios.md#build-the-app), run `exact build ios --sdk simulator --plan --json`. Before reporting that Exact checked a host pack, read `result.host.basis`. Only `explicit` verifies the template supplied with `--host-pack`. The other values describe built-in capabilities (`default`) or a local manifest (`toolchain`). If the field is absent, treat verification as unknown.
 
 ## Feedback
 

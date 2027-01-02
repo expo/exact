@@ -50,6 +50,15 @@ pub(crate) fn host_features(
                 .and_then(|binding| delivery::table_name("workspaceSave#", binding)),
         )
         .chain(worlds.flatten())
+        .chain(
+            selected
+                .header_origins
+                .iter()
+                .filter(|_| selected.archive_plan.origin_requests)
+                .map(|(name, origin)| {
+                    delivery::table_name("header#", &format!("{name} {origin}")).unwrap()
+                }),
+        )
         .collect()
 }
 
@@ -174,6 +183,38 @@ pub(super) fn emit_workspace_check(
     if !delivery {
         return;
     }
+    if selected.origin {
+        if selected.archive_plan.ibex_carrier {
+            header.push_str("bool exact_ibex_update_loads(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
+            swift.push_str(include_str!(
+                "../../../apple/delivery/swift/ScriptCheck.swift"
+            ));
+        }
+        header.push_str(
+            "bool exact_origin_check_update(const uint8_t *, size_t, const uint8_t *, size_t);\n",
+        );
+        swift.push_str(include_str!(
+            "../../../apple/delivery/swift/StageCheck.swift"
+        ));
+        swift.push_str(
+            r#"
+func deliveryStageRefusal(_ plan: Data) -> String? { deliverySessionRefusal(plan) }
+func deliverySessionRefusal(_ plan: Data) -> String? {
+  guard let url = Bundle.main.url(forResource: "origin", withExtension: "plan"),
+    let installed = try? Data(contentsOf: url, options: .mappedIfSafe)
+  else { return "Cannot read the installed origin.plan." }
+  let accepted = installed.withUnsafeBytes { old in
+    plan.withUnsafeBytes { new in
+      exact_origin_check_update(old.bindMemory(to: UInt8.self).baseAddress, old.count,
+                                new.bindMemory(to: UInt8.self).baseAddress, new.count)
+    }
+  }
+  return accepted ? nil : "The update must keep the installed collection layout and links."
+}
+"#,
+        );
+        return;
+    }
     header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
     swift.push_str(include_str!(
         "../../../apple/delivery/swift/StageCheck.swift"
@@ -254,6 +295,21 @@ pub(super) fn emit_checks(
     header: &mut String,
     swift: &mut String,
 ) {
+    if delivery && selected.release_pictures {
+        swift.push_str(
+            r#"
+func macReleasePicture(_ name: String) -> (() throws -> (Data, CGFloat)?)? {
+  MainActor.assumeIsolated {
+    guard let app = NSApp.delegate as? ExactMacAppDelegate else { return nil }
+    return DeliveryHost.attached(to: app)?.pictureReader(name)
+  }
+}
+func releaseIcon(_: AnyObject, _ name: String) throws -> Data? {
+  try macReleasePicture(name)?()?.0
+}
+"#,
+        );
+    }
     let relaunch = delivery && selected.archive_plan.mac_relaunch;
     crate::links_window::emit_window_records(selected, relaunch, header, swift);
     if relaunch {
@@ -263,15 +319,16 @@ pub(super) fn emit_checks(
   (host.window?.delegate as? MacWindowRegistry)?.settingsRoot(host.sessionId)
 }
 @MainActor private func reopenAuxiliary(_ app: ExactMacAppDelegate, _ saved: RelaunchWindow) -> ExactWindow? {
-  guard let handle = app.appHandle else { return nil }
-  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
+"#, if selected.origin { "" } else { "  guard let handle = app.appHandle else { return nil }\n" },
+            r#"  let registry = app.windowRegistryStorage as? MacWindowRegistry ?? MacWindowRegistry()
   app.windowRegistryStorage = registry
-  registry.appHandle = handle
+  registry.appHandle = app.appHandle
   return registry.openAuxiliaryWindow(
     planData: app.planData, url: saved.settingsRoot ?? app.defaultStartURL,
     title: macAppName, size: saved.frame.size,
     targetId: saved.name.isEmpty ? nil : "exact:window:" + saved.name,
-    reuse: false, epoch: exact_app_auth_epoch(handle), present: false, prepare: saved.prepare)
+    reuse: false, epoch: "#, if selected.origin { "0" } else { "exact_app_auth_epoch(handle)" },
+            r#", present: false, prepare: saved.prepare)
 }
 "#] else r#"
 private func relaunchSettingsRoot(_: SessionView) -> String? { nil }
@@ -295,7 +352,7 @@ let macRestoringUpdate = false
     {
         selected
             .archive_plan
-            .link_checks(selected.session_prefix(), header, swift);
+            .link_checks(selected.view_prefix(), header, swift);
         swift.push_str(
             r#"
 extension SessionView {
@@ -323,7 +380,14 @@ extension SessionView {
     }
 }
 
-pub(super) fn emit(swift: &mut String, delivery: bool, ibex: bool, framed: bool, vectors: bool) {
+pub(super) fn emit(
+    swift: &mut String,
+    delivery: bool,
+    ibex: bool,
+    framed: bool,
+    vectors: bool,
+    origin: bool,
+) {
     if delivery {
         use std::fmt::Write;
         writeln!(
@@ -347,8 +411,26 @@ extension ExactMacAppDelegate {
   }
 }
 "#];
+        origin && delivery => [r#"
+private final class MacOriginSlot {}
+private let originKey = unsafeBitCast(MacOriginSlot.self, to: UnsafeRawPointer.self)
+@MainActor func macOriginPlanPath() -> String? {
+  if let app = NSApp.delegate as? ExactMacAppDelegate,
+    let path = objc_getAssociatedObject(app, originKey) as? String { return path }
+  return Bundle.main.path(forResource: "origin", ofType: "plan")
+}
+"#] else if origin { r#"
+func macOriginPlanPath() -> String? { Bundle.main.path(forResource: "origin", ofType: "plan") }
+"# } else { "" };
         true => ["@MainActor func loadMacLaunchPlan(_ app: ExactMacAppDelegate, embedded: Data) -> Data {\n"];
-        delivery => [r#"  if let host = DeliveryHost.launchBundled() {
+        delivery && origin => ["  if let path = DeliveryHost.originPlanPath(attachedTo: app",
+            if ibex { ", withScript: true, pinScript: app.pinBytecode" } else { "" },
+            r#") {
+    objc_setAssociatedObject(app, originKey, path as NSString, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return embedded
+  }
+"#];
+        delivery && !origin => [r#"  if let host = DeliveryHost.launchBundled() {
     DeliveryHost.attach(host, to: app)
 "#,
             if ibex { r#"    if let pair = DeliveryHost.loadPlanAndAsset(attachedTo: app, planName: "plan.bin", assetName: "app.ibc") {
@@ -479,6 +561,38 @@ fn recorded_host(plan: &exact_plan::Plan, selected: &super::SelectedPlan, update
 }
 
 #[test]
+fn local_header_updates_require_the_installed_name_and_origin() {
+    let features = |name: &str, host: &str| {
+        let source = format!(
+            r#"source profile() -> string:
+  url "https://{host}/me"
+  header "Authorization" "Bearer {{secret:{name}}}"
+component App:
+  resource me = profile() as shape string else empty()
+  view:
+    text me
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let config = crate::MacosAppConfig::defaults_for("Rooms");
+        let mut selected = crate::select::select_for_plan(&plan, &config, true);
+        selected.archive_plan.origin_requests = true;
+        host_features(&selected, &plan)
+            .into_iter()
+            .collect::<Names>()
+    };
+    let installed = features("chat.session", "chat.example.com");
+    assert_eq!(installed, features("chat.session", "Chat.Example.com:443"));
+    for (name, host) in [
+        ("other", "chat.example.com"),
+        ("chat.session", "other.example.com"),
+    ] {
+        assert!(!features(name, host).is_subset(&installed));
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn seeded_mac_updates_keep_compiled_app_code_digest() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
@@ -505,9 +619,14 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
     write("app.contract", contract_v1);
     let plan_v1 = contract::compile_path(&app.join("app.contract")).unwrap();
     let manifest_v1: serde_json::Value = serde_json::from_str(manifest_text).unwrap();
-    let digest_v1 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v1, &manifest_v1)
-        .unwrap()
-        .expect("app.rs digest");
+    let digest_v1 = exact_apple_tool::build::app_code::delivery_digest(
+        app,
+        exact_apple_tool::build::app_code::Host::Macos,
+        &plan_v1,
+        &manifest_v1,
+    )
+    .unwrap()
+    .expect("app.rs digest");
     let record = |plan: &exact_plan::Plan, digest: Option<&str>| -> Names {
         let mut fixture = signed::Fixture::new();
         fixture.root.expires_at = u64::from(u32::MAX);
@@ -552,9 +671,14 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
     );
     write("app.contract", &contract_v1.replace("Label v1", "Label v2"));
     let plan_v2 = contract::compile_path(&app.join("app.contract")).unwrap();
-    let digest_v2 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v2, &manifest_v1)
-        .unwrap()
-        .expect("app.rs digest");
+    let digest_v2 = exact_apple_tool::build::app_code::delivery_digest(
+        app,
+        exact_apple_tool::build::app_code::Host::Macos,
+        &plan_v2,
+        &manifest_v1,
+    )
+    .unwrap()
+    .expect("app.rs digest");
     assert_eq!(digest_v1, digest_v2);
     assert_eq!(
         stage(&installed, record(&plan_v2, Some(&digest_v2))),
@@ -566,9 +690,14 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
         "app.rs",
         "use exact_app::Error;\nexact_app::export!(App: greet);\n#[derive(Default)]\nstruct App;\nimpl App { async fn greet(&self) -> Result<String, Error> { Ok(\"v2\".into()) } }\n",
     );
-    let digest_v3 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v2, &manifest_v1)
-        .unwrap()
-        .expect("app.rs digest");
+    let digest_v3 = exact_apple_tool::build::app_code::delivery_digest(
+        app,
+        exact_apple_tool::build::app_code::Host::Macos,
+        &plan_v2,
+        &manifest_v1,
+    )
+    .unwrap()
+    .expect("app.rs digest");
     assert_ne!(digest_v1, digest_v3);
     let refused = stage(&installed, record(&plan_v2, Some(&digest_v3)));
     assert!(
@@ -971,4 +1100,79 @@ fn signed_mac_updates_refuse_every_style_gap_in_target_admission() {
     let valid = contract::compile(&source(r#""-21474836.47%""#)).unwrap();
     let selected = crate::select::select_for_plan(&valid, &config, true);
     evaluator_features(&selected, &valid, true).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn a_delivery_path_that_cannot_supply_a_file_is_never_an_opt_out() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("delivery.json");
+    let plan = contract::compile("component App:\n  view:\n    text \"Rooms\"\n").unwrap();
+    let refuse = || {
+        let errors = crate::admit_plan(&plan, root.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|r| r.message.contains("delivery.json")),
+            "{errors:?}"
+        );
+    };
+    std::fs::create_dir(&file).unwrap();
+    refuse();
+    std::fs::remove_dir(&file).unwrap();
+    std::os::unix::fs::symlink("missing", &file).unwrap();
+    refuse();
+}
+
+#[test]
+fn a_collection_checks_the_bootstrap_even_without_manual_checks() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("delivery.json");
+    let plan = contract::compile("component App:\n  view:\n    text \"Rooms\"\n").unwrap();
+    assert!(delivery::check_mac(&plan, root.path(), false).is_none());
+    for invalid in ["", "{", "{}"] {
+        std::fs::write(&file, invalid).unwrap();
+        let (key, reason) = delivery::check_mac(&plan, root.path(), false).unwrap();
+        assert_eq!(key, "delivery.json");
+        assert!(reason.contains("delivery.json"), "{reason}");
+    }
+}
+
+#[test]
+fn a_mac_collection_links_only_its_own_update_checks() {
+    let plan = contract::compile("type Update = { staged: bool }\ncomponent App:\n  resource release = exactDelivery() as shape Update\n  view:\n    text \"Rooms\"\n").unwrap();
+    let config = crate::MacosAppConfig::defaults_for("Rooms");
+    let mut selected =
+        crate::select::select_host(&plan, &config, true, crate::select::Session::Origin);
+    selected.origin = true;
+    selected.captured = None;
+    for (updates, script) in [(false, true), (true, false), (true, true)] {
+        selected.archive_plan.ibex_carrier = script;
+        let (header, swift) = super::emit_with_updates(&selected, updates, script, false);
+        assert_eq!(
+            header.contains("exact_origin_view_delivery_checked("),
+            updates
+        );
+        assert_eq!(
+            header.contains("exact_origin_view_take_delivery_check("),
+            updates
+        );
+        for code in [header, swift] {
+            assert_eq!(code.contains("exact_ibex_update_loads("), updates && script);
+        }
+    }
+}
+
+#[test]
+fn only_a_collection_with_updates_links_an_unused_version_reader() {
+    use crate::select::{select_host, Session};
+    let plan = contract::compile("component App:\n  view:\n    text \"Rooms\"\n").unwrap();
+    let config = crate::MacosAppConfig::defaults_for("Rooms");
+    for (origin, updates) in [(false, true), (true, false), (true, true)] {
+        let mut selected = select_host(&plan, &config, true, Session::Origin);
+        selected.origin = origin;
+        crate::build::finish_session(&mut selected, false, updates);
+        let linked = origin && updates;
+        assert_eq!(selected.archive_plan.bundle_version, linked);
+        let name = "core.bundle_version".to_owned();
+        assert_eq!(host_features(&selected, &plan).contains(&name), linked);
+    }
 }

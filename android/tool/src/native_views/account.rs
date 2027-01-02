@@ -8,10 +8,12 @@ pub(super) fn stage(
     presentations: &mut String,
 ) -> Result<String> {
     let auth = crate::account_provider(app)?;
+    let manifest = contract::Manifest::read(app)?;
+    let actor = !manifest.data_actor().is_empty();
     let resource = if exact_core_plan::secret_header_names(plan).is_empty() {
         String::new()
     } else {
-        contract::Manifest::read(app)?.android_bearer_origin()?
+        manifest.android_bearer_origin()?
     };
     let config = [
         auth.issuer,
@@ -50,13 +52,15 @@ pub(super) fn stage(
             body.push_str(&format!("                out.{method}(result.{key})\n"));
         }
         // The session saves the window's `restore` values for this subject (`local_calls.rs`).
-        let subject = if name == "exactAccount" && plan.has_restoration_state() {
+        let prefix = if name == "exactAccount" && plan.has_restoration_state() {
             "                out.text(result.subject)\n"
+        } else if actor && name != "exactAccount" {
+            "                out.boolean(result.ok)\n"
         } else {
             ""
         };
         branches.push_str(&format!(
-            "            \"{name}\" -> {{\n{subject}                out.record({}) {{\n{body}                }}\n            }}\n",
+            "            \"{name}\" -> {{\n{prefix}                out.record({}) {{\n{body}                }}\n            }}\n",
             fields.len
         ));
     }

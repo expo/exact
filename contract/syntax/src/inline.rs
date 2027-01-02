@@ -33,7 +33,7 @@ pub fn visible_prop<'a>(c: &'a Component, name: &str, locals: &[&str]) -> Option
 
 mod ahead;
 mod arms;
-mod ascribe;
+pub(crate) mod ascribe;
 pub mod calls;
 mod counts;
 mod derives;
@@ -48,10 +48,12 @@ mod repeats_tests;
 pub mod routes;
 #[cfg(test)]
 mod routes_tests;
+mod selection;
 mod shared_calls;
 pub(crate) mod status;
 #[cfg(test)]
 mod status_tests;
+pub(crate) mod store;
 mod subst;
 #[cfg(test)]
 mod tests;
@@ -59,19 +61,23 @@ mod use_node;
 pub mod visit_visible;
 mod vnext;
 
-pub use arms::settled;
+pub use arms::{expand_written, settled};
 use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
 pub use owned::{
-    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, Refusal, COPIES,
+    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, window_body, Refusal,
+    COPIES,
 };
 pub use rename::attribute_values;
 pub(crate) use rename::map_attr_value;
 use rename::map_positional;
 pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
-pub use shared_calls::Shared;
+pub use selection::{
+    expand_selective_sites, expand_selective_sites_with_guards, KeepSite, Selection,
+};
+pub use shared_calls::{keep_calls_apart, Shared};
 pub use status::status_input;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
@@ -96,7 +102,7 @@ pub fn lifted(name: &str, n: u32) -> String {
 }
 
 mod device;
-pub use device::{device_fact, hoisted, reads_device, DEVICE_FACTS};
+pub use device::{device_fact, drop_unread_pages, hoisted, reads_device, DEVICE_FACTS};
 
 /// The root's view with every component use inlined.
 pub fn inline(file: &File) -> Result<Vec<Node>, SyntaxError> {
@@ -116,7 +122,7 @@ pub struct Expanded {
     pub framed_tasks: Vec<crate::ast::Task>,
     /// Framed task callback invocations with their captured arguments and owner scope.
     pub framed_task_calls: Vec<(String, Vec<Expr>, Owner)>,
-    /// Each route call's arm, instance and range in `framed_tasks`.
+    /// Each expanded screen or keyed call's arm, instance and range in `framed_tasks`.
     pub visit_tasks: Vec<(Owner, u32, std::ops::Range<usize>)>,
     /// Inlined calls whose tasks must be retained on a definition before lowering.
     pub task_frames: BTreeMap<String, crate::Span>,
@@ -191,23 +197,15 @@ pub struct Expanded {
     /// Whether places share the nodes of a fill, with one set of names and instances. Lowering
     /// expands such a page again, because each place needs its own.
     pub repeats: bool,
+    /// Whether the arms of a settled layout share its children, which hold no instance. See
+    /// [`Self::own_layouts`].
+    pub settled_layouts: bool,
     /// Whether the page has so many `thunks` that an expansion for the checks, which do not read
     /// them, has none.
     pub thunks_left_out: bool,
     /// For each instance, at how many places it stands. Those past its end stand at one.
     times: Vec<usize>,
     shared: shared_calls::Shared,
-}
-
-impl Expanded {
-    /// The size of the root for a record of [`crate::progress`].
-    pub fn counts(&self) -> [(&'static str, usize); 3] {
-        [
-            ("nodes", Node::walk_once(&self.root.view).count()),
-            ("instances", self.instances.len()),
-            ("resources", self.root.resources.len()),
-        ]
-    }
 }
 
 /// A component-owned resource's row in the expanded root.
@@ -220,7 +218,7 @@ pub struct OwnedRow {
     /// The use that owns it.
     pub span: crate::Span,
     /// What shows that use, in the root's scope (the conjunction of the
-    /// `if` arms around it); `None` outside every region.
+    /// `if` arms around it, or the authored `when` on a row read).
     pub shown: Option<Expr>,
 }
 
@@ -269,6 +267,9 @@ pub enum Owner {
 pub struct Instance {
     /// The component instantiated.
     pub component: String,
+    /// The number in the names of its members (see [`lifted`]). It is 0 for the root and for a call
+    /// that is not expanded, whose members are not in the root.
+    pub number: u32,
     /// The instance whose view holds the use; `None` for the root.
     pub parent: Option<u32>,
     /// The call in the parent's view, which names the same use in two expansions of a file.
@@ -294,6 +295,14 @@ pub use vnext::CallChainInterner;
 /// declarations into it, every action call expanded (LLP 1089).
 pub fn expand(file: &File) -> Result<Expanded, SyntaxError> {
     first(expand_all(file, false))
+}
+
+/// Expand the sources a view can read. Equal calls can share argument spans.
+pub fn expand_for_sources(file: &File) -> Result<Expanded, SyntaxError> {
+    first(expand_hygienic(
+        file,
+        (false, Expansion::Full(Places::Sources)),
+    ))
 }
 
 /// Expand with development source provenance for the mapped compiler entry.
@@ -391,127 +400,6 @@ pub fn expand_pruned(
     hygiene(&mut expanded, file);
     expanded.unexpanded = kept.clone();
     (expanded, errors)
-}
-
-/// Filter calls by name, span, whether the nearest element is a popover, and the enclosing
-/// instance ancestry (`(instances, parent_instance)`). An inlined helper can put one call
-/// in both clean and tainted contexts.
-pub type KeepSite<'a> = dyn Fn(&str, crate::Span, bool, &[Instance], u32) -> bool + 'a;
-
-/// Retain calls to `compiled` components that pass the site filter and inline
-/// the rest (LLP 1243.002 D4). As in the `checked` expansion, keep the arms
-/// [`expand_pruned`] omits in the root and in shared component bodies, and
-/// share every retained call.
-pub fn expand_selective_sites(
-    file: &File,
-    compiled: &BTreeSet<String>,
-    sites: Option<&KeepSite<'_>>,
-    capture_callers: bool,
-    checked: &Expanded,
-) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
-    expand_selective_sites_with_guards(
-        file,
-        compiled,
-        sites,
-        capture_callers,
-        checked,
-        &BTreeMap::new(),
-        false,
-    )
-}
-
-/// [`expand_selective_sites`], where every retained call of a component in `dead_empty_guards`
-/// passes `""` or `false` for the props named there. The arms that need more leave its body.
-/// With `repeats`, places can share the nodes of a fill ([`Expanded::repeats`]), here also those in
-/// a shared body.
-pub fn expand_selective_sites_with_guards(
-    file: &File,
-    compiled: &BTreeSet<String>,
-    sites: Option<&KeepSite<'_>>,
-    capture_callers: bool,
-    checked: &Expanded,
-    dead_empty_guards: &BTreeMap<String, BTreeSet<String>>,
-    repeats: bool,
-) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
-    let (called, mut errors) = calls::expand_file(file);
-    let mut called = called.into_owned();
-    if checked.too_large {
-        called.names.vnext_mut().share_all_calls = true;
-    }
-    let places = if repeats { Places::Shared } else { Places::Own };
-    let mode = match (checked.decided_arms, checked.owning_arms) {
-        (true, true) => Expansion::Full(places),
-        (_, owning) => Expansion::Pruned { owning, places },
-    };
-    let flags = (capture_callers, mode);
-    // Inlining a prepared body would substitute caller actions into nested defaults.
-    let (mut expanded, root_errors) = owned::expand_prepared(
-        &called,
-        flags,
-        Some(compiled),
-        sites,
-        Root::Selection(&checked.root.view),
-    );
-    if called.excess().is_some() {
-        return (expanded, called.components, root_errors);
-    }
-    if !dead_empty_guards.is_empty() {
-        for c in called.components.iter_mut().skip(1) {
-            if compiled.contains(&c.name) {
-                if let Some(props) = dead_empty_guards.get(&c.name) {
-                    let visible = props
-                        .iter()
-                        .filter(|p| visible_prop(c, p, &[]).is_some())
-                        .cloned()
-                        .collect();
-                    vnext::prune_empty_guard_arms(&mut c.view, &visible);
-                }
-            }
-        }
-    }
-    let (body_instances, body_use_parents, body_repeats, body_errors) =
-        vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
-    expanded.repeats |= body_repeats;
-    let records = record_constructors(&called);
-    let declarations: BTreeMap<_, _> = file
-        .components
-        .iter()
-        .skip(1)
-        .filter(|c| compiled.contains(&c.name))
-        .map(|c| (c.name.as_str(), c))
-        .collect();
-    let discarded = use_node::discarded_slots(file);
-    let keyed = called.vnext().is_some_and(|v| v.keep_keyed_calls);
-    for c in called.components.iter_mut().skip(1) {
-        if compiled.contains(&c.name) {
-            // A style can cross the frame of a keyed call. Rename the view's names apart, as in
-            // the expanded root, so that it cannot read another value of the same name.
-            if keyed && !body_instances.contains_key(&c.name) {
-                c.view = rename_nodes(&c.view, &BTreeMap::new(), 0, &discarded);
-            }
-            calls::hygiene(&mut c.actions, &records);
-            drop_undrawn_fills(&mut c.view, &discarded);
-            ascribe_use_args(&mut c.view, file, &declarations);
-        }
-    }
-    expanded.body_instances = body_instances;
-    expanded.body_use_parents = body_use_parents;
-    calls::hygiene(&mut expanded.root.actions, &records);
-    errors.extend(body_errors);
-    errors.extend(root_errors);
-    (expanded, called.components, errors)
-}
-
-/// A kept body can stay as written. A call in it to a component that draws no `children` needs no
-/// fill, as in the expanded root: no host would mount the fill's nodes or its handlers.
-fn drop_undrawn_fills(nodes: &mut [Node], discarded: &BTreeSet<String>) {
-    Nodes::change_once(nodes, &mut |node| {
-        if let Node::Use { name, children, .. } = node {
-            if discarded.contains(name) {
-                *children = Nodes::new();
-            }
-        }
-    });
 }
 
 /// Rename apart the parameters and binders of every action that calls
@@ -622,21 +510,11 @@ fn expand_once<'a>(
         params: source.params.clone(),
         anatomy: source.anatomy.clone(),
         members: Default::default(),
+        stores: Default::default(),
         span: source.span,
     };
     let app_root = !matches!(root_kind, Root::Body(_));
     let visit_visible = file.components.iter().find_map(visit_visible::asked);
-    // Only the app owns the device facts shared by all instances.
-    if app_root {
-        for c in file.components.iter().skip(1) {
-            for r in c.resources.iter().filter(|r| reads_device(r)) {
-                root.resources.push(ResourceDecl {
-                    name: hoisted(&c.name, &r.name),
-                    ..r.clone()
-                });
-            }
-        }
-    }
     // The router precedes authored initializers. Type checking supplies its type,
     // and launch replaces the placeholder with the initial URL (LLP 1038 D3).
     if let Some(routes) = &file.routes {
@@ -664,6 +542,7 @@ fn expand_once<'a>(
     }
     let mut counter = 0u32;
     let records = record_constructors(file);
+    let store_calls = file.store_function_calls().map(|(_, span)| span).collect();
     let discarded_slots = use_node::discarded_slots(file);
     let mut component_index: HashMap<&str, usize> = HashMap::with_capacity(file.components.len());
     for (idx, c) in file.components.iter().enumerate() {
@@ -679,6 +558,24 @@ fn expand_once<'a>(
         })
         .flatten();
     let source_view = screen.as_deref().unwrap_or(view_after_outlet);
+    // Only the app owns the device facts shared by all instances.
+    if app_root {
+        let mut reached = None;
+        for c in file.components.iter().skip(1) {
+            for r in c.resources.iter().filter(|r| reads_device(r)) {
+                let used = reached.get_or_insert_with(|| {
+                    crate::normalize_vnext::reached_from(file, source_view, &mut |_, _| ())
+                });
+                if !used.contains(&c.name) {
+                    break;
+                }
+                root.resources.push(ResourceDecl {
+                    name: hoisted(&c.name, &r.name),
+                    ..r.clone()
+                });
+            }
+        }
+    }
     let renamed = rename_nodes(source_view, &BTreeMap::new(), 0, &discarded_slots);
     let mut ctx = Ctx {
         file,
@@ -691,6 +588,7 @@ fn expand_once<'a>(
         string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
         hidden_data: std::cell::OnceCell::new(),
+        preparing: None,
         app_root,
         hidden_router: match root_kind {
             Root::Body(router) => router.filter(|name| source.declares(name)),
@@ -700,11 +598,13 @@ fn expand_once<'a>(
         resolved_derives_cache: HashMap::new(),
         placed_views: HashMap::new(),
         records: &records,
+        store_calls: &store_calls,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
         depth: 0,
         path: vec![source.name.clone()],
         site_depth: 0,
+        deepest: (0, 0),
         provides: Vec::new(),
         fill: None,
         arms: Vec::new(),
@@ -733,6 +633,7 @@ fn expand_once<'a>(
         visit_tasks: Vec::new(),
         task_frames: BTreeMap::new(),
         owned: Vec::new(),
+        held_work: Vec::new(),
         instance_mutations: BTreeSet::new(),
         requests: BTreeMap::new(),
         visits: BTreeMap::new(),
@@ -757,6 +658,7 @@ fn expand_once<'a>(
         sites: 0,
         count_at: usize::MAX,
         progress_at: usize::MAX,
+        branches: Default::default(),
         sizes: Default::default(),
         copies: owned::Copies::default(),
         drawing: Vec::new(),
@@ -765,14 +667,19 @@ fn expand_once<'a>(
         shared: Default::default(),
         repeated: 0,
         repeats: false,
+        settled_layouts: false,
         thunks_left_out: false,
         popover_child: false,
         in_element: false,
+        checking_wrapper: false,
+        wrapper_parent: vnext::WrapperParent::Other,
         reach: std::cell::OnceCell::new(),
         errors: routes::restoration_errors(file),
+        refused: 0,
         missing_injects: HashMap::new(),
         instances: vec![Instance {
             component: source.name.clone(),
+            number: 0,
             parent: None,
             call: source.span,
             span: None,
@@ -811,12 +718,30 @@ fn expand_once<'a>(
         &mut ctx.errors,
     );
     root.tasks.extend(ctx.extra_tasks);
-    owned::check_task_actions(&root, &owners, &ctx.requests, &mut ctx.errors);
-    let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
+    let mut refused = Refused::new();
+    owned::check_task_actions(&root, &owners, &ctx.requests, &mut refused);
+    let early = owned::early_states(&root, &owners, &ctx.owned, &ctx.errors, &mut refused);
+    refuse_members(refused, file, &ctx.instances, &mut ctx.errors);
     for action in &root.actions {
         routes::shared_refreshes(&action.body, &root.resources, &ctx.visits, &mut ctx.errors);
     }
-    let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut ctx.errors);
+    // A keyed call can read slots of its own arm just as a screen can.
+    // Only route visits participate in `refresh all` above.
+    for r in &root.resources {
+        if let Some(each) = r
+            .each
+            .as_ref()
+            .filter(|e| e.item.starts_with(Node::USE_BINDER))
+        {
+            if let Some(&(owner, _)) = ctx.requests.get(&r.name) {
+                ctx.visits
+                    .insert(r.name.clone(), (owner, each.item.clone()));
+            }
+        }
+    }
+    let mut refused = Refused::new();
+    let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut refused);
+    refuse_members(refused, file, &ctx.instances, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
         root,
@@ -856,6 +781,7 @@ fn expand_once<'a>(
         too_large: false,
         certain: ctx.certain,
         repeats: ctx.repeats,
+        settled_layouts: ctx.settled_layouts,
         thunks_left_out: ctx.thunks_left_out,
         times: ctx.times,
         shared: ctx.shared,
@@ -865,6 +791,9 @@ fn expand_once<'a>(
 
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
+    /// The component whose members are being lifted for a use. What is refused in a member is
+    /// that component's.
+    preparing: Option<usize>,
     string_inputs: BTreeMap<crate::Span, &'a TypeExpr>,
     clock_readers: std::cell::OnceCell<BTreeSet<use_node::Reader<'a>>>,
     hidden_data: std::cell::OnceCell<Vec<&'a str>>,
@@ -887,6 +816,8 @@ struct Ctx<'a> {
     resolved_derives_cache: HashMap<&'a str, Rc<Vec<(&'a Binding, Expr)>>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
+    /// The calls in stores that no action of an owner takes (`File::store_function_calls`).
+    store_calls: &'a BTreeSet<crate::Span>,
     /// Slot components whose views cannot reach their supplied fill.
     discarded_slots: &'a BTreeSet<String>,
     counter: &'a mut u32,
@@ -897,6 +828,8 @@ struct Ctx<'a> {
     /// Emitted view/region sites above the node being expanded. A component
     /// use and a slot's `children` are replaced, so neither consumes a site.
     site_depth: usize,
+    /// The most calls and sites around a node of the innermost draw that began.
+    deepest: (u32, usize),
     /// Provided bindings in force, outermost component first, each already
     /// substituted into the scope of the component that provides it.
     provides: Vec<Provided>,
@@ -949,6 +882,9 @@ struct Ctx<'a> {
     task_frames: BTreeMap<String, crate::Span>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
+    /// What a fill of this expansion declares or names for one place alone, once for each later
+    /// place that holds it ([`repeats::work`]).
+    held_work: Vec<repeats::work::Lifted>,
     /// `Expanded::requests`.
     instance_mutations: BTreeSet<String>,
     requests: BTreeMap<String, (Owner, u32)>,
@@ -985,6 +921,7 @@ struct Ctx<'a> {
     /// The number of sites at which the next [`Ctx::count`] is due.
     count_at: usize,
     progress_at: usize,
+    branches: counts::Branches,
     /// The sizes of the values that components received.
     sizes: counts::Sizes,
     copies: owned::Copies,
@@ -1003,6 +940,11 @@ struct Ctx<'a> {
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
     in_element: bool,
+    /// [`Expanded::settled_layouts`].
+    settled_layouts: bool,
+    /// Only check the enclosing elements here. Another arm expands their child list.
+    checking_wrapper: bool,
+    wrapper_parent: vnext::WrapperParent,
     reach: std::cell::OnceCell<arms::Reach<'a>>,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
@@ -1011,6 +953,8 @@ struct Ctx<'a> {
     missing_injects: HashMap<(crate::Span, &'a str), (usize, BTreeSet<usize>)>,
     /// Uses that could not be expanded, in the order met.
     errors: Vec<SyntaxError>,
+    /// How often [`Self::refuse`] was called, also for an error that `errors` has already.
+    refused: usize,
 }
 
 /// The outlet arm and the component that contains it. A subsection at the
@@ -1031,8 +975,10 @@ struct Fill {
     local_ids: bool,
     /// What each slot drew first, when its component can draw it again.
     draws: Option<repeats::Draws>,
-    nodes: Vec<Node>,
-    named: BTreeMap<String, Vec<Node>>,
+    /// How many places that draw `nodes` have their own copy so far.
+    expanded: std::cell::Cell<usize>,
+    nodes: Nodes,
+    named: BTreeMap<String, Nodes>,
     subst: BTreeMap<String, Expr>,
     resources: subst::Resources,
     value_only: BTreeSet<String>,
@@ -1058,11 +1004,22 @@ impl<'a> Ctx<'a> {
     }
 
     fn retained(&self, name: &str, span: crate::Span, popover: bool) -> bool {
+        self.retained_in(name, span, popover, Some(self.instance))
+    }
+
+    /// Whether a call is retained in `instance`, or in every one that has it.
+    fn retained_in(
+        &self,
+        name: &str,
+        span: crate::Span,
+        popover: bool,
+        instance: Option<u32>,
+    ) -> bool {
         self.compiled.is_some_and(|set| set.contains(name))
             && !self.unshared.contains(&span)
             && self
                 .compiled_sites
-                .is_none_or(|keep| keep(name, span, popover, &self.instances, self.instance))
+                .is_none_or(|keep| keep(name, span, popover, &self.instances, instance))
     }
 
     /// Whether this call to a component with or without a `slot` shows its body.
@@ -1113,17 +1070,45 @@ impl<'a> Ctx<'a> {
     }
 
     fn refuse(&mut self, id: &'static str, message: impl Into<String>, span: crate::Span) {
+        self.refused += 1;
         // A fill inlined at two `children` nodes meets its errors twice.
         if self.errors.iter().any(|e| e.id == id && e.span == span) {
             return;
         }
-        self.errors.push(SyntaxError {
-            id,
-            message: message.into(),
-            span,
-        });
+        let mut message = message.into();
+        if let Some(index) = self.preparing {
+            message = (self.file).placed(&self.file.components[index], span, message);
+        }
+        self.errors.push(SyntaxError { id, message, span });
     }
 }
+
+/// The component that declares a member of the expanded root. The number in the member's `name` is
+/// that of its instance.
+pub fn declaring<'a>(file: &'a File, instances: &[Instance], name: &str) -> Option<&'a Component> {
+    let number = name.rsplit_once('#').and_then(|(_, n)| n.parse().ok());
+    let number = number.unwrap_or(0);
+    let component = &instances.iter().find(|i| i.number == number)?.component;
+    file.components.iter().find(|c| c.name == *component)
+}
+
+/// Add what is refused of members of the expanded root.
+fn refuse_members(
+    refused: Refused,
+    file: &File,
+    instances: &[Instance],
+    errors: &mut Vec<SyntaxError>,
+) {
+    for (name, mut e) in refused {
+        if let Some(c) = declaring(file, instances, &name) {
+            e.message = file.misplaced(c, &name, e.message, "");
+        }
+        errors.push(e);
+    }
+}
+
+/// Refusals of members of the expanded root, each with the member's name.
+type Refused = Vec<(String, SyntaxError)>;
 
 /// Descend the same edge in the checked view. Expanded calls and fills put their output
 /// directly among the caller's siblings, so they use [`inline_nodes`] instead.
@@ -1140,6 +1125,11 @@ fn inline_children(
     out
 }
 
+const MAX_SITE_DEPTH: usize = 256;
+
+/// The most calls around a call.
+const MAX_CALL_DEPTH: u32 = 32;
+
 /// Inline each of `nodes`. The stack holds this frame under every view site,
 /// so what makes a node is in functions of its own.
 fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> Vec<Node> {
@@ -1149,11 +1139,19 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         if let Some(view) = checked {
             ctx.checked = Some(view.get(out.len()..).unwrap_or_default());
         }
+        let (n, choice) = match n {
+            Node::Children { .. } if ctx.checking_wrapper => {
+                ctx.count_outlet();
+                continue;
+            }
+            Node::When { .. } if ctx.fill.is_some() => arms::wrapper(n, subst, ctx),
+            _ => (n, arms::Choice::Both),
+        };
         let is_site = !matches!(
             n,
             Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
         );
-        if is_site && ctx.site_depth >= 256 {
+        if is_site && ctx.site_depth >= MAX_SITE_DEPTH {
             ctx.refuse_depth(n.span());
             continue;
         }
@@ -1164,7 +1162,9 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
             break;
         }
         ctx.site_depth += usize::from(is_site);
+        ctx.reach_depth((0, ctx.site_depth));
         ctx.sites += usize::from(is_site);
+        let before = out.len();
         if ctx.sites >= ctx.count_at && ctx.count(n.span()) {
             ctx.site_depth -= usize::from(is_site);
             break;
@@ -1179,13 +1179,17 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
                 && !(Node::has_local_id_calls(children) && ctx.parts_fill(name)) =>
             {
                 let rows = ctx.window_rows(name, children);
-                if ctx.lifts_state(children, rows) || ctx.shows(name, false) {
+                let declares = ctx.fill_declares(name, children, rows);
+                if declares == owned::Declares::Copies || ctx.shows(name, false) {
                     use_node::inline_use(n, subst, ctx, &mut out);
                 } else {
                     let blocked = ctx.row_blocked;
                     ctx.row_blocked |= rows;
                     let first = ctx.instances.len() + 1;
-                    vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out);
+                    let owns = declares == owned::Declares::State;
+                    vnext::inline_compiled_use(
+                        name, args, children, owns, *span, subst, ctx, &mut out,
+                    );
                     // The call itself stands once. Its retained loop represents
                     // both checked copies of each instance in the rows.
                     if rows && ctx.parts_fill(name) && first < ctx.instances.len() {
@@ -1237,13 +1241,7 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
             } => vnext::inline_element(
                 tag, positional, attrs, children, *span, subst, ctx, &mut out,
             ),
-            Node::When {
-                cond,
-                then,
-                otherwise,
-                span,
-                ..
-            } => inline_when(cond, then, otherwise, *span, subst, ctx, &mut out),
+            Node::When { .. } => inline_when(n, choice, subst, ctx, &mut out),
             Node::Each { .. } => owned::inline_each(n, subst, ctx, &mut out),
             Node::Match {
                 subject,
@@ -1269,6 +1267,12 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
             ),
         }
         ctx.site_depth -= usize::from(is_site);
+        // The nodes of a call or a fill put in place have gone through here on their own.
+        if let (Some(view), [node]) = (checked, &mut out[before..]) {
+            if is_site || matches!(node, Node::Use { .. }) {
+                vnext::reuse_lists(node, view.get(before..));
+            }
+        }
     }
     ctx.checked = checked;
     out

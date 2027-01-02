@@ -1245,6 +1245,81 @@ fn interactive_save_repaints_conditional_text_without_changing_the_program() {
     check(&mut engine, "Top rated", "1 rating");
 }
 
+#[test]
+fn interactive_save_evaluates_each_label_in_its_component() {
+    let source = r#"routes nav:
+  home "/" Home
+
+component App:
+  view:
+    main navigationKey=top(nav).id.toString():
+      outlet
+
+component Home:
+  state draft = ""
+  state rows = [1, 2]
+  action next:
+    rows = [2, 3]
+  view:
+    column:
+      for x in rows key=x:
+        Badge(x=x)
+      text draft
+      input bind=draft aria-label="Draft" testId="draft"
+      button "Next" press=next testId="next"
+
+component Badge(x: number):
+  view:
+    text (x == 2 ? "Two" : "Other")
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let draft = node(&mut engine, "draft");
+    run(
+        &mut engine,
+        Event::Text {
+            node: draft,
+            text: "Unsaved".into(),
+        },
+    );
+    let saved = source.replace("Two", "Second").replace("Other", "Rest");
+    let plan = contract::compile(&saved).unwrap().encode();
+    engine.replace_presentation(&plan).unwrap();
+    assert_eq!(
+        &engine.screen().unwrap()[..3],
+        ["Rest", "Second", "Unsaved"]
+    );
+    press(&mut engine, "next");
+    assert_eq!(
+        &engine.screen().unwrap()[..3],
+        ["Second", "Rest", "Unsaved"]
+    );
+    assert_eq!(node(&mut engine, "draft"), draft);
+}
+
+#[test]
+fn interactive_save_reads_the_mounted_window_and_its_sibling() {
+    let source = r#"component App:
+  view:
+    column:
+      list height=120 virtualized=true testId="list" estimated-item-height=40:
+        for i in range(100) key=i:
+          text (i == 99 ? "Last" : "Row") height=40
+      for i in [1, 2] key=i:
+        text (i == 2 ? "Second" : "First")
+"#;
+    let (_dir, mut engine) = open(source, true);
+    scroll(&mut engine, "list", ScrollMotion::End);
+    let offset = travelled(&mut engine, "list");
+    assert!(offset[1] > 0.);
+    let saved = source.replace("Last", "End").replace("Second", "Two");
+    let plan = contract::compile(&saved).unwrap().encode();
+    engine.replace_presentation(&plan).unwrap();
+    let screen = engine.screen().unwrap();
+    assert!(screen.iter().any(|s| s == "End"));
+    assert!(screen.iter().any(|s| s == "Two"));
+    assert_eq!(travelled(&mut engine, "list"), offset);
+}
+
 /// The programs are the same after this save, but the progress value has moved to the
 /// bytes of the other width.
 #[test]
@@ -1322,3 +1397,83 @@ fn report_axis_keeps_authored_offsets_on_resize() {
 
 #[path = "authored_scroll_inset_tests.rs"]
 mod insets;
+
+#[test]
+fn live_scroll_pairs_follow_ids_keys_and_unnamed_places() {
+    let page = r#"component App:
+  view:
+    column:
+      scroll width=200 height=60 testId="plain":
+        text "Old" height=300
+      column:
+        scroll width=200 height=60 id="article" testId="long":
+          scroll width=200 height=40 id="aside" testId="inner":
+            text "Nested" height=200
+        list height=100 virtualized=true id="results" testId="list" estimated-item-height=40:
+          for i in range(40) key=i:
+            text `Row ${i}` height=40
+      for key in ["a", "b"] key=key:
+        scroll height=40 testId=key:
+          text key height=100
+"#;
+    let edited = page
+        .replace("Old", "New")
+        .replace("      column:", "      text \"Above\"\n      view:")
+        .replace("[\"a\", \"b\"]", "[\"b\", \"c\", \"a\"]")
+        .replace("id=\"aside\"", "id=\"new\"");
+    let (_before, mut old) = open(page, false);
+    let (_after, mut new) = open(&edited, false);
+    let mut expected: Vec<_> = ["plain", "long", "list", "a", "b"]
+        .map(|name| (node(&mut old, name), node(&mut new, name)))
+        .into();
+    expected.sort_unstable();
+    let mut pairs = old.live_scroll_pairs(&new);
+    pairs.sort_unstable();
+    assert_eq!(pairs, expected);
+}
+
+#[test]
+fn live_scroll_pairs_require_unique_places_and_the_same_kind() {
+    let page = |results: &str| {
+        open(
+            &format!(
+                r#"component App:
+  view:
+    column:
+      scroll id="duplicate" height=40
+      {results}
+      column id="section":
+        scroll testId="reader" height=40
+"#
+            ),
+            false,
+        )
+    };
+    let (_before, mut old) = page(
+        r#"scroll id="duplicate" height=40
+      scroll id="results" height=40"#,
+    );
+    let (_after, mut new) = page(
+        r#"list id="results" height=40:
+        for i in range(4) key=i:
+          text `Row ${i}`"#,
+    );
+    let from = node(&mut old, "reader");
+    let to = node(&mut new, "reader");
+    assert_eq!(old.live_scroll_pairs(&new), [(from, to)]);
+    assert_eq!(new.live_scroll_pairs(&old), [(to, from)]);
+}
+
+#[test]
+fn live_scroll_pairs_treat_empty_ids_as_unnamed() {
+    let page = r#"component App:
+  view:
+    column:
+      scroll id="" testId="first" height=40
+      scroll id="" testId="second" height=40
+"#;
+    let (_before, mut old) = open(page, false);
+    let (_after, mut new) = open(&page.replace(" id=\"\"", ""), false);
+    let expected = ["first", "second"].map(|id| (node(&mut old, id), node(&mut new, id)));
+    assert_eq!(old.live_scroll_pairs(&new), expected);
+}

@@ -4,10 +4,10 @@ use crate::components::{component_inputs, component_reads};
 #[cfg(test)]
 use crate::components_admit::AdmissionWork;
 use crate::components_frames::{bundled_family, style_prop_reads, style_results};
-use contract_syntax::{Attr, Component, Expr, Node, Nodes, Span, VisitSpans};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use contract_syntax::{Attr, Component, Expr, Node, Nodes, Part, Span, VisitSpans};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::mem::discriminant;
+use std::mem::{discriminant, Discriminant};
 
 pub(crate) enum StyleCheckKind {
     Value,
@@ -298,7 +298,7 @@ pub(crate) fn shared_inputs<'a>(
     file: &'a contract_syntax::File,
     views: &BTreeMap<String, crate::DeclaredView>,
     family_tokens: &FamilyTokens<'_>,
-    (keep_ids, strict, keyed): (bool, bool, bool),
+    (strict, keyed): (bool, bool),
     styles: &BTreeMap<&str, &[Attr]>,
 ) -> Result<SharedInputs<'a>, Option<&'a Attr>> {
     use crate::{
@@ -398,11 +398,6 @@ pub(crate) fn shared_inputs<'a>(
             return Err(None);
         }
         for a in attrs {
-            // The web publisher counts literal targets after substituting the caller's props.
-            // A shared declaration would hide repeated IDs from that check.
-            if keep_ids && a.name == "id" {
-                return Err(Some(a));
-            }
             if matches!(
                 a.value,
                 Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) | Expr::None(..)
@@ -423,6 +418,9 @@ pub(crate) fn shared_inputs<'a>(
             };
             // An authored test does not start when a shared body computes `outline-style`.
             let literal = name == "aria-keyshortcuts" && reads_prop(&a.value)
+                || name == "-exact-scroll-content-inset"
+                    && !crate::components_frames::is_scroller(tag)
+                    && !crate::attrs::names_scroll_target(&a.value)
                 || tags::requires_authored_value(name)
                 || matches!(name, "a11y-merge" | "accept" | "outline-style")
                 || matches!(
@@ -948,16 +946,100 @@ enum StyleLeaf<'a> {
     Ident(&'a str),
 }
 
-fn normalize_lifted_idents<'a>(value: &mut Expr, lifted: &mut impl FnMut(&str) -> Option<&'a str>) {
-    if let Expr::Ident(name, _) = value {
-        if let Some(first) = lifted(name) {
-            first.clone_into(name);
+#[derive(Default)]
+struct StyleParts {
+    prepared: HashMap<*const Expr, Part>,
+    #[cfg(test)]
+    operand_walks: usize,
+}
+
+/// Zero the spans of a style value, and let each lifted name be the first one of its declaration.
+/// The arms of a choice stay shared: `parts` holds the result for each one read before, by its
+/// place in the expanded view. A whole copy of each value would weigh more than that view.
+fn normalize_style<'a>(
+    value: &mut Expr,
+    parts: &mut StyleParts,
+    lifted: &mut impl FnMut(&str) -> Option<&'a str>,
+) {
+    let (choice, span) = match value {
+        Expr::Ternary(a, b, c, span) => ([a, b, c], span),
+        Expr::Match {
+            subject,
+            some,
+            none,
+            span,
+            ..
+        } => ([subject, some, none], span),
+        Expr::Number(_, span)
+        | Expr::Str(_, span)
+        | Expr::Bool(_, span)
+        | Expr::None(span)
+        | Expr::Hole(span) => {
+            *span = Span::default();
+            return;
         }
-    } else {
-        for child in value.operands_mut() {
-            normalize_lifted_idents(child, lifted);
+        Expr::Ident(name, span) => {
+            *span = Span::default();
+            if let Some(first) = lifted(name) {
+                first.clone_into(name);
+            }
+            return;
         }
+        _ => {
+            #[cfg(test)]
+            {
+                parts.operand_walks += 1;
+            }
+            let nothing = Expr::None(Span::default());
+            let operands = value.operands_mut();
+            let operands: Vec<_> = operands
+                .map(|e| std::mem::replace(e, nothing.clone()))
+                .collect();
+            value.visit_spans(&mut |span| *span = Span::default());
+            for (place, mut operand) in value.operands_mut().zip(operands) {
+                normalize_style(&mut operand, parts, lifted);
+                *place = operand;
+            }
+            return;
+        }
+    };
+    *span = Span::default();
+    for part in choice {
+        let key = std::ptr::from_ref(Part::as_ref(part));
+        if let Some(seen) = parts.prepared.get(&key) {
+            part.clone_from(seen);
+            continue;
+        }
+        let mut own = Expr::clone(part);
+        normalize_style(&mut own, parts, lifted);
+        *part = Part::new(own);
+        let before = parts.prepared.insert(key, part.clone());
+        debug_assert!(before.is_none(), "a part is prepared once");
     }
+}
+
+#[test]
+fn style_literals_need_no_operand_walks() {
+    let at = Span::point(1, 1);
+    let mut value = Expr::List(
+        vec![
+            Expr::Number(1.0, at),
+            Expr::Str("red".into(), at),
+            Expr::Bool(true, at),
+            Expr::None(at),
+            Expr::Hole(at),
+        ]
+        .into(),
+        at,
+    );
+    let mut parts = StyleParts::default();
+    normalize_style(&mut value, &mut parts, &mut |_| None);
+    assert!(
+        parts.operand_walks <= 1,
+        "only the list has operands, but visited {} expressions",
+        parts.operand_walks
+    );
+    assert!(value.walk().all(|expr| expr.span() == Span::default()));
 }
 
 /// Group expansions by their literals and names. Only equal expressions
@@ -1005,6 +1087,52 @@ fn image_needs_caller(value: &Expr, icons: bool) -> bool {
     })
 }
 
+/// What one admission learned of the values that calls pass. Another admission of the same view
+/// reads it before it scans the view for the rest.
+#[derive(Default)]
+pub(crate) struct InputVerdicts {
+    /// Whether an attribute needs its caller.
+    styles: HashMap<(Span, String), (StyleRule, bool)>,
+    images: HashMap<Span, bool>,
+}
+
+/// The checks that an attribute gets.
+type StyleRule = (
+    &'static [exact_kernel_style::StyleId],
+    Discriminant<StyleCheckKind>,
+);
+
+impl InputVerdicts {
+    /// Take out the candidates whose verdict is known, and return the components that need their
+    /// callers.
+    fn settle<'a>(
+        &self,
+        styles: &mut StyleRows<'a>,
+        images: &mut BTreeMap<Span, (&'a str, bool)>,
+    ) -> BTreeSet<&'a str> {
+        let mut refused = BTreeSet::new();
+        styles.retain(|(span, attr), (name, rows, kind)| {
+            let known = self.styles.get(&(*span, attr.to_string()));
+            let known = known.filter(|(rule, _)| *rule == (*rows, discriminant(kind)));
+            if known.is_some_and(|(_, fails)| *fails) {
+                refused.insert(*name);
+            }
+            known.is_none()
+        });
+        images.retain(|span, (name, _)| {
+            let known = self.images.get(span);
+            if known == Some(&true) {
+                refused.insert(*name);
+            }
+            known.is_none()
+        });
+        // One refusal decides for the component.
+        styles.retain(|_, (name, ..)| !refused.contains(name));
+        images.retain(|_, (name, _)| !refused.contains(name));
+        refused
+    }
+}
+
 pub(crate) fn expanded_input_refusals<'a>(
     file: &'a contract_syntax::File,
     types: &contract_types::Types,
@@ -1012,13 +1140,23 @@ pub(crate) fn expanded_input_refusals<'a>(
     mut candidates: StyleRows<'a>,
     mut images: BTreeMap<Span, (&'a str, bool)>,
     mut detail: Option<&mut crate::components_costs::Detail>,
+    mut verdicts: Option<&mut InputVerdicts>,
     folding: impl FnOnce() -> Option<&'a exact_forma::Folding>,
     #[cfg(test)] work: &mut AdmissionWork,
 ) -> BTreeSet<&'a str> {
-    let mut refused = BTreeSet::new();
+    // A trace of the costs names every attribute that needs its caller.
+    if detail.is_some() {
+        verdicts = None;
+    }
+    let mut refused = (verdicts.as_deref())
+        .map(|known| known.settle(&mut candidates, &mut images))
+        .unwrap_or_default();
     if candidates.is_empty() && images.is_empty() {
         return refused;
     }
+    // The attributes and images that need their callers. The others of a refused component stay
+    // open, for the scan skips them.
+    let mut failed = HashSet::new();
     #[cfg(test)]
     {
         work.walks += 1;
@@ -1065,6 +1203,7 @@ pub(crate) fn expanded_input_refusals<'a>(
         (*first_ty == ty).then_some(first.as_str())
     };
     let mut leaves = HashMap::new();
+    let mut parts = StyleParts::default();
     let mut expressions: HashMap<(StyleCheck, u64), Vec<(Expr, bool)>> = HashMap::new();
     // Every candidate is checked against the same root scope and design. A second path
     // to a list supplies no new value, even when different parents draw it.
@@ -1087,6 +1226,7 @@ pub(crate) fn expanded_input_refusals<'a>(
                         trace.block(name, trace.at("element", "image", *span));
                     }
                     refused.insert(*name);
+                    failed.insert((*span, ""));
                 }
             }
         }
@@ -1116,6 +1256,7 @@ pub(crate) fn expanded_input_refusals<'a>(
                         trace.attribute(name, a);
                     }
                     refused.insert(name);
+                    failed.insert((a.span, attr));
                     continue;
                 }
             }
@@ -1167,10 +1308,7 @@ pub(crate) fn expanded_input_refusals<'a>(
                 *leaves.entry((key, leaf)).or_insert_with(check)
             } else {
                 let mut value = a.value.clone();
-                value.visit_spans(&mut |span| *span = Span::default());
-                if has_lifted {
-                    normalize_lifted_idents(&mut value, &mut lifted);
-                }
+                normalize_style(&mut value, &mut parts, &mut lifted);
                 let seen = expressions.entry((key, style_bucket(&value))).or_default();
                 #[cfg(test)]
                 {
@@ -1191,19 +1329,41 @@ pub(crate) fn expanded_input_refusals<'a>(
                     trace.attribute(name, a);
                 }
                 refused.insert(name);
+                failed.insert((a.span, attr));
             }
         }
     }
-    for (name, _, kind) in candidates.into_values() {
+    #[cfg(test)]
+    {
+        work.style_parts += parts.prepared.len();
+    }
+    for (&(span, attr), (name, _, kind)) in &candidates {
         if let StyleCheckKind::ScrollLimit { seen } = kind {
-            if !seen || expanded.unexpanded.contains(name) {
+            if !seen || expanded.unexpanded.contains(*name) {
                 refused.insert(name);
+                failed.insert((span, attr));
             }
         }
     }
-    for (name, seen) in images.into_values() {
+    for (span, (name, seen)) in &images {
         if !seen {
             refused.insert(name);
+            failed.insert((*span, ""));
+        }
+    }
+    if let Some(verdicts) = verdicts {
+        for ((span, attr), (name, rows, kind)) in candidates {
+            let fails = failed.contains(&(span, attr));
+            if fails || !refused.contains(name) {
+                let verdict = ((rows, discriminant(&kind)), fails);
+                verdicts.styles.insert((span, attr.to_string()), verdict);
+            }
+        }
+        for (span, (name, _)) in images {
+            let fails = failed.contains(&(span, ""));
+            if fails || !refused.contains(name) {
+                verdicts.images.insert(span, fails);
+            }
         }
     }
     refused

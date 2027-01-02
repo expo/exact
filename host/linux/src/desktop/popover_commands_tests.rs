@@ -469,6 +469,52 @@ async fn close_a_menu_from_a_panel() {
     hand.0.close();
 }
 
+const DOWN: &str = r#"component App:
+  state said = ""
+  action show:
+    showPopover("card", source="here")
+  action told(e: ToggleEvent):
+    said = said + " " + e.newState
+  view:
+    column width=600 height=400 align-items="flex-start":
+      box id="here" pointerdown=show width=200 height=60:
+        text "Down"
+      box contextmenu=show width=200 height=60:
+        text "Ask"
+      text `Said${said}`
+      column id="card" popover="auto" toggle=told position-area="right" width=120 height=60:
+        text "Card"
+"#;
+
+/// The release of the press that opened a panel is outside it. Chromium closes the panel then, and
+/// keeps one that a secondary press opened.
+async fn open_by_a_press() {
+    let hand = Hand::opened("Down").await;
+    let widget = |text: &str| labelled(hand.0.upcast_ref(), text).unwrap();
+    hand.over(&widget("Down"), 0.5, &["mousedown", "1"]).await;
+    says(&hand, " open").await;
+    hand.shows("Card").await;
+    hand.run(&["mouseup", "1"]).await;
+    says(&hand, " open closed").await;
+    gone(&hand, "Card").await;
+    hand.over(&widget("Ask"), 0.5, &["mousedown", "3"]).await;
+    hand.shows("Card").await;
+    hand.run(&["mouseup", "3"]).await;
+    hand.click("1", "Card").await;
+    paints(&hand).await;
+    says(&hand, " open closed open").await;
+    hand.click("1", "Ask").await;
+    says(&hand, " open closed open closed").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_panel_that_a_press_opened_closes_as_the_press_ends() {
+    let name = "a_panel_that_a_press_opened_closes_as_the_press_ends";
+    run(name, DOWN, open_by_a_press());
+}
+
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn a_button_in_a_panel_that_closes_a_menu_keeps_the_focus() {
@@ -535,6 +581,79 @@ fn toggle_is_heard_before_the_next_frame() {
     let ask = crate::host::shortcut::Ask::at([40, 50, 0, 0]);
     host.ask_context(row, &ask).unwrap();
     assert_eq!(now(&host), "open");
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_word_opens_a_panel_beside_it_and_gets_the_focus_back() {
+    const APP: &str = r#"component App:
+  action open:
+    showPopover("card", source="rules")
+  view:
+    column width=400 height=300 gap=8:
+      button "Before"
+      text:
+        text "Read all of the "
+        text "rules" id="rules" role="button" press=open
+      column id="card" popover="auto" role="dialog" aria-label="Card" width=120 height=60:
+        button "Done" popovertarget="card" popovertargetaction="hide"
+"#;
+    run(
+        "a_word_opens_a_panel_beside_it_and_gets_the_focus_back",
+        APP,
+        async {
+            let hand = Hand::opened("Before").await;
+            let before = labelled(hand.0.upcast_ref(), "Before").unwrap();
+            before.parent().unwrap().grab_focus();
+            hand.focused("Before").await;
+            hand.key("Tab").await;
+            let word = |window: &Window| GtkWindowExt::focus(window).filter(native::is_word);
+            hand.eventually(move |window| word(window).is_some()).await;
+            let word = word(&hand.0).unwrap();
+            hand.key("Return").await;
+            let [x, y, _, h] = layers::bounds(&word, &hand.0).unwrap();
+            stands(&hand, "Done", |[px, py, ..]| px >= x && py >= y + h).await;
+            hand.click("1", "Done").await;
+            gone(&hand, "Done").await;
+            hand.eventually(move |window| {
+                gtk4::prelude::GtkWindowExt::focus(window).as_ref() == Some(&word)
+            })
+            .await;
+            hand.0.close();
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_word_closes_the_panel_that_it_opened() {
+    const APP: &str = r#"component App:
+  state said = "Said"
+  action turn:
+    togglePopover("card", source="rules")
+  action told(e: ToggleEvent):
+    said = said + " " + e.newState
+  view:
+    column width=400 height=300 gap=8:
+      text said
+      text:
+        text "rules" id="rules" role="button" press=turn
+      column id="card" popover="auto" role="dialog" aria-label="Card" width=120 height=60 toggle=told:
+        text "Terms"
+"#;
+    run("a_word_closes_the_panel_that_it_opened", APP, async {
+        let hand = Hand::opened("Said").await;
+        let word = labelled(hand.0.upcast_ref(), "rules").unwrap();
+        hand.click_in("1", &word, 0.02).await;
+        says(&hand, " open").await;
+        hand.shows("Terms").await;
+        hand.click_in("1", &word, 0.02).await;
+        says(&hand, " open closed").await;
+        paints(&hand).await;
+        says(&hand, " open closed").await;
+        gone(&hand, "Terms").await;
+        hand.0.close();
+    });
 }
 
 fn boot(source: &str) -> crate::Host {

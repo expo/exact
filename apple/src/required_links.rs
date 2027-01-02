@@ -4,6 +4,18 @@ use exact_plan::{bytecode::instructions_of, Plan};
 use exact_schema::{NodeType, PropId};
 include!("../link_table.rs");
 
+pub(crate) fn account_update(bytes: &[u8]) -> Result<Plan, String> {
+    use exact_plan::collection::{Admission, CollectionPlan};
+    CollectionPlan::decode_account(bytes, Admission::Open, CollectionPlan::decode_extended)
+        .map(|(opened, _)| opened.into_plan())
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) fn account_links(plan: &Plan) -> exact_core_plan::Links {
+    exact_core_link::development(plan, exact_core_plan::StyleColumn::Web, true)
+        .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RequestFlag(pub(crate) bool);
 impl RequestFlag {
@@ -125,4 +137,62 @@ pub(crate) fn registry_kinds(plan: &Plan) -> impl Iterator<Item = String> {
     required_rows(&required_plan_links(plan))
         .into_iter()
         .map(|row| format!("registry.{row}"))
+}
+
+/// Delivery always links paged code, shapes, HTTP rereads and shared answers.
+/// Sharing derives only caches results. Match every field so a new archive
+/// switch requires a decision here, for both the installed app and the record.
+pub(crate) fn account_flags(
+    code: exact_plan::code_links::Archive,
+) -> impl Iterator<Item = (&'static str, bool)> {
+    macro_rules! readers {
+        ($($field:ident => $name:literal),+ $(,)?) => {{
+            let exact_plan::code_links::Archive {
+                paged: _, code_shapes: _, rereads: _, shared_answers: _, shared_derives: _,
+                $($field,)+
+            } = code;
+            [$( (concat!("archive.", $name), $field) ),+].into_iter()
+        }};
+    }
+    readers! {
+        scalars => "scalars",
+        dates => "dates",
+        full_dates => "full-dates",
+        file_sizes => "file-sizes",
+        first_day => "first-day",
+        send_keys => "send-keys",
+        action_calls => "action-calls",
+        resource_pages => "resource-pages",
+        mutation_failures => "mutation-failures",
+        defaults => "defaults",
+        functions => "functions",
+        live => "live",
+        timeouts => "timeouts",
+        locale_choice => "locale-choice",
+        route_results => "route-results",
+        skipped_lists => "skipped-lists",
+        run_room => "run-room",
+        font_leading => "font-leading",
+        text_language => "text-language",
+        text_size_limit => "text-size-limit",
+        decoration_ink => "decoration-ink",
+        numerals => "numerals",
+        accent_roles => "accent-roles",
+        theme_modes => "theme-modes",
+        dials => "dials",
+        confirm_leave => "confirm-leave",
+        visit_visible => "visit-visible",
+        visit_status => "visit-status",
+        swipe_groups => "swipe-groups",
+        pointer_capture => "pointer-capture",
+        bottom_bar => "bottom-bar",
+        fenced_sends => "fenced-sends",
+        inline_flex => "inline-flex",
+    }
+}
+
+pub(crate) fn account_readers(
+    code: exact_plan::code_links::Archive,
+) -> impl Iterator<Item = &'static str> {
+    account_flags(code).filter_map(|(name, needed)| needed.then_some(name))
 }

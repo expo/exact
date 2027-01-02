@@ -8,10 +8,11 @@
 
 mod domain;
 mod eval;
+mod resources;
 
-use crate::{infer, Scope, Sink, Ty, TypeError, Types};
+use crate::{infer, ComponentTypes, Scope, Sink, Ty, TypeError, Types};
 use contract_syntax::ast::vnext::{RefinementKind, RefinementTarget, ScalarRefinement};
-use contract_syntax::{Component, Expr, File, Node, Span, Stmt, TemplatePart};
+use contract_syntax::{Action, Component, Expr, File, Node, Span, Stmt, TemplatePart};
 use domain::{describe_kind, FactEnv, Interval, SeqFact, VarFact};
 use eval::{scope_with, strip_typed};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,7 +29,7 @@ pub(crate) fn check(
 
     // 1. Validate base types for every declared refinement (`type-refinement-type`).
     for r in refinements {
-        if let Some(ty) = target_ty(file, types, &r.target) {
+        if let Some(ty) = target_ty(file, types, &expanded.root, &r.target) {
             if !kind_matches_ty(&r.kind, &ty) {
                 sink.push(TypeError::new(
                     "type-refinement-type",
@@ -124,14 +125,20 @@ pub(crate) fn check(
         }
     }
 
-    // 5. Check every component's states, derives, actions, and views.
+    // 5. Check every store where it is declared. A violation repeats at the same place in each
+    // owner, where the sink leaves it out.
+    for (store, ct) in file.stores().iter().zip(&types.stores) {
+        checker.check_component(store, ct, &types.component_scope(store, ct));
+    }
+
+    // 6. Check every component's states, derives, actions, and views.
     for (ci, c) in file.components.iter().enumerate() {
         let scope = if ci == 0 {
             types.component_scope(&expanded.root, &types.components[0])
         } else {
             types.component_scope(c, &types.components[ci])
         };
-        checker.check_component(ci, c, &scope);
+        checker.check_component(c, &types.components[ci], &scope);
     }
 }
 
@@ -144,7 +151,21 @@ fn kind_matches_ty(kind: &RefinementKind, ty: &Ty) -> bool {
     }
 }
 
-fn target_ty(file: &File, types: &Types, target: &RefinementTarget) -> Option<Ty> {
+fn target_ty(
+    file: &File,
+    types: &Types,
+    root: &Component,
+    target: &RefinementTarget,
+) -> Option<Ty> {
+    // The component or the store of this name, with its types.
+    let declared = |name: &str| {
+        // The router and other synthesized slots are in the expanded root.
+        let components = std::iter::once(root)
+            .chain(file.components.iter().skip(1))
+            .zip(&types.components);
+        let mut all = components.chain(file.stores().iter().zip(&types.stores));
+        all.find(|(c, _)| c.name == name)
+    };
     match target {
         RefinementTarget::ShapeField { shape, field } => types
             .shapes
@@ -153,20 +174,14 @@ fn target_ty(file: &File, types: &Types, target: &RefinementTarget) -> Option<Ty
             .and_then(|fs| fs.iter().find(|(n, _)| n == field))
             .map(|(_, ty)| ty.clone()),
         RefinementTarget::Prop { component, prop } => {
-            let ci = file.components.iter().position(|c| c.name == *component)?;
-            let pi = file.components[ci]
-                .props
-                .iter()
-                .position(|p| p.name == *prop)?;
-            types.components.get(ci)?.props.get(pi).cloned()
+            let (c, ct) = declared(component)?;
+            let pi = c.props.iter().position(|p| p.name == *prop)?;
+            ct.props.get(pi).cloned()
         }
         RefinementTarget::State { component, state } => {
-            let ci = file.components.iter().position(|c| c.name == *component)?;
-            let si = file.components[ci]
-                .states
-                .iter()
-                .position(|s| s.name == *state)?;
-            types.components.get(ci)?.slots.get(si).cloned()
+            let (c, ct) = declared(component)?;
+            let si = c.states.iter().position(|s| s.name == *state)?;
+            ct.slots.get(si).cloned()
         }
         RefinementTarget::FnParam { func, param } => {
             let f = file.fns.iter().find(|f| f.name == *func)?;
@@ -179,16 +194,10 @@ fn target_ty(file: &File, types: &Types, target: &RefinementTarget) -> Option<Ty
             action,
             param,
         } => {
-            let ci = file.components.iter().position(|c| c.name == *component)?;
-            let ai = file.components[ci]
-                .actions
-                .iter()
-                .position(|a| a.name == *action)?;
-            let pi = file.components[ci].actions[ai]
-                .params
-                .iter()
-                .position(|p| p.name == *param)?;
-            types.components.get(ci)?.actions.get(ai)?.get(pi).cloned()
+            let (c, ct) = declared(component)?;
+            let ai = c.actions.iter().position(|a| a.name == *action)?;
+            let pi = (c.actions[ai].params.iter()).position(|p| p.name == *param)?;
+            ct.actions.get(ai)?.get(pi).cloned()
         }
         RefinementTarget::Data { name } => {
             types.shapes.static_data.get(name).map(|(ty, _)| ty.clone())
@@ -236,7 +245,7 @@ fn check_untrusted_ingress(
         let ty = Ty::Record(col.shape.clone());
         check_root(format!("collection `{}`", col.name), &ty, col.span);
     }
-    for c in &file.components {
+    for c in file.stores().iter().chain(&file.components) {
         for r in &c.resources {
             if let Ok(ty) = types.shapes.resolve(&r.shape) {
                 check_root(format!("resource `{}.{}`", c.name, r.name), &ty, r.span);
@@ -404,8 +413,7 @@ impl<'a> Checker<'a, '_> {
         (env, scope)
     }
 
-    fn check_component(&mut self, ci: usize, c: &Component, scope: &Scope) {
-        let ct = &self.types.components[ci];
+    fn check_component(&mut self, c: &Component, ct: &ComponentTypes, scope: &Scope) {
         let mut env = FactEnv::new();
 
         // Seed props and injects.
@@ -424,11 +432,22 @@ impl<'a> Checker<'a, '_> {
         }
         for (j, p) in c.injects.iter().enumerate() {
             let ty = ct.props.get(c.props.len() + j).cloned().unwrap_or(Ty::Unit);
+            if let Some((store, member)) = self.injected(c, &p.name) {
+                let bound = self.by_target.get(&RefinementTarget::State {
+                    component: store.name.clone(),
+                    state: member.to_owned(),
+                });
+                let fact =
+                    bound.map_or_else(|| VarFact::from_ty(&ty), |r| VarFact::from_kind(&r.kind));
+                // A call of the store's action can change it, as it can a state of this component.
+                self.states.insert(p.name.clone(), fact);
+                continue;
+            }
             env.insert(p.name.clone(), VarFact::from_ty(&ty));
         }
 
         // Check state initializers (using props + previously declared states) and seed states.
-        for (i, st) in c.states.iter().enumerate() {
+        for st in &c.states {
             self.check_expr(&st.expr, &env, scope, Some(c));
             let target = RefinementTarget::State {
                 component: c.name.clone(),
@@ -438,7 +457,7 @@ impl<'a> Checker<'a, '_> {
                 self.verify_expr(&st.expr, r, &env, scope);
                 VarFact::from_kind(&r.kind)
             } else {
-                VarFact::from_ty(ct.slots.get(i).unwrap_or(&Ty::Unit))
+                VarFact::from_ty(scope.lookup(&st.name).map_or(&Ty::Unit, |(_, ty)| ty))
             };
             env.remove(&st.name);
             self.states.insert(st.name.clone(), base);
@@ -462,6 +481,27 @@ impl<'a> Checker<'a, '_> {
         }
         for d in &c.derives {
             self.check_expr(&d.expr, &env, scope, Some(c));
+        }
+
+        for r in &c.resources {
+            self.check_resource(r, &env, scope, c);
+        }
+
+        for used in c.stores.written() {
+            let store = self.file.stores().iter().find(|s| s.name == used.store);
+            let params = store.into_iter().flat_map(|s| &s.props);
+            for arg in &used.args {
+                self.check_expr(arg, &env, scope, Some(c));
+            }
+            for (arg, param) in used.args.iter().zip(params) {
+                let target = RefinementTarget::Prop {
+                    component: used.store.clone(),
+                    prop: param.name.clone(),
+                };
+                if let Some(r) = self.by_target.get(&target).copied() {
+                    self.verify_expr(arg, r, &env, scope);
+                }
+            }
         }
 
         // Check actions with action parameter refinement seeds.
@@ -498,6 +538,19 @@ impl<'a> Checker<'a, '_> {
 
         // Check view tree.
         self.check_nodes(&c.view, &env, scope, c);
+        // A reply can be any value of its type.
+        for (action, span) in c.mutations.iter().flat_map(|m| m.continuations()) {
+            self.check_whole_call(c, action, 0, *span);
+        }
+        // An action under another name. The store's own bindings (`desk.edit`) keep its
+        // `where`, which holds for the calls of each reader.
+        for b in c.provider_bindings().filter(|b| !b.name.contains('.')) {
+            if let Expr::Ident(name, _) | Expr::Call(name, ..) = &b.expr {
+                if self.action_of(c, name).is_some() {
+                    self.check_expr(&b.expr, &env, scope, Some(c));
+                }
+            }
+        }
         self.states.clear();
     }
 
@@ -597,7 +650,7 @@ impl<'a> Checker<'a, '_> {
                         self.check_expr(arg, env, &scope, Some(c));
                     }
                     self.check_action_call_args(name, args, env, &scope, c);
-                    if c.actions.iter().any(|a| a.name == *name) {
+                    if self.action_of(c, name).is_some() {
                         self.reset_component_state_facts(env, c, &locals);
                     }
                 }
@@ -889,7 +942,7 @@ impl<'a> Checker<'a, '_> {
                 }
                 self.check_expr(body, &arrow_env, &arrow_scope, comp);
             }
-            Expr::Call(name, args, _) => {
+            Expr::Call(name, args, span) => {
                 for a in args {
                     self.check_expr(a, env, scope, comp);
                 }
@@ -937,6 +990,7 @@ impl<'a> Checker<'a, '_> {
                 // 3. Component action call (e.g. in a handler `press=setAge(x)`).
                 if let Some(c) = comp {
                     self.check_action_call_args(name, args, env, scope, c);
+                    self.check_whole_call(c, name, args.len(), *span);
                 }
             }
             Expr::RecordUpdate { base, fields, span } => {
@@ -978,13 +1032,60 @@ impl<'a> Checker<'a, '_> {
                     }
                 }
             }
-            Expr::Number(..)
-            | Expr::Str(..)
-            | Expr::Bool(..)
-            | Expr::Ident(..)
-            | Expr::None(..)
-            | Expr::Hole(..) => {}
+            Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(..) | Expr::Hole(..) => {
+            }
+            Expr::Ident(name, span) => {
+                if let Some(c) = comp.filter(|_| {
+                    name.contains('.') || matches!(scope.lookup(name), Some((_, Ty::Action(_))))
+                }) {
+                    self.check_whole_call(c, name, 0, *span);
+                }
+            }
         }
+    }
+
+    /// Refuse a use of an action that gives `given` of its arguments and leaves others open,
+    /// if a parameter has a `where`: the call that follows can bring any value.
+    fn check_whole_call(&mut self, c: &Component, name: &str, given: usize, span: Span) {
+        let Some((of, action)) = self.action_of(c, name) else {
+            return;
+        };
+        if given >= action.params.len() {
+            return;
+        }
+        let bounded = action.params.iter().find_map(|p| {
+            let bound = self.by_target.get(&RefinementTarget::ActionParam {
+                component: of.name.clone(),
+                action: action.name.clone(),
+                param: p.name.clone(),
+            })?;
+            Some((p, describe_kind(&bound.kind)))
+        });
+        if let Some((param, bound)) = bounded {
+            self.sink.push(TypeError::new(
+                "type-refinement-unproved",
+                format!(
+                    "`{name}` takes `{}` with `where {bound}`, so it can only be called, with all of its arguments. Write an action without the `where` that checks the value with `if` and then calls `{name}`, and use that one here",
+                    param.name
+                ),
+                span,
+            ));
+        }
+    }
+
+    /// The store and the member that `name` reads in `c`, which takes the store with `inject:`.
+    fn injected(&self, c: &'a Component, name: &str) -> Option<(&'a Component, &'a str)> {
+        let (injected, read) = (c.stores.injected.iter())
+            .flat_map(|i| i.reads.iter().map(move |read| (i, read)))
+            .find(|(i, read)| read.name(&i.alias) == name)?;
+        let store = (self.file.stores().iter()).find(|s| s.name == injected.store)?;
+        Some((store, &read.member))
+    }
+
+    /// The action that `c` calls by `name`, and the component or the store that declares it.
+    fn action_of(&self, c: &'a Component, name: &str) -> Option<(&'a Component, &'a Action)> {
+        let (of, name) = self.injected(c, name).unwrap_or((c, name));
+        Some((of, of.actions.iter().find(|a| a.name == name)?))
     }
 
     fn check_action_call_args(
@@ -995,10 +1096,10 @@ impl<'a> Checker<'a, '_> {
         scope: &Scope,
         c: &Component,
     ) {
-        if let Some(act) = c.actions.iter().find(|a| a.name == name) {
+        if let Some((of, act)) = self.action_of(c, name) {
             for (val, p) in args.iter().zip(&act.params) {
                 let key = RefinementTarget::ActionParam {
-                    component: c.name.clone(),
+                    component: of.name.clone(),
                     action: act.name.clone(),
                     param: p.name.clone(),
                 };

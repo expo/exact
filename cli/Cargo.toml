@@ -19,7 +19,7 @@ exact-native-cache = { path = "../js/native-cache" }
 exact-trust = { path = "../trust" }
 ring = "0.17"
 exact-android-tool = { path = "../android/tool" }
-exact-linux-api = { path = "../host/linux/api", features = ["picture-cache","local-photos","pull-refresh","transfers","account","script","data-actor","script-app-code","providers","query-motion","activity-compiler","signed-updates","signed-live","page-activities","tray","context-menus","popover-commands","collections","reader","surfaces","videos","sounds","event-streams","socket-streams","pasted"] }
+exact-linux-api = { path = "../host/linux/api", features = ["picture-cache","local-photos","pull-refresh","transfers","account","script","data-actor","script-app-code","providers","query-motion","activity-compiler","signed-updates","signed-live","page-activities","tray","context-menus","popover-commands","collections","collection-windows","reader","surfaces","surface-models","videos","sounds","event-streams","socket-streams","pasted"] }
 if-addrs = { version = "0.16", features = ["link-local"] }
 same-file = "1"
 tempfile = "3"
@@ -33,7 +33,7 @@ exact-pkg-notifications = { path = "../modules/packages/notifications" }
 contract = { path = "../contract/cli", default-features = false, features = ["exact-delivery"] }
 contract-lower = { path = "../contract/lower" }
 contract-syntax = { path = "../contract/syntax" }
-exact-delivery = { path = "../delivery" }
+exact-delivery = { path = "../delivery", features = ["android-pictures"] }
 exact-engine-carrier = { path = "../engine/carrier", features = ["build"] }
 toml = "1"
 syn = { version = "2", features = ["full", "extra-traits"] }
@@ -63,12 +63,14 @@ exact-windows-api = { path = "../host/windows/api", features = ["picture-cache",
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 getrandom = "0.3"
-rustix = { version = "1", features = ["event", "fs"] }
+rustix = { version = "1", features = ["event", "fs", "termios"] }
+unicode-segmentation = "1.14"
+unicode-width = "0.2"
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 image = { version = "0.25.10", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_LibraryLoader", "Win32_System_StationsAndDesktops", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Storage_Xps"] }
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_System_StationsAndDesktops", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Storage_Xps"] }
 exact-filesystem = { path = "../filesystem" }
 
 [target.'cfg(any(unix, windows))'.dependencies]

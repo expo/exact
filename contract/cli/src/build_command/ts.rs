@@ -132,12 +132,15 @@ pub(super) fn build(
             .admit_data_actor(
                 true,
                 options.dev
-                    || matches!(options.target, Some("android" | "linux" | "macos" | "web")),
+                    || matches!(
+                        options.target,
+                        Some("android" | "ios" | "linux" | "macos" | "web")
+                    ),
             )
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }
     let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
-    if actor && options.target == Some("macos") && !options.dev {
+    if actor && matches!(options.target, Some("android" | "ios" | "macos")) && !options.dev {
         crate::Manifest::admit_release_sockets(module, Vec::new())
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }
@@ -154,7 +157,7 @@ pub(super) fn build(
     // These builds have a secret store, so the bytecode keeps the `secret.keep` lines that the
     // account door and the request headers leave free.
     let keeps = match options.target {
-        Some("android") => stateless_native,
+        Some("android") => stateless_native || actor_native,
         Some("linux") => actor_native,
         _ => false,
     };
@@ -171,10 +174,13 @@ pub(super) fn build(
     };
     let direct_hex = if stateless_native
         && options.target == Some("android")
-        && exact_library_build::file(parent(module)).is_some()
+        && exact_library_build::file(parent(module), exact_library_build::Host::Android).is_some()
     {
-        let inspected = exact_library_build::direct::inspect(parent(module))
-            .map_err(|why| error("contract-app-code", why, module.to_str()))?;
+        let inspected = exact_library_build::direct::inspect(
+            parent(module),
+            exact_library_build::Host::Android,
+        )
+        .map_err(|why| error("contract-app-code", why, module.to_str()))?;
         let trailer = exact_js_api::direct::DirectTrailer {
             tables: inspected.tables,
             functions: inspected.functions,
@@ -189,9 +195,13 @@ pub(super) fn build(
         "system_locale": matches!(options.target, Some("ios" | "macos" | "android" | "windows")).then_some(true),
         "actor": actor,
         "actor_native": actor_native,
+        // Only Android links the module calls of an actor apart from those of other sources.
+        "actor_sources": (actor_native && options.target == Some("android"))
+            .then(|| manifest.map(|m| m.data_actor())),
         "app_dir": parent(module),
         "contract_dts": types,
         "settings": map.app_settings().map_err(|message| error("contract-ts-public-env", message, module.to_str()))?,
+        "omitted_exports": (!map.omitted_exports().is_empty()).then(|| map.omitted_exports()),
         "contract_reads": map.api_bases().keys().collect::<Vec<_>>(),
         "sources": plan.sources.iter().map(|row| plan.str(row.name)).filter(|name|
             !exact_plan::host_owned_source(name)

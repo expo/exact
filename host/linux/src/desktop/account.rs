@@ -602,6 +602,25 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         self.settle()
     }
 
+    fn keeps(&self) -> worker::Keeps {
+        use exact_auth_oauth::AccountState;
+        if self.born.is_none() {
+            return worker::Keeps::Later;
+        }
+        match (self.door.phase(), self.door.snapshot().state) {
+            (Phase::Inside, _) => worker::Keeps::Page,
+            (Phase::Outside, AccountState::SignedOut) => worker::Keeps::Nothing,
+            _ => worker::Keeps::Later,
+        }
+    }
+
+    fn reopen(&mut self, record: &[u8]) -> Result<(), String> {
+        if let Some(engine) = self.door.engine() {
+            self.view.reopen(engine, record);
+        }
+        self.settle()
+    }
+
     fn settle(&mut self) -> Result<(), String> {
         // Before the window shows an engine, `timed` is not known.
         if self.timed || self.born.is_none() {
@@ -771,7 +790,7 @@ fn open_at_size<T>(
     seen: &mut appearance::Seen,
     open: impl FnOnce() -> Result<T, String>,
 ) -> Result<Option<(T, (u32, u32))>, String> {
-    let Some(mut size) = origin::first_size(events, seen)? else {
+    let Some(mut size) = origin::first_size(events, |action| seen.hear(action))? else {
         return Ok(None);
     };
     let store = open()?;
@@ -795,6 +814,7 @@ fn opener(
         let window = window.get();
         let mut engine = origin::open_collecting(
             selection,
+            1,
             &font,
             window.size,
             links,

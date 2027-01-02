@@ -166,24 +166,23 @@ impl Prepared {
             ("", "")
         };
         let compact_pure_ltr = !editable && flow.space_or_hyphen_shapes.is_empty();
-        let mut all_non_bn_ascii = compact_pure_ltr
+        let mut uniform_ltr = compact_pure_ltr
             && open0.is_empty()
             && seed.is_none()
             && style0.unicode_bidi != UnicodeBidi::Plaintext
-            && default_base == 0
-            && flow.is_ascii();
-        if all_non_bn_ascii {
+            && default_base == 0;
+        if uniform_ltr && flow.is_ascii() {
             for chunk in flow.text.as_bytes().chunks(256) {
                 charge_chunk!(work, chunk.len());
                 if !chunk.iter().all(|&b| bidi::is_non_bn_ascii(b)) {
-                    all_non_bn_ascii = false;
+                    uniform_ltr = false;
                     break;
                 }
             }
         }
         let mut start = 0;
         let mut parts = Vec::new();
-        if !all_non_bn_ascii {
+        if !uniform_ltr || !flow.is_ascii() {
             if flow.is_ascii() {
                 for (n, chunk) in flow.text.as_bytes().chunks(256).enumerate() {
                     charge_chunk!(work, chunk.len());
@@ -196,6 +195,8 @@ impl Prepared {
             } else {
                 for (i, ch) in flow.text.char_indices() {
                     charge!(work);
+                    // Check the whole flow here to avoid a separate direction buffer for each line.
+                    uniform_ltr = uniform_ltr && bidi::is_pure_ltr(ch);
                     let brk = if ch.is_ascii() {
                         matches!(ch, '\n' | '\r' | '\x0B' | '\x0C' | '\x1C'..='\x1E')
                     } else {
@@ -213,7 +214,7 @@ impl Prepared {
         }
         // Whether every character so far has the base of the first: `bases` has one for each.
         let mut one_base = true;
-        let (mut merged, mut bases) = if all_non_bn_ascii {
+        let (mut merged, mut bases) = if uniform_ltr {
             (bidi::Paragraph::empty(0), Vec::new())
         } else if parts.len() == 1 && open0.is_empty() {
             let part = &flow.text[..parts[0]];
@@ -275,6 +276,20 @@ impl Prepared {
         let cluster_starts = crate::grapheme::GraphemeBounds::for_flow(&flow, work).await;
         let mut itemization =
             itemize::itemize_steps(&flow, styles, &merged, &cluster_starts, shaper, work).await?;
+        // The closing edge of a kept space stands beside it in either direction.
+        let edges: &[Item] = if flow.has_paint_positions && !merged.levels.is_empty() {
+            &flow.edges
+        } else {
+            &[]
+        };
+        for edge in edges {
+            charge!(work);
+            let i = flow.index(edge.bytes.start).saturating_sub(1);
+            if flow.cells[i].is_closing_edge() {
+                merged.levels[i] = merged.levels[i - 1];
+                merged.original[i] = merged.original[i - 1];
+            }
+        }
         // Emergency wrapping can emit a break at every grapheme. Reserve
         // once so one more keystroke cannot double the restart table.
         let emerg_cap = (!scheduled
@@ -584,6 +599,7 @@ impl Prepared {
         let mut trim_end_identity = true;
         let mut all_at_base = resolved_default_base <= 1;
         let mut follows_space = false;
+        let mut place_follows_space = false;
         // In plain ASCII text the prefix is the sum of the glyphs' advances.
         let sums = inline_trims
             && flow.is_ascii()
@@ -677,7 +693,9 @@ impl Prepared {
             if !inline_trims {
                 let trailing = whitespace::phase_two(styles[c_style].white_space);
                 let space = matches!(c.ch(), ' ' | '\t');
-                let after_space = c.is_empty_inline() && follows_space;
+                let after_space = follows_space && (c.is_empty_inline() || c.is_forced_break())
+                    || place_follows_space && c.is_forced_break();
+                place_follows_space = c.is_place() && (follows_space || place_follows_space);
                 let after_place =
                     trim_end[i] != 0 && flow.cells[trim_end[i] as usize - 1].is_place();
                 let starts_hanging = space
@@ -686,7 +704,7 @@ impl Prepared {
                     && trailing == whitespace::Trailing::Hang
                     && i > 0
                     && flow.cells[i - 1].is_undecorated_empty();
-                follows_space = space || after_space;
+                follows_space = space || after_space && !c.is_forced_break();
                 // A soft wrap can leave a removed space's edges or a following
                 // empty box past the line end. Keep both in the painted advance.
                 if has_edges {
@@ -697,13 +715,13 @@ impl Prepared {
                     removed_edge_prefix
                         .push(removed_edge_prefix[i] + if removed { edge } else { 0. });
                 }
-                let trim = (c.is_empty_inline()
-                    && (after_space
-                        || c.is_undecorated_empty()
-                        || flow.cells.get(i + 1).is_some_and(|c| c.is_place())
-                        || after_place
-                        || !flow.source(i).is_empty()
-                            && flow.opening_decorations_at(c.byte()).last() == Some(false)))
+                let trim = after_space
+                    || (c.is_empty_inline()
+                        && (c.is_undecorated_empty()
+                            || flow.cells.get(i + 1).is_some_and(|c| c.is_place())
+                            || after_place
+                            || !flow.source(i).is_empty()
+                                && flow.opening_decorations_at(c.byte()).last() == Some(false)))
                     || (space && trailing != whitespace::Trailing::Keep)
                     || (ew == (0., 0.) && c.is_forced_break());
                 let te = if starts_hanging {
@@ -718,10 +736,13 @@ impl Prepared {
             }
         }
         let mut trim_start = Vec::new();
-        if !inline_trims {
-            if trim_end_identity {
-                trim_end = Vec::new();
-            }
+        if trim_end_identity {
+            trim_end = Vec::new();
+        }
+        // Without places or collapsing spaces every leading trim maps to itself.
+        if !inline_trims
+            && (flow.has_place || styles.len() != 1 || whitespace::collapses(style0.white_space))
+        {
             trim_start = crate::work::filled(work, 0u32, cells + 1).await;
             trim_start[cells] = cells as u32;
             let mut trim_start_identity = true;

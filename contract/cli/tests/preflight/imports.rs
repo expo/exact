@@ -273,7 +273,9 @@ fn a_reached_imported_component_can_place_a_workspace_view() {
         "@example/camera",
         &json!({
             "kind": "interface", "name": "@example/camera",
-            "views": {"camera-preview": {}},
+            "views": {"camera-preview": {"events": [
+                {"event": "ready", "args": []}, {"event": "focus", "args": ["string"]}
+            ]}},
             "names": [{"send": "capture", "answers": null, "grants": ["device.camera"]}]
         }),
     );
@@ -281,9 +283,20 @@ fn a_reached_imported_component_can_place_a_workspace_view() {
         "app.contract",
         "use Card from \"./card.contract\"\ncomponent App\n  view\n    Card()\n",
     );
+    // The built-in focus handler still infers the type of n.
     app.write(
         "card.contract",
-        "component Card\n  view\n    camera-preview\n",
+        r#"style preview(size: number):
+  ready=show(3)  height=size
+component Card:
+  state count = 0
+  action show(n):
+    count = n
+  view:
+    column:
+      camera-preview style=preview(60) focus=show(4)
+      text "{count}"
+"#,
     );
     app.manifest(&json!({"app": {"id": "example.hello", "name": "Hello"},
         "packages": ["@example/camera"], "grants": ["device.camera"]}));
@@ -292,6 +305,10 @@ fn a_reached_imported_component_can_place_a_workspace_view() {
     let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
     assert_eq!(plan.views.len(), 1);
     assert_eq!(plan.str(plan.views[0].tag), "camera-preview");
+    assert!(plan
+        .handlers
+        .iter()
+        .any(|h| plan.view_event_name(h) == Some("ready")));
 }
 
 #[cfg(unix)]
@@ -445,4 +462,93 @@ fn a_typescript_only_recording_import_requires_the_microphone_and_usage_descript
     manifest["apple"]["permissions"]["NSMicrophoneUsageDescription"] = json!("Record a note.");
     app.manifest(&manifest);
     app.run(PREFLIGHT, 0);
+}
+
+/// A package that a store calls is used, and needs what it needs for the members by hand.
+#[test]
+fn a_store_uses_the_packages_that_its_members_call() {
+    let app = App::new();
+    let import = |names: &str| format!("use {names} from \"@exact/clipboard\"\n");
+    let copy = "  action copy\n    writeText(\"x\")\n";
+    let built_in = "  action copy\n    copyText(\"x\")\n";
+    let read = "  resource held = readText() as shape string else empty()\n  action copy\n    refresh held\n";
+    let screen = |owned: &str, press: &str| {
+        format!("component App\n{owned}  view\n    button \"Copy\" press={press}\n")
+    };
+    let own = "  store desk = Desk()\n";
+    for (import, members, by_import) in [
+        (import("writeText"), copy, true),
+        (import("readText"), read, true),
+        (String::new(), built_in, false),
+    ] {
+        let by_hand = [(
+            "app.contract",
+            format!("{import}{}", screen(members, "copy")),
+        )];
+        let below = format!(
+            "{import}{}\nstore Desk\n{members}",
+            screen(own, "desk.copy")
+        );
+        let above = format!(
+            "{import}store Desk\n{members}\n{}",
+            screen(own, "desk.copy")
+        );
+        let part = [
+            (
+                "app.contract",
+                format!(
+                    "use Desk from \"./desk.contract\"\n{}",
+                    screen(own, "desk.copy")
+                ),
+            ),
+            (
+                "desk.contract",
+                "store Desk\n  members \"./copy.contract\"\n".into(),
+            ),
+            ("copy.contract", format!("{import}members Desk\n{members}")),
+        ];
+        let forms: [&[(&str, String)]; 4] = [
+            &by_hand,
+            &[("app.contract", below)],
+            &[("app.contract", above)],
+            &part,
+        ];
+        for grants in [json!([]), json!(["clipboard.write", "clipboard.read"])] {
+            let granted = grants != json!([]);
+            let mut manifest =
+                json!({"app": {"id": "example.hello", "name": "Hello"}, "host": {"ios": {}}});
+            if by_import {
+                manifest["packages"] = json!(["@exact/clipboard"]);
+                manifest["grants"] = grants;
+            }
+            app.manifest(&manifest);
+            let mut expected = None;
+            for files in forms {
+                for (name, text) in files {
+                    app.write(name, text);
+                }
+                let output = Command::new(env!("CARGO_BIN_EXE_contract"))
+                    .current_dir(&app.0)
+                    .env("PATH", "")
+                    .args(PREFLIGHT)
+                    .output()
+                    .unwrap();
+                let rows: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+                let said: Vec<_> = (rows.iter())
+                    .map(|row| [&row["code"], &row["name"], &row["message"]].map(Value::to_string))
+                    .collect();
+                if expected.is_none() && by_import && !granted {
+                    assert!(
+                        said.iter().any(|row| row[1].contains("clipboard.")),
+                        "{said:?}"
+                    );
+                }
+                assert_eq!(
+                    *expected.get_or_insert(said.clone()),
+                    said,
+                    "{granted} {files:?}"
+                );
+            }
+        }
+    }
 }

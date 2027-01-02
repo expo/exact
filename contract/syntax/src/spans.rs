@@ -6,6 +6,7 @@ use crate::params::{ComponentParam, ParamAttr, ParamValue, Params};
 use crate::parser::SyntaxError;
 use crate::tool::{Consequence, Tool};
 use crate::{ast::*, sequence::Sequence, ModuleDecl, ModuleKind, PlatformWords, Span};
+use std::sync::Arc;
 
 /// Visit every source range, without changing the AST's non-location fields.
 /// Destructuring is exhaustive so new syntax must account for its locations.
@@ -218,6 +219,21 @@ impl VisitSpans for VNextSyntax {
             d.span.visit_spans(visit);
             d.path_span.visit_spans(visit);
         }
+        self.stores.visit_spans(visit);
+    }
+}
+
+impl VisitSpans for crate::stores::Stores {
+    fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
+        for used in self.owned.iter_mut().chain(&mut self.lifted) {
+            used.args.visit_spans(visit);
+            visit(&mut used.named);
+            visit(&mut used.span);
+        }
+        for injected in &mut self.injected {
+            visit(&mut injected.named);
+            visit(&mut injected.span);
+        }
     }
 }
 
@@ -234,7 +250,7 @@ macro_rules! structs {
 structs! {
     FetchAssertion { prefix, method, check }
     NameSpans { authored_root, extents, names, sources, margin_values, expressions, collections, vnext }
-    CollectionSyntax { declarations, writes, reads }
+    CollectionSyntax { declarations, writes, reads, browser }
     CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, partition, key_span, field_paths }
     CollectionPartition { span }
     CollectionFieldPath { field, field_span, pointer, pointer_span }
@@ -263,7 +279,7 @@ structs! {
     FnDecl { name, params, ret, body, span }
     SourceDecl { name, params, profile, shape, lines, streamed, skips, span }
     SourceLine { key, words, span }
-    ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, local_read, request, sync, data_only, imported, view_only, command_view, substitute, span }
+    ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, local_read, request, sync, data_only, imported, compiled_provider, view_only, command_view, substitute, span }
     PlatformWords { platform, package, words }
     UseDecl { names, namespace, uncalled, path, by_platform, span }
     UseName { name, alias, span }
@@ -278,7 +294,7 @@ structs! {
     Field { name, ty, span }
     BindingPair { value, edit, span }
     Component { name, props, binding, injects, provides, slot, unnamed_slot, exposes, states, persist, derives, resources,
-        mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, span }
+        mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, stores, span }
     RequiresClause { expr, span }
     Tool { name, consequence, additive, idempotent, closed, description, action, returns, fails,
         available, span }
@@ -311,7 +327,9 @@ structs! {
 impl VisitSpans for ExpressionRanges {
     fn visit_spans(&mut self, visit: &mut impl FnMut(&mut Span)) {
         for (id, mut ranges) in std::mem::take(&mut self.0) {
-            ranges.visit_spans(visit);
+            for range in Arc::make_mut(&mut ranges) {
+                range.visit_spans(visit);
+            }
             let id = if let Some((start, _)) = ranges.first() {
                 start.source_id
             } else {

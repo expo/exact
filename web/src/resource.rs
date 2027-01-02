@@ -150,15 +150,17 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
         || sources::failures(plan).message
-        || plan
-            .resources
-            .iter()
-            .any(|r| sources::graphql(plan).any(|name| name == plan.str(r.source)))
+        || {
+            let posts: std::collections::BTreeSet<_> = sources::graphql(plan).collect();
+            (plan.resources.iter()).any(|r| posts.contains(plan.str(r.source)))
+        }
         || plan
             .slots
             .iter()
             .enumerate()
-            .any(|(id, s)| s.owner.is_some() && plan.delayed_slot(id))
+            .filter(|(_, slot)| slot.owner.is_some())
+            // The resource script has one variable for a slot, not one for each row.
+            .any(|(id, _)| plan.delayed_slot(id) || !crate::bindings::only_starts(plan, id as u32))
         || plan.view_handlers().any(|h| {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
@@ -237,7 +239,15 @@ impl<'a> NodeContext<'a> {
         let boundary = folded.is_none() && mode::has_pin(plan, node_id);
         let (mode, tuples) = match folded {
             Some(tuple) => (String::new(), [tuple].into()),
-            None => crate::mode::view_mode(plan, node_id, scope)?,
+            None => match mode::view_mode(plan, node_id, scope) {
+                Ok(value) => value,
+                Err(why) => {
+                    let binding = mode::style_binding(plan, &node, StyleId::Mode)
+                        .ok_or_else(|| why.clone())?;
+                    census.refuse(format!("binding:{}", binding.0), why);
+                    (String::new(), [0].into())
+                }
+            },
         };
         census.take(
             format!("node:{id}"),
@@ -284,6 +294,13 @@ impl<'a> NodeContext<'a> {
         let implicit_button = editable_button || shape.is_some() && tag == "button";
         let (mut attrs, mut text, mut press, mut inert) =
             (vec![], None, "null".to_string(), String::new());
+        if census
+            .uniform
+            .as_ref()
+            .is_some_and(|paint| paint.rounded(plan, id))
+        {
+            attrs.push(format!("'{}':''", crate::uniform::ROUNDED_ATTRIBUTE));
+        }
         part.live(plan, id, &mut attrs);
         let role = props::direct(plan, id, PropId::AccessibilityRole);
         crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {
@@ -375,7 +392,9 @@ impl<'a> NodeContext<'a> {
         let demand = &ink_reach[id];
         let has_color = mode::style(plan, &node, StyleId::TextColor)
             .is_some_and(|b| crate::projection::nodes::keep_style(tag, b.id, b.written));
-        let implied = demand.reads && !has_color;
+        // The page's sheet colors a header action that has no color of its own.
+        let reads = demand.reads && (has_color || !props::bar_action(plan, id));
+        let implied = reads && !has_color;
         let inherits = crate::projection::nodes::inherits_ink(plan, id, &node, tag);
         let fallback = if pressable || inherits {
             "unset"
@@ -386,13 +405,13 @@ impl<'a> NodeContext<'a> {
         if pressable {
             attrs.push("type:\"button\"".into());
             let reset = props::pressable_reset(plan, id);
-            base.push_str(if implied {
+            base.push_str(if implied && !reset.is_empty() {
                 reset.strip_suffix("color:inherit;").unwrap()
             } else {
                 &reset
             });
         }
-        if demand.pin {
+        if reads && demand.pin {
             attrs.push(format!("'data-exact-ink':{}", quote(fallback)));
             base.push_str(&mode::boundary_ink(plan, &tuples, ink, fallback, census));
         } else if implied {
@@ -426,6 +445,14 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if tag == "dialog"
+            && crate::projection::styles::alert_inherits_scheme(plan, node_site) == Some(true)
+        {
+            attrs.push("'data-exact-inherit':''".into());
+        }
+        if tag == "button" && crate::press_keys::alert_default(plan, node_site) {
+            attrs.push("'data-exact-default':''".into());
+        }
         if plan.marked_scroller(node_site) {
             attrs.push("'data-exact-scroll':''".into());
         }
@@ -749,6 +776,9 @@ impl<'a> NodeContext<'a> {
         if crate::control::readonly(plan, id, &node) {
             attrs.push("readonly:''".into());
         }
+        if props::switches(plan, id) {
+            attrs.push("switch:''".into());
+        }
         let crate::bindings::styles::Parts {
             static_css: styles,
             live_css,
@@ -943,8 +973,8 @@ impl<'a> NodeContext<'a> {
             {
                 let (prefix, early) =
                     events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
-                let authored = props::idref::field::authored(plan);
-                capture = props::idref::field::read_authored(authored.clone(), &early);
+                let authored = || props::idref::field::authored(plan);
+                capture = props::idref::field::read_authored(authored, &early);
                 body = props::idref::field::read_authored(authored, &prefix) + &body;
             }
             if h.event == EventKind::Press {
@@ -1057,6 +1087,9 @@ impl<'a> NodeContext<'a> {
             let mut shell_children = None;
             let content = match content {
                 Content::Inline(content) => content,
+                Content::Children(children) if window.is_some_and(|w| w.between.is_some()) => {
+                    children
+                }
                 Content::Children(children) => {
                     let children =
                         crate::drawing::children(plan, &node, id, scope, census, children);
@@ -1072,7 +1105,13 @@ impl<'a> NodeContext<'a> {
                     } else {
                         children
                     };
-                    let children = if tag == "select" || boundary {
+                    // The port can read state that none of its rows read. A supplied loop
+                    // already keeps its rows at the call. A role that changes needs a new array.
+                    let own_rows = window.is_some_and(|w| w.measured && !w.project_sections)
+                        && plan.slots_at(Some(node_id), node.arm).next().is_none()
+                        && crate::plan::bindings(plan, &node)
+                            .any(|b| active::depends(plan, b.expr));
+                    let children = if tag == "select" || boundary || own_rows {
                         crate::bindings::kept_children(
                             plan,
                             &format!("'o{id}'"),
@@ -1299,14 +1338,39 @@ fn finish(
     let mut direct = lazy_window;
     for (id, sl) in plan.slots_at(parent, arm) {
         let key = crate::component_factories::fill_key(plan, census, scope, id);
-        // A window reads its rows by position from the array that the call supplies. When two
-        // lists share a fill, a new array around its kept rows would stop a jump to the end.
-        direct |= plan.keyed_fills().contains(&sl.def)
-            && parent.is_some_and(|list| crate::list_window::pitch(plan, list).is_some());
+        // Spreading the supplied rows would give the window a new array on every turn.
+        direct |= parent
+            .and_then(|list| crate::list_window::pitch(plan, list))
+            .is_some_and(|window| window.measured || plan.keyed_fills().contains(&sl.def));
         let spread = choose(direct, "", "...");
         rows.push((sl.order, format!("{spread}($s?$s({key}):[])")));
     }
     rows.sort_by_key(|r| r.0);
+    // Keep a lazy array or the actual fill intact. Spreading it among the marks would
+    // materialize every row and give the list a different array on every turn.
+    if census.list_windows.marks && rows.len() > 1 {
+        if let Some(order) = parent.and_then(|list| crate::list_window::pitch(plan, list)?.between)
+        {
+            let at = rows
+                .iter()
+                .position(|r| r.0 == order)
+                .ok_or("missing window loop")?;
+            fn mark(row: &(u32, String)) -> &str {
+                &row.1
+            }
+            let before = rows[..at].first().map_or("", mark);
+            let after = rows[at + 1..].first().map_or("", mark);
+            let body = &rows[at].1;
+            let body = if direct {
+                body.clone()
+            } else {
+                format!("[{body}]")
+            };
+            return Ok(format!(
+                "children:{body},windowBefore:[{before}],windowAfter:[{after}]"
+            ));
+        }
+    }
     let root = parent.is_none() && arm.is_none();
     let rows = rows
         .into_iter()

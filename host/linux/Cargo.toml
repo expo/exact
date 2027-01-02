@@ -102,6 +102,7 @@ exact-sdui-host = { path = "../../sdui/host", optional = true }
 exact-sdui-server = { path = "../../sdui/server", optional = true }
 exact-sdui-wire = { path = "../../sdui/wire", optional = true }
 exact-core = { path = "../../engine/core", optional = true }
+exact-origin-home = { path = "../../engine/origin-home", optional = true }
 exact-origin-start = { path = "../../engine/origin-start", optional = true }
 exact-partition-writer = { path = "../../engine/partition-writer", optional = true }
 exact-store-file-host = { path = "../../store/file-host", optional = true }
@@ -232,6 +233,8 @@ smooth-pictures = []
 web-links = ["exact-core-engine/web-links", "exact-linux-api?/web-links"]
 # Hand each `share` to the embedding, which has the panel. No Linux program links it.
 share = ["web-links", "exact-core-plan/share-panel"]
+# Several windows of one app, for a host with windows of its own (LLP 1271.005 D17).
+app-windows = []
 # `hideWindow()` and a bare `focus()` for an app that runs on without its window.
 kept-window = ["exact-core-engine/kept-window"]
 # `requestFullscreen()` and `exitFullscreen()` for a window that can fill its display.
@@ -240,6 +243,8 @@ full-screen = ["exact-core-engine/full-screen"]
 text-cuts = ["exact-core-engine/text-cuts"]
 # `resize` in a window that paints itself.
 box-sizes = ["text-cuts", "exact-core-engine/box-sizes"]
+# `keyup` in a window that paints itself.
+key-releases = []
 # `scrollend` and `scrollsnapchange` once a scroller of a window that paints itself comes to rest.
 scroll-rests = ["pointing", "exact-core-engine/scroll-rests"]
 # `refresh` and `refreshing` in a window that paints itself (LLP 1271.005 D16).
@@ -283,7 +288,7 @@ video-feed = ["desktop-video", "artwork", "exact-core-engine/gtk-video"]
 slider = ["exact-core-engine/painted-range"]
 # One Tab stop, arrow keys and focus recovery in toolbars and grids, for a window that paints itself
 # (LLP 1271.002 D9).
-focus-groups = ["pointing", "exact-scene/choice_keys"]
+focus-groups = ["pointing", "exact-core-engine/choice-rows"]
 # Checkboxes, switches, file inputs and colour inputs for a window that paints itself (LLP 1271.002).
 toggles = ["exact-core-engine/painted-range", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]
 # The system's colours in place of the app's (LLP 1271.005 D4).
@@ -341,6 +346,8 @@ nearby = ["providers"]
 # Open the app at login, and follow that setting.
 login-item = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
+# Transitions, animations, transforms and gestures in the program of an app with packages.
+package-motion = ["providers"]
 providers = ["desktop", "provider-images", "dep:exact-fs", "dep:qrcodegen"]
 provider-images = ["services", "exact-linux-api/providers"]
 # Run an app's native modules for a window on any system (LLP 1271.008).
@@ -375,7 +382,9 @@ transfers = ["rustix/process", "dep:tempfile", "dep:scraper", "commands", "exact
 reader = ["desktop", "web-links", "exact-linux-api/reader", "exact-core-engine/document-reader", "dep:tempfile", "dep:libloading"]
 # Canvases that the app's own Rust types draw, from the library that the build puts beside the
 # app (LLP 1009). It adds no dependency, so the lock files of the provider SDK stay as they are.
-surfaces = ["desktop", "exact-linux-api/surfaces"]
+surfaces = ["desktop", "exact-linux-api/surfaces", "motion-answer"]
+# `loadModel` and `unloadModel` for the games among those canvases. It links a client for the downloads.
+surface-models = ["surfaces", "world-models", "http-tls", "exact-linux-api/surface-models"]
 # The videos of the app's own files and of web addresses, which GStreamer decodes (LLP 1042).
 videos = ["desktop", "exact-core-engine/gtk-video", "exact-engine-origin?/gtk-video", "exact-linux-api/videos", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 # What each turn asks of a player of declared sounds, for a host that brings its own (LLP 1096 D13).
@@ -451,9 +460,11 @@ desktop-script-app-code-http = ["desktop-script-app-code", "script-http", "app-c
 documents-host = ["commands", "dep:sha2", "exact-linux-api/documents"]
 documents = ["script", "documents-host"]
 account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
+# `openWindow` in an app with a collection on the device (LLP 1172.009.001 §2.8).
+collection-windows = ["origin", "commands", "exact-linux-api/collection-windows", "dep:exact-origin-home"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]
 wayland-desktop = ["desktop", "dep:accesskit_unix", "dep:unicode-segmentation"]
-desktop = ["full-screen", "sized-buttons", "exact-scene/choice_keys", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/vector-roles", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
+desktop = ["full-screen", "sized-buttons", "exact-core-engine/choice-rows", "list-seek", "exact-core-engine/placed-boxes", "exact-core-engine/motion-results", "exact-engine-origin?/motion-results", "exact-core-engine/intersections", "exact-core-engine/row-lines", "exact-core-engine/markdown-pieces", "exact-engine-origin?/intersections", "dep:accesskit", "dep:exact-origin-state", "dep:exact-plan-observe", "dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "exact-core-engine/vector-roles", "exact-core-engine/shape-values", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
 # The store of `pictureCache`, for a window with requests (LLP 1162.003 D3).
@@ -636,14 +647,32 @@ required-features = ["origin", "script"]
 test = false
 
 [[bin]]
+name = "exact-linux-origin-script-motion"
+path = "src/origin_script_motion_main.rs"
+required-features = ["origin", "script"]
+test = false
+
+[[bin]]
 name = "exact-linux-origin-script-http"
 path = "src/origin_script_http_main.rs"
 required-features = ["origin", "script-http"]
 test = false
 
 [[bin]]
+name = "exact-linux-origin-script-http-motion"
+path = "src/origin_script_http_motion_main.rs"
+required-features = ["origin", "script-http"]
+test = false
+
+[[bin]]
 name = "exact-linux-origin-script-actor"
 path = "src/origin_script_actor_main.rs"
+required-features = ["origin", "script-actor"]
+test = false
+
+[[bin]]
+name = "exact-linux-origin-script-actor-motion"
+path = "src/origin_script_actor_motion_main.rs"
 required-features = ["origin", "script-actor"]
 test = false
 
@@ -691,6 +720,12 @@ test = false
 [[bin]]
 name = "exact-linux-timed-commands"
 path = "src/timed_commands_main.rs"
+required-features = ["wall-clock", "commands"]
+test = false
+
+[[bin]]
+name = "exact-linux-timed-commands-motion"
+path = "src/timed_commands_motion_main.rs"
 required-features = ["wall-clock", "commands"]
 test = false
 

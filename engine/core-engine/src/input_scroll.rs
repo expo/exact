@@ -25,6 +25,74 @@ enum Along {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Mount the destination of a key in a virtualized list.
+    /// The display reveals and focuses this node after applying the revision.
+    pub fn seek_choice(
+        &mut self,
+        focused: u32,
+        key: &str,
+        typing: bool,
+        starts: fn(&str, &str) -> bool,
+    ) -> Option<u32> {
+        if const { SELECT & exact_core_plan::WINDOWS == 0 } {
+            return None;
+        }
+        let (session, slot) = self.mounted_node(focused)?;
+        #[cfg(all(exact_choice_keys, not(exact_android_canvas)))]
+        if !matches!(key, "PageUp" | "PageDown") || typing {
+            use exact_scene::Role;
+            let scene = self.view.scene.snapshot();
+            // An item of a dialog or a grid in the list does not belong to the list.
+            let owner = core::iter::successors(scene.parent(focused), |&id| scene.parent(id))
+                .find_map(|id| match scene.role(id) {
+                    Some(Role::Tree | Role::Listbox | Role::Menu | Role::Tablist) => Some(Some(id)),
+                    Some(Role::Dialog | Role::Grid | Role::Toolbar | Role::Radiogroup) => {
+                        Some(None)
+                    }
+                    _ => None,
+                })??;
+            if matches!(scene.role(owner), Some(Role::Menu | Role::Tablist))
+                || scene.parent(focused).and_then(|row| scene.parent(row)) != Some(owner)
+                || !scene
+                    .row::<exact_scene::Authored>(owner)
+                    .is_some_and(|(row, _)| row.value & 2 != 0)
+            {
+                #[cfg(not(exact_native))]
+                drop(scene);
+                return self.seek_group_item(owner, focused, key, typing);
+            }
+        }
+        let skip_disabled = !cfg!(exact_android_canvas);
+        let (list, at) =
+            session.choice_position(slot, key, typing, skip_disabled, starts, |node| {
+                use exact_scene::{flag, state, Authored};
+                let scene = self.view.scene.snapshot();
+                let unavailable = state::HIDDEN
+                    | if skip_disabled {
+                        state::ARIADISABLED
+                    } else {
+                        0
+                    };
+                scene.role(node) == scene.role(focused)
+                    && !scene.inert(node)
+                    && !scene.display_none(node)
+                    && scene
+                        .item(node)
+                        .is_some_and(|item| item.node.flags & flag::DISABLED == 0)
+                    && !scene
+                        .row::<Authored>(node)
+                        .is_some_and(|(a, _)| a.state & unavailable != 0)
+                    && (!typing || scene.name(node).is_some_and(|name| starts(&name, key)))
+            })?;
+        self.view.forget_frames();
+        let session = self.session.as_mut()?;
+        let row = session.reveal_position(list, at).ok()??;
+        self.view.status.changed(false);
+        let reader = session.reader();
+        let item = reader.child_order(row).get(0)?;
+        reader.number(item)
+    }
+
     /// Read the retained host offset without sending another input.
     #[cfg(any(debug_assertions, not(exact_core_product)))]
     #[doc(hidden)]
@@ -331,6 +399,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             covered: &self.covered_lists(),
         };
         let (slot, row, edges) = self.session.as_ref()?.row_edges(name, key, outer)?;
+        Some((self.view.numbers.held(slot)?, row, edges))
+    }
+
+    /// The same for the row that holds an item which [`Self::seek_choice`] found.
+    pub fn display_choice(&self, item: u32) -> Option<(u32, [f64; 2], [f64; 2])> {
+        let (session, slot) = self.mounted_node(item)?;
+        let (slot, row, edges) = session.choice_edges(slot)?;
         Some((self.view.numbers.held(slot)?, row, edges))
     }
 
@@ -670,8 +745,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use crate::host_commands::RevealTarget;
         Self::HOST_REVEALS
             && self.window.pending_host_commands.iter().any(|command| {
-                let HostCommand::Reveal(RevealTarget::Row(row), _) = command else {
-                    return false;
+                let row = match command {
+                    HostCommand::Reveal(RevealTarget::Row(row), _) => row,
+                    #[cfg(all(exact_native, exact_choice_keys))]
+                    HostCommand::Reveal(RevealTarget::Choice(row), _) => row,
+                    _ => return false,
                 };
                 let session = self.session.as_ref().unwrap();
                 // A section can stand between the row and its list.

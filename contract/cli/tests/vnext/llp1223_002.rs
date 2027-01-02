@@ -832,3 +832,42 @@ assert App():
         contract::compile(impure_comp).expect_err("component declaring resource must be refused");
     assert_eq!(err.id, "assert-component-impure", "{err}");
 }
+
+#[test]
+fn a_server_that_an_argument_names_needs_every_https_server() {
+    let uses = |origin: &str, url: &str| {
+        contract::compile(&format!(
+            r#"app App uses [http("{origin}")]
+source load(server: string) -> string:
+  url "{url}"
+component App:
+  resource item = load("https://one.example")
+  view:
+    text("ok")
+"#
+        ))
+    };
+    // Neither names a server: the first lacks its brace, the second asks its own.
+    for url in ["{server/item", "{server}/item\"\n  origin \"serving"] {
+        let why = uses("https:", url).unwrap_err().to_string();
+        assert!(why.contains("has no static HTTP origin"), "{url}: {why}");
+    }
+    let why = uses("https://one.example", "{server}/item").unwrap_err();
+    assert_eq!(why.id, "analyze-undeclared-capability", "{why}");
+    assert!(why.to_string().contains("add `http(\"https:\")`"), "{why}");
+    for url in ["{server}/item", "https://one.example/item?via={server}"] {
+        uses("https:", url).unwrap_or_else(|why| panic!("{url}: {why}"));
+    }
+    uses("https:", "http://one.example/item?via={server}").unwrap_err();
+    // Only the URL of a source can start with a parameter.
+    for origin in ["{server}", "{server}/item", "{anything}"] {
+        for url in ["{server}/item", "https://one.example/item?via={server}"] {
+            let why = uses(origin, url).unwrap_err();
+            assert_eq!(why.id, "analyze-undeclared-capability", "{origin}: {why}");
+            assert!(
+                why.to_string().contains("is not a valid HTTP origin"),
+                "{why}"
+            );
+        }
+    }
+}

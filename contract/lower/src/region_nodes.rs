@@ -27,12 +27,11 @@ impl Lowerer<'_> {
                 name, args, children, *span, parent, arm, order, scope, locals, parent_tag,
             ),
             Node::Children { span } => self.lower_component_slot(*span, parent, arm, order),
-            // An inlined editor keeps its state and mutation in the key's own arm.
-            Node::Each {
-                tag, body, span, ..
-            } if n.is_keyed_use()
-                && !self.sharing.mutation_arms.contains(tag)
-                && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span) =>
+            // An inlined editor keeps its state, requests and tasks in the key's own arm.
+            Node::Each { body, span, .. }
+                if n.is_keyed_use()
+                    && !self.sharing.owns_work(n)
+                    && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span) =>
             {
                 if let Some((owner, card)) =
                     crate::components_inputs::text_menu_at(self.file, self.types, *span)
@@ -177,7 +176,7 @@ impl Lowerer<'_> {
         let (arm0, arm1, inner, prev_arm) = self.prepare_when(
             tag, cond, span, parent, arm, order, scope, locals, svg_limit,
         )?;
-        let view = self.selects_view(cond).then(|| self.view_start());
+        let view = self.conditional_view(cond, prev_arm.is_some());
         self.nodes_ordered(then, None, Some(arm0), &mut 0, &inner, locals, parent_tag);
         if let Some(old) = prev_arm {
             self.route_arm_name = old;

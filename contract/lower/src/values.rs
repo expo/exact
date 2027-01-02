@@ -67,10 +67,10 @@ pub(crate) fn glass_group(e: &Expr) -> Result<Expr, LowerError> {
             format!("`glassGroup` takes a spacing in points or `\"auto\"`; given `\"{s}\"`"),
             *span,
         ),
-        Expr::Ternary(c, a, b, span) => Ok(Expr::Ternary(
+        Expr::Ternary(c, a, b, span) => Ok(Expr::choice(
             c.clone(),
-            Box::new(glass_group(a)?),
-            Box::new(glass_group(b)?),
+            glass_group(a)?,
+            glass_group(b)?,
             *span,
         )),
         Expr::Match {
@@ -82,8 +82,8 @@ pub(crate) fn glass_group(e: &Expr) -> Result<Expr, LowerError> {
         } => Ok(Expr::Match {
             subject: subject.clone(),
             var: var.clone(),
-            some: Box::new(glass_group(some)?),
-            none: Box::new(glass_group(none)?),
+            some: contract_syntax::Part::new(glass_group(some)?),
+            none: contract_syntax::Part::new(glass_group(none)?),
             span: *span,
         }),
         // A shared derive's `let`: its value rewritten only when it is a
@@ -524,7 +524,7 @@ pub(super) fn safe_area_ignore(value: &Expr) -> Result<(Expr, bool), LowerError>
             let (yes, align_yes) = safe_area_ignore(yes)?;
             let (no, align_no) = safe_area_ignore(no)?;
             Ok((
-                Expr::Ternary(condition.clone(), Box::new(yes), Box::new(no), *span),
+                Expr::choice(condition.clone(), yes, no, *span),
                 align_yes || align_no,
             ))
         }
@@ -1109,9 +1109,26 @@ fn style_value(
             (ty.is_string()
                 && !css_wide_branches(&a.value, rows)
                 && !matches!(a.value, Expr::EnumMatch { .. }))
-            .then_some(a.value.span())
+            .then(|| (a.value.span(), enum_member(ty)))
         });
-        if let Some(span) = offending {
+        if let Some((span, member)) = offending {
+            if let Some(member) = member {
+                // A forwarded prop can carry the caller's span. Keep the
+                // binding's location for a whole value and the arm's for a choice.
+                let span = if span == style_input(&a.value).span() {
+                    a.span
+                } else {
+                    span
+                };
+                return err(
+                    "lower-attr-type",
+                    format!(
+                        "`{}` takes a number. Map the string enum member {member:?} to a numeric value.",
+                        a.name
+                    ),
+                    span,
+                );
+            }
             return err(
                 "lower-attr-type",
                 format!(
@@ -1138,12 +1155,20 @@ fn css_wide_branches(e: &Expr, rows: &[StyleId]) -> bool {
         _ => false,
     }
 }
+
+fn enum_member(ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Enum(members) => members.first().cloned(),
+        _ => None,
+    }
+}
+
 #[derive(Clone)]
 struct Bound<'a> {
     name: &'a str,
     value: Option<&'a Expr>,
     scope: Scope,
-    checked: Rc<Cell<Option<Option<Span>>>>,
+    checked: Rc<Cell<bool>>,
 }
 fn computed_string_arm<'a>(
     e: &'a Expr,
@@ -1151,7 +1176,7 @@ fn computed_string_arm<'a>(
     shapes: &Shapes,
     rows: &[StyleId],
     bound: &[Bound<'a>],
-) -> Option<Span> {
+) -> Option<(Span, Option<String>)> {
     #[cfg(test)]
     tests::record_string_arm_visit();
     match e {
@@ -1166,7 +1191,7 @@ fn computed_string_arm<'a>(
         } => {
             let ty = match scope.probe(subject, shapes) {
                 Ok(Ty::Option(inner)) => *inner,
-                Err(("type-branches", span)) => return Some(span),
+                Err(("type-branches", span)) => return Some((span, None)),
                 _ => Ty::Unknown,
             };
             let mut inner = scope.clone();
@@ -1176,7 +1201,7 @@ fn computed_string_arm<'a>(
                 name: var,
                 value: None,
                 scope: scope.clone(),
-                checked: Rc::new(Cell::new(None)),
+                checked: Rc::default(),
             });
             computed_string_arm(some, &inner, shapes, rows, &bound_some)
                 .or_else(|| computed_string_arm(none, scope, shapes, rows, bound))
@@ -1192,7 +1217,7 @@ fn computed_string_arm<'a>(
                 name,
                 value: Some(value),
                 scope: scope.clone(),
-                checked: Rc::new(Cell::new(None)),
+                checked: Rc::default(),
             });
             computed_string_arm(body, &inner, shapes, rows, &bound_body)
         }
@@ -1200,16 +1225,21 @@ fn computed_string_arm<'a>(
             if let Some(index) = bound.iter().rposition(|binding| binding.name == name) {
                 let binding = &bound[index];
                 if let Some(value) = binding.value {
-                    if let Some(result) = binding.checked.get() {
-                        return result;
+                    // The first offending arm ends the walk. Only a successful check can recur.
+                    if binding.checked.replace(true) {
+                        return None;
                     }
-                    let result =
-                        computed_string_arm(value, &binding.scope, shapes, rows, &bound[..index]);
-                    binding.checked.set(Some(result));
-                    return result;
+                    return computed_string_arm(
+                        value,
+                        &binding.scope,
+                        shapes,
+                        rows,
+                        &bound[..index],
+                    );
                 }
             }
-            matches!(scope.probe(e, shapes), Ok(Ty::String | Ty::Enum(_))).then_some(e.span())
+            let ty = scope.probe(e, shapes).ok()?;
+            ty.is_string().then(|| (e.span(), enum_member(&ty)))
         }
         Expr::Typed(inner, _, _) => computed_string_arm(inner, scope, shapes, rows, bound),
         Expr::Str(s, _)
@@ -1244,8 +1274,8 @@ fn computed_string_arm<'a>(
             found
         }
         _ => match scope.probe(e, shapes) {
-            Ok(Ty::String | Ty::Enum(_)) => Some(e.span()),
-            Err(("type-branches", span)) => Some(span),
+            Ok(ty) if ty.is_string() => Some((e.span(), enum_member(&ty))),
+            Err(("type-branches", span)) => Some((span, None)),
             _ => None,
         },
     }

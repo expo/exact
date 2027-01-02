@@ -133,8 +133,9 @@ pub(crate) fn shared_control_paint<'a>(
 }
 
 /// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
-/// plain box has lost the browser's. An author's own disabled look replaces this one, and an
-/// `opacity` written on the button is inline, so it wins.
+/// plain box or as a header action has lost the browser's. A menu dims its own rows. An author's
+/// own disabled look replaces this one, and an `opacity` written on the button is inline, so it
+/// wins.
 pub(super) fn dims_disabled(
     plan: &crate::plan::Plan,
     site: usize,
@@ -142,10 +143,12 @@ pub(super) fn dims_disabled(
 ) -> bool {
     use super::props::has_prop;
     use exact_kernel_style::{NodeType, PropId};
-    node.node_type == NodeType::Pressable as u8
+    (node.node_type == NodeType::Pressable as u8
+        || node.node_type == NodeType::Control as u8 && super::props::bar_action(plan, site))
         && !has_prop(plan, site, PropId::Href)
         && !has_prop(plan, site, PropId::DisabledStyled)
         && can_disable(plan, site, node)
+        && !crate::projection::props::menu_row(plan, site)
 }
 
 fn can_disable(plan: &crate::plan::Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
@@ -186,14 +189,16 @@ pub(crate) fn press_styles(
 /// around it, and a block menu disables buttons of its own.
 pub(super) fn dims_alike(plan: &crate::plan::Plan, census: &crate::census::Census) -> bool {
     let own_look = |(site, node): (usize, exact_plan::NodesRow)| {
+        plan.count_shared_visits(1);
         crate::expr::dataset::block_handles(plan, site) == Ok(true)
             || can_disable(plan, site, &node)
                 && super::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "button")
                 && (!dims_disabled(plan, site, &node) || looks_at(plan, site).next().is_some())
     };
-    *plan.facts.dims_alike.get_or_init(|| {
-        census.fragment.is_none() && census.embed.is_none() && !plan.view_nodes().any(own_look)
-    })
+    let alike = &plan.facts.view.dims_alike;
+    census.fragment.is_none()
+        && census.embed.is_none()
+        && *alike.get_or_init(|| !plan.view_nodes().any(own_look))
 }
 
 pub(crate) fn control_paint(

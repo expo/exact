@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::control_emission::pick;
+use crate::output_measure::{Room, Workers};
 use exact_plan::RenderPolicy;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -44,8 +45,9 @@ pub(crate) struct Shared<'a> {
 }
 
 /// Whether a check can let each document go before it projects the next one. The steps after the
-/// projection read the documents only to publish them, except where a split or a page's policy
-/// can still refuse the app, and where equal scripts of a release decide which page logs input.
+/// projection read the documents only to publish them, except in two cases. The split of the
+/// published plan can fail, and equal scripts of a release decide which page logs input. A page
+/// policy reads only markup that the publisher wrote, so no app can make it fail.
 pub(crate) fn drops_documents(
     plan: &plan::Plan<'_>,
     options: &Build,
@@ -59,24 +61,28 @@ pub(crate) fn drops_documents(
         && !census.edit_only
         // The request renderer compares its first HTML with the published documents.
         && census.prepare_requests.is_none()
-        && !plan.facts.route_options.client_shell
-        && !plan.facts.replies.enabled()
         && !(census.sdui_document || census.split_regions || census.tx_split)
         && if census.data_regions {
             // Every failure of this split is one of the publisher, so only the published plan
-            // needs it.
-            census.unpublished
+            // needs it. A shell that the split leaves whole is emitted again in another form.
+            census.unpublished && !plan.facts.route_options.client_shell
         } else {
             !crate::tx_lazy::eligible_plan(plan, options, census)
         }
 }
 
+pub(crate) type Modules = BTreeMap<String, Arc<String>>;
+
 /// What projecting routes publishes, merged in route order.
 #[derive(Default)]
 pub(crate) struct Out {
+    /// The threads that project the documents.
+    pub(crate) workers: usize,
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub(crate) statuses: BTreeMap<String, u16>,
     pub(crate) request_keys: BTreeMap<String, tab_keys::Selection>,
+    /// The documents with `variable_address`, for the request renderer.
+    pub(crate) request_row_paths: BTreeSet<String>,
     pub(crate) tabs_by_document: BTreeMap<String, tab_keys::Script>,
     pub(crate) document_files: BTreeSet<String>,
     pub(crate) mask_retries: BTreeMap<String, projection::props::artwork::Retry>,
@@ -85,7 +91,11 @@ pub(crate) struct Out {
     pub(crate) control_needs: BTreeMap<String, control::Needs>,
     pub(crate) elements: BTreeMap<String, exact_diag::Range>,
     pub(crate) region_links: BTreeMap<String, Vec<String>>,
+    /// The place of each document's script in the document.
     pub(crate) activations: BTreeMap<String, Range<usize>>,
+    /// The scripts that stand outside their documents until the split moves them to modules. Most
+    /// documents of a client shell have the same one. `activations` has an empty range there.
+    pub(crate) modules: Modules,
     pub(crate) region_scripts: BTreeMap<String, regions::Document>,
     pub(crate) long_list_hints: BTreeMap<String, list_hint::Hint>,
     pub(crate) tx_docs: Vec<region_tx::TxDoc>,
@@ -197,8 +207,18 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
     let button_scheme =
         (scheme.is_none() && census.scheme_cookie.is_none()).then_some(census.edit_scheme);
+    if whole && button_scheme.is_some() && page.confirmation {
+        // Keep the system fallback local. A document rule would recolour the rest of the page.
+        layout_css.push_str(
+            r#":where(dialog[role=alertdialog][closedby=closerequest]:not([class],[style*=":"]"#,
+        );
+        if page.inherited_alert {
+            layout_css.push_str(",[data-exact-inherit]");
+        }
+        layout_css.push_str(")){color-scheme:light dark}");
+    }
     page.destructive_ink
-        .append_css(&mut layout_css, button_scheme);
+        .append_css(&mut layout_css, button_scheme, page.inherited_alert);
     sizing_titles_css(plan, &mut layout_css);
     layout_css.push_str(crate::option_lines::css(plan));
     let insets = census.local_insets
@@ -255,6 +275,39 @@ fn sizing_titles_css(plan: &plan::Plan<'_>, css: &mut String) {
     }
 }
 
+/// Projects the documents that this build or check wants.
+pub(crate) fn project_first(
+    shared: &Shared<'_>,
+    plan: &plan::Plan<'_>,
+    census: &mut census::Census,
+    workers: Workers,
+    alone: Alone<'_, '_>,
+    out: &mut Out,
+) -> Result<(), Box<Diagnostic>> {
+    let findings = census.findings.clone();
+    findings.before_documents(census, plan, shared.map, shared.app)?;
+    let docs = findings.select(shared.routes, shared.drops_documents);
+    findings.start(docs.len());
+    let workers = workers.min((docs.len() / 4).max(1), "pages");
+    if workers.count > 1 {
+        project_parallel(shared, plan, census, &docs, workers, out)?;
+    } else {
+        out.works(census, workers, None);
+        project(shared, plan, census, &docs, alone, out)?;
+    }
+    if docs.len() < shared.routes.len() {
+        findings.account(census, &mut out.local_sites);
+    }
+    if !shared.drops_documents
+        || !census.image_requests.is_empty()
+        || !out.early.is_empty()
+        || out.colds.values().any(|cold| cold.media)
+    {
+        findings.require_site();
+    }
+    Ok(())
+}
+
 pub(crate) fn project(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
@@ -288,10 +341,14 @@ pub(crate) fn project(
     };
     let whole = plan;
     let whole_local_actions = has_local_actions(whole, shared.base_live);
-    let selected = page_data::enabled(whole, shared).then(|| page_data::Selected::new(whole, docs));
-    let pages = (selected.iter())
-        .flat_map(|selected| selected.pages(whole, shared, census))
-        .collect::<Vec<_>>();
+    let selected = page_data::enabled(whole, shared)
+        .then(|| page_data::Selected::new(whole, docs, shared.routes.len()));
+    let pages = selected
+        .as_ref()
+        .map(|selected| selected.pages(whole, shared, census))
+        .unwrap_or_default();
+    // The different scripts in `Out::modules`.
+    let mut modules: Vec<Arc<String>> = Vec::new();
     let mut last_reader: Option<(Arc<String>, Arc<String>)> = None;
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
@@ -303,7 +360,26 @@ pub(crate) fn project(
         Vec::new()
     };
     let timed = || shared.edit_measure.then(edit_timing::start).flatten();
-    for (index, (url, file)) in docs.iter().enumerate() {
+    let findings = census.findings.clone();
+    let mut passed = (findings.may_retry && shared.drops_documents && shared.routes.len() > 1)
+        .then(|| {
+            [
+                provisional::Accounted::take(census, &mut out.local_sites),
+                Default::default(),
+            ]
+        });
+    let mut failed = None;
+    let mut began = false;
+    for (index, doc) in docs.iter().enumerate() {
+        if std::mem::take(&mut began) {
+            findings.finished();
+        }
+        if findings.ended() {
+            break;
+        }
+        began = true;
+        let (url, file) = doc;
+        census.refused_before = census.refused;
         OpenStage::Project(index + 1, docs.len()).report(options, census)?;
         census.css_sheet.next_doc();
         census.mode_css.clone_from(shared.control_mode_css);
@@ -318,7 +394,11 @@ pub(crate) fn project(
         let route = whole
             .route_pattern(url)
             .or_else(|| whole.route_index().fallback());
-        let own = route.and_then(|route| pages.get(route)?.as_ref());
+        let single = route.and_then(|route| selected.as_ref()?.single(whole, route));
+        let page = single.as_ref().map(|data| data.page(whole, shared, census));
+        let own = page
+            .as_ref()
+            .or_else(|| route.and_then(|route| pages.get(route)?.as_deref()));
         let plan = own.map_or(whole, |own| &own.plan);
         let live = own.map_or(shared.base_live, |own| own.live);
         let turn_candidate = own.map_or(shared.turn_candidate, |own| own.turn_candidate);
@@ -357,7 +437,8 @@ pub(crate) fn project(
         let mut page_icons = None;
         let mut share_url_reader = false;
         let mut undrawn = BTreeSet::new();
-        let (mut page, route_proof, route_draws, own_selection, tx_doc) = runner
+        let classes = census.css_sheet.enabled;
+        let projected = runner
             .and_then(|mut runner| {
                 if !readers.is_empty() {
                     let bake = markup::row::Bake::prepare(plan, &runner, std::mem::take(readers))
@@ -466,7 +547,9 @@ pub(crate) fn project(
                         .as_ref()
                         .is_some_and(|e| e.history != route_embed::HistoryMode::Document),
                 );
-                let development_view = shared.development_view && !census.native;
+                let development_view = shared.development_view
+                    && !census.native
+                    && census.uniform.as_ref().is_none_or(|paint| paint.routed());
                 let live_page = development_view || activates && base_live;
                 if live_page && !scrollers.is_empty() {
                     projection_plan.facts.scroll_keys =
@@ -518,13 +601,16 @@ pub(crate) fn project(
                     projection_plan.facts.tx_split = true;
                     projection_plan.facts.variable_address = shared.shells.contains(file)
                         || crate::url_inputs::in_view(&projection_plan);
+                    if census.prepare_requests.is_some() && projection_plan.facts.variable_address {
+                        out.request_row_paths.insert(file.clone());
+                    }
                     let arms = &*route_arms;
                     let (derives, has_reactive_each, has_cold_handlers) =
                         split_facts.get(arms).cloned().unwrap_or_else(|| {
                             let facts = (
                                 region_tx::constant_derives(&projection_plan, &runner),
                                 tx_opt::has_reactive_each(&projection_plan),
-                                tx_opt::has_cold_interactive_handlers(&projection_plan),
+                                tx_opt::cold_interactive_handler(&projection_plan).is_some(),
                             );
                             split_facts.insert(arms.clone(), facts.clone());
                             facts
@@ -556,7 +642,6 @@ pub(crate) fn project(
                 share_url_reader = can_share_url_reader && live_page;
                 let share_views =
                     shared.client_shell && census.data_regions && shared.routes.len() > 1;
-                let classes = census.css_sheet.enabled;
                 census.css_sheet.enabled &= !(share_url_reader || share_views);
                 let turned = std::mem::take(&mut census.local_turn);
                 let mut page = projection::project_plan(
@@ -570,7 +655,6 @@ pub(crate) fn project(
                         turn_candidate && (development_view || activates && snapshot.is_none()),
                     ),
                 )?;
-                census.css_sheet.enabled = classes;
                 // The app's data exempted it from the checks of a page without a script.
                 if own.is_some_and(|own| !own.live) && !census.local_turn {
                     admission::admit_static(plan, map, app, census)?;
@@ -630,7 +714,32 @@ pub(crate) fn project(
                     d.message = format!("Authored notfound route: {}", d.message);
                 }
                 d
-            })?;
+            });
+        census.css_sheet.enabled = classes;
+        let (mut page, route_proof, route_draws, own_selection, tx_doc) = match projected {
+            Ok(projected) => projected,
+            Err(d) => {
+                // The other documents can have mistakes of their own.
+                findings.failed(&d, doc);
+                census.fail_document(&mut failed, d);
+                continue;
+            }
+        };
+        let routed_paint = census.uniform.as_ref().is_some_and(|paint| paint.routed());
+        if census.uniform.is_some()
+            && !routed_paint
+            && !page.uniform_paint
+            && !census.refuses_document()
+        {
+            let mut finding = diagnostic::unsupported(
+                "The page has no visible fill for the Web Uniform trial",
+                "Include an eligible box in the page, or remove `renderer` from app.json",
+            );
+            finding.range = provenance::range(map, 0, app).ok();
+            findings.failed(&finding, doc);
+            census.fail_document(&mut failed, finding);
+            continue;
+        }
         crate::finish_edit(projecting, "project route", || {
             json!({
                 "route":url,"scratch_html":page.html.len(),"ranges":page.elements.len(),
@@ -716,6 +825,7 @@ pub(crate) fn project(
         if let Some(retry) = page.retry_masks().filter(|_| census.embed.is_none()) {
             out.mask_retries.insert(file.clone(), retry);
         }
+        findings.document(census, whole, map, app, doc)?;
         // A live picker paints the base table while the saved choice loads.
         // A scriptless sibling keeps the language declared for its static text.
         let picker = !page.activation.is_empty() && commands::selected(plan).locale;
@@ -725,7 +835,7 @@ pub(crate) fn project(
         };
         // Group the finished scripts. Control hooks and launch code can differ by route.
         // A page of a data split without a module of its own can still wait for input.
-        let drops = shared.drops_documents && (page.activation_module || !census.data_regions);
+        let drops = shared.drops_documents && crate::activation_cache::drops_script(&page, census);
         if !page.activation.is_empty() && census.defer_activation() && !drops {
             out.development_scripts
                 .entry(std::mem::take(&mut page.activation))
@@ -753,6 +863,13 @@ pub(crate) fn project(
             }
         }
         page.boot.widget_press = out.tabs_by_document.get(file).is_some_and(|s| s.press);
+        // Resolve shared scripts alongside the documents that choose their classes.
+        let module = (!drops
+            && page.activation_module
+            && shared.routes.len() > 1
+            && (census.shell_codec.is_some() || !shared.client_shell))
+            .then(|| std::mem::take(&mut page.activation));
+        let mut paint_tail = String::new();
         let html = if drops {
             // `project_again` still asks whether two documents have the same script.
             let script = page.activation_module && !page.activation.is_empty();
@@ -774,6 +891,25 @@ pub(crate) fn project(
                 page.boot.pattern = pattern_shell;
                 census.boots.insert(file.clone(), page.boot);
             }
+            if let Some(paint) = census
+                .uniform
+                .as_ref()
+                .filter(|_| page.uniform_paint || routed_paint && page.turns)
+            {
+                let (head, script) = paint.assets(&mut out.files, page.initial_uniform_owner);
+                page.host_head.push_str(&head);
+                if routed_paint {
+                    // Keep the route's import map ahead of module scripts.
+                    page.fixed_script = true;
+                    paint_tail = script;
+                } else {
+                    page.host_head.push_str(&script);
+                }
+            }
+            if let Some(path) = census.inspector.as_ref().and_then(|i| i.positions()) {
+                page.host_head
+                    .push_str(&format!(r#"<meta name="exact-sites" content="{path}">"#));
+            }
             output::open_document(
                 shared.title,
                 lang,
@@ -783,13 +919,25 @@ pub(crate) fn project(
                 editable_sheet,
             )
         };
+        let inline = page.activation.len();
+        if let Some(module) = module {
+            let same = modules
+                .iter()
+                .find(|known| Arc::ptr_eq(known, &module) || **known == module);
+            let module = same.cloned().unwrap_or_else(|| {
+                modules.push(module.clone());
+                module
+            });
+            out.modules.insert(file.clone(), module.clone());
+            page.activation = module;
+        }
 
         if !options.development && options.fragment.is_none() && snapshot.is_none() {
             let mut record = native_route::RouteRecord::new(
                 url.clone(),
                 file.clone(),
                 route_proof,
-                route_draws,
+                route_draws || page.uniform_paint,
                 window_mode::enabled(plan)
                     .then_some("window mode")
                     .or_else(|| crate::dial::enabled(plan).then_some("run-time dial")),
@@ -827,7 +975,7 @@ pub(crate) fn project(
         }
         if (page.activation_module || shared.cache_session) && !page.activation.is_empty() {
             out.activations
-                .insert(file.clone(), html.len() - page.activation.len()..html.len());
+                .insert(file.clone(), html.len() - inline..html.len());
             if page.activation_module {
                 page.cold.deferred = page.boot.startup.is_some();
                 out.colds.insert(file.clone(), page.cold);
@@ -878,11 +1026,34 @@ pub(crate) fn project(
         if census.embed.is_none() {
             out.document_files.insert(file.clone());
         }
-        out.files.insert(file.clone(), html.into_bytes());
+        let mut html = html.into_bytes();
+        html.extend_from_slice(paint_tail.as_bytes());
+        out.files.insert(file.clone(), html);
+        if let Some([records, refused]) = &mut passed {
+            let own = provisional::Accounted::take(census, &mut out.local_sites);
+            let records = match census.refuses_document() {
+                true => refused,
+                false => records,
+            };
+            records.include(&own);
+        }
         if drops && plan.nodes.len() > build_prepare::LARGE_PLAN {
             // The allocator would keep the most that each worker ever used.
             exact_op::memory::release();
         }
+    }
+    if began {
+        findings.finished();
+    }
+    // After the documents, any refusal counts.
+    census.refused_before = 0;
+    if let Some(d) = failed {
+        return Err(d);
+    }
+    if let Some([mut records, refused]) = passed {
+        findings.save(&records);
+        records.include(&refused);
+        records.restore(census, &mut out.local_sites);
     }
     Ok(())
 }
@@ -893,17 +1064,13 @@ pub(crate) fn project_early(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
-    threads: usize,
+    workers: Workers,
     snapshot: Option<&snapshot::Snapshot>,
     without_drawing: Option<&plan::Plan<'_>>,
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
     if let Some(inspector) = census.inspector.take() {
-        inspector.publish(
-            &mut out.files,
-            std::mem::take(&mut out.development_scripts),
-            plan.facts.replies.enabled(),
-        );
+        inspector.publish(&mut out.files, std::mem::take(&mut out.development_scripts));
     }
     out.finish_styles(census);
     let mut early = std::mem::take(&mut out.early);
@@ -931,8 +1098,8 @@ pub(crate) fn project_early(
     census.keeps_early = true;
     census.css_sheet.resume();
     let mut again = Out::default();
-    if threads > 1 {
-        project_parallel(shared, plan, census, &routes, threads, &mut again)?;
+    if workers.count > 1 {
+        project_parallel(shared, plan, census, &routes, workers, &mut again)?;
     } else {
         let alone = Alone {
             snapshot,
@@ -961,6 +1128,7 @@ pub(crate) fn project_again(
     without_drawing: Option<&plan::Plan<'_>>,
     files: &mut BTreeMap<String, Vec<u8>>,
     activations: &mut BTreeMap<String, Range<usize>>,
+    modules: &mut Modules,
 ) -> Result<(), Box<Diagnostic>> {
     if !census.cold_documents.values().any(|cold| cold.media) {
         return Ok(());
@@ -977,10 +1145,13 @@ pub(crate) fn project_again(
         colds.push(*cold);
     }
     for (docs, colds) in routes.into_values() {
-        let agree = |files: &BTreeMap<_, Vec<u8>>, activations: &BTreeMap<_, Range<usize>>| {
+        let agree = |files: &BTreeMap<_, Vec<u8>>,
+                     activations: &BTreeMap<_, Range<usize>>,
+                     modules: &Modules| {
             let mut scripts = docs.iter().map(|(_, file)| {
                 let range = activations.get(file)?;
-                Some(&files[file][range.clone()])
+                let module = modules.get(file).map(|script| script.as_bytes());
+                Some(module.unwrap_or_else(|| &files[file][range.clone()]))
             });
             let first = scripts.next().flatten();
             scripts.all(|script| script == first)
@@ -993,7 +1164,7 @@ pub(crate) fn project_again(
         let choices = colds.iter().any(|cold| cold.choice_reader);
         let frames = colds.iter().any(|cold| cold.frames);
         for (logged, wanted) in [(true, logged), (false, frames)] {
-            if !wanted || agree(files, activations) {
+            if !wanted || agree(files, activations, modules) {
                 continue;
             }
             census.shared_log = logged.then_some(choices);
@@ -1012,10 +1183,13 @@ pub(crate) fn project_again(
                 &mut out.region_scripts,
                 &mut out.activations,
                 &mut census.boots,
+                census.shell_codec.is_none().then_some(&mut out.modules),
             );
-            if agree(&out.files, &out.activations) == logged {
+            if agree(&out.files, &out.activations, &out.modules) == logged {
+                forget_scripts(&out.files, activations, modules);
                 files.extend(out.files);
                 activations.extend(out.activations);
+                modules.extend(out.modules);
                 census.cold_documents.extend(out.colds);
             }
         }
@@ -1026,13 +1200,13 @@ pub(crate) fn project_again(
 }
 
 /// Only independent documents can run on different threads.
-pub(crate) fn threads(
+pub(crate) fn workers(
     plan: &plan::Plan<'_>,
     census: &census::Census,
     shared: &Shared<'_>,
-    readers_empty: bool,
-    snapshot: bool,
-) -> usize {
+    alone: &Alone<'_, '_>,
+) -> Workers {
+    let one = |limit| Workers { count: 1, limit };
     // The seeds that rebuild routing state count it in the publication's own cells.
     #[cfg(test)]
     if census.publication_work.rebuild_router
@@ -1042,28 +1216,31 @@ pub(crate) fn threads(
         || census.scan_route_patterns
         || census.omit.is_some()
     {
-        return 1;
+        return one("test");
     }
-    let sequential = shared.routes.len() < 16
-        || shared.edit_measure
-        || shared.options.development && !census.shares_view()
-        || shared.options.fragment.is_some()
-        || census.embed.is_some()
-        || snapshot
-        || !readers_empty
-        || census.edit_scripts.is_some()
-        || census.paint.is_some()
-        || census.shadow_edit.is_some()
-        || census.shared_region_url
-        || census.data_regions
-        || plan.facts.drawings.enabled()
-        || shared.viewport_meta.is_err();
-    if sequential {
-        return 1;
+    let own_views = shared.options.development && !census.shares_view();
+    let sequential = [
+        (shared.routes.len() < 16, "pages"),
+        (shared.options.fragment.is_some(), "fragment"),
+        (census.embed.is_some(), "embed"),
+        (shared.edit_measure, "edit_measure"),
+        (own_views, "development_views"),
+        (census.edit_scripts.is_some(), "script_edit"),
+        (census.paint.is_some(), "paint_edit"),
+        (census.shadow_edit.is_some(), "shadow_edit"),
+        (alone.snapshot.is_some(), "snapshot"),
+        (!alone.readers.is_empty(), "row_readers"),
+        (census.shared_region_url, "shared_address"),
+        (census.data_regions, "data_regions"),
+        (plan.facts.drawings.enabled(), "drawings"),
+        (shared.viewport_meta.is_err(), "viewport"),
+    ];
+    if let Some((_, limit)) = sequential.into_iter().find(|(holds, _)| *holds) {
+        return one(limit);
     }
     census
         .projection_workers(plan.nodes.len())
-        .min(shared.routes.len() / 4)
+        .min(shared.routes.len() / 4, "pages")
 }
 
 /// The stack of a projection thread: Rust's 2 MiB default, or more when `RUST_MIN_STACK`
@@ -1075,19 +1252,25 @@ fn projection_stack() -> usize {
     asked.unwrap_or(0).max(2 << 20)
 }
 
-/// Projects the routes on `threads` threads, each over a contiguous run of routes.
+/// Projects the routes on several threads, each over a contiguous run of routes.
 pub(crate) fn project_parallel(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
     routes: &[(String, String)],
-    threads: usize,
+    mut workers: Workers,
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
     // The first development document supplies the sites and inspector for every script.
     let first = usize::from(shared.options.development);
+    let mut failed = None;
+    // The check of a release starts all workers at once. A published release keeps two: where a
+    // page covers another, the script of a worker's first pages can differ from the later ones,
+    // and the files must not depend on the free memory.
+    let mut grown = census.check_only.then_some(0);
     if first != 0 {
-        let mut project_run = |docs, census: &mut census::Census| {
+        let before = exact_diag::memory::bytes();
+        let project_run = |docs, census: &mut census::Census, out: &mut Out| {
             let alone = Alone {
                 snapshot: None,
                 without_drawing: None,
@@ -1095,11 +1278,39 @@ pub(crate) fn project_parallel(
             };
             project(shared, plan, census, docs, alone, out)
         };
-        project_run(&routes[..first], census)?;
-        if census.inspector.is_none() {
-            return project_run(&routes[first..], census);
+        if let Err(d) = project_run(&routes[..first], census, out) {
+            census.fail_document(&mut failed, d);
         }
+        if census.inspector.is_none() {
+            let alone = Workers {
+                count: 1,
+                limit: "inspector",
+            };
+            out.works(census, alone, None);
+            if let Err(d) = project_run(&routes[first..], census, out) {
+                census.fail_document(&mut failed, d);
+            }
+            return failed.map_or(Ok(()), Err);
+        }
+        grown = exact_diag::memory::bytes()
+            .zip(before)
+            .map(|(now, before)| now.saturating_sub(before));
     }
+    let room = grown
+        .filter(|_| workers.limit == "memory")
+        .and_then(|grown| Room::measure(grown, plan.nodes.len()));
+    #[cfg(test)]
+    let room = room.map(|room| Room {
+        free: census.publication_work.free_memory.unwrap_or(room.free),
+        ..room
+    });
+    if let Some(room) = room {
+        workers = census
+            .workers()
+            .min((routes.len() / 4).max(1), "pages")
+            .min(room.workers(), "memory");
+    }
+    out.works(census, workers, room);
     let routes = &routes[first..];
     let facts = plan.facts.worker();
     let (inspector, sites) = (&census.inspector, &census.sites);
@@ -1113,12 +1324,16 @@ pub(crate) fn project_parallel(
         .checked(plan);
     #[cfg(all(test, debug_assertions))]
     let work = &census.publication_work.routing;
-    let chunk = routes.len().div_ceil(threads);
+    // Of almost equal length, so that each worker has one.
+    let start = |run| run * routes.len() / workers.count;
+    let runs = (0..workers.count).map(|run| start(run)..start(run + 1));
+    let runs: Vec<_> = runs.filter(|run| !run.is_empty()).collect();
     let stack = projection_stack();
     let results = std::thread::scope(|scope| {
-        let handles = routes
-            .chunks(chunk)
-            .map(|docs| {
+        let handles = runs
+            .iter()
+            .map(|run| {
+                let docs = &routes[run.clone()];
                 let (routing, checked_locations) = (&routing, &checked_locations);
                 let (facts, worker_census) = (&facts, &worker_census);
                 let worker = std::thread::Builder::new().stack_size(stack);
@@ -1154,8 +1369,8 @@ pub(crate) fn project_parallel(
                         readers: &mut Default::default(),
                     };
                     let mut part = Out::default();
-                    project(shared, &plan, &mut census, docs, alone, &mut part)?;
-                    Ok((part, census.into_worker_delta()))
+                    let projected = project(shared, &plan, &mut census, docs, alone, &mut part);
+                    (projected, part, census.into_worker_delta())
                 };
                 let handle = worker.spawn_scoped(scope, run);
                 handle.expect("a route projection thread starts")
@@ -1164,20 +1379,56 @@ pub(crate) fn project_parallel(
         handles
             .into_iter()
             .map(|handle| handle.join().expect("a route projection thread panicked"))
-            .collect::<Vec<Result<_, Box<Diagnostic>>>>()
+            .collect::<Vec<_>>()
     });
+    #[cfg(test)]
+    let results = census.publication_work.route_results.of(results);
     drop(worker_census);
     #[cfg(feature = "worker-counts")]
     census.jobs.record("project", results.len());
-    for (index, result) in results.into_iter().enumerate() {
-        let (part, delta) = result?;
-        census.merge_worker(delta, first + index * chunk);
+    for (run, (projected, part, delta)) in runs.iter().zip(results) {
+        census.merge_worker(delta, first + run.start);
         out.merge(part);
+        if let Err(d) = projected {
+            census.fail_document(&mut failed, d);
+        }
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
+}
+
+/// Before `pages` replace earlier ones. A page projected again can have no script left, as when the
+/// app is refused.
+fn forget_scripts(
+    pages: &BTreeMap<String, Vec<u8>>,
+    activations: &mut BTreeMap<String, Range<usize>>,
+    modules: &mut Modules,
+) {
+    for file in pages.keys() {
+        activations.remove(file);
+        modules.remove(file);
+    }
 }
 
 impl Out {
+    /// Notes how many workers project the documents, and reports why it is not more.
+    fn works(&mut self, census: &census::Census, workers: Workers, room: Option<Room>) {
+        self.workers = workers.count;
+        // The few pages that are projected again would hide the number for the site.
+        if census.keeps_early {
+            return;
+        }
+        if !census.jobs.progress && !contract_syntax::progress::asked() {
+            return;
+        }
+        let Workers { count, limit } = workers;
+        let mut row = format!(r#""workers":{count},"limited_by":"{limit}""#);
+        if let Some(Room { document, free }) = room {
+            let (document, free) = (document >> 20, free >> 20);
+            row += &format!(r#","document_mib":{document},"free_mib":{free}"#);
+        }
+        contract_syntax::progress::write(&row);
+    }
+
     fn finish_styles(&mut self, census: &mut census::Census) {
         census.css_sheet.finalize_files(
             &self.document_files,
@@ -1185,13 +1436,16 @@ impl Out {
             &mut self.region_scripts,
             &mut self.activations,
             &mut census.boots,
+            census.shell_codec.is_none().then_some(&mut self.modules),
         );
     }
 
     fn merge(&mut self, part: Self) {
+        forget_scripts(&part.files, &mut self.activations, &mut self.modules);
         self.files.extend(part.files);
         self.statuses.extend(part.statuses);
         self.request_keys.extend(part.request_keys);
+        self.request_row_paths.extend(part.request_row_paths);
         self.tabs_by_document.extend(part.tabs_by_document);
         self.document_files.extend(part.document_files);
         self.mask_retries.extend(part.mask_retries);
@@ -1201,6 +1455,7 @@ impl Out {
         self.elements.extend(part.elements);
         self.region_links.extend(part.region_links);
         self.activations.extend(part.activations);
+        self.modules.extend(part.modules);
         self.region_scripts.extend(part.region_scripts);
         self.long_list_hints.extend(part.long_list_hints);
         self.tx_docs.extend(part.tx_docs);
@@ -1218,3 +1473,7 @@ impl Out {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "projection_workers_tests.rs"]
+mod workers_tests;

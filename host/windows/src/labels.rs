@@ -800,7 +800,7 @@ impl Labels {
         }
         #[cfg(feature = "forms")]
         let rules = match &nested {
-            Some(runs) if !hidden => lines::rules(&layout, label, runs)?,
+            Some(runs) if !hidden => lines::rules(&self.measure, &layout, label, runs)?,
             _ => Vec::new(),
         };
         // The brush of a run holds its own opacity.
@@ -841,11 +841,17 @@ impl Labels {
                 edges.bottom = edges.bottom.max(bottom);
                 edges.left = edges.left.max(left);
             }
+            // A clamp changes the layout height from which DirectWrite measures bottom overhang.
+            let bottom = if style.clamp > 0 {
+                (layout.GetMaxHeight() + edges.bottom) * sy - rect.h as f32
+            } else {
+                edges.bottom * sy
+            };
             let edge = |v: f32| -(v.ceil() as i32) - 2;
             let ink = rect.inset([
                 edge(edges.top * sy + above),
                 edge((edges.right + shift - spare) * sx),
-                edge(edges.bottom * sy - above),
+                edge(bottom - above),
                 edge(edges.left * sx),
             ]);
             let whole = ink.intersect(Rect {
@@ -1310,6 +1316,16 @@ impl Native for Labels {
     #[cfg(feature = "scales")]
     fn set_grid(&mut self, grid: Grid) {
         self.grid = grid;
+    }
+
+    #[cfg(feature = "scales")]
+    fn trims_layers(&self) -> bool {
+        // Selection covers use positions in the original layer.
+        #[cfg(all(feature = "pointers", feature = "copy-text"))]
+        if self.selection.is_some() {
+            return false;
+        }
+        !self.composes()
     }
 
     #[cfg(all(windows, feature = "uniform"))]

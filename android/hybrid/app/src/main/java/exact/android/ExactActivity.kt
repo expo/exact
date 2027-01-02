@@ -154,7 +154,7 @@ open class ExactActivity : IconActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (UNIFORM) scene.uniform.prepare(codeCacheDir)
+        if (UNIFORM) scene.uniform.prepare(codeCacheDir) { splashExit.covers }
         val appHost = application as? ExactAppHost
         if (OWNS_APP && appHost == null) {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }
@@ -295,9 +295,11 @@ open class ExactActivity : IconActivity() {
                 themeState.bootSession(h, bootPalette)
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
+                // The requests start the worker, which then needs its sockets.
+                if (ACTOR_SOCKETS) installActorSockets(h)
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
                 if (LIBRARY_HTTP) installLibraryHttp(h, applicationContext)
-                if (LIBRARY_SOCKETS) installLibrarySockets(h, applicationContext)
+                if (LIBRARY_SOCKETS) installLibrarySockets(h)
                 if (LIBRARY_SERVICES && !owner.isClosed()) {
                     libraryServices = installLibraryServices(h, this@ExactActivity)
                 }
@@ -548,6 +550,8 @@ open class ExactActivity : IconActivity() {
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
+            // Only an activity that Android starts anew in a task of its own is sure to have one.
+            splashExit.covers = isTaskRoot && savedInstanceState == null
             hideLateSplash(window, splashExit)
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView
@@ -1201,9 +1205,11 @@ open class ExactActivity : IconActivity() {
                                     }, { id, anchor, edge ->
                                         val fields = fields(id)
                                         fields.inOrder(id) { fields?.selectRange(id, anchor, edge) }
-                                    }, { id, blur ->
+                                    }, { id, kind ->
+                                        val blur = kind == 4
                                         val own = if (NATIVE_SLOTS) scene.slotOf(id)?.canvas else null
-                                        fields(id).moveFocus(own ?: if (sheet) sheetCanvas else canvasView, id, blur)
+                                        val target = own ?: if (sheet) sheetCanvas else canvasView
+                                        fields(id).moveFocus(target, id, blur, CHOICE_KEYS && kind == CHOICE_FOCUS)
                                         // Without an id it takes the focus from any element.
                                         if (NATIVE_SLOTS && id == 0) scene.eachSlot { it.fields.moveFocus(it.canvas, id, blur) }
                                     }, { id, words ->

@@ -92,7 +92,7 @@ with `--fragment`, `--embed` or `--agent-manifest`.
 
 The manifest supplies `name` and optional `lang`. The initial `<html lang>`
 defaults to the base `strings` table's locale, or `en` without tables. A live
-page with a `setLocale` picker always starts in the base language. A
+page with a `setLocale` picker uses the selected table’s language. A
 right-to-left base adds `dir="rtl"` even when the manifest overrides its
 language tag. A generated 404 page uses `lang` or `en` and omits `dir`.
 The compiler also requires its normal `app.id` and `app.name`. The document
@@ -181,6 +181,8 @@ restarts the settle from the displayed height with zero velocity. [CSS Transitio
 
 Each flag can appear at most once, and option values cannot start with `-`.
 Builds without `--dev` are already release builds, so `--release` is refused.
+The app and output paths must be UTF-8. The build refuses another path by name
+(`web.usage`) before it writes anything.
 
 | Flag | Default / requirement | What it does |
 | --- | --- | --- |
@@ -348,7 +350,8 @@ reads and the origin of `index.js` if the app has several languages, a shader or
 game, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
 such as one with a `gesture` or a game with sound. On another origin than the page,
 every game needs `'wasm-unsafe-eval'` and `worker-src blob: https://cdn.example`,
-because its worker has the policy of the page. If the game loads a `.glb` file that
+because its worker has the policy of the page. A canvas of `web_drawers` needs
+`'wasm-unsafe-eval'` and `worker-src blob:` on any origin. If the game loads a `.glb` file that
 a person chooses, add `blob:` to `connect-src`.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
@@ -436,8 +439,10 @@ and the count stays at **2 Dinge**. A page showing English skips this
 download.
 
 For an app with translations, `exact dev web` serves one file per language,
-including the base language. A page also takes edits to its base language
-because it supplies missing translations. You can reword a plural form if
+including the base language. Your browser loads only the chosen file. That
+file includes the base text for each missing key. A wording edit sends a
+new copy if it changes a message in that file. On reload, the browser
+revalidates the file and reuses its copy if the contents match. You can reword a plural form if
 you keep the same placeholders and rules for choosing the form.
 
 Adding or removing a key or language, changing a placeholder or changing
@@ -617,7 +622,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.rust-bake-reply` | Answer each query with exactly one plan value. Arguments and replies are bounded at 16 MiB. |
 | `web.rust-bake-history` | Answer the same query with the same reply every time. The build asks a fresh instance and a retained one and refuses when their replies differ. |
 | `web.rust-module` | Fix the Rust source that the message names, or the type of its arguments or answer. The build compiles it to WebAssembly for the page. |
-| `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
+| `web.usage` | Use `exact --static-web build APP --out DIRECTORY`, with UTF-8 paths. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
 | `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. An app with route guards can list a route unless a rule in the message blocks the split. Cookie sign-in, browser sign-in and server-driven views are such rules. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
@@ -833,8 +838,10 @@ result is finite. State always stays.
 In a release with two or more languages and at least 4 KB of base texts, the
 [texts of a view](../docs/site/pages/contract.md#translated-text) load with it,
 in the language of the page. Texts that several views read can load at the
-start. An app that keeps one script, and a page that a server renders, keep the
-whole base table in it.
+start. A standalone app with one script uses the same 4,096-byte threshold,
+counting the keys and base texts the app uses. It loads the chosen language
+from `exact-texts/<locale>.json` before drawing. Smaller tables stay in the
+script unless the server renders the page with answers.
 
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The
@@ -859,18 +866,25 @@ named by its contents. Let browsers keep it for a year with
 not download it again. Send the file as the build wrote it: the page names its
 integrity, and the browser refuses a changed file.
 
-`exact dev web` splits the same shells, and its first page leaves out the same
-views. A save that changes only views with files of their own, none of which the
-open page has loaded, leaves the page alone: state, typed text and scroll
-position stay, and the next visit draws the saved view. For example, with
-`/scores` open, you can add the marked line to the help page before it and keep
-what you are doing, if each view has a file of its own:
+`exact dev web` splits the same shells. If a save changes only view files the
+open page hasn't loaded, the page keeps its state, typed text and scroll
+position. The next visit draws the saved view.
+
+For example, suppose Help and Scores each have a file and you've opened only
+`/scores`. The route `help "/help" ?keys: string = "" render=client` shows
+keyboard shortcuts at `/help?keys=yes`. Add the marked line and save. The score
+stays on screen.
 
 ```text
+derive page = top(nav).name
+derive showKeys = searchParam(top(nav), "keys") == "yes"
+// In the view
 if page == "help":
   column:
     text "Press Bump to count"
-    text "Press Reset to start again" padding=4   # the new line
+    if showKeys:
+      text "B adds a point"
+      text "R resets the score" padding=4   // Add this line.
 if page == "scores":
   column:
     text `Score ${score}`
@@ -881,11 +895,27 @@ first script, such as state, an action, the navigation around the views, a view
 too small for a file of its own or one in the `else` of a test for a route. To
 give that view a file, name its route in an `if` or `elif`. The page also reloads
 if the edited view is the first to use something that the first script must bring,
-such as the first text field of the app. Elements are numbered through the whole
-app, and each view has free numbers for new ones. An edit that uses up the free
-numbers of a view gives it more and renumbers the views after it in the source, so
-a page that has loaded one of them reloads once. An app whose views were too small
+such as the first text field of the app.
+
+Elements are numbered through the whole app. In development each view has spare
+numbers for new elements. Edits before, inside and after `if showKeys` use the
+same numbers reserved for Help. This also works when a screen in an `outlet`
+reads the flag through `inject`. A child route keeps its own spare numbers.
+If a view outgrows its space, the views after it get new numbers and a page
+that has loaded one of them reloads once. An app whose views were too small
 to split when `exact dev` started keeps one script until you restart it.
+
+The browser can keep a private copy of a public script at
+`/regions/<digest>.js`. The development server sends
+`Cache-Control: private, no-cache` and an `ETag` after checking the file's
+SHA-256 against its name. On a repeat request it checks access and the file
+again. A matching `If-None-Match` gets a `304` with no body. Editing a view
+gives its script a new URL. The page still supplies integrity hashes.
+
+This applies only to whole scripts on the main development origin without
+a query string. Documents, live updates, inspector tables, scripts on the
+separate preview origin and scripts without a matching digest keep
+`Cache-Control: no-store`. Language files have their own revalidation rule.
 
 In the output of `exact --static-web build APP --out dist --json`,
 `result.route_loading.separate` lists the routes whose views load on first
@@ -983,6 +1013,28 @@ For a page with buttons, state or mutations, call `request::render_interactive` 
 returns the page with its scripts and the answers. The browser keeps the elements on screen and
 fetches none of those answers again until a `refresh`.
 
+To select a language before the first read, pass a `request::Target` in place of the path.
+Give the host’s preferred tags in order. For example, a request for Austrian German with
+English as a second choice can use
+
+```rust
+let target = request::Target { url: "/products/7", languages: &["de-AT", "en"] };
+let answer = request::render_interactive(&server, target, limits, fetch);
+```
+
+The server tries `de-AT`, then `de`, then `en`, and falls back to the base table.
+The browser starts in the language the server selected. Without a picker,
+the base table keeps the document language set by `app.json`.
+
+A path alone uses the base table on the server and leaves the choice to the browser.
+If the browser chooses another language, the page hides the base text until the
+translation arrives. Otherwise the answer stays visible while the file loads.
+
+Publish the server and its static files together. The browser accepts only
+translations from the build that produced the page.
+If the opening translation file is missing or belongs to a different build,
+the page keeps its server-rendered text visible. Reload to try the current build.
+
 For a resource with `origin serving`, call `request::prepare_at(app, "https://shop.example")`
 instead. A source at `/api/item` then gives the callback `https://shop.example/api/item`.
 For public app sources use `request::prepare_public_at(app, &["lookup"], "https://shop.example")`.
@@ -997,11 +1049,77 @@ the browser resolves the path against the page's own origin.
 Run `exact check web` before starting the server. For `render=request`, it checks whether
 the request renderer can prepare the release page. You can run the check before choosing a
 deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
-send the settled page with its scripts. The browser runs commands such as
-`scrollBy` and `scrollIntoView` and delivers `resize` and `intersect` events after activation.
+send the settled page with its scripts.
+
+Preparation can refuse one route and keep the others, such as a page that needs a package operation
+that only the browser can run. Every `render=request` route of an app with a sign-in is refused. Each
+request for a refused route gets a page titled “500” in the app’s language. The English
+fallback reads “This route cannot be served”. A parameter or a reply can
+also lead to a view that the server cannot render, such as `link href=item.link` with an address that
+no route matches. That request gets the same page in the language selected for the
+request when a translation is available. Other addresses of the route still render.
+
+For both, the renderer writes one line to standard error, with the route pattern, the place in the
+app if it is known, and the code of the [refusal](#refusals):
+
+```text
+Cannot serve /products/:id: shop/app.contract:31:14: web.static-required
+```
+
+When there is no declaration to point to, the line names the root component.
+An unhandled read failure or an exceeded work or byte limit returns 502. A render that
+runs out of time returns 504. Both send a short page in the app's selected language
+when a translation is available, with English as the fallback. The log identifies the
+resource when a read caused the error. For example, if the shop page reads stock
+without checking `failed(shelf)`, a failed GET can produce this line.
+
+```text
+Cannot serve /products/:id: 502 in 34 ms: resource shelf: shop/app.contract:22:3: The view did not handle a failed resource
+```
+
+The line omits parameter values, query strings, headers and replies.
+For a 500 refused at preparation, the reason follows the code. For other 500s only `answer.refusal`
+has the reason, because it can quote the parameter or the reply. Keep `answer.refusal` out of the
+response, and log it only where such values may be stored. To serve the published pages of the routes
+refused at preparation instead, identify them at startup:
+
+```rust
+for (route, why) in server.refusals() {
+    eprintln!("{route} has no request page: {why}");
+}
+```
+
+The list covers `render_interactive` and `render_public`.
+
+The server runs no action, so a button on the page can use any
+[host command that works on the web](../docs/site/pages/contract-grammar.md#host-commands), such as
+`share`, `openURL` or `scrollIntoView`. The browser also delivers `resize` and `intersect` events
+after activation. This page has two buttons beside an answer that the server fetches:
+
+```contract
+routes nav:
+  shop "/" render=build
+  product "/products/:id" render=request
+
+type Product = { name: string }
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+
+component App:
+  resource item = product(top(nav).params.id) when top(nav).name == "product" as shape Product else empty()
+  action shareItem:
+    share(title=item.name, url=`/products/${top(nav).params.id}`)
+  action help:
+    openURL("https://shop.example/help")
+  view:
+    column:
+      text item.name role="heading" aria-level=1
+      button "Share" press=shareItem
+      button "Help" press=help
+```
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
-- For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
+- For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Never send `answer.refusal` or `answer.failures`. They are for the server and can quote a parameter or a reply. For `None`, use the published route, including the shell for a guard that needs browser state.
 - An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
 - If a reply fails, does not decode or has another shape, the interactive document holds only its status or the kind of failure. It adds `code` and `reason` when the app reads `failure(resource)`.
 - A rendered page gives `failure(resource).message` a text for an HTTP status, such as `stock: HTTP 503 from https://shop.example`. That text has the declared origin of the source. For any other failed reply the message is empty, because its text can name addresses inside your network: show a text of your own for `code`, as in `failed(shelf) ? "Ask in the shop" : ...`. `answer.failures` has the full text for your log, such as `shelf: Connection refused (os error 111)`.
@@ -1022,13 +1140,23 @@ Run this in the [public read fixture](tests/request-public/app.contract) or in y
 exact build web --release --out dist --request-server --public-source lookup --json
 ```
 
+The standalone builder accepts the same export flags. Run this from the checkout to build the fixture.
+
+```sh
+exact --static-web build web/tests/request-public --out dist --request-server --public-source lookup --json
+```
+
 Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
 any function you leave out. You can omit the flag even when the browser handles every read.
 
-Use UTF-8 paths for the app and output directories. Each build creates its own private file beside
-`dist`, even when two builds produce identical bytes. Copy `dist` and the file at
-`result.request_server.path` from the same build to the host. Serve only `dist`. Keep the file
-private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to
+Copy `dist` and both private files from the same build. Serve only `dist`.
+Keep `result.request_server.path` and `result.request_server.places` together outside
+the public directory. If you rename the first file to `server.json`, rename the second
+to `server.places`. The server reads the second file on the first refusal and keeps the
+result until restart. If the file is missing or its digest differs, the log says
+`source locations unavailable` until you restart the server with the matching file.
+
+Set `REQUEST_SHA256` in trusted deployment configuration to
 `result.request_server.sha256` from the build. Taking the digest from the deployed file would let
 someone who replaces it change the list of public sources too.
 
@@ -1065,10 +1193,18 @@ when the build splits data or loads routes on demand, including in a client shel
 controls alone has no reads to answer. Omit `--request-server` for that split. Export requires at least
 one interactive `render=request` route whose published script can read answers from the document.
 
+For a canvas such as `canvas surface=bar(item.price) width=120 height=40 aria-label="Price"`,
+the private file carries the drawer layout and address. Serve the entire `dist/drawers/` directory
+with the page. Use the recorded policy so the browser can start the worker and run WebAssembly.
+If an older policy blocks `web_drawers`, rebuild the publication and private file together.
+
 The server preserves each document's keyboard controls, motion settings, media players, module
 views and viewport styles. The browser still runs the published scripts. If a request needs a
-browser-only package operation, the build names it. Export also refuses live Markdown, text fields
-with `atoms`, event streams, server-driven surfaces, games and drawing surfaces. For these sites,
+browser-only package operation, the build names it. A client route can use a `textarea` with
+`markup="markdown"`, `atoms` or both. Put it in a branch such as `if route.name == "compose":`
+so the build can tell that no request route displays it. Export refuses editors a request route
+can display. It also refuses live Markdown readers, event streams, server-driven surfaces
+and games anywhere in the app. For these sites,
 serve the published page or use `prepare_public` with the app directory where it supports the route.
 
 #### Answer `app.ts` reads from the server
@@ -1113,7 +1249,7 @@ Name only `lookup` in `prepare_public`. On `/details/7`, the document shows the 
 
 The page beneath the requested one reads its resources too. Give a package read in its component a gate on the route, such as `when top(nav).name == "list"`. Buttons and other actions can use package operations anywhere, because the server runs no action.
 
-If a page needs a package operation, `answer.refusal` names the operation with its route or address, and your resolver is not asked in that wave. If an answer of your resolver opens the gate, the refusal follows that answer. Other routes still render. Log the refusal and serve the published shell or your own error page. Keep the diagnostic out of the response.
+If a page needs a package operation, `answer.refusal` names the operation with its route or address, and your resolver is not asked in that wave. If an answer of your resolver opens the gate, the refusal follows that answer. Other routes still render. Serve the page of the answer, the published shell or your own error page. Keep the refusal out of the response.
 
 ### URL snapshots
 
@@ -1365,6 +1501,18 @@ control's padding box, just inside its border, before translation, rotation
 and scale. See [gestures](../docs/site/pages/motion.md#gestures) for a photo
 that zooms at the tapped point.
 
+Drags and photo transforms account for each ancestor's `scale` on each axis.
+Inside a column with `scale=0.5`, a 20 CSS pixel drag moves the photo by
+40 layout units.
+The point between the fingers stays under them as the photo scales.
+The `pinch` and `pinchrelease` actions report the midpoint in viewport
+coordinates and the change in distance between the fingers on screen.
+
+```text
+column width=300 scale=0.5:
+  box width=300 height=120 background-color="-exact-fill" gesture="photo-transform"
+```
+
 A standalone publisher reads the motion module from the path in
 `EXACT_WEB_MOTION_WASM`. To build that module, run this command in the
 matching checkout. Add `--features pinch` if the app has a `pinch` or
@@ -1538,17 +1686,19 @@ Converting the result to text can print any of these values. Numeric equality
 in a condition follows IEEE 754.
 
 The engine refuses non-finite numbers in state writes, numeric derives, keys
-and request arguments. An action also checks the numbers inside records, lists
-and options it receives or stores. If `count` is zero, the assignment
+and arguments to HTTP and `app.ts` mutations. For example, when
+`d` is zero, `send saved = save(1 / d)` rolls back the turn before `save`
+runs. A non-finite argument of a resource [fails only that
+read](../docs/site/pages/contract.md#read-a-resource), and the rest of the turn
+runs. An action also checks the numbers inside records, lists and options it
+receives or stores. If `count` is zero, the assignment
 `stats = Stats(average=total / count, label="")` rolls back the whole turn.
 If the average should be zero in that case, use `count == 0 ? 0 : total / count`.
 
-On a page without routes, Exact can skip checks on state writes, numeric
-derives and numbers inside action arguments. This can happen if `sum`
-overflows and the page uses no arithmetic operator, or if the only arithmetic
-is in props or action arguments passed to a component used more than once.
-In the latter case, Exact still checks a calculation bound directly to a
-numeric action parameter.
+On a page without routes, Exact leaves these checks out if the only arithmetic
+is in the arguments of components used more than once and no action can receive
+or store its result. A numeric derive in such a component can then show a
+non-finite number.
 
 If a reply is refused, the resource keeps its old rows, clears the pending
 flag and reports failure. If a continuation is refused, delivery returns
@@ -1658,6 +1808,12 @@ except that choices for the `width` and `height` styles apply at activation
 when another expression reads either dimension. If every read of the two
 dimensions becomes a CSS rule, they need no resize listener.
 
+## Uniform renderer trial
+
+Set `"renderer": "uniform"` in `app.json` to try Uniform on an unrouted static document. Give an empty `box` a positive fixed `width` and `height` and an opaque hex `background-color`. The published page paints the box after the browser loads. Text and native input work through the HTML. If the browser cannot supply Canvas 2D, the box keeps its CSS fill.
+
+In an app with routes, the trial can paint a plain rounded background around a native input. Give the view an opaque fill and equal circular radii. The field and its contents stay in the document. The browser keeps its own fill at fractional display scales, in print, and in forced colors.
+
 ## Lengths and paint
 
 ### Lengths and insets
@@ -1681,6 +1837,110 @@ A bound length can choose between finite string alternatives and interpolate
 them into a calculation. Shared Boolean tests keep the same value throughout
 the interpolation. With K distinct tests, at most 2^K alternatives reach the
 length grammar, and each distinct reachable string is checked once.
+
+A style can read a long chain of derived values. The build evaluates each of
+them once, however many others read it:
+
+```contract
+routes nav:
+  home "/" render=build
+  shop "/shop" render=build
+
+component App:
+  derive shop = top(nav).name == "shop"
+  derive unit = shop ? 1 : 0
+  derive pair = unit + unit
+  derive total = pair + pair
+  view:
+    column:
+      a href=(shop ? "/" : "/shop"):
+        text (shop ? "Home" : "Shop")
+      view width=(total > 0 ? 120 : 80) height=10
+```
+
+A component that the page shares between its calls can hold such a chain too.
+The script holds the code of each long derived value once. A derived value is
+worked out only if the branch that reads it is taken:
+
+```contract
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      Meter(open=open, step=1)
+      Meter(open=open, step=2)
+
+component Meter:
+  props:
+    open: bool
+    step: number
+  derive unit = open ? step : 0
+  derive pair = unit + unit
+  derive total = pair + pair
+  view:
+    column:
+      text `${total}`
+      view width=(total > 4 ? 120 : 80) height=10
+```
+
+Inside a component a chain can be 100 values long. Declare a longer one in the
+root component and pass its last value as a prop.
+
+A tab can choose between two colours even when several conditions decide
+which tab is selected. The browser evaluates the condition. The build
+checks both colours.
+
+```contract
+component App:
+  state verified = false
+  action toggle:
+    verified = !verified
+  view:
+    column:
+      button "Toggle" press=toggle
+      Tab(signedIn=true, verified=verified)
+      Tab(signedIn=false, verified=verified)
+
+component Tab(signedIn: bool, verified: bool):
+  derive mayAct = signedIn && verified
+  derive selected = mayAct
+  view:
+    text "Account" color=(selected ? "#ff0000" : "#0000ff")
+```
+
+Joining several independent choices into one string can still produce too
+many values to check. In a `web.static-required` finding, follow the path
+from the style to the derived value, for example
+`` `background-color` → `box` → `shade` ``. Choose between complete colour
+values in `shade` instead of assembling them one digit at a time.
+
+A state that nothing writes keeps the value it starts with. A component can
+therefore choose a string style once, from an argument, and keep it while it
+stays on the page:
+
+```
+component App:
+  state size = 3
+  action less:
+    size = size - 1
+  view:
+    column:
+      button "Less" press=less
+      svg viewBox="0 0 24 24" width=24 height=24:
+        Dot(size=size)
+component Dot(size: number):
+  state ink = size > 2 ? "red" : "blue"
+  view:
+    circle cx=12 cy=12 r=8 fill=ink
+```
+
+The dot stays red when `size` falls to 2. It is blue if it leaves the page and
+comes back after that. To change the colour with `size`, use `derive ink` in
+place of `state ink`. Every string the state can start with must be a literal.
+If an action writes the state, `web.static-required` refuses the style.
 
 A string field of a live record has no finite alternatives. The publisher
 follows it through a derive, an option, nested list rows and list

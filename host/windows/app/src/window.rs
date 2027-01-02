@@ -1,6 +1,8 @@
 //! The Windows side of a packaged app.
-use crate::{folder, load, request, Asked, Request, Standard};
+use crate::{folder, request, Asked, Package, Request, Standard};
 use exact_plan::Plan;
+#[cfg(feature = "standard")]
+use exact_windows::returns::Returns;
 use exact_windows::{alert, Shell, Sources, Window, WindowKind};
 use exact_windows_api::{App, Runner};
 use std::io::{Read, Write};
@@ -15,11 +17,18 @@ fn report(window: Window) {
     });
 }
 
-fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), String> {
-    let place = folder(&app).ok().map(|dir| dir.join("window"));
-    let shell = Shell {
-        place,
-        title: app.name,
+/// The frame of a window. `place` is 0 for the first of the app's open windows, and each has a
+/// file of its own for where the person left it.
+fn shell(app: &App, place: usize, dev: bool) -> Shell {
+    let file = match place {
+        0 => "window".to_owned(),
+        n => format!("window-{}", n + 1),
+    };
+    Shell {
+        place: folder(app).ok().map(|dir| dir.join(file)),
+        #[cfg(feature = "standard")]
+        record: None,
+        title: app.name.clone(),
         kind: match app.window.kind {
             exact_windows_api::WindowKind::Overlay => WindowKind::Overlay,
             exact_windows_api::WindowKind::Framed => WindowKind::Framed {
@@ -32,8 +41,50 @@ fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), Str
         #[cfg(feature = "standard")]
         hints: app.hints,
         opened: dev.then(|| Box::new(report) as _),
-    };
+    }
+}
+
+/// The records of the app's windows. `exact dev` and a test start afresh.
+#[cfg(feature = "standard")]
+fn returns(app: &App, plan: &Plan, dev: bool) -> Option<std::sync::Arc<Returns>> {
+    let afresh = dev || cfg!(feature = "authored-tests");
+    (!afresh).then(|| Returns::open(plan, || folder(app)))?
+}
+
+fn open<C: Sources>(plan: Plan, app: App, calls: C, dev: bool) -> Result<(), String> {
+    #[cfg_attr(not(feature = "standard"), allow(unused_mut))]
+    let mut shell = shell(&app, 0, dev);
+    #[cfg(feature = "standard")]
+    {
+        shell.record = returns(&app, &plan, dev).map(|returns| returns.only(true));
+    }
     exact_windows::run_app(plan, &app.start, calls, shell)
+}
+
+/// Run an app that can open more windows. `next` prepares the page of a later one.
+#[cfg(feature = "standard")]
+fn open_all(
+    plan: Plan,
+    app: App,
+    mut first: Standard,
+    dev: bool,
+    next: impl Fn() -> Result<Standard, String> + Sync,
+) -> Result<(), String> {
+    let together = crate::together::Together::of(&mut first);
+    let next = || {
+        let mut page = next()?;
+        together.join(&mut page);
+        Ok(page)
+    };
+    let frame = |seat: &exact_windows::app_windows::Seat| {
+        let mut shell = shell(&app, seat.place(), dev && seat.first());
+        // One window goes on without being seen, and the others close.
+        shell.keep &= seat.first();
+        shell.record = seat.record();
+        shell
+    };
+    let returns = returns(&app, &plan, dev);
+    exact_windows::run_windows(plan, &app.start, returns, first, next, frame)
 }
 
 fn run(
@@ -41,7 +92,7 @@ fn run(
     embedded: Option<&[u8]>,
     embedded_app_code: Option<&[u8]>,
     (request, package): Asked,
-    link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
+    link: impl Fn(Request, &App, &Plan, &mut Standard) -> Result<(), String> + Sync,
 ) -> Result<(), String> {
     if request == Request::Protocol {
         // The CLI does not put a debug build in a release.
@@ -49,15 +100,13 @@ fn run(
         println!("{}{debug}", exact_windows_api::protocol(runner));
         return Ok(());
     }
+    let package = Package::open(embedded, embedded_app_code, package)?;
+    let load = |request| {
+        let link = |app: &_, plan: &_, page: &mut _| link(request, app, plan, page);
+        package.load(runner, request, link)
+    };
     #[cfg_attr(not(feature = "app-code-background"), allow(unused_mut))]
-    let (app, plan, mut _page) = load(
-        runner,
-        request,
-        embedded,
-        embedded_app_code,
-        package,
-        |app, plan, page| link(request, app, plan, page),
-    )?;
+    let (app, plan, mut _page) = load(request)?;
     #[cfg(feature = "toast-activation")]
     match request {
         Request::ToastManifest => {
@@ -92,7 +141,10 @@ fn run(
             app_code.run_headless(source)?;
             Ok(())
         }
-        (_, Runner::Plain) => open(plan, app, (), dev),
+        (_, Runner::Plain) => {
+            drop(package);
+            open(plan, app, (), dev)
+        }
         #[cfg(feature = "standard")]
         _ => {
             let mut page = _page;
@@ -136,6 +188,14 @@ fn run(
             } else {
                 None
             };
+            // A test drives one window, which stops where the page opens another.
+            let several = exact_windows::app_windows::uses(&plan);
+            if several && !cfg!(feature = "authored-tests") {
+                // Only the first window answers a click or `exact dev`, and returns to its last page.
+                return open_all(plan, app, page, dev, || Ok(load(Request::Open)?.2));
+            }
+            // The page has its own copies of what it shows.
+            drop(package);
             open(plan, app, page, dev)
         }
         #[cfg(not(feature = "standard"))]
@@ -147,7 +207,7 @@ pub fn main(
     runner: Runner,
     embedded: Option<&[u8]>,
     embedded_app_code: Option<&[u8]>,
-    link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
+    link: impl Fn(Request, &App, &Plan, &mut Standard) -> Result<(), String> + Sync,
 ) {
     #[cfg(feature = "authored-tests")]
     exact_windows::keep_errors();

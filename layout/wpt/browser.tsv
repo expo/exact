@@ -98,6 +98,9 @@ css/css-anchor-position/anchor-name-001.html	pass	3	1
 css/css-anchor-position/anchor-name-002.html	pass	6	1
 css/css-anchor-position/anchor-name-003.html	pass	39	1
 css/css-anchor-position/anchor-name-004.html	pass	3	1
+css/css-anchor-position/anchor-position-001.html	pass	1	1
+css/css-anchor-position/anchor-position-003.html	pass	5	1
+css/css-anchor-position/anchor-position-004.html	pass	32	1
 css/css-anchor-position/anchor-size-001.html	pass	28	1
 css/css-anchor-position/anchor-size-minmax-001.html	pass	4	1
 css/css-anchor-position/anchor-size-replaced-001.html	pass	12	1
@@ -584,6 +587,8 @@ css/css-multicol/multicol-fill-balance-010.html	pass	1	1
 css/css-multicol/multicol-fill-balance-011.html	pass	1	1
 css/css-multicol/multicol-fill-balance-012.html	pass	1	1
 css/css-multicol/multicol-fill-balance-013.html	pass	1	1
+css/css-multicol/multicol-gap-percentage-001.html	pass	12	1
+css/css-multicol/multicol-shrink-to-fit-wrappable-content.tentative.html	pass	1	1
 css/css-position/position-absolute-margin-auto-001.html	pass	1	1
 css/css-position/position-absolute-with-negative-sized-imcb.html	pass	30	1
 css/css-sizing/aspect-ratio-affects-container-width-when-height-changes.html	pass	2	1

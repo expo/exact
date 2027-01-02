@@ -28,6 +28,7 @@ pub(crate) struct Operations {
     pub(super) select: bool,
     pub(crate) reset: bool,
     pub(super) shorten: bool,
+    pub(super) native_pop: bool,
     pub(super) saved: bool,
     pub(super) store: bool,
     pub(crate) capture_on_write: bool,
@@ -75,6 +76,21 @@ pub(crate) fn declared<'a>(plan: &'a Plan) -> &'a Operations {
     })
 }
 
+/// Whether a `navigate` handler can call `push` or `open`. In a client shell it also hears Back and
+/// Forward.
+pub(crate) fn moves_links(plan: &Plan) -> bool {
+    let handlers = plan.handlers.iter();
+    let roots = handlers
+        .filter(|h| h.event == exact_plan::EventKind::Navigate)
+        .map(|h| h.action)
+        .collect();
+    let bodies = plan.action_targets(roots).into_iter();
+    let verbs = [Stdlib::Push, Stdlib::Open].map(|verb| u64::from(verb as u8));
+    plan.any_instruction(bodies.map(|id| plan.action(id).body).collect(), |op| {
+        op.op == Opcode::Call && verbs.contains(&op.args[0])
+    })
+}
+
 pub(crate) fn back_or_select(plan: &Plan) -> bool {
     if plan.router.is_none() || !crate::active::reached(plan).moves {
         return false;
@@ -88,10 +104,13 @@ pub(crate) fn operations(plan: &Plan) -> Operations {
     // Development can invoke route operations without an authored call.
     let dev = plan.facts.development;
     let sheets = super::split::declared_sheets(plan);
+    let shorten = calls.shorten || sheets || super::split::asks_modal(plan);
     let replace = dev || calls.replace || plan.route_hold_slot().is_some();
     Operations {
-        back: dev || calls.back || sheets,
-        shorten: calls.shorten || sheets,
+        back: dev || calls.back || sheets || super::split::has_route_modal(plan),
+        shorten,
+        // An embed can go back without an authored call.
+        native_pop: shorten || dev || super::one_document(plan),
         replace: replace || crate::route_window::enabled(plan),
         select: dev || calls.select,
         reset: dev || calls.reset,

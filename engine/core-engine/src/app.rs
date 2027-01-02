@@ -828,19 +828,32 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.reset_window_values();
     }
 
+    /// The product links sibling retirement only for guarded apps with mutations.
+    pub const FENCED_SENDS: bool = cfg!(exact_fenced_sends);
+
     /// Synchronize this window with `ExactApp.auth_epoch` before dequeuing any pre-fence
     /// input or landing any async reply (`LLP 1212.000` D4, P14). Returns `true` if a
     /// sibling auth-fence was applied.
     pub fn sync_auth_fence(&mut self) -> bool {
-        let remaining = self.apply_sibling_fence();
-        let fenced = remaining.is_some();
+        let (remaining, handlers) = self.apply_sibling_fence().unzip();
         #[cfg(any(not(exact_core_product), exact_shared_settings))]
         self.adopt_saved_settings();
         // Its requests read the settings of the next person.
         self.hear_reset(remaining);
+        #[cfg(exact_fenced_sends)]
+        if let Some(rows) = handlers.as_ref() {
+            if let Some(result) = self.session.as_mut().and_then(|s| s.settle_fenced_sends()) {
+                self.record_root_state(result);
+            }
+            for &row in rows {
+                if let Some(result) = self.session.as_mut().and_then(|s| s.step_fenced_send(row)) {
+                    self.record_root_state(result);
+                }
+            }
+        }
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
         self.poll_kept();
-        fenced
+        handlers.is_some()
     }
 
     /// Whether shared settings or kept operations changed outside an input.
@@ -878,7 +891,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    fn apply_sibling_fence(&mut self) -> Option<Vec<usize>> {
+    fn apply_sibling_fence(&mut self) -> Option<(Vec<usize>, Vec<usize>)> {
         let app = self.window.app.as_ref()?;
         if app.auth_epoch() == self.window.seen_auth_epoch {
             return None;
@@ -887,9 +900,39 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if epoch == self.window.seen_auth_epoch {
             return None;
         }
+        #[cfg(exact_fenced_sends)]
+        let handlers = self
+            .session
+            .as_mut()
+            .map_or_else(Vec::new, |s| s.fence_sends());
+        #[cfg(not(exact_fenced_sends))]
+        let handlers = Vec::new();
         self.window.seen_auth_epoch = epoch;
         #[cfg(not(exact_core_no_std))]
         self.calls.clear_decoder();
+        #[cfg(exact_live_streams)]
+        self.calls.live.reset();
+        #[cfg(exact_fenced_sends)]
+        #[cfg(any(not(exact_core_product), exact_text_ranges, exact_share_results))]
+        self.window.command_calls.clear();
+        #[cfg(all(exact_fenced_sends, any(not(exact_core_product), exact_text_ranges)))]
+        {
+            fn keep<I, T, F>(cmd: &crate::HostCommand<I, T, F>) -> bool {
+                !matches!(cmd, crate::HostCommand::CommitRange(_))
+            }
+            let window = &mut self.window;
+            window.pending_host_commands.retain(keep);
+            window.resolved_host_commands.retain(keep);
+            if let Some((_, commands)) = &mut window.in_flight_host_commands {
+                commands.retain(keep);
+            }
+        }
+        #[cfg(all(exact_fenced_sends, exact_activities))]
+        self.window.activity_sends.clear();
+        #[cfg(all(exact_fenced_sends, any(exact_world_models, exact_world_motion)))]
+        self.window
+            .surface_messages
+            .retain(|command| matches!(command, crate::data::SurfaceCommand::Post(_)));
         #[cfg(exact_restoration_state)]
         self.reset_window_values();
         self.discard_window_launches();
@@ -937,7 +980,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     issued_epoch: epoch,
                 });
         }
-        Some(remaining)
+        Some((remaining, handlers))
     }
 
     /// Last `ExactApp.auth_epoch` observed by this window (`0` when single-window or before any fence).
@@ -970,6 +1013,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         current == 0 || current == saved
     }
 
+    /// A local collection seals HTTP headers without opening an account partition.
+    #[cfg(not(exact_core_product))]
+    pub fn use_local_header_seal(&mut self) {
+        #[cfg(exact_restoration_state)]
+        if self.plan.has_restoration_state() {
+            self.kept
+                .get_or_insert_with(Default::default)
+                .local_header_seal = true;
+        }
+    }
+
     /// What a window record must match besides its epoch. `None` while no account is known.
     #[cfg(exact_restoration_state)]
     fn window_scope(&self) -> Result<Option<String>, String> {
@@ -985,7 +1039,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         });
         if let Some(key) = account {
             exact_plan_observe::quote_json(key, &mut scope);
-        } else if session.account_seal().is_some()
+        } else if (session.account_seal().is_some()
+            && !self
+                .kept
+                .as_ref()
+                .is_some_and(|store| store.local_header_seal))
             || (self.plan.sources.iter())
                 .any(|r| exact_plan::is_account_source(self.plan.str(r.name)))
         {
@@ -1017,8 +1075,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Err("window state does not apply to this launch".into());
         }
         if let Some(scope) = self.window_scope()? {
-            let values = record.strip_prefix(&scope);
-            let writes = values.and_then(|text| self.read_window_values(text));
+            let writes = self.read_window_values(&scope, record);
             return Ok((writes.ok_or("invalid window state or stale schema")?, None));
         }
         Ok((Vec::new(), Some(record)))
@@ -1067,7 +1124,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let scope = self.window_scope().ok().flatten();
             let restored = waiting
                 .zip(scope)
-                .and_then(|(record, scope)| self.read_window_values(record.strip_prefix(&scope)?));
+                .and_then(|(record, scope)| self.read_window_values(&scope, &record));
             // A state that the record leaves out must not keep the value from before the sign-in.
             for (id, value) in restored.into_iter().flatten() {
                 writes.retain(|(slot, _)| *slot != id);
@@ -1101,25 +1158,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(text)
     }
 
+    /// The values of a record with the routes and account of `scope`. If its root states differ,
+    /// each value returns to the state that still has its name and accepts it.
     #[cfg(exact_restoration_state)]
-    fn read_window_values(&self, text: &str) -> Option<WindowWrites> {
-        let mut lines = text.split_terminator('\n');
-        let mut writes = Vec::new();
-        for row in &self.plan.restoration_state {
-            let slot = self.plan.slot(row.slot);
-            let line = lines.next()?;
-            if line.is_empty() {
-                continue;
-            }
-            let value = line
-                .strip_prefix(self.plan.str(slot.name))?
-                .strip_prefix('=')?;
-            writes.push((
-                row.slot,
-                exact_plan_observe::restore(&self.plan, slot.ty, value.as_bytes())?,
-            ));
+    fn read_window_values(&self, scope: &str, record: &str) -> Option<WindowWrites> {
+        let (saved, text) = record.split_once('\n')?;
+        let (routes, rest) = saved.split_once(' ')?;
+        let (schema, account) = rest.split_once(' ')?;
+        let (expected_routes, rest) = scope.strip_suffix('\n')?.split_once(' ')?;
+        let (expected_schema, expected_account) = rest.split_once(' ')?;
+        if routes != expected_routes
+            || account != expected_account
+            || schema.len() != expected_schema.len()
+            || !schema.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
         }
-        lines.next().is_none().then_some(writes)
+        let states = self.plan.restoration_state.iter();
+        let slots: Vec<_> = states.map(|row| row.slot).collect();
+        let same_states = schema == expected_schema;
+        exact_plan_observe::restore_window_values(&self.plan, &slots, text, same_states)
     }
 
     #[cfg(exact_restoration_state)]
@@ -1182,8 +1240,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let text = format!("EXWS1 {} {record}", self.window.seen_auth_epoch);
             if text.len() > exact_plan::WINDOW_STATE_LIMIT {
                 #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
-                eprintln!("Exact could not save the window because its state exceeds 16 KiB.");
-                return None;
+                eprintln!("Exact omitted the window state because it exceeds 16 KiB.");
+                return self.route_snapshot();
             }
             let mut bytes = text.into_bytes();
             bytes.push(0);
@@ -1333,4 +1391,101 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn sibling_login_finishes_a_refused_queue_before_an_overdue_timer() {
+    use exact_engine_api::{Calls, Deadlines, Engine, Event, Verdict};
+    let plan = contract::compile(
+        r#"component App:
+  state ticks = 0
+  mutation saved as shape number queue
+    on failed(e):
+      ticks = range(ticks + 0.5).length
+  task timer mount:
+    after(10, tick)
+  action tick:
+    ticks = ticks + 1
+  action save:
+    send saved = saveOne()
+  view:
+    button "Save" press=save testId="save"
+"#,
+    )
+    .unwrap();
+    let mut host = crate::kept_tests::booted(&plan);
+    let app = ExactApp::new(plan);
+    let node = host.node("save");
+    let engine = &mut host.engine;
+    engine.attach_app(app.clone(), true, || {});
+    for _ in 0..2 {
+        engine.post(Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    assert_eq!(engine.take_calls().len(), 1);
+    engine.session.as_mut().unwrap().advance(20.).unwrap();
+    engine.live_clock(Box::new(|| 20.));
+    app.broadcast_fence(99, "/".into());
+    assert!(engine.sync_auth_fence());
+    assert_eq!(
+        engine.slot_by_name("ticks"),
+        Some(&exact_plan::Value::Number(0.))
+    );
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.take_calls().len(), 1);
+    engine.post(Event::Clock { by_ms: None });
+    engine.run();
+    assert_eq!(
+        engine.slot_by_name("ticks"),
+        Some(&exact_plan::Value::Number(1.))
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn sibling_login_runs_the_armed_completion_then_failures_in_acceptance_order() {
+    use exact_engine_api::{Calls, Engine, Event, Verdict};
+    let plan = contract::compile(
+        r#"component App:
+  state log = ""
+  mutation a as shape number queue then done
+    on failed(e):
+      log = log + "a"
+  mutation b as shape number queue
+    on failed(e):
+      log = log + "b"
+  action done:
+    log = log + "+"
+  action save:
+    send a = saveOne()
+    send b = saveOne()
+    send a = saveOne()
+    send b = saveOne()
+  view:
+    button "Save" press=save testId="save"
+"#,
+    )
+    .unwrap();
+    let mut host = crate::kept_tests::booted(&plan);
+    let app = ExactApp::new(plan);
+    let node = host.node("save");
+    let engine = &mut host.engine;
+    engine.attach_app(app.clone(), true, || {});
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let session = engine.session.as_mut().unwrap();
+    let calls = session.take_calls();
+    assert_eq!(calls.len(), 2);
+    session
+        .settle_answer(calls[0].capability, Some(exact_plan::Value::Number(1.)))
+        .unwrap();
+    app.broadcast_fence(99, "/".into());
+    assert!(engine.sync_auth_fence());
+    assert_eq!(
+        engine.slot_by_name("log"),
+        Some(&exact_plan::Value::str("+bab"))
+    );
+    assert!(engine.take_calls().is_empty());
 }

@@ -32,25 +32,88 @@ pub(crate) fn measure_brotli_parallel(
     Ok((sizes.collect::<Result<_, _>>()?, total_bytes))
 }
 
-/// The concurrency budget of a web check, shared by every admission attempt.
+/// The concurrency budget and the listener of a web check, shared by every admission attempt.
 #[derive(Clone, Default)]
 pub struct CheckJobs {
     pub limit: Option<std::num::NonZeroUsize>,
+    /// Hears the findings as the check comes to them.
+    pub listen: Option<crate::Listen>,
+    /// Report progress for this check even when the caller shares a process with other checks.
+    pub progress: bool,
     #[cfg(feature = "worker-counts")]
     pub counts: Option<std::sync::Arc<std::sync::Mutex<Vec<(&'static str, usize)>>>>,
 }
 
+/// How many threads work at once, and what keeps the number from being higher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Workers {
+    pub(crate) count: usize,
+    pub(crate) limit: &'static str,
+}
+
+impl Workers {
+    /// The lower of the two. Of equal limits the first one counts.
+    pub(crate) fn min(self, count: usize, limit: &'static str) -> Self {
+        if count < self.count {
+            Self { count, limit }
+        } else {
+            self
+        }
+    }
+}
+
+/// The workers for a plan over `LARGE_PLAN` nodes before the size of a document is known. Each
+/// keeps its own lowering state.
+pub(crate) const LARGE_WORKERS: usize = 2;
+
+/// What one document of a large plan took, and the free memory of the machine, in bytes.
+#[derive(Clone, Copy)]
+pub(crate) struct Room {
+    pub(crate) document: u64,
+    pub(crate) free: u64,
+}
+
+impl Room {
+    /// `grown` is what the first document added to the process, or none where all start at once.
+    pub(crate) fn measure(grown: u64, nodes: usize) -> Option<Self> {
+        // The document can take pages that the allocator kept from an earlier step, which this
+        // does not see. The state of a worker grows with the plan: each one added 500 to 700 bytes
+        // for a node in generated apps of 23,000 and 135,000 nodes.
+        const NODE_BYTES: u64 = 1024;
+        Some(Self {
+            document: grown.max(nodes as u64 * NODE_BYTES),
+            free: exact_diag::memory::available()?,
+        })
+    }
+
+    /// The workers that may run. Those after the first two take at most a quarter of the free
+    /// memory, so documents of four times the size still fit.
+    pub(crate) fn workers(self) -> usize {
+        let more = self.free / 4 / self.document.max(1);
+        LARGE_WORKERS + usize::try_from(more).unwrap_or(usize::MAX)
+    }
+}
+
 impl crate::census::Census {
-    pub(crate) fn projection_workers(&self, nodes: usize) -> usize {
+    /// The threads that this build can use.
+    pub(crate) fn workers(&self) -> Workers {
         let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         #[cfg(test)]
         let available = self.publication_work.available_threads.unwrap_or(available);
+        self.jobs.workers(available)
+    }
+
+    pub(crate) fn large_plan(&self, nodes: usize) -> bool {
         let large = nodes > crate::build_prepare::LARGE_PLAN;
         #[cfg(test)]
         let large = large || self.publication_work.large_plan;
-        let workers = self.jobs.workers(available);
-        if large {
-            workers.min(2)
+        large
+    }
+
+    pub(crate) fn projection_workers(&self, nodes: usize) -> Workers {
+        let workers = self.workers();
+        if self.large_plan(nodes) {
+            workers.min(LARGE_WORKERS, "memory")
         } else {
             workers
         }
@@ -58,12 +121,15 @@ impl crate::census::Census {
 }
 
 impl CheckJobs {
-    pub(crate) fn workers(&self, available: usize) -> usize {
+    pub(crate) fn workers(&self, available: usize) -> Workers {
         #[cfg(feature = "worker-counts")]
         let available = if self.counts.is_some() { 8 } else { available };
-        available
-            .min(8)
-            .min(self.limit.map_or(available, std::num::NonZeroUsize::get))
+        let workers = Workers {
+            count: available,
+            limit: "processors",
+        };
+        let jobs = self.limit.map_or(usize::MAX, std::num::NonZeroUsize::get);
+        workers.min(8, "maximum").min(jobs, "jobs")
     }
 
     #[cfg(feature = "worker-counts")]
@@ -94,7 +160,7 @@ pub(crate) fn in_parallel<T: Sync, R: Send>(
         done
     };
     let mut results = std::thread::scope(|scope| {
-        let workers = 1..jobs.workers(threads).min(items.len());
+        let workers = 1..jobs.workers(threads).count.min(items.len());
         let workers: Vec<_> = workers.map(|_| scope.spawn(run)).collect();
         #[cfg(feature = "worker-counts")]
         if !items.is_empty() {

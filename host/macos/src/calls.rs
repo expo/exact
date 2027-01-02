@@ -1,6 +1,6 @@
 //! Ordinary app calls are owned by one per-session worker (LLP 1252).
 use crate::links::{bindings, hooks};
-use crate::select::SelectedPlan;
+use crate::select::{SelectedPlan, Session};
 use crate::{MacosAdmissionRefusal, MacosAppConfig};
 use exact_apple_tool::{
     build::{app_code, mac_store::Package, queries},
@@ -42,9 +42,17 @@ pub fn compile(
     release: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     let widgets = exact_apple_tool::mac_widgets::select(dir, plan)?;
-    compile_mapped(plan, dir, None, config, origin, release, widgets.as_ref())
-        .map(|provider| provider.ibc)
-        .map_err(|refusal| refusal.message)
+    compile_mapped(
+        plan,
+        dir,
+        None,
+        config,
+        Session::product(origin, false),
+        release,
+        widgets.as_ref(),
+    )
+    .map(|provider| provider.ibc)
+    .map_err(|refusal| refusal.message)
 }
 
 fn app_refusal(dir: &Path, error: exact_js_ts_build::BuildError) -> MacosAdmissionRefusal {
@@ -89,11 +97,12 @@ pub(crate) fn compile_mapped(
     dir: &Path,
     map: Option<&contract::SourceMap>,
     config: &MacosAppConfig,
-    origin: bool,
+    session: Session,
     release: bool,
     widgets: Option<&exact_apple_tool::mac_widgets::MacWidgets>,
 ) -> Result<Provider, MacosAdmissionRefusal> {
     use exact_apple_tool::build::native_views::local;
+    let origin = matches!(session, Session::Origin | Session::Account);
     if map.is_some_and(|m| m.preview_launch().is_some()) && !exact_core_plan::has_app_sources(plan)
     {
         return Ok(Provider::default());
@@ -101,12 +110,8 @@ pub(crate) fn compile_mapped(
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
         "Use Browser in a standalone app without collections.");
-    reject_if!(origin && map.is_some_and(|m| m.imports_module_stream()) =>
-        "In a macOS collection app, read the module stream in a Contract resource instead of app.ts.");
-    let account_actor = origin
-        && map
-            .and_then(|map| map.admitted_manifest())
-            .is_some_and(|(manifest, _)| !manifest.data_actor().is_empty());
+    reject_if!(matches!(session, Session::Account) && map.is_some_and(|m| m.imports_module_stream()) =>
+        "In a macOS account collection app, read the module stream in a Contract resource instead of app.ts.");
     reject_if!(origin && config.store =>
         "Use store.rs in a Mac app without a collection, or remove host.macos.store.");
     let signatures = widgets
@@ -139,8 +144,12 @@ pub(crate) fn compile_mapped(
             .map(|(m, _)| m.json.clone())
             .or_else(|| contract::Manifest::read(dir).ok().map(|m| m.json))
             .unwrap_or(serde_json::Value::Null);
-        app_code::check_service_grants(dir, &manifest_json, Some(app_code::Host::Macos))?;
-        let by_lang = app_code::check_all_sources(dir, &all_sources)?;
+        app_code::check_service_grants(dir, &manifest_json, app_code::Host::Macos)?;
+        let by_lang = app_code::check_all_sources(
+            dir,
+            exact_apple_tool::build::app_code::Host::Macos,
+            &all_sources,
+        )?;
         if config.store {
             if let Some((owner, overlap)) = config.store_sources.iter().find_map(|name| {
                 by_lang
@@ -271,7 +280,8 @@ pub(crate) fn compile_mapped(
         headers: exact_core_plan::secret_header_names(plan),
     };
     let direct_surface = if config.app_code {
-        let inspected = app_code::direct::inspect(dir)?;
+        let inspected =
+            app_code::direct::inspect(dir, exact_apple_tool::build::app_code::Host::Macos)?;
         Some(exact_js_ts_build::direct::DirectSurface {
             tables: inspected.tables,
             functions: inspected.functions,
@@ -296,7 +306,7 @@ pub(crate) fn compile_mapped(
         exact_apple_tool::build::admit_release_sockets(&dir.join("app.ts"), &bytes)?;
     }
     let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
-    if account_actor {
+    if matches!(session, Session::Account) && !actor.is_empty() {
         exact_apple_tool::build::admit_account_actor(&bytes)?;
         reject_if!(uses_direct =>
             "A macOS account dataActor cannot use `exact:app` or `exact:table`. Export a compiled source and call it from Contract.");
@@ -454,6 +464,9 @@ void exact_mac_calls_close(void *);
         }
         if account_calls && archive.app_code {
             app_code::account_links(archive.development, archive.app_http, header, swift);
+            if archive.app_services.streams {
+                header.push_str(app_code::ACCOUNT_STREAM_HEADER);
+            }
         }
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
         swift_sources!(swift; archive.app_modules => ["@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"]
@@ -552,7 +565,9 @@ void exact_mac_calls_close(void *);
     }
     let library_streams = archive.app_code && archive.app_services.streams;
     if library_streams {
-        header.push_str(exact_apple_tool::build::LIBRARY_STREAMS_HEADER);
+        header.push_str(exact_apple_tool::build::library_streams_header(
+            selected.origin,
+        ));
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_STREAMS_STUB);
     }

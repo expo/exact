@@ -22,6 +22,7 @@ pub(super) struct Build {
 struct Notes {
     unrecorded: Vec<String>,
     unknown_http: Vec<Option<String>>,
+    unknown_compiled: Vec<Option<String>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -94,15 +95,52 @@ impl Build {
         let path = cwd.join("app.contract");
         let compiled = contract::compile_path_ported_for_target(&path, "ios")
             .map_err(|errors| errors[0].to_string())?;
-        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
-            return Err("Use prepared updates for an app with an origin collection.".into());
+        let (name, candidate, map) = match compiled {
+            contract::PortCompiled::Ordinary(plan, map) => ("hello.plan", plan.encode(), map),
+            contract::PortCompiled::Collection(app) => ("origin.plan", app.envelope, app.map),
         };
-        // Only a prepared update has a verified recovery plan for older records.
-        // It also brings app.ibc, which the source check cannot see.
-        self.verify_plan(None, &bootstrap, &[], ("hello.plan", &plan.encode()))?;
+        let plan = self.verify_plan(None, &bootstrap, &[], (name, &candidate))?;
+        if let Some(installed) = &self.record.compiled_sources {
+            let current = exact_library_build::sources(cwd, exact_library_build::Host::Ios)?;
+            for name in exact_core_plan::app_source_names(&plan) {
+                if current.iter().any(|f| f == name) && !installed.iter().any(|f| f == name) {
+                    return Err(format!("The installed app lacks the compiled function `{name}`. Ship a new binary or remove the call."));
+                }
+            }
+        }
+        let script = if self.record.reads_script {
+            // Once the last scripted call is gone the build omits the module, but
+            // the installed carrier still opens the file supplied for delivery.
+            let sidecar = cwd.join("app.ibc");
+            match exact_apple_tool::build::resolve_app_bytecode(cwd, &plan, &map, false, false)? {
+                None if sidecar.is_file() => Some(
+                    std::fs::read(&sidecar)
+                        .map_err(|e| format!("Cannot read app.ibc ({e}). Restore the script."))?,
+                ),
+                script => script,
+            }
+        } else {
+            None
+        };
+        self.check_script_links(None, script.as_deref())?;
         let installed: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Restore delivery.json from the selected build ({e})."))?;
-        let needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        if let Some(bytes) = script.as_deref() {
+            exact_apple_tool::build::delivery::check_ios_secret_store(
+                bytes,
+                &installed.linked_capabilities,
+            )?;
+        }
+        self.record.check_sources(&plan, script.as_deref())?;
+        let mut needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        if exact_delivery::prepare::retain_picture_readers(&installed, &mut needs) {
+            exact_apple_tool::build::images::check_ios_source_pictures(
+                cwd,
+                &plan,
+                &self.bundle,
+                &installed,
+            )?;
+        }
         let missing: Vec<_> =
             exact_delivery::missing_capabilities(&needs, &installed.linked_capabilities)
                 .map_err(|what| format!("The update changes {what}. Restore the installed definitions or ship a new binary."))?
@@ -132,15 +170,25 @@ impl Build {
                 notes.unrecorded.join("; ")
             ));
         }
-        if !notes.unknown_http.is_empty() {
-            out.result["ios_http"] = json!({"status":"not checked"});
-            let routes: Vec<_> = notes.unknown_http.iter().flatten().collect();
-            if !routes.is_empty() {
-                out.result["ios_http"]["routes"] = json!(routes);
+        for (key, routes, feature) in [
+            (
+                "ios_compiled",
+                &notes.unknown_compiled,
+                "the installed library’s compiled functions",
+            ),
+            ("ios_http", &notes.unknown_http, "support for exact:http"),
+        ] {
+            if routes.is_empty() {
+                continue;
             }
-            for route in &notes.unknown_http {
+            out.result[key] = json!({"status":"not checked"});
+            let named: Vec<_> = routes.iter().flatten().collect();
+            if !named.is_empty() {
+                out.result[key]["routes"] = json!(named);
+            }
+            for route in routes {
                 let prefix = route_prefix(route.as_deref());
-                out.text.push_str(&format!(" {prefix}This older record cannot confirm support for exact:http. Test the signed update on that build before publication."));
+                out.text.push_str(&format!(" {prefix}This older record cannot confirm {feature}. Test the signed update on that build before publication."));
             }
         }
         out
@@ -186,26 +234,31 @@ impl Build {
         });
         let mut expressions = coverage.clone();
         expressions["status"] = json!(expressions_status);
+        let name = self.record.plan_name();
         let any = self.record.links.any_expression.is_some();
         expressions["scope"] = json!(if any {
-            "hello.plan evaluator instructions"
+            format!("{name} evaluator instructions")
         } else {
-            "hello.plan evaluator wire bytes"
+            format!("{name} evaluator wire bytes")
         });
         expressions["missing_uses"] = json!(bodies);
         out.result["ios_expressions"] = expressions;
         let mut native = coverage.clone();
         native["status"] = json!(if kinds == 0 { "checked" } else { "refused" });
-        native["scope"] =
-            json!("hello.plan kinds of element, attribute, event, command and declaration");
+        native["scope"] = json!(format!(
+            "{name} kinds of element, attribute, event, command and declaration"
+        ));
         native["missing_kinds"] = json!(kinds);
         out.result["ios_kinds"] = native;
         coverage["status"] = json!(style_status);
-        coverage["scope"] =
-            json!("hello.plan generated UIKit style cases, display scope and paint readers");
+        coverage["scope"] = json!(if self.record.links.account {
+            "origin.plan dynamic style readers"
+        } else {
+            "hello.plan generated UIKit style cases, display scope and paint readers"
+        });
         coverage["missing_bindings"] = json!(styles);
         out.result["ios_styles"] = coverage;
-        out.text.push_str(&format!(" iOS hello.plan expressions {expressions_status}, style coverage {style_status} for one build ({exe}) using the supplied build digest. The check excludes {}.", exclusions.join(", ")));
+        out.text.push_str(&format!(" iOS {name} expressions {expressions_status}, style coverage {style_status} for one build ({exe}) using the supplied build digest. The check excludes {}.", exclusions.join(", ")));
         out
     }
 }
@@ -228,47 +281,62 @@ impl PlanCheck for Build {
         script: Option<&[u8]>,
     ) -> Result<(), String> {
         let compared = self.verify_plan(route, bootstrap_sha256, prior, plan);
-        let sends = exact_apple_tool::build::app_http(script);
-        // A refusal of this build's plan leaves the transport just as uncertain.
-        let same_build = !matches!(self.coverage.get(), Coverage::Unchecked);
-        if sends && same_build && self.record.app_http.is_none() {
-            let mut notes = self.notes.borrow_mut();
-            notes.unknown_http.push(route.map(String::from));
-        }
-        compared?;
-        if self.record.reads_script && script.is_none() {
-            return Err("The selected build opens app.ibc of every update, also when no call is left, but the manifest omits it. Include the app.ibc of the earlier release.".into());
-        }
-        if sends && self.record.app_http == Some(false) {
-            return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into());
-        }
-        Ok(())
+        let links = self.check_script_links(route, script);
+        let candidate = compared?;
+        links?;
+        self.record.check_sources(&candidate, script)
     }
 }
 
 impl Build {
+    fn check_script_links(&self, route: Option<&str>, script: Option<&[u8]>) -> Result<(), String> {
+        if matches!(self.coverage.get(), Coverage::Unchecked) {
+            return Ok(());
+        }
+        if self.record.reads_script && script.is_none() {
+            return Err("The selected build opens app.ibc even after the last scripted call is removed. Put the previous release’s app.ibc beside app.contract and include it in the update.".into());
+        }
+        if self.record.compiled_sources.is_none() && exact_apple_tool::build::app_direct(script) {
+            let mut notes = self.notes.borrow_mut();
+            if !notes.unknown_compiled.iter().any(|r| r.as_deref() == route) {
+                notes.unknown_compiled.push(route.map(String::from));
+            }
+        }
+        if exact_apple_tool::build::app_http(script) {
+            match self.record.app_http {
+                Some(false) => return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into()),
+                None => self.notes.borrow_mut().unknown_http.push(route.map(String::from)),
+                Some(true) => (),
+            }
+        }
+        Ok(())
+    }
+
     fn verify_plan(
         &self,
         route: Option<&str>,
         bootstrap_sha256: &str,
         prior: &[u8],
         (name, bytes): (&str, &[u8]),
-    ) -> Result<(), String> {
+    ) -> Result<exact_plan::Plan, String> {
         self.coverage.set(Coverage::Unchecked);
         if self.record.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
             return Err(
                 "iOS expressions and styles not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
             );
         }
-        // A build writes a record only for an app that opens hello.plan.
-        if name != "hello.plan" {
-            return Err(format!("The selected build does not open {name}. Remove it from the manifest, or check an app with an origin collection without --ios-build."));
+        if name != self.record.plan_name() {
+            return Err(format!("The selected build does not open {name}. Check the update against the build that opens this plan."));
         }
-        let plan = exact_plan::Plan::decode(bytes)
-            .map_err(|e| format!("Cannot read hello.plan ({e:?}). Rebuild the candidate."))?;
-        let (links, host) = contract::target_links("ios", &plan);
-        links
-            .admit_update::<true, { u32::MAX }>(host, &plan)
+        let plan = self.record.decode_update(bytes)?;
+        if self.record.compiled_sources.is_none() && exact_core_plan::has_app_sources(&plan) {
+            self.notes
+                .borrow_mut()
+                .unknown_compiled
+                .push(route.map(String::from));
+        }
+        self.record
+            .admit_update(&plan)
             .inspect_err(|_| self.coverage.set(Coverage::AdmissionRefused))?;
         let recovery = (!self.record.links.native_controls)
             .then(|| exact_plan::Plan::decode(prior).ok())
@@ -318,7 +386,9 @@ impl Build {
         let mut gaps = Vec::new();
         if missing != 0 {
             let noun = if missing == 1 { "use" } else { "uses" };
-            gaps.push(format!("evaluator.body-unlinked: {missing} {noun} in hello.plan at code offsets {offsets:?}"));
+            gaps.push(format!(
+                "evaluator.body-unlinked: {missing} {noun} in {name} at code offsets {offsets:?}"
+            ));
         }
         let count = names.len();
         if count != 0 {
@@ -326,14 +396,14 @@ impl Build {
             let names = names.trim_end_matches('.');
             let noun = if count == 1 { "binding" } else { "bindings" };
             gaps.push(format!(
-                "style.value-unlinked: {count} {noun} in hello.plan. {names}"
+                "style.value-unlinked: {count} {noun} in {name}. {names}"
             ));
         }
         if !kinds.is_empty() {
             let names = kinds[..kinds.len().min(4)].join(", ");
             let noun = if kinds.len() == 1 { "kind" } else { "kinds" };
             gaps.push(format!(
-                "plan.kind-unlinked: {} {noun} in hello.plan that the build does not use ({names})",
+                "plan.kind-unlinked: {} {noun} in {name} that the build does not use ({names})",
                 kinds.len()
             ));
         }
@@ -344,7 +414,7 @@ impl Build {
                 self.record.executable_sha256
             ));
         }
-        Ok(())
+        Ok(plan)
     }
 }
 

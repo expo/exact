@@ -88,6 +88,7 @@ fn finish_admission(mut loader: Loader<'_, '_>, path: &Path, refused: &mut Refus
         } else {
             Ok(())
         },
+        None,
     );
     loader.observe_paths();
     let later = std::mem::take(&mut loader.refused);
@@ -442,7 +443,7 @@ impl Loader<'_, '_> {
                                 .unwrap_or_default();
                             loader.sources.manifest = Some(manifest.clone());
                             let path = loader.root_given.clone();
-                            let loaded = loader.finish(&path, Ok(()));
+                            let loaded = loader.finish(&path, Ok(()), None);
                             let refused = std::mem::take(&mut loader.refused);
                             Some(Box::new(
                                 refused.join(loaded).map(|file| (file, loader.sources)),
@@ -693,7 +694,7 @@ impl Loader<'_, '_> {
     ) -> EntryCalls {
         let clipboard = crate::preflight::lists_package(manifest, "@exact/clipboard");
         self.keep_going = true;
-        if let Err(errors) = self.load_source(key, src, 0) {
+        if let Err(errors) = self.load_root(key, src) {
             self.edge_errors.extend(errors);
         }
         if self.units.is_empty() {
@@ -708,14 +709,18 @@ impl Loader<'_, '_> {
                 self.edge_errors.extend(errors);
             }
         }
+        let (mut scripts, mut refused) = (Vec::new(), Vec::new());
         if let Some(module) = data_module.filter(|_| primary) {
-            if let Err(errors) = self.load_data_packages(module, target, Some(manifest)) {
-                self.edge_errors.extend(errors);
+            match self.load_data_packages(module, target, Some(manifest)) {
+                Ok(found) => (scripts, refused) = found,
+                Err(errors) => self.edge_errors.extend(errors),
             }
         }
+        let mut compiled = BTreeSet::new();
         if primary {
-            if let Err(errors) = self.load_compiled_packages(target) {
-                self.edge_errors.extend(errors);
+            match self.load_compiled_packages(target, Some(manifest)) {
+                Ok(packages) => compiled = packages,
+                Err(errors) => self.edge_errors.extend(errors),
             }
         }
         let mut imports = self.admission_scopes();
@@ -733,18 +738,53 @@ impl Loader<'_, '_> {
         });
         // The whole program needs the declarations of every arm.
         let judged = target.filter(|_| selected.is_none());
-        let (written, mut placements) =
-            self.calls(&mut imports, primary, &names, clipboard, judged);
+        let select_scripts =
+            super::data::selects_scripts(target) && selected.is_some() && !scripts.is_empty();
+        let (mut written, mut placements) = self.calls(
+            &mut imports,
+            primary,
+            &names,
+            clipboard,
+            select_scripts,
+            judged,
+        );
         let mut leaves_out_slots = false;
-        let run = selected.map(|mut selected| {
+        #[cfg_attr(not(feature = "ts-imports"), allow(unused_mut))]
+        let mut run = selected.map(|mut selected| {
             self.exchange(&mut selected);
-            let (run, placed) = self.calls(&mut imports, primary, &names, clipboard, target);
+            let (run, placed) = self.calls(
+                &mut imports,
+                primary,
+                &names,
+                clipboard,
+                select_scripts,
+                target,
+            );
             leaves_out_slots = placed != placements;
             placements = placed;
             self.exchange(&mut selected);
             run
         });
         self.imports = imports;
+        #[cfg(feature = "ts-imports")]
+        if let Some(run) = run.as_ref().filter(|_| select_scripts) {
+            let client = manifest.data_actor();
+            self.select_script(
+                &scripts,
+                &compiled,
+                &mut written,
+                run,
+                &mut refused,
+                &client,
+            );
+        }
+        let refused = refused.into_iter().next();
+        self.edge_errors
+            .extend(refused.map(|refused| refused.error));
+        #[cfg(feature = "ts-imports")]
+        if target == Some("web") && !scripts.is_empty() {
+            self.select_page_script(&scripts, &compiled, &manifest.json, &mut written, &mut run);
+        }
         self.keep_going = false;
         let sources = &self.sources;
         for error in &mut self.edge_errors {
@@ -784,6 +824,7 @@ impl Loader<'_, '_> {
         primary: bool,
         names: &[String],
         clipboard: bool,
+        select_scripts: bool,
         target: Option<&str>,
     ) -> (Calls, BTreeMap<String, (String, Span)>) {
         let (roots, reached) = self.reached(imports.as_ref(), primary, names);
@@ -853,7 +894,11 @@ impl Loader<'_, '_> {
             *imports = self.admission_scopes();
         }
         let (mut calls, writes_clipboard) =
-            self.operations(imports.as_ref(), &roots, &reached, clipboard, target);
+            if clipboard || select_scripts || !self.package_metadata.is_empty() {
+                self.operations(imports.as_ref(), &roots, &reached, clipboard, target)
+            } else {
+                (Calls::new(), false)
+            };
         if writes_clipboard {
             let before = self.units.len();
             match self.load_clipboard_writer() {
@@ -941,9 +986,13 @@ impl Loader<'_, '_> {
 
     // The merged program starts with the first component in source load order.
     pub(super) fn primary_component_unit(&self) -> Option<usize> {
-        self.units
-            .iter()
-            .position(|unit| !unit.file.components.is_empty())
+        self.primary_component().map(|(unit, _)| unit)
+    }
+
+    fn primary_component(&self) -> Option<(usize, usize)> {
+        let first = |file: &File| file.components.iter().position(|c| !c.stores.declared);
+        let mut units = self.units.iter().enumerate();
+        units.find_map(|(at, unit)| Some((at, first(&unit.file)?)))
     }
 
     fn reached(
@@ -979,8 +1028,8 @@ impl Loader<'_, '_> {
                     .copied()
             })
             .collect();
-        if let Some(unit) = primary.then(|| self.primary_component_unit()).flatten() {
-            roots.insert((unit, 0));
+        if primary {
+            roots.extend(self.primary_component());
         }
         let mut pending: Vec<_> = roots.iter().copied().collect();
         let mut reached = BTreeSet::new();
@@ -993,6 +1042,8 @@ impl Loader<'_, '_> {
                 let key = scoped(imports, unit, super::Kind::Component, name);
                 components.get(key).copied()
             };
+            // The actions and the requests of a store are its owner's.
+            pending.extend((component.stores.lines()).filter_map(|used| named(unit, &used.store)));
             for node in Node::walk(&component.view) {
                 match node {
                     Node::Use { name, .. } => pending.extend(named(unit, name)),
@@ -1019,9 +1070,6 @@ impl Loader<'_, '_> {
     ) -> (Calls, bool) {
         let mut writes_clipboard = false;
         let mut calls = Calls::new();
-        if !clipboard && self.package_metadata.is_empty() {
-            return (calls, false);
-        }
         let Some(entry) = self.units.first_mut() else {
             return (calls, false);
         };
@@ -1250,6 +1298,10 @@ impl Loader<'_, '_> {
                     continue;
                 }
                 let message = match (host, reader.name, name) {
+                    ("macos", local::NOTIFICATIONS, local::NOTIFICATION_CLICK) =>
+                        "Remove notificationclick from the macOS collection app. Pass tapUrl to scheduleLocal to open a route in a local collection.".to_owned(),
+                    ("macos", local::NOTIFICATIONS, local::NOTIFICATION_SHOW) =>
+                        "Remove notificationshow from the macOS collection app or use a standalone app without collections.".to_owned(),
                     ("ios", local::NOTIFICATIONS, local::PUSH_MESSAGE) =>
                         "An iOS collection cannot track HTTP requests from pushmessage before a window opens. Remove pushmessage or use a standalone iOS app with one window.".to_owned(),
                     _ if linked => {

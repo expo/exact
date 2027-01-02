@@ -47,7 +47,6 @@ const FRAMED_PLACED_ATTRS: &[&str] = &[
     "historyswipe",
     "listStyle",
     "navigate",
-    "popover",
     crate::grouped::REQUIRES,
     "surface",
     "swipeLeading",
@@ -75,6 +74,9 @@ fn status(a: &Attr) -> bool {
 }
 
 fn framed_placed(a: &Attr) -> bool {
+    if a.name == "popover" {
+        return !matches!(&a.value, Expr::Str(mode, _) if mode == "manual");
+    }
     if a.name == "role" {
         return !status(a)
             && !style_results(&a.value)
@@ -179,11 +181,9 @@ pub(crate) fn copyable(
             };
             framed_element(tag, &attrs, (in_svg, classes, false)).is_ok()
         }
-        Node::MatchArms { .. }
-        | Node::Empty(_)
-        | Node::Section { .. }
-        | Node::Slot { .. }
-        | Node::Hole(_) => false,
+        // A request answers in the scope of its owner.
+        Node::MatchArms { outcome, .. } => outcome.is_none(),
+        Node::Empty(_) | Node::Section { .. } | Node::Slot { .. } | Node::Hole(_) => false,
         _ => true,
     });
     ok && (!scrolls || crate::scroll_bounds::bounded_anywhere(c, styles))
@@ -210,7 +210,7 @@ pub(crate) fn framed_candidate<'a>(
     signatures: &AllSignatures<'a>,
     classes: Option<&BTreeSet<&str>>,
     styles: &BTreeMap<&str, &[Attr]>,
-    (keyed, strict, scrolled, placed, popover): (bool, bool, bool, bool, bool),
+    (keyed, strict, scrolled, placed, popover, routed): (bool, bool, bool, bool, bool, bool),
     (tied, ids): (&BTreeSet<&str>, &BTreeSet<&str>),
     options: &crate::LowerOptions,
     mut detail: Option<&mut crate::components_costs::Detail>,
@@ -247,14 +247,7 @@ pub(crate) fn framed_candidate<'a>(
             a.effects()
                 .iter()
                 .all(|e| c.states.iter().any(|s| s.name == e.target))
-                && framed_statements(
-                    &a.body,
-                    c,
-                    &action_props,
-                    is_tied,
-                    options.web_target,
-                    popover,
-                )
+                && framed_statements(&a.body, c, &action_props, is_tied, popover)
         });
     if !(props_ok && states_ok && derives_ok && actions_ok) {
         return Err("incomplete-types-or-impure-action");
@@ -276,7 +269,22 @@ pub(crate) fn framed_candidate<'a>(
     if popover && has_status(c) {
         return Err("popover-part");
     }
-    let grouped = !popover && grouped_sections(c);
+    let web = options.web_target.then_some(routed);
+    // The sheet of a grouped list lowers these tags as plain boxes.
+    let in_sheet = |n: &&Node| matches!(n, Node::Element { tag, .. } if matches!(tag.as_str(), "section" | "header" | "footer"));
+    let sheet: BTreeSet<*const Node> = Node::walk(&c.view)
+        .filter_map(|n| match n {
+            Node::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } if !popover && grouped_list(c, tag, attrs, children, web) => Some(children),
+            _ => None,
+        })
+        .flat_map(|sections| Node::walk(sections).filter(in_sheet))
+        .map(std::ptr::from_ref)
+        .collect();
     let mut scrolls = false;
     let mut placed_views = false;
     let mut pending: Vec<_> = c.view.iter().rev().map(|n| (n, svg_root)).collect();
@@ -297,6 +305,9 @@ pub(crate) fn framed_candidate<'a>(
             Node::When { .. } | Node::Match { .. } | Node::Each { .. } if svg_root && !icon => {
                 return Err("conditional-svg");
             }
+            Node::MatchArms { .. } if in_svg => return Err("conditional-svg"),
+            // A request answers in the scope of its owner.
+            Node::MatchArms { outcome: None, .. } => {}
             Node::Element {
                 tag,
                 attrs,
@@ -323,6 +334,7 @@ pub(crate) fn framed_candidate<'a>(
                 // (e.g. ButtonCore, CardSurface, FieldLabel) to share a frame.
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
+                    let grouped = !popover && grouped_list(c, tag, attrs, children, web);
                     framed_scroller(attrs, styles, grouped)?;
                     if crate::collection::is_virtual_list(tag, attrs) && holds() {
                         crate::components_slots::check_window(c, attrs, children)?;
@@ -334,7 +346,7 @@ pub(crate) fn framed_candidate<'a>(
                     let attrs: Vec<Attr> = attrs.iter().filter(plain).cloned().collect();
                     element("view", &attrs, (false, classes, keyed))?;
                     scrolls = true;
-                } else if grouped && tag == "section" {
+                } else if sheet.contains(&std::ptr::from_ref(n)) {
                     element("view", attrs, (false, classes, keyed))?;
                 } else {
                     let declared = views.contains_key(tag);
@@ -392,28 +404,96 @@ pub(crate) fn framed_candidate<'a>(
     Ok((saw_framed_feature || scrolls || placed_views, untyped))
 }
 
-/// A grouped list with its own text rows can build its sections once. A route that
-/// takes its background from such a list still needs the list in place.
-pub(crate) fn grouped_sections(c: &Component) -> bool {
-    let [Node::Element {
-        tag,
-        attrs,
-        children,
-        ..
-    }] = &c.view[..]
-    else {
+/// Whether a shared body can hold the grouped list `tag`: with sections of its own that [`settled`]
+/// admits, or around the `children` of a call, which lower there by the style of the list. `web` says
+/// whether a web app has routes.
+fn grouped_list(
+    c: &Component,
+    tag: &str,
+    attrs: &[Attr],
+    children: &[Node],
+    web: Option<bool>,
+) -> bool {
+    let Ok(Some(look)) = crate::grouped::looks(tag, attrs) else {
         return false;
     };
-    tag == "list"
-        && matches!(
-            crate::grouped::style(tag, attrs),
-            Ok(Some("plain" | "grouped" | "inset-grouped"))
-        )
-        && children.iter().all(|n| {
-            matches!(n, Node::Element { tag, children, .. }
-            if tag == "section" && children.iter().all(|row| matches!(row,
-                Node::Element { tag, children, .. } if tag == "text" && children.is_empty())))
-        })
+    // The background of a route depends on whether the list scrolls.
+    if look.sidebar
+        || attrs
+            .iter()
+            .any(|a| a.name.starts_with("overflow") && !literal(a))
+    {
+        return false;
+    }
+    if matches!(children, [Node::Children { .. }]) {
+        // A `compact` list reads its first section, a class can hide the style of the list, and the
+        // items take their roles from the list.
+        let reads = ["class", "role", crate::grouped::CARD_INSET];
+        return !look.compact && !attrs.iter().any(|a| reads.contains(&a.name.as_str()));
+    }
+    // A page without routes holds the sections of a copy as HTML, where a shared body needs a script
+    // of several kilobytes. In a route both are a script, but rows of text alone are too short to
+    // repay a body.
+    let texts = |section: &Node| matches!(section, Node::Element { children, .. } if children.iter().all(whole_text));
+    // A header in a loop, or with an `id` of its author, keeps the id that it has in a copy.
+    let repeated = |n: &Node| matches!(n, Node::Each { body, .. } if Node::walk(body).any(|n| matches!(n, Node::Element { tag, .. } if tag == "header")));
+    web.is_none_or(|routed| {
+        routed != children.iter().all(texts)
+            && !Node::walk(children).any(repeated)
+            && !crate::components_slots::names_header(children)
+    }) && settled(c, children, 0)
+}
+
+/// Whether a row is a `text` with its words alone.
+fn whole_text(row: &Node) -> bool {
+    matches!(row, Node::Element { tag, children, .. } if tag == "text" && children.is_empty())
+}
+
+fn literal(a: &Attr) -> bool {
+    matches!(a.value, Expr::Str(..) | Expr::Number(..) | Expr::Bool(..))
+}
+
+/// Whether the sheet of a grouped list finds in `nodes` what it finds in a copy, where the values
+/// of the caller replace the props: a condition reads states alone, and only text, an action, an
+/// address or a test name is computed.
+/// `depth` counts the elements between `nodes` and the list.
+fn settled(c: &Component, nodes: &[Node], depth: usize) -> bool {
+    const ROWS: [&str; 11] = [
+        "header", "footer", "row", "column", "view", "box", "text", "span", "image", "button",
+        "link",
+    ];
+    nodes.iter().all(|n| match n {
+        Node::Element {
+            tag,
+            attrs,
+            positional,
+            children,
+            ..
+        } => {
+            let computed = |a: &Attr| matches!(a.name.as_str(), "press" | "href" | "testId");
+            let known = match depth {
+                0 => tag == "section",
+                _ => ROWS.contains(&tag.as_str()),
+            };
+            known
+                && attrs.iter().all(|a| literal(a) || computed(a))
+                && (tag != "image" || positional.iter().all(|e| matches!(e, Expr::Str(..))))
+                && settled(c, children, depth + 1)
+        }
+        Node::When {
+            cond,
+            then,
+            otherwise,
+            ..
+        } => {
+            let names = crate::components_styles::free_names(cond);
+            (names.iter()).all(|name| c.states.iter().any(|state| state.name == *name))
+                && settled(c, then, depth)
+                && settled(c, otherwise, depth)
+        }
+        Node::Each { body, .. } => settled(c, body, depth),
+        _ => false,
+    })
 }
 
 fn framed_scroller(
@@ -469,6 +549,24 @@ pub(crate) fn plain_scroller(attrs: &[Attr]) -> bool {
     })
 }
 
+/// For two web calls the factory for a manual panel or its controls costs more than the copies.
+pub(crate) fn panel_parts(file: &contract_syntax::File) -> BTreeSet<&str> {
+    crate::components_admit_sites::holding(&file.components, |c| {
+        c.actions.iter().any(|a| {
+            contract_syntax::inline::any_command(&a.body, &|name, _| {
+                matches!(name, "showPopover" | "hidePopover")
+            })
+        }) || Node::walk(&c.view).any(|n| {
+            crate::components_admit_sites::attrs_of(n).any(|a| match a.name.as_str() {
+                "popover" => matches!(&a.value, Expr::Str(v, _) if v == "manual"),
+                "popovertarget" => true,
+                "command" => matches!(&a.value, Expr::Str(v, _) if v.ends_with("-popover")),
+                _ => false,
+            })
+        })
+    })
+}
+
 /// The calls that a shared body needs, where `nested` tells that another shared body calls it.
 /// An `if` at the root adds a region to the body, and an app that shares nothing else links the
 /// engine's component code for it, so a few small calls do not repay it.
@@ -483,21 +581,18 @@ pub(crate) fn min_uses(c: &Component, nested: bool) -> usize {
 /// The components with an `image` at their root, also in an arm of a root `if` or through the
 /// component that is their root.
 pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
-    fn at_root(view: &[Node], found: &BTreeSet<&str>) -> bool {
-        match view {
-            [Node::Element { tag, .. }] => tag == "image",
-            [Node::Use { name, .. }] => found.contains(name.as_str()),
-            [Node::WithStyle { body, .. }] => at_root(body, found),
-            [Node::When {
-                then, otherwise, ..
-            }] => at_root(then, found) || at_root(otherwise, found),
-            _ => false,
-        }
-    }
     let mut found = BTreeSet::new();
     loop {
         let more: Vec<_> = (components.iter())
-            .filter(|c| !found.contains(c.name.as_str()) && at_root(&c.view, &found))
+            .filter(|c| {
+                !found.contains(c.name.as_str())
+                    && find_root(&c.view, &|n| match n {
+                        Node::Element { tag, .. } => tag == "image",
+                        Node::Use { name, .. } => found.contains(name.as_str()),
+                        _ => false,
+                    })
+                    .is_some()
+            })
             .map(|c| c.name.as_str())
             .collect();
         if more.is_empty() {
@@ -505,6 +600,22 @@ pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
         }
         found.extend(more);
     }
+}
+
+/// A root choice and a style scope pass the caller's placement on to their children.
+fn find_root<'a>(view: &'a [Node], test: &impl Fn(&Node) -> bool) -> Option<&'a Node> {
+    match view {
+        [Node::WithStyle { body, .. }] => find_root(body, test),
+        [node @ (Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. })] => {
+            (node.child_lists().into_iter()).find_map(|arm| find_root(arm, test))
+        }
+        [node] if test(node) => Some(node),
+        _ => None,
+    }
+}
+
+pub(crate) fn forwards_root(c: &Component) -> bool {
+    find_root(&c.view, &|n| matches!(n, Node::Use { .. })).is_some()
 }
 
 fn root_element_tag(view: &[Node]) -> Option<&str> {
@@ -519,11 +630,11 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
         }
         Node::WithStyle { body, .. } => root_element_tag(body),
         // Each arm mounts one root or none, in the region that takes the place of the root.
-        Node::When {
-            then, otherwise, ..
-        } if [then, otherwise]
-            .iter()
-            .all(|arm| arm.is_empty() || root_element_tag(arm).is_some_and(|tag| tag != "svg")) =>
+        node @ (Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. })
+            if node.child_lists().into_iter().all(|arm| {
+                matches!(arm, [] | [Node::Use { .. }])
+                    || root_element_tag(arm).is_some_and(|tag| tag != "svg")
+            }) =>
         {
             Some("if")
         }
@@ -536,23 +647,9 @@ fn framed_statements(
     c: &Component,
     action_props: &BTreeMap<&str, usize>,
     is_tied: bool,
-    web: bool,
     popover: bool,
 ) -> bool {
-    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied, web, popover);
-    // UIKit can read a literal or a direct prop at each call. Expansion can also
-    // fold a local derive or a template into a literal target or source.
-    let panel_id = |arg: &Expr| {
-        let value = match arg {
-            Expr::NamedArg(_, value, _) => value.as_ref(),
-            value => value,
-        };
-        match value {
-            Expr::Str(..) => true,
-            Expr::Ident(id, _) => component_inputs(c).any(|p| p.name == *id),
-            _ => false,
-        }
-    };
+    let allowed = |s: &[Stmt]| framed_statements(s, c, action_props, is_tied, popover);
     let authored_bare = |name: &str| {
         component_inputs(c)
             .find(|p| p.name == name)
@@ -566,9 +663,7 @@ fn framed_statements(
             "preventDefault" | "stopPropagation" => !popover && args.is_empty(),
             "copyText" => !popover && args.len() == 1,
             "showPopover" | "hidePopover" => {
-                !popover
-                    && (args.len() == 1 || name == "showPopover" && args.len() == 2)
-                    && (web || args.iter().all(panel_id))
+                !popover && (args.len() == 1 || name == "showPopover" && args.len() == 2)
             }
             // A keyed seek needs the expanded list, and a completion needs its owning action.
             "scrollIntoView" => {
@@ -764,7 +859,18 @@ pub(crate) fn prune_nested_dag(
                 }
                 _ => false,
             };
-            match crate::components_empty::guards_of(c, &unkept) {
+            // A copied drawing would become a direct SVG arm, which root_element_tag excludes.
+            let drawing = if root_element_tag(&c.view) == Some("if") {
+                find_root(&c.view, &|node| match node {
+                    Node::Use { name, .. } if !keep.contains(name) => by_name
+                        .get(name.as_str())
+                        .is_some_and(|child| root_element_tag(&child.view) == Some("svg")),
+                    _ => false,
+                })
+            } else {
+                None
+            };
+            match drawing.map_or_else(|| crate::components_empty::guards_of(c, &unkept), Err) {
                 Err(node) => {
                     if let (
                         Some(trace),
@@ -1033,51 +1139,54 @@ pub(crate) fn reachable_component_uses(
 }
 
 /// Link each selectively inlined use to the same child of the same checked
-/// instance. Retaining a use can remove a whole subtree from the traversal. With `pruned`, a
-/// slot's fill can lose a use in one of its copies only, so each one left can be any of them.
-/// Places that share an instance in `full` ([`Expanded::repeats`]) each have their own in
-/// `selected`, which can be any of those that stand there.
-fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<Vec<usize>> {
-    fn children(ex: &Expanded) -> Vec<BTreeMap<(&str, Span), Vec<usize>>> {
-        let mut children = vec![BTreeMap::<(&str, Span), Vec<usize>>::new(); ex.instances.len()];
-        for (i, site) in ex.instances.iter().enumerate().skip(1) {
-            if let Some(parent) = site.parent {
-                children[parent as usize]
-                    .entry((&site.component, site.call))
-                    .or_default()
-                    .push(i);
-            }
-        }
-        children
+/// instance. Retaining a use can remove a whole subtree from the traversal. Where the places
+/// differ in number, each one in `selected` can be any of those in `full`: one fill serves each
+/// place of a component, pruning can omit a use in one copy of a fill, and places that share an
+/// instance in `full` ([`Expanded::repeats`]) each have their own in `selected`.
+pub(crate) fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Vec<usize>> {
+    /// Every instance but the root with its parent and its call there, in the order of these.
+    fn calls(ex: &Expanded) -> Vec<((usize, &str, Span), usize)> {
+        let sites = ex.instances.iter().enumerate().skip(1);
+        let mut calls: Vec<_> = sites
+            .filter_map(|(i, site)| {
+                let parent = site.parent? as usize;
+                Some(((parent, site.component.as_str(), site.call), i))
+            })
+            .collect();
+        calls.sort_unstable();
+        calls
     }
 
-    let checked = children(full);
-    let remaining = children(selected);
+    let checked = calls(full);
+    let made = |call: (usize, &str, Span)| {
+        let rest = &checked[checked.partition_point(|(at, _)| *at < call)..];
+        let end = rest.partition_point(|(at, _)| *at == call);
+        rest[..end].iter().map(|&(_, i)| i)
+    };
     let mut corresponding = vec![Vec::new(); selected.instances.len()];
     corresponding[0].push(0);
-    for (parent, children) in remaining.iter().enumerate() {
-        for (component, siblings) in children {
-            let parents = &corresponding[parent];
-            let same = parents.iter().filter_map(|&at| checked[at].get(component));
-            let originals: Vec<usize> = same.flatten().copied().collect();
-            // Compare the number of places per parent. A retained loop
-            // can represent both outlets of a window, including all its descendants.
-            let kept: usize = siblings.iter().map(|&child| selected.times(child)).sum();
-            let complete = !parents.is_empty()
-                && parents.iter().all(|&at| {
-                    let places = checked[at].get(component).into_iter().flatten();
-                    let places: usize = places.map(|&child| full.times(child)).sum();
-                    places * selected.times(parent) == kept * full.times(at)
-                });
-            let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
-            // Projection checks that every possible owner agrees on each type.
-            let any = pruned || complete;
-            for (i, &child) in siblings.iter().enumerate() {
-                if paired {
-                    corresponding[child].push(originals[i]);
-                } else if any {
-                    corresponding[child].clone_from(&originals);
-                }
+    for siblings in calls(selected).chunk_by(|(a, _), (b, _)| a == b) {
+        let (parent, component, call) = siblings[0].0;
+        let parents = &corresponding[parent];
+        let made = |at| made((at, component, call));
+        let originals: Vec<usize> = parents.iter().flat_map(|&at| made(at)).collect();
+        // Compare the number of places per parent. A retained loop
+        // can represent both outlets of a window, including all its descendants.
+        let kept: usize = (siblings.iter())
+            .map(|&(_, child)| selected.times(child))
+            .sum();
+        let complete = !parents.is_empty()
+            && parents.iter().all(|&at| {
+                let places: usize = made(at).map(|child| full.times(child)).sum();
+                places * selected.times(parent) == kept * full.times(at)
+            });
+        let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
+        for (i, &(_, child)) in siblings.iter().enumerate() {
+            if paired {
+                corresponding[child].push(originals[i]);
+            } else {
+                // Projection checks that every possible owner agrees on each type.
+                corresponding[child].clone_from(&originals);
             }
         }
     }
@@ -1142,7 +1251,7 @@ pub(crate) fn project<'a>(
     if !lifted && !surfaces {
         return Ok(types);
     }
-    let instances = checked_instances(full, selected, pruned.is_some());
+    let instances = checked_instances(full, selected);
     if surfaces {
         types.to_mut().components[0].place_surfaces(&instances);
     }

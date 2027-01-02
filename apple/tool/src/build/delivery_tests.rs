@@ -1,4 +1,13 @@
 use super::*;
+
+pub(super) fn check_ios_update(
+    prior: Option<&exact_plan::Plan>,
+    plan: &exact_plan::Plan,
+    manifest: &exact_delivery::BundleManifest,
+) -> std::result::Result<(), String> {
+    check_prepared_ios_update(prior, plan, manifest, &|_| Ok(Vec::new()))
+}
+
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
 #[test]
@@ -192,10 +201,37 @@ component App:
     button "Check" press=check
 "#,
     ));
+    let panel = compile(&format!(
+        r#"use presentTranslation from "{PACKAGE_ID}"
+component App:
+  mutation shown as shape bool
+  action anchored:
+    send shown = presentTranslation(text="Bonjour", element="sentence")
+  action unanchored:
+    send shown = presentTranslation(text="Bonjour")
+  view:
+    column:
+      text "Bonjour" id="sentence"
+      button "Translate here" press=anchored
+      button "Translate" press=unanchored
+"#,
+    ));
     let full = compile(&fs::read_to_string(reader.join("app.contract")).unwrap());
     let candidate = check_signed_update(app, &status, &full);
     let subset =
         native_views::local::inspect(app, &status, exact_module_schema::Target::Ios).unwrap();
+    let inspect_panel =
+        || native_views::local::inspect(app, &panel, exact_module_schema::Target::Ios);
+    assert!(inspect_panel().is_err());
+    let manifest = app.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["host"]["ios"]["minimumOS"] = "17.4".into();
+    fs::write(manifest, json.to_string()).unwrap();
+    let panel = inspect_panel().unwrap();
+    assert_eq!(panel.surface.entries.len(), 1);
+    assert!(candidate.check(&panel).unwrap_err().contains(PACKAGE_ID));
+    assert!(panel.check(&subset).unwrap_err().contains(PACKAGE_ID));
     let entries = &subset.surface.entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries.first().unwrap().symbol_name, "translationStatus");
@@ -610,6 +646,7 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
         Some(b"{}"),
         origin_product::RESOURCE,
         b"envelope",
+        None,
         None,
         None,
     )
@@ -1367,7 +1404,7 @@ fn a_release_brings_every_file_that_a_plan_points_into() {
     let mut delivered = std::collections::BTreeSet::new();
     for plan in ["hello.plan", "origin.plan", "plan.bin"] {
         let (ibc, exls) = (Some(&b"code"[..]), Some(&b"requests"[..]));
-        record(bundle.path(), Some(b"{}"), plan, b"plan", ibc, exls).unwrap();
+        record(bundle.path(), Some(b"{}"), plan, b"plan", ibc, exls, None).unwrap();
         let assets = fs::read(bundle.path().join("delivery-assets.json")).unwrap();
         let assets: BTreeMap<String, exact_delivery::Blob> =
             serde_json::from_slice(&assets).unwrap();

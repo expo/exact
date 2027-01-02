@@ -1,8 +1,9 @@
 //! The members of a keyboard group, and where each stands (LLP 1172.011 E6).
 use exact_core_engine::recovery::{key_order, FocusCell, GroupKeys, Step};
-use exact_core_engine::TerminalCompanion;
+use exact_core_engine::{GroupRows, Reach, RowPlace, Stop, TerminalCompanion};
 use exact_scene::choices::{self, Choice, Items, Keys};
 use exact_scene::{state, Authored, Kind, Role, Snapshot};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// A button with a custom face reaches the scene as a pressable. `presses` says that a box or a
@@ -35,6 +36,15 @@ pub(crate) fn item_role(group: Role) -> Option<Role> {
     }
 }
 
+/// Whether `aria-disabled` takes the element from the keys, here or on an element around it.
+pub(crate) fn turned_off(scene: &Snapshot, node: u32) -> bool {
+    let mut around = std::iter::successors(Some(node), |&id| scene.parent(id));
+    around.any(|id| {
+        let row = scene.row::<Authored>(id);
+        row.is_some_and(|(row, _)| row.state & state::ARIADISABLED != 0)
+    })
+}
+
 /// A mounted element: its node and generation.
 type At = (u32, u32);
 
@@ -45,23 +55,47 @@ struct Item {
     branch: Option<u32>,
     /// `aria-disabled` or `aria-hidden` takes it from the keys, here or on an element around it.
     off: bool,
+    row_root: bool,
+    place: RowPlace,
 }
 
 /// The items of a listbox or a tree whose keys Exact supplies.
 pub(crate) struct Choices {
     keys: Keys,
     items: Vec<Item>,
+    rows: Option<GroupRows>,
+}
+
+/// What a key does in a listbox or a tree.
+pub(crate) enum Move {
+    Ignore,
+    Focus(u32),
+    Press,
+    /// Only the engine can tell, for rows that are not mounted.
+    Reach(Vec<Stop>, Reach),
+}
+
+impl From<Choice> for Move {
+    fn from(choice: Choice) -> Self {
+        match choice {
+            Choice::Ignore => Self::Ignore,
+            Choice::Focus(next) => Self::Focus(next),
+            Choice::Press => Self::Press,
+        }
+    }
 }
 
 impl Choices {
     /// None leaves the keys to the app: another element has the group in its `aria-controls`, the
     /// group has `aria-activedescendant`, or Tab reaches none of its items. The caller looks for
-    /// actions that hear the keys.
+    /// actions that hear the keys. `rows` are those of [`exact_core_engine::CoreEngine::group_rows`].
     pub fn read(
         scene: &Snapshot,
         companion: &TerminalCompanion,
         owner: u32,
         rtl: bool,
+        window: bool,
+        rows: Option<GroupRows>,
     ) -> Option<Self> {
         let role = scene.role(owner)?;
         let member = item_role(role)?;
@@ -78,8 +112,10 @@ impl Choices {
         }
         let mut items = Vec::new();
         let mut reached = false;
-        let mut stack = vec![(owner, false)];
-        while let Some((node, around)) = stack.pop() {
+        // Where the items outside the virtualized list stand until the walk has passed it.
+        let mut outside = RowPlace::Before;
+        let mut stack = vec![(owner, turned_off(scene, owner), None)];
+        while let Some((node, around, held)) = stack.pop() {
             let Some(item) = scene.item(node) else {
                 continue;
             };
@@ -89,6 +125,9 @@ impl Choices {
             }
             let state = scene.row::<Authored>(node).map_or(0, |(row, _)| row.state);
             let off = around || state & (state::HIDDEN | state::ARIADISABLED) != 0;
+            let own = rows.as_ref().and_then(|rows| rows.mounted.get(&node));
+            let held = own.map(|&row| RowPlace::Row(row)).or(held);
+            let place = held.unwrap_or(outside);
             if role == member {
                 let meta = companion.node(node);
                 let kind = Kind::of(item.node.kind);
@@ -104,26 +143,82 @@ impl Choices {
                     name: scene.name(node).unwrap_or_default(),
                     state,
                     branch: choices::branch(scene, owner, node),
+                    row_root: window
+                        && scene.parent(node).is_some_and(|row| {
+                            scene.parent(row) == Some(owner)
+                                && scene.role(row) == Some(Role::Listitem)
+                        }),
                     off,
+                    place,
                 });
             }
-            stack.extend(item.children.iter().rev().map(|&child| (child, off)));
+            stack.extend(item.children.iter().rev().map(|&child| (child, off, held)));
+            if rows.as_ref().is_some_and(|rows| rows.list == node) {
+                outside = RowPlace::After;
+            }
         }
         let keys = Keys {
             tree: role == Role::Tree,
             horizontal: role == Role::Listbox && meta.is_some_and(|m| m.horizontal),
             rtl,
         };
-        reached.then_some(Self { keys, items })
+        reached.then_some(Self { keys, items, rows })
+    }
+
+    /// Whether rows that are not mounted can have items.
+    pub fn more(&self) -> bool {
+        self.rows.is_some()
+    }
+
+    /// The mounted items, with those that the keys pass over.
+    #[cfg(feature = "focus-groups")]
+    pub fn nodes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.items.iter().map(|item| item.at.0)
     }
 
     /// The items that the keys pass over.
-    #[cfg(feature = "desktop")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub fn off(&self) -> impl Iterator<Item = At> + '_ {
         self.items
             .iter()
             .filter(|item| item.off)
             .map(|item| item.at)
+    }
+
+    /// A key for the full row order goes to the engine that owns the list.
+    pub fn window_key(
+        &self,
+        focused: At,
+        key: &str,
+        shift: bool,
+        typed: &mut Typed,
+    ) -> Option<(String, bool)> {
+        if !self.item(focused.0)?.row_root {
+            return None;
+        }
+        if !shift && matches!(key, "Home" | "End" | "PageUp" | "PageDown") {
+            *typed = Typed::default();
+            return Some((key.into(), false));
+        }
+        if letter(key) {
+            // Before the next frame, the engine can already have retired this item.
+            // Send the row positions with the prefix through the group reader.
+            if typed.asked && typed.at == Some(focused) && self.rows.is_some() {
+                return None;
+            }
+            let text = typed
+                .add(
+                    focused,
+                    |prefix| self.named(focused.0, prefix),
+                    key,
+                    Instant::now(),
+                )
+                .to_owned();
+            typed.at = Some(focused);
+            typed.asked = true;
+            return Some((text, true));
+        }
+        None
     }
 
     /// What a key does on the item `focused` of `stops`. Enter and Space stay with the item.
@@ -134,34 +229,105 @@ impl Choices {
         key: &str,
         shift: bool,
         typed: &mut Typed,
-    ) -> Choice {
-        let mut chars = key.chars();
-        let letter = matches!((chars.next(), chars.next()), (Some(c), None)
-            if !c.is_whitespace() && !c.is_control());
+    ) -> Move {
+        let letter = letter(key);
         let moves = step(key).is_some() && !shift;
         if !letter && !moves {
             // A press ends the typed label.
             if matches!(key, "Enter" | " ") {
                 *typed = Typed::default();
             }
-            return Choice::Ignore;
+            return Move::Ignore;
         }
-        let stops: Vec<_> = stops.map(|at| at.0).collect();
+        // A window can have its stops in the order of painting.
+        let shown: HashSet<_> = stops.map(|at| at.0).collect();
+        let items = self.items.iter().map(|item| item.at.0);
+        let stops: Vec<_> = items.filter(|item| shown.contains(item)).collect();
         if moves {
             *typed = Typed::default();
-            return choices::choose(self, self.keys, &stops, focused.0, key, false);
+            let choice = choices::choose(self, self.keys, &stops, focused.0, key, false);
+            return match self.beyond(focused.0, key, &choice) {
+                Some(reach) => Move::Reach(self.places(&stops, ""), reach),
+                None => choice.into(),
+            };
         }
-        let text = typed.add(focused, key, Instant::now());
+        let named = |text: &str| self.named(focused.0, text);
+        let text = typed.add(focused, named, key, Instant::now());
+        if self.rows.is_some() && stops.contains(&focused.0) {
+            let reach = Reach::Typed(text.into());
+            let stops = self.places(&stops, text);
+            typed.at = Some(focused);
+            typed.asked = true;
+            return Move::Reach(stops, reach);
+        }
         let choice = choices::choose(self, self.keys, &stops, focused.0, text, true);
         if let Choice::Focus(next) = choice {
             typed.at = self.item(next).map(|item| item.at);
         }
-        choice
+        choice.into()
+    }
+
+    fn places(&self, stops: &[u32], typed: &str) -> Vec<Stop> {
+        let place = |&node: &u32| {
+            Some(Stop {
+                node,
+                place: self.item(node)?.place,
+                named: self.named(node, typed),
+            })
+        };
+        stops.iter().filter_map(place).collect()
+    }
+
+    /// Where an arrow, Home or End goes, if a row that is not mounted can be on the way to what
+    /// `choice` found among the mounted ones.
+    fn beyond(&self, focused: u32, key: &str, choice: &Choice) -> Option<Reach> {
+        let rows = self.rows.as_ref()?;
+        let &Choice::Focus(next) = choice else {
+            return None;
+        };
+        let forward = match key {
+            "Home" => return Some(Reach::First),
+            "End" => return Some(Reach::Last),
+            "ArrowDown" => true,
+            "ArrowUp" => false,
+            // In a tree they go to a parent or a child.
+            _ if self.keys.tree => return None,
+            _ => (key == "ArrowRight") != self.keys.rtl,
+        };
+        // Counted from 1, so that the items around the list stand before and after its rows.
+        let end = rows.count + 1;
+        let place = |stop: u32| {
+            Some(match self.item(stop)?.place {
+                RowPlace::Before => 0,
+                RowPlace::Row(row) => row + 1,
+                RowPlace::After => end,
+            })
+        };
+        let from = place(focused)?;
+        let to = match (next == focused, forward) {
+            (true, true) => end,
+            (true, false) => 0,
+            (false, _) => place(next)?,
+        };
+        let between = from.min(to) + 1..from.max(to);
+        let held = rows.mounted.values();
+        let held = held.filter(|&&row| between.contains(&(row + 1))).count();
+        (held < between.len()).then_some(if forward {
+            Reach::Next
+        } else {
+            Reach::Previous
+        })
     }
 
     fn item(&self, id: u32) -> Option<&Item> {
         self.items.iter().find(|item| item.at.0 == id)
     }
+}
+
+fn letter(key: &str) -> bool {
+    let mut chars = key.chars();
+    matches!((chars.next(), chars.next()), (Some(c), None)
+        if !c.is_whitespace() && !c.is_control())
 }
 
 impl Items for Choices {
@@ -184,20 +350,38 @@ impl Items for Choices {
 pub(crate) struct Typed {
     /// The item that the text found. Another focus starts again.
     at: Option<At>,
+    /// The engine looks for the text among the rows, so the focus can move to an item with it.
+    asked: bool,
     text: String,
     time: Option<Instant>,
 }
 
 impl Typed {
+    pub fn follow(&mut self, at: At) {
+        if self.asked {
+            self.at = Some(at);
+            self.asked = false;
+        }
+    }
+
     const PAUSE: Duration = Duration::from_millis(700);
 
     /// The same letter again goes to the next item that starts with it.
-    fn add(&mut self, focused: At, letter: &str, now: Instant) -> &str {
+    /// `named` says whether the label of the focused item starts with a text.
+    fn add(
+        &mut self,
+        focused: At,
+        named: impl Fn(&str) -> bool,
+        letter: &str,
+        now: Instant,
+    ) -> &str {
         let letter = letter.to_lowercase();
         let soon = self.time.is_some_and(|time| now - time < Self::PAUSE);
-        if !soon || self.at != Some(focused) || self.text == letter {
+        let found = self.at == Some(focused) || self.asked && named(&self.text);
+        if !soon || !found || self.text == letter {
             self.text.clear();
         }
+        self.asked = false;
         self.text.push_str(&letter);
         self.time = Some(now);
         &self.text
@@ -257,7 +441,7 @@ pub(crate) struct Group<T> {
     pub cells: Vec<FocusCell>,
     last: Option<u32>,
     pub stops: Vec<T>,
-    /// The members that `aria-hidden` keeps from the keys and from Tab.
+    /// The members that `aria-hidden` or `aria-disabled` keeps from the keys and from Tab.
     pub hidden: Vec<T>,
     /// The first selected grid cell, option or tree item, or checked radio.
     selected: Option<usize>,
@@ -363,4 +547,45 @@ impl<T> Group<T> {
         }
         self.stops.push(target);
     }
+}
+
+#[test]
+fn only_typing_follows_a_list_seek() {
+    let at = (1, 1);
+    let choices = Choices {
+        keys: Keys::default(),
+        rows: Some(GroupRows {
+            list: 10,
+            mounted: [(2, 0)].into(),
+            count: 500,
+        }),
+        items: vec![Item {
+            at,
+            name: "Town 0".into(),
+            state: 0,
+            branch: None,
+            off: false,
+            row_root: true,
+            place: RowPlace::Row(0),
+        }],
+    };
+    let mut typed = Typed::default();
+    for key in ["Home", "End", "PageUp", "PageDown"] {
+        choices.window_key(at, "z", false, &mut typed).unwrap();
+        assert_eq!(
+            choices.window_key(at, key, false, &mut typed),
+            Some((key.into(), false))
+        );
+        typed.follow((2, 1));
+        assert!(typed.at.is_none() && typed.text.is_empty());
+    }
+    // The next letter arrives before the frame with the first match.
+    choices.window_key(at, "z", false, &mut typed).unwrap();
+    assert!(choices.window_key(at, "a", false, &mut typed).is_none());
+    let Move::Reach(stops, reach) = choices.press([at].into_iter(), at, "a", false, &mut typed)
+    else {
+        panic!("lost the row of the first key")
+    };
+    assert_eq!(stops[0].place, RowPlace::Row(0));
+    assert_eq!(reach, Reach::Typed("za".into()));
 }

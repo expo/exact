@@ -535,13 +535,16 @@ pub(crate) fn content_width_over(
                 ..IntrinsicInput::new(HeightKnown::First)
             };
             let child = ctx.cold_child(node);
-            let sizes = cold.try_widths(s.display, input, enough, &child, 0, budget)?;
-            if widest && resized {
-                // The question left out its least width.
-                let widest = MinMaxSizes::fixed(sizes.max_content);
-                cold.intrinsic_memos.insert(node, true, widest);
+            let mut find = |cold: &mut ColdContext<'_>| {
+                cold.try_widths(s.display, input, enough, &child, 0, budget)
+            };
+            // Percentages inside a box as wide as its content refer to no width yet (CSS Sizing 3
+            // §5.2.1), so its widths are the same in every container and at every size of the root.
+            if by_content || widest && resized {
+                cold.kept_widths(node, enough, widest, find)?
+            } else {
+                find(cold)?
             }
-            sizes
         }
         _ => return None,
     };
@@ -591,8 +594,10 @@ fn wraps_to_one_column(s: &BoxStyle) -> bool {
 }
 
 /// Whether the content width of an image among the items of the container follows from its own
-/// width, or else from a height in pixels or its natural size. The height of a row that stretches
-/// it, which can also come from the boxes around the row, would set its width.
+/// width, or else from its natural size or a height: one in pixels, or a percentage of one that the
+/// style of the container gives. Where both its sizes are percentages, a container with a ratio takes
+/// its height from this width, so the image counts with its natural one. The height of a row that
+/// stretches it, which can also come from the boxes around the row, would set its width.
 fn image_width_is_simple(s: &BoxStyle, container: &BoxStyle) -> bool {
     let in_row = !container.flex_direction.is_column();
     let stretched = matches!(
@@ -602,8 +607,33 @@ fn image_width_is_simple(s: &BoxStyle, container: &BoxStyle) -> bool {
     s.size[0].is_nonneg_finite_px()
         || (s.size[0].is_auto() || s.size[0].is_percentage())
             && [s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 2]
-            && (s.size[1].is_nonneg_finite_px() || s.size[1].is_auto() && !(in_row && stretched))
+            && (s.size[1].is_nonneg_finite_px()
+                || s.size[1].is_auto() && !(in_row && stretched)
+                || s.size[1].is_percentage()
+                    && (container.size[1].is_nonneg_finite_px()
+                        || s.size[0].is_percentage() && container.aspect_ratio.is_some()))
             && !(in_row && !s.flex_basis.is_auto())
+}
+
+/// The height inside a box whose style gives its height in pixels, where neither the box around it
+/// gives it another nor its limits or its padding follow the sizes of that box.
+#[cold]
+fn given_inner_height(node: NodeKey, tree: &dyn LayoutTree) -> Option<U> {
+    let (s, calc) = (tree.style(node), tree.calc_table());
+    let in_pixels = |v: LengthValue| v.is_auto() || v.is_nonneg_finite_px();
+    let others = [s.min_size[1], s.max_size[1], s.padding[0], s.padding[2]];
+    // A `contents` box is none: its items are those of the box around it.
+    let around = core::iter::successors(tree.parent(node), |&at| tree.parent(at))
+        .map(|at| tree.style(at))
+        .find(|around| around.display != Display::Contents);
+    if !others.into_iter().all(in_pixels)
+        || around.is_some_and(|around| s.may_get_height_from(around))
+    {
+        return None;
+    }
+    let space = ConstraintSpace::default();
+    let metrics = BoxMetrics::new(s, [None; 2], None, calc, Some(&space)).ok()?;
+    Some(metrics.clamp(1, metrics.size[1]?) - metrics.edges[1])
 }
 
 /// The min-content and max-content contributions of an item with a limit that is a keyword.
@@ -676,13 +706,30 @@ fn bounded_item_widths(
     ])
 }
 
-/// Whether the ratio of an item can count for its content width. That of an item without children or
-/// a size does not in a row without a height, where its width is that of its text and edges, unless
-/// the edges above and below it make it wider.
+/// Whether the ratio of a container can give it a width from a height: one of its own, or that of its
+/// edges above and below where the ratio takes them in.
+#[cold]
+#[inline(never)]
+fn takes_width_by_ratio(tree: &dyn LayoutTree, s: &BoxStyle) -> bool {
+    let calc = tree.calc_table();
+    [s.size[1], s.min_size[1], s.max_size[1]] != [LengthValue::Auto; 3]
+        || s.ratio_box_sizing() == BoxSizing::BorderBox
+            && (s.padding[0].reads_basis(calc)
+                || s.padding[2].reads_basis(calc)
+                || widened_by_edges(tree, s))
+}
+
+/// Whether the ratio of an item can count for its content width in a way that only the general solver
+/// knows. That of an image seldom does. That of an item without children or a size does not in a row
+/// without a height, where its width is that of its text and edges, unless the edges above and below
+/// it make it wider.
 #[cold]
 #[inline(never)]
 fn reads_ratio(tree: &dyn LayoutTree, container: NodeKey, item: NodeKey) -> bool {
     let [row, s] = [container, item].map(|node| tree.style(node));
+    if s.leaf_sizing.is_replaced() {
+        return s.has_odd_ratio();
+    }
     let in_row = !row.flex_direction.is_column();
     // Beside another basis than its own width, the ratio's minimum counts.
     if !s.uses_ratio() && (!in_row || s.flex_basis.is_auto()) {
@@ -691,7 +738,6 @@ fn reads_ratio(tree: &dyn LayoutTree, container: NodeKey, item: NodeKey) -> bool
     let info = tree.node_info(item);
     let only_edges = info.children.is_empty()
         && !info.has_leaf
-        && !s.leaf_sizing.is_replaced()
         && s.size == [LengthValue::Auto; 2]
         && [s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 2]
         && (s.flex_basis.is_auto() || s.flex_basis.is_percentage())
@@ -801,7 +847,7 @@ fn simple_flex_intrinsic(
     if s.display != Display::Flex
         || s.writing != Writing::default()
         || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))
-        || s.aspect_ratio.is_some()
+        || s.aspect_ratio.is_some() && takes_width_by_ratio(tree, s)
         || s.block.is_some()
         || s.size[0].is_intrinsic_keyword() && !s.fits_content()
         || s.flex_item_keywords != FlexItemKeywords::default()
@@ -932,10 +978,7 @@ fn simple_flex_intrinsic(
         // An automatic minimum is at most the item's own size (CSS Flexbox 1 §4.5), which a flex
         // basis can go below.
         let sized = !auto_min || cbasis.is_none();
-        let can_skip = csize.is_some()
-            && sized
-            && !cinfo.has_leaf
-            && cinfo.hints.intrinsic_depends_on_block == 0;
+        let can_skip = csize.is_some() && sized && !cinfo.has_leaf;
         let clamp_c = |v: U| v.min(cmax.unwrap_or(U::MAX)).max(cmin);
 
         // Without a flex basis below it, such an item takes its max-content width for both.
@@ -974,10 +1017,22 @@ fn simple_flex_intrinsic(
                         return None;
                     }
                     let edges = cpad[0] + cpad[2] + cs.border.top + cs.border.bottom;
-                    let height = resolve_border_axis(cs.size[1], None, cs.box_sizing, edges, calc)?;
+                    let given = s.size[1].is_nonneg_finite_px();
+                    let basis = if cs.size[1].is_percentage() && given {
+                        Some(given_inner_height(node, tree)?)
+                    } else {
+                        None
+                    };
+                    let height =
+                        resolve_border_axis(cs.size[1], basis, cs.box_sizing, edges, calc)?;
                     let known = [None, height.map(|height| height - edges)];
-                    let [width, _] = measure_image(cs, src.as_ref(), known)?;
-                    MinMaxSizes::fixed(clamp_c(width + cedges))
+                    let [width, _] = measure_image(cs, src.as_ref(), known, [cedges, edges])?;
+                    let border = clamp_c(width + cedges);
+                    // The ratio takes a natural width that a limit changes back from its height.
+                    if height.is_none() && border != width + cedges && cs.uses_ratio() {
+                        return None;
+                    }
+                    MinMaxSizes::fixed(border)
                 } else {
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);
                     // A column is as narrow as its widest minimum: a text no wider than those

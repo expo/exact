@@ -31,10 +31,12 @@ pub(crate) struct Window {
     /// The keys of a listbox reach options outside the window.
     options: bool,
     pub pitch: f64,
+    height_field: Option<u32>,
     pub section_spacing: Option<(f64, f64)>,
     /// Set where a section label chooses the margin next to it.
     pub section_gap: Option<SectionGap>,
-    project_sections: bool,
+    /// Its changing role is projected into the rows that the array yields.
+    pub project_sections: bool,
     pub port: Option<f64>,
     pub document: bool,
     /// The rows follow each other from left to right.
@@ -53,6 +55,8 @@ pub(crate) struct Window {
     /// The length of every item is known before the item is built.
     exact: bool,
     padded: bool,
+    /// Order of the loop or slot between the fixed views, when there are any.
+    pub between: Option<u32>,
     pub pins: bool,
     keep: Option<exact_plan::Code>,
     estimate: Option<exact_plan::Code>,
@@ -127,6 +131,12 @@ impl Window {
         } else {
             format!(",windowPitch:{own}{}", self.pitch)
         };
+        if let Some(local) = crate::local_collection::row(plan, self.row_root) {
+            fields.push_str(&local);
+        }
+        if let Some(field) = self.height_field {
+            fields.push_str(&format!(",windowHeightField:{field}"));
+        }
         match self.widget {
             Some(Widget::Set) => fields.push_str(",windowWidget:'set'"),
             Some(Widget::Grid) => fields.push_str(",windowWidget:'grid'"),
@@ -273,6 +283,21 @@ pub(crate) fn end_refusal(plan: &Plan, id: NodesId) -> Option<&'static str> {
     if node.node_type != NodeType::List as u8 {
         return None;
     }
+    if plan
+        .regions_at(Some(id), node.arm)
+        .any(|(_, region)| crate::local_collection::window_slot(plan, region.subject).is_some())
+        && pitch(plan, id).is_none_or(|window| {
+            window.across || crate::local_collection::row(plan, window.row_root).is_none()
+        })
+    {
+        return Some("This local collection needs a vertical window. Use a list with a literal height and estimated-item-height and one direct loop over plain rows with a height in points. Remove max-height from the row.");
+    }
+    if lists::enabled(plan, id)
+        && plan.nodes_at(Some(id), node.arm).next().is_some()
+        && pitch(plan, id).is_none()
+    {
+        return Some("The web needs a window to place a fixed view beside the loop. Use a plain row with a height in points or move the view outside the list.");
+    }
     match hold(plan, &node) {
         Some(0) => None,
         None => Some("On the web `scrollFollowEnd` is `true` or `false`, not an expression."),
@@ -315,7 +340,6 @@ fn admit(
     (node.node_type == NodeType::List as u8
         && matches!(prop(node, PropId::Virtualized), Some(Value::Bool(true)))
         && (across || allows(node, Display, &["block"]))
-        && plan.nodes_at(Some(id), node.arm).next().is_none()
         && in_flow(node)
         && (across || !has_style(node, RowGap)))
     .then_some(())?;
@@ -431,6 +455,11 @@ fn admit(
     // Document ports already account for padding via the rail bounding rect.
     let padded =
         !document && (has_style(node, padding) || across && has_style(node, PaddingInlineStart));
+    let between = plan.nodes_at(Some(id), node.arm).next().map(|_| {
+        plan.slots_at(Some(id), node.arm)
+            .next()
+            .map_or(region.order, |(_, slot)| slot.order)
+    });
     let padded = padded || leftward && has_style(node, PaddingRight);
     if document {
         (one_of(node, Display, &["block"])
@@ -468,7 +497,8 @@ fn admit(
         }
     };
     let hold = hold(plan, node)?;
-    let short = bounded
+    let short = between.is_none()
+        && bounded
         && hold == 0
         && !flex_port
         && port.is_none()
@@ -530,6 +560,17 @@ fn admit(
     let fragments = fragment_children || row_id(&row, 0);
     patch_items |= !regions.is_empty();
     let (lazy, item_only_key) = lazy::classify(plan, arm, &row, root, region, fragments);
+    let height_field = (variable
+        && lazy
+        && item_only_key
+        && !sectioned
+        && !across
+        && !snaps
+        && estimate.is_none()
+        && (!any_style(&row, &edges) || one_of(&row, BoxSizing, &["border-box"]))
+        && crate::derive::page_view(plan, region.subject).is_none())
+    .then(|| lazy::height_field(plan, &row))
+    .flatten();
     // A browser follows the element it stopped at, so that element keeps its item.
     let recycle = lazy && patch_items && !special && snap.is_none();
     let image = |node: &NodesRow, _| lazy::image(plan, node);
@@ -598,6 +639,7 @@ fn admit(
         widget,
         options,
         pitch,
+        height_field,
         section_spacing,
         section_gap,
         project_sections: lazy
@@ -618,6 +660,7 @@ fn admit(
                 || crate::commands::selected(plan).seek && scrolls_smoothly(plan)),
         goals: crate::commands::selected(plan).seek,
         padded,
+        between,
         keep,
         estimate,
         pins,
@@ -950,7 +993,6 @@ const ACROSS: &[(&str, &str)] = &[
     ("pending.set(key,height", "pending.set(key,!height&&state.across&&!slot.firstElementChild.getClientRects().length?null:height"),
     ("state.offsetAt=i=>i*pitch", "state.offsetAt=i=>i*pitch-(i&&i>=rows.length?state.gap:0)"),
     ("useVisit();state.reuse", "useVisit();if(heights.gap)pitch=state.pitch+=state.gap=heights.gap;state.reuse"),
-    ("if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;", "const gap=state.across?parseFloat(getComputedStyle(node).columnGap)||0:0,wide=state.nextPitch+gap;let spaced=false;if(gap!==state.gap||pitch!==wide){spaced=!invalid&&pitch===state.nextPitch+state.gap;state.gap=gap;pitch=state.pitch=wide;"),
     // Home and End scroll no strip.
     ("if(port===node&&'onscrollend'", "if(!state.across&&port===node&&'onscrollend'"),
     ("!/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test", "!(state.across?/^Arrow(Left|Right)$/:/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/).test"),
@@ -1022,6 +1064,13 @@ pub(crate) fn fixed_role(plan: &Plan, id: NodesId) -> Option<String> {
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     let window = *windows(plan).get(&(id.0 as usize))?;
     Some(window.keyed(plan, id))
+}
+
+/// Whether the keys of this listbox reach options outside its window.
+pub(crate) fn reaches_options(plan: &Plan, id: NodesId) -> bool {
+    windows(plan)
+        .get(&(id.0 as usize))
+        .is_some_and(|window| window.options)
 }
 
 /// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
@@ -1156,8 +1205,14 @@ pub(crate) fn leftward(plan: &Plan) -> bool {
     windows(plan).values().any(|w| w.leftward)
 }
 
+pub(crate) fn marks(plan: &Plan) -> bool {
+    windows(plan).values().any(|w| w.between.is_some())
+}
+
 pub(crate) fn padded(plan: &Plan) -> bool {
-    windows(plan).values().any(|w| w.padded || w.loose())
+    windows(plan)
+        .values()
+        .any(|w| w.padded || w.between.is_some() || w.loose())
 }
 
 pub(crate) fn holds_end(plan: &Plan) -> bool {
@@ -1329,7 +1384,8 @@ window_flags! {
     measured_element => window.measured && !window.document,
     // Home and End scroll no strip.
     end_keys => window.measured && !window.document && !window.across,
-    padded => window.padded,
+    padded => window.padded || window.between.is_some(),
+    pub marks => window.between.is_some(),
     pub across => window.across,
     pub leftward => window.leftward,
     shares => window.share && window.across,
@@ -1338,6 +1394,7 @@ window_flags! {
     loose => window.loose(),
     pins => window.pins,
     keep => window.keep.is_some(),
+    variable_estimate => window.estimate.is_some() && window.measured && !window.exact,
     resize_pitch => window.estimate.is_some()
         || window.across
         || window.share
@@ -1353,6 +1410,7 @@ window_flags! {
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
     row_content => window.row_content(),
+    height_field => window.height_field.is_some(),
     glides => window.glides,
     goals => window.goals,
     fragment_children => window.fragment_children,

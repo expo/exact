@@ -1,345 +1,13 @@
 use super::*;
 use exact_apple_stamp::drag_files::needs_drag_reads;
-use exact_core_link::StyleReader;
 use sha2::{Digest, Sha256};
 
-pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct LinkedValues {
-    pub bodies: Vec<Vec<u8>>,
-    /// Whether the kind list distinguishes native controls that share a node or event.
-    #[serde(default)]
-    pub native_controls: bool,
-    pub styles: Vec<String>,
-    /// The names of the style readers that the recording linker knew. Older records omit them.
-    #[serde(default)]
-    pub readers: Vec<String>,
-    /// A fixed evaluator records these beside its bodies. Older records omit the list.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kinds: Option<Vec<String>>,
-    /// What a build that takes any expression records in place of bodies.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub any_expression: Option<AnyExpression>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AnyExpression {
-    /// The evaluator's instructions and functions. A later compiler can write one that the
-    /// build lacks.
-    pub instructions: Vec<String>,
-    /// The kinds of element, attribute, event, command and declaration in the build's plan.
-    /// Its native code covers no others.
-    pub kinds: Vec<String>,
-}
-
-impl LinkedValues {
-    pub fn collect(
-        plan: &exact_plan::Plan,
-        images: bool,
-        any_expression: bool,
-    ) -> std::result::Result<Self, String> {
-        let (bodies, any_expression) = if any_expression {
-            let open = AnyExpression {
-                instructions: exact_core_link::Reach::instructions(plan),
-                kinds: exact_core_link::kinds(plan)?,
-            };
-            (Vec::new(), Some(open))
-        } else {
-            (linked_bodies(plan, images)?, None)
-        };
-        let mut styles = std::collections::BTreeSet::new();
-        if any_expression.is_some() {
-            styles.insert(length_reader_key());
-        }
-        each_style(plan, |_, key, _| {
-            styles.insert(key);
-        })?;
-        Ok(Self {
-            bodies,
-            native_controls: true,
-            kinds: if any_expression.is_none() {
-                Some(exact_core_link::kinds(plan)?)
-            } else {
-                None
-            },
-            styles: styles.into_iter().collect(),
-            readers: StyleReader::NAMES.iter().map(|&name| name.into()).collect(),
-            any_expression,
-        })
-    }
-
-    pub fn is_sorted(&self) -> bool {
-        let open = self.any_expression.as_ref();
-        self.bodies.is_sorted()
-            && self.styles.is_sorted()
-            && self
-                .kinds
-                .as_ref()
-                .is_none_or(|kinds| open.is_none() && kinds.is_sorted())
-            && open.is_none_or(|open| open.instructions.is_sorted() && open.kinds.is_sorted())
-    }
-
-    /// Whether the build evaluates the expression with this wire body.
-    fn evaluates(&self, body: &[u8]) -> bool {
-        let Some(AnyExpression { instructions, .. }) = &self.any_expression else {
-            return self
-                .bodies
-                .binary_search_by(|b| b.as_slice().cmp(body))
-                .is_ok();
-        };
-        expression_instructions(body)
-            .all(|name| name.is_some_and(|name| instructions.binary_search(&name).is_ok()))
-    }
-
-    fn has_style(&self, key: &str, reader: Option<StyleReader>) -> bool {
-        // An evaluator that takes any expression links the guard calls.
-        (reader == Some(StyleReader::GuardCalls) && self.any_expression.is_some())
-            || (self.styles)
-                .binary_search_by(|own| own.as_str().cmp(key))
-                .is_ok()
-    }
-
-    /// Whether the record can tell if the build has this reader.
-    fn names(&self, reader: Option<StyleReader>) -> bool {
-        reader.is_none_or(|reader| self.readers.iter().any(|name| name == reader.name()))
-    }
-}
-
-/// The same wire names identify a candidate's instructions on both Apple hosts.
-/// An unknown instruction or function cannot qualify for an update.
-pub fn expression_instructions(body: &[u8]) -> impl Iterator<Item = Option<String>> + '_ {
-    exact_plan::bytecode::instructions(body).map(|step| {
-        let step = step.ok()?;
-        let call = if step.op == exact_plan::Opcode::Call {
-            Some(exact_plan::Stdlib::from_wire(step.args[0] as u8)?)
-        } else {
-            None
-        };
-        Some(exact_core_link::instruction(step.op, call))
-    })
-}
-
-fn length_reader_key() -> String {
-    digest(exact_core_plan::update_lengths::READER)
-}
-
-fn each_style(
-    plan: &exact_plan::Plan,
-    mut visit: impl FnMut(exact_plan::BindingsId, String, Option<StyleReader>),
-) -> std::result::Result<(), String> {
-    exact_core_link::each_uikit_style(plan, &mut |id, key, reader| {
-        visit(id, digest(key), reader);
-    })
-}
-
-/// Only builds with a bootstrap can serve as delivery evidence.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct BuildRecord<L = LinkedValues> {
-    pub version: u32,
-    pub target: String,
-    pub executable_sha256: String,
-    pub bootstrap_sha256: Option<String>,
-    /// Whether the build opens `app.ibc` of every update. Older records omit it.
-    #[serde(default)]
-    pub reads_script: bool,
-    /// Whether the installed carrier can bind `exact:http`. Older records omit this field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app_http: Option<bool>,
-    pub links: L,
-}
-
-/// What a build record says of the style values and readers that a plan needs.
-#[derive(Default)]
-pub struct StyleGaps {
-    /// The build has no code for these.
-    pub missing: Vec<exact_plan::BindingsId>,
-    /// The record is from before their readers had names.
-    pub unrecorded: Vec<exact_plan::BindingsId>,
-}
-
-impl<L> BuildRecord<L> {
-    pub fn new(executable: &[u8], bootstrap: Option<&[u8]>, links: L) -> Self {
-        let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
-        Self {
-            version: 2,
-            target: "ios-arm64".into(),
-            executable_sha256: digest(executable),
-            bootstrap_sha256: bootstrap.map(digest),
-            reads_script: false,
-            app_http: Some(false),
-            links,
-        }
-    }
-}
-
-/// Collect the wire keys for a release after UIKit link generation has succeeded.
-pub fn linked_bodies(
-    plan: &exact_plan::Plan,
-    images: bool,
-) -> std::result::Result<Vec<Vec<u8>>, String> {
-    let usage = exact_core_link::admit_ios_product(
-        plan,
-        images,
-        exact_core_link::IosArchive::Standalone,
-        !plan.tools.is_empty(),
-        &mut Default::default(),
-    )?
-    .used;
-    let mut bodies = std::collections::BTreeSet::new();
-    each_expression(plan, &usage, exact_core_link::DYNAMIC.opcodes, |_, key| {
-        bodies.insert(key);
-    });
-    Ok(bodies.into_iter().map(|key| key.to_vec()).collect())
-}
-
-impl BuildRecord {
-    /// One binding can lack several alternatives or metric columns.
-    pub fn each_missing_style(
-        &self,
-        plan: &exact_plan::Plan,
-        mut missing: impl FnMut(&'static str, u32),
-    ) -> std::result::Result<(), String> {
-        use exact_core_plan::BindingKey;
-        for id in self.style_gaps(plan)?.missing {
-            let row = plan.binding(id);
-            missing(
-                row.style_id().map_or("style", |id| id.name()),
-                row.expr.offset,
-            );
-        }
-        Ok(())
-    }
-
-    /// Keep the binding identity so a diagnostic can name its element.
-    pub fn style_gaps(&self, plan: &exact_plan::Plan) -> std::result::Result<StyleGaps, String> {
-        let links = &self.links;
-        let lengths = links.has_style(&length_reader_key(), None);
-        let mut gaps = std::collections::BTreeMap::new();
-        each_style(plan, |id, key, reader| {
-            if links.has_style(&key, reader)
-                || (reader.is_none()
-                    && lengths
-                    && exact_core_link::reads_update_length(plan, &plan.binding(id)))
-            {
-                return;
-            }
-            // A known missing key wins over an unknown reader on the same binding.
-            *gaps.entry(id).or_insert(false) |= links.names(reader);
-        })?;
-        let mut out = StyleGaps::default();
-        for (id, missing) in gaps {
-            if missing {
-                out.missing.push(id);
-            } else {
-                out.unrecorded.push(id);
-            }
-        }
-        Ok(out)
-    }
-
-    /// The kinds in `plan` that the build has no code for.
-    pub fn missing_kinds(
-        &self,
-        plan: &exact_plan::Plan,
-        recovery: Option<&exact_plan::Plan>,
-    ) -> std::result::Result<Vec<String>, String> {
-        let own = self
-            .links
-            .any_expression
-            .as_ref()
-            .map(|open| &open.kinds)
-            .or(self.links.kinds.as_ref())
-            .ok_or(
-                "iOS plan kinds not checked. Rebuild the app to record the controls it links.",
-            )?;
-        let mut kinds = exact_core_link::kinds(plan)?;
-        kinds.retain(|kind| own.binary_search(kind).is_err());
-        if !self.links.native_controls && !kinds.is_empty() {
-            let recovered: Vec<_> = recovery
-                .into_iter()
-                .flat_map(exact_core_plan::native_controls)
-                .collect();
-            kinds.retain(|kind| !recovered.contains(&kind.as_str()));
-            if let Some(kind) = exact_core_plan::native_controls(plan)
-                .find(|kind| kinds.iter().any(|name| name == kind))
-            {
-                return Err(format!("iOS plan kinds not checked. The record predates {kind} and the recovery plan does not establish support. Supply the recovery release that uses it or rebuild the app."));
-            }
-        }
-        Ok(kinds)
-    }
-
-    /// Count repeated references separately and retain their offsets for diagnostics.
-    pub fn each_missing(
-        &self,
-        plan: &exact_plan::Plan,
-        mut missing: impl FnMut(u32),
-    ) -> std::result::Result<(), String> {
-        use exact_core_plan::AdmissionHost::UIKit;
-        let usage = exact_core_link::DYNAMIC
-            .admit_on(UIKit, plan, |_, _| {})?
-            .used;
-        // A candidate must account for every opcode, including ones the build lacks.
-        each_expression(
-            plan,
-            &usage,
-            |_| true,
-            |offset, key| {
-                if !self.links.evaluates(&key) {
-                    missing(offset);
-                }
-            },
-        );
-        Ok(())
-    }
-}
-
-fn each_expression<'a>(
-    plan: &'a exact_plan::Plan,
-    usage: &exact_core_plan::Counts,
-    opcodes: fn(&str) -> bool,
-    mut visit: impl FnMut(u32, exact_plan::CodeSlice<'a>),
-) {
-    if exact_core_plan::needs_session(plan, usage, opcodes) {
-        plan.each_code(&mut |row| {
-            if row.len > 0 {
-                visit(row.offset, plan.code_at(row));
-            }
-        });
-    }
-}
-
-pub(super) fn record_links(
-    product: &Product,
-    bootstrap: Option<&[u8]>,
-    links: Option<&LinkedValues>,
-    hooks: &swift_hooks::SwiftHooks,
-) -> Result<()> {
-    let path = product.bundle.with_file_name(EXPRESSION_RECORD);
-    let Some(links) = links else {
-        if path.try_exists()? {
-            fs::remove_file(path)?;
-        }
-        return Ok(());
-    };
-    let executable = fs::read(&product.executable)?;
-    let record = BuildRecord {
-        reads_script: hooks.checks_script(),
-        app_http: Some(hooks.ibex_http()),
-        ..BuildRecord::new(&executable, bootstrap, links)
-    };
-    let dir = path.parent().unwrap();
-    let temp = tempfile::NamedTempFile::new_in(dir)?;
-    let mut writer = std::io::BufWriter::new(temp);
-    serde_json::to_writer(&mut writer, &record)?;
-    let temp = writer.into_inner().map_err(|e| e.to_string())?;
-    temp.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
-}
+#[path = "delivery_mac.rs"]
+mod mac;
+pub use mac::*;
+#[path = "delivery_record.rs"]
+mod record;
+pub use record::*;
 
 /// The C declarations of the delivery link unit, kept beside its source.
 pub(super) const C_HEADER: &str = include_str!("../../../delivery/include/exact_delivery.h");
@@ -367,9 +35,23 @@ pub fn prepare(
     Ok(Some(bytes))
 }
 
+fn has_delivery_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(_) if path.is_file() => Ok(true),
+        _ => Err(format!(
+            "Supply a readable file at {} or remove it to disable signed updates.",
+            path.display()
+        )
+        .into()),
+    }
+}
+
 fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     let path = contract::delivery_file(app_dir);
-    return_if!(!path.is_file() => Ok(None));
+    if !has_delivery_file(&path)? {
+        return Ok(None);
+    }
     let file = path.display();
     let raw = fs::read(&path)
         .map_err(|e| format!("read {file}: {e}; supply a readable delivery.json"))?;
@@ -390,6 +72,10 @@ fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
 /// installed font table and route settings. A plan names drawings, font stacks and routes by
 /// number, so another table can show the wrong shape, font or sheet (LLP 1172.014 E7).
 pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> {
+    ios_plan_needs(plan, true)
+}
+
+fn ios_plan_needs(plan: &exact_plan::Plan, pictures: bool) -> std::collections::BTreeSet<String> {
     let vectors = exact_apple_stamp::vectors::needed(plan);
     let vectors = vectors.then(|| exact_delivery::IOS_VECTORS.to_owned());
     let fonts = exact_apple_stamp::plist::serialize_custom_font_stacks(plan);
@@ -414,6 +100,8 @@ pub fn ios_needs(plan: &exact_plan::Plan) -> std::collections::BTreeSet<String> 
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
+        .chain(images::picture_readers(plan, pictures))
+        .chain(selection::button_symbols(plan).then(|| BUTTON_SYMBOLS.into()))
         .chain(selection::menu_pictures(plan).then(|| MENU_PICTURES.into()))
         .chain(screen)
         .chain((models != Ok(None)).then(|| WORLD_MODELS.into()))
@@ -475,6 +163,7 @@ pub fn font_table(table: &[u8]) -> String {
     format!("file:font-stacks.json#{:x}", Sha256::digest(table))
 }
 
+const BUTTON_SYMBOLS: &str = "host.ios.v1.button_symbols";
 const MENU_PICTURES: &str = "host.ios.v1.menu_pictures";
 const SHARE_TEMPLATE: &str = "host.ios.v1.share_template";
 const SHARE_FILES: &str = "host.ios.v1.share_files";
@@ -574,8 +263,13 @@ fn source_needs(
 ) -> Result<std::collections::BTreeSet<String>> {
     let mut needs = ios_needs(plan);
     if app_code {
-        let digest = super::app_code::delivery_digest(app_dir, plan, &manifest.json)
-            .map_err(Failure::check)?;
+        let digest = super::app_code::delivery_digest(
+            app_dir,
+            exact_library_build::Host::Ios,
+            plan,
+            &manifest.json,
+        )
+        .map_err(Failure::check)?;
         needs.extend(digest.map(|value| format!("{}{value}", exact_delivery::IOS_APP_CODE)));
     }
     let worlds = publication::worlds(&manifest.json)?;
@@ -595,7 +289,7 @@ pub fn check_ios_bytecode(
     bytes: Option<&[u8]>,
     linked: Option<&exact_plan::Plan>,
 ) -> std::result::Result<(), String> {
-    // Only the installed app knows which sources its compiled code answers.
+    // A mixed build needs the pinned record to identify the calls its library answers.
     let script_plan = plan.filter(|_| {
         !manifest
             .linked_capabilities
@@ -618,50 +312,69 @@ pub fn check_ios_bytecode(
         }
         return Ok(());
     };
-    let grants = exact_js_ibex::secret_grants(bytes)
-        .map_err(|e| format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript."))?;
-    if !grants.is_empty() && !manifest.linked_capabilities.contains(SECRET_STORE) {
-        return Err(format!("app.ibc needs exact:secrets. Ship a binary with the Keychain store and copy {SECRET_STORE} from its delivery.json into the update."));
-    }
+    check_ios_secret_store(bytes, &manifest.linked_capabilities)?;
     if let Some(plan) = script_plan {
-        use exact_js_ibex::IbexAppCarrier;
-        // With a pinned build the record check has already admitted the HTTP grant.
-        let loaded = match (
-            super::app_http(Some(bytes)),
+        check_exports(
+            plan,
+            bytes,
+            &[],
             manifest.linked_capabilities.contains(SECRET_STORE),
-        ) {
-            (true, true) => IbexAppCarrier::verify_sending_and_keeping(plan, bytes, &[]),
-            (true, false) => IbexAppCarrier::verify_sending(plan, bytes, &[]),
-            (false, true) => IbexAppCarrier::verify_keeping(plan, bytes, &[]),
-            (false, false) => IbexAppCarrier::verify_plan_exports(plan, bytes),
-        };
-        loaded.map_err(|why| {
-            format!(
-                "Cannot load app.ibc for the update plan. {why}. Recompile app.ts with the plan."
-            )
-        })?;
+        )?;
     }
     Ok(())
+}
+
+/// Check the grants against the archived bootstrap or the signed update manifest.
+pub fn check_ios_secret_store(
+    bytes: &[u8],
+    capabilities: &std::collections::BTreeSet<String>,
+) -> std::result::Result<(), String> {
+    let grants = exact_js_ibex::secret_grants(bytes)
+        .map_err(|e| format!("Cannot verify app.ibc ({e:?}). Recompile the app's TypeScript."))?;
+    if !grants.is_empty() && !capabilities.contains(SECRET_STORE) {
+        return Err(format!("app.ibc needs exact:secrets. Ship a binary with the Keychain store and copy {SECRET_STORE} from its delivery.json into the update."));
+    }
+    Ok(())
+}
+
+fn check_exports(
+    plan: &exact_plan::Plan,
+    bytes: &[u8],
+    native: &[String],
+    keeps: bool,
+) -> std::result::Result<(), String> {
+    use exact_js_ibex::IbexAppCarrier;
+    let loaded = match (super::app_http(Some(bytes)), keeps) {
+        (true, true) => IbexAppCarrier::verify_sending_and_keeping(plan, bytes, native),
+        (true, false) => IbexAppCarrier::verify_sending(plan, bytes, native),
+        (false, true) => IbexAppCarrier::verify_keeping(plan, bytes, native),
+        (false, false) => IbexAppCarrier::verify_partition(plan, bytes, native),
+    };
+    loaded.map_err(|why| {
+        format!("Cannot load app.ibc for the update plan. {why}. Recompile app.ts with the plan.")
+    })
 }
 
 /// Refuses an iOS update that brings another plan's drawings, or that leaves out what its plan
 /// needs. It may leave a name out, for an app from before these names, if its drawings, fonts and
 /// route settings have the numbers of `prior`, the release inside that app.
-pub fn check_ios_update(
+pub fn check_prepared_ios_update(
     prior: Option<&exact_plan::Plan>,
     plan: &exact_plan::Plan,
     manifest: &exact_delivery::BundleManifest,
+    prefix: &exact_delivery::prepare::AssetPrefix<'_>,
 ) -> std::result::Result<(), String> {
     use exact_apple_stamp::vectors::bake;
     use exact_delivery::{IOS_ROUTES, IOS_VECTORS, IOS_WORLDS, VECTORS};
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
-    let needs = ios_needs(plan);
+    let needs = ios_plan_needs(plan, false);
     let listed = &manifest.linked_capabilities;
     if !plan.declared_defaults().is_empty()
         && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
     {
         return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
     }
+    images::check_pictures(plan, manifest, prefix).map_err(|why| format!("{why} {COPY}"))?;
     if needs.contains(WORLD_MODELS) && !listed.contains(WORLD_MODELS) {
         return Err(format!("The update uses loadModel or unloadModel. Ship a binary with game model support. {COPY}"));
     }
@@ -753,6 +466,9 @@ pub fn check_ios_update(
         Some(name) if name.starts_with(CONTROL) => Err(format!(
             "plan.kind-unlinked: {} needs a native control absent from the recovery release. Ship a new binary. {COPY}", &name[CONTROL.len()..]
         )),
+        Some(name) if name == BUTTON_SYMBOLS => Err(format!(
+            "The update puts an image or a `progress` spinner inside a button. Ship a binary with the button symbol reader. {COPY}"
+        )),
         Some(name) if name == GLASS_AVAILABILITY => Err(format!(
             "The update reads liquidGlassAvailable. Ship a binary that reads this field from exactViewport(). {COPY}"
         )),
@@ -776,65 +492,12 @@ pub fn check_ios_update(
     }
 }
 
-/// Records the Mac host features a build linked in its bundled `delivery.json`, bound to the
-/// `plan.bin` and `vectors.bin` it ships. The installed app and the signer refuse an update
-/// whose list names a feature the installed executable lacks (LLP 1172.014 E2).
-pub fn record_mac_host<'a>(
-    bootstrap: &[u8],
-    linked: impl IntoIterator<Item = &'a str>,
-    bundle: &Path,
-    (source, plan): (&exact_plan::Plan, &[u8]),
-    vectors: &[u8],
-) -> Result<Vec<u8>> {
-    use exact_delivery::{DeliveryBootstrap, FEATURE_HOSTS, MAC_HOST, VECTORS};
-    let mut cfg: DeliveryBootstrap = serde_json::from_slice(bootstrap)?;
-    let caps = &mut cfg.linked_capabilities;
-    if caps.iter().any(|cap| cap.starts_with("host.macos.")) {
-        return Err("delivery.json cannot declare host.macos capabilities; the Mac build records the features it links".into());
-    }
-    caps.insert(MAC_HOST.into());
-    file_grants(caps, MAC_HOST, bundle, source)?;
-    caps.extend(linked.into_iter().map(|name| format!("{MAC_HOST}.{name}")));
-    let [host, _] = &FEATURE_HOSTS;
-    let files = [(host.asset, plan), (VECTORS, vectors)];
-    caps.extend(
-        host.plan_files(
-            &files
-                .map(|(name, bytes)| (name.to_owned(), blob(bytes)))
-                .into(),
-        ),
-    );
-    let bytes = serde_json::to_vec(&cfg).map_err(|e| format!("serialize delivery.json: {e}"))?;
-    DeliveryBootstrap::parse_and_validate(&bytes)
-        .map_err(|e| format!("generated delivery.json: {e}"))?;
-    Ok(bytes)
-}
-
 pub(crate) fn check_ios(
     plan: &exact_plan::Plan,
     linked: impl FnOnce() -> Result<bool>,
 ) -> Option<(&'static str, String)> {
     let (key, missing) = exact_apple_stamp::classify::unlinked_delivery(plan)?;
     check_request(plan, key, missing, linked)
-}
-
-pub fn check_mac(
-    plan: &exact_plan::Plan,
-    app_dir: &Path,
-    standalone: bool,
-) -> Option<(&'static str, String)> {
-    let (key, missing) = if exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH) {
-        ("command.relaunch", "To use relaunch() on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
-    } else {
-        (exact_core_plan::delivery_check_key(plan)?, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
-    };
-    check_request(plan, key, missing, || {
-        if standalone {
-            configured(app_dir)
-        } else {
-            Ok(false)
-        }
-    })
 }
 
 fn check_request(
@@ -947,11 +610,8 @@ fn blob(bytes: &[u8]) -> exact_delivery::Blob {
 /// The catalogue of a plan that draws nothing.
 pub const NO_VECTORS: [u8; 4] = [0; 4];
 
-/// Writes `delivery.json` and the digests of the assets the app launches from
-/// (`delivery-assets.json`): `hello.plan` (or an origin product's `origin.plan`), the
-/// `vectors.bin` in `bundle`, plus `app.ibc` when the app bundles an `ibex3` carrier and
-/// `launch.exls` when the plan has launch rows. The numbers of a plan point into these files, so
-/// a release brings its own.
+/// A release brings the files its plan indexes by number, including the
+/// vector catalogue, bytecode and launch rows.
 pub(super) fn write_bundle(
     bundle: &Path,
     canonical: Option<&[u8]>,
@@ -964,7 +624,7 @@ pub(super) fn write_bundle(
         Some(origin) => (origin_product::RESOURCE, origin.envelope.as_slice(), None),
         None => ("hello.plan", plan, exls),
     };
-    record(bundle, canonical, name, plan, ibc, exls)
+    record(bundle, canonical, name, plan, ibc, exls, None)
 }
 
 pub fn record(
@@ -974,6 +634,7 @@ pub fn record(
     plan: &[u8],
     ibc: Option<&[u8]>,
     exls: Option<&[u8]>,
+    pictures: Option<&exact_plan::Plan>,
 ) -> Result<()> {
     let_or_return!(Some(canonical) = canonical => Ok(()));
     fs::write(bundle.join("delivery.json"), canonical)?;
@@ -982,11 +643,16 @@ pub fn record(
         fs::write(&vectors, NO_VECTORS)?;
     }
     let vectors = blob(&fs::read(&vectors)?);
-    let mut map = BTreeMap::from([(name, blob(plan)), (exact_delivery::VECTORS, vectors)]);
+    let mut map = BTreeMap::new();
+    map.insert(name.to_owned(), blob(plan));
+    map.insert(exact_delivery::VECTORS.into(), vectors);
     for (name, bytes) in [("app.ibc", ibc), ("launch.exls", exls)] {
         if let Some(bytes) = bytes {
-            map.insert(name, blob(bytes));
+            map.insert(name.into(), blob(bytes));
         }
+    }
+    if let Some(plan) = pictures {
+        images::record_pictures(bundle, plan, &mut map)?;
     }
     let assets =
         serde_json::to_vec(&map).map_err(|e| format!("serialize delivery-assets.json: {e}"))?;
@@ -1025,6 +691,7 @@ pub fn target_archive(plan: &CoreArchivePlan, script: bool, vectors: bool) -> Re
         Stage {
             refusals: plan.update_refusals,
             origin: false,
+            mac_collection: plan.piece == "origin",
             script,
             vectors,
         },
@@ -1047,6 +714,7 @@ pub(super) struct AccountArchive<'a> {
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
     pub origin: &'a origin::Origin,
+    pub update_plan: bool,
     pub update_script: bool,
     pub button_hints: bool,
     pub pointer_titles: bool,
@@ -1112,6 +780,8 @@ struct Stage {
     refusals: bool,
     /// The app opens `origin.plan`.
     origin: bool,
+    /// The same on macOS, whose manifest also names the collection.
+    mac_collection: bool,
     script: bool,
     vectors: bool,
 }
@@ -1121,6 +791,7 @@ impl Stage {
         Self {
             refusals,
             origin: hooks.delivery != swift_hooks::DeliveryHooks::View,
+            mac_collection: false,
             script: hooks.checks_script(),
             vectors: hooks.vectors,
         }
@@ -1141,6 +812,7 @@ fn archive_variant(
     let update_http = account.is_some_and(|a| a.update_script && a.origin.actor_http);
     let suffix: String = selected([
         (development, "-development"),
+        (stage.mac_collection, "-collection"),
         (kept, "-kept"),
         (
             stage.refusals || account.is_some_and(|a| a.archive.update_refusals),
@@ -1150,6 +822,7 @@ fn archive_variant(
         (stage.origin, "-origin"),
         (stage.vectors, "-vectors"),
         (account.is_some_and(|a| a.app_modules), "-app-modules"),
+        (account.is_some_and(|a| a.update_plan), "-update-plan"),
         (account.is_some_and(|a| a.update_script), "-update-script"),
         (update_http, "-update-http"),
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
@@ -1331,6 +1004,7 @@ fn archive_variant(
         for feature in selected([
             (stage.refusals, "refusals"),
             (stage.origin, "origin"),
+            (stage.mac_collection, "mac-collection"),
             (stage.script, "script"),
             (stage.vectors, "vectors"),
         ]) {
@@ -1399,7 +1073,8 @@ fn archive_variant(
             ),
             (account.archive.frame_counts, "exact_frame_counts"),
             (account.update_script, "exact_update_script"),
-            (account.update_script, "exact_update_collection"),
+            (account.update_plan, "exact_update_collection"),
+            (account.update_plan, "exact_delivery_check"),
             (update_http, "exact_update_http"),
             (app.account_secrets, "exact_app_secrets"),
             (account.archive.localized, "exact_localized"),
@@ -1476,6 +1151,8 @@ pub(super) mod signed;
 #[cfg(test)]
 #[path = "any_expression_tests.rs"]
 mod any_expression_tests;
+#[cfg(test)]
+use tests::check_ios_update;
 #[cfg(test)]
 #[path = "delivery_tests.rs"]
 mod tests;

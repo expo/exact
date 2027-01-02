@@ -171,11 +171,19 @@ impl Failure {
         Self(Cause::Report(Value::record(fields)), self.1)
     }
 
-    pub fn message(&self) -> Option<&str> {
-        match &self.0 {
-            Cause::Report(Value::Record(fields)) => fields.get(1).and_then(Value::as_str),
+    fn field(&self, index: usize) -> Option<&str> {
+        match self.report()? {
+            Value::Record(fields) => fields.get(index).and_then(Value::as_str),
             _ => None,
         }
+    }
+
+    pub fn code(&self) -> Option<&str> {
+        self.field(0)
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        self.field(1)
     }
 }
 
@@ -296,14 +304,14 @@ struct Asked {
     by: u64,
 }
 
+/// A session actor can answer any read with an iterator, also in a plan whose link has no calls.
+const ACTORS: bool = cfg!(any(exact_data_actor, not(exact_core_product)));
+
 impl Resource {
     fn stream<const CALLS: bool>(&self) -> Option<u64> {
         match self.sample.get() {
-            SampleKind::Stream(n) | SampleKind::Actor(n) | SampleKind::LosslessActor(n)
-                if CALLS =>
-            {
-                Some(n)
-            }
+            SampleKind::Stream(n) if CALLS => Some(n),
+            SampleKind::Actor(n) | SampleKind::LosslessActor(n) if CALLS || ACTORS => Some(n),
             _ => None,
         }
     }
@@ -778,6 +786,8 @@ pub enum TicketState {
 }
 
 struct PreparedQuestion {
+    #[cfg(all(exact_live_reads, exact_servers))]
+    changed_server: bool,
     index: usize,
     question: Question,
     cap: Option<Capability>,
@@ -958,6 +968,8 @@ impl<
                 _ => Http::Idle,
             };
             prepared.changes.push(PreparedQuestion {
+                #[cfg(all(exact_live_reads, exact_servers))]
+                changed_server: feeds::changed_server(plan, &self.resources[index], &question),
                 index,
                 question,
                 cap,
@@ -1024,7 +1036,7 @@ impl<
         }
         for q in prepared.changes {
             #[cfg(exact_live_reads)]
-            self.feeds.settled(q.index, &q.question, now);
+            self.feeds.settled(&q, now);
             let row = &mut self.resources[q.index];
             if let Question::Reuse { args } = q.question {
                 row.held.reuse(args, row.context);
@@ -1104,6 +1116,19 @@ impl<
                 let family = resource.family_mut().expect("prepared family");
                 self.writes.install(index, &mut family.live, change);
             }
+        }
+        if !prepared.cancelled.is_empty() {
+            // A host starts all the work it takes, so a read that ended in the queue must leave it.
+            // A reset in another window mounts a screen before this window has the next person's
+            // token, and that read still names the last one.
+            let (cancelled, live) = (&prepared.cancelled, &self.live);
+            let ended = |ticket: u64| {
+                let read = Some(&ticket).filter(|t| cancelled.binary_search(t).is_ok());
+                let target = read.and_then(|t| live.get(t)).map(|(_, target)| target);
+                matches!(target, Some(Target::Resource(_) | Target::Member { .. }))
+            };
+            self.http.retain(|work| !ended(work.capability.ticket));
+            self.issued.retain(|call| !ended(call.capability.ticket));
         }
         for ticket in prepared.cancelled {
             self.live.remove(&ticket);

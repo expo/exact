@@ -287,6 +287,12 @@ pub(super) fn engine<C: crate::Sources>(
         let mut needs_icon =
             targets.look.kept.now().0 && !app.shell.as_ref().is_some_and(|s| s.keep);
         let mut caption = String::new();
+        #[cfg(feature = "app-windows")]
+        let mut record = app.shell.as_mut().and_then(|shell| shell.record.take());
+        #[cfg(feature = "app-windows")]
+        if let Some(found) = record.as_mut().and_then(|record| record.take()) {
+            display.host.reopen(&found)?;
+        }
         #[cfg(not(feature = "shell"))]
         let untitled = "Exact".to_owned();
         #[cfg(feature = "shell")]
@@ -295,6 +301,10 @@ pub(super) fn engine<C: crate::Sources>(
             None => ("Exact".to_owned(), None),
         };
         loop {
+            #[cfg(feature = "app-windows")]
+            if let Some(seat) = &app.seat {
+                seat.follow(&mut display.host);
+            }
             #[cfg(feature = "authored-tests")]
             if let Some(request) = input.request.take() {
                 match request {
@@ -373,11 +383,18 @@ pub(super) fn engine<C: crate::Sources>(
                 display.host.press_placed(node, generation)?;
             }
             #[cfg(feature = "tray")]
-            if let Some(closed) = input.popover.take() {
-                if let Some(button) = closed.button {
-                    display.host.focus_by_press(button);
+            if let Some(event) = input.popover.take() {
+                match event {
+                    popover::Event::Show { serial, button } => {
+                        display.host.press_menu_show(serial, button)?;
+                    }
+                    popover::Event::Close(closed) => {
+                        if let Some(button) = closed.button {
+                            display.host.focus_by_press(button);
+                        }
+                        display.host.close_menu(closed.serial, closed.picked)?;
+                    }
                 }
-                display.host.close_menu(closed.serial, closed.picked)?;
             }
             #[cfg(feature = "shortcut-menu")]
             let request = shortcut::receive(&mut display, &mut input)?;
@@ -409,6 +426,18 @@ pub(super) fn engine<C: crate::Sources>(
                     show(frame, Vec::new(), pixels, TextLayer::default()).map(|(f, _)| f)
                 })?
             };
+            #[cfg(feature = "app-windows")]
+            match &app.seat {
+                Some(seat) if !seat.report(&mut display.host) => break,
+                None if display.host.opens_window() => {
+                    return Err("The page opened another window, and a test drives one.".into());
+                }
+                _ => {}
+            }
+            #[cfg(feature = "app-windows")]
+            if let Some(record) = &mut record {
+                display.host.save_to(record, false);
+            }
             #[cfg(feature = "shell")]
             {
                 shell::point(handle, &targets, display.host.cursor());
@@ -422,7 +451,10 @@ pub(super) fn engine<C: crate::Sources>(
                     }
                 }
                 if let Some(opened) = opened.take() {
-                    opened(shell::Window::new(handle));
+                    let window = shell::Window::new(handle);
+                    #[cfg(feature = "app-windows")]
+                    let window = window.among(app.seat.as_ref().map(|s| s.windows().clone()));
+                    opened(window);
                 }
             }
             #[cfg(feature = "text-drag")]
@@ -471,7 +503,9 @@ pub(super) fn engine<C: crate::Sources>(
                 if std::mem::take(&mut needs_icon) && display.host.statuses().is_empty() {
                     resident::ask(handle, true);
                 }
-                icons.publish(&display.host, &targets.tray);
+                if app.program.tray.is_some() {
+                    icons.publish(&display.host, &targets.tray);
+                }
                 bar::publish(&display.host, &targets.bar, &mut commands, handle);
             }
             #[cfg(feature = "resident")]
@@ -643,6 +677,10 @@ pub(super) fn engine<C: crate::Sources>(
             // Neither a continuous input stream nor a timer faster than
             // the display should starve the other.
             display.host.wake(now())?;
+        }
+        #[cfg(feature = "app-windows")]
+        if let Some(record) = &mut record {
+            display.host.save_to(record, true);
         }
         Ok(())
     })
