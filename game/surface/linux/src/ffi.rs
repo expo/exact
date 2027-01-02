@@ -303,7 +303,8 @@ fn modifiers(flags: u8) -> Modifiers {
     }
 }
 
-/// Passes a pointer (0), a turn of the wheel (1) or a pinch (2) at `x` and `y` in points.
+/// Passes a pointer (0), a turn of the wheel (1) or a pinch (2) at `x` and `y` in points, or the way
+/// that the held pointer went (3) as `dx` and `dy`.
 ///
 /// `phase` counts down, move, up, cancel, hover and leave from 0, and is 255 for a wheel with
 /// steps. The low bits of `flags` are shift, control, alt and meta. The next one says whether a wheel
@@ -340,6 +341,14 @@ pub unsafe extern "C" fn exact_linux_surface_point_v1(
     .get(usize::from(phase))
     .copied();
     let modifiers = modifiers(flags);
+    #[cfg(all(feature = "games", target_os = "linux"))]
+    if kind == 3 {
+        session.run(|canvas| {
+            canvas.turn(at, [dx, dy]);
+            Ok(())
+        });
+        return;
+    }
     let input = match (kind, step) {
         (0, Some(phase)) => Input::Pointer(Pointer {
             phase,
@@ -371,7 +380,8 @@ pub unsafe extern "C" fn exact_linux_surface_point_v1(
     session.run(|canvas| canvas.input(at, input));
 }
 
-/// Tells that the window lost (0) or got (1) the focus, or that the canvas hid (2) or shows (3).
+/// Tells that the window lost (0) or got (1) the focus, that the canvas hid (2) or shows (3), or that
+/// the window let go (4) of the pointer or holds (5) it for the game.
 ///
 /// # Safety
 /// The session is open and this is its thread.
@@ -381,6 +391,11 @@ pub unsafe extern "C" fn exact_linux_surface_state_v1(session: *mut Session, at:
     let session = unsafe { &mut *session };
     session.run(|canvas| match state {
         0 | 1 => canvas.input(at, Input::Focus(state == 1)),
+        #[cfg(all(feature = "games", target_os = "linux"))]
+        4 | 5 => {
+            canvas.hold(at, state == 5);
+            Ok(())
+        }
         _ => canvas.show(state == 3),
     });
 }
@@ -424,8 +439,9 @@ pub unsafe extern "C" fn exact_linux_surface_frame_v1(
 /// space between two of them. A test also asks for the names (5) of the adapter and, after the end, of
 /// the step that failed and the reason, each on a line. With the `models` feature it takes the oldest
 /// answer to a request (6): its number, and `loaded` with the seconds, the bytes of the name and the
-/// name of each animation, `emptied`, or `failed` with the reason. The text is readable until the next
-/// take.
+/// name of each animation, `emptied`, or `failed` with the reason. On Linux it also takes what a game
+/// needs of the pointer (7), when that changed: 0 for nothing, or a number while it looks around with
+/// it. The window lets go of the pointer at each change. The text is readable until the next take.
 ///
 /// # Safety
 /// The session is open and this is its thread. `ptr` and `len` are writable.
@@ -458,6 +474,8 @@ pub unsafe extern "C" fn exact_linux_surface_take_v1(
         }),
         #[cfg(all(feature = "models", target_os = "linux"))]
         6 => session.canvas.as_mut().and_then(Canvas::take_model),
+        #[cfg(all(feature = "games", target_os = "linux"))]
+        7 => session.canvas.as_mut().and_then(Canvas::take_look),
         _ => session.error.take(),
     };
     let Some(text) = told else {

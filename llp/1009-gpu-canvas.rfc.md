@@ -441,7 +441,22 @@ the Linux entry names. The build bakes a game's shaders and assets with the game
 own `bake_shaders` example, as for iOS and Android, and the library makes each game through the
 `hosted_world` function that those hosts call. A message of the page is a recorded input, and the
 game's record goes to `exactSurface`. A game gets pointer, wheel, key and focus inputs, and a hidden
-canvas suspends it. At rest it draws nothing until an input. It cannot capture the pointer.
+canvas suspends it. At rest it draws nothing until an input.
+
+While a game's bindings name `PointerMotion`, a click of the main mouse button on its canvas holds the
+pointer, if the canvas has the keyboard when the button goes up. On X11 the window grabs the pointer,
+hides it, reads how far it is from the middle of the canvas and warps it back. Near an edge of the
+monitor it goes back to a place 256 pixels from the edge, so that it can move each way. On Wayland it
+locks the pointer with `pointer-constraints-unstable-v1` and reads `relative-pointer-unstable-v1`. Both
+give accelerated travel, as on the web. The game gets the motion, the buttons and the wheel, and no
+contact. Escape, the loss of the window's or the canvas's focus, a hidden canvas, a revocation by the
+display server, a pause and bindings without `PointerMotion` release the pointer, and it is shown where
+it was taken. Only a new click holds it again. The game does not get the Escape that releases the
+pointer, nor its repeats until the key goes up. The library tells the window after each turn whether the
+game asks, so a game that ends or is replaced by its save also releases.
+
+An app with a game of its own needs a presenter with the `surface-games` feature, which brings `surfaces`. An
+app with Rust drawers alone pays for none of this.
 
 A page whose entry calls `loadModel` or `unloadModel` has a library that also exports each game's
 `places`, and it needs a presenter with the `surface-models` feature. Other apps link no HTTP client for

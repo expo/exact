@@ -128,6 +128,7 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
     fs::write(root.join("assets/clip.mp4"), "clip").unwrap();
     let video = r#"video "assets/clip.mp4" width=320 height=180"#;
     let canvas = r#"canvas surface=meter width=100 height=40"#;
+    let game = r#"canvas surface=arena() width=100 height=40"#;
     let page = r#"iframe "https://example.invalid/" sandbox="" height=200"#;
     let reads = exact_linux_api::Provider::Reads;
     let countdown = r#"time datetime=1700000300000 format="countdown""#;
@@ -156,9 +157,12 @@ fn seeded_an_optional_part_needs_a_presenter_that_links_it() {
         (desktop, page, "+tray", "`reader`"),
         (desktop, video, "+reader", "`videos`"),
         (desktop, canvas, "+tray+reader", "`surfaces`"),
+        (desktop, game, "+tray+surface", "`surface-games`"),
     ] {
         let rows = if view == canvas {
             r#","surfaces":{"meter":"meter::Meter"}"#
+        } else if view == game {
+            r#","worlds":{"arena":"my-game"}"#
         } else {
             ""
         };

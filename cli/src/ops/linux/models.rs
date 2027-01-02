@@ -152,6 +152,7 @@ component App:
             let needs = super::super::debian_dependencies(&app, &plan, false);
             assert_eq!(needs.contains("ca-certificates"), models, "{needs}");
             let (features, lock) = super::super::providers::linked_for(root, &app, &plan);
+            assert!(features.contains("surface-games"), "{features}");
             assert_eq!(features.contains("surface-models"), models, "{features}");
             let prefix = if models { "models-" } else { "" };
             assert_eq!(lock, format!("clipboard-{prefix}Provider.lock"));

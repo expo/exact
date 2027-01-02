@@ -10,6 +10,8 @@ use exact_linux_surface::ffi::Row;
 use exact_linux_surface::{games::Game, Again, Canvas};
 use std::sync::Arc;
 
+mod look;
+
 const PERIOD: u64 = 16_666_667;
 const SIZE: [u32; 2] = [320, 200];
 
@@ -264,6 +266,8 @@ fn a_wheel_reaches_a_game_that_binds_it() {
     };
     window.rest();
     assert_eq!(window.record(), "0");
+    // It asks for no held pointer.
+    assert_eq!(window.canvas.take_look(), None);
     assert_eq!(turn(&mut window, 16.0), "4");
     window.canvas.input(window.at, Input::Focus(false)).unwrap();
     assert_eq!(turn(&mut window, 16.0), "8");
@@ -304,6 +308,98 @@ fn a_mouse_wakes_a_game_only_with_a_button_that_games_have() {
         window.rest();
         assert_eq!(window.record(), at);
     }
+}
+
+#[test]
+#[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
+fn a_held_pointer_turns_a_game_that_looks_around() {
+    let game = Game {
+        hosted: look::hosted_world,
+        hosted_with_assets: None,
+        assets: None,
+        #[cfg(feature = "models")]
+        places: None,
+    };
+    let spec = BakeSpec {
+        name: "look",
+        renderer: RendererKind::Standard,
+        producers: look::producers,
+        make_world: |caps, eager| look::world(None, caps, eager),
+        view: VIEW,
+        frames: 4,
+        period_ns: PERIOD,
+        probes: &[],
+        compute_shaders: None,
+        render_shaders: None,
+    };
+    let mut window = Window::new(canvas(game, spec));
+    window.rest();
+    let eye = |x, y, shots, menu| {
+        format!(
+            r#"{{"x":{x},"y":{y},"shots":{shots},"hides":0,"escapes":0,"menu":{menu},"paused":false}}"#
+        )
+    };
+    assert_eq!(window.record(), eye(0.0, 0.0, 0, false));
+    let mut asked = window.canvas.take_look().unwrap();
+    assert_ne!(asked, "0");
+    assert_eq!(window.canvas.take_look(), None);
+
+    // The pointer turns nothing before the window holds it.
+    let turn = |window: &mut Window, way| {
+        window.canvas.turn(window.at, way);
+        window.rest();
+        window.canvas.take_record()
+    };
+    assert_eq!(turn(&mut window, [40.0, 8.0]), None);
+    window.canvas.hold(window.at, true);
+    // The ways of one tick add up. Up is positive on an axis.
+    window.canvas.turn(window.at, [1000.0, 0.0]);
+    let turned = turn(&mut window, [400.5, 8.0]);
+    assert_eq!(turned, Some(eye(1400.5, -8.0, 0, false)));
+
+    // A click is a button of the game, and its release reaches the game too.
+    let click = |window: &mut Window| {
+        for phase in [Phase::Down, Phase::Up] {
+            let mut pointer = Pointer::new(phase, [20.0; 2]);
+            pointer.kind = PointerKind::Mouse;
+            window
+                .canvas
+                .input(window.at, Input::Pointer(pointer))
+                .unwrap();
+            window.frame();
+        }
+        window.rest();
+        window.record()
+    };
+    assert_eq!(click(&mut window), eye(1400.5, -8.0, 1, false));
+    assert_eq!(click(&mut window), eye(1400.5, -8.0, 2, false));
+
+    window.canvas.hold(window.at, false);
+    assert_eq!(turn(&mut window, [40.0, 8.0]), None);
+
+    let press = |window: &mut Window, code| {
+        for down in [true, false] {
+            let key = Input::Key(Key::new(code, down));
+            window.canvas.input(window.at, key).unwrap();
+            window.frame();
+        }
+        window.rest();
+    };
+    // The menu needs the pointer itself, and the game asks again after it.
+    for menu in [true, false] {
+        window.canvas.hold(window.at, true);
+        press(&mut window, "KeyM");
+        assert_eq!(window.record(), eye(1400.5, -8.0, 2, menu));
+        asked = window.canvas.take_look().unwrap();
+        assert_eq!(asked == "0", menu);
+        if menu {
+            assert_eq!(turn(&mut window, [40.0, 8.0]), None);
+        }
+    }
+
+    window.canvas.hold(window.at, true);
+    press(&mut window, "KeyP");
+    assert_eq!(window.canvas.take_look().as_deref(), Some("0"));
 }
 
 /// A window whose games keep their saves in `folder`.
