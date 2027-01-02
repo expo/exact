@@ -31,13 +31,52 @@ const PROMINENT: [&str; 4] = [
     "prominent-clear-glass",
 ];
 
-/// Note what white reads at on the `AccentColor` of the design lowered, and the accent on the page.
-pub(crate) fn note_accent(
-    cx: &mut LowerCx,
+pub(crate) struct Accent {
+    platform: Option<(String, Span)>,
     ink: Option<AccentContrast>,
     text: Option<AccentContrast>,
+}
+
+pub(crate) fn note_accent(
+    cx: &mut LowerCx,
+    folding: &exact_forma::Folding,
+    scoped: Option<(exact_forma::PlatformAccent, Span)>,
 ) {
-    (cx.accent_ink, cx.accent_text) = (ink, text);
+    if let Some((accent, span)) = scoped {
+        let mut hosts: Vec<_> = cx.targets.iter().map(|t| t.name.as_str()).collect();
+        if let Some(host) = cx.named_host {
+            if !hosts.contains(&host) {
+                hosts.push(host);
+            }
+        }
+        if hosts.is_empty() {
+            hosts.extend(["ios", "macos", "web"]);
+        }
+        for host in hosts {
+            let (ink, text) = accent.contrast(folding, host);
+            if accent.colour(host).is_some() {
+                cx.accents.push(Accent {
+                    platform: Some((host.into(), span)),
+                    ink: if matches!(host, "web" | "terminal") {
+                        None
+                    } else {
+                        ink
+                    },
+                    text,
+                });
+            }
+        }
+    } else if folding
+        .tokens
+        .iter()
+        .any(|t| t.role.as_deref() == Some("AccentColor"))
+    {
+        cx.accents.push(Accent {
+            platform: None,
+            ink: exact_forma::white_over(folding, "AccentColor"),
+            text: exact_forma::accent_as_text(folding),
+        });
+    }
 }
 
 /// A control the app draws, its first use, and where its accent comes from.
@@ -115,43 +154,63 @@ pub(crate) fn unreachable(
             }
         }
     }
-    // UIKit keeps a filled button's white label on any tint (LLP 1116.019 D3).
-    let low = (cx.accent_ink.as_ref()).filter(|low| low.ratio < LABEL_CONTRAST);
-    let filled = used
-        .iter()
-        .find(|u| u.control.starts_with("button-prominent") && u.accent.is_none());
-    if let (Some(low), Some(u), Some(set)) = (low, filled, role("AccentColor")) {
-        let scheme = if low.dark { "dark" } else { "light" };
-        out.push(LowerError {
-            id: "forma-contrast",
-            message: format!(
-                "`AccentColor` is {:.2}:1 under a prominent button's white label in {}: below {LABEL_CONTRAST}:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its {scheme} side (the first at line {})",
-                low.ratio,
-                low.place(),
-                u.at.line
-            ),
-            span: set,
-        });
-    }
-    let faint = (cx.accent_text.as_ref()).filter(|low| low.ratio < TEXT_CONTRAST);
-    let tinted = targets
-        .iter()
-        .any(|t| matches!(t.name.as_str(), "web" | "ios"));
-    if let (Some(low), Some(at), Some(set), true) =
-        (faint, cx.accent_link, role("AccentColor"), tinted)
-    {
-        let scheme = if low.dark { "dark" } else { "light" };
-        out.push(LowerError {
-            id: "forma-contrast",
-            message: format!(
-                "`AccentColor` is {:.2}:1 as a link's text on the page in {}: below {TEXT_CONTRAST}:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so {} its {scheme} side or give the link a `color` (the first at line {})",
-                low.ratio,
-                low.place(),
-                if low.dark { "lighten" } else { "deepen" },
-                at.line
-            ),
-            span: set,
-        });
+    for accent in &cx.accents {
+        let host = accent.platform.as_ref().map(|(h, _)| h.as_str());
+        if host.is_some_and(|h| cx.named_host.is_some_and(|named| named != h)) {
+            continue;
+        }
+        let location = host
+            .map(|h| format!(" on {}", host_name(h).trim_end_matches("'s")))
+            .unwrap_or_default();
+        let set = accent
+            .platform
+            .as_ref()
+            .map(|(_, s)| *s)
+            .or_else(|| role("AccentColor"));
+        // UIKit keeps a filled button's white label on any tint (LLP 1116.019 D3).
+        let low = accent.ink.as_ref().filter(|low| low.ratio < LABEL_CONTRAST);
+        let filled = used
+            .iter()
+            .find(|u| u.control.starts_with("button-prominent") && u.accent.is_none());
+        if let (Some(low), Some(u), Some(set)) = (low, filled, set) {
+            let reason = if host.is_none() || host == Some("ios") {
+                "UIKit keeps the label white on any tint, so "
+            } else {
+                ""
+            };
+            let scheme = if low.dark { "dark" } else { "light" };
+            out.push(LowerError {
+                id: "forma-contrast",
+                message: format!(
+                    "`AccentColor`{location} is {:.2}:1 under a prominent button's white label in {}: below {LABEL_CONTRAST}:1, a control label's ratio; {reason}leave the accent unsaid (the platform's blue) or deepen its {scheme} side (the first at line {})",
+                    low.ratio,
+                    low.place(),
+                    u.at.line
+                ),
+                span: set,
+            });
+        }
+        let faint = accent.text.as_ref().filter(|low| low.ratio < TEXT_CONTRAST);
+        let tinted = match host {
+            Some(h) => matches!(h, "web" | "ios"),
+            None => targets
+                .iter()
+                .any(|t| matches!(t.name.as_str(), "web" | "ios")),
+        };
+        if let (Some(low), Some(at), Some(set), true) = (faint, cx.accent_link, set, tinted) {
+            let scheme = if low.dark { "dark" } else { "light" };
+            out.push(LowerError {
+                id: "forma-contrast",
+                message: format!(
+                    "`AccentColor`{location} is {:.2}:1 as a link's text on the page in {}: below {TEXT_CONTRAST}:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so {} its {scheme} side or give the link a `color` (the first at line {})",
+                    low.ratio,
+                    low.place(),
+                    if low.dark { "lighten" } else { "deepen" },
+                    at.line
+                ),
+                span: set,
+            });
+        }
     }
     let mut said: Vec<(String, String, &str)> = Vec::new();
     let mut found: Vec<Found> = Vec::new();
@@ -169,6 +228,10 @@ pub(crate) fn unreachable(
         else {
             continue;
         };
+        let app_accent = cx.accents.iter().find_map(|accent| match &accent.platform {
+            Some((name, span)) => (name == &target.name).then_some(*span),
+            None => role("AccentColor"),
+        });
         for row in CONTROLS {
             let control = match row.state {
                 Some(state) => format!("{}:{state}", row.control),
@@ -189,7 +252,7 @@ pub(crate) fn unreachable(
                 .filter(|u| u.control == control || Some(u.control.as_str()) == timed)
                 .find_map(|u| {
                     match row.parameter {
-                        "accent-color" => u.accent.or(role("AccentColor")),
+                        "accent-color" => u.accent.or(app_accent),
                         field if u.own.contains(&field) => None,
                         field => role(field),
                     }
@@ -202,11 +265,16 @@ pub(crate) fn unreachable(
                 "accent-color" => "AccentColor",
                 field => field,
             };
+            let from_role = if token == "AccentColor" {
+                app_accent
+            } else {
+                role(token)
+            } == Some(set);
             let host = host_name(&target.name);
             if fidelity != Fidelity::None {
                 let named = plural(&control);
                 match kept.iter_mut().find(|k| k.0 == token && k.1 == named) {
-                    _ if role(token) != Some(set) => {}
+                    _ if !from_role => {}
                     Some(k) => k.2.push(host),
                     None => kept.push((token, named, vec![host])),
                 }
@@ -228,7 +296,7 @@ pub(crate) fn unreachable(
                 None => {
                     found.push(Found {
                         parameter: row.parameter,
-                        token: (role(token) == Some(set)).then_some(token),
+                        token: from_role.then_some(token),
                         span: set,
                         line: first.line,
                         parts: Vec::new(),

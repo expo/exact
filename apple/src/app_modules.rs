@@ -271,7 +271,7 @@ fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>, _stream
 
 /// Owned call data for a synchronous Swift callback, or for the AppKit worker mailbox.
 pub enum Notice {
-    #[cfg(feature = "script-streams")]
+    #[cfg(feature = "module-pulls")]
     Pull(u64),
     Cancel(u64),
     Start {
@@ -294,7 +294,7 @@ impl Notice {
                 unclaimed = true;
                 false
             }
-            #[cfg(feature = "script-streams")]
+            #[cfg(feature = "module-pulls")]
             Self::Pull(reader) => *reader != id,
             _ => true,
         });
@@ -307,7 +307,7 @@ impl Notice {
         match self {
             Self::Cancel(id) => cancel(owner, id),
             // An empty target is a pull on an existing ticket. A provider name is never empty.
-            #[cfg(feature = "script-streams")]
+            #[cfg(feature = "module-pulls")]
             Self::Pull(id) => receive(
                 owner,
                 id,
