@@ -1,7 +1,7 @@
 //! Local HTTP dev server with run-unique generations, `routes.json` resolution,
 //! and response-only reload injection so `exact-static-web` stays untouched (LLP 1199 D4).
 
-use super::{runs, views::Views, watch::InputWatch};
+use super::{page, runs, views::Views, watch::InputWatch};
 use exact_op::Verdict;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
@@ -76,6 +76,8 @@ struct ActiveState {
     previews: Option<PreviewOrigin>,
     /// Set when the views of the site load apart.
     views: Option<Views>,
+    /// The first generation whose open pages can take this site without a reload.
+    since: u64,
 }
 
 /// The origin that serves the frames of a gallery with `web_previews.paths`.
@@ -108,6 +110,8 @@ impl ActiveState {
 }
 
 struct Publication {
+    /// The last revision that a page reloaded for, and why.
+    reloaded: Mutex<(String, &'static str)>,
     ios_requested: Option<AtomicBool>,
     active: Mutex<Arc<ActiveState>>,
     changed: Condvar,
@@ -215,6 +219,7 @@ impl DevServer {
                 _ => None,
             },
             changed: Condvar::new(),
+            reloaded: Mutex::default(),
             active: Mutex::new(Arc::new(ActiveState {
                 revision: format!("{run_id}-0"),
                 ..ActiveState::default()
@@ -464,6 +469,12 @@ impl DevServer {
             translation,
             retained: active.retained.clone(),
             ios_revisions: active.ios_revisions.clone(),
+            // A person asked for a reload, or the open pages show an error.
+            since: if force || !passed || active.error_html.is_some() {
+                gen
+            } else {
+                active.since
+            },
             ..ActiveState::default()
         };
         let same_site = passed
@@ -1013,6 +1024,7 @@ fn handle_connection(
         }
     }
     let version = ios || path == "/__exact_dev/version";
+    let reloaded = &state.reloaded;
     let state = {
         let mut active = state.active.lock().unwrap();
         if version && !head && !hidden {
@@ -1040,6 +1052,17 @@ fn handle_connection(
         }
         return write_text(&mut stream, 200, state.version(ios), head);
     }
+    if path == "/__exact_dev/reload" {
+        if let Some(why) = page::reason(previous) {
+            let now = (state.revision.clone(), why);
+            let mut last = reloaded.lock().unwrap();
+            if *last != now {
+                eprintln!("exact dev (web): an open page reloads, because {why}.");
+                *last = now;
+            }
+        }
+        return write_text(&mut stream, 200, "", head);
+    }
     if path == "/__exact_dev/views" {
         let update = state.views.as_ref().and_then(|v| v.answer(previous));
         return write_text(&mut stream, 200, update.as_deref().unwrap_or("null"), head);
@@ -1055,7 +1078,8 @@ fn handle_connection(
             *policy = exact_static_web::preview_policy(policy, editors);
         }
     }
-    let page = (state.revision.as_str(), policy.as_deref());
+    let page = page::script(&state.revision, state.since, policy.as_deref());
+    let page = (&page, policy.as_deref());
     let _ = match resolved {
         Resolved::Redirect { status, location } => {
             if location.bytes().any(|b| b < 0x20 || b == 0x7f) {
@@ -1310,28 +1334,6 @@ fn open_confined_file(base: &Path, relative: &str) -> Option<(fs::File, u64)> {
     let file = opts.open(&path).ok()?;
     let meta = file.metadata().ok()?;
     meta.is_file().then_some((file, meta.len()))
-}
-
-fn reload_script(revision: &str) -> String {
-    // A rebuild can finish between serving the page and its first poll.
-    // A page that has not asked for a changed view takes the view's new address and stays.
-    format!(
-        "<script>(()=>{{let url='/__exact_dev/version?{revision}';\
-         const views=async()=>{{const page=document.body.exactViews;\
-         const r=page&&await fetch(url.replace('version','views'),{{cache:'no-store'}});\
-         const next=r?.ok&&await r.json();\
-         if(!next||Object.keys(next.paths).some(n=>n in page.loads&&next.paths[n]!==page.paths[n]))return;\
-         page.take(next.paths);return next.revision}};\
-         (async function watch(){{try{{\
-         const hidden=document.hidden;\
-         const r=await fetch(url+'&texts'+(hidden?'&hidden':''),{{cache:'no-store'}});\
-         if(r.ok){{let [next,tag]=(await r.text()).split(' ');\
-         if(!url.endsWith('?'+next)){{\
-         if(tag?dispatchEvent(new CustomEvent('exact-texts',{{detail:tag,cancelable:true}})):!(next=await views()))return location.reload();\
-         url='/__exact_dev/version?'+next}}}}\
-         if(r.ok && !hidden) return void watch()\
-         }}catch{{}}setTimeout(watch,400)}})()}})()</script>"
-    )
 }
 
 fn render_error_page(diagnostics: &str) -> String {

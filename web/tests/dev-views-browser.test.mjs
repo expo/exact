@@ -1,8 +1,8 @@
 // `exact dev` splits the views of a client shell as a release does (LLP 1243.001 D6). The first
 // page leaves out the views that have files of their own. A save that changes only views that the
 // open page has not asked for leaves the page as it is, with its state, and the next visit draws
-// the saved view. A save that changes anything that the page runs reloads it, so a page never mixes
-// two builds.
+// the saved view. A save that changes anything that the page runs starts the new build in the open
+// page with the state of the last one (D7), so a page never mixes two builds.
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {spawn} from 'node:child_process';
@@ -376,8 +376,8 @@ component Counter:
         await shows(page, 'Count 2');
         assert.equal(seen.loads, 1);
         await server.save(swap(moved, '    count\n  view', '    count = count + 3\n  view'));
-        await shows(page, 'Count 3');
-        assert.equal(seen.loads, 2);
+        await shows(page, 'Count 5');
+        assert.equal(seen.loads, 1);
       });
     } finally {
       await server.stop();
@@ -433,12 +433,12 @@ component Counter:
           assert.equal(seen.loads, 1);
         }
 
-        // The page has drawn page 1 and keeps its view, so a save of that view reloads.
+        // The page has drawn page 1. A save of that view gives the page a new view over its state.
         await server.save(swap(edited, 'Page 1 panel 1: ${', 'Page 1 saved: ${'));
-        await shows(page, 'Min 0');
-        await press(page, 'Page 1');
-        await shows(page, 'Page 1 saved: 3 matching');
-        assert.equal(seen.loads, 2);
+        if (pages === 7) await press(page, 'Page 1');
+        await shows(page, 'Page 1 saved: 2 matching');
+        await shows(page, 'Min 3');
+        assert.equal(seen.loads, 1);
       });
     }, 60_000);
   }
@@ -511,7 +511,7 @@ component Counter:
     });
   }, 60_000);
 
-  test(`${engine} splits a page inside a page and reloads for what every page draws`, async () => {
+  test(`${engine} splits a page inside a page and keeps the state when what every page draws changes`, async () => {
     const server = servers.get(7);
     const text = source(7);
     await server.save(text);
@@ -529,9 +529,9 @@ component Counter:
       assert.equal(seen.loads, 1);
       edited = swap(edited, '`Min ${min}`', '`Least ${min}`');
       await server.save(edited);
-      await shows(page, 'Least 0');
-      await shows(page, 'Second saved 0');
-      assert.equal(seen.loads, 2);
+      await shows(page, 'Least 3');
+      await shows(page, 'Second saved 3');
+      assert.equal(seen.loads, 1);
     });
   }, 60_000);
 }

@@ -1,0 +1,327 @@
+// `exact dev web` takes a save into the open page (LLP 1243.001 D7): the document stays, and so do
+// the state, the focus, the selection and the scroll position. A save that the page cannot take
+// reloads it, and the terminal says why.
+import assert from 'node:assert/strict';
+import {afterAll, beforeAll, test} from 'bun:test';
+import {spawn} from 'node:child_process';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname, join} from 'node:path';
+import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {webPublisher} from './support/browser.mjs';
+
+const exact = webPublisher(process.env.EXACT_BIN);
+const engines = ['chromium', 'firefox', 'webkit'];
+let work;
+beforeAll(() => { work = mkdtempSync(join(tmpdir(), 'exact-dev-page-')); });
+afterAll(() => rmSync(work, {recursive: true, force: true}));
+
+const swap = (text, from, to) => {
+  assert.equal(text.split(from).length, 2, from);
+  return text.replace(from, () => to);
+};
+
+// Serves `files`, opens the page and runs `check` with it. `save` edits one file.
+async function dev(engine, files, check, {path = '/', manifest = {}} = {}) {
+  const app = mkdtempSync(join(work, 'app-'));
+  const write = (name, text) => {
+    mkdirSync(dirname(join(app, name)), {recursive: true});
+    writeFileSync(join(app, name), files[name] = text);
+  };
+  files = {'app.json': JSON.stringify({app: {name: 'Page', id: 'test.dev.page'}, ...manifest}), ...files};
+  for (const [name, text] of Object.entries(files)) write(name, text);
+  const server = spawn(exact, ['dev', 'web', '--port', '0', '--no-interactive'], {cwd: app, stdio: ['ignore', 'pipe', 'pipe']});
+  let log = '';
+  const browser = await suiteBrowser(engine);
+  const context = await browser.newContext();
+  try {
+    const origin = await new Promise((done, failed) => {
+      const read = chunk => {
+        log += chunk;
+        const url = log.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+        if (url) done(url);
+      };
+      server.stdout.on('data', read);
+      server.stderr.on('data', read);
+      server.on('exit', () => failed(Error(log)));
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+    const seen = {loads: 0, errors: []};
+    page.on('pageerror', error => seen.errors.push(error.message));
+    page.on('request', request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) seen.loads++; });
+    await page.goto(origin + path);
+    const began = await page.evaluate(() => performance.timeOrigin);
+    await check({
+      page, seen, log: () => log,
+      save: (name, ...edits) => write(name, edits.reduce((text, [from, to]) => swap(text, from, to), files[name])),
+      text: value => page.getByText(value, {exact: true}).first().waitFor(),
+      async stays() {
+        assert.equal(await page.evaluate(() => performance.timeOrigin), began, log);
+        assert.equal(seen.loads, 1);
+        assert.deepEqual(seen.errors, []);
+      },
+    });
+  } finally {
+    await context.close();
+    await new Promise(done => { server.on('exit', done); server.kill('SIGTERM'); });
+  }
+}
+
+const counter = {
+  'app.json': JSON.stringify({app: {name: 'Counter', id: 'dev.example.counter'}, modules: ['app-sources']}),
+  'app.contract': `component App:
+  state count = 0
+  resource label = title() as shape string
+  action add:
+    count = count + 1
+  view:
+    column:
+      button \`Count \${count}\` press=add
+      text "Before"
+      text label
+`,
+  'app.ts': 'export async function title(): Promise<string> { return "One" }\n',
+};
+
+for (const engine of engines) test(`${engine} keeps the count through an edit of the view and of app.ts`, () =>
+  dev(engine, counter, async ({page, save, text, stays}) => {
+    await text('One');
+    await page.getByText('Count 0').click();
+    await text('Count 1');
+    save('app.contract', ['"Before"', '"After"']);
+    await text('After');
+    await text('Count 1');
+    await text('One');
+    await stays();
+    await page.getByText('Count 1').click();
+    await text('Count 2');
+    save('app.ts', ['"One"', '"Two"']);
+    await text('Two');
+    await text('Count 2');
+    await page.getByText('Count 2').click();
+    await text('Count 3');
+    await stays();
+  }), 60_000);
+
+const desk = `component App:
+  state items = ["a", "b", "c"]
+  state shown = true
+  state note = ""
+  state limit = 3
+  action type(value: string):
+    note = value
+  action flip:
+    shown = !shown
+  action ask:
+    showModal("ask")
+  view:
+    column:
+      text "Desk"
+      button "Flip" press=flip
+      button "Ask" press=ask
+      dialog id="ask" aria-label="Ask":
+        text "Sure?"
+      input aria-label="Note" value=note input=type
+      input aria-label="Loose"
+      text \`Limit \${limit}\`
+      Counter(title="First")
+      for item in items key=item:
+        Counter(title=item)
+      if shown:
+        Counter(title="Last")
+      scroll testId="long" height=100:
+        for n in range(50) key=n:
+          text \`Row \${n}\` height=20
+      box height=2000
+component Counter(title: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button \`\${title} \${taps}\` press=tap
+`;
+
+for (const engine of engines) test(`${engine} keeps what each component, row and field holds when elements are added and removed`, () =>
+  dev(engine, {'app.contract': desk}, async ({page, save, text, stays}) => {
+    const press = async (name, times) => { for (let i = 0; i < times; i++) await page.getByText(new RegExp(`^${name} \\d+$`)).click(); };
+    await press('First', 1);
+    await press('b', 2);
+    await press('Last', 3);
+    await page.getByLabel('Loose').fill('kept by the browser');
+    await page.getByLabel('Note').fill('abcdef');
+    await page.getByLabel('Note').evaluate(node => node.setSelectionRange(2, 4, 'backward'));
+    await page.getByTestId('long').evaluate(node => { node.scrollTop = 300; });
+    await page.evaluate(() => scrollTo(0, 120));
+
+    // New elements, a new loop and a new call before the old ones move every number of the plan.
+    save('app.contract', ['      text "Desk"\n', `      text "Office"
+      row:
+        for other in items key=other:
+          text \`Tag \${other}\`
+      Badge()
+`], ['component Counter(', 'component Badge():\n  state on = false\n  view:\n    text `Badge ${on}`\ncomponent Counter(']);
+    await text('Office');
+    for (const label of ['First 1', 'a 0', 'b 2', 'c 0', 'Last 3', 'Badge false']) await text(label);
+    assert.equal(await page.getByLabel('Loose').inputValue(), 'kept by the browser');
+    assert.equal(await page.getByLabel('Note').inputValue(), 'abcdef');
+    assert.deepEqual(await page.evaluate(() => {
+      const at = document.activeElement;
+      return [at.getAttribute('aria-label'), at.selectionStart, at.selectionEnd, at.selectionDirection];
+    }), ['Note', 2, 4, 'backward']);
+    await page.waitForFunction(() => scrollY === 120 && document.querySelector('[data-testid=long]').scrollTop === 300);
+    await page.keyboard.type('X');
+    assert.equal(await page.getByLabel('Note').inputValue(), 'abXef');
+
+    // A state that the person has not changed takes its new start. One with another type starts over.
+    save('app.contract', ['state limit = 3', 'state limit = 5']);
+    await text('Limit 5');
+    await text('b 2');
+    save('app.contract', ['state taps = 0', 'state taps = "0"'], ['taps = taps + 1', 'taps = taps + "1"']);
+    await text('b 0');
+    assert.equal(await page.getByLabel('Note').inputValue(), 'abXef');
+
+    // A hidden instance starts afresh, and an open dialog stays open.
+    await page.getByText('Flip').click();
+    await page.getByText('Ask', {exact: true}).click();
+    save('app.contract', ['"Sure?"', '"Really?"']);
+    await text('Really?');
+    assert.ok(await page.getByRole('dialog').evaluate(node => node.matches(':modal')));
+    await stays();
+  }), 60_000);
+
+const answers = {
+  'app.json': JSON.stringify({app: {name: 'Answers', id: 'dev.example.answers'}, modules: ['app-sources']}),
+  'app.contract': `component App:
+  state asked = 0
+  state ids = ["a", "b"]
+  resource label = title() as shape string
+  resource rows = row(id) for id in ids as shape string
+  action again:
+    asked = asked + 1
+    refresh label
+  view:
+    column:
+      button \`Asked \${asked}\` press=again
+      text label
+      for row, i in rows key=i:
+        text row
+`,
+  'app.ts': `async function held(value: string): Promise<string> {
+  const page = globalThis as unknown as {hold?: Promise<void>}
+  if (page.hold) await page.hold
+  return value
+}
+export const title = (): Promise<string> => held("One")
+export const row = (id: string): Promise<string> => held("Row " + id)
+`,
+};
+
+for (const engine of engines) test(`${engine} shows the last answers until the new build has its own, and drops the late one of an edited function`, () =>
+  dev(engine, answers, async ({page, save, text, stays}) => {
+    await text('One');
+    await text('Row b');
+    await page.evaluate(() => { globalThis.hold = new Promise(done => { globalThis.answer = done; }); });
+    await page.getByText('Asked 0').click();
+    save('app.contract', ['`Asked ', '`Requested ']);
+    await text('Requested 1');
+    for (const label of ['One', 'Row a', 'Row b']) await text(label);
+    save('app.ts', ['held("One")', 'Promise.resolve("Two")'], ['held("Row "', 'Promise.resolve("Line "']);
+    await text('Two');
+    await text('Line b');
+    await page.evaluate(async () => { answer(); await new Promise(done => setTimeout(done, 100)); });
+    for (const label of ['Two', 'Line a', 'Line b', 'Requested 1']) await text(label);
+    assert.equal(await page.getByText(/^(One|Row )/).count(), 0);
+    await stays();
+  }), 60_000);
+
+const routes = `routes nav:
+  home "/" Home
+  item "/item/:id" Item
+component App:
+  state total = 0
+  action go(url: string):
+    nav = push(nav, url)
+  action add:
+    total = total + 1
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=go:
+      text \`Total \${total}\`
+      button "Add" press=add
+      outlet
+component Home:
+  view:
+    column:
+      text "Home"
+      a "Item 7" href="/item/7"
+component Item(id: string):
+  state likes = 0
+  action like:
+    likes = likes + 1
+  view:
+    column:
+      text \`Item \${id}\`
+      button \`Likes \${likes}\` press=like
+`;
+
+for (const engine of engines) test(`${engine} stays on the screen that it shows, with the state of the screen`, () =>
+  dev(engine, {'app.contract': routes}, async ({page, save, text, stays}) => {
+    await page.getByText('Add', {exact: true}).click();
+    await page.getByText('Item 7').click();
+    await page.getByText('Likes 0').click();
+    await text('Likes 1');
+    save('app.contract', ['`Item ${id}`', '`Article ${id}`']);
+    await text('Article 7');
+    await text('Likes 1');
+    await text('Total 1');
+    assert.match(page.url(), /\/item\/7$/);
+    // One press makes one move, and Back leaves the screen once.
+    await page.goBack();
+    await text('Home');
+    await text('Total 1');
+    await page.getByText('Item 7').click();
+    await text('Article 7');
+    await text('Likes 0');
+    await stays();
+  }), 60_000);
+
+for (const engine of engines) test(`${engine} ends the timers of a replaced module, and keeps those of a debugger`, () =>
+  dev(engine, {
+    ...counter,
+    'app.ts': `export async function title(): Promise<string> {
+  const page = globalThis as unknown as {beats: number}
+  setInterval(() => { page.beats++ }, 10)
+  return "One"
+}
+`,
+  }, async ({page, save, text, stays}) => {
+    await text('One');
+    await page.evaluate(() => {
+      globalThis.frames = globalThis.beats = 0;
+      const count = () => { globalThis.frames++; requestAnimationFrame(count); };
+      count();
+    });
+    await page.waitForFunction(() => globalThis.beats > 2);
+    save('app.ts', ['  setInterval(() => { page.beats++ }, 10)\n  return "One"', '  page.beats = 0\n  return "Two"']);
+    await text('Two');
+    const before = await page.evaluate(() => globalThis.frames);
+    await page.waitForFunction(before => globalThis.frames > before + 20, before);
+    assert.equal(await page.evaluate(() => globalThis.beats), 0);
+    await stays();
+  }), 60_000);
+
+test('a changed grant and a repaired build reload the page, and the terminal says why', () =>
+  dev('chromium', counter, async ({page, save, text, seen, log}) => {
+    await text('One');
+    await page.getByText('Count 0').click();
+    save('app.json', ['"modules":["app-sources"]', '"modules":["app-sources"],"grants":["device.clipboard"]']);
+    await text('Count 0');
+    await text('One');
+    assert.equal(seen.loads, 2, log());
+    assert.match(log(), /an open page reloads, because a module, a grant or an origin changed\.\n/);
+    save('app.contract', ['"Before"', '"Before']);
+    await page.getByText('Exact dev: build failed').waitFor();
+    save('app.contract', ['"Before', '"After"']);
+    await text('After');
+    await text('Count 0');
+  }), 60_000);

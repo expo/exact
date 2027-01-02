@@ -686,6 +686,7 @@ pub(crate) fn script(
                 ""
             },
         )?;
+        crate::live_page::turn(plan, census, &mut template)?;
         let template = crate::admission::auth::reply_fields(plan, &template)?;
         let template = reply_recovery(&template, reply_source, reply_cause)?;
         let template = crate::resource::request_mount(&template, plan)?;

@@ -6,6 +6,7 @@ mod android;
 mod interactive_tests;
 mod ios;
 mod macos;
+mod page;
 mod phone;
 mod preview;
 mod runs;

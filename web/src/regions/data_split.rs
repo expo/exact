@@ -954,7 +954,10 @@ pub(crate) fn split(
     early.extend(view_texts::parts(true));
     let standalone = &plan.facts.app_module;
     let providers = &plan.facts.modules;
-    let app = if providers.bundled_app_ts {
+    // An open page of `exact dev` keeps its import map, so its modules name the address.
+    let app = if census.dev_split {
+        None
+    } else if providers.bundled_app_ts {
         Some(providers.loaders["app"].as_str())
     } else {
         standalone
