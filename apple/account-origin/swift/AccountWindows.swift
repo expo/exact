@@ -99,7 +99,10 @@ class AccountWindows: NSObject {
       guard let shown = windows[id], let window = shown.window else { continue }
       let mount = exact_account_origin_window_mount(origin, id)
       if mount == shown.mount {
-        if mount != 0 { window.page?.take() }
+        if mount != 0 {
+          window.page?.take()
+          scheduleAccountStreamFrame(window.page)
+        }
         continue
       }
       windows[id]?.mount = mount
@@ -129,3 +132,5 @@ class AccountWindows: NSObject {
     if let origin { exact_account_origin_finish(origin, 3000) }
   }
 }
+
+@MainActor private func scheduleAccountStreamFrame<T>(_ view: T?) {}

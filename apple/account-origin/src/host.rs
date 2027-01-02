@@ -380,6 +380,14 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         self.pump_door()
     }
 
+    #[cfg(all(exact_app_library, exact_app_streams))]
+    pub(crate) fn compiled_frame(&mut self, window: u64) {
+        if let Some(door) = &mut self.door {
+            self.libraries.drain(door, Some(window));
+            self.wake();
+        }
+    }
+
     fn pump_door(&mut self) -> bool {
         let Some(door) = self.door.as_mut() else {
             return false;
@@ -464,6 +472,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             }
         }
         door.pump();
+        #[cfg(all(exact_app_library, exact_app_streams))]
+        {
+            self.libraries.drain(door, None);
+        }
         for work in door.take_sign_in() {
             let ticket = work.ticket().clone();
             match work.step() {
@@ -833,6 +845,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
 
     /// Completions refused because the engine that asked had retired.
     pub fn stale(&self) -> u64 {
+        #[cfg(all(exact_app_library, exact_app_streams))]
+        if let Some(door) = &self.door {
+            return self.stale + door.stale_compiled_reads();
+        }
         self.stale
     }
 

@@ -13,7 +13,10 @@ enum MacAccountStartup {
       replace(old, in: window, at: "/", with: raw, pictures: pictures)
     }
     host.onRefusal = { [weak window] in window?.sessionView?.presentRefusal($0) }
-    host.onUpdate = { [weak window] in window?.sessionView?.take() }
+    host.onUpdate = { [weak window] in
+      window?.sessionView?.take()
+      scheduleAccountStreamFrame(window?.sessionView)
+    }
     host.onAuthorize = { [weak window] url, callback, done in
       guard let current = window?.sessionView, !current.retired else { return done(1, nil) }
       accountOriginAuthorize(current, url, callback, done)
@@ -73,3 +76,5 @@ enum MacAccountStartup {
     if let raw { next.mountPreparedOriginSession(raw) }
   }
 }
+
+@MainActor private func scheduleAccountStreamFrame<T>(_ view: T?) {}
