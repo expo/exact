@@ -144,7 +144,12 @@ pub(crate) fn expression(
         } else {
             // A refused address of a row or a visit leaves the rest of the page in place.
             let url = rows.href(&value);
-            format!("(()=>{{try{{return {url}}}catch{{return ''}}}})()")
+            let report = pick(
+                plan.facts.development,
+                "console.warn('Unset canonical',String(e.reason??e));",
+            );
+            let caught = pick(plan.facts.development, "(e)");
+            format!("(()=>{{try{{return {url}}}catch{caught}{{{report}return ''}}}})()")
         })
     }
 }

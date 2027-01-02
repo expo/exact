@@ -117,16 +117,19 @@ pub(crate) fn wire(plan: &Plan, reached: &[u32], mut runtime: String) -> Checked
         runtime.patch("/*kept.failure-handler*/", "keptMutationHandler(m,")?;
     }
     let machine = without_exports(include_str!("kept.js"))?;
-    let servers = plan
-        .fetches
-        .iter()
-        .any(|row| plan.fetch_server(row).is_some());
+    let dots =
+        (plan.fetches.iter()).any(|f| !crate::resource::sources::unmoved(plan, f).is_empty());
+    // Both checks of an address can fail a send before it has a request.
+    let servers = dots || (plan.fetches.iter()).any(|f| plan.fetch_server(f).is_some());
     let select = |js: &str| crate::routes::select_template(js, "servers", servers);
     let adapter = without_exports(&select(include_str!("kept-adapter.js")))?;
     let refreshes = (plan.kept_mutations.iter())
         .any(|row| plan.mutations[row.mutation.0 as usize].refreshes.len > 0);
-    let mut bridge =
-        crate::routes::select_template(&select(include_str!("kept-page.js")), "refresh", refreshes);
+    let bridge = crate::routes::select_template(include_str!("kept-page.js"), "dots", dots);
+    let mut bridge = crate::routes::select_template(&select(&bridge), "refresh", refreshes);
+    if dots {
+        bridge.patch("/*kept.dots*/", &quote(exact_plan::DOT_SEGMENT))?;
+    }
     bridge.patch("/*kept.app*/", &quote(&plan.app_id))?;
     bridge.patch(
         "/*kept.trace*/",

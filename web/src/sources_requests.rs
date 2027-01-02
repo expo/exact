@@ -88,7 +88,7 @@ fn makes_dots(plan: &Plan, f: &exact_plan::FetchesRow) -> bool {
 
 /// The check of `exact_plan::resolves_away`, written after the expression of an address. It puts
 /// an address that the browser cannot parse in place of a refused one, so that the request fails
-/// on its own.
+/// on its own. A kept write looks for that address, as it would wait for a network.
 pub(crate) fn unmoved(plan: &Plan, f: &exact_plan::FetchesRow) -> &'static str {
     pick(
         makes_dots(plan, f),
@@ -192,14 +192,7 @@ fn encode(plan: &Plan, ty: TypesId, v: &str, depth: usize) -> Checked<String> {
 /// The helpers that the requests of `plan` call.
 pub(crate) fn request_helpers_js(plan: &Plan) -> String {
     let server = plan.fetches.iter().any(|f| plan.fetch_server(f).is_some());
-    let dots = plan.has_kept_mutations() && plan.fetches.iter().any(|f| makes_dots(plan, f));
-    let dots = crate::resource::optional(dots, || {
-        let why = quote(exact_plan::DOT_SEGMENT);
-        format!(
-            r"function $path(u){{if(/^[^?#]*\/\.\.?([/?#]|$)/.test(u))throw Error({why},{{cause:'error'}});return u}}"
-        )
-    });
-    format!("{REQUEST_HELPERS}{}{dots}", pick(server, SERVER_HELPER))
+    format!("{REQUEST_HELPERS}{}", pick(server, SERVER_HELPER))
 }
 
 /// `exact_plan::server_address`, which throws `why` where that returns nothing. The browser
@@ -280,10 +273,7 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         }
         None => template(url, &names, true)?,
     };
-    // A kept write stays in its queue while the network fails, so a refused one throws instead.
-    if makes_dots(plan, f) && plan.has_kept_mutations() && plan.str(f.method) != "GET" {
-        url = format!("$path({url})");
-    } else if !unmoved(plan, f).is_empty() {
+    if makes_dots(plan, f) {
         url = format!("({url}){}", unmoved(plan, f));
     }
     if plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN {

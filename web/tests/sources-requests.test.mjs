@@ -565,12 +565,16 @@ test('an argument cannot move a request to another path', async () => {
 source own(id: string) -> string:
   origin serving
   url "/api/{id}"
+source feed(server: string, id: string) -> string:
+  url "{server}/feed/{id}"
+  live
 
 component App:
   state id = ""
   state asked = ""
   resource item = shop.read(asked) when asked != "" as shape string else empty()
   resource mine = own(asked) when asked != "" as shape string else empty()
+  resource fed = feed("https://shop.example", asked) when asked != "" as shape string else empty()
   mutation dropped as shape string
   action edit(value: string):
     id = value
@@ -585,6 +589,7 @@ component App:
       button "Drop" press=remove testId="drop"
       text (failed(item) ? "failed" : item) testId="item"
       text (failed(mine) ? "failed" : mine) testId="mine"
+      text (failed(fed) ? "failed" : fed) testId="fed"
       text (failed(dropped) ? "failed" : (match dropped { case some(v) => v, case none => "" })) testId="dropped"
 `);
     browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
@@ -596,13 +601,14 @@ component App:
       return route.fulfill({headers, json: pathname});
     });
     for (const [id, item] of [['..', null], ['.', null], ['...', '...'], ['../a', '..%2Fa']]) {
-      const path = '/v1/items/' + item, api = '/api/' + item, shown = {item: path, dropped: path, mine: api};
+      const path = '/v1/items/' + item, api = '/api/' + item, feed = '/feed/' + item, shown = {item: path, dropped: path, mine: api, fed: feed};
       sent.length = 0;
       await page.getByTestId('id').fill(id);
       await page.getByTestId('read').click();
       await page.getByTestId('drop').click();
       for (const [name, text] of Object.entries(shown)) await until(() => page.getByTestId(name).textContent(), item ? text : 'failed');
-      expect(sent.toSorted(), id).toEqual(item ? ['DELETE ' + path, 'GET ' + api, 'GET ' + path] : []);
+      // A live source asks again on its own.
+      expect([...new Set(sent)].toSorted(), id).toEqual(item ? ['DELETE ' + path, 'GET ' + api, 'GET ' + feed, 'GET ' + path] : []);
     }
   } finally {
     await browser?.close();
@@ -656,6 +662,64 @@ component App:
     rmSync(dir, {recursive: true, force: true});
   }
 }, 120000);
+
+test('a dot segment fails only its write in an app that keeps one', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-kept-dots-'));
+  let browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"com.example.orders","name":"Orders"}}');
+    writeFileSync(resolve(dir, 'app.contract'), `source buy(id: string) -> string:
+  method "POST"
+  url "https://shop.example/items/{id}/{operation}"
+source drop(id: string) -> string:
+  method "DELETE"
+  url "https://shop.example/items/{id}"
+component App:
+  state id = ""
+  state presses = 0
+  mutation bought as shape string
+    keep 5m
+  mutation dropped as shape string
+  action edit(value: string):
+    id = value
+  action buyNow:
+    presses = presses + 1
+    send bought = buy(id)
+  action dropNow:
+    presses = presses + 1
+    send dropped = drop(id)
+  view:
+    column:
+      input value=id input=edit testId="id" aria-label="Item"
+      button "Buy" press=buyNow testId="buy"
+      button "Drop" press=dropNow testId="drop"
+      text \`\${presses}\` testId="presses"
+      text (pending(bought) ? "pending" : failed(bought) ? "failed" : (match bought { case some(v) => v, case none => "" })) testId="bought"
+      text (pending(dropped) ? "pending" : failed(dropped) ? "failed" : (match dropped { case some(v) => v, case none => "" })) testId="dropped"
+`);
+    browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
+    const page = await publishedPage(dir, resolve(dir, 'site'), browser), sent = [], errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('https://shop.example/**', route => {
+      const headers = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*'};
+      if (route.request().method() !== 'OPTIONS') sent.push(route.request().method() + ' ' + new URL(route.request().url()).pathname.split('/', 3).join('/'));
+      return route.fulfill({headers, json: 'done'});
+    });
+    for (const [n, [id, shown]] of [['..', 'failed'], ['a', 'done'], ['.', 'failed']].entries()) {
+      await page.getByTestId('id').fill(id);
+      for (const [i, [button, text]] of [['buy', 'bought'], ['drop', 'dropped']].entries()) {
+        await page.getByTestId(button).click();
+        expect(await page.getByTestId('presses').textContent(), id).toBe(String(2 * n + i + 1));
+        await until(() => page.getByTestId(text).textContent(), shown);
+      }
+    }
+    expect(sent).toEqual(['POST /items/a', 'DELETE /items/a']);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 30000);
 
 for (const mode of ['keep', 'queue keep', 'queue']) test('an invalid server fails only its write with ' + mode, async () => {
   const kept = mode.includes('keep'), queue = mode.includes('queue');

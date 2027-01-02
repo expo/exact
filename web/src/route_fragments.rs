@@ -37,7 +37,9 @@ pub(crate) fn dot_text(plan: &Plan, code: exact_plan::Code) -> bool {
 
 fn admitted(address: &str) -> bool {
     use crate::sanitize::{admit_url_scheme, UrlSink};
+    // `toString()` of a string can hold a scheme, which only the start of an address names.
     !address.contains(UNKNOWN)
+        && !address.starts_with(PLAIN)
         && admit_url_scheme(
             &address.replace(SEGMENT, "a").replace(PLAIN, "a"),
             UrlSink::Href,

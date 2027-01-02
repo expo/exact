@@ -232,7 +232,7 @@ fn runtime(
             "r.removeEventListener('click',door,true);{unsubmit}door.held=null;{press}",
             "{complete}{rewind}{after}{redrawn}{early}",
             "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!{blocked}{waits}){submit}{arrow}n.{click};}}",
-            "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
+            "if({pressed})put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         // A view is there once its texts are. The failure names the file that did not arrive.
         held_texts = pick(texts.is_some(), "let regionTexts;"),
@@ -276,6 +276,8 @@ fn runtime(
         send = pick(media, "if(e?.call)e();else "),
         // The first snapshot was restored before activation. Keep any writes its actions made.
         initial = choose(media, "=first", pick(untouched, "=printed")),
+        // Without a press the activation has delivered the edits itself.
+        pressed = choose(untouched, "held.length", "last"),
         // A press can precede the markup for some fields. Their later edits
         // belong only to snapshots taken after those fields arrived.
         complete = optional(fields, || {

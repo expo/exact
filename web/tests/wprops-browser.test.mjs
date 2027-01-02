@@ -104,6 +104,7 @@ test('a dynamic image with an unsafe address is missing and its turn goes on',as
   await fixtureReady({evaluate},'source input',`!!document.querySelector('[data-testid="source-input"]')`);
   for(const source of ['javascript:alert(1)','data:image/svg+xml,x','file:///image.svg','x\u0085y.svg']){
     const result=await evaluate(`(()=>{const input=document.querySelector('[data-testid="source-input"]');input.value=${JSON.stringify(source)};try{input.oninput({target:input,isComposing:false,stopPropagation(){}});return [...document.images].map(image=>image.getAttribute('src'))}catch(e){return e.message}})()`);
+    expect(Array.isArray(result),String(result)).toBe(true);
     expect(result).toContain('');
   }
 },120000);

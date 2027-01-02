@@ -1062,12 +1062,16 @@ component App:
   resource rows = sites() as shape string[] else empty()
   view:
     column:
+      head canonical=(match first(rows) { case some(site) => site, case none => "/" })
       for site in rows key=site:
         link href=site testId="row":
           image site alt=""
           text site
+        link "Copy" href=site.toString() testId="copy"
       text top(nav).url testId="address"
 `, null, async (page, mode, html) => {
+  const warnings = [];
+  page.on('console', message => message.type() === 'warning' && warnings.push(message.text()));
   const sites = ['javascript:alert(1)', '/.//other.example/a', '/fine'];
   await page.route('https://site.example/**', route => route.fulfill({status: 404}));
   await page.route('https://site.example/', route => route.fulfill({contentType: 'text/html', body: html}));
@@ -1076,8 +1080,9 @@ component App:
   await page.getByText('/fine', {exact: true}).waitFor();
   expect(await rows(page)).toEqual(sites);
   const read = (tag, name) => page.locator(tag).evaluateAll((nodes, name) => nodes.map(n => n.getAttribute(name)), name);
-  expect(await read('[data-testid="row"]', 'href')).toEqual([null, null, '/fine']);
+  for (const link of ['row', 'copy']) expect(await read(`[data-testid="${link}"]`, 'href')).toEqual([null, null, '/fine']);
   expect(await read('img', 'src')).toEqual(['', ...sites.slice(1)]);
+  expect(warnings.some(text => text.startsWith('Unset canonical'))).toBe(mode === 'development');
 });
 
 published('a press before its module arrives keeps a stored field', 'early-stored', `routes nav:
@@ -1114,4 +1119,40 @@ component App:
   open.resolve();
   await page.getByText('sent').waitFor();
   expect(await field.inputValue()).toBe('words');
+});
+
+published('a field keeps what an action gave it when its module arrives', 'early-written', `routes nav:
+  home "/" render=build
+  notfound render=build
+source add(a: string) -> string:
+  url "https://site.example/add"
+  method "POST"
+component App:
+  state stored = "" persist
+  state name = ""
+  mutation added as shape string
+  action save(value: string):
+    stored = value
+  action edit(value: string):
+    name = value
+    stored = "new name"
+  action send_it:
+    send added = add("a")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      input value=name input=edit aria-label="Name"
+      input value=stored input=save aria-label="Stored"
+      button "Send" press=send_it
+      text (match added { case some(v) => v, case none => "" })
+`, '/', async page => {
+  const open = Promise.withResolvers();
+  await page.route('**/regions/**', async route => { await open.promise; await route.continue(); });
+  await page.reload({waitUntil: 'commit'});
+  await page.getByLabel('Stored').fill('words');
+  await page.getByLabel('Name').fill('Ann');
+  open.resolve();
+  await page.waitForFunction(() => Object.values(localStorage).length);
+  expect(await page.getByLabel('Stored').inputValue()).toBe('new name');
 });
