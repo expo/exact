@@ -857,9 +857,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.journal.push(line);
     }
 
-    /// Forget the core's record of every settled transaction but the last refusal's, which
+    /// Forget the core's record of every transaction but the last refusal's, which
     /// the core reports as its status: what a host that forgets the turns it has read leaves.
     pub fn forget_outcomes(&mut self) {
-        self.core.forget_settled_outcomes();
+        self.core.forget_outcomes();
     }
 }
