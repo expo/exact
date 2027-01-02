@@ -180,7 +180,9 @@ function styledEditor(){
     start=offsetAt(r.startContainer,r.startOffset,true/*atoms{*/,!r.collapsed/*}else{*//*}atoms*/);
     end=r.collapsed?start:offsetAt(r.endContainer,r.endOffset,false);
     back=!r.collapsed&&(s.anchorNode!==r.startContainer||s.anchorOffset!==r.startOffset);
-    notify();
+/*atoms{*/    // Browsers can drop a keystroke when the selection stays inside a noneditable label.
+    if(!r.collapsed&&s.rangeCount===1&&(r.startContainer.parentNode?._token||r.endContainer.parentNode?._token))restore();
+/*}else{*//*}atoms*/    notify();
   }
 /*atoms{*/  function normalizeTokens(){
     for(const [i,j,,,,kind] of runs){
@@ -490,7 +492,8 @@ function styledEditor(){
     if(focused!==value)n.dispatchEvent(new Event('change',{bubbles:true}));
   });
   n.addEventListener('keydown',e=>{
-    if(e.defaultPrevented||composing||e.isComposing||e.altKey||e.ctrlKey===e.metaKey)return;
+/*atoms{*/    if(n._atoms&&!e.defaultPrevented&&!e.isComposing)read();
+/*}else{*//*}atoms*/    if(e.defaultPrevented||composing||e.isComposing||e.altKey||e.ctrlKey===e.metaKey)return;
     const k=e.key.toLowerCase();
     if(k==='a'){e.preventDefault();n.select()}
     if(k==='z'||k==='y'){e.preventDefault();/*beforeinput{*/propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')/*}else{*/history(k==='z'&&!e.shiftKey)/*}beforeinput*/}
