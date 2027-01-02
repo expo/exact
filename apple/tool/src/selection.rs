@@ -415,6 +415,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
         || (exact_core_plan::max_zoom(plan)
             && plan.bindings.iter().any(|b| b.is_style(StyleId::TouchAction)))
         || exact_core_plan::scroll_drags(plan)
+        || listens(plan, EventKind::Zoomend)
         || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
@@ -1099,6 +1100,7 @@ pub fn reports(plan: &Plan) -> bool {
                     | EventKind::Scrollend
                     | EventKind::Scrolldragstart
                     | EventKind::Scrolldragend
+                    | EventKind::Zoomend
                     | EventKind::Intersect
             )
         })
