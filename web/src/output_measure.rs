@@ -76,11 +76,10 @@ impl crate::census::Census {
     }
 
     pub(crate) fn large_plan(&self, nodes: usize) -> bool {
+        let large = nodes > crate::build_prepare::LARGE_PLAN;
         #[cfg(test)]
-        if self.publication_work.large_plan {
-            return true;
-        }
-        nodes > crate::build_prepare::LARGE_PLAN
+        let large = large || self.publication_work.large_plan;
+        large
     }
 
     pub(crate) fn projection_workers(&self, nodes: usize) -> Workers {
