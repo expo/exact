@@ -37,6 +37,7 @@ extension InkStroke {
 final class Ink: ExactInk_InkCanvas {
   private let pad = InkPad()
   private var previous: Props?
+  private var pending: [(first: Int, strokes: [InkStroke])] = []
   private(set) var strokes: [InkStroke] = []
   private(set) var style = InkStroke(points: [], color: "#000000", width: 3, tool: .pen)
   override var view: ExactNativeView { pad }
@@ -56,9 +57,8 @@ final class Ink: ExactInk_InkCanvas {
       points: [], color: inkColor(props.inkColor),
       width: max(0.1, props.inkWidth ?? 3), tool: props.tool ?? .pen)
     pad.configure(style, props.drawingPolicy == .pencilOnly)
-    // A command can arrive before the app echoes the last drawing event.
     var next = strokes
-    if old?.strokes != props.strokes {
+    if old?.strokes != props.strokes && !acknowledge(props.strokes) {
       next = props.strokes.compactMap { stroke in
         guard !stroke.points.isEmpty else { return nil }
         return InkStroke(
@@ -87,7 +87,30 @@ final class Ink: ExactInk_InkCanvas {
       strokes = next
       pad.reload()
     }
-    if edited { try emitEdited(drawing) }
+    if edited {
+      pending.append((strokes.count, strokes))
+      try emitEdited(drawing)
+    }
+  }
+
+  // Consecutive completions are prefixes of one drawing. An edit starts a new range.
+  private func acknowledge(_ value: [InkStroke]) -> Bool {
+    let n = value.count
+    guard
+      let index = pending.firstIndex(where: {
+        n >= $0.first && $0.strokes.prefix(n).elementsEqual(value)
+      })
+    else {
+      pending.removeAll()
+      return false
+    }
+    pending.removeFirst(index)
+    if n == pending[0].strokes.count {
+      pending.removeFirst()
+    } else {
+      pending[0].first = n + 1
+    }
+    return true
   }
 
   private var drawing: InkDrawing {
@@ -102,6 +125,11 @@ final class Ink: ExactInk_InkCanvas {
     guard !points.isEmpty else { return }
     strokes.append(
       InkStroke(points: points, color: style.color, width: style.width, tool: style.tool))
+    if pending.isEmpty {
+      pending.append((strokes.count, strokes))
+    } else {
+      pending[pending.count - 1].strokes = strokes
+    }
     try? emitStrokeEnded(drawing)
   }
 

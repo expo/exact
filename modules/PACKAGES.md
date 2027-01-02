@@ -4975,7 +4975,9 @@ Before Android 14, `isSupported` answers false and `create` and `get` answer
 ### `@exact/ink`
 
 Add `"@exact/ink"` to `packages` in `app.json`. Place `ink-canvas` above a guide
-on iOS, iPadOS, macOS or the web. The background stays transparent. See the
+on iOS, iPadOS, macOS or the web. The background stays transparent. On iOS
+and iPadOS, use a standalone app without collections or Canvas drawers in
+`data/`. See the
 [tracing pad](packages/ink/tests/pad/app.contract) for a complete example.
 
 ```contract
@@ -5008,7 +5010,8 @@ Increment `undoVersion`, `clearVersion` or `recolorVersion` to remove
 the last stroke, erase all strokes or apply `inkColor` to every stroke.
 The view applies changed versions in order (clear, undo, recolor) and sends
 one `edited` event. Save its drawing in app state.
-The view skips strokes without points and uses black for invalid colors.
+The view applies edits to the latest drawing even if the app is still
+saving a stroke. It skips strokes without points and uses black for invalid colors.
 A new view takes the current versions without repeating an edit.
 
 ### `@exact/pencil`

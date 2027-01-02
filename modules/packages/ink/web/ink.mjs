@@ -14,6 +14,7 @@ function sameDrawing(a, b) {
 class Pad {
   constructor({ element, props, events }) {
     this.events = events;
+    this.pending = [];
     const doc = element.ownerDocument;
     const pad = this.pad = doc.createElementNS(svg, 'svg');
     pad.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;user-select:none';
@@ -34,8 +35,9 @@ class Pad {
       if (this.active?.id !== e.pointerId) return;
       this.sample(e);
       const { stroke } = this.active;
+      if (!stroke.points.length) return this.cancel();
       this.active = null;
-      if (stroke.points.length) this.publish('strokeEnded', [...this.strokes, stroke]);
+      this.publish('strokeEnded', [...this.strokes, stroke]);
     };
     pad.onlostpointercapture = pad.onpointercancel = e => {
       if (this.active?.id === e.pointerId) this.cancel();
@@ -81,7 +83,24 @@ class Pad {
 
   publish(event, strokes) {
     this.strokes = strokes;
+    // Consecutive completions are prefixes of one drawing. An edit starts a new range.
+    if (event === 'strokeEnded' && this.pending.length) this.pending.at(-1).strokes = strokes;
+    else this.pending.push({first: strokes.length, strokes});
     this.events.emit(event, { strokes, count: strokes.length });
+  }
+
+  acknowledge(strokes) {
+    const n = strokes.length;
+    const index = this.pending.findIndex(p =>
+      n >= p.first && sameDrawing(strokes, p.strokes.slice(0, n)));
+    if (index < 0) {
+      this.pending = [];
+      return false;
+    }
+    this.pending.splice(0, index);
+    if (n === this.pending[0].strokes.length) this.pending.shift();
+    else this.pending[0].first = n + 1;
+    return true;
   }
 
   setProps(props) {
@@ -93,9 +112,10 @@ class Pad {
     const undo = changed('undoVersion');
     const recolor = changed('recolorVersion');
     const edited = clear || undo || recolor;
-    // The app may send a command before echoing the last drawing event.
-    let next = sameDrawing(this.props?.strokes, strokes) ? this.strokes
-      : strokes.filter(s => s.points.length).map(s => ({ ...s, color: rgb(s.color) }));
+    let next = this.strokes;
+    if (!sameDrawing(this.props?.strokes, strokes) && !this.acknowledge(strokes)) {
+      next = strokes.filter(s => s.points.length).map(s => ({ ...s, color: rgb(s.color) }));
+    }
     if (clear) next = [];
     if (undo) next = next.slice(0, -1);
     if (recolor) next = next.map(s => ({ ...s, color: this.style.color }));

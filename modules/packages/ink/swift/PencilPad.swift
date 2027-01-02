@@ -52,8 +52,8 @@ final class InkPad: PKCanvasView {
     }
   }
   private var rendered = CGSize.zero
-  private var started: InkStroke?
-  private var ended = false
+  private var gestures: [(began: Date, style: InkStroke)] = []
+  private var active = false
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -82,8 +82,8 @@ final class InkPad: PKCanvasView {
   }
 
   func reload() {
-    started = nil
-    ended = false
+    active = false
+    gestures.removeAll()
     rendered = bounds.size
     guard let ink, !bounds.isEmpty else { return }
     drawing = PKDrawing(strokes: ink.strokes.compactMap { $0.stroke(in: rendered) })
@@ -91,23 +91,34 @@ final class InkPad: PKCanvasView {
 
   fileprivate func begin() {
     commit()
-    started = ink?.style
-    ended = false
-    ink?.begin()
+    guard let ink else { return }
+    active = true
+    gestures.append((Date(), ink.style))
+    ink.begin()
   }
 
   fileprivate func end() {
-    ended = true
+    guard active else { return }
+    active = false
+    if drawingGestureRecognizer.state == .cancelled { gestures.removeLast() }
     commit()
   }
 
-  // PencilKit may deliver the finished drawing on either side of the tool-end callback.
+  // One drawing change can finish several gestures, even after the next tool begins.
   fileprivate func commit() {
-    guard ended, let style = started, let ink, !bounds.isEmpty,
-      drawing.strokes.count > ink.strokes.count, let last = drawing.strokes.last
-    else { return }
-    started = nil
-    let points = last.path.map { InkPoint($0.location.applying(last.transform), in: rendered) }
-    ink.finish(points, style: style)
+    guard let ink, !gestures.isEmpty, rendered.width > 0, rendered.height > 0 else { return }
+    var additions = drawing.strokes.dropFirst(ink.strokes.count)
+    while let stroke = additions.popFirst() {
+      // An empty gesture leaves no path. Keep one style for each remaining stroke.
+      let candidates = gestures.prefix(max(0, gestures.count - additions.count))
+      let index = candidates.lastIndex { $0.began <= stroke.path.creationDate } ?? 0
+      guard index < gestures.count - (active ? 1 : 0) else { return }
+      let style = gestures[index].style
+      gestures.removeFirst(index + 1)
+      let points = stroke.path.map {
+        InkPoint($0.location.applying(stroke.transform), in: rendered)
+      }
+      ink.finish(points, style: style)
+    }
   }
 }
