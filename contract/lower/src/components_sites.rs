@@ -158,3 +158,19 @@ impl Uses<'_> {
         }
     }
 }
+
+pub(super) fn root_counts<'a>(
+    contexts: &UseContexts<'a>,
+    a11y_templates: &BTreeMap<String, Option<Expr>>,
+) -> BTreeMap<&'a str, usize> {
+    let mut root_clean_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for (&name, list) in contexts {
+        let has_a11y_tmpl = a11y_templates.contains_key(name);
+        let count = list
+            .iter()
+            .filter(|&&(_, _, ctx, _)| ctx.is_some_and(|c| !c.a11y_merged || has_a11y_tmpl))
+            .count();
+        root_clean_counts.insert(name, count);
+    }
+    root_clean_counts
+}

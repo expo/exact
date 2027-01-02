@@ -845,6 +845,17 @@ pub(crate) fn prune_nested_dag(
                 drop_list.push(name.clone());
                 continue;
             };
+            // A copied drawing would become a direct SVG arm, which root_element_tag excludes.
+            if root_element_tag(&c.view) == Some("if")
+                && at_root(&c.view, &|n| {
+                    matches!(n, Node::Use { name, .. }
+                    if !keep.contains(name) && by_name.get(name.as_str())
+                        .is_some_and(|child| root_element_tag(&child.view) == Some("svg")))
+                })
+            {
+                drop_list.push(name.clone());
+                continue;
+            }
             let unkept = |n: &Node| match n {
                 Node::Use {
                     name: target, args, ..

@@ -615,17 +615,10 @@ pub(crate) fn prepare_with_expanded_tier(
         }
         return None;
     }
-    let mut use_counts = sites::use_counts(expanded);
-    let keyed = if allow_frames {
-        let (counts, targets) = crate::components_frames::reachable_component_uses(file);
-        for (name, count) in counts {
-            let entry = use_counts.entry(name).or_default();
-            entry.total = entry.total.max(count);
-        }
-        targets
-    } else {
-        BTreeSet::new()
-    };
+    let use_counts = sites::use_counts(expanded);
+    let (reachable, keyed) = allow_frames
+        .then(|| crate::components_frames::reachable_component_uses(file))
+        .unwrap_or_default();
     let single_use = |name: &str| {
         allow_frames
             && (keyed.contains(name)
@@ -714,7 +707,10 @@ pub(crate) fn prepare_with_expanded_tier(
         } else {
             crate::components_frames::min_uses(c, false)
         };
-        let count = use_counts.get(c.name.as_str()).map_or(0, |u| u.total);
+        let count = use_counts
+            .get(c.name.as_str())
+            .map_or(0, |u| u.total)
+            .max(reachable.get(c.name.as_str()).copied().unwrap_or(0));
         if count < min_count || web == Some(false) && count == 2 && panels.contains(c.name.as_str())
         {
             if let Some(cs) = census.as_deref_mut() {
@@ -1110,15 +1106,7 @@ pub(crate) fn prepare_with_expanded_tier(
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
         let mut body_site_owner: BTreeMap<(&str, Span, u32), &str> = BTreeMap::new();
-        let mut root_clean_counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for (&name, list) in &contexts {
-            let has_a11y_tmpl = a11y_templates.contains_key(name);
-            let count = list
-                .iter()
-                .filter(|&&(_, _, ctx, _)| ctx.is_some_and(|c| !c.a11y_merged || has_a11y_tmpl))
-                .count();
-            root_clean_counts.insert(name, count);
-        }
+        let root_clean_counts = sites::root_counts(&contexts, &a11y_templates);
         if allow_frames {
             for caller in called.iter().zip(&types.components).skip(1) {
                 let c = caller.0;

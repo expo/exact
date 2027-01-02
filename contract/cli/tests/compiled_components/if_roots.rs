@@ -223,8 +223,7 @@ component Label:
   view:
     text "On"
 "#;
-    let (plan, _) = accepted(source);
-    assert!(!uses(&plan).iter().any(|(name, _)| *name == "Choice"));
+    shares_alike("popover", source, &[("Label$pop", 4)]);
 }
 
 #[test]
@@ -265,4 +264,53 @@ component Counter:
     let (plan, _) = accepted(&source);
     assert_eq!(uses(&plan), [("Counter", 2), ("Frame", 6), ("Panel", 1)]);
     assert_eq!(plan.component_slots.len(), 2);
+}
+
+#[test]
+fn a_root_choice_cannot_copy_an_svg_into_an_arm() {
+    let source = r#"component App:
+  state on = true
+  view:
+    column:
+      Panel(on=on)
+      Panel(on=on)
+      Panel(on=on)
+      Panel(on=on)
+component Panel(on: bool):
+  view:
+    if on:
+      Icon(filled=true)
+    else:
+      text "off"
+component Icon(filled: bool):
+  view:
+    svg viewBox="0 0 9 9" width=9 height=9:
+      if filled:
+        circle r=3
+      else:
+        circle r=2
+"#;
+    shares_alike("copied drawing", source, &[]);
+}
+
+#[test]
+fn dead_calls_do_not_count_as_places_of_a_live_call() {
+    let source = r#"component App:
+  state on = true
+  view:
+    column:
+      Panel(on=on)
+      if false:
+        Panel(on=on)
+        Panel(on=on)
+        Panel(on=on)
+component Panel(on: bool):
+  state ready = true
+  view:
+    if on && ready:
+      text "on"
+    else:
+      text "off"
+"#;
+    shares_alike("dead", source, &[]);
 }
