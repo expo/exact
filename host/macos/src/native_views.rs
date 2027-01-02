@@ -13,7 +13,7 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     swift.push_str(
         r#"
 struct NoFrameTiming {}
-@MainActor @inline(__always) func beginMacFrameHealth(_: some NSView) -> NoFrameTiming { NoFrameTiming() }
+@MainActor @inline(__always) func beginMacFrameHealth(_: some NSView, outermost: Bool) -> NoFrameTiming { NoFrameTiming() }
 @MainActor @inline(__always) func commitMacFrameHealth(_: some NSView, _: NoFrameTiming) { CATransaction.commit() }
 "#,
     );

@@ -10,6 +10,8 @@
   /// Reading or keeping an interval open never schedules an update.
   @MainActor public enum ExactFrameHealth {
     #if os(macOS)
+      /// Call directly from a Swift provider to select AppKit timing. Each sample covers
+      /// the outer revision through commit, excluding subsequent layout and drawing.
       public static func readAndReset(in window: NSWindow) -> ExactFrameRollup {
         read(window, hz: refreshRate(window))
       }
@@ -89,6 +91,10 @@
       var counter: FrameRollupCounter
       #if os(iOS)
         var link: AnyObject?
+
+        isolated deinit {
+          if #available(iOS 18, *) { (link as? UIUpdateLink)?.isEnabled = false }
+        }
       #endif
 
       init(now: Double) { counter = FrameRollupCounter(started: now) }

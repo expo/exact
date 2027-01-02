@@ -575,7 +575,11 @@ component App:
     fs::create_dir_all(out.path().join("modules/apple"))?;
     fs::write(
         out.path().join("modules/apple/Stall.swift"),
-        include_str!("clock/Stall.swift"),
+        concat!(
+            include_str!("../../frame-health/FrameRollup.swift"),
+            include_str!("../../frame-health/PassiveFrames.swift"),
+            include_str!("clock/Stall.swift"),
+        ),
     )?;
     let mut check = prepare_observer(out.path(), "")?;
     check.push(String::new());

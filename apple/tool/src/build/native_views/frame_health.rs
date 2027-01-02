@@ -83,8 +83,21 @@ mod tests {
         let out = directory.path();
         let mut runtime = Vec::new();
         sources("macosx", &mut runtime);
-        let mut args =
-            crate::strings(&["swiftc", "-emit-module", "-module-name", "ExactAppModules"]);
+        let mut args = crate::strings(&[
+            "swiftc",
+            "-swift-version",
+            "6",
+            "-emit-module",
+            "-module-name",
+            "ExactAppModules",
+            "-enable-library-evolution",
+            "-emit-module-interface-path",
+            "ExactAppModules.swiftinterface",
+            "-emit-library",
+            "-static",
+            "-o",
+            "libExactAppModules.a",
+        ]);
         args.extend(runtime.iter().map(|p| p.display().to_string()));
         crate::run_in(out, "xcrun", &args)?;
         let mut archives = Vec::new();
@@ -120,6 +133,45 @@ mod tests {
             mac_host(&archives, &mut swift)?;
             assert_eq!(swift.contains("ExactFrameHealth.record"), name == "Reader");
         }
+        for name in ["ExactModules", "ExactRegistration"] {
+            std::fs::write(out.join(format!("{name}.swiftinterface")), "")?;
+        }
+        let session =
+            std::fs::read_to_string(crate::root().join("host/macos/swift/SessionView.swift"))?;
+        let start = session.find("CATransaction.begin()").unwrap();
+        let end = session[start..].find("try apply(revision)").unwrap();
+        swift.push_str(
+            &include_str!("../../../tests/clock/MacRollup.swift").replace(
+                "// Transaction from SessionView.take",
+                &session[start..start + end],
+            ),
+        );
+        let src = out.join("AppModules.swift");
+        std::fs::write(&src, swift)?;
+        let flags = crate::strings(&[
+            "--sdk",
+            "macosx",
+            "swiftc",
+            "-module-name",
+            "ExactHost",
+            "-parse-as-library",
+            "-whole-module-optimization",
+            "-I",
+            out.to_str().unwrap(),
+        ]);
+        crate::build::native_views::reuse::host_object(out, &flags, &[src])?;
+        crate::run_in(
+            out,
+            "xcrun",
+            &crate::strings(&[
+                "swiftc",
+                "ExactHost.o",
+                "libExactAppModules.a",
+                "-o",
+                "probe",
+            ]),
+        )?;
+        crate::run_in(out, "./probe", &[])?;
         Ok(())
     }
 }

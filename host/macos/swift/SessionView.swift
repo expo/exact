@@ -585,7 +585,7 @@ final class SessionView: SessionViewBase {
         joinRunLoopTransaction()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let frameStart = beginMacFrameHealth(self)
+        let frameStart = beginMacFrameHealth(self, outermost: outermost)
         defer { commitMacFrameHealth(self, frameStart) }
         try apply(revision)
         let accepted = acknowledgeAppRevision(self, session, &ack)
