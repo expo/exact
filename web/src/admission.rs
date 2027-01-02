@@ -932,19 +932,24 @@ fn a_large_check_releases_pages_before_preparing_each_plan() {
         assert!(compiled.1.unpruned().is_none());
         let mut census = crate::census::Census::default();
         let full = full.expect("the plan omits a branch");
-        let held = Arc::downgrade(&full);
+        let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+        work.large_plan = large;
+        work.omitted = Arc::downgrade(&full);
         census.omitted = Some(full);
         census.check_only = true;
-        std::rc::Rc::get_mut(&mut census.publication_work)
-            .unwrap()
-            .large_plan = large;
-        crate::prepare_checked(&options, &mut census, Some(&compiled)).unwrap();
-        assert!(held.upgrade().is_none(), "the full plan outlives its check");
+        let prepared = crate::prepare_checked(&options, &mut census, Some(&compiled)).unwrap();
+        assert!(prepared.plan.is_empty(), "a check keeps the encoded plan");
         let steps = census.publication_work.preparation.borrow();
         if large {
-            assert_eq!(*steps, ["release", "check", "release", "prepare"]);
+            let expected = [
+                ("release", true),
+                ("check", true),
+                ("release", false),
+                ("prepare", false),
+            ];
+            assert_eq!(*steps, expected);
         } else {
-            assert_eq!(*steps, ["check", "prepare"]);
+            assert_eq!(*steps, [("check", true), ("prepare", false)]);
         }
     }
 }

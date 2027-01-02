@@ -108,7 +108,9 @@ pub(crate) struct PublicationWork {
     pub(crate) available_threads: Option<usize>,
     /// Apply the worker and memory limits of a plan over `LARGE_PLAN` nodes.
     pub(crate) large_plan: bool,
-    pub(crate) preparation: std::cell::RefCell<Vec<&'static str>>,
+    /// Each step of a preparation, and whether `omitted` was still in memory.
+    pub(crate) preparation: std::cell::RefCell<Vec<(&'static str, bool)>>,
+    pub(crate) omitted: std::sync::Weak<crate::build_prepare::Compiled>,
     pub(crate) projection_threads:
         std::cell::RefCell<std::collections::HashSet<std::thread::ThreadId>>,
     /// Seed: the data split admits a read whose request reads only local state.

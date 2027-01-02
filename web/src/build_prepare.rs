@@ -196,7 +196,11 @@ pub(crate) fn prepare_for(
     let full = original.as_deref().or_else(|| source.1.unpruned());
     let large = !census.unpublished && census.large_plan(full.unwrap_or(source).0.nodes.len());
     #[cfg(test)]
-    let record = |step| census.publication_work.preparation.borrow_mut().push(step);
+    let record = |step| {
+        let work = &census.publication_work;
+        let held = work.omitted.strong_count() > 0;
+        work.preparation.borrow_mut().push((step, held));
+    };
     let release = || {
         if large {
             exact_op::memory::release();

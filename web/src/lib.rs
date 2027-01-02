@@ -693,8 +693,8 @@ fn prepare_inner(
             });
         }
     }
-    // Only a published file or an edit needs the bytes after the digest.
-    let encoded_plan = if census.check_only && edit.is_none() {
+    // A check publishes no plan, so it needs the bytes only for the digest.
+    let encoded_plan = if census.check_only {
         Vec::new()
     } else {
         encoded_plan

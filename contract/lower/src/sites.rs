@@ -959,6 +959,20 @@ pub(crate) fn style_rows(bindings: &[BindingsRow], origins: &[Origin]) -> Vec<(S
     rows
 }
 
+#[test]
+fn style_rows_keep_no_spare_room() {
+    let mut plan = exact_plan::builder::PlanBuilder::new(1, 0);
+    let expr = plan.constant(&exact_plan::Value::Number(8.));
+    let row = BindingsRow {
+        kind: BindingKind::Style,
+        id: StyleId::Opacity as _,
+        written: true,
+        expr,
+    };
+    let rows = style_rows(&[row], &[Origin::Tag]);
+    assert_eq!((rows.len(), rows.capacity()), (1, 1));
+}
+
 #[cfg(test)]
 #[path = "sites/region_tests.rs"]
 mod region_tests;
