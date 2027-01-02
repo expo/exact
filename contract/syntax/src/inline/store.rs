@@ -2,7 +2,7 @@
 //! the arguments in place of its parameters (LLP 1035.005.004 D2).
 
 use super::*;
-use crate::stores::Of;
+use crate::stores::{with_status, write_status, NamedWrite, Of};
 
 /// The members of `store` at `store alias = Store(args)`, ready to be spliced into its owner.
 /// They are named by the alias, never by the store, so two instances in one owner stay apart.
@@ -16,7 +16,8 @@ pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, E
     };
     let values = (store.states.iter().chain(&store.derives).map(|b| &b.name))
         .chain(store.resources.iter().map(|r| &r.name))
-        .chain(store.mutations.iter().map(|m| &m.name));
+        .chain(store.mutations.iter().map(|m| &m.name))
+        .chain(store.stores.writes.iter().map(|w| &w.name));
     let actions = store.actions.iter().map(|a| &a.name);
     let value_names: BTreeSet<String> = values.clone().chain(args.keys()).cloned().collect();
     let names: BTreeMap<String, String> = (values.chain(actions))
@@ -65,9 +66,13 @@ pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, E
             })
             .collect(),
         actions: (store.actions.iter())
-            .map(|a| Action {
-                name: names[&a.name].clone(),
-                ..subst::subst_action(a, &mut subst(), &names)
+            .map(|a| {
+                let mut a = Action {
+                    name: names[&a.name].clone(),
+                    ..subst::subst_action(a, &mut subst(), &names)
+                };
+                name_writes(&mut a.body, &store.stores.writes, alias);
+                a
             })
             .collect(),
         persist: (store.persist.iter())
@@ -100,9 +105,37 @@ pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, E
                     ..used.clone()
                 })
                 .collect(),
+            writes: (store.stores.writes.iter())
+                .map(|w| NamedWrite {
+                    name: named(&w.name),
+                    ..w.clone()
+                })
+                .collect(),
             ..Default::default()
         },
         ..Component::default()
+    }
+}
+
+/// Give each of `writes` in `body` the name of its status in the instance `alias`.
+fn name_writes(body: &mut [Stmt], writes: &[NamedWrite], alias: &str) {
+    if writes.is_empty() {
+        return;
+    }
+    for stmt in body {
+        if let Stmt::Command { name, span, .. } = stmt {
+            // Two instances inside the store have one place, and a name already.
+            let is = |w: &&NamedWrite| match write_status(name) {
+                Some(status) => w.name == status,
+                None => w.site == *span,
+            };
+            if let Some(w) = writes.iter().find(is) {
+                *name = with_status(name, &format!("{alias}.{}", w.name));
+            }
+        }
+        for (block, _) in stmt.scoped_blocks_mut() {
+            name_writes(block, writes, alias);
+        }
     }
 }
 

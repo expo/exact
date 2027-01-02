@@ -613,3 +613,108 @@ test('eight points per turn across two collections',()=>{
   const checked=Bun.spawnSync([exact,'check','web','app.contract','--json'],{cwd:tmp});
   expect(checked.stdout.toString()).toContain('eight points');
 });
+
+test('a write of a store is answered after the form that owned the store is gone',async()=>{
+  const text=`type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (title)
+store Desk:
+  action add(title: string):
+    write added = notes.add(Note(title=title))
+  action edit(id: string):
+    write edited = notes.set(id, title="edited")
+  action remove(id: string):
+    write removed = notes.remove(id)
+component App:
+  state open = true
+  state chosen = ""
+  action turn:
+    open = !open
+  action choose(id: string):
+    chosen = id
+  view:
+    column:
+      button "Turn" press=turn testId="turn"
+      if open:
+        Form(chosen=chosen)
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48 testId=\`row-\${n.id}\`:
+            button n.title press=choose(n.id) testId=\`choose-\${n.title}\`
+component Form(chosen: string):
+  store desk = Desk()
+  store other = Desk()
+  view:
+    column:
+      button "Add" press=desk.add("first") testId="add"
+      button "Edit" press=desk.edit(chosen) testId="edit"
+      button "Remove" press=desk.remove(chosen) testId="remove"
+      if pending(desk.added) || pending(desk.edited) || pending(desk.removed):
+        text "Saving" testId="saving"
+      if failed(desk.added) || failed(desk.edited) || failed(desk.removed):
+        text "Not saved" testId="failed"
+      if pending(other.added) || pending(other.edited) || pending(other.removed):
+        text "Other" testId="other"
+`;
+  const {server}=serve(publish(text,'store'));
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    page.setDefaultTimeout(20000);
+    await page.goto(server.url.href);
+    // Each edit waits in its transaction until the test lets it go on or fail.
+    await page.evaluate(()=>{
+      for(const name of ['add','put','delete']){
+        const write=IDBObjectStore.prototype[name];
+        IDBObjectStore.prototype[name]=function(...args){
+          if(this.name!=='rows')return write.apply(this,args);
+          const request=this.get(['held']);
+          const held={};
+          window.answer=refuse=>{held.refuse=refuse;held.now=true;};
+          const result=new EventTarget();
+          const wait=()=>{
+            if(!held.now){this.get(['held']).onsuccess=wait;return;}
+            if(held.refuse){
+              result.error=new DOMException('full','QuotaExceededError');
+              result.onerror();
+              return;
+            }
+            const done=write.apply(this,args);
+            done.onsuccess=()=>{result.result=done.result;result.onsuccess();};
+          };
+          request.onsuccess=wait;
+          return result;
+        };
+      }
+    });
+    const titles=async()=>(await rows(page)).map(row=>row[1]);
+    const press=id=>page.getByTestId(id).click();
+    const write=async(id,refuse)=>{
+      await press(id);
+      await page.getByTestId('saving').waitFor();
+      expect(await page.getByTestId('other').count()).toBe(0);
+      await press('turn');
+      await page.getByTestId(id).waitFor({state:'detached'});
+      await page.waitForFunction(()=>window.answer);
+      await page.evaluate(refuse=>{window.answer(refuse);delete window.answer;},refuse);
+    };
+    for(const [id,before,after] of [['add',[],['first']],['edit',['first'],['edited']],['remove',['edited'],[]]]){
+      if(before.length)await press('choose-'+before[0]);
+      await write(id,true);
+      await press('turn');
+      await page.getByTestId('failed').waitFor();
+      expect(await titles()).toEqual(before);
+      await write(id,false);
+      await page.waitForFunction(titles=>{
+        const shown=[...document.querySelectorAll('[data-testid^="row-"]')].map(n=>n.innerText.trim());
+        return JSON.stringify(shown)===JSON.stringify(titles);
+      },after);
+      await press('turn');
+      await page.getByTestId('add').waitFor();
+      expect(await page.getByTestId('saving').count()+await page.getByTestId('failed').count()).toBe(0);
+    }
+    await page.reload();
+    await page.getByTestId('add').waitFor();
+    expect(await titles()).toEqual([]);
+  }finally{await browser.close();server.stop(true);}
+},120000);

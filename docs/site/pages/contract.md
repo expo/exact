@@ -1258,9 +1258,10 @@ component Dish(name: string):
 ```
 
 - Each member follows the rules for its kind in the component that owns the store. A `persist` or `restore` state needs a store in the root, and a row with a task cannot also have a request. The message then names the member and the `store` line.
-- A state takes its first value from the arguments once. When an argument changes while the owner stays, the state stays as it is, and derived values and requests read the new argument. To start the store again for another record, give its owner a key, as in `Editor(id=selected) key=selected`.
+- A state takes its first value from the arguments once. When an argument changes while the owner stays, the state stays as it is, and derived values and requests read the new argument. To start the store again for another record, give its owner a key, as in `Editor(id=selected) key=selected`. If the owner writes a collection, put it in a keyed loop instead: `for id in [selected] key=id:`.
 - A mutation of any component can name the store's resource in `refreshes desk.note`.
 - Only the store that owns another store reads it. To show one of its values, write a `derive` in the outer store.
+- An action can `write` a collection. The write goes on when the owner goes away. [Change records](data.md#change-records) has an example.
 
 #### Move a saved state into a store
 

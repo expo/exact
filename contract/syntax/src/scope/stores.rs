@@ -53,6 +53,14 @@ impl Rewriter<'_> {
 
     /// Whether `e` read a store, and was named or recorded.
     pub(super) fn store_read(&mut self, e: &mut Expr) -> Result<bool, SyntaxError> {
+        if let Some(writes) = self.renamed_writes() {
+            if let Expr::Ident(name, _) = e {
+                if let Some(to) = writes.get(name) {
+                    name.clone_from(to);
+                }
+            }
+            return Ok(false);
+        }
         if self.stores.as_deref().is_some_and(Reads::collects) {
             return self.collect(e);
         }
@@ -104,7 +112,20 @@ impl Rewriter<'_> {
         }
     }
 
+    /// The names that the walk gives to the statuses of writes, if that is what it does.
+    fn renamed_writes(&self) -> Option<&std::collections::BTreeMap<String, String>> {
+        let writes = &self.stores.as_deref()?.writes;
+        (!writes.is_empty()).then_some(writes)
+    }
+
     pub(super) fn store_command(&mut self, name: &mut String, span: Span) -> R {
+        if let Some(writes) = self.renamed_writes() {
+            let status = crate::stores::write_status(name).and_then(|status| writes.get(status));
+            if let Some(status) = status {
+                *name = crate::stores::with_status(name, status);
+            }
+            return Ok(());
+        }
         let reads = self.stores.as_deref_mut().expect("the caller has stores");
         if reads.collects() {
             reads.record(name, None);
@@ -122,6 +143,9 @@ impl Rewriter<'_> {
 
     /// A mutation can refresh a store's resource: its owner asks again, as the store would.
     pub(super) fn store_refreshes(&mut self, refreshes: &[(String, Span)]) -> R {
+        if self.renamed_writes().is_some() {
+            return Ok(());
+        }
         for (name, span) in refreshes {
             let reads = self.stores.as_deref_mut().expect("the caller has stores");
             if reads.collects() {

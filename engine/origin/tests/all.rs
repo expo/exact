@@ -19,6 +19,8 @@ mod origin_queue;
 mod origin_repairs;
 #[path = "origin_scenarios.rs"]
 mod origin_scenarios;
+#[path = "origin_stores.rs"]
+mod origin_stores;
 #[path = "served_forms.rs"]
 mod served_forms;
 #[path = "served_paging.rs"]

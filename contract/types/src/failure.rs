@@ -28,7 +28,10 @@ impl Scope {
             Some((Ref::Mutation(index), _)) => Some(StatusRef::Mutation(index)),
             Some(_) => None,
             None if self.component().is_empty() => None,
-            None => shapes.collections.as_ref()?.status(name, span),
+            None => shapes
+                .collections
+                .as_ref()?
+                .status(name, span, self.component()),
         }
     }
 }
@@ -110,7 +113,9 @@ pub(super) fn check(
     let [Expr::Ident(target, tspan)] = args else {
         return Some(err(id, format!("`{name}(x)` names one {what}"), span));
     };
-    Some(match scope.status_ref(target, *tspan, shapes) {
+    let status = scope.status_ref(target, *tspan, shapes);
+    let target = contract_syntax::stores::member_shown(target);
+    Some(match status {
         Some(StatusRef::Resource(_) | StatusRef::Collection(_)) => Ok(answer),
         Some(StatusRef::Mutation(_) | StatusRef::Write(_)) if name != "current" => Ok(answer),
         Some(StatusRef::Write(_)) => err(

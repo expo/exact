@@ -338,7 +338,7 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
             })
         },
         site: |sites| sites.page_task,
-        message: "cannot run a task in a component on a route screen. Move the task and the state that it uses to the root component, `provide` them there and take them with `inject` (`contract vocab task`)",
+        message: "cannot run a task in a component on a route screen. Move the task and the state that it uses to the root component, `provide` them there and take them with `inject` (`contract vocab task`). For a task of a store, move the `store` line",
     },
 ];
 

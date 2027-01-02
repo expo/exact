@@ -17,6 +17,9 @@ pub(super) struct Collections {
     pub(super) reads: BTreeSet<Span>,
     pub(super) names: BTreeMap<Span, Span>,
     component_spans: BTreeMap<String, Span>,
+    /// The writes that `store` lines made, whose names are the app's.
+    lifted: BTreeMap<String, Span>,
+    stores: BTreeSet<String>,
 }
 
 impl Collections {
@@ -26,21 +29,33 @@ impl Collections {
             .find(|decl| decl.span.source_id == span.source_id && decl.name == name)
     }
 
-    pub(super) fn status(&self, name: &str, span: Span) -> Option<StatusRef> {
+    /// What a status call reads of `name` in `component`, or in the component around `span`.
+    pub(super) fn status(&self, name: &str, span: Span, component: &str) -> Option<StatusRef> {
+        if let Some(site) = self.lifted.get(name) {
+            return Some(StatusRef::Write(*site));
+        }
         if let Some(decl) = self.collection(name, span) {
             return Some(StatusRef::Collection(decl.span));
         }
         self.result(name, span)
             .filter(|site| site.source_id == span.source_id)
+            // What a reader takes of a store is typed in the store, at the reader's place.
+            .or_else(|| {
+                let store = self.stores.contains(component).then_some(component)?;
+                let results = self.results.get(self.component_spans.get(store)?)?;
+                results.get(name).copied()
+            })
             .map(StatusRef::Write)
     }
 
+    /// The component or store whose text has `span`.
+    fn owner(&self, span: Span) -> Option<Span> {
+        let here = (span.source_id, 0)..=(span.source_id, span.line);
+        self.owners.range(here).next_back().map(|(_, owner)| *owner)
+    }
+
     fn result(&self, name: &str, span: Span) -> Option<Span> {
-        let (_, owner) = self
-            .owners
-            .range((span.source_id, 0)..=(span.source_id, span.line))
-            .next_back()?;
-        self.results.get(owner)?.get(name).copied()
+        self.results.get(&self.owner(span)?)?.get(name).copied()
     }
 
     pub(super) fn foreign_result(&self, component: &str, name: &str, span: Span) -> bool {
@@ -78,7 +93,7 @@ impl Shapes {
         if field != "id" {
             return None;
         }
-        match self.collections.as_ref()?.status(name, *at) {
+        match self.collections.as_ref()?.status(name, *at, "") {
             Some(StatusRef::Write(site)) => Some(site),
             _ => None,
         }
@@ -190,6 +205,7 @@ pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collect
         declarations: file.collections().to_vec(),
         reads: file.names.collection_reads().iter().copied().collect(),
         names: file.names.names.clone(),
+        stores: file.stores().iter().map(|c| c.name.clone()).collect(),
         ..Collections::default()
     };
     for decl in &checked.declarations {
@@ -279,20 +295,26 @@ pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collect
         checked.check_windows(file)?;
     }
     let mut actions = BTreeMap::new();
-    for component in &file.components {
+    // An action of a store is its store's, although each owner has a copy of it.
+    for component in file.components.iter().chain(file.stores()) {
         let at = component.span;
+        let lifted = component.stores.writes.iter();
+        let lifted = lifted.filter(|w| w.name.contains('.'));
+        (checked.lifted).extend(lifted.map(|w| (w.name.clone(), w.site)));
         checked.owners.insert((at.source_id, at.line), at);
         checked.component_spans.insert(component.name.clone(), at);
         let members = contract_syntax::members::declared(component)
-            .map(|(_, _, span)| span)
-            .chain(component.tasks.iter().map(|task| task.span))
+            .map(|(name, _, span)| (name, span))
+            .chain((component.tasks.iter()).map(|task| (task.name.as_str(), task.span)))
+            .filter(|(name, _)| !name.contains('.'))
+            .map(|(_, span)| span)
             .chain(component.sequences.iter().map(|sequence| sequence.span));
         // A members file has one block. Its first member starts this
         // component's scope there, even when it precedes the first action.
         for site in members.filter(|site| site.source_id != at.source_id) {
             checked.owners.insert((site.source_id, site.line), at);
         }
-        for action in &component.actions {
+        for action in component.actions.iter().filter(|a| !a.name.contains('.')) {
             actions.insert(action.span, at);
         }
     }
@@ -315,7 +337,7 @@ pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collect
         checked.writes.insert(site, write.clone());
     }
     if !checked.results.is_empty() {
-        for component in &file.components {
+        for component in file.components.iter().chain(file.stores()) {
             // Lifted actions inherit a larger scope. Check their result names
             // against the declarations of the authored component.
             if let Some(results) = checked.results.get(&component.span) {

@@ -451,6 +451,16 @@ impl World {
         out
     }
 
+    /// The titles that the port holds.
+    pub fn stored_titles(&mut self) -> Vec<String> {
+        let read = self.port.read(&from_cut(), false, usize::MAX).unwrap();
+        let title = |shown: &exact_collection_api::Presented| match &shown.row.fields[1] {
+            exact_collection_api::Value::Text(title) => title.to_string(),
+            other => panic!("{other:?}"),
+        };
+        read.rows.iter().map(title).collect()
+    }
+
     pub fn draws(&self) -> Vec<RecordedDraw> {
         self.engine.draws()
     }

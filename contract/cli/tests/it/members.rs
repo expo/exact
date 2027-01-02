@@ -777,26 +777,76 @@ fn formatting_and_migrating_members_keeps_the_owners_store_and_imported_style() 
     }
 }
 
-/// The `app.contract` beside a members file can be missing or belong to another app.
+/// The `app.contract` above a members file can be missing or belong to another app.
 #[test]
-fn a_members_file_keeps_its_own_error_if_app_contract_is_not_its_owner() {
-    let app = App::new();
-    app.write("main.contract", "store Desk:\n  action edit(value: string):\n    let same = value\ncomponent App:\n  store desk = Desk()\n  members \"./part.contract\"\n  view:\n    text \"x\"\n");
-    let source = "members App:\n  action reset:\n    desk.edit(\"a\")\n";
-    let part = app.write("part.contract", source);
-    for entry in [None, Some("component App:\n  view:\n    text missing(\n")] {
-        if let Some(entry) = entry {
-            app.write("app.contract", entry);
+fn a_members_file_finds_an_owner_of_any_name() {
+    let source =
+        "members App:\n  state names: string[] = []\n  action reset:\n    desk.edit(\"a\")  \n";
+    let owner = |line: &str| {
+        format!("store Desk:\n  action edit(value: string):\n    let same = value\ncomponent App:\n  store desk = Desk()\n  members \"{line}\"\n  view:\n    text \"x\"\n")
+    };
+    let broken = "component App:\n  view:\n    text missing(\n";
+    let other = "component App:\n  members \"./else/part.contract\"\n  view:\n    text \"x\"\n";
+    // Each owner, if any, and the files beside it that do not list the members file.
+    for (owns, files) in [
+        (Some("main.contract"), &[][..]),
+        (Some("main.contract"), &[("app.contract", broken)]),
+        (Some("main.contract"), &[("a.contract", other)]),
+        (Some("screens/home.contract"), &[("app.contract", broken)]),
+        (None, &[]),
+        (None, &[("app.contract", broken)]),
+        (None, &[("a.contract", other)]),
+    ] {
+        let app = App::new();
+        let part = app.write("parts/part.contract", source);
+        for (name, text) in files {
+            app.write(name, text);
         }
+        if let Some(name) = owns {
+            let line = match name.contains('/') {
+                true => "../parts/part.contract",
+                false => "./parts/part.contract",
+            };
+            app.write(name, &owner(line));
+        }
+        let case = format!("{owns:?} {files:?}");
+        let legacy = source.replace("string[]", "list<string>");
+        let migrated = contract::CompileSession::new().migrate_path_source(&part, &legacy);
         for canonical in [false, true] {
-            let error =
-                contract::format_source_at(&part, source, canonical, |_| Ok(())).unwrap_err();
+            let formatted = contract::format_source_at(&part, source, canonical, |_| Ok(()));
+            if owns.is_some() {
+                assert!(
+                    formatted.unwrap().contains("    desk.edit(\"a\")\n"),
+                    "{case}"
+                );
+                continue;
+            }
+            let error = formatted.unwrap_err();
             let file = error.file.as_ref().and_then(|f| f.file_name()?.to_str());
             assert_eq!(
                 (&*error.id, file),
                 ("syntax-expected-statement", Some("part.contract")),
-                "{entry:?}"
+                "{case}"
             );
         }
+        match owns {
+            Some(_) => assert!(migrated.unwrap().contains("names: string[]"), "{case}"),
+            None => assert!(migrated.is_err(), "{case}"),
+        }
     }
+}
+
+/// An editor can hold an `app.contract` that is not saved yet.
+#[test]
+fn a_members_file_finds_its_owner_beside_an_unsaved_app() {
+    let source =
+        "members App:\n  state names: list<string> = []\n  action reset:\n    desk.edit(\"a\")\n";
+    let app = App::new();
+    let part = app.write("parts/part.contract", source);
+    app.write("screens/home.contract", "store Desk:\n  action edit(value: string):\n    let same = value\ncomponent App:\n  store desk = Desk()\n  members \"../parts/part.contract\"\n  view:\n    text \"x\"\n");
+    let mut session = contract::CompileSession::new();
+    let unsaved = "component App:\n  view:\n    text \"x\"\n";
+    session.set_contract_overlay(app.0.join("app.contract"), unsaved);
+    let migrated = session.migrate_path_source(&part, source).unwrap();
+    assert!(migrated.contains("names: string[]"), "{migrated}");
 }
