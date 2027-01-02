@@ -91,6 +91,33 @@ pub fn information(id: &str) -> bool {
     id == "forma-unreachable" || id == "style-undrawn"
 }
 
+/// A warning that lowering gives for some hosts and not for others: a check of one host gives it
+/// only for what that host shows.
+pub fn some_hosts(id: &str) -> bool {
+    matches!(
+        id,
+        "forma-unreachable"
+            | "lower-back-twice"
+            | "lower-fixed-height"
+            | "lower-fixed-text"
+            | "lower-header-nested"
+            | "lower-header-no-bar"
+            | "lower-header-routeless"
+            | "lower-header-unplaced"
+            | "lower-list-beside-fixed"
+            | "lower-live-page"
+            | "lower-role-keys"
+            | "lower-row-above-tabs"
+            | "lower-row-delete-button"
+            | "lower-row-inset"
+            | "lower-surface-unknown"
+            | "lower-symbol-platform"
+            | "lower-title-twice"
+            | "lower-toolbar-order"
+            | "style-undrawn"
+    )
+}
+
 /// The line that counts the warnings past the first [`crate::MAX_WARNINGS`] causes.
 const MORE: &str = "lower-more-warnings";
 
