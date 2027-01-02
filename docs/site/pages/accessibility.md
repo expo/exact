@@ -947,6 +947,10 @@ component App:
 - `accessibilityTextSize` still reports the size that the reader chose.
 - `exact check macos` warns that Exact ignores the limit because it uses a fixed body size on macOS. `exact check` refuses the property for the web, Android, Linux and Windows.
 
+### Leave room to read in a magnified page
+
+At 400 % zoom, a browser window of 1280 by 1024 is a page of 320 by 256. A header, tabs and a player that stay in place can fill it and leave no room to read. On the web, put the header in the `scroll` with the content, so that it scrolls away, and try the page [at that size](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html).
+
 ## Windows and the terminal
 
 Packaged Windows apps expose text, headings, fields and controls through UI Automation. `exact check windows` refuses `aria-live`, and Narrator qualification is still open.
