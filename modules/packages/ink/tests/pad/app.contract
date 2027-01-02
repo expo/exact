@@ -1,0 +1,35 @@
+use ink-canvas, InkStroke, InkDrawing from "@exact/ink"
+
+component App:
+  state lines: InkStroke[] = []
+  state shown = true
+  state color = "#004488"
+  state ends = 0
+  state undo = 0
+  state clear = 0
+  state recolor = 0
+  action toggle:
+    shown = !shown
+  action finish(drawing: InkDrawing):
+    lines = drawing.strokes
+    ends = ends + 1
+  action save(drawing: InkDrawing):
+    lines = drawing.strokes
+  action doUndo():
+    undo = undo + 1
+  action doClear():
+    clear = clear + 1
+  action doRecolor():
+    color = "#ff0000"
+    recolor = recolor + 1
+  view:
+    column:
+      column position="relative" width=300 height=200:
+        view position="absolute" top=100 width=300 height=2 background-color="-exact-separator"
+        if shown:
+          ink-canvas position="absolute" inset=0 strokes=lines inkColor=color inkWidth=4 undoVersion=undo clearVersion=clear recolorVersion=recolor strokeEnded=finish edited=save testId="ink"
+      text "{ends}" testId="ends"
+      button "Toggle" press=toggle
+      button "Undo" press=doUndo
+      button "Clear" press=doClear
+      button "Recolor" press=doRecolor

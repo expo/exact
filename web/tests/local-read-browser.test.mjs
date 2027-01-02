@@ -1446,3 +1446,36 @@ export async function* revision(workspace: string) {
   }), 30000);
 
 registerScriptStreams(writeApp);
+
+test('ink-canvas restores normalized points from Contract and applies edits once', () =>
+  withBrowserApp('ink', async (dir, browser) => {
+    const app = join(import.meta.dir, '../../modules/packages/ink/tests/pad');
+    const page = await publishedPage(app, join(dir, 'site'), browser);
+    const svg = page.locator('exact-ink-canvas svg');
+    await svg.waitFor();
+    const {x, y, width, height} = await svg.boundingBox();
+    const draw = async () => {
+      await page.mouse.move(x + width / 4, y + height / 4);
+      await page.mouse.down();
+      await page.mouse.move(x + width, y + height);
+      await page.mouse.up();
+    };
+    const press = label => page.getByText(label, {exact: true}).click();
+    const line = svg.locator('polyline');
+    await draw();
+    await press('Toggle');
+    await svg.waitFor({state: 'hidden'});
+    await press('Toggle');
+    expect(await line.evaluate(node => [...node.points].map(p => [p.x, p.y])))
+      .toEqual([[0.25, 0.25], [0.25, 0.25], [1, 1]]);
+    await press('Recolor');
+    await svg.locator('polyline[style*="rgb(255, 0, 0)"]').waitFor();
+    await draw();
+    await line.nth(1).waitFor();
+    await press('Undo');
+    await line.nth(1).waitFor({state: 'detached'});
+    expect(await line.count()).toBe(1);
+    await press('Clear');
+    await line.waitFor({state: 'detached'});
+    expect(await page.getByTestId('ends').textContent()).toBe('2');
+  }), 30000);

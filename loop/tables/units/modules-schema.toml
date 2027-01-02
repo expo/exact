@@ -43,6 +43,7 @@ paths = [
   "modules/packages/media/src/identity.rs",
   "modules/packages/notifications/src/test_permission.rs",
   "modules/packages/passkeys/src/identity.rs",
+  "modules/packages/ink",
   "modules/packages/pencil",
   "modules/packages/photos/src/identity.rs",
   "modules/packages/bluetooth",

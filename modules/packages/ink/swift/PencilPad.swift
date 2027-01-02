@@ -1,0 +1,100 @@
+import PencilKit
+import UIKit
+
+extension InkStroke {
+  fileprivate var pen: PKInkingTool {
+    let value = rgb
+    let color = UIColor(
+      red: CGFloat(value >> 16) / 255, green: CGFloat((value >> 8) & 255) / 255,
+      blue: CGFloat(value & 255) / 255, alpha: 1)
+    return PKInkingTool(
+      tool == .marker ? .marker : tool == .pencil ? .pencil : .pen,
+      color: color, width: max(0.1, width))
+  }
+
+  fileprivate func stroke(in size: CGSize) -> PKStroke? {
+    guard !points.isEmpty else { return nil }
+    let diameter = max(0.1, width)
+    let samples = points.enumerated().map { index, sample in
+      PKStrokePoint(
+        location: sample.position(in: size), timeOffset: Double(index) / 120,
+        size: CGSize(width: diameter, height: diameter), opacity: 1,
+        force: 1, azimuth: 0, altitude: .pi / 2)
+    }
+    return PKStroke(ink: pen.ink, path: PKStrokePath(controlPoints: samples, creationDate: Date()))
+  }
+}
+
+final class InkPad: PKCanvasView, PKCanvasViewDelegate {
+  weak var ink: Ink? {
+    didSet {
+      delegate = ink == nil ? nil : self
+      isScrollEnabled = false
+      isOpaque = false
+      backgroundColor = .clear
+    }
+  }
+  private var rendered = CGSize.zero
+  private var started: InkStroke?
+  private var ended = false
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil {
+      commit()
+      reload()
+    }
+  }
+
+  func configure(_ style: InkStroke, _ pencilOnly: Bool) {
+    let policy: PKCanvasViewDrawingPolicy = pencilOnly ? .pencilOnly : .anyInput
+    if drawingPolicy != policy { drawingPolicy = policy }
+    if let current = tool as? PKInkingTool, current == style.pen { return }
+    tool = style.pen
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    func clear(_ view: UIView) {
+      if view.isOpaque { view.isOpaque = false }
+      if view.backgroundColor != .clear { view.backgroundColor = .clear }
+      for child in view.subviews { clear(child) }
+    }
+    clear(self)
+    if rendered != bounds.size { reload() }
+  }
+
+  func reload() {
+    started = nil
+    ended = false
+    rendered = bounds.size
+    guard let ink, !bounds.isEmpty else { return }
+    drawing = PKDrawing(strokes: ink.strokes.compactMap { $0.stroke(in: rendered) })
+  }
+
+  func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+    commit()
+    started = ink?.style
+    ended = false
+    ink?.begin()
+  }
+
+  func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+    ended = true
+    commit()
+  }
+
+  func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+    commit()
+  }
+
+  // PencilKit may deliver the finished drawing on either side of the tool-end callback.
+  private func commit() {
+    guard ended, let style = started, let ink, !bounds.isEmpty,
+      drawing.strokes.count > ink.strokes.count, let last = drawing.strokes.last
+    else { return }
+    started = nil
+    let points = last.path.map { InkPoint($0.location.applying(last.transform), in: rendered) }
+    ink.finish(points, style: style)
+  }
+}
