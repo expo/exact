@@ -233,9 +233,10 @@ impl Told {
             let messages = host.take_surface_messages().into_iter();
             drawn.extend(messages.map(|m| Pass::Text(m.target, m.text)));
         }
+        // While an earlier page flies, the engine can have a canvas that no page has shown.
         #[cfg(feature = "surface-models")]
-        if !host.stale() {
-            drawn.extend(self.models.turn(host)?);
+        if !flying && !host.stale() {
+            drawn.extend(self.models.turn(host, &self.canvases)?);
         }
         Ok(frame(drawn))
     }

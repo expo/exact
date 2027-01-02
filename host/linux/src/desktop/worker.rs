@@ -931,6 +931,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     return Ok(());
                 }
             }
+            // A model that failed changed the page after it was staged.
+            #[cfg(feature = "surface-models")]
+            if can_stage && pending.is_none() && host.stale() {
+                continue;
+            }
             #[cfg(feature = "app-code")]
             if (stream_showed || host.has_pending_latest_streams()) && !stream_frame_requested {
                 stream_frame_requested = true;

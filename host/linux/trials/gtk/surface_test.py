@@ -1027,6 +1027,9 @@ component App:
     send model = unloadModel("arena", "stage")
   action swap:
     shown = !shown
+  action open:
+    shown = true
+    send model = loadModel("arena", "stage", "SITE/still.model")
   view:
     main padding=20 gap=8 display="flex" flex-direction="column":
       if shown:
@@ -1038,12 +1041,14 @@ component App:
       button "Stall" press=load("stalled")
       button "Clear" press=clear
       button "Swap" press=swap
+      button "Open" press=open
 """
 
 
 def models(cli):
     """A page fills, empties and fills again the place of a game on a canvas of any name. A request whose
-    canvas leaves fails, and the next canvas takes a model."""
+    canvas leaves fails, and the action that shows the next canvas also loads its model. A page at rest shows
+    that a download ended."""
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         site, app = folder / "site", folder / "app"
@@ -1086,12 +1091,15 @@ def models(cli):
                 shown.until("the request", lambda: "/stalled.model" in asked)
                 press("Swap")
                 shown.get("Refused: Game canvas `arena` closed before the request finished.")
-                press("Swap")
-                shown.get("Board")
-                press("Load")
+                press("Open")
                 shown.get("Model loaded")
                 shown.until("the model on the next canvas", lambda: lit() > 200)
+                asked.clear()
+                press("Stall")
+                shown.until("the second request", lambda: "/stalled.model" in asked)
                 shown.until("a game at rest", lambda: shown.paints(0.5) == 0)
+                release.set()
+                shown.until("the failure", lambda: shown.says("Refused: The model did not arrive"))
         finally:
             release.set()
             server.shutdown()

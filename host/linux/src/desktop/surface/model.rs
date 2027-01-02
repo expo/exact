@@ -18,7 +18,7 @@ impl Reply {
     pub fn new(tell: impl FnOnce(Result<Shown, String>) + Send + 'static) -> Self {
         Self(Some(Box::new(tell)))
     }
-    fn tell(mut self, answer: Result<Shown, String>) {
+    pub fn tell(mut self, answer: Result<Shown, String>) {
         self.0.take().unwrap()(answer);
     }
 }

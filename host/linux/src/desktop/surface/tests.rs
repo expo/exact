@@ -5,6 +5,9 @@ use super::super::{appearance, Background};
 use super::*;
 use crate::desktop::wait_tests::wait;
 
+#[cfg(feature = "surface-models")]
+mod models;
+
 const DIALS: &str = r#"type Note = { id: string, title: string }
 type Seen = { level: number }
 collection notes: Note key id origin:

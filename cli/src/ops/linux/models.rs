@@ -132,6 +132,40 @@ component App:
         assert!(!api::surfaces::models(&app));
     }
 
+    /// The download checks the server's certificate, and its client is in no lockfile of an app
+    /// without models.
+    #[test]
+    fn an_own_game_with_models_asks_for_what_its_downloads_need() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let manifest = r#"{"app": {"id": "org.example.own", "name": "Own"}, "grants": ["clipboard.write"], "worlds": {"arena": "exact-game-model-preview"}}"#;
+        fs::write(root.join("app.json"), manifest).unwrap();
+        let page = r#"component App:
+  mutation model as shape bool
+  action load:
+    send model = loadModel("arena", "stage", "https://example.org/fox.model")
+  action copy:
+    copyText("fox")
+  view:
+    column:
+      canvas surface=arena() width=100 height=40
+      button "Load" press=load
+      button "Copy" press=copy
+"#;
+        let load = r#"send model = loadModel("arena", "stage", "https://example.org/fox.model")"#;
+        let still = page.replace(load, r#"copyText("still")"#);
+        for (page, models) in [(page, true), (&*still, false)] {
+            fs::write(root.join("app.contract"), page).unwrap();
+            let (app, plan, _) = compile(root, false, None).unwrap();
+            let needs = super::super::debian_dependencies(&app, &plan, false);
+            assert_eq!(needs.contains("ca-certificates"), models, "{needs}");
+            let (features, lock) = super::super::providers::linked_for(root, &app, &plan);
+            assert_eq!(features.contains("surface-models"), models, "{features}");
+            let prefix = if models { "models-" } else { "" };
+            assert_eq!(lock, format!("clipboard-{prefix}Provider.lock"));
+        }
+    }
+
     /// The window alone, and beside each part of an app that the Linux build admits with a canvas.
     #[test]
     fn each_window_asks_an_own_game_for_motion() {

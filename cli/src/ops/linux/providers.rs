@@ -1252,6 +1252,7 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     }
     if api::surfaces::models(app) {
         features.push_str(r#"", "surface-models"#);
+        lock = format!("models-{lock}");
     }
     if !app.streams.is_empty() {
         features.push_str(r#"", "event-streams"#);

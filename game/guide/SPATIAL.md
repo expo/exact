@@ -977,7 +977,7 @@ component App:
 
 On iOS and macOS, build the preview without an origin collection. The collection host cannot answer model calls. To add these calls to an existing iOS or Mac app, ship a new binary before sending a plan update.
 
-Each canvas has its own places. You can reveal a mounted canvas and load a model in the same action. A request fails if the canvas is missing or still hidden after the action. On iOS and macOS the action can also create the canvas. The download waits for the game to finish starting. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
+Each canvas has its own places. You can reveal a mounted canvas and load a model in the same action. A request fails if the canvas is missing or still hidden after the action. On iOS, macOS and Linux the action can also create the canvas. The download waits for the game to finish starting. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
 
 The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
 
@@ -1051,7 +1051,7 @@ component App:
       text match failure(shown) { case some(why) => why.message, case none => (shown ?? false) ? "Loaded" : "Empty" }
 ```
 
-A request fails if its canvas leaves, and its download ends. While the canvas is hidden the game draws nothing, so the answer waits until it is shown.
+A request fails if its canvas leaves, and its download ends. It also fails if the window has not shown the canvas yet, as under `display="none"`. Once the canvas has been shown, a request made while it is hidden waits until it is shown again.
 
 For your own game, set `models = true` in `[package.metadata.exact.world]` in the game’s `Cargo.toml`. For an animated model like Fox, use `Solids::new().animated_models(assets, 1, 256)` as above. Add the solids to the renderer and return the animation state from the reservation. Fox needs room for 24 joints and a 1,024 px colour texture. To make it walk, emit `Animate` beside its `ModelLook` using the Walk clip.
 

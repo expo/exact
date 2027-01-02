@@ -1,6 +1,6 @@
 //! `loadModel` and `unloadModel` of the app's own games (LLP 1183.007 L6).
 use super::{thread, Action, Backend, Event, Key, Pass};
-use crate::world_models::{ModelRequests, Places, Shown};
+use crate::world_models::{ModelRequests, Places, Shown, HIDDEN};
 use std::sync::mpsc::Sender;
 
 /// What a game answered to a request, or none when a download has arrived.
@@ -26,10 +26,15 @@ impl Models {
         }
     }
 
-    /// The models that the window has yet to pass to its games.
-    pub fn turn(&mut self, host: &mut impl Backend) -> Result<Vec<Pass>, String> {
+    /// The models that the window has yet to pass to its games on `canvases`.
+    pub fn turn(
+        &mut self,
+        host: &mut impl Backend,
+        canvases: &[(Key, Vec<u8>)],
+    ) -> Result<Vec<Pass>, String> {
         let mut given = Given {
             app: &self.app,
+            canvases,
             passes: Vec::new(),
         };
         host.models(&mut |engine| {
@@ -55,6 +60,7 @@ impl Models {
 
 struct Given<'a> {
     app: &'a Sender<Action>,
+    canvases: &'a [(Key, Vec<u8>)],
     passes: Vec<Pass>,
 }
 
@@ -70,6 +76,11 @@ impl Places for Given<'_> {
         let reply = thread::Reply::new(move |answer| {
             tell(&app, Some((id, answer)));
         });
+        // A canvas under `display: none` has no game.
+        if self.canvases.iter().all(|(shown, _)| *shown != canvas) {
+            reply.tell(Err(HIDDEN.into()));
+            return Ok(());
+        }
         let model = thread::Model {
             place: place.into(),
             bundle,

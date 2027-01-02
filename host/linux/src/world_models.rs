@@ -13,6 +13,8 @@ const PLACES: usize = 2;
 /// A replaced download can hold its thread until its server sends or [`TIME`] ends.
 const THREADS: usize = 8;
 
+pub(crate) const HIDDEN: &str = "Show the game before changing a model.";
+
 /// The name and the seconds of each animation of a loaded model, or `None` for an empty place.
 pub type Shown = Option<Vec<(String, f64)>>;
 
@@ -196,9 +198,8 @@ impl ModelRequests {
         send: Box<ModelSend>,
     ) {
         let Some(canvas) = engine.model_target(&send) else {
-            let why = "Show the game before changing a model.";
             self.answered = true;
-            engine.answer_model_with_clips(send, Err(why.into()));
+            engine.answer_model_with_clips(send, Err(HIDDEN.into()));
             return;
         };
         let asked = (canvas, &send.place);
