@@ -1,7 +1,9 @@
 package exact.android
 
 import android.content.res.AssetManager
+import android.graphics.ImageDecoder
 import android.util.Log
+import java.nio.ByteBuffer
 import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -12,9 +14,28 @@ import java.util.concurrent.Future
 internal val PLAN_FILES = listOf("app.plan", "app.ibc", "vectors.bin")
 
 /** [PLAN_FILES] of the selected update, or of the APK. Opening one waits for the selection. */
-internal class ReleaseFiles(private val apk: AssetManager) {
+internal class ReleaseFiles(
+    private val apk: AssetManager,
+    private val read: (String) -> ByteArray?,
+) {
     /** The selected update's files by name, or null when the embedded release runs. */
     @Volatile lateinit var update: Future<Map<String, ByteArray?>?>
+
+    fun picture(path: String): ByteArray? {
+        if (update.get() == null) return null
+        val name = path.removePrefix("app_")
+        check(!name.contains('\n') && !name.contains('\r'))
+        return read(name)
+    }
+
+    fun pictureSource(path: String): ImageDecoder.Source? = try {
+        val bytes = picture(path)
+        if (bytes == null) ImageDecoder.createSource(apk, path)
+        else ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+    } catch (failure: IllegalStateException) {
+        Log.w("ExactDelivery", "Cannot read $path: ${failure.message}")
+        null
+    }
 
     fun open(name: String): InputStream {
         val files = update.get() ?: return apk.open(name)

@@ -313,6 +313,9 @@ fn features(
             value => linked.insert(format!("{ANDROID_HOST}.{name}:{value}")),
         };
     }
+    if linked.contains("host.android.v1.images") {
+        linked.insert(exact_delivery::ANDROID_PICTURES.into());
+    }
     let short = |bytes: &[u8]| {
         let digest = encode_hex(Sha256::digest(bytes).into());
         digest[..16].to_owned()

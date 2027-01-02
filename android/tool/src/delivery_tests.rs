@@ -224,6 +224,7 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
         format!("host.android.v1.manifest:{}", short(b"manifest")),
         "host.android.v1.material-sp:14,16".into(),
         format!("host.android.v1.modules:{}", short(calls.as_bytes())),
+        "host.android.v1.pictures".into(),
         format!("host.android.v1.plan:{}", digest(b"plan")),
         format!("host.android.v1.plan:app.collection#{}", digest(b"records")),
         format!("host.android.v1.plan:app.ibc#{}", digest(b"code")),

@@ -501,3 +501,66 @@ fn a_signer_without_the_collection_checks_refuses_a_mac_collection() {
         .unwrap_err();
     assert!(error.to_string().contains("mac-collection"), "{error}");
 }
+
+#[test]
+fn android_accepts_only_picture_bindings_satisfied_by_the_release() {
+    let mut fixture = Fixture::new();
+    let host = FEATURE_HOSTS
+        .iter()
+        .find(|h| h.name == ANDROID_HOST)
+        .unwrap();
+    fixture
+        .envelope
+        .linked_capabilities
+        .extend(linked(host, &["images"]));
+    let mut update = candidate(&fixture, host, &["images"], PLAN);
+    let name = "assets/mark.png";
+    let picture = blob(b"blue");
+    update.assets.insert(name.into(), picture);
+    let stage = |sequence, fixture: &Fixture, manifest: &BundleManifest| {
+        let signed = fixture.signed(sequence, manifest);
+        fixture.open().stage_update(signed.input(), SCHEMA)
+    };
+    let error = stage(2, &fixture, &update).unwrap_err().to_string();
+    assert!(
+        error.contains(name) && error.contains("host.android.v1.pictures"),
+        "{error}"
+    );
+    fixture
+        .envelope
+        .linked_capabilities
+        .insert("host.android.v1.pictures".into());
+    update
+        .linked_capabilities
+        .insert("host.android.v1.pictures".into());
+    let digest = encode_hex(picture.sha256);
+    let binding = |path| format!("host.android.v1.file:{path}#{}", &digest[..16]);
+    update.linked_capabilities.insert(binding(name));
+    update.assets.insert(name.into(), blob(b"red"));
+    assert!(stage(3, &fixture, &update)
+        .unwrap_err()
+        .to_string()
+        .contains(name));
+    update.assets.insert(name.into(), picture);
+    update.assets.insert("assets/font.ttf".into(), picture);
+    update
+        .linked_capabilities
+        .insert(binding("assets/font.ttf"));
+    assert!(stage(4, &fixture, &update)
+        .unwrap_err()
+        .to_string()
+        .contains("assets/font.ttf"));
+    update
+        .linked_capabilities
+        .remove(&binding("assets/font.ttf"));
+    let id = stage(5, &fixture, &update).unwrap();
+    let mut store = fixture.open();
+    for bytes in [PLAN, b"blue"] {
+        store.stage_blob(id, blob(bytes).sha256, bytes).unwrap();
+    }
+    store.activate_at(id, SCHEMA, || Some(NOW)).unwrap();
+    assert_eq!(
+        fixture.restart(store).select_launch().unwrap(),
+        ActiveRelease::Staged(id)
+    );
+}

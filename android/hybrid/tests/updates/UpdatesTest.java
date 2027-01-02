@@ -38,7 +38,7 @@ public final class UpdatesTest {
     }
 
     private static ReleaseFiles release(Map<String, byte[]> update) {
-        ReleaseFiles files = new ReleaseFiles(new AssetManager());
+        ReleaseFiles files = new ReleaseFiles(new AssetManager(), name -> null);
         files.setUpdate(CompletableFuture.completedFuture(update));
         return files;
     }
@@ -123,7 +123,7 @@ public final class UpdatesTest {
         Map<String, byte[]> update = new HashMap<>();
         update.put("app.plan", "new plan".getBytes());
         update.put("app.collection", "new declaration".getBytes());
-        ReleaseFiles files = new ReleaseFiles(apk);
+        ReleaseFiles files = new ReleaseFiles(apk, name -> name.equals("assets/mark.png") ? "blue".getBytes() : null);
         files.setUpdate(CompletableFuture.completedFuture(update));
         return new ReleaseWindows(files, refusal -> {
             dropped.add(String.valueOf(refusal));
@@ -147,7 +147,11 @@ public final class UpdatesTest {
     private static void anOpenWindowKeepsItsRelease() {
         List<String> dropped = new ArrayList<>();
         ReleaseWindows windows = windows(dropped);
+        ReleaseFiles pictures = windows.getFiles();
+        check(new String(pictures.picture("app_assets/mark.png")).equals("blue"), "the selected picture");
+        check(pictures.picture("app_assets/other.png") == null, "an omitted picture uses the APK");
         long first = windows.open((files, start) -> plan(files).equals("new plan") ? 0L : 7L);
+        check(pictures.picture("app_assets/mark.png") == null, "rollback restores the APK picture");
         check(first == 7 && dropped.size() == 1, "a refused update gives way to the release before");
 
         dropped.clear();

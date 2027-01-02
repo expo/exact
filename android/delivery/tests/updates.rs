@@ -161,6 +161,36 @@ fn an_update_runs_from_the_next_launch_with_both_its_files() {
 }
 
 #[test]
+fn only_verified_pictures_of_the_running_release_are_read() {
+    let app = App::new();
+    let names = ["assets/mark.png", "assets/menu.png", "assets/absent.png"].map(str::to_owned);
+    app.update(
+        &app.launch(),
+        1,
+        &[
+            ("app.plan", b"page"),
+            (&names[0], b"blue"),
+            (&names[1], b"green"),
+        ],
+    );
+    let updates = app.launch();
+    assert_eq!(
+        updates.files(&names).unwrap(),
+        Some(vec![Some(b"blue".to_vec()), Some(b"green".to_vec()), None])
+    );
+    let digest = encode_hex(blob(b"blue").sha256);
+    let file = std::fs::read_dir(app.fixture.dir.path().join("updates"))
+        .unwrap()
+        .map(|dir| dir.unwrap().path().join("blobs").join(&digest))
+        .find(|file| file.is_file())
+        .unwrap();
+    std::fs::write(file, b"blur").unwrap();
+    assert!(updates.files(&names).is_err());
+    updates.refuse().unwrap();
+    assert!(updates.files(&names).unwrap().is_none());
+}
+
+#[test]
 fn a_file_the_update_leaves_out_is_not_taken_from_the_apk() {
     let app = App::new();
     let updates = app.launch();

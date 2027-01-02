@@ -505,12 +505,24 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
     if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
         return Err(Error::Envelope(format!("grant {grant}")));
     }
-    let mut missing =
+    let android =
+        envelope.target == "android-arm64" || envelope.linked_capabilities.contains(ANDROID_HOST);
+    if android && !envelope.linked_capabilities.contains(ANDROID_PICTURES) {
+        if let Some(name) = manifest.assets.keys().find(|name| android_picture(name)) {
+            return Err(Error::Envelope(format!(
+                "picture {name} (requires an APK with {ANDROID_PICTURES})"
+            )));
+        }
+    }
+    let missing =
         missing_capabilities(&manifest.linked_capabilities, &envelope.linked_capabilities)
             .map_err(|what| {
                 Error::Envelope(format!("{what}, which only a new binary can change"))
             })?;
-    if let Some(cap) = missing.next() {
+    for cap in missing {
+        if android && supplied_picture(manifest, cap) {
+            continue;
+        }
         return Err(Error::Envelope(format!("capability {cap}")));
     }
     if !manifest.schema.reads(manifest.schema.writes)
@@ -805,6 +817,36 @@ pub fn mac_plan_binding(name: &str, bytes: &[u8]) -> String {
 
 pub const MAC_PLAN: &str = "host.macos.v1.plan:";
 pub const ANDROID_HOST: &str = "host.android.v1";
+pub const ANDROID_PICTURES: &str = "host.android.v1.pictures";
+
+pub const ANDROID_PICTURE_EXTENSIONS: [&str; 8] = [
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
+];
+
+fn android_picture(name: &str) -> bool {
+    (name.starts_with("assets/") || name.starts_with("ExactImages/"))
+        && name.rfind('.').is_some_and(|dot| {
+            ANDROID_PICTURE_EXTENSIONS
+                .iter()
+                .any(|ext| name[dot..].eq_ignore_ascii_case(ext))
+        })
+}
+
+// A release can replace a bundled picture only with the bytes its build named.
+fn supplied_picture(manifest: &BundleManifest, cap: &str) -> bool {
+    let Some((name, digest)) = cap
+        .strip_prefix("host.android.v1.file:")
+        .and_then(|s| s.rsplit_once('#'))
+    else {
+        return false;
+    };
+    android_picture(name)
+        && manifest
+            .assets
+            .get(name)
+            .is_some_and(|file| digest == &encode_hex(file.sha256)[..16])
+}
+
 pub const ANDROID_PLAN: &str = "host.android.v1.plan:";
 pub const ANDROID_COLLECTION: HostFile = HostFile {
     feature: "host.android.v1.collection",

@@ -34,6 +34,7 @@ use crate::sdk::{run, Sdk};
 use crate::verify::{self, elf, launchable, native_extraction, ApkTools};
 use crate::world_table::{surfaces, Baker, WorldPackage};
 use crate::{Result, TARGET_SDK};
+use exact_delivery::ANDROID_PICTURE_EXTENSIONS as BUNDLED_IMAGE_EXTS;
 use exact_module_schema::{local, GrantSpec, Target};
 use manifest::playback_tree;
 pub(crate) use manifest::{
@@ -74,9 +75,6 @@ const HYBRID_MAX_CORE_ENTRIES: usize = 16;
 /// An app with Material Components has about 800.
 const HYBRID_MAX_ENTRIES: usize = 8192;
 const INVALID_ZIP: &str = "hybrid APK ZIP directory is malformed; rebuild the APK";
-const BUNDLED_IMAGE_EXTS: [&str; 8] = [
-    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
-];
 const BUNDLED_VIDEO_EXTS: [&str; 2] = [".mp4", ".m4v"];
 /// The most MiB that one video can take, and all of them.
 const VIDEO_MIB: [u64; 2] = [10, 32];

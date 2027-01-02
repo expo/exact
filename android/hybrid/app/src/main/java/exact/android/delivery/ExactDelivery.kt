@@ -49,7 +49,9 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) : Refuse
     private val shown = AtomicBoolean()
     private var appHandle = 0L
 
-    val files = ReleaseFiles(app.assets).apply { update = work.submit(Callable { launch() }) }
+    val files = ReleaseFiles(app.assets) { name ->
+        checkNotNull(DeliveryNative.files(session, name)).single()
+    }.apply { update = work.submit(Callable { launch() }) }
     val windows = ReleaseWindows(files, ::drop)
 
     /** Opens the store and selects a release. Any failure runs the embedded one. */
@@ -161,6 +163,11 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) : Refuse
 }
 
 internal val Context.delivery get() = (applicationContext as ExactDeliveryApplication).delivery
+
+internal const val SIGNED_PICTURES = true
+
+internal fun Context.pictureFiles(@Suppress("UNUSED_PARAMETER") apk: android.content.res.AssetManager) =
+    releaseFiles()
 
 internal fun Context.releaseFiles(): ReleaseFiles = delivery.files
 

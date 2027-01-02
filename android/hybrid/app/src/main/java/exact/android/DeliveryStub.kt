@@ -11,6 +11,13 @@ import android.content.res.AssetManager
  */
 internal typealias ReleaseFiles = AssetManager
 
+internal const val SIGNED_PICTURES = false
+
+internal inline fun Context.pictureFiles(apk: AssetManager) = apk
+
+internal inline fun AssetManager.pictureSource(name: String): android.graphics.ImageDecoder.Source? =
+    android.graphics.ImageDecoder.createSource(this, name)
+
 internal inline fun Context.releaseFiles(): ReleaseFiles = assets
 
 internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long {
