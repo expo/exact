@@ -10,6 +10,7 @@ use std::{
 };
 
 pub(crate) struct CodeText {
+    pub folder: PathBuf,
     pub language: Language,
     pub text: String,
 }
@@ -24,19 +25,34 @@ pub(crate) fn compiled_code(
     providers::detect_in(app, host, manifest)
         .unwrap_or_default()
         .into_iter()
-        .flat_map(|(language, entry)| library_code(&entry, language))
+        .flat_map(|(language, entry)| {
+            library_code(&entry, language, crate::delivery::config_target(host))
+        })
         .collect()
 }
 
-pub(crate) fn library_code(entry: &Path, language: Language) -> Vec<CodeText> {
+pub(crate) fn library_code(entry: &Path, language: Language, target: &str) -> Vec<CodeText> {
     let folder = entry.parent().unwrap_or(Path::new("."));
     let mut files = Files::new(folder);
     files.add(entry, language);
     files.add_folder(folder, language);
     for key in language_keys(language) {
-        files.add_listed(key, language);
+        files.add_listed(key, language, target);
     }
     files.read_all()
+}
+
+/// C++ declarations visible through the entry file and configured sources.
+pub(crate) fn cpp_files(app: &Path, cfg: crate::code_config::CodeConfig) -> Vec<(PathBuf, String)> {
+    let mut files = Files::new(app);
+    files.includes = cfg.includes;
+    for source in cfg.sources {
+        files.add(&source, Language::Cpp);
+    }
+    files.add(&app.join("app.cpp"), Language::Cpp);
+    std::iter::from_fn(|| files.next_file())
+        .map(|(path, _, raw)| (path, raw))
+        .collect()
 }
 
 fn language_keys(language: Language) -> &'static [&'static str] {
@@ -54,7 +70,7 @@ fn language_keys(language: Language) -> &'static [&'static str] {
 pub(crate) fn extensions(language: Language) -> &'static [&'static str] {
     match language {
         Language::Rust => &["rs"],
-        Language::C | Language::Cpp => &["c", "h", "cc", "cpp", "hpp"],
+        Language::C | Language::Cpp => &["c", "h", "cc", "cpp", "hpp", "hh", "hxx"],
         Language::Zig => &["zig"],
         Language::Laser => &["lsr"],
         Language::Blood => &["blood"],
@@ -136,31 +152,33 @@ impl<'a> Files<'a> {
     }
 
     /// The files and include folders under `code.<key>` in `app.json`.
-    fn add_listed(&mut self, key: &str, language: Language) {
+    fn add_listed(&mut self, key: &str, language: Language, target: &str) {
         let Some(manifest) = fs::read_to_string(crate::code_config::manifest_path(self.app))
             .ok()
             .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
         else {
             return;
         };
-        let listed = |name: &str| -> Vec<PathBuf> {
-            manifest["code"][key][name]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|entry| entry.as_str())
-                .map(|entry| self.app.join(entry))
-                .collect()
-        };
-        let (sources, includes) = (listed("sources"), listed("includes"));
-        self.includes.extend(includes);
-        for path in sources {
-            self.add(&path, language);
+        let common = &manifest["code"][key];
+        let host = crate::code_config::target_host_key(target).map(|h| &common[h]);
+        for config in std::iter::once(common).chain(host) {
+            let listed = |name: &str| {
+                config[name]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| entry.as_str())
+                    .map(|entry| self.app.join(entry))
+                    .collect::<Vec<_>>()
+            };
+            self.includes.extend(listed("includes"));
+            for path in listed("sources") {
+                self.add(&path, language);
+            }
         }
     }
 
-    fn read_all(mut self) -> Vec<CodeText> {
-        let mut out: Vec<CodeText> = Vec::new();
+    fn next_file(&mut self) -> Option<(PathBuf, Language, String)> {
         while let Some((path, language)) = self.left.pop() {
             let Ok(raw) = fs::read_to_string(&path) else {
                 continue;
@@ -168,13 +186,25 @@ impl<'a> Files<'a> {
             for file in self.included(&path, &raw, language) {
                 self.add(&file, language);
             }
+            return Some((path, language, raw));
+        }
+        None
+    }
+
+    fn read_all(mut self) -> Vec<CodeText> {
+        let mut out: Vec<CodeText> = Vec::new();
+        while let Some((_, language, raw)) = self.next_file() {
             let text = plain_text(&raw, language);
             match out.iter_mut().find(|code| code.language == language) {
                 Some(code) => {
                     code.text.push('\n');
                     code.text.push_str(&text);
                 }
-                None => out.push(CodeText { language, text }),
+                None => out.push(CodeText {
+                    folder: self.app.to_owned(),
+                    language,
+                    text,
+                }),
             }
         }
         for code in &mut out {
@@ -367,6 +397,9 @@ pub(crate) fn strip(source: &str, language: Language, preserve_offsets: bool) ->
                     depth -= 1;
                     i += 2;
                 } else {
+                    if bytes[i] == b'\n' {
+                        out.push('\n');
+                    }
                     i += 1;
                 }
             }
@@ -374,6 +407,7 @@ pub(crate) fn strip(source: &str, language: Language, preserve_offsets: bool) ->
             continue;
         }
         if let Some(length) = raw_string(source, i, language) {
+            out.extend(source[i..i + length].matches('\n').map(|_| '\n'));
             out.push(' ');
             i += length;
             continue;

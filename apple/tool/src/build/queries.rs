@@ -185,7 +185,7 @@ mod tests {
         file("logic/Cargo.toml", "[package]\nname = \"keeps-logic\"\n[lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\nkeeps-data = { path = \"../data\" }\nexact-logic-abi = { path = \"../../sdk/logic/abi\" }\n");
         file(
             "logic/src/lib.rs",
-            "exact_logic_abi::export!(keeps_data::Account, keeps_data::Account);",
+            "exact_logic_abi::export!(keeps_data::Account, keeps_data::Account);\nexact_logic_abi::export_draw!(keeps_data::Account);",
         );
         file("data/Cargo.toml", "[package]\nname = \"keeps-data\"\n[dependencies]\nexact-data-seam = { path = \"../../sdk/data/seam\" }\n");
         let _plan = contract::compile_path(&app.join("app.contract")).unwrap();
@@ -240,7 +240,7 @@ class AppWorker {
   class Wake {}
   let wake = Wake()
   let raw = 0
-  @MainActor init?(owner: SessionView, plan: UnsafeBufferPointer<UInt8>, ibc: Data) {
+  @MainActor init?(owner: SessionView, app: UnsafeMutableRawPointer?, plan: UnsafeBufferPointer<UInt8>, ibc: Data) {
     if owner.session == 1 { return nil }
   }
   @MainActor func scheduleStreamFrame(_ flush: @escaping @MainActor () -> Bool) {}

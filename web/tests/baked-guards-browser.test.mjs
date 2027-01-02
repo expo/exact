@@ -28,7 +28,8 @@ afterAll(async () => {
 });
 
 async function serve(site) {
-  const table = await Bun.file(join(site, 'routes.json')).json();
+  const routes = Bun.file(join(site, 'routes.json'));
+  const table = await routes.exists() ? await routes.json() : null;
   return Bun.serve({
     hostname: '127.0.0.1', port: 0,
     fetch(request) {
@@ -36,7 +37,7 @@ async function serve(site) {
       if (path.startsWith('/regions/') || path.endsWith('.js')) {
         return new Response(Bun.file(join(site, path)));
       }
-      const row = documentFor(table, path);
+      const row = table ? documentFor(table, path) : { document: join(path, 'index.html') };
       return new Response(Bun.file(join(site, row.document)), {
         status: row.status ?? 200, headers: { 'Content-Type': 'text/html' },
       });
@@ -104,3 +105,110 @@ test('a mode token traces when the first authored site is omitted', async () => 
     }
   }
 });
+
+for (const kind of ['routed', 'local']) {
+  for (const mode of ['release', 'development']) {
+    for (const links of [15, 30, 200]) {
+      test(`a ${kind} ${mode} page shows both sides of a condition over ${links} derived values`, async () => {
+        const server = await serve(join(root, 'conditions', kind, mode, `${links}`));
+        const page = await browser.newPage();
+        const shown = '[data-testid="text"]:not([inert] *,[hidden] *)';
+        const check = async (width, rows, text, color) => {
+          await page.locator(shown, { hasText: text }).waitFor();
+          const visible = id => page.locator(`[data-testid="${id}"]:not([inert] *,[hidden] *)`);
+          const widths = id => visible(id).evaluateAll(
+            all => all.map(one => one.getBoundingClientRect().width));
+          for (const id of ['width', 'fixed', 'compared', 'optional']) {
+            expect(await widths(id), id).toEqual([width]);
+          }
+          expect(await widths('row')).toEqual(rows);
+          expect(await visible('branch').count()).toBe(width === 120 ? 1 : 0);
+          expect(await visible('text').evaluate(one => getComputedStyle(one).color)).toBe(color);
+        };
+        try {
+          await page.goto(new URL('/', server.url).href);
+          await check(80, [80, 80], 'no', 'rgb(0, 0, 255)');
+          await page.getByTestId('go').click();
+          await check(120, [120, 120], 'yes', 'rgb(255, 0, 0)');
+        } finally {
+          await page.close();
+          server.stop(true);
+        }
+      });
+    }
+  }
+}
+
+for (const count of [4, 40, 400]) {
+  test(`both shared tabs change colour with ${count} filter conditions`, async () => {
+    const server = await serve(join(root, 'conditions', 'tabs', String(count)));
+    const page = await browser.newPage();
+    try {
+      // Count evaluations of the tab list, including any skipped by the outer test.
+      await page.addInitScript(size => {
+        const filter = Array.prototype.filter;
+        window.tabReads = 0;
+        Array.prototype.filter = function (...args) {
+          if (this.length === size && this[0] === 0 && this[size - 1] === size - 1) {
+            window.tabReads++;
+          }
+          return filter.apply(this, args);
+        };
+      }, count);
+      await page.goto(new URL('/shop', server.url).href);
+      const colours = () => page.getByTestId('tab').evaluateAll(
+        tabs => tabs.map(tab => getComputedStyle(tab).color));
+      expect(await colours()).toEqual(['rgb(0, 0, 255)', 'rgb(0, 0, 255)']);
+      expect(await page.evaluate(() => window.tabReads)).toBe(0);
+      await page.getByText('Toggle', { exact: true }).click();
+      expect(await colours()).toEqual(['rgb(255, 0, 0)', 'rgb(255, 0, 0)']);
+      expect(await page.evaluate(() => window.tabReads)).toBeGreaterThan(0);
+    } finally {
+      await page.close();
+      server.stop(true);
+    }
+  });
+}
+
+for (const mode of ['release', 'development']) {
+  for (const links of [14, 30, 90]) {
+    test(`two calls of a component each show ${links} derived values in ${mode}`, async () => {
+      const server = await serve(join(root, 'conditions', 'component', mode, `${links}`));
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const each = (id, read) => page.getByTestId(id).evaluateAll(all => all.map(
+        one => [one.textContent, one.getBoundingClientRect().width, getComputedStyle(one).color],
+      )).then(all => all.map(one => one[read]));
+      const check = async (width, color, values) => {
+        await page.getByTestId('text').filter({ hasText: values[1] }).first().waitFor();
+        expect(await each('text', 0)).toEqual(values);
+        expect(await each('text', 2)).toEqual([color, color]);
+        expect(await each('width', 1)).toEqual([width, width]);
+        expect(await each('optional', 0)).toEqual([`${width}`, `${width}`]);
+        expect(await each('branch', 0)).toEqual(width === 120 ? ['open', 'open'] : []);
+      };
+      const last = 2 ** (links - 1);
+      try {
+        await page.goto(new URL('/', server.url).href);
+        await check(80, 'rgb(0, 0, 255)', ['0', '0']);
+        expect(await each('row', 1)).toEqual([80, 80, 80, 80]);
+        await page.getByTestId('go').click();
+        await check(120, 'rgb(255, 0, 0)', [`${last}`, `${3 * last}`]);
+        expect(await each('row', 1)).toEqual([120, 120, 120, 120]);
+        await page.getByTestId('keep').last().click();
+        await page.getByTestId('kept').filter({ hasText: `${6 * last}` }).waitFor();
+        expect(await each('kept', 0)).toEqual(['0', `${6 * last}`]);
+        // The trap undoes its own turn, and the page takes the next press.
+        await page.getByTestId('fail').last().click();
+        await page.getByTestId('keep').first().click();
+        await page.getByTestId('kept').filter({ hasText: `${2 * last}` }).first().waitFor();
+        expect(await each('kept', 0)).toEqual([`${2 * last}`, `${6 * last}`]);
+        expect(errors).toEqual([]);
+      } finally {
+        await page.close();
+        server.stop(true);
+      }
+    });
+  }
+}

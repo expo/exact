@@ -45,7 +45,8 @@ impl Host {
                 .unwrap_or(package);
             let standard =
                 import.starts_with("@exact/") && plan.str(row.request).starts_with("schema:");
-            let stream = streams && row.live && import.starts_with("local/");
+            let stream =
+                cfg!(exact_script_streams) && streams && row.live && import.starts_with("local/");
             if !(standard || import.starts_with("local/"))
                 || !(row.send || stream)
                 || operation.contains('.')

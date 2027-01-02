@@ -145,54 +145,28 @@ struct Rust<'a> {
 
 impl<'ast> Visit<'ast> for Rust<'_> {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        let paths = self.paths.clone();
-        let named = |meta: &syn::Meta| {
-            let syn::Meta::NameValue(pair) = meta else {
-                return None;
-            };
-            let syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(name),
-                ..
-            }) = &pair.value
-            else {
-                return None;
-            };
-            pair.path.is_ident("path").then(|| paths.join(name.value()))
-        };
-        let path = item.attrs.iter().find_map(|attr| named(&attr.meta));
         // Each system can have a file of its own. All of them count.
         for attr in item.attrs.iter().filter(|a| a.path().is_ident("cfg_attr")) {
             let metas = attr.parse_args_with(
                 syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
             );
-            for file in metas.iter().flatten().filter_map(named) {
-                let parent = file.parent().unwrap().to_owned();
-                self.pending.push((file, parent));
+            for meta in metas.iter().flatten() {
+                if let Some(file) = crate::rust_streams::path_value(meta) {
+                    let file = self.paths.join(file);
+                    let parent = file.parent().unwrap().to_owned();
+                    self.pending.push((file, parent));
+                }
             }
         }
-        let dir = self
-            .modules
-            .join(item.ident.to_string().trim_start_matches("r#"));
-        if item.content.is_some() {
-            let dir = path.unwrap_or(dir);
+        let (file, dir) = crate::rust_streams::module_paths(item, &self.modules, &self.paths);
+        if let Some(file) = file {
+            self.pending.push((file, dir));
+        } else if item.content.is_some() {
             let modules = std::mem::replace(&mut self.modules, dir.clone());
             let paths = std::mem::replace(&mut self.paths, dir);
             syn::visit::visit_item_mod(self, item);
             self.modules = modules;
             self.paths = paths;
-        } else if let Some(file) = path {
-            let parent = file.parent().unwrap().to_owned();
-            self.pending.push((file, parent));
-        } else {
-            let file = dir.with_extension("rs");
-            self.pending.push((
-                if file.exists() {
-                    file
-                } else {
-                    dir.join("mod.rs")
-                },
-                dir,
-            ));
         }
     }
 

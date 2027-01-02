@@ -52,6 +52,8 @@ import {
   WORK_HTTP_BODY_CHUNK,
   WORK_HTTP_CANCEL,
   WORK_TRANSFER,
+  TRANSFER_START_UPLOAD,
+  TRANSFER_CANCEL,
   WORK_WS_CONNECT,
   WORK_WS_SEND,
   WORK_WS_READ,
@@ -69,6 +71,7 @@ import {
 } from './abi.mjs';
 import {
   Events,
+  LibraryFailure,
   WEB_REFUSAL_BACKGROUND,
   WEB_REFUSAL_LIFE_BG_TASK,
   WEB_REFUSAL_PLATFORM,
@@ -93,22 +96,11 @@ import {
   writeNetEvent,
 } from './net.mjs';
 
-export { LIMIT_BYTES, createWebNetService, directSymbol, reserve };
+export { LIMIT_BYTES, LibraryFailure, createWebNetService, directSymbol, reserve };
 
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
 const HOST_SIZE = 16;
-
-/** Why a call has no answer. `unknown` is true when a write may have happened. */
-export class LibraryFailure extends Error {
-  constructor(kind, message, code = null) {
-    super(message);
-    this.name = 'LibraryFailure';
-    this.kind = kind;
-    this.code = code;
-    this.unknown = kind === 'unknown';
-  }
-}
 
 export const align8 = (n) => Math.ceil(n / 8) * 8;
 
@@ -837,6 +829,19 @@ export function start(module, services) {
         state.lastRequest = item.request;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) {
+          replies.giveService(token, EVENT_TRANSFER_RESULT, {
+            ok: false, code: 'E_CANCELLED', message: 'nobody waits for this call any more',
+          });
+          break;
+        }
+        if (hostServices.transfer) {
+          if (item.call !== SESSION && (item.action === TRANSFER_START_UPLOAD || item.action === TRANSFER_CANCEL)) {
+            state.calls.get(item.call).wrote = true;
+          }
+          hostServices.transfer(token, item);
+          break;
+        }
         replies.giveService(token, EVENT_TRANSFER_RESULT, {
           ok: false,
           code: 'E_UNSUPPORTED',
@@ -1280,6 +1285,7 @@ export function start(module, services) {
       hostServices.stop?.({ opening: state.number, request });
     }
     state.requests.clear();
+    hostServices.clearTransfers?.();
     state.streamBridged.clear();
     for (const socket of state.sockets) {
       hostServices.wsDrop?.({ opening: state.number, socket });

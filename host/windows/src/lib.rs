@@ -222,7 +222,7 @@ mod detail;
 mod tests;
 mod viewport;
 #[cfg(feature = "forms")]
-pub use viewport::key_code;
+pub use viewport::{key_code, modifier_key};
 #[cfg(feature = "web-pictures")]
 mod web_pictures;
 #[path = "win32/wheel.rs"]
@@ -841,6 +841,9 @@ pub enum Input {
     Lift(i32, i32, Held),
     /// Primary release with the modifiers from the window message.
     MouseUp(i32, i32, Held),
+    /// A click of the middle button: where it went down and where it came up.
+    #[cfg(feature = "app-windows")]
+    Middle((i32, i32), (i32, i32)),
     /// Secondary press at a client point, or on the focused control, with the keys held and what
     /// made it.
     Context(Option<(i32, i32)>, Held, PointerType),
@@ -887,8 +890,9 @@ impl Targets {
     fn for_program<C: Sources>(_program: &Program) -> Self {
         let targets = Self {
             #[cfg(all(windows, feature = "forms"))]
-            releases: (_program.app.plan().handlers.iter())
-                .any(|h| h.event == exact_plan::EventKind::Keyup),
+            keys: viewport::Keys::of(_program.app.plan()),
+            #[cfg(all(feature = "app-windows", any(windows, test)))]
+            apart: app_windows::uses(_program.app.plan()),
             ..Self::default()
         };
         #[cfg(feature = "drops")]
@@ -935,9 +939,11 @@ pub struct Targets {
     field: Arc<std::sync::Mutex<win32::entry::Pending>>,
     #[cfg(all(windows, feature = "forms"))]
     forms: Arc<std::sync::Mutex<win32::forms::Pending>>,
-    /// The app has a `keyup` action. The window wakes it for no other release.
     #[cfg(all(windows, feature = "forms"))]
-    releases: bool,
+    keys: viewport::Keys,
+    /// The app opens other windows. The window takes a middle press in no other app.
+    #[cfg(all(feature = "app-windows", any(windows, test)))]
+    apart: bool,
     #[cfg(all(windows, feature = "web"))]
     frames: Arc<std::sync::Mutex<win32::frames::Pending>>,
     #[cfg(feature = "web")]
@@ -1253,6 +1259,8 @@ impl<C: Sources> Display<C> {
         let surfaces = Box::new(surfaces::Canvases::new(wake.clone(), &calls));
         #[cfg(feature = "surfaces")]
         let wake = move || wake();
+        #[cfg(all(windows, feature = "uniform"))]
+        let _fonts = uniform::Opening;
         let host = if !program.needs_wake {
             Host::boot_window_with(
                 (&program.app, &program.admitted),

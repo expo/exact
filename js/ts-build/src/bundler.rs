@@ -1,6 +1,40 @@
 //! Bundle one entry and validate the complete output inventory before reading it.
 use super::*;
 
+/// Both tools supply `import` for ESM and respect the manifest's condition order.
+/// A stateless web call runs in a worker but uses the same packages as a page.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum PackageTarget {
+    #[default]
+    Native,
+    NativeBrowser,
+    Web,
+}
+
+impl PackageTarget {
+    pub(super) fn condition(self) -> Option<&'static str> {
+        match self {
+            Self::Native => None,
+            Self::NativeBrowser | Self::Web => Some("browser"),
+        }
+    }
+
+    pub(super) fn configure(self, command: &mut Command) {
+        if let Some(condition) = self.condition() {
+            // Explicit conditions also keep esbuild from adding its own `module` condition.
+            command.arg(format!("--conditions={condition}"));
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::NativeBrowser => "native (browser fallback)",
+            Self::Web => "web (browser)",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Target {
     Native {
@@ -86,8 +120,10 @@ pub(super) fn run_bundler(
     if target == Target::Source {
         command.arg("--packages=external");
     }
+    let packages = snapshot.work.package_target.get();
+    packages.configure(&mut command);
     let mut linked = if bun && target != Target::Source {
-        bindings.link(stage, snapshot.work.package_condition.get().is_none())?
+        bindings.link(stage, packages.condition().is_none())?
     } else {
         Default::default()
     };
@@ -99,20 +135,23 @@ pub(super) fn run_bundler(
                 "--sourcemap=external",
                 "--metafile=meta.json",
             ])
-            .args(
-                snapshot
-                    .work
-                    .package_condition
-                    .get()
-                    .map(|c| format!("--conditions={c}")),
-            )
             .env_remove("NODE_PATH")
             .current_dir(stage),
     );
     linked.restore()?;
     let out = out.map_err(|error| cannot_start(&tools.bundler, error))?;
     if !out.status.success() {
-        return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
+        let mut why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        // The stage leaves the declarations out, so only a module that runs asks for them.
+        let unresolved =
+            |line: &str| line.contains("Could not resolve") && line.contains("app.contract\"");
+        if why.lines().any(unresolved) {
+            why = format!(
+                "`app.contract` {}\n{why}",
+                crate::contract_types::ONLY_TYPES
+            );
+        }
+        return Err(bundle_error(why));
     }
     let mut meta = checked_metafile(stage, bun)?;
     linked.check(meta.inputs.keys())?;

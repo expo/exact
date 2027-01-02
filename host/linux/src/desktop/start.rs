@@ -466,6 +466,9 @@ pub(super) fn admit(
     #[cfg(not(feature = "queries"))]
     app.images.open_saved(plan, data);
     entry.check(plan)?;
+    if !LINKED_MOTION && api::moves(plan) {
+        return Err("This program plays no transition, animation, transform or gesture. Link it with the `package-motion` feature.".into());
+    }
     if dev && !app.dev {
         return Err("wrong Linux module launch mode".into());
     }
@@ -646,7 +649,7 @@ pub(super) fn show_providers(
     } = launch;
     admit(&mut app, &plan, &entry, dev)?;
     if api::opens_windows(&plan) {
-        return Err("This program shows one window of the app. Remove `openWindow` from its Linux entry, or open the app that `exact build linux` makes.".into());
+        return Err("This program shows one window of the app. Remove `openWindow`, and `window` and `target` on links to its pages, from its Linux entry. Or open the app that `exact build linux` makes.".into());
     }
     let catalogue = vector::decode(&app)?;
     #[cfg(feature = "queries")]
@@ -712,6 +715,9 @@ pub(super) fn show_providers(
     if let Some(envelope) = api::origin::collection(&app)? {
         fonts()?;
         let mut options = Options::collection(&app.id, commands, &plan, dev);
+        if LINKED_MOTION {
+            options.play(&plan);
+        }
         options.entry = entry;
         options.size = size;
         options.hint_delays = app.hint_delays;
@@ -729,7 +735,7 @@ pub(super) fn show_providers(
             options.badges = badges;
         }
         return window(app.name.clone(), options, move |font, channels| {
-            origin::run::<false>(
+            origin::run::<LINKED_MOTION>(
                 data_dir(&app)?,
                 app,
                 envelope,
@@ -894,7 +900,7 @@ pub(super) fn provider_windows<'a>(
         (badge, Cell::new(Some(badges)))
     };
     let first = Cell::new(Some(connected));
-    let prepare = |options: &mut Options| {
+    let connected = |options: &mut Options| {
         let connected = first.take().map_or_else(
             || linked().and_then(|linked| connect(&app, &plan, linked)),
             Ok,
@@ -911,7 +917,7 @@ pub(super) fn provider_windows<'a>(
         {
             options.badges = badges.take();
         }
-        let calls = connected.map(|connected| {
+        connected.map(|connected| {
             options.views = connected.views;
             options.editors = connected.editors;
             #[cfg_attr(
@@ -922,7 +928,38 @@ pub(super) fn provider_windows<'a>(
             #[cfg(all(feature = "notifications", feature = "tray"))]
             calls.tell_badges(badge.clone());
             calls
-        });
+        })
+    };
+    #[cfg(feature = "collection-windows")]
+    if api::origin::collection(&app)?.is_some() {
+        return origin::several::run::<LINKED_MOTION>(
+            data_dir(&app)?,
+            app.clone(),
+            &plan,
+            vector::decode(&app)?,
+            entry,
+            dev,
+            |options, images| {
+                let calls = connected(options);
+                if let Ok(calls) = &calls {
+                    calls.install_decoders(images);
+                }
+                let (answers, nav) = (answers.clone(), nav.clone());
+                Some(Box::new(move |plan, input| {
+                    let mut calls = calls?;
+                    let _actor = answers.link(&mut calls, plan, nav, true)?;
+                    let calls = script::CollectionCalls::linked(calls, input);
+                    #[cfg(feature = "script-actor")]
+                    if let Some(actor) = _actor {
+                        return Ok(calls.keeping(actor));
+                    }
+                    Ok(calls)
+                }))
+            },
+        );
+    }
+    let prepare = |options: &mut Options| {
+        let calls = connected(options);
         let (answers, nav) = (answers.clone(), nav.clone());
         #[cfg(feature = "queries")]
         let workers = workers.clone();

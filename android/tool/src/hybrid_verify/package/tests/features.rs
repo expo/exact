@@ -509,12 +509,19 @@ fn a_scroll_clip_margin_selects_its_scene_row_and_the_canvas_that_reads_it() {
 }
 
 #[test]
-fn a_line_colour_selects_its_scene_row_and_its_painter() {
+fn a_line_colour_or_underlined_parent_selects_the_line_painter() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for (line, selected) in [("underline #245c46", true), ("underline", false)] {
-        let body = format!("text \"Read\" text-decoration=\"{line}\"");
-        let features = Features::for_plan(&hello_plan(dir.path(), &body));
+    for (body, selected) in [
+        (r##"text "Read" text-decoration="underline #245c46""##, true),
+        (r#"text "Read" text-decoration="underline""#, false),
+        (
+            r#"column text-decoration="underline":
+      text "Read" font-size=20 text-decoration="underline""#,
+            true,
+        ),
+    ] {
+        let features = Features::for_plan(&hello_plan(dir.path(), body));
         let sources = features.kotlin_sources(&root, dir.path()).unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(
@@ -1418,5 +1425,23 @@ fn timed_keyframes_require_the_clock_in_dex() {
                 "{timed} {class:?} {result:?}"
             );
         }
+    }
+}
+
+#[test]
+fn windows_build_links_fixed_views_only_when_used() {
+    for mark in ["", "view height=17"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    list listStyle="none" virtualized=true height=100 estimated-item-height=20:
+      {mark}
+      for i in range(100) key=i:
+        view height=20
+"#
+        ))
+        .unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_list_marks"), !mark.is_empty());
     }
 }

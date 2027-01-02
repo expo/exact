@@ -809,6 +809,11 @@ the quality to 0.75 and then the size until the file fits, and gives
 `OperationError` if it cannot. To send part of a photo, pass a `crop`
 measured like the boxes of the detectors. A number out of range gives `invalidArgument`.
 
+On the web, `image` can also be a `blob:` address, until the page revokes it.
+`takePhoto` and [`readImage`](#paste-a-picture) return such addresses, and your
+[`pickFiles`](../web/DATA.md) can return one that it made with
+`URL.createObjectURL(file)`. `cropImage` takes them too.
+
 The web refuses pictures over 64 megapixels with `InvalidStateError`, and HEIC
 photos in a browser that cannot show them.
 
@@ -2508,6 +2513,9 @@ name until that time passes, its screen goes to the background or the device
 locks. A screen that is only inactive, as under Control Center, keeps it. A
 `write` or `remove` still needs its own prompt, which leaves the hold in
 place. iOS refuses `hold` for a name without `hold=`, before any prompt.
+When a screen with a live hold goes to the background, iOS covers it until it
+is active again, so the app switcher's picture shows no value that the hold
+read.
 
 The mutation's `then` action also runs after cancellation. Check the status
 before sending the operation that uses the unlock.

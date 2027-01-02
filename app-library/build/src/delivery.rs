@@ -34,7 +34,7 @@ pub fn validate_inputs(app: &Path, host: Host) -> Result<(), String> {
     Ok(())
 }
 
-fn config_target(host: Host) -> &'static str {
+pub(crate) fn config_target(host: Host) -> &'static str {
     match host {
         Host::Macos => "aarch64-apple-darwin",
         Host::Ios => "aarch64-apple-ios",
@@ -163,7 +163,7 @@ pub fn delivery_digest(
 
 /// Names `path` relative to the app, with `..` for a file outside it, so that every checkout of
 /// one commit gives the same digest.
-fn display_rel(root: &Path, path: &Path) -> String {
+pub fn display_rel(root: &Path, path: &Path) -> String {
     let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let shared = root
         .components()

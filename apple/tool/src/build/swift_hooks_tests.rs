@@ -217,6 +217,7 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
 #[test]
 fn rust_queries_and_module_views_share_one_pump() {
     let queries = include_str!("../../../queries/Queries.swift");
+    assert!(queries.contains("if refused { return refuse("));
     for app_modules in [true, false] {
         let mut hooks = String::new();
         SwiftHooks {
@@ -1200,7 +1201,7 @@ fn a_strip_without_a_listener_keeps_the_published_axis() {
         ..Default::default()
     }
     .emit(&mut out);
-    assert!(out.contains("typealias PlatformScroll = ReportingScroll"));
+    assert!(out.contains("typealias PlatformScroll = CompletionScroll"));
     assert!(out.contains("func listAcross("));
 }
 

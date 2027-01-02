@@ -272,7 +272,7 @@ pub(crate) fn viewport_text(plan: &Plan, id: usize) -> bool {
         && matches!(eligible(plan, id), Some((_, Rows::Text(_))))
 }
 
-pub(super) fn passive_views(plan: &Plan, id: usize) -> bool {
+pub(crate) fn passive_views(plan: &Plan, id: usize) -> bool {
     plan.regions.len() == 1 && matches!(eligible(plan, id), Some((_, Rows::Views(_))))
 }
 
@@ -952,6 +952,83 @@ fn output(plan: &Plan, id: usize, rows: String) -> Output {
     }
 }
 
+// The range has a single template. Site::live emits its declarations in binding order.
+fn positions(plan: &Plan) -> Option<Vec<&'static str>> {
+    if !passive_views(plan, 0) {
+        return None;
+    }
+    let (_, _, node) = crate::list_window::single_row(plan, &plan.regions[0])?;
+    let mut live: Vec<_> = crate::plan::bindings(plan, &node)
+        .filter(|b| !exact_plan::bytecode::is_literal(plan, plan.code(b.expr)))
+        .map(|b| b.id)
+        .collect();
+    live.sort_unstable();
+    let mut names = Vec::new();
+    for bit in live {
+        let id = StyleId::from_bit(bit.into())?;
+        match id {
+            StyleId::Left
+            | StyleId::Right
+            | StyleId::Top
+            | StyleId::Bottom
+            | StyleId::Translate => {
+                names.push(crate::projection::styles::css_name(id));
+            }
+            StyleId::TranslatePercent | StyleId::TranslateZ if !plan.facts.motion.enabled() => {}
+            _ => return None,
+        }
+    }
+    (!names.is_empty()).then_some(names)
+}
+
+// Keep the checked values produced by numeric_css. A new node or one with
+// unexpected inline properties still needs the whole attribute, in order.
+pub(crate) fn position_values(plan: &Plan, live: &[String], census: &mut Census) -> Option<String> {
+    let names = positions(plan)?;
+    if names.len() != live.len() {
+        return None;
+    }
+    let mut fields = Vec::new();
+    let mut text = Vec::new();
+    for (name, css) in names.iter().zip(live) {
+        let js = css.strip_prefix(&format!("('{name}:'+"))?;
+        let raw = if *name == "translate" {
+            js.strip_suffix("+';')")?.to_owned()
+        } else {
+            format!("{}+'px'", js.strip_suffix("+'px;')")?)
+        };
+        fields.push(format!("{name}:{raw}"));
+        text.push(format!("'{name}:'+this.{name}+';'"));
+    }
+    let print = census
+        .view_functions
+        .declare("", &format!("return {}", text.join("+")));
+    Some(format!("{{{},toString:{print}}}", fields.join(",")))
+}
+
+// Only a range of empty, style-only views produces a position object.
+// On a key match, the node already has the right parent and place. Leave
+// unexpected children and extra declarations to the full patch.
+fn positioned_leaf(plan: &Plan) -> Option<String> {
+    let names = positions(plan)?;
+    let support = pick(names.contains(&"translate"), "&&'translate' in node.style");
+    let mut changes = Vec::new();
+    let mut writes = String::new();
+    for name in &names {
+        changes.push(format!("prev?.{name}!==value.{name}"));
+        writes.push_str(&format!("css.{name}=value.{name};"));
+    }
+    let count = names.len();
+    let changed = changes.join("||");
+    Some(format!(
+        "else if(node&&node._row!==row&&typeof row.attrs.style==='object'&&!node.firstChild{support}){{\
+         const value=row.attrs.style,prev=node._row.attrs.style;if({changed}){{\
+         const css=node.style;{writes}if(css.length==={count}){{\
+         const cls=row.attrs.class;if(cls&&node.getAttribute('class')!==cls)node.setAttribute('class',cls);\
+         node._row=row;node.onclick=null;cursor=node.nextElementSibling;continue;}}}}}}"
+    ))
+}
+
 pub(crate) const OWN_ATTRIBUTES: &str =
     "for(const name in row.attrs){if(!Object.hasOwn(row.attrs,name))continue;const value=row.attrs[name];";
 
@@ -993,20 +1070,20 @@ pub(crate) fn ordered_dom(
     }
     // A fixed text row has no handlers or children. Once its text node
     // exists, change it in place and let the normal cursor step run.
+    let leaf = if plain { positioned_leaf(plan) } else { None }.unwrap_or_default();
     let matched = pick(plan.facts.range_prior.get() && !crate::leaf_updates::text_preview(plan), "else if(node?._text&&node._row?.attrs===row.attrs&&Object.hasOwn(row,'path')){const value=String(row.text);if(node._text.data!==value)node._text.data=value;node._row=row;}");
     source.patch_all(&[
         (
             "let node=old.get(row.key);const fresh=!node;old.delete(row.key);",
-            &format!("let node=cursor;if(old||node&&node._row?.key!==row.key){{if(!old){{old=remainingRows(parent,node,rows);cursor=old.values().next().value;}}node=old.get(row.key);old.delete(row.key);}}{matched}const fresh=!node;"),
+            &format!("let node=cursor;if(old||node&&node._row?.key!==row.key){{if(!old){{old=remainingRows(parent,node,rows);cursor=old.values().next().value;}}node=old.get(row.key);old.delete(row.key);}}{matched}{leaf}const fresh=!node;"),
         ),
         ATTRIBUTE_KEYS,
     ])?;
     let end = hooks.walk_end(&source)?;
     source.insert_str(end, "if(cursor&&!old)remainingRows(parent,cursor);");
     if plan.facts.mapped_range.get() {
-        let attrs = ATTRIBUTE_KEYS.1;
         source.patch(
-            attrs,
+            ATTRIBUTE_KEYS.1,
             &format!("if(node._row?.attrs!==row.attrs){OWN_ATTRIBUTES}"),
         )?;
     }

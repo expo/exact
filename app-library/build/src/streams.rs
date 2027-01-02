@@ -1,55 +1,57 @@
 //! Exports eligible for a test's stream fixture. A module declares its streams
 //! in Contract. An app entry declares them in its source language.
 
-use crate::{code_text, direct, direct_kotlin, direct_swift, Language};
+use crate::{code_text, direct, Language};
 use std::{collections::BTreeSet, fs, path::Path};
 
-pub fn app_streams(app: &Path) -> Result<BTreeSet<String>, String> {
+pub(crate) fn typed_exports(
+    entry: &Path,
+    lang: Language,
+    target: &str,
+) -> Result<Option<direct::ExportDecl>, String> {
+    let app = entry.parent().unwrap();
+    let decl = match lang {
+        Language::Rust => {
+            let text =
+                fs::read_to_string(entry).map_err(|e| format!("{}: {e}", entry.display()))?;
+            direct::rust_exports(&text, Some(app), target)?
+        }
+        Language::Swift => crate::swift::swift_exports(app, target)?.0,
+        Language::Kotlin => crate::kotlin::kotlin_exports(app, target)?.0,
+        Language::Cpp => crate::direct_cpp::cpp_exports(app, target)?,
+        _ => return Ok(None),
+    };
+    Ok(Some(decl.for_entry(entry)))
+}
+
+pub fn app_streams(app: &Path, target: &str) -> Result<BTreeSet<String>, String> {
     let mut streams = BTreeSet::new();
     for lang in Language::ALL {
         let entry = app.join(lang.file_name());
         if !entry.is_file() {
             continue;
         }
-        let text = fs::read_to_string(&entry).map_err(|e| format!("{}: {e}", entry.display()))?;
-        if lang == Language::Rust {
+        if let Some(decl) = typed_exports(&entry, lang, target)? {
             streams.extend(
-                direct::parse_export_header(&text)?
-                    .stream_sources
-                    .into_keys(),
+                decl.stream_sources
+                    .into_iter()
+                    .filter_map(|(name, mode)| mode.map(|_| name)),
             );
             continue;
         }
-        let files = code_text::library_code(&entry, lang);
+        let text = fs::read_to_string(&entry).map_err(|e| format!("{}: {e}", entry.display()))?;
+        let files = code_text::library_code(&entry, lang, target);
         let code = files
             .iter()
             .filter(|f| f.language == lang)
             .map(|f| f.text.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        match lang {
-            Language::Swift => {
-                let decl = direct_swift::parse_swift_export_header(&text)?;
-                streams.extend(
-                    direct_swift::detect_swift_stream_sources(
-                        &code,
-                        decl.app_type.as_deref(),
-                        &decl.sources,
-                    )
-                    .into_keys(),
-                );
-            }
-            Language::Kotlin => {
-                let mut decl = direct_kotlin::parse_kotlin_export_header(&text)?;
-                direct_kotlin::detect_kotlin_stream_sources(&code, &mut decl);
-                streams.extend(decl.stream_sources.into_keys());
-            }
-            _ => streams.extend(
-                lang.sources_in(&text)?
-                    .into_iter()
-                    .filter(|name| opens_stream(lang, &code, name)),
-            ),
-        }
+        streams.extend(
+            lang.sources_in(&text)?
+                .into_iter()
+                .filter(|name| opens_stream(lang, &code, name)),
+        );
     }
     Ok(streams)
 }
@@ -64,17 +66,9 @@ fn opens_stream(lang: Language, code: &str, name: &str) -> bool {
         let Some(args) = code[offset + name.len()..].trim_start().strip_prefix('(') else {
             return false;
         };
-        let Some((params, tail)) = args.split_once(')') else {
+        let Some((_, tail)) = args.split_once(')') else {
             return false;
         };
-        if lang == Language::Cpp
-            && params
-                .split_whitespace()
-                .collect::<String>()
-                .contains("Stream<")
-        {
-            return true;
-        }
         if lang == Language::Laser {
             return tail
                 .lines()

@@ -48,6 +48,7 @@ mod laser;
 #[cfg(test)]
 mod random_tests;
 pub mod rust_naming;
+mod rust_streams;
 mod services;
 mod streams;
 pub use streams::app_streams;
@@ -92,7 +93,8 @@ pub use desktop::{
 };
 pub use host_test::{build_host_libraries, BuiltHostLibrary};
 pub use kotlin::{
-    check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
+    android_dependency_inputs, check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source,
+    stage_android_dependencies, KotlinDevCompiler,
 };
 /// The Android verifier checks the same class that the JNI shim opens for each library.
 pub fn kotlin_entry_class(source: &Path) -> String {
@@ -111,7 +113,10 @@ pub use kotlin_native::{
     REQUIRED_KOTLIN_NATIVE_VERSION,
 };
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
-pub use services::{check_service_grants, services_need, uses_blocking, ServicesNeed};
+pub use services::{
+    active_stream, check_service_grants, services_for_plan, services_need, uses_blocking,
+    ServicesNeed,
+};
 pub use swift::swift_types_source;
 pub use swift_sdk::{
     check_swift_android_tools, check_swift_wasm_tools, find_swift_android_sdk,
@@ -148,15 +153,25 @@ pub enum Language {
 /// test, unless `EXACT_REQUIRE_ALL_LANGS=1`.
 #[doc(hidden)]
 pub fn test_compiler(language: Language) -> bool {
+    has_compiler(language, false)
+}
+
+/// The same for a test that runs `language` in the browser, which Xcode's Swift can't compile for.
+#[doc(hidden)]
+pub fn test_web_compiler(language: Language) -> bool {
+    has_compiler(language, true)
+}
+
+fn has_compiler(language: Language, web: bool) -> bool {
     let found: Result<(), String> = match language {
         Language::Zig => find_zig(&[]).map(|_| ()),
         Language::Laser => find_laser(&[]).map(|_| ()),
         Language::Blood => find_blood(&[]).map(|_| ()),
         Language::Swift => {
-            if cfg!(target_os = "macos") {
+            if cfg!(target_os = "macos") && !web {
                 Ok(())
             } else {
-                find_swift_org_toolchain(&[], false).map(|_| ())
+                find_swift_org_toolchain(&[], web).map(|_| ())
             }
         }
         Language::Kotlin => {
@@ -617,8 +632,14 @@ pub fn check_all_sources(
     let mut owned: BTreeMap<String, Language> = BTreeMap::new();
     let mut by_lang = Vec::with_capacity(langs.len());
     for (lang, path) in langs {
-        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let exported = source_names(app, &path, lang, &text)?;
+        let exported = if lang == Language::Cpp {
+            direct_cpp::cpp_exports(path.parent().unwrap(), delivery::config_target(host))?
+                .for_entry(&path)
+                .sources
+        } else {
+            let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            source_names(app, &path, lang, &text)?
+        };
         for name in &exported {
             if let Some(prev) = owned.insert(name.clone(), lang) {
                 return Err(format!(
@@ -1216,7 +1237,7 @@ impl Package<'_> {
         let source = entry_path(&app, Language::Rust);
         let rs_text =
             fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
-        let decl = direct::parse_export_header(&rs_text)?.for_entry(&source);
+        let decl = direct::rust_exports(&rs_text, Some(&app), self.target)?.for_entry(&source);
         let direct_surface = direct::inspect_for_build(&app, &rs_text)?;
 
         // Generate `package/types` (`exact_types` crate).
