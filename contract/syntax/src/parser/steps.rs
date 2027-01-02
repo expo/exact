@@ -840,7 +840,7 @@ impl Parser<'_> {
                 }
             }
             "stored" => Step::Stored {
-                name: self.ident()?.0,
+                name: self.state_path()?,
                 value: self.json_value(true)?,
                 span,
             },

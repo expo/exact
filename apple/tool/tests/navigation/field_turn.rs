@@ -1,4 +1,20 @@
 use super::*;
+
+pub(super) const FIELD_CHECKS: &[&str] = &[
+    "field_turn::field_echoes_keep_native_input_and_bound_state",
+    "field_turn::field_lifetime::a_change_only_field_keeps_its_return_value_as_the_next_baseline",
+    "field_turn::field_lifetime::committing_a_superseded_marked_draft_keeps_the_assignment",
+    "field_turn::field_lifetime::controlled_field_answer_identity",
+    "field_turn::field_lifetime::focus_checks_the_editor_and_its_authored_ancestors",
+    "field_turn::field_lifetime::list_header_editor_lifetime",
+    "field_turn::field_lifetime::marked_field_edits_retire_when_their_posts_drain",
+    "field_turn::field_lifetime::postponed_assignment_follows_the_buffered_candidate",
+    "field_turn::field_lifetime::return_between_unmark_and_settlement_delivers_once",
+    "field_turn::native_keyboard_bursts_keep_the_full_text",
+    "field_turn::native_keyboard_return_reaches_the_authored_submit",
+    "field_turn::return_follows_buffered_text_and_preserves_platform_defaults",
+];
+
 #[path = "callback_identity.rs"]
 mod callback_identity;
 use callback_identity::{
@@ -586,6 +602,7 @@ fn field_turns_touch_only_changed_values() -> Result<()> {
         field_lifetime::marked_edit_walks(&mut device)?;
         field_lifetime::image_field_queue_walk(&mut device)?;
         return_admission(&mut device)?;
+        field_lifetime::list_search_walk(&mut device)?;
         field_lifetime::change_only_field_keeps_return_baseline(&mut device)?;
         field_keyboard_trials(&device, false)?;
         field_keyboard_trials(&device, true)

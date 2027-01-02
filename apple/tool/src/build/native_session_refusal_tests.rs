@@ -233,3 +233,21 @@ fn embedded_open_find_needs_a_linked_editor() {
         assert!(error.contains(remedy), "{error}");
     }
 }
+
+#[test]
+fn embedded_host_refuses_list_search() {
+    let app = plan(
+        r#"list:
+      input type="search" searchBarPlacement="list-header" bind=text aria-label="Find""#,
+    );
+    let error = host_without("")
+        .emit(&app)
+        .err()
+        .expect("embedded list search");
+    assert!(
+        error.to_string().contains(
+            "Remove searchBarPlacement from the embedded list or use a standalone UIKit app."
+        ),
+        "{error}"
+    );
+}

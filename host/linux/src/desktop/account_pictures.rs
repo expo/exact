@@ -64,7 +64,7 @@ impl Drop for Asked {
     }
 }
 
-impl<B: LeasedBackend + 'static> Session<'_, B> {
+impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Session<'a, B, S> {
     /// Show the picture that `work` asks for. False means the door has more to hand out.
     pub(super) fn show(&mut self, work: DoorWork) -> bool {
         // A kept picture needs no token, so it also shows while the token cannot be renewed.
