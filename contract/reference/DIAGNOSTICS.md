@@ -3408,6 +3408,7 @@ Use a string or an option of a string after `for`.
 ### `type-keep-owner-required`
 
 ```text
+A kept write to `…` uses a secret header. Write `for some(userId)` after the duration, where `userId` identifies the signed-in user.
 This app has sign-in. Add `for` with the account's string identity to `keep`.
 ```
 
@@ -10213,6 +10214,7 @@ A password field gives no `TextRange`, because the range would lead back to the 
 ### `lower-text-untranslated`
 
 ```text
+the view shows no screen for an unknown address, so the app gets one with the English words "Page not found" and "Go Home" in every language. … a screen for `notfound` with texts from `t("key")`
 these words stay as written in every language of this app's `strings` tables. Put them in the tables and write `t("key")`. If they are the same in every language, as a name is, give the element the `lang` they are in. `head` takes no `lang`: put them in the base table alone, which every other language falls back to
 ```
 
@@ -11660,6 +11662,12 @@ Set `…` for `…` to a nonempty string.
 Set packages["…"]["…"]["…"] to ….
 ```
 
+### `manifest-data-crate`
+
+```text
+Move the data crate's queries to async methods in app.rs beside app.contract. Replace exact_logic_abi::export! with exact_app::export!(App: sourceName). See https://exact.expo.dev/docs/learn/rust-data
+```
+
 ### `manifest-duplicate`
 
 ```text
@@ -12011,6 +12019,7 @@ app.json auth.kind `password` is not yet supported on `…`. It signs in on iOS,
 Android cannot fill `…` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {secret:…}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin. Use an ASCII DNS name (Punycode for international names) or a canonical IP address on both.
 The `…` host cannot fill the kept secret `…` for this app. Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json.
 The web host cannot fill this app's source secret header with the kept secret `…`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.
+To send `…` from a local Mac collection, set app.id, declare `secret.keep …` without user presence in app.ts, choose a name other than auth.secret and use a non-streaming HTTPS source with a fixed origin.
 ```
 
 ### `unbounded-render-rows`
