@@ -1022,7 +1022,7 @@ pub(crate) fn split(
     // No page runs this file, so it joins the others after their digests are taken.
     let mut sites = Files::new();
     if census.development {
-        let table = serde_json::to_string(&std::mem::take(&mut census.sites)).unwrap();
+        let table = crate::provenance::site_table(&std::mem::take(&mut census.sites));
         templates.insert(SITES, chunk(&mut sites, table));
     }
     let manifest = serde_json::to_string(&templates).unwrap();

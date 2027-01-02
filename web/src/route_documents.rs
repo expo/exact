@@ -90,7 +90,7 @@ pub(crate) struct Out {
     pub(crate) route_records: Vec<native_route::RouteRecord>,
     pub(crate) readonly_sites: BTreeSet<usize>,
     pub(crate) control_needs: BTreeMap<String, control::Needs>,
-    pub(crate) elements: BTreeMap<String, exact_diag::Range>,
+    pub(crate) elements: BTreeMap<String, usize>,
     pub(crate) region_links: BTreeMap<String, Vec<String>>,
     /// The place of each document's script in the document.
     pub(crate) activations: BTreeMap<String, Range<usize>>,
@@ -870,8 +870,8 @@ pub(crate) fn project(
                 out.control_needs
                     .insert(file.clone(), std::mem::take(&mut page.control_needs));
             }
-            for (path, range) in &page.elements {
-                out.elements.insert(format!("{url}#{path}"), range.clone());
+            for (path, &node) in &page.elements {
+                out.elements.insert(format!("{url}#{path}"), node);
             }
             if !page.region_links.is_empty() {
                 out.region_links

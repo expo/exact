@@ -582,9 +582,10 @@ With `--json`, the build lists each file's raw and Brotli sizes in
 options that affect the output. Changing only the output directory leaves
 this hash unchanged.
 
-With `--dev`, the build also writes `provenance.json`. Its `elements` table
-maps each element to the source range of its declaration, including its
-children. A key starts with the route URL and `#`, followed by zero-based
+With `--dev`, the build also writes `provenance.json`. In version 2, each
+value in `elements` is a zero-based index into `ranges`. The range covers
+the element's declaration, including its children. Version 1 stored the
+range at each key. A key starts with the route URL and `#`, followed by zero-based
 child indices from the route root. For example, `/#0` identifies the first
 child on the home page. Release builds omit this file.
 

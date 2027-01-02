@@ -694,3 +694,51 @@ component App:
         assert_eq!(script.contains("$slideEdit"), verb == "reset");
     }
 }
+
+#[test]
+fn repeated_inspector_positions_are_lazy_and_edit_independently() {
+    let mut site = crate::provenance::Site::default();
+    site.patch().tokens = Some(vec![("color", "accent".into())]);
+    let sites = [site.clone(), Default::default(), site];
+    let inspector = Inspector::watched(&sites, &Default::default());
+    let Some(InspectorAsset::Positions { path, bytes }) = inspector.asset.as_deref() else {
+        panic!("missing positions")
+    };
+    assert_eq!(
+        *path,
+        format!("regions/{}.sites.json", crate::chunk_api::digest(bytes))
+    );
+    let table: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(table[0], 1);
+    assert_eq!(table[1].as_array().unwrap().len(), 2);
+    let output = crate::tests::run_js(&format!(
+        r#"
+let reads=0,table={table};
+const r={{exactViews:{{paths:{{$sites:'first'}}}}}};
+class XMLHttpRequest{{
+  open(){{}}
+  send(){{reads++;this.status=200;this.responseText=JSON.stringify(table);}}
+}}
+{LAZY_SITES}
+if(reads)throw Error('eager read');
+const original=JSON.stringify(hostSites);
+hostSites[0].site.tokens[0][1]='edited';
+if(hostSites[2].site.tokens[0][1]!=='accent'||reads!==1)throw Error('shared edit');
+const [,rows,indices]=table;
+rows[indices[2]].site.tokens[0][1]='new';
+r.exactViews.renewed();
+if(hostSites.at(-1).site.tokens[0][1]!=='new'||reads!==2)throw Error('stale site');
+for(const broken of [{{}},null,17,[2,rows,indices],[1,rows,[rows.length]]]){{
+  table=broken;
+  r.exactViews.renewed();
+  try{{hostSites[0];throw Error('accepted invalid table');}}
+  catch(e){{if(!e.message.includes('Invalid development sites'))throw e;}}
+}}
+console.log(original);
+"#
+    ));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output).unwrap(),
+        serde_json::to_value(sites).unwrap()
+    );
+}
