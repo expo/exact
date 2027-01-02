@@ -208,19 +208,19 @@ fn measure_sized_leaf(
     }
     let LeafConstraints { min, max, known } =
         LeafConstraints::new(style, space, edges, tree.calc_table(), false, None).ok()?;
-    let mut measure = |sizes| measure_leaf_cached(tree, node, src, space.env, sizes, memos);
-    let (_, natural_width, mut natural_height, mut baseline) = match measure(known) {
-        Some(answer) => answer,
-        None => measure_open_image(style, src, known, edges)?,
+    let mut measure = |sizes: [Option<U>; 2]| {
+        // No memo holds an image whose size follows from a ratio, so that is not asked first.
+        let open = style.leaf_sizing.is_replaced() && sizes.contains(&None);
+        open.then(|| measure_open_image(style, src, sizes, edges))
+            .flatten()
+            .or_else(|| measure_leaf_cached(tree, node, src, space.env, sizes, memos))
     };
+    let (_, natural_width, mut natural_height, mut baseline) = measure(known)?;
     let clamp = |width: U| width.min(max[0]).max(min[0]);
     let mut width = clamp(natural_width);
     if width != natural_width {
         let known = [Some(width), known[1]];
-        (_, _, natural_height, baseline) = match measure(known) {
-            Some(answer) => answer,
-            None => measure_open_image(style, src, known, edges)?,
-        };
+        (_, _, natural_height, baseline) = measure(known)?;
         // With both sizes open, the ratio gives the width again from the rounded height.
         if style.leaf_sizing.is_replaced() && style.size == [LengthValue::Auto; 2] {
             let known = [None, Some(natural_height)];

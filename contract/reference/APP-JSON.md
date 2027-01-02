@@ -1280,7 +1280,9 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 [`dataActor`](#data-build-and-run) is available on the web, on [Linux](../../docs/site/pages/typescript.md#keep-a-client-on-linux), in [standalone Android APKs](../../docs/site/pages/typescript.md#keep-a-client-on-android) built from source, and in standalone macOS and iOS apps. On iOS, direct, App Drop and App Store builds can all keep an actor. Omit `delivery.json` in Android and Apple builds.
 
-For Android, run `exact build android` from a source checkout on macOS or Linux, without a host pack or the Play profile. Android supports `dataActor` with a device collection. For an account collection on Android, omit `dataActor`. Release APKs refuse its WebSockets and secrets. [Share TypeScript state across calls](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) lists what `app.ts` and its imports cannot use in an Android app with `dataActor`.
+For Android, run `exact build android` from a source checkout on macOS or Linux, without a host pack or the Play profile. Android supports `dataActor` with a device collection. Android cannot keep a collection per account. To read streams for the current login, use [host sign-in](../../docs/site/pages/sign-in.md#sign-in-on-android) without a collection.
+
+In a release APK with `dataActor`, every `net.websocket` grant in `app.ts`, used or not, must permit only secure connections (`wss:`). On Android, a session actor can keep secrets with `secret.keep`, send app files with `exactBodyFrom` and save replies with `exactBodyTo` only if the app has no collection. An app with `rust.module` can use neither `net.websocket` nor `secret.keep` with `dataActor`. [Share TypeScript state across calls](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) lists what `app.ts` and its imports cannot use in an Android app with `dataActor`.
 
 Apple releases require `wss://`. For Apple builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs `dataActor`. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
@@ -1317,7 +1319,9 @@ export const grants = "secret.keep device.key";
 
 For this header secret, write all the grants in one literal. The compiler reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant. See [Use another secret in a header](../../docs/site/pages/sign-in.md#use-another-secret-in-a-header).
 
-If the app uses a Rust data crate instead, return the literal from `grants()` in `data/src/lib.rs`. The data module parser skips blank lines and lines beginning with `#` and rejects the set if a line fails to parse.
+On iOS and macOS, an app that [keeps records per account](../../docs/site/pages/sign-in.md#keep-records-per-account) and has [compiled code](../../docs/site/pages/compiled-app-code.md) such as `app.rs` can instead list `secret.keep device.key` under `grants` in `app.json`. Without `app.ts`, a Rust data crate can also return the literal from `grants()` in `data/src/lib.rs`. Move any queries that the crate exports to [`app.rs`](../../docs/site/pages/rust-data.md).
+
+The data module parser skips blank lines and lines beginning with `#` and rejects the set if a line fails to parse.
 
 | Line | Target | Operation |
 |---|---|---|
@@ -1896,7 +1900,14 @@ Write inline JavaScript or CSS as a `text` string. Avoid `<!--` and `</script` i
 
 The [publication server](../../web/AUTHORING.md#serve-and-deploy) sends the policy the build records. Exact adds remote script origins from `host.web.head` and hashes inline scripts and import maps. Linking a stylesheet leaves styles unrestricted, and JSON-LD needs no hash.
 
-Use `host.web.csp` to list exact origins (scheme, host and optional port, with no paths or wildcards) for `script-src`, `connect-src` or `img-src`. The web build does not accept `style-src`. Entries in `script-src` add to Exact's sources. The policy omits `connect-src` and `img-src` until you list an origin for them. Once you do, that directive allows only `'self'` (plus `data:` for `img-src`) and the listed origins, so include every remote origin the app uses. Exact adds the `net.websocket` origins that `app.ts` grants in an app with [`dataActor`](#data-build-and-run). A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
+Use `host.web.csp` to list exact origins (scheme, host and optional port, with no paths or wildcards) for `script-src`, `connect-src` or `img-src`. The web build does not accept `style-src`. Entries in `script-src` add to Exact's sources. The policy omits `connect-src` and `img-src` until you list an origin for them. Once you do, that directive allows `'self'` (plus `data:` for `img-src`), the listed origins and any sources that Exact adds. Include every remote origin the app uses. A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
+
+Exact adds some sources for the app's features, but only to a directive that you list. For example:
+
+- `connect-src` gets the `net.websocket` origins that `app.ts` grants in an app with [`dataActor`](#data-build-and-run).
+- `connect-src` gets the `net.fetch` and `net.websocket` origins under `grants` in `app.json` when [compiled code](../../docs/site/pages/compiled-app-code.md) such as `app.rs` answers a source.
+- `connect-src` gets `blob:` when the app calls `writeImage`, `cropImage` or `resizeImage`, so that the page can fetch a picture from a `blob:` address.
+- `img-src` gets `blob:` when the app calls `resizeImage` or `readImage`, or loads a picture from a source that [answers an `Image`](../../docs/site/pages/contract.md#show-a-picture-that-needs-a-header).
 
 For server-driven screens, `host.web.head` takes metadata, discovery links and scripts from `assets/` files. Remove inline and remote scripts, JSON-LD, import maps, styles, stylesheet links and `host.web.csp`. These screens use a separate policy.
 

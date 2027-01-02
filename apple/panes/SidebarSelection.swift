@@ -20,6 +20,14 @@
     source = row?.source
   }
 
+  static func destination(_ scene: Snapshot, _ id: UInt32) -> Bool {
+    guard let link: ExactSceneHref = scene.row(id, .href), link.external == 0 else {
+      return false
+    }
+    let site: ExactSceneSite? = scene.row(id, .site)
+    return (site?.grouped_edges ?? 0) & (1 << 17) == 0
+  }
+
   mutating func consider(_ scene: Snapshot, _ id: UInt32) {
     guard !path.isEmpty, named == nil else { return }
     if source == id {

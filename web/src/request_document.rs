@@ -352,10 +352,17 @@ impl Answers {
                 }
             }
         }
-        self.replies
-            .entry(index)
-            .or_default()
-            .insert(request.address().to_owned(), sent);
+        // Joined as the reader in the page joins them (`request_answers::reader`).
+        let mut address = request.address().to_owned();
+        if let (true, Request::Get(work)) = (
+            crate::resource::sources::requests::header_arguments(plan),
+            request,
+        ) {
+            for (name, value) in &work.headers {
+                address.extend(["\n", name, ":", value]);
+            }
+        }
+        self.replies.entry(index).or_default().insert(address, sent);
     }
 
     fn script(&self, digest: &str, url: &str, language: Option<&str>) -> String {

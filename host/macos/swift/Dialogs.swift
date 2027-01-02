@@ -95,15 +95,15 @@ class MacAlertPresentation {
   let target: ExactSceneTarget
   var actions: [MacDialogActionSpec]
   final weak var alert: NSAlert?
-  final var window: NSWindow? { alert?.window }
+  var buttons: [NSButton] { alert?.buttons ?? [] }
+  var window: NSWindow? { alert?.window }
   final var suppression = MacAlertSuppression()
   final var icon = MacAlertIcon()
   init(target: ExactSceneTarget, actions: [MacDialogActionSpec]) {
     (self.target, self.actions) = (target, actions)
   }
   func syncButtons(in snapshot: Snapshot) {
-    guard let alert else { return }
-    for (index, button) in zip(actions.indices, alert.buttons) {
+    for (index, button) in zip(actions.indices, buttons) {
       let action = actions[index]
       let enabled =
         snapshot.node(action.node).map {
@@ -226,9 +226,9 @@ final class MacDialogHost {
   func pressAlertButton(_ id: UInt32) -> Bool {
     for presentation in openAlerts.values {
       if let index = presentation.actions.firstIndex(where: { $0.node == id }),
-        let alert = presentation.alert, alert.buttons.indices.contains(index)
+        presentation.buttons.indices.contains(index)
       {
-        alert.buttons[index].performClick(nil)
+        presentation.buttons[index].performClick(nil)
         return true
       }
     }
@@ -582,13 +582,15 @@ final class MacDialogHost {
     let opening = MacDialogOpening(
       node: dialogId, generation: dTarget.generation, kind: spec.kind, modal: modal)
     if spec.kind == 0 || spec.kind == 2 {
+      let choices = sidebarChoices(self, host, snapshot, invoker, spec, dTarget, opening)
       let presentation =
-        promptPresentation(spec, dTarget, in: snapshot, visible: !background && presenter != nil)
+        choices
+        ?? promptPresentation(spec, dTarget, in: snapshot, visible: !background && presenter != nil)
         ?? MacAlertPresentation(target: dTarget, actions: spec.actions)
       openAlerts[dialogId] = presentation
       present(opening)
       // Background probes keep the logical alert open without a modal window.
-      guard !background, let window = presenter else { return }
+      guard choices == nil, !background, let window = presenter else { return }
       let alert = spec.makeAlert()
       presentation.suppression.mount(alert, dialogId, snapshot)
       presentation.icon.sync(alert, dialogId, snapshot, host)
@@ -863,7 +865,7 @@ final class MacDialogHost {
         host, stack.last { openSheets[$0.node] != nil }.flatMap { openSheets[$0.node]?.contentView }
       )
     }
-    if !background, let window = alert?.window ?? sheetWin { transitions.end(window) }
+    if !background, let window = alert?.alert?.window ?? sheetWin { transitions.end(window) }
     if popover != nil { nativePopovers.close(dialogId) }
     if retiring {
       // The new scene decides visibility and placement, even for a former alert.

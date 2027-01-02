@@ -128,6 +128,7 @@ pub(crate) fn runtime(
     );
     for (hook, body) in [
         ("/*list.scroll-to*/", SCROLL_TO),
+        ("/*list.smooth*/", crate::commands::SMOOTH_SCROLL),
         ("/*list.preview*/", PREVIEW),
         ("/*list.native-link*/", crate::routes::NATIVE_LINK),
         ("/*list.style*/", crate::mutation::BIND_STYLE),

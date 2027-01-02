@@ -1159,7 +1159,7 @@ component Reply:
 
 In this example the green line runs under the whole sentence. The red line starts under “the” and ends under “point”.
 
-On iOS, macOS and Android, a strike through a label keeps the colour and size of the element that declares it. A smaller word can add its own underline. The green strike in this example continues across both words, even when they wrap. The blue underline belongs to “today” alone.
+A strike through a label keeps the colour and size of the element that declares it, and its height in the line. A smaller word can add its own underline. The green strike in this example continues across both words, even when they wrap. The blue underline belongs to “today” alone.
 
 ```contract
 component Offer:
@@ -1169,9 +1169,11 @@ component Offer:
       text "today" font-size=18 color="#222222" text-decoration="underline #245bcc"
 ```
 
-On Linux and Windows, set the strike colour explicitly if the letters change colour. Each run places the strike using its own font and shows only the innermost strike.
+A `column` can strike the words inside it in the same way, and an inner `text` can add a strike of its own.
 
-A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
+A box with `position="absolute"` or `position="fixed"` shows its own lines and none of the boxes around it.
+
+The [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) does not do this yet. It places each line with the font size of the word and shows only the innermost one.
 
 Every host draws the colour. On Linux and Windows, the line is as opaque as the letters above it, and high contrast draws it in their colour.
 
