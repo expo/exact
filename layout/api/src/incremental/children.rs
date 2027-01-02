@@ -61,6 +61,10 @@ impl<M: Marks + ?Sized> Marked<M> {
 /// chunk of the list, which may be the write that copies it, counting as five.
 const OVERLAYS: usize = 256;
 
+/// The fewest children of a box that an edit lays out from those it saved. The fast path looks at
+/// all of them again, which is cheaper for fewer.
+pub(crate) const RESUMED: usize = 5;
+
 /// How many rows a scroll container of another height keeps, at a unit for each chunk of them.
 const RESIZED_ROWS: usize = CHUNK_SIZE * 64;
 
@@ -465,7 +469,16 @@ impl crate::job::JobState {
         else {
             return false;
         };
-        if mark.scroll.is_none() || !self.arena.contains(mark.fragment) {
+        mark.scroll.is_some() && self.saved_at(mark, next)
+    }
+
+    /// Whether `node` saved its rows at the width that `next` gives. They fit no other.
+    pub(crate) fn has_rows(&self, node: NodeKey, next: &ConstraintSpace) -> bool {
+        (self.bookmarks.get(&node)).is_some_and(|mark| self.saved_at(mark, next))
+    }
+
+    fn saved_at(&self, mark: &Bookmark, next: &ConstraintSpace) -> bool {
+        if !self.arena.contains(mark.fragment) {
             return false;
         }
         let last = (self.arena).space(self.arena.with(mark.fragment, |f| f.key.0));

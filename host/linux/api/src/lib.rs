@@ -371,7 +371,13 @@ fn describe_build(
         app_code,
         streams: streams::names(&json, plan),
         #[cfg(feature = "data-actor")]
-        data_actor: strings(&json["dataActor"]["sources"]),
+        data_actor: {
+            // The compiler refuses a name that no platform's Contract calls.
+            let calls = exact_core_plan::app_sources(plan);
+            let mut names = strings(&json["dataActor"]["sources"]);
+            names.retain(|name| calls.contains(name));
+            names
+        },
         drag_reads: String::new(),
         regions: regions::request(&json)?,
         images: Images::collect(root, plan, (payload.as_ref(), uniform))?,
@@ -701,7 +707,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         transfers::validate(p, presenter.query_drops(app))?;
     }
     frames::check_moves(p)?;
-    if !p.modules.is_empty() && !linked {
+    if !linked
+        && (!p.modules.is_empty()
+            || p.views
+                .iter()
+                .any(|v| p.str(v.package).starts_with("local/")))
+    {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
     }
     if !p.tools.is_empty()

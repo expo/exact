@@ -150,14 +150,10 @@ pub(crate) fn collection_product(
         "Use app-owned Swift calls with a local macOS collection or remove the calls from the account app.");
     let actor = !manifest.data_actor().is_empty();
     let has_non_code_source = if !langs.is_empty() {
-        if let Some(source) = exact_apple_tool::build::app_code::active_stream(
+        let own = exact_apple_tool::build::app_code::sources(
             dir,
-            plan,
-            crate::select::macos_target_triple(),
-        )? {
-            return Err(format!("A macOS account collection cannot read the compiled stream `{source}`. Return one value from `{source}` or stream from a TypeScript dataActor."));
-        }
-        let own = exact_apple_tool::build::app_code::sources(dir)?;
+            exact_apple_tool::build::app_code::Host::Macos,
+        )?;
         exact_core_plan::app_source_names(plan).any(|source| !own.iter().any(|name| name == source))
     } else {
         selected.archive_plan.ibex_carrier
