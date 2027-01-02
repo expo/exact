@@ -556,6 +556,13 @@ component Feed(id: string, title: string):
         children
 "#;
     scrolls_apart(source);
+    for body in [
+        "view height=17\n        children",
+        "children\n        view height=23",
+        "view height=17\n        children\n        view height=23",
+    ] {
+        scrolls_apart(&source.replace("        children", &format!("        {body}")));
+    }
     let filling = source.replace(
         "    column:\n      button press=open",
         "    column height=120:\n      button press=open",
@@ -563,6 +570,48 @@ component Feed(id: string, title: string):
     let filling = filling.replace("testId=id height=90", "testId=id flex=1 min-height=0");
     assert_ne!(filling, source);
     scrolls_apart(&filling);
+}
+
+#[test]
+fn shared_slot_rows_change_with_the_enclosing_region() {
+    let source = r#"component App:
+  state open = true
+  action flip:
+    open = !open
+  view:
+    column width=340 height=900:
+      if true:
+        column:
+          button (open ? "On" : "Off") press=flip testId="flip"
+          Feed(title="A"):
+            for d in range(3) key=d:
+              text `A ${d}`
+          Feed(title="B"):
+            for d in range(3) key=d:
+              text (open ? "Yes" : "No")
+component Feed(title: string):
+  slot
+  view:
+    column:
+      list height=144 listStyle="none" virtualized=true estimated-item-height=60:
+        children
+"#;
+    let open = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        assert_eq!(plan.component_uses.len(), 2);
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        (engine, scene)
+    };
+    let (mut engine, mut scene) = open(source);
+    let node = find(&mut engine, "flip").unwrap();
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    let (_, expected) = open(&source.replace("open = true", "open = false"));
+    assert_eq!(scene.tables(), expected.tables());
 }
 
 #[test]
@@ -946,6 +995,63 @@ fn differing_window_eligibility_preserves_the_mounted_rows() {
         });
         assert_eq!(ours.len(), theirs.len(), "{option}");
         assert_eq!(ours, theirs, "{option}");
+    }
+}
+
+#[test]
+fn fixed_views_keep_their_places_across_first_row_edits() {
+    for (head, foot) in [(true, false), (false, true), (true, true)] {
+        let source = format!(
+            r#"component App:
+  state items = ["a", "b"]
+  state step = 0
+  action edit:
+    items = step == 0 ? ["c", "a", "b"] : step == 1 ? ["a", "c", "b"] : ["c", "b"]
+    step = step + 1
+  view:
+    list height=180 listStyle="none" virtualized=true estimated-item-height=30 testId="list":
+      {}
+      for item in items key=item:
+        button item height=30 testId=item press=edit appearance="none"
+      {}
+"#,
+            if head {
+                r#"view height=17 testId="head""#
+            } else {
+                ""
+            },
+            if foot {
+                r#"view height=23 testId="foot""#
+            } else {
+                ""
+            }
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(plan.regions.len(), 1);
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for (step, keys) in ["ab", "cab", "acb", "cb"].iter().enumerate() {
+            if step != 0 {
+                let node = find(&mut engine, "b").unwrap();
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            present(&mut engine, &mut scene);
+            let port = find(&mut engine, "list").unwrap();
+            let mut expected = Vec::new();
+            if head {
+                expected.push(find(&mut engine, "head").unwrap());
+            }
+            for key in keys.split("").filter(|k| !k.is_empty()) {
+                let row = find(&mut engine, key).unwrap();
+                expected.push(scene.parent(row).unwrap());
+            }
+            if foot {
+                expected.push(find(&mut engine, "foot").unwrap());
+            }
+            assert_eq!(scene.item(port).unwrap().children.as_slice(), expected);
+        }
     }
 }
 

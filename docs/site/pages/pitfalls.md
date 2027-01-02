@@ -657,6 +657,17 @@ If a constant removes a branch, the publisher first checks the full plan for err
 grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt
 ```
 
+On a large site, you can start fixing errors while the check runs. In a terminal, `exact check web` shows the number found so far and the latest error. Use `--progress` to keep a record on standard error, even with `--json`.
+
+```sh
+exact check web --progress 2> progress.txt
+grep -E '"finding"|"web_recheck"' progress.txt
+```
+
+Each `finding` gives the error ID and message. Look for `file` and `line` when the error has a source location. A page error also names the first `page` that reported it. A width the publisher cannot compute can appear before it checks any page. The `exact dev web` command above writes the same records when you set `EXACT_FRAMING_CENSUS=progress`.
+
+These errors are provisional. A second check can clear an error that depends on state inside a constant condition such as `if true`. The `web_recheck` phase starts with the pages that had errors and stops if one still fails. When the second check passes, the terminal clears the notice and the ending record has `"cleared":1`. Use the command's final result to tell whether the app passed.
+
 In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. Compare `peak_rss_mib` on the two `web_views` lines: the second is higher only if publishing needs more than the check did. The check keeps its pages if the app uses server-driven screens. In a release it also keeps them if the build splits a page or a client shell into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
 
 Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
@@ -749,9 +760,47 @@ component Control(href: string?, onPress: action()):
         children
 ```
 
-The compiler can share a label made of elements across these checks. A value from state can still require both arms. So can a component inside the label, a local ID, a second component beside `children` or a parent that restricts its children.
+The label can also be a component, with parameters or state of its own. Its view is expanded once for each call of `Control`, even when a third component forwards `children` to it:
 
-When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. A branch with zero `kept` drops out of the list. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
+```contract
+component App:
+  state count = 0
+  action tap:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+      Toolbar(mode="icon"):
+        button press=tap:
+          Label(name="Add one")
+
+component Toolbar(mode: string):
+  slot
+  view:
+    Look(mode=mode):
+      children
+
+component Look(mode: string):
+  slot
+  view:
+    if mode == "text":
+      row gap=4:
+        children
+    elif mode == "icon":
+      row gap=8:
+        children
+    else:
+      column gap=12:
+        children
+
+component Label(name: string):
+  view:
+    text name
+```
+
+A component that loads data, runs a `task` or calls `localId` is still expanded in every arm. So is a label that contains another such wrapper when one arm is a link or a button and the other is a box, because the inner wrapper follows different rules in each.
+
+When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many can show either arm as the app runs or still needed a copy for each arm in this pass. A call can count in both groups. A branch with zero `kept` drops out of the list. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
 
 For other constant branches, the compiler checks both arms first. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 

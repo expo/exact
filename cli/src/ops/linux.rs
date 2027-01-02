@@ -13,6 +13,7 @@ mod surface;
 mod tests;
 mod updates;
 use super::{dev::watch::InputWatch, stage};
+use exact_core_plan::AdmissionSite;
 use exact_diag::{ids, Diagnostic};
 use exact_engine_carrier::others_of;
 use exact_js_ts_build::{calls, PublicEnv};
@@ -136,6 +137,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let files = files.then_some((api::live::FILES, api::live::FILES_REPAIR));
     let kept = api::keeps_pictures(app);
     let kept = kept.then_some((api::PICTURES, api::PICTURES_REPAIR));
+    let windows = api::shares_collection(app, plan);
+    let windows = windows.then_some((api::COLLECTION_WINDOWS, api::COLLECTION_WINDOWS_REPAIR));
     let sidebar = api::sidebar(app, plan).then_some((api::SIDEBAR, api::SIDEBAR_REPAIR));
     let drags = app.provider(plan) == api::Provider::ScriptActor
         && exact_core_plan::native_tables::plan_uses_transfers(plan);
@@ -148,6 +151,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     parts
         .chain(popovers)
         .chain(context)
+        .chain(windows)
         .chain(sidebar)
         .chain(links)
         .chain(turns)
@@ -243,7 +247,7 @@ fn collection(
     }
     let script = match used_code {
         Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
-        None => root.join("app.ts").exists(),
+        None => has_script(map, plan.plan()),
     };
     if script
         && (root.join("app.ibc").exists()
@@ -355,7 +359,31 @@ fn draws(root: &Path, app: &api::App) -> Result<(), String> {
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
-    map.select_scroll_views(plan, |p| check(map, p).err().map(String::from));
+    map.select_scroll_views(plan, |p, site| refusals(map, p, site));
+}
+
+/// Why Linux refuses this plan, with each place.
+fn refusals(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    site: &mut dyn FnMut(AdmissionSite, &str),
+) -> Option<String> {
+    let refusals = check(map, plan).err()?;
+    for refusal in refusals.list() {
+        let sites = refusal.sites.iter();
+        sites.for_each(|&id| site(id, &refusal.message));
+    }
+    if refusals
+        .list()
+        .iter()
+        .all(|refusal| refusal.sites.is_empty())
+    {
+        let missing = super::check_admit::linux_missing(plan, &refusals);
+        for (key, sites) in missing.iter().flat_map(|(_, sites)| sites) {
+            sites.iter().for_each(|&id| site(id, key));
+        }
+    }
+    Some(refusals.into())
 }
 
 pub(super) fn check(
@@ -622,13 +650,17 @@ fn described(
             Some(folded),
         ));
     }
-    if !root.join("app.ts").is_file() {
+    if !has_script(map, plan) {
         return Ok((api::delivery::product(root, plan, dev, release)?, None));
     }
     let store = api::documents::read(root, plan)?;
     let native = store.as_ref().map_or(&[][..], |s| s.sources.as_slice());
     let bytes = compile_script(calls::compile, map, plan, native, release.is_some())?;
     Ok((api::script::prepared(root, plan, dev, bytes, store)?, None))
+}
+
+fn has_script(map: &contract::SourceMap, plan: &exact_plan::Plan) -> bool {
+    map.compiled_app_root().join("app.ts").is_file() && !map.omits_script(plan)
 }
 
 pub(super) fn compile_script(
@@ -669,7 +701,8 @@ pub(super) fn compile_script_with_direct(
     }
     let mut declarations = contract::typescript_exporting(plan, None, native)?;
     map.declare_stream_reads(plan, &mut declarations, false);
-    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned())
+        .with_omitted_exports(map.omitted_exports());
     compile(
         map.compiled_app_root(),
         &declarations,
@@ -789,6 +822,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || api::names_client(plan)
         || api::asks_by_post(plan)
         || api::opens_browser(plan)
+        || api::links_windows(plan)
         || api::videos::used(plan)
         || api::sounds::used(plan)
         || api::reads_with_headers(plan)
