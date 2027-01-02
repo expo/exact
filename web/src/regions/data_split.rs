@@ -1270,8 +1270,10 @@ const START: &str = "$start:";
 const SHARED_START: &str = "regionLibrary.start=function";
 
 /// The declarations of a start that act on the page: they import the module host, open the channels
-/// between windows, start the worker that signs in, and watch the clock.
-const ACTING: [&str; 5] = [
+/// between windows, start the worker that signs in, open the sends that outlast the page, and watch
+/// the clock.
+const ACTING: [&str; 6] = [
+    "const keptMutationAdapters",
     "const $modReady=",
     "let routeWinBc=",
     "const accountChannel=",
@@ -1282,7 +1284,9 @@ const ACTING: [&str; 5] = [
 /// Moves what the start in `source` runs before its question (`route_requests::OPENING`) to after
 /// it, so that a start that is only asked attaches no listener, claims no request and changes no
 /// page. The declarations that the question can read stay, and so do the loops and the `try` that
-/// fill them.
+/// fill them. `turn.listen` still runs before the moved listeners: an arrival must end the old wait
+/// for a view before the router's listener begins a new one, and Chromium calls the listeners of
+/// `navigation` in the order they were added, capturing or not.
 fn ask_first(source: &str) -> Result<String, String> {
     use oxc_ast::ast::{ExportDefaultDeclarationKind as Default, Expression, Statement};
     use oxc_span::GetSpan;
@@ -1307,11 +1311,17 @@ fn ask_first(source: &str) -> Result<String, String> {
             _ => None,
         });
     let (mut cuts, mut late) = (Vec::new(), String::new());
+    let mut asked = false;
     for statement in &body.ok_or("A guarded shell has no start")?.statements {
         let span = statement.span();
         let range = span.start as usize..span.end as usize;
         let text = &source[range.clone()];
         if text.starts_with(crate::routes::requests::OPENING) {
+            asked = true;
+            continue;
+        }
+        // The statement after the question is `turn.listen()`.
+        if asked {
             let points = [(range.end, late)];
             return Ok(super::data_library::splice(
                 source,
