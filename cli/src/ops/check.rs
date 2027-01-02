@@ -257,7 +257,7 @@ pub fn run(request: &Request) -> Outcome {
 
 /// Editor declarations cover all platform arms. Compare them with the same
 /// output as `contract types`, since a single host can omit some signatures.
-pub(super) fn declaration_notice(root: &Path, out: &mut Outcome) {
+pub(super) fn declaration_notice(root: &Path, strict: bool, out: &mut Outcome) {
     if !root.join("app.ts").is_file() {
         return;
     }
@@ -268,7 +268,7 @@ pub(super) fn declaration_notice(root: &Path, out: &mut Outcome) {
         return;
     };
     let entry = Path::new("app.ts");
-    match exact_js_ts_build::contract_types::Imports::read(entry, &source) {
+    match exact_js_ts_build::contract_types::Imports::read(entry, &source).for_runtime() {
         Ok(imports) if imports.is_empty() => return,
         Err(why) => {
             // A host without the TypeScript tools may have skipped the compiler.
@@ -287,6 +287,8 @@ pub(super) fn declaration_notice(root: &Path, out: &mut Outcome) {
             }
             return;
         }
+        // The build does not read the editor's copy, and `--strict` fails on a warning.
+        Ok(_) if strict => return,
         _ => {}
     }
     let path = root.join("app.contract.d.ts");
@@ -315,7 +317,8 @@ pub(super) fn declaration_notice(root: &Path, out: &mut Outcome) {
 fn explain_shapes(request: &Request, target: &str, out: &mut Outcome) {
     let entry = request.cwd.join(target);
     if entry.ends_with("app.contract") {
-        declaration_notice(entry.parent().unwrap_or(&request.cwd), out);
+        let app = entry.parent().unwrap_or(&request.cwd);
+        declaration_notice(app, request.flag("strict"), out);
     }
     if shapes::explain(&request.cwd, &entry, request.host, &mut out.findings) {
         let error = |d: &&Diagnostic| d.severity == exact_diag::Severity::Error;

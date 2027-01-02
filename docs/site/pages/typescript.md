@@ -155,7 +155,7 @@ import type { Result, Summary } from "./app.contract";
 
 Use `Summary` as the return type of `summarize` and `Promise<Result<"checkTitle">>` as the return type of `checkTitle`. The import disappears when Exact compiles the script. An editor can also insert `import { Summary } from "./app.contract"` when you use `Summary` only as a type.
 
-Exact checks against the current Contract declarations. If you change a source signature, run the same command again to refresh the editor's copy. Use `contract types app.contract --check` to check that copy without writing it.
+Exact checks against the current Contract declarations. If you change a source signature, run the same command again to refresh the editor's copy. `exact check` warns when `app.ts` imports the types and the copy is missing or out of date. With `--strict` it does not, so use `contract types app.contract --check` in a script that must fail on an old copy.
 
 ## Return a failure
 

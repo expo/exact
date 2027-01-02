@@ -87,7 +87,7 @@ impl Stager<'_> {
                 self.arena.reset();
                 scan_module(&self.arena, &mut text, ty)?
             };
-            normalized = refs.prepare_declarations(rel, &mut text)?;
+            normalized = refs.prepare_declarations(rel, &mut text);
             (text.into_bytes(), Some(refs))
         } else {
             (bytes, None)

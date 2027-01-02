@@ -1192,6 +1192,9 @@ export function load(): Result<"load"> { return "Ready" }"#,
     };
     run("check web", true);
     run("test", true);
+    for strict in ["check web", "check macos", "test"] {
+        run(&format!("{strict} --strict"), false);
+    }
     let declaration = scratch.0.join("app.contract.d.ts");
     std::fs::write(&declaration, "stale").unwrap();
     run("check ios", true);

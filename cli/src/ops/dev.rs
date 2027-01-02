@@ -133,7 +133,7 @@ fn run_with(
 
     if once {
         let mut out = run_once(request);
-        super::check::declaration_notice(&app, &mut out);
+        super::check::declaration_notice(&app, request.flag("strict"), &mut out);
         return out;
     }
 

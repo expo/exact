@@ -231,7 +231,10 @@ pub(crate) fn prepare_with_direct(
             iterator_sources = admit::iterator_sources(&semantic, required_exports);
         }
         let file = Path::new(&name);
-        let declarations = contract_types::Imports::collect(file, &semantic)?;
+        let mut declarations = contract_types::Imports::collect(file, &semantic);
+        if !type_only {
+            declarations = declarations.for_runtime()?;
+        }
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
         if (imports.keys()).any(|id| id.starts_with(exact_js_ts_build::CONVEX)) {
@@ -599,7 +602,10 @@ fn transpile_and_admit(
                 }
             }
             ast::Statement::ExportAllDeclaration(_) | ast::Statement::ExportFromDeclaration(_) => {
-                return Err("app.ts re-exports are not admitted in static web ESM".into());
+                if !declarations.erases(stmt.span()) {
+                    return Err("app.ts re-exports are not admitted in static web ESM".into());
+                }
+                edits.push((stmt.span(), String::new()));
             }
             ast::Statement::ExportDefaultDeclaration(_) => {
                 return Err("app.ts must use named exports matching Contract resources".into());
@@ -641,30 +647,7 @@ fn transpile_and_admit(
                 }
             },
             ast::Statement::ExportNamedDeclaration(decl) => {
-                if decl.export_kind.is_type() {
-                    edits.push((decl.span, String::new()));
-                    continue;
-                }
-                let mixed = decl.specifiers.iter().any(|s| s.export_kind.is_type());
-                let mut values = Vec::new();
-                for spec in decl.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
-                    let name = spec.exported.name();
-                    exports.insert(name.as_str().to_owned());
-                    if mixed {
-                        let local = spec.local.name();
-                        values.push(if local == name {
-                            local.to_string()
-                        } else {
-                            format!("{local} as {name}")
-                        });
-                    }
-                }
-                if mixed {
-                    let js = optional(!values.is_empty(), || {
-                        format!("export {{{}}};", values.join(","))
-                    });
-                    edits.push((decl.span, js));
-                }
+                edits.extend(erase::export_list(semantic, decl, &mut exports));
             }
             ast::Statement::TSTypeAliasDeclaration(_)
             | ast::Statement::TSInterfaceDeclaration(_)

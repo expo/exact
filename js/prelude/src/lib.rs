@@ -9,6 +9,7 @@ use exact_js_api::RuntimeFault;
 pub fn standalone_source(source: &str) -> Result<std::borrow::Cow<'_, str>, RuntimeFault> {
     let imports =
         exact_js_admit::contract_types::Imports::read(std::path::Path::new("app.ts"), source)
+            .for_runtime()
             .map_err(RuntimeFault::runtime_error)?;
     let mut source = std::borrow::Cow::Borrowed(source);
     if !imports.is_empty() {

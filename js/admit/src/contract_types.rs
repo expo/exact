@@ -8,6 +8,8 @@ use oxc_semantic::Semantic;
 use oxc_span::Span;
 use std::path::{Component, Path};
 
+pub const ONLY_TYPES: &str = "provides only types. Use `import type` or `export type`, and get runtime values from a TypeScript module.";
+
 /// Resolve relative to the importing file, without opening the editor's copy.
 pub fn is_declaration(file: &Path, name: &str) -> bool {
     let path = Path::new(name);
@@ -31,41 +33,39 @@ pub fn is_declaration(file: &Path, name: &str) -> bool {
     depth == 0
 }
 
+/// Whether a binding that an ordinary import adds is read as a value. A binding
+/// marked as a type leaves the name free for a value: a global or a declaration.
 fn reads_value(semantic: &Semantic<'_>, spec: &Spec<'_>) -> bool {
-    let (name, symbol) = match spec {
-        Spec::ImportSpecifier(s) => (s.local.name.as_str(), s.local.symbol_id.get()),
-        Spec::ImportDefaultSpecifier(s) => (s.local.name.as_str(), s.local.symbol_id.get()),
-        Spec::ImportNamespaceSpecifier(s) => (s.local.name.as_str(), s.local.symbol_id.get()),
+    let symbol = match spec {
+        Spec::ImportSpecifier(s) if s.import_kind.is_type() => return false,
+        Spec::ImportSpecifier(s) => s.local.symbol_id.get(),
+        Spec::ImportDefaultSpecifier(s) => s.local.symbol_id.get(),
+        Spec::ImportNamespaceSpecifier(s) => s.local.symbol_id.get(),
     };
     let scope = semantic.scoping();
-    // A value read of an explicit type import is unresolved in the value
-    // namespace. A shadowing local resolves normally.
-    scope
-        .root_unresolved_references()
-        .get(name)
-        .is_some_and(|refs| refs.iter().any(|&id| scope.get_reference(id).is_value()))
-        || symbol.is_some_and(|id| scope.get_resolved_references(id).any(|r| r.is_value()))
+    symbol.is_some_and(|id| scope.get_resolved_references(id).any(|r| r.is_value()))
 }
 
 #[derive(Default)]
 pub struct Imports {
     statements: Vec<Span>,
     literals: Vec<(Span, String)>,
+    value: Option<String>,
 }
 
 fn candidate(source: &str) -> bool {
-    source.contains("import") && (source.contains("app.contract") || source.contains('\\'))
+    source.contains("app.contract") || source.contains('\\')
 }
 
 impl Imports {
-    pub fn read(file: &Path, source: &str) -> Result<Self, String> {
+    pub fn read(file: &Path, source: &str) -> Self {
         if !candidate(source) {
-            return Ok(Self::default());
+            return Self::default();
         }
         let arena = oxc_allocator::Allocator::default();
         let parsed = oxc_parser::Parser::new(&arena, source, oxc_span::SourceType::ts()).parse();
         if !parsed.diagnostics.is_empty() {
-            return Ok(Self::default());
+            return Self::default();
         }
         let built = oxc_semantic::SemanticBuilder::new()
             .with_build_nodes(true)
@@ -73,49 +73,48 @@ impl Imports {
         Self::collect(file, &built.semantic)
     }
 
-    pub fn collect(file: &Path, semantic: &Semantic<'_>) -> Result<Self, String> {
+    pub fn collect(file: &Path, semantic: &Semantic<'_>) -> Self {
         let mut imports = Self::default();
         if !candidate(semantic.source_text()) {
-            return Ok(imports);
+            return imports;
         }
-        let refusal = |name: &str| {
-            format!("{}: `{name}` provides only types. Use `import type` and get runtime values from a TypeScript module.", file.display())
-        };
         for node in semantic.nodes().iter() {
-            let import = match node.kind() {
-                AstKind::ImportDeclaration(import) => import,
-                AstKind::ImportExpression(expr) => {
-                    if let Expression::StringLiteral(literal) = expr.source.get_inner_expression() {
-                        if let Some(name) =
-                            literal.value.as_str().filter(|s| is_declaration(file, s))
-                        {
-                            return Err(refusal(name));
-                        }
-                    }
-                    continue;
+            // An empty list still evaluates the module.
+            let (span, source, runtime) = match node.kind() {
+                AstKind::ImportDeclaration(d) => {
+                    let runtime = !d.import_kind.is_type()
+                        && d.specifiers.as_ref().is_none_or(|specs| {
+                            specs.is_empty() || specs.iter().any(|s| reads_value(semantic, s))
+                        });
+                    (d.span, &d.source, runtime)
                 }
+                AstKind::ExportFromDeclaration(d) => {
+                    let runtime = !d.export_kind.is_type()
+                        && (d.specifiers.is_empty()
+                            || d.specifiers.iter().any(|s| !s.export_kind.is_type()));
+                    (d.span, &d.source, runtime)
+                }
+                AstKind::ExportAllDeclaration(d) => (d.span, &d.source, !d.export_kind.is_type()),
+                AstKind::ImportExpression(expr) => match expr.source.get_inner_expression() {
+                    Expression::StringLiteral(source) => (expr.span, &**source, true),
+                    _ => continue,
+                },
                 _ => continue,
             };
-            let Some(name) = import
-                .source
-                .value
-                .as_str()
-                .filter(|s| is_declaration(file, s))
-            else {
+            let Some(name) = source.value.as_str().filter(|s| is_declaration(file, s)) else {
                 continue;
             };
-            let runtime = import.specifiers.as_ref().is_none_or(|specs| {
-                specs.is_empty() && !import.import_kind.is_type()
-                    || specs.iter().any(|spec| reads_value(semantic, spec))
-            });
             if runtime {
-                return Err(refusal(name));
+                imports
+                    .value
+                    .get_or_insert_with(|| format!("{}: `{name}` {ONLY_TYPES}", file.display()));
+            } else {
+                imports.statements.push(span);
             }
-            imports.statements.push(import.span);
             if let Some(short) = name.strip_suffix(".d.ts") {
                 // TypeScript requires a declaration-wide `import type` for a literal
                 // .d.ts path. Use its ordinary module name, keeping later columns intact.
-                let span = import.source.span;
+                let span = source.span;
                 let literal = format!("{short:?}");
                 imports.literals.push((
                     span,
@@ -123,7 +122,16 @@ impl Imports {
                 ));
             }
         }
-        Ok(imports)
+        imports
+    }
+
+    /// Refuse a module that runs and needs a value from the declarations. One that
+    /// is loaded only for its types may pass their names on.
+    pub fn for_runtime(self) -> Result<Self, String> {
+        match self.value {
+            Some(why) => Err(why),
+            None => Ok(self),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -159,29 +167,36 @@ mod tests {
     fn contract_imports_follow_bindings_and_resolve_only_the_app_root() {
         let file = Path::new("lib/read.ts");
         let source = "import { Result as R } from '../app.contract.d.ts';\nfunction read(R: string): R<'read'> { return R }";
-        let imports = Imports::read(file, source).unwrap();
+        let imports = Imports::read(file, source).for_runtime().unwrap();
         let mut text = source.to_owned();
         imports.normalize(&mut text);
         assert_eq!(text.len(), source.len());
         assert!(text.contains("../app.contract"));
         assert!(!text.contains(".d.ts"));
-        assert!(Imports::read(Path::new("app.ts"), source)
-            .unwrap()
-            .is_empty());
-        assert!(Imports::read(file, &source.replace("../", "./"))
-            .unwrap()
-            .is_empty());
+        assert!(Imports::read(Path::new("app.ts"), source).is_empty());
+        assert!(Imports::read(file, &source.replace("../", "./")).is_empty());
+        for good in [
+            "import type { Error } from '../app.contract'; throw new Error('x')",
+            "import { type Result } from '../app.contract'; const Result = 1; f(Result)",
+            "import type { Result } from '../app.contract'; export { Result }",
+            "export type { Result } from '../app.contract'",
+            "export { type Result } from '../app.contract.d.ts'",
+            "export type * from '../app.contract'",
+        ] {
+            let imports = Imports::read(file, good).for_runtime().expect(good);
+            assert!(!imports.is_empty(), "{good}");
+        }
         for bad in [
             "import { Result as R } from '../app.contract'; const x = R",
-            "import type { Result } from '../app.contract'; const x = Result",
             "import {type Result, Reply} from '../app.contract'; const x = Reply",
+            "import { Result } from '../app.contract'; export { Result }",
             "import '../app.contract'",
+            "export { Result } from '../app.contract'",
+            "export * from '../app.contract.d.ts'",
             "async function read() { return import('../app.contract') }",
         ] {
-            assert!(
-                Imports::read(file, bad).is_err_and(|e| e.contains("only types")),
-                "{bad}"
-            );
+            let refused = Imports::read(file, bad).for_runtime();
+            assert!(refused.is_err_and(|e| e.contains("only types")), "{bad}");
         }
     }
 }

@@ -39,7 +39,7 @@ pub(crate) fn test(request: &Request) -> exact_op::Outcome {
     } else {
         &path
     };
-    check::declaration_notice(app, &mut out);
+    check::declaration_notice(app, request.flag("strict"), &mut out);
     out
 }
 
