@@ -88,6 +88,7 @@ pub fn admit_collection(compiled: &contract::CompiledCollection) -> Result<(), S
 fn check_account_routes(plan: &Plan, manifest: &contract::Manifest) -> Result<(), String> {
     use exact_module_schema::local::{provider_interface, NOTIFICATIONS};
 
+    crate::rows::refuse(manifest)?;
     reject_if!(manifest.maps_spotlight() =>
         "Remove app.spotlight from the macOS account app or use a local collection.");
     if let Some(call) = plan
@@ -127,6 +128,7 @@ pub(crate) fn collection_product(
         }
         reject_if!(exact_core_plan::native_tables::plan_uses_named_windows(plan) =>
             r#"The local macOS collection `{name}` supports unnamed windows. Use target="_blank" or openWindow without a name."#);
+        crate::rows::select(collection, &contract::Manifest::read(dir)?)?;
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
             .map_err(|failure| format!("On macOS, {}", failure.message()));
@@ -1075,12 +1077,11 @@ fn macos_checker<'a>(
                 }
                 crate::launch::sources(app_dir, &config.launch).map_err(general)?;
                 crate::reader::documents(plan, app_dir, is_origin).map_err(general)?;
+                let manifest = contract::Manifest::read(app_dir).map_err(general)?;
                 if account {
-                    check_account_routes(
-                        plan,
-                        &contract::Manifest::read(app_dir).map_err(general)?,
-                    )
-                    .map_err(general)?;
+                    check_account_routes(plan, &manifest).map_err(general)?;
+                } else if !is_origin {
+                    crate::rows::refuse(&manifest).map_err(general)?;
                 }
                 let packages = local::check_macos(plan, app_dir, map).map_err(|errors| {
                     errors

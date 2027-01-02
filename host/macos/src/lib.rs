@@ -26,6 +26,7 @@ pub mod package;
 pub mod plist;
 mod reader;
 mod resources;
+mod rows;
 pub mod select;
 mod workspace;
 pub use build::build_app;

@@ -1,6 +1,6 @@
 check = '''
 set -e
-RUSTFLAGS='--cfg exact_app_library --cfg exact_app_http --cfg exact_android_open_url --cfg exact_app_code_dev' cargo build -p exact-android --lib --target-dir target
+RUSTFLAGS='--cfg exact_app_library --cfg exact_library_http --cfg exact_android_open_url --cfg exact_app_code_dev' cargo build -p exact-android --lib --target-dir target
 EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact app_library::exact_platform_finds_app_class_from_library_native_thread
 '''
 builds = "Builds the host's JNI library with compiled app code."

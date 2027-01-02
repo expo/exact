@@ -183,6 +183,40 @@ fn a_long_condition_has_one_name_in_a_derive_and_written_out() {
 }
 
 #[test]
+fn a_style_follows_a_field_of_a_derived_record() {
+    let colours = |other: &str| {
+        let source = format!(
+            r##"type Look = {{ paper: string, ink: string }}
+fn lookOf(name: string) -> Look = name == "loud" ? Look(paper="#000000", ink="#ffdd00") : Look(paper="#ffffff", ink={other})
+component App:
+  state theme = "plain"
+  derive look = lookOf(theme)
+  action swap:
+    theme = theme == "loud" ? "plain" : "loud"
+  view:
+    button "Swap" press=swap color=look.ink
+"##
+        );
+        let plan = contract::compile(&source).unwrap();
+        let plan = Plan::new(&plan);
+        plan.facts.derive_cache.set(true);
+        let ink = plan.bindings.iter().find(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::TextColor as u16
+        });
+        let mut found = Vec::new();
+        let scope = Scope::default().unprinted().typed_choices();
+        crate::expr::finite(&plan, ink.unwrap().expr, &scope, &mut |value| {
+            found.push(value.as_str().unwrap().to_owned());
+            Ok(String::new())
+        })
+        .map(|_| found)
+    };
+    assert_eq!(colours("\"#000000\"").unwrap(), ["#ffdd00", "#000000"]);
+    assert!(colours("name").unwrap_err().contains("literal arms"));
+}
+
+#[test]
 fn a_text_that_repeats_itself_stops_collecting_numeric_slots() {
     use crate::expr::finite_eval::Template;
     let mut text = Template::slot(entry("n".into(), true));

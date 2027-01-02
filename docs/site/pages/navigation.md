@@ -97,6 +97,39 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Win
 
 `follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
 
+## Give a full-screen stack a height
+
+Screens with `position="absolute" inset=0` add nothing to the height of `main`. If nothing else gives `main` a height, it is zero points tall, and so is a list with `flex=1` in one of its screens. On iOS the window is then blank, without even the title. `exact check` does not report this. Give `main` `height="100%"` so that the list fills the window below the header and scrolls.
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header requires="navigation-bar":
+            text "Library" role="heading"
+          list testId="books" listStyle="inset-grouped" flex=1:
+            section:
+              row:
+                text "The Secret Garden"
+```
+
+Without `position="absolute"`, a screen is as tall as its content and gives `main` that height. A list in it is then as tall as all its rows and does not scroll by itself. When the stack shares the window with other content, such as a tab bar, give the box around the screens the space that is left, as the `column` around the `outlet` in [A mail app](#a-mail-app) does.
+
+Save the example as `app.contract` and this test as `app.test.contract`, then run `exact test --target ios app.test.contract`.
+
+```contract-test
+test "the list has a positive height":
+  size 390x844
+  expect layout "books" height >= 1
+```
+
+To see the test fail, remove `height="100%"` from `main` and run it again. The list measures zero points tall. The test computes the layout without a device, so it does not show whether the title appears in the iOS navigation bar.
+
 ## What a header becomes
 
 Put a `header` first in the route's component, after an optional `head`. Give it one heading for the title. A header with only bar controls can omit the heading.
@@ -775,7 +808,7 @@ The links open `/repo/team/notes` and `/note?id=team%2Fnotes`. On the note page,
 
 A "Next" button on a page can change the page in place. Both of these leave the list under the new page:
 
-- `nav = replace(nav, path("message", id))` changes the page on top. Another `id` makes the page a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes. A change to only the query can [keep the visit](#change-a-filter-or-section).
+- `nav = replace(nav, path("message", id))` changes the page on top. Another `id` makes the page a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes. A change to only the query can [keep the visit](#change-a-filter-or-section). On the first screen of a stack, `replace` with another route changes nothing and says so in the browser's console or the log of `exact dev`. Use `reset` there, as for a row of tabs without `tab` routes.
 - `nav = go(back(nav), path("message", id))` takes the page away and opens another in one step. The page is a new visit even at the same address.
 
 On the web, neither adds an entry to the browser's history, and nor does `reset` in an action. The address changes in place, so the browser's Back button skips the page that was there. A `link` that `navigate=follow` handles does add an entry, even where the new page takes the place of the one on top, and Back returns to the page with the link.
