@@ -65,5 +65,5 @@ for (const engine of engines) for (const [form, source] of Object.entries(apps))
     expect(await text(page, 'saved')).toBe(shown(0));
     await press(page, 'Save');
     await settled('saved', 1);
-  }, [], {}, engine);
+  }, [], {}, engine === engines[0] ? undefined : engine);
 }

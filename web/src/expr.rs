@@ -44,7 +44,7 @@ pub(crate) use calls::{
     opcode, scalar_math, CallCheck,
 };
 pub(crate) use printer::{
-    action_arguments, can_refuse, conditional, event_arguments, fold_function, fold_values, join,
+    action_arguments, can_refuse, conditional, event_arguments, fold_function, fold_values,
     page_read, primitive, primitive_arity, print, request_expr, request_refusal,
 };
 use printer::{call, literal, merge_entries, optional_result};
@@ -66,7 +66,7 @@ pub(crate) enum Disposition {
 
 #[path = "expr_helpers.rs"]
 mod helpers;
-pub(crate) use helpers::{call_form, checked_concat, concat_fits, Helper, Helpers};
+pub(crate) use helpers::{call_form, checked_concat, concat_fits, join, Helper, Helpers};
 
 /// The names the rows and arms around an expression bind, outermost first,
 /// one frame a row or arm, as the runner pushes them (LoadItem, LoadIndex and
