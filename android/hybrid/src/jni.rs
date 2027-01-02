@@ -69,7 +69,7 @@ mod activities;
 mod app_http;
 #[cfg(exact_app_library)]
 mod app_library;
-#[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
+#[cfg(all(exact_app_library, exact_library_http))]
 mod app_library_http;
 #[cfg(all(
     exact_app_library,
@@ -205,6 +205,7 @@ union JValue {
     i: JInt,
     #[cfg(any(
         exact_app_http,
+        exact_library_http,
         exact_actor_sockets,
         exact_app_sockets,
         exact_app_timers,
@@ -250,6 +251,7 @@ const FN_GET_JAVA_VM: usize = 219;
 const FN_GET_STRING_REGION: usize = 220;
 #[cfg(any(
     exact_app_http,
+    exact_library_http,
     exact_actor_sockets,
     exact_app_sockets,
     feature = "uniform"

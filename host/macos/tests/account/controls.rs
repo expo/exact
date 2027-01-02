@@ -533,3 +533,40 @@ component Products:
         "{failure}"
     );
 }
+
+#[test]
+fn account_windows_link_a_package_stream() {
+    let app = account_app("controls");
+    let dir = app.path();
+    let manifest = dir.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["packages"] = serde_json::json!(["local/recorder"]);
+    fs::write(manifest, json.to_string()).unwrap();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry).unwrap()
+        .replace("  mutation login", "  resource caption = titles() when account.state == \"signed-in\" as shape string else empty()\n  mutation login")
+        .replace("text \"Alerts\"", "text caption");
+    fs::write(
+        entry,
+        format!("use titles from \"local/recorder\"\n{source}"),
+    )
+    .unwrap();
+    let module = dir.join("modules/recorder");
+    fs::create_dir_all(module.join("macos")).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  stream titles: string lossless(2)\n",
+    )
+    .unwrap();
+    fs::write(module.join("macos/Recorder.swift"), "").unwrap();
+    let (plan, map, _, account) = compile_mapped_app(None, dir, None).unwrap();
+    assert!(account.is_some());
+    crate::admit::check_build_plan(&plan, dir, &map, true, true, true).unwrap();
+    let presented = compile_presented_app(dir, None, true).unwrap();
+    let selected = presented.select(&mut MacosAppConfig::load(dir).unwrap(), true);
+    assert!(selected.archive_plan.app_modules);
+    assert!(emit_links(&selected)
+        .0
+        .contains("exact_origin_modules_publish("));
+}

@@ -834,6 +834,10 @@ fn archive_variant(
         (stage.origin, "-origin"),
         (stage.vectors, "-vectors"),
         (account.is_some_and(|a| a.app_modules), "-app-modules"),
+        (
+            account.is_some_and(|a| a.origin.account_module_streams),
+            "-module-streams",
+        ),
         (account.is_some_and(|a| a.update_plan), "-update-plan"),
         (account.is_some_and(|a| a.update_script), "-update-script"),
         (update_http, "-update-http"),
@@ -1134,6 +1138,7 @@ fn archive_variant(
             (clipboard, "exact-apple-session/clipboard-writer"),
             (app.account_gestures, "exact-apple-session/gestures"),
             (account.app_modules, "account-modules"),
+            (app.account_module_streams, "account-module-streams"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
             (account.uniform, origin_product::UNIFORM),
