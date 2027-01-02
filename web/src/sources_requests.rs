@@ -89,11 +89,18 @@ fn makes_dots(plan: &Plan, f: &exact_plan::FetchesRow) -> bool {
 /// The check of `exact_plan::resolves_away`, written after the expression of an address. It puts
 /// an address that the browser cannot parse in place of a refused one, so that the request fails
 /// on its own. A kept write looks for that address, as it would wait for a network.
-pub(crate) fn unmoved(plan: &Plan, f: &exact_plan::FetchesRow) -> &'static str {
-    pick(
-        makes_dots(plan, f),
-        r".replace(/^[^?]*\/[.]{1,2}([/?#].*|$)/,'//')",
-    )
+pub(crate) fn unmoved(plan: &Plan, f: &exact_plan::FetchesRow) -> String {
+    crate::resource::optional(makes_dots(plan, f), || {
+        let path = plan.str(f.url).split('?').next().unwrap_or_default();
+        match path.split('/').filter(|s| matches!(*s, "." | "..")).count() {
+            0 => r".replace(/^[^?]*\/[.]{1,2}([/?#].*|$)/,'//')".into(),
+            // The segments that the source itself declares stay.
+            own => format!(
+                r".replace(/^([^?]*?\/[.]{{1,2}}(?=[/?]|$)){{{}}}.*/,'//')",
+                own + 1
+            ),
+        }
+    })
 }
 
 pub(super) fn request_helpers(plan: &Plan) -> bool {

@@ -565,6 +565,8 @@ test('an argument cannot move a request to another path', async () => {
 source own(id: string) -> string:
   origin serving
   url "/api/{id}"
+source near(id: string) -> string:
+  url "https://shop.example/v1/./old/../near/{id}"
 source feed(server: string, id: string) -> string:
   url "{server}/feed/{id}"
   live
@@ -574,6 +576,7 @@ component App:
   state asked = ""
   resource item = shop.read(asked) when asked != "" as shape string else empty()
   resource mine = own(asked) when asked != "" as shape string else empty()
+  resource beside = near(asked) when asked != "" as shape string else empty()
   resource fed = feed("https://shop.example", asked) when asked != "" as shape string else empty()
   mutation dropped as shape string
   action edit(value: string):
@@ -589,6 +592,7 @@ component App:
       button "Drop" press=remove testId="drop"
       text (failed(item) ? "failed" : item) testId="item"
       text (failed(mine) ? "failed" : mine) testId="mine"
+      text (failed(beside) ? "failed" : beside) testId="beside"
       text (failed(fed) ? "failed" : fed) testId="fed"
       text (failed(dropped) ? "failed" : (match dropped { case some(v) => v, case none => "" })) testId="dropped"
 `);
@@ -601,14 +605,15 @@ component App:
       return route.fulfill({headers, json: pathname});
     });
     for (const [id, item] of [['..', null], ['.', null], ['...', '...'], ['../a', '..%2Fa']]) {
-      const path = '/v1/items/' + item, api = '/api/' + item, feed = '/feed/' + item, shown = {item: path, dropped: path, mine: api, fed: feed};
+      const path = '/v1/items/' + item, api = '/api/' + item, near = '/v1/near/' + item, feed = '/feed/' + item;
+      const shown = {item: path, dropped: path, mine: api, beside: near, fed: feed};
       sent.length = 0;
       await page.getByTestId('id').fill(id);
       await page.getByTestId('read').click();
       await page.getByTestId('drop').click();
       for (const [name, text] of Object.entries(shown)) await until(() => page.getByTestId(name).textContent(), item ? text : 'failed');
       // A live source asks again on its own.
-      expect([...new Set(sent)].toSorted(), id).toEqual(item ? ['DELETE ' + path, 'GET ' + api, 'GET ' + feed, 'GET ' + path] : []);
+      expect([...new Set(sent)].toSorted(), id).toEqual(item ? ['DELETE ' + path, 'GET ' + api, 'GET ' + feed, 'GET ' + path, 'GET ' + near] : []);
     }
   } finally {
     await browser?.close();
