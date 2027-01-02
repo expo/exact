@@ -113,6 +113,7 @@ extension SessionView: UIDropInteractionDelegate {
       item?.exit(interaction)
       return UIDropProposal(operation: .forbidden)
     }
+    item.point = interaction.view.map(session.location(in:))
     let path = localPath(interaction, session, item, scene)
     item.propose(path, on: self, root: interaction, scene: scene)
     return UIDropProposal(
@@ -139,6 +140,10 @@ extension SessionView: UIDropInteractionDelegate {
       let path = localPath(interaction, session, item, scene, drops: true)
       importFiles(self, session, item, path, scene)
       return
+    }
+    // The target of a release at a new point first hears the drag.
+    if let last = localItem(session)?.point, last != interaction.view.map(session.location(in:)) {
+      _ = dropInteraction(interaction, sessionDidUpdate: session)
     }
     performLocalDrop(session) { item, scene in
       self.localPath(interaction, session, item, scene, drops: true)

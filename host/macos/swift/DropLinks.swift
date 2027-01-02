@@ -18,6 +18,11 @@ extension SessionView {
     fileDrops.begin()
     guard !item.ended, let root = activePointerRoot(in: sender.draggingDestinationWindow)
     else { return [] }
+    // AppKit sends no update for a release at a new point. Its target first hears the drag.
+    if commit, let last = item.point, last != sender.draggingLocation {
+      _ = localLinkDrop(sender, commit: false)
+    }
+    item.point = sender.draggingLocation
     func leave() {
       if commit {
         item.end()?.finish()

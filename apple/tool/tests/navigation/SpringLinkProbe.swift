@@ -1,6 +1,8 @@
 import UIKit
 import UniformTypeIdentifiers
 
+func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}
+
 struct ExactSceneDragOffer {
   var moves: UInt32 = 0
   var drag_start: UInt32 = 0
@@ -791,6 +793,14 @@ enum Probe {
     host.dropInteraction(destination, performDrop: staleDeck)
     precondition(host.actions.isEmpty, "a replacement deck inherited the move")
     scene.published.generation -= 1
+    let moved = beginDrag()
+    precondition(host.dropInteraction(destination, sessionDidUpdate: moved).operation == .move)
+    scene.published.generation += 1
+    moved.point.x += 1
+    host.dropInteraction(destination, performDrop: moved)
+    precondition(host.actions == [.localdrop], "the deck at a new release point got no drop")
+    scene.published.generation -= 1
+    host.actions.removeAll()
     scene.offer?.moves = 0
     let cancelled = beginDrag()
     host.dragInteraction(lift, sessionDidMove: cancelled)
