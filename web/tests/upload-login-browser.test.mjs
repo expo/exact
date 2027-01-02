@@ -286,7 +286,11 @@ test('a resized photo is upright, private and within its limits', async () => {
         }
       };
       const crop = {x: 120, y: 0, width: 120, height: 160};
+      const address = URL.createObjectURL(photos.sideways);
+      const addressed = await resize(address);
+      URL.revokeObjectURL(address);
       return {
+        addressed,
         whole: await resize('sideways'),
         small: await resize('sideways', {maxSide: 160, maxBytes: 2500}),
         part: await resize('sideways', {crop}),
@@ -295,12 +299,13 @@ test('a resized photo is upright, private and within its limits', async () => {
           await resize('sideways', {maxBytes: 1}), await resize('sideways', {maxSide: 4097}),
           await resize('sideways', {quality: 1.1}), await resize('sideways', {maxBytes: 0}),
           await resize('sideways', {crop: {...crop, x: 121}}),
-          await resize('huge'), await resize('text'), await resize('absent'),
+          await resize('huge'), await resize('text'), await resize('absent'), await resize(address),
         ],
         files: temporary.size,
       };
     }, [...readFileSync('modules/packages/vision/tests/sideways.jpg')]);
-    const {whole, small, part, clear} = results;
+    const {whole, addressed, small, part, clear} = results;
+    expect(addressed).toEqual(whole);
     for (const copy of [whole, small, part, clear]) {
       expect(copy).toMatchObject({type: 'image/jpeg', honest: true, private: true});
     }
@@ -315,9 +320,9 @@ test('a resized photo is upright, private and within its limits', async () => {
     expect(clear).toMatchObject({w: 8, h: 8, corners: ['111', '111', '111', '111']});
     expect(results.failures).toEqual([
       'OperationError', 'invalidArgument', 'invalidArgument', 'invalidArgument', 'invalidArgument',
-      'InvalidStateError', 'InvalidStateError', 'NotFoundError',
+      'InvalidStateError', 'InvalidStateError', 'NotFoundError', 'NotFoundError',
     ]);
-    expect(results.files).toBe(4);
+    expect(results.files).toBe(5);
   });
 }, 30000);
 

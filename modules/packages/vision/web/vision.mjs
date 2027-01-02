@@ -97,7 +97,7 @@ export function implementation(context) {
       const app = await context.sources();
       file = await app?.__exactStoredFile?.(image);
     }
-    // The address of a file that `pickFiles` returned. One that was revoked cannot be read.
+    // `pickFiles`, `takePhoto` and `readImage` return such addresses. A revoked one cannot be read.
     if (!file && image.startsWith("blob:")) {
       file = await fetch(image).then(r => r.blob()).catch(() => undefined);
     }

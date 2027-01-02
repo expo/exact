@@ -105,6 +105,59 @@ component App
 }
 
 #[test]
+fn a_page_that_reads_pictures_by_address_may_connect_to_blobs() {
+    let temp = tempfile::tempdir().unwrap();
+    let (vision, clipboard) = ("@exact/vision", "@exact/clipboard");
+    let crop = "cropImage(image=photo, crop=VisionBox(x=0, y=0, width=1, height=1))";
+    let resize = "resizeImage(image=photo)";
+    for (package, names, shape, call, reads) in [
+        (vision, "cropImage, VisionBox", "string", crop, true),
+        (
+            vision,
+            "resizeImage, ResizedImage",
+            "ResizedImage",
+            resize,
+            true,
+        ),
+        (
+            clipboard,
+            "writeImage",
+            "unit",
+            "writeImage(source=photo)",
+            true,
+        ),
+        (
+            clipboard,
+            "readImage, ClipboardImage",
+            "ClipboardImage",
+            "readImage()",
+            false,
+        ),
+    ] {
+        let name = &call[..call.find('(').unwrap()];
+        let (app, out) = (temp.path().join(name), temp.path().join("site").join(name));
+        std::fs::create_dir(&app).unwrap();
+        let contract = format!(
+            "use {names} from \"{package}\"\n\ncomponent App:\n  state photo = \"\"\n  mutation done as shape {shape}\n  action run:\n    send done = {call}\n  view:\n    button \"Run\" press=run\n"
+        );
+        std::fs::write(app.join("app.contract"), contract).unwrap();
+        let manifest = serde_json::json!({
+            "app": {"id": "org.exact.fixture.blobs", "name": "Blobs"},
+            "packages": [package],
+            "grants": ["clipboard.read", "clipboard.write"],
+            "host": {"web": {"csp": {"connect-src": ["https://example.com"]}}},
+        });
+        std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let built = crate::build(&crate::tests::options(&app, &out));
+        let built = serde_json::to_string(&built).unwrap();
+        let policy = "connect-src 'self' https://example.com";
+        assert!(built.contains(policy), "{name}: {built}");
+        let blobs = built.contains(&format!("{policy} blob:"));
+        assert_eq!(blobs, reads, "{name}: {built}");
+    }
+}
+
+#[test]
 fn only_a_page_that_pastes_pictures_links_their_reader() {
     let temp = tempfile::tempdir().unwrap();
     let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
