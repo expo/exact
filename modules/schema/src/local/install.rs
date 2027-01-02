@@ -1,4 +1,7 @@
 //! Sources copied into the app by the module installer.
+
+use std::path::Path;
+
 /// The authored Windows provider implements the installed screen capture interface.
 pub fn check_display_fixture(schema: &crate::ModuleSchema) -> Result<(), String> {
     let (installed, _) = super::parse::read(
@@ -345,6 +348,10 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                     include_str!("install/speech-synthesis/Speech.kt").into(),
                 ),
                 (
+                    "android/AudioStatus.kt".into(),
+                    include_str!("install/speech-synthesis/AudioStatus.kt").into(),
+                ),
+                (
                     "android/AndroidManifest.xml".into(),
                     include_str!("install/speech-synthesis/AndroidManifest.xml").into(),
                 ),
@@ -502,12 +509,26 @@ pub fn group_files(manifest: &serde_json::Value) -> Result<Vec<(String, String)>
     .collect())
 }
 
-fn speech_stream(package: &str) -> Option<(&'static str, crate::Target, &'static str)> {
+/// Whether `app` has an earlier copy of `local/speech-synthesis`. Outside iOS its providers
+/// refuse `audioSession` with this text and have no `speechSynthesisAudioStatus`.
+pub fn speech_needs_ios(app: &Path) -> bool {
+    let module = app.join("modules/speech-synthesis");
+    ["apple/Provider.swift", "android/Speech.kt", "web/index.mjs"]
+        .iter()
+        .filter_map(|file| std::fs::read_to_string(module.join(file)).ok())
+        .any(|text| text.contains("Omit audioSession outside iOS."))
+}
+
+/// A stream that only one host provides, and what to do on the others.
+fn one_host_stream(
+    app: &Path,
+    package: &str,
+) -> Option<(&'static str, crate::Target, &'static str)> {
     match package {
-        "local/speech-synthesis" => Some((
+        "local/speech-synthesis" if speech_needs_ios(app) => Some((
             "speechSynthesisAudioStatus",
             crate::Target::Ios,
-            "Offer manual playback instead.",
+            "This copy of the module has it only on iOS. Take the module out of `packages`, move modules/speech-synthesis aside and install it again.",
         )),
         "local/speech" => Some((
             "microphoneTranscript",
@@ -550,8 +571,8 @@ fn apple_calls(
 }
 
 /// The adapter and the release record must agree on which calls the provider implements.
-pub(super) fn select_provider(schema: &mut crate::ModuleSchema, target: crate::Target) {
-    if let Some((name, host, _)) = speech_stream(&schema.package_id) {
+pub(super) fn select_provider(app: &Path, schema: &mut crate::ModuleSchema, target: crate::Target) {
+    if let Some((name, host, _)) = one_host_stream(app, &schema.package_id) {
         if target != host {
             schema.streams.retain(|s| s.name != name);
         }
@@ -581,9 +602,9 @@ fn add_slice(schema: &mut crate::ModuleSchema, name: &str) {
 }
 
 /// Keep the full interface for Contract and refuse only the unsupported slice.
-pub(super) fn restrict_declaration(schema: &mut crate::ModuleSchema) {
+pub(super) fn restrict_declaration(app: &Path, schema: &mut crate::ModuleSchema) {
     use crate::Target;
-    if let Some((name, host, remedy)) = speech_stream(&schema.package_id) {
+    if let Some((name, host, remedy)) = one_host_stream(app, &schema.package_id) {
         let Some(status) = schema.streams.iter_mut().find(|s| s.name == name) else {
             return;
         };

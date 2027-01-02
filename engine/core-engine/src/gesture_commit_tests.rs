@@ -773,3 +773,25 @@ fn only_capture_listeners_carry_the_capture_bit() {
     });
     assert_eq!(downs, [2, 0, 0]);
 }
+
+#[test]
+fn pan_updates_require_a_clause_and_cancellation_flag() {
+    assert!(
+        parse_core_gesture_commit(NativeEvent::PanUpdate, "0,0,-0,-0", [0.; 2], [false; 3])
+            .is_some()
+    );
+    for value in [
+        "1,2",
+        "1,2,3",
+        "1,2,-1,0",
+        "1,2,0.5,0",
+        "0,0,4294967296,0",
+        "1,2,0,2",
+        "1e80,0,1,1",
+    ] {
+        assert!(
+            parse_core_gesture_commit(NativeEvent::PanUpdate, value, [0.; 2], [false; 3]).is_none(),
+            "{value}"
+        );
+    }
+}

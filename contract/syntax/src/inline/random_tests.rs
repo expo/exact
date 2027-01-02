@@ -366,6 +366,93 @@ fn a_shared_derive_is_evaluated_exactly_where_its_readers_evaluated_it() {
     );
 }
 
+/// A link runs where something reads it, as the derive did, and a value that stands outside the
+/// view holds its links without running one that it skips.
+#[test]
+fn a_link_is_evaluated_exactly_where_its_readers_evaluated_the_derive() {
+    let mut rng = Rng(0x3c6e_f372_fe94_f82b);
+    let (mut links, mut closed, mut refused, mut traps) = (0, 0, 0, 0);
+    for _ in 0..3_000 {
+        let derives = 2 + rng.below(6) as usize;
+        let src = derive_source(&mut rng, derives);
+        let file = crate::parse(&src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+        let mut c = file.components[0].clone();
+        let authored: BTreeMap<String, Expr> = (c.derives.iter())
+            .map(|d| (d.name.clone(), d.expr.clone()))
+            .collect();
+        let (depth, nodes) = (2 + rng.below(3) as usize, 4 + rng.below(12) as usize);
+        for outside in [false, true] {
+            if outside {
+                // A state stands for every reader outside the view.
+                let mut state = c.derives[rng.below(derives as u64) as usize].clone();
+                state.expr = Expr::Ident(state.name, Span::default());
+                state.name = "kept".into();
+                c.states.push(state);
+            }
+            let resolved = match super::derives::links::link(&c, depth, nodes) {
+                Ok(resolved) => resolved,
+                Err(e) => {
+                    assert!(
+                        outside && e.message.contains("under a condition"),
+                        "{e}\n{src}"
+                    );
+                    refused += 1;
+                    continue;
+                }
+            };
+            let bodies: BTreeMap<String, Expr> = (resolved.links.iter())
+                .map(|link| (link.derive.name.clone(), link.value.clone()))
+                .collect();
+            links += bodies.len();
+            closed += resolved.outside.len();
+            let view = resolved.view.iter().map(|read| (read, &bodies));
+            let none = BTreeMap::new();
+            let outside = resolved.outside.iter().map(|read| (read, &none));
+            for ((derive, expr), bodies) in view.chain(outside) {
+                for p in [0.0, 1.0, 2.0] {
+                    for o in [V::Opt(None), V::Opt(Some(Box::new(V::Num(1.0))))] {
+                        let env =
+                            BTreeMap::from([("p".to_owned(), V::Num(p)), ("o".to_owned(), o)]);
+                        let expected = run(&derive.expr, &env, &authored);
+                        let now = run(expr, &env, bodies);
+                        assert_eq!(
+                            now, expected,
+                            "\n{src}\n`{}` became {expr:?} with {bodies:?}",
+                            derive.name
+                        );
+                        traps += u32::from(expected.is_err());
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        links > 3_000 && closed > 1_000 && refused > 100 && traps > 500,
+        "{links} links, {closed} closed, {refused} refused, {traps} traps"
+    );
+}
+
+/// `i` is so deep that what it reads, `d`, becomes a link after `k` was placed. What `j` reads
+/// through `k` then ends at `d`.
+#[test]
+fn a_late_link_leaves_no_unread_binding() {
+    let deep = |last: &str| "1 + (".repeat(60) + last + &")".repeat(60);
+    let (m, i) = (deep("p"), deep("m + d"));
+    let source = format!("component A(p: number):\n  derive q = p * 2 + 1\n  derive d = q + q\n  derive k = d + 1\n  derive m = {m}\n  derive i = {i}\n  derive j = k + k\n  view:\n    text `${{i}} ${{j}}`\n");
+    let file = crate::parse(&source).unwrap();
+    let resolved = super::derives::links::link(&file.components[0], 1_000, 10_000).unwrap();
+    assert!(resolved.links.iter().any(|link| link.derive.name == "d"));
+    let (_, j) = (resolved.view.iter().find(|(d, _)| d.name == "j")).unwrap();
+    for e in j.walk() {
+        if let Expr::Let { name, body, .. } = e {
+            let read = body
+                .walk()
+                .any(|e| matches!(e, Expr::Ident(n, _) if n == name));
+            assert!(read, "`{name}` in {j:?}");
+        }
+    }
+}
+
 /// What one component of a chain derives from the record `r` and provides to the next: one of
 /// `derives` a name, and a record that an update, a condition or a `match` can surround.
 fn provider(rng: &mut Rng) -> (Vec<String>, String) {

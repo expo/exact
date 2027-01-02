@@ -167,7 +167,7 @@ func checkAudioStatus() async {
     do {
       var first = module.speechSynthesisAudioStatus(context: CallContext()).makeAsyncIterator()
       expect(await first.next(), true, false)
-      session.outputVolume = 0.01
+      session.outputVolume = 0.002
       expect(await first.next(), false, false)
       session.secondaryAudioShouldBeSilencedHint = true
       NotificationCenter.default.post(
@@ -183,7 +183,7 @@ func checkAudioStatus() async {
       precondition(tokens.count == 4)
       second = module.speechSynthesisAudioStatus(context: CallContext()).makeAsyncIterator()
       expect(await second.next(), false, true)
-      session.outputVolume = 0
+      session.outputVolume = 0.001
       expect(await first.next(), true, true)
       expect(await second.next(), true, true)
     }
@@ -399,15 +399,6 @@ struct ReadAlong {
   }
 
   @MainActor static func audioRefusals() async throws {
-    let module = SpeechSynthesisModule()
-    for policy in [SpeechAudioSession.ambient, .voicePrompt] {
-      do {
-        _ = try await module.speak(context: CallContext(), args: .init(audioSession: policy))
-        fatalError("macOS accepted \(policy)")
-      } catch ModuleCallError.invalidArgument(field: "audioSession", detail: _) {}
-    }
-    module.destroy()
-
     let reader = SpeechReader()
     let voice = reader.output
     let busy = ModuleCallError.busy(resource: "audioSession")

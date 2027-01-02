@@ -399,6 +399,15 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
 fn gesture_error(value: &Expr, choice: bool) -> Option<exact_motion::gesture::GestureError> {
     match value {
         Expr::Str(text, _) if choice && text.is_empty() => None,
+        Expr::Str(text, _)
+            if text
+                .trim_end()
+                .ends_with(exact_motion::gesture::dsl::PAN_UPDATES) =>
+        {
+            Some(exact_motion::gesture::GestureError::InvalidSpec(
+                "put `panupdate=action` beside `gesture` on the element",
+            ))
+        }
         Expr::Str(text, _) => exact_motion::gesture::parse_gesture_dsl(text).err(),
         Expr::Ternary(_, yes, no, _)
         | Expr::Match {
@@ -1192,11 +1201,24 @@ impl Lowerer<'_> {
                 });
             }
         }
-        if gesture_ok {
-            if let Some(g) = gesture_attr {
-                words.push(g);
+        let mut observed;
+        let mut gesture = gesture_attr.filter(|_| gesture_ok);
+        if let Some(listener) = attrs.iter().find(|a| a.name == "panupdate") {
+            if let Some(g) = gesture.filter(|_| literal && !layout_pan) {
+                observed = g.clone();
+                if let Expr::Str(spec, _) = &mut observed.value {
+                    spec.push_str(exact_motion::gesture::dsl::PAN_UPDATES);
+                }
+                gesture = Some(&observed);
+            } else if gesture_ok || gesture_attr.is_none() {
+                self.errors.push(LowerError {
+                    id: "lower-gesture-handler",
+                    message: "`panupdate` needs a literal `gesture` with a pan clause. Remove the layout `pan` handler.".into(),
+                    span: listener.span,
+                });
             }
         }
+        words.extend(gesture);
         words.extend(hint_size.as_ref());
         let choices = attrs
             .iter()

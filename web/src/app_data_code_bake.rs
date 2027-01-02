@@ -171,6 +171,69 @@ fn route_reached_ids(plan: &web_plan::Plan, url: &str) -> BTreeSet<u32> {
     crate::page_data::reached_resource_ids(plan, arms)
 }
 
+/// Whether an app can write `render=build` on the route that shows the node `site` to fix the
+/// answer of `resource`, which then comes from compiled app code.
+pub(crate) fn a_route_fixes(
+    plan: &web_plan::Plan,
+    app: &Path,
+    site: usize,
+    resource: exact_plan::StrId,
+) -> bool {
+    // No route of a client shell can be built ahead.
+    if plan.facts.route_options.client_shell {
+        return false;
+    }
+    let Some(id) = plan.resources.iter().position(|row| row.name == resource) else {
+        return false;
+    };
+    let source = plan.str(plan.resources[id].source);
+    let host = exact_library_build::Host::Web;
+    let compiled: BTreeSet<String> =
+        exact_library_build::check_all_sources(app, host, &[source.to_owned()])
+            .into_iter()
+            .flatten()
+            .flat_map(|(_, names)| names)
+            .collect();
+    // A page that is built ahead cannot run an `app.ts` that calls compiled functions.
+    let direct = exact_js_ts_build::calls::imports_direct(app);
+    let runs = |id: u32| {
+        let source = plan.str(plan.resources[id as usize].source);
+        !direct || compiled.contains(source) || !super::app_source(plan, source)
+    };
+    // Each tab keeps its pages open, so another route can read the resource too.
+    let arms = plan.lexical_arms(plan.node(exact_plan::NodesId(site as u32)).arm);
+    let shown = crate::route_results::guarded_route(plan, &arms);
+    let buildable = |index: usize, route: &exact_plan::RoutesRow| {
+        !plan.str(route.pattern).contains([':', '*'])
+            && !(plan.route_guards.iter()).any(|guard| guard.route.0 as usize == index)
+    };
+    // Under another condition the rows can belong to any route, so each must allow it.
+    let conditional =
+        (arms.iter()).any(|&(_, region)| plan.region(region).kind != exact_plan::RegionKind::Each);
+    let mut routes = plan.routes.iter().enumerate();
+    if shown.is_none()
+        && conditional
+        && routes.any(|(index, route)| !route.notfound && !buildable(index, &route))
+    {
+        return false;
+    }
+    compiled.contains(source)
+        && resource_steps(plan)
+            .is_ok_and(|reads| fixable_resources(plan, &reads, &BTreeSet::from([source]))[id])
+        && plan.routes.iter().enumerate().any(|(index, route)| {
+            let pattern = plan.str(route.pattern);
+            if shown.is_some_and(|name| name != route.name)
+                || route.render == RenderPolicy::Build
+                || route.notfound
+                || !buildable(index, &route)
+            {
+                return false;
+            }
+            let reached = route_reached_ids(plan, pattern);
+            reached.contains(&(id as u32)) && reached.into_iter().all(runs)
+        })
+}
+
 enum EvalOutcome {
     Folded(Plan),
     Impure(BakeError),
