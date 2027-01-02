@@ -61,7 +61,7 @@ pub(super) fn stage(
         // The session saves the window's `restore` values for this subject (`local_calls.rs`).
         let prefix = if name == "exactAccount" && plan.has_restoration_state() {
             "                out.text(result.subject)\n"
-        } else if actor && matches!(name, "exactSignIn" | "exactSignOut") {
+        } else if actor && name != "exactAccount" {
             "                out.boolean(result.ok)\n"
         } else {
             ""

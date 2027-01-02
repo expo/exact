@@ -582,7 +582,7 @@ impl Session {
             .find(|&(node, generation)| self.engine.node_generation(node) == Some(generation))
     }
 
-    // A navigation reset retries reads. Sign-out must not reopen them with the old subject.
+    // A navigation reset retries reads. A login change must not reopen them with the old subject.
     fn end_account_client(&mut self) {
         #[cfg(feature = "data-actor")]
         if let Some(actor) = &mut self.data_actor {
