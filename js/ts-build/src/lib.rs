@@ -613,7 +613,7 @@ fn build_staged(
         if !publication.actor() {
             return Err(BuildError::new(
                 "contract-ts-admission",
-                "Use `exact:fetch` inside a dataActor source, in a Linux app, a standalone Android app or a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
+                "Use `exact:fetch` inside a dataActor source, in a Linux app, a standalone Android app or a standalone Apple app. For a complete response in a mutation, import `exact:http`.",
             ));
         }
         fs::write(
@@ -1082,7 +1082,7 @@ fn bundle(
     let mut kept = out.exports.clone();
     kept.retain(|name| {
         req.entry_file != "app.ts"
-            || !WEB_EXPORTS.contains(&name.as_str())
+            || (!WEB_EXPORTS.contains(&name.as_str()) && !public_env.omitted_exports.contains(name))
             || req.expected_sources.contains(name)
     });
     if kept.len() < out.exports.len() {

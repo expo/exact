@@ -143,7 +143,7 @@ pub(super) fn lower_ops(
     // recursively lowering the body of an uncached derive.
     let mut remaining = ops.iter().enumerate().peekable();
     'ops: while let Some((at, i)) = remaining.next() {
-        scope.spend(stack.last().map_or(0, |e| e.js.len()))?;
+        scope.spend(stack.last().map_or(0, Entry::longest))?;
         let mut consumed = None;
         let mut close_branches = || -> Checked<()> {
             loop {
@@ -365,6 +365,9 @@ pub(super) fn lower_ops(
         if let Some(last) = consumed {
             while remaining.next_if(|(_, op)| op.pc <= last).is_some() {}
             continue;
+        }
+        if stack.last().is_some_and(|value| scope.shortens(value)) {
+            scope.shorten(stack.last_mut().unwrap());
         }
         // An inline wrapper can start at the same instruction as its first call.
         while let Some(shared) = fns::Call::at(plan, &mut calls, i.pc) {
@@ -769,7 +772,7 @@ pub(super) fn lower_ops(
                         })
                     {
                         let left = pop(&mut stack)?;
-                        stack.push(left.project(plan, 0));
+                        stack.push(left.project(plan, scope, 0)?);
                         return Ok(values.into_iter().next());
                     }
                     if i.op == Opcode::Record
@@ -834,6 +837,7 @@ pub(super) fn lower_ops(
                 Opcode::Send => {
                     effects::send(
                         plan,
+                        code,
                         (ops, at),
                         &mut stack,
                         send_key.take(),
@@ -1033,13 +1037,20 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Field if std::mem::take(&mut projected_record) => None,
                 Opcode::Field => {
-                    let record = pop(&mut stack)?;
+                    let mut record = pop(&mut stack)?;
+                    // An inlined component can forward a record through several
+                    // arm-owned derives. Keep the read, but inspect its fields.
+                    if scope.string_choices && scope.optional_style {
+                        while record.lazy_derive.is_some() {
+                            finite_eval::unfold(plan, &mut record, scope, traps)?;
+                        }
+                    }
                     if record.failure && id == 1 && !crate::resource::sources::has_messages(plan) {
                         return Err("the page has no message for this failure".into());
                     }
                     let known = (record.value.is_some() || scope.credential_alternatives.is_some())
                         .then(|| alternatives::field(&record, id as usize));
-                    let printed = record.project(plan, id);
+                    let printed = record.project(plan, scope, id)?;
                     Some(match known {
                         Some(value) => alternatives::attach(printed, value),
                         None => printed,

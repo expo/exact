@@ -126,7 +126,7 @@ declaration = use | type | enum | fn | data
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
             | app | routes | component | store | members | assert | preview ;
-members     = "members" NAME block(member) ;
+members     = "members" NAME block( member | provision ) ;
 ```
 
 To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component.
@@ -764,7 +764,7 @@ section    = "props" block( param [ "=" expr ] NL )
            | "event" NAME "(" [ action-param { "," action-param } [ "," ] ] ")" NL
            | "bind" NAME "=" NAME NL
            | "slot" ( [ NAME ] NL | block( NAME [ "=" expr ] NL ) )
-           | "provide" block( NAME [ "=" expr ] NL )
+           | provision
            | "collect" block( NAME ":" "bool" "=" "any" NL )
            | "report" block( NAME "=" expr NL )
            | "inject" block( NAME ":" type-expr [ "=" expr ] NL )
@@ -774,15 +774,19 @@ section    = "props" block( param [ "=" expr ] NL )
            | "chrome" block( chrome-row NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
            | "params" block( NAME ":" NAME "=" STRING { NAME "=" ( STRING | NUMBER ) } NL )
+           | tool | store-use
            | "members" STRING NL
            | "requires" expr NL
            | ( "always" | "after" | "never" ) ...
            | "view" block( node ) ;
+provision  = "provide" block( NAME [ "=" expr ] NL ) ;
 frag-param = NAME [ ":" type-expr ] ;
 chrome-row = ( "title" | "tab-bar" | "bar" ) "=" expr | "scroll-edge" "=" "primary" ;
 member     = state | derive | query | resource | mutation
-           | task | sequence | tool | action | store-use ;
+           | task | sequence | action ;
 ```
+
+A component can have one [`provide:` section](contract.md#provide-and-inject) in its own body and one in each `members` block. All these sections supply one set of names to the component’s view. A duplicate name across files points to both entries (`contract-members-duplicate`). A second section in the same block is refused (`syntax-duplicate-declaration`).
 
 ### Props, events and slots
 
@@ -961,7 +965,7 @@ component App:
 | --- | --- |
 | `when cond` | Asks only while the condition is true. |
 | `with a, b` | Passes these values as further arguments. A change asks again even at the same address. While the same request shows as pending, it finishes first. One or more changes during that read trigger one more read with the latest values. A change replaces a quiet poll immediately. |
-| `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
+| `for x in xs key=x` | One request per item. Answers follow the order of `xs`. Until an item has a successful reply, its place holds the result type’s default value, even if the request fails. For a record, that means an empty record. This form excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
 | `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or [the answer of a second source](contract.md#show-another-source-until-the-first-answer). |
 | `keep` | Keeps the last answer for the next launch, to show while a new one is on its way and without a connection. A `when` that turns false takes it off the screen, as without `keep`. The paragraphs below the table say where this works and what deletes the answer. |
@@ -1444,6 +1448,24 @@ Both sides of an operator need compatible types (`type-operand`), and the branch
 
 `where` narrows a type. A `number where -10..10` is a number from -10 to 10, and a `string where !isEmpty` or `T[] where !isEmpty` has at least one character or item. The compiler must be able to prove the condition (`type-refinement-unproved`). For example, `max(0, min(10, n))` keeps `n` in range.
 
+When an action parameter has a `where`, supply every argument so the compiler can check the call. An event, a callback passed through a prop or `provide:`, or a mutation reply can supply any value of its type. Give it an action that checks the value first. Here the field can be empty while the saved name stays nonempty.
+
+```contract
+component App:
+  state draft = "Oak"
+  state name: string where !isEmpty = "Oak"
+  action save(value: string where !isEmpty):
+    name = value
+  action edit(value: string):
+    draft = value
+    if value != "":
+      save(value)
+  view:
+    column:
+      input value=draft input=edit aria-label="Name"
+      text name
+```
+
 ### Forms from JavaScript and Exact 2
 
 | Not Contract | Write |
@@ -1482,14 +1504,16 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | --- | --- |
 | `persist`, `restore`, `tool`, `sequence`, list `resource … for …` | The root component (`type-persist-child`, `tool-root`, `type-child-resource`, `syntax-child-request-place`). Host-owned resources other than device facts (`exactViewport`, `exactPage`, `exactTime`) are also root-only or on a route screen rendered only through `outlet`. |
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
-| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). A screen drawn by `outlet` or by a direct `for e in stack(nav) key=e.id` can own one read per visit. In an explicit loop, use a router without tabs or guards. Mount the child throughout an `if` or `elif` arm that tests only route names, such as `e.name == "search" \|\| e.name == "pick"`. Earlier arms must test other route names. Each visit sees its own answer, `pending` and `failed`. On a route screen, the arguments and `when` can read the visit’s own state and the values and status of resources declared earlier on that screen. A screen resource cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
+| A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). A single [call with `key=`](contract.md#start-a-component-again-for-each-record) can own it at a fixed place or under `if` or view `match` arms. An option `match` arm cannot own it (`syntax-child-request-place`). A screen drawn by `outlet` or by a direct `for e in stack(nav) key=e.id` can own one read per visit. In an explicit loop, use a router without tabs or guards. Mount the child throughout an `if` or `elif` arm that tests only route names, such as `e.name == "search" \|\| e.name == "pick"`. Earlier arms must test other route names. Each visit sees its own answer, `pending` and `failed`. On a route screen, the arguments and `when` can read the visit’s own state and the values and status of resources declared earlier on that screen. A screen resource cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
 | A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list, or a non-virtualized one with `listStyle="none"`, accepts the call directly. If the non-virtualized list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux, Windows and the web, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. The same rule applies to a child that supplies the page element. Outside a tab panel, a child inside that element needs its own state and a component frame, which cannot hold a mutation or a data resource. On tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. A resource passed directly through a prop or an injection keeps its owner. A computed value cannot be refreshed. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
 
-In a keyed `for` row or with `key=`, a child that owns a task cannot also own a mutation or a data resource (`syntax-child-request-place`).
+A call with `key=` outside loops, tab panels, route screens and other keyed calls can own a read, mutation and timer together. The read and its `when` can use state held for the whole call, including in a child that stays mounted with it. They can also use the status of a read declared above it, as in `when !pending(note)`, but not its answer. The key and enclosing conditions must be available at the root. Keep arm bindings out of the request. The [row rules](#a-read-per-keyed-row) for placeholders, `with`, `pages` and `keep` apply.
+
+Inside a `for` row, a child that owns a task cannot also own a mutation or a data resource (`syntax-child-request-place`).
 
 If a child cannot own a request or task, declare it in the root and pass the value or action as a prop.
 
@@ -1842,7 +1866,7 @@ component App:
 
 On iOS, macOS, Android, Linux and Windows, `pathLength` takes a literal above 0. On the web it can also follow state. [Animate a drawing](motion.md#animate-a-drawing) shows a ring and a line that fill up.
 
-Outside the web, a `path`, `polygon` or `polyline` whose `d` or `points` follows state can have up to 2,048 segments. Moves and closes count. The text and the encoded outline must each fit in 64 KiB. A shape that exceeds either limit draws nothing. On iOS, Android and macOS, the development log names the shape, its `testId` if set, and the limit it exceeded. Split a long drawing into several shapes.
+Outside the web, a `path`, `polygon` or `polyline` whose `d` or `points` follows state can have up to 16,384 segments. Moves and closes count. The text and the encoded outline must each fit in 512 KiB. A shape that exceeds either limit draws nothing. On iOS, Android and macOS, the development log names the shape, its `testId` if set, and the limit it exceeded. Split a long drawing into several shapes.
 
 Outside the web, a shape whose `d` or dashes follow state gets at most 1,000 dashes and gaps. With `stroke-dasharray="6 4"` that is an outline 5,000 units long. A stroke that needs more is drawn solid, and the log says so. Use longer dashes, or leave out the part of the outline that is out of sight. `exact check` refuses such a list on a shape that never changes.
 
@@ -3326,7 +3350,7 @@ On Android, only a file input opens while it has `display="none"`.
 | --- | --- | --- |
 | `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. A macOS frame accepts posts only for a document of the app. iOS refuses `postMessage` to an `iframe` even with `allow-scripts`. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
-| `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. macOS and Linux always answer `"unavailable"`. | Web, iOS, Android, macOS and Linux in an app that mounts a game. On Linux the toolchain provides the game |
+| `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. macOS and Linux always answer `"unavailable"`. | Web, iOS, Android, macOS and Linux in an app that mounts a game |
 | `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model, or [a `.glb` that a person chose](../../@main/game/guide/WEB.md#take-a-glb-that-a-person-chooses), into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. On all of them, `shape LoadedModel` also [lists the model's animations](../../@main/game/guide/WEB.md#offer-the-animations-of-a-model). | Web and [iOS, macOS, Android and Linux](../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer) in an app that mounts a game. On Linux the game is the provided `exact-game-animated-preview`. Native hosts take a converted bundle at a direct HTTPS URL. On iOS and macOS, build without an origin collection. Apple games with the `glb` feature can also download a self-contained GLB. Only the web accepts a file chosen on the page. |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows, Linux, iOS and macOS. On iOS and macOS the frame starts again at its declared source. Android takes `reload(id)` only. |
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |

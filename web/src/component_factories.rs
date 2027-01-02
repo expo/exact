@@ -358,8 +358,8 @@ pub(crate) fn prop_tint(
     let Some((Opcode::LoadDerive, prop)) = crate::bindings::stops::direct_read(plan, b.expr) else {
         return Ok(None);
     };
-    if !(start..start + len).contains(&prop)
-        || plan.type_(plan.derive(DerivesId(prop)).ty).kind != TypeKind::String
+    let ty = plan.type_(plan.derive(DerivesId(prop)).ty);
+    if !(start..start + len).contains(&prop) || ty.kind != TypeKind::String || !ty.fields.is_empty()
     {
         return Ok(None);
     }
@@ -837,9 +837,9 @@ pub(crate) fn emit_use_call(
                     pitch = pitch.or(window.call_pitch());
                     measured |= window.measured;
                 }
-                if measured && plan.keyed_fills().contains(&u.def) {
-                    // An edge action on a sibling can redraw the call during a jump
-                    // to the last row. Keep the rows until their inputs change.
+                if measured {
+                    // The call makes a fresh slot function even when its rows have not changed.
+                    // Keep the array in the caller, where only the fill's inputs can change it.
                     slot_body = crate::bindings::kept_children(
                         plan,
                         &format!("'w{id}'"),
