@@ -18,9 +18,15 @@ use exact_core_regions::template::{
 use exact_plan::{strings::MAX_STRING, NodesId};
 
 mod choice_position;
-#[cfg(any(test, feature = "choice-rows"))]
+#[cfg(any(test, exact_choice_keys, feature = "choice-rows"))]
 mod choices;
-#[cfg(any(test, exact_list_selection, exact_list_text, feature = "choice-rows"))]
+#[cfg(any(
+    test,
+    exact_list_selection,
+    exact_list_text,
+    exact_choice_keys,
+    feature = "choice-rows"
+))]
 mod evaluate;
 mod feedback;
 pub(crate) use feedback::WindowReader;
@@ -28,7 +34,7 @@ pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
 mod invalidation;
-#[cfg(any(test, feature = "choice-rows"))]
+#[cfg(any(test, exact_choice_keys, feature = "choice-rows"))]
 pub use choices::{RowItem, BOUNDARIES, OFF};
 pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
@@ -1136,9 +1142,9 @@ impl List {
         Ok((keys, visits))
     }
     fn children(&mut self) -> Result<Vec<Child>, Trap> {
-        self.window_children().map(|(children, _)| children)
+        self.window_children(false).map(|(children, _)| children)
     }
-    fn window_children(&mut self) -> Result<(Vec<Child>, [Range<usize>; 4]), Trap> {
+    fn window_children(&mut self, scrolled: bool) -> Result<(Vec<Child>, [Range<usize>; 4]), Trap> {
         let index = self.index.borrow();
         if index.total_height() * 64. > f64::from(i32::MAX) {
             return Err(
@@ -1154,6 +1160,9 @@ impl List {
             None => (vec![initial.clone()], [initial, 0..0, 0..0, 0..0]),
             Some((port, ..)) => {
                 let mut window = self.row_window(&index, port).map_err(corrupt)?;
+                if scrolled {
+                    self.fit_window(&index, &mut window, port);
+                }
                 if let Some(row) = self.passed.filter(|_| tall::ROWS) {
                     index.cover(&mut window, row..row + 1);
                 }

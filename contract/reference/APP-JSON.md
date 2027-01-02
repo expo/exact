@@ -187,7 +187,7 @@ Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures an
 
 [Widgets](#iphone-widgets) on iOS, macOS and Android, [Live Activities](../../modules/BUILTINS.md#show-a-live-activity) on iOS and Android, and the [Apple Watch app](#an-apple-watch-app) also keep the platform's drawing. They look the same with either value of `renderer`.
 
-Text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans.
+Text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra Flat Narrow, code in Exchequer Mono Narrow, and the rest in Explain Flat Narrow, with italics in Explain Sans.
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
@@ -1325,7 +1325,7 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 | `net.fetch https://*.example.com` | `*` as the leftmost label of a domain with at least two labels | `fetch` to every host strictly under the domain. |
 | `net.fetch https:` | A scheme alone | `fetch` to every origin of the scheme. |
 | `net.fetch local-network` | The word `local-network` | `fetch` to devices on the local network. From `app.ts`, [also in plain HTTP](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network). For [compiled code](../../docs/site/pages/rust.md#send-a-request) such as `app.rs`, write it under `grants` in `app.json`. On Android, it then opens plain HTTP for the whole app. |
-| `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | Allows a [declared WebSocket stream](docs/recipes/socket-ticket.md) on the web, iOS, macOS, Android, Linux and Windows. In `app.ts`, allows the [`WebSocket` of a session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls). For these two, use `ws:` only for loopback in a development build, and not on Android. For the [WebSockets of compiled code](../../docs/site/pages/rust.md#websockets) such as `app.rs`, write the grant under `grants` in `app.json`. |
+| `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | For a [declared WebSocket stream](docs/recipes/socket-ticket.md) on any of the six hosts or a [socket in compiled code](../../docs/site/pages/rust.md#websockets), put the grant in `app.json` under `grants`. Declared streams require `wss:` except on loopback in development, and always require it on Android. For a [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls), declare the grant in `app.ts`. An [Android actor](../../docs/site/pages/typescript.md#keep-a-client-on-android) can use `ws://127.0.0.1:8787` in development. In Android, iOS and macOS releases, grant the actor only `wss:` origins. |
 | `net.dns-sd _wled._tcp` | A DNS-SD service type | Discovering that service on the local network. |
 | `net.listen unix:/tmp/app` | `unix:` or `unix:<absolute path prefix>` | Listening on a Unix domain socket with `exactListen` on desktop hosts. |
 | `fs.read app:/`, `fs.write doc:/` | An absolute path, `app:/`, `doc:/`, `home:/<folder>` or, for `fs.read` only, `bundle:/` (JSON-quote a path with spaces) | Reading or writing files under the path. `home:/` needs a folder under it. |
@@ -1845,7 +1845,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_entries` | list of paths | Paths to pre-render beyond `/`. |
 | `web_closure_limit` | integer from 1 to 4096 | The most URLs the build pre-renders as cold documents. Default: 512. |
 | `web_drawers` | object | Canvas 2D drawers by name, each `{ wasm, memory_pages }`: a WebAssembly file inside the app and its fixed memory, 1 to 65536 pages. |
-| `web_image_templates` | map of names to paths | Sized SVG and PNG files under `assets/` for images that take a tint. See [local images](../../web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists). |
+| `web_image_templates` | map of names to paths | Names for sized SVG and PNG files under `assets/`, for an image whose name comes from data. An image with a tint can name its file itself. See [local images](../../web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists). |
 | `web_live_markdown` | boolean | Render changing Markdown documents and keyed resource rows with the shared Rust reader. |
 | `web_module_preload` | list of imports | Lazy imports of a bundled `app.ts`, such as `"./src/editor"`, to [download once the page is idle](../../web/DATA.md#download-a-lazy-import-early). |
 | `web_mounted_references` | boolean | Resolve dynamic ID references against unique targets in the mounted app. |

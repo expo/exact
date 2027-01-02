@@ -190,7 +190,7 @@ than the beta still needs that reason answered.
 - **`@exact/language-model`** (LLP 1133.016). The owner waiver of 2026-12-23 releases on-device availability and one cancellable foreground prompt on iOS, macOS and Android. It also releases explicit model downloads on Android.
 
 - **`@exact/calls`** (LLP 1172.008.003 D2, owner waiver of 2026-12-23 for requested improvements). An iOS app with a call transport can register with PushKit at launch and receive incoming calls and CallKit actions. The owner released single-window account collections under the same waiver. Outgoing calls and mute stay out.
-- **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
+- **`@exact/translation`** (LLP 1172.008.000 §3.7, owner waiver 2026-12-23). A press can show the system translation panel at an element on iOS 17.4 or macOS 14.4 or later. Sentence cards can read language availability, request a download on a press and translate with installed languages on iOS and macOS 26 or later.
 
 - **`@exact/passkeys`** (LLP 1133.011, requested 2026-12-25). An app can register a passkey, sign in with it and derive a secret on iOS, macOS, Android 14 and the web. The owner waiver of 2026-12-23 covers reporting account name changes, preferring immediately available credentials and returning typed failure details. Conditional sign-in, security keys on Apple's systems, `largeBlob` and earlier Android stay out.
 
@@ -555,8 +555,8 @@ than the beta still needs that reason answered.
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
   remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
   stop, arrow keys and focus recovery in toolbars, grids, radio groups, listboxes and trees
-  (LLP 1271.002 D9). Under the same waiver the owner released several windows of one app
-  (LLP 1271.005 D17).
+  (LLP 1271.002 D9). Under the same waiver the owner released several windows of one app and
+  the return of their `restore` states at the next launch (LLP 1271.005 D17).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
