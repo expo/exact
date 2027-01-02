@@ -377,18 +377,28 @@ fn seeded_linux_signed_updates_refuse_motion_by_name() {
         run("exact check linux", files).0
     };
     for source in [&plain, &facts] {
-        assert_eq!(check(source, "", false).exit_code, 0);
-        for (style, refused) in [(fades, "plays no transition"), (swipes, "takes no gesture")] {
-            let out = check(source, style, false);
-            let part = format!("The Linux window of an app with signed updates {refused}");
-            let mut found = out.findings.iter().map(|f| &f.message);
-            assert!(found.any(|m| m.contains(&part)), "{:?}", out.findings);
+        for uniform in [false, true] {
+            assert_eq!(check(source, "", uniform).exit_code, 0);
         }
     }
-    // The uniform renderer plays them in the window of installed facts.
-    for style in [fades, swipes] {
-        let out = check(&facts, style, true);
-        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let clock = plain.replace(
+        "  view:\n",
+        "  resource clock = exactTime() as shape Clock\n  view:\n",
+    );
+    let clock = format!("type Clock = {{ epochAtZero: number }}\n{clock}");
+    for source in [&plain, &facts, &clock] {
+        for (style, refused) in [(fades, "plays no transition"), (swipes, "takes no gesture")] {
+            for uniform in [false, true] {
+                let out = check(source, style, uniform);
+                let part = format!("The Linux window of an app with signed updates {refused}");
+                let mut found = out.findings.iter().map(|f| &f.message);
+                assert!(
+                    found.any(|m| m.contains(&part)),
+                    "uniform: {uniform}, {source}\n{:?}",
+                    out.findings
+                );
+            }
+        }
     }
 }
 

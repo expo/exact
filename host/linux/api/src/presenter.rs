@@ -1148,17 +1148,14 @@ impl App {
             #[cfg(feature = "wall-clock")]
             Some(Payload::Facts(_)) => {
                 let uses = self.uses(plan);
-                let commands =
-                    needs_commands(plan, &uses) || pointed_menus(plan) || self.workspace.is_some();
-                let timed = services::needs_clock(plan);
-                // With the uniform renderer, the window of facts alone has a player, also in an
-                // app with signed updates.
-                let drawn = self.uniform && !commands && !timed;
-                return if uses.motion && !drawn {
+                return if uses.motion {
                     MotionWindow::Timed.presenter(true)
-                } else if commands {
+                } else if needs_commands(plan, &uses)
+                    || pointed_menus(plan)
+                    || self.workspace.is_some()
+                {
                     Provider::TimedCommands
-                } else if timed {
+                } else if services::needs_clock(plan) {
                     Provider::TimedFacts
                 } else {
                     Provider::Facts

@@ -20,8 +20,6 @@ pub(super) fn plays(app: &App, presenter: Provider) -> bool {
     let linked = app.uniform
         && match &app.payload {
             None => true,
-            #[cfg(feature = "facts")]
-            Some(Payload::Facts(_)) => true,
             #[cfg(feature = "activities")]
             Some(Payload::Activities(_)) => true,
             #[cfg(feature = "activity-queries")]

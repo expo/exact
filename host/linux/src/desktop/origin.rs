@@ -18,7 +18,7 @@ use exact_engine_api::{
     Acknowledgement, Engine, Event, FieldAction, ScrollMotion, ShownIdentity, ShownInputs, Verdict,
 };
 use exact_engine_origin::{Collecting, CollectionCapability, CollectionLinks, Origin};
-use exact_origin_start::{CloseProgress, Collection, ProductLinks, Progress, Started};
+use exact_origin_start::{Collection, ProductLinks, Progress, Started};
 use exact_origin_state::{
     time::{launching_with, WallPoll},
     Draws,
@@ -30,6 +30,7 @@ use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+mod close;
 #[cfg(feature = "commands")]
 pub(super) mod links;
 mod local;
@@ -39,6 +40,9 @@ mod scrolls;
 #[cfg(feature = "collection-windows")]
 pub(super) mod several;
 pub(super) mod startup;
+#[cfg(feature = "collection-windows")]
+use close::closed;
+pub(super) use close::drain;
 pub(super) use local::open_collecting;
 use local::Local;
 
@@ -209,7 +213,7 @@ pub(super) fn decode(bytes: &[u8], provider: api::Provider) -> Result<Opened, St
     admitted(opened, provider)
 }
 
-fn admitted((app, plan): Opened, provider: api::Provider) -> Result<Opened, String> {
+pub(super) fn admitted((app, plan): Opened, provider: api::Provider) -> Result<Opened, String> {
     if app.provider(plan.plan()) != provider {
         return Err("wrong Linux collection presenter".into());
     }
@@ -671,43 +675,6 @@ fn turn(session: &mut Started<Local, impl Store>) {
     session.pump();
     while session.engine.0.run() != Verdict::Idle {}
     session.post_released();
-}
-
-pub(super) fn drain<
-    E: Collection,
-    D: exact_origin_start::Door<E::Capability> + exact_origin_start::AsyncClose,
->(
-    mut closing: exact_origin_start::Closing<E, D>,
-    events: &Receiver<Action>,
-) -> Result<(), String> {
-    let deadline = Instant::now() + LIMIT;
-    loop {
-        closing = match closing.pump() {
-            CloseProgress::Closing(next) => next,
-            CloseProgress::Closed(outcome) => {
-                return closed(
-                    outcome.unsaved,
-                    outcome.unconfirmed,
-                    outcome.store_close.is_some(),
-                );
-            }
-        };
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() || events.recv_timeout(remaining).is_err() {
-            return Err("Closing timed out. Reopen the app and check your changes.".into());
-        }
-    }
-}
-
-/// What the user reads of a collection that closed.
-fn closed(unsaved: usize, unconfirmed: usize, failed: bool) -> Result<(), String> {
-    if unsaved > 0 || unconfirmed > 0 {
-        Err(format!("Some edits may be missing ({unsaved} unsaved, {unconfirmed} unconfirmed). Reopen the app and check your changes."))
-    } else if failed {
-        Err("Could not close the collection. Reopen the app to recover it.".into())
-    } else {
-        Ok(())
-    }
 }
 
 /// Whether the shown input for `node` was accepted in a turn since `from`.

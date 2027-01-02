@@ -240,7 +240,10 @@ pub(in crate::desktop) fn present_beside(
 #[cfg(feature = "origin")]
 pub fn run_collection<const MOTION: bool>() -> Result<(), String> {
     let provider = api::MotionWindow::OriginScriptActor.presenter(MOTION);
-    let read = api::origin::decode_actor::<MOTION>;
+    let read = |bytes: &[u8]| {
+        let opened = api::origin::decode_actor::<MOTION>(bytes)?;
+        origin::admitted(opened, provider)
+    };
     origin::run_presenter::<MOTION>(provider, true, read, connect)
 }
 

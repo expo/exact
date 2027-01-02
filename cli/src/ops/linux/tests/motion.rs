@@ -61,11 +61,14 @@ fn program(
         return Ok((provider, None));
     };
     code.sha256 = "a".repeat(64);
+    let sends = code.http;
     let package = api::encode(&app, &plan)?;
     let moves = matches!(provider, Provider::MotionWindow(_));
-    let collection = |presenter: Provider| match matches!(presenter, Provider::MotionWindow(_)) {
-        true => api::origin::decode_app_code::<true>(&package, presenter, true).map(drop),
-        false => api::origin::decode_app_code::<false>(&package, presenter, true).map(drop),
+    let collection = |presenter: Provider, http| match presenter {
+        Provider::MotionWindow(_) => {
+            api::origin::decode_app_code::<true>(&package, presenter, http).map(drop)
+        }
+        _ => api::origin::decode_app_code::<false>(&package, presenter, http).map(drop),
     };
     match (provider.base(), moves) {
         (Provider::Account, true) => api::account::decode_with_plan::<true>(&package).map(drop),
@@ -76,17 +79,22 @@ fn program(
                 Window::Origin,
                 Window::OriginScript,
                 Window::OriginScriptHttp,
+                Window::OriginScriptActor,
             ] {
                 let windows = [window.presenter(false), window.presenter(true)];
                 for other in windows.into_iter().filter(|other| *other != provider) {
-                    let why = collection(other).unwrap_err();
+                    let why = collection(other, true).unwrap_err();
                     assert!(
                         why.contains("presenter"),
                         "{provider:?} in {other:?}: {why}"
                     );
                 }
             }
-            collection(provider)
+            if sends {
+                let why = collection(provider, false).unwrap_err();
+                assert!(why.contains("outbound HTTP"), "{provider:?}: {why}");
+            }
+            collection(provider, sends)
         }
     }?;
     let linked = app_code::app_code_host(&app, &plan, false)?;
@@ -194,6 +202,41 @@ fn a_collection_with_app_code_gets_a_player_only_if_it_moves() {
                 let why = program(manifest, source, files, &style).unwrap_err();
                 assert!(why.contains("takes no gesture"), "{window:?}: {why}");
             }
+        }
+    }
+}
+
+/// The program of an app that reads its release opens what the build gives it.
+#[test]
+fn an_app_with_its_release_gets_a_player_only_if_it_moves() {
+    const RELEASE: &str = "type Release = { version: string }
+component App:
+  resource release = exactDelivery() as shape Release
+  state told = \"\"
+  action go:
+    told = \"tea\"
+  view:
+    column gap=8:
+      text release.version
+      button \"Go\" press=go
+";
+    for renderer in ["platform", "uniform"] {
+        for (style, still) in [("", true), (FADE, false), (SWIPE, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let manifest = format!(
+                r#"{{"app":{{"id":"org.example.tea","name":"Tea"}},"renderer":"{renderer}"}}"#
+            );
+            let source = RELEASE.replace("column gap=8:", &format!("column gap=8{style}:"));
+            std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+            std::fs::write(dir.path().join("app.contract"), source).unwrap();
+            let (app, plan, _) = compile(dir.path(), false, None).unwrap();
+            let wanted = match still {
+                true => Provider::Facts,
+                false => Window::Timed.presenter(true),
+            };
+            let opened = super::open(&app, &plan, dir.path());
+            assert_eq!(opened, Ok(()), "{renderer}, {style}");
+            assert_eq!(app.provider(&plan), wanted, "{renderer}, {style}");
         }
     }
 }
