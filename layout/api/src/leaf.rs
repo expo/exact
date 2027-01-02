@@ -898,11 +898,15 @@ fn answer_complex(
     // A default width gives an image a height, and that its width.
     let round_trip_default =
         cyclic_preferred && !answer.has_natural_size && style.size[0].is_percentage_in(calc);
-    // An image without a natural size fills its offer. One that has not loaded does not beside a
-    // percentage width: as an item it can then shrink to nothing.
+    // An image without a natural size fills its offer. One that has not loaded does not where its
+    // style gives it a width or a height: as an item it can then shrink to nothing.
+    let given = |a: usize| {
+        let size = resolve_length(style.size[a], space.percent_basis[a], calc);
+        matches!(size, Ok(Some(_)))
+    };
     let fills_offer = has_ratio
         && !answer.has_natural_size
-        && (answer.size[0] != ZERO || !style.size[0].reads_basis(calc));
+        && (answer.size[0] != ZERO || !(given(0) || given(1)));
     if replaced && !answer.has_natural_size && has_ratio {
         answer.contributions[0].min_content = ZERO;
         if !style.size[0].reads_basis(calc) {
