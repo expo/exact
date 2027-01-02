@@ -1130,8 +1130,8 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
         ),
     )
     .unwrap();
-    // A development build can always pan.
-    let name = "rust-origin-development-conditional-pan";
+    // The archive key starts with the first 12 hex digits of SHA-256("flat").
+    let name = "rust-origin-5dc27af287fa-development-conditional-pan";
     let origin = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
         .map_or(out.work.join(name), |target| {
             PathBuf::from(target).join(name)
