@@ -649,16 +649,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.republish::<true>(edit.after, links, roots, Some(&edit.sites))
     }
 
-    /// Recover the text of read-only rows from the saved plan and the current instances.
-    /// Take only the labels. Installing a new list would reset its measured window.
+    /// A label in a read-only row can lose its evaluation scope after mount.
+    /// Use normal placement so the row receipt and byte charge follow the edit.
     fn replay_labels(
-        &self,
+        state: &State,
         p: &Plan,
         publish: &crate::Repeated<'_>,
-        mut take: impl FnMut(u32, String, Value),
-    ) -> Result<(), String> {
-        let state = self.state.as_ref().ok_or("No mounted state")?;
-        let region = state.region.as_ref().ok_or("No mounted region")?;
+        turn: &mut Turn<'_>,
+        outer: bool,
+        ports: &BTreeSet<SlotId>,
+    ) -> Result<(Option<RegionChange>, Option<list::forest::Changes>), rows::Failure> {
+        let region = state.region.as_ref().ok_or(CoreFault::InvalidPlan)?;
         let source = region.program::<SELECT>();
         let base = region.kept_links.map(|links| {
             rows::Program::new::<SELECT>(state, links, source, region.positions, publish)
@@ -667,51 +668,56 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut image = Image::<DATA>::new(state, &changes);
         image.project_fields = state.project_fields;
         let writes = LocalWrites::new();
-        let mut nodes = Vec::new();
         let changed = BTreeSet::new();
-        let mut sites = None;
-        let windows = self.window_reader();
-        if let Some(reader) = windows {
-            let program = base.expect("window link");
-            reader
-                .replay(p, &program, &mut image, &mut nodes)
-                .map_err(|e| e.message(p))?;
-            if let list::WindowReader::Forest(windows) = reader {
-                let kept = region.rows.as_ref().map(|(_, rows)| rows.as_ref());
-                let mut outer = windows.sites(program, &changed, &writes, kept);
-                exact_core_regions::template::Sole::begin(&mut outer);
-                sites = Some(RefCell::new(outer));
+        let sites = match WindowReader::new(Some(state)) {
+            Some(WindowReader::Single(_, list, _)) => {
+                let change =
+                    list.replay_single(&base.expect("window link"), p, &mut image, turn, region)?;
+                return Ok((Some(change), None));
             }
-        }
-        if !matches!(windows, Some(list::WindowReader::Single(..))) {
+            Some(WindowReader::Forest(windows)) => {
+                let kept = region.rows.as_ref().map(|(_, rows)| rows.as_ref());
+                let mut pending =
+                    windows.sites(base.expect("window link"), &changed, &writes, kept);
+                pending.replay(p, &mut image, ports, outer)?;
+                Some(RefCell::new(pending))
+            }
+            None => None,
+        };
+        let mut change = None;
+        if outer {
             image.siblings = region.has_sites().then(Box::default);
             let program = base.map(|program| rows::Program {
                 hook: list::forest::row_hook::<SELECT>(sites.as_ref()),
                 ..program
             });
-            let keyed = program
-                .filter(|_| region.rows.is_some())
-                .and_then(|p| (p.links.rows)(source));
-            let (outer, _, _) = MountedRegion::whole(
+            let (next, _) = region.render_whole::<DATA, SELECT>(
                 p,
-                region.render,
-                source,
                 program.as_ref(),
-                keyed,
                 &mut image,
-                &region.live,
                 &writes,
-            )
-            .map_err(|e| e.message(p))?;
-            nodes.extend(outer);
+                turn,
+                sites.as_ref(),
+                publish,
+            )?;
+            change = Some(next);
         }
-        while let Some(mut node) = nodes.pop() {
-            nodes.append(&mut node.children);
-            if let Some(text) = node.row.text {
-                take(node.declaration, node.row.key, text);
-            }
-        }
-        Ok(())
+        let windows = if let Some(sites) = sites {
+            let (next, _) = region.finish_windows::<DATA, SELECT>(
+                p,
+                base.expect("window link"),
+                &mut image,
+                &writes,
+                turn,
+                sites,
+                &mut change,
+                outer,
+            )?;
+            Some(next)
+        } else {
+            None
+        };
+        Ok((change, windows))
     }
 
     fn republish<const SAVE: bool>(
@@ -755,7 +761,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let theme = crate::theme::SessionTheme::of(&links, p);
         let datasets = core::cell::OnceCell::new();
         let mut labels = Vec::new();
-        let mut scoped = BTreeMap::new();
+        let mut outer = false;
+        let mut ports = BTreeSet::new();
         #[cfg(exact_positions)]
         let moving = self.state.as_ref().and_then(|s| s.moving_region());
         // Limit the reader to the walk so the turn can reclaim the old projection.
@@ -845,14 +852,19 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else if let (Some(field), Some(eval), Some(state)) =
                     (rule.field(b.written), run, self.state.as_ref())
                 {
-                    // A row without handlers can discard its caller and item scopes.
-                    if SAVE && field == Field::Text && ctx.is_none() {
-                        if let Some(exact_core::keyed::Scalar::Utf8(key)) =
-                            self.core.repeated_row(slot).and_then(|row| row.key(0))
+                    if SAVE
+                        && field == Field::Text
+                        && ctx.is_none()
+                        && self.core.repeated_row(slot).is_some()
+                    {
+                        if let Some(id) =
+                            self.windows().and_then(|w| w.row_window(&self.core, slot))
                         {
-                            scoped.insert((node_id.0, key.clone()), slot);
-                            continue;
+                            ports.insert(id);
+                        } else {
+                            outer = true;
                         }
+                        continue;
                     }
                     let cached = crate::regions::computed_field(b.id, field);
                     if let Some((_, value)) =
@@ -926,16 +938,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             links.product.is_some_and(|product| !product.grid),
             &refused,
         );
-        if SAVE && !scoped.is_empty() {
-            self.replay_labels(p, &publish_row, |declaration, key, value| {
-                if let Some(slot) = scoped.remove(&(declaration, key)) {
-                    dynamic.push((slot, Field::Text, Some(value), None));
-                }
-            })?;
-            if !scoped.is_empty() {
-                return Err("A text binding needs its row to remount.".into());
-            }
-        }
         #[cfg(exact_theme_modes)]
         let modes = {
             let window = self.core.modes().window;
@@ -946,8 +948,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let (modes, inks) = crate::dials::carried(p, &links, modes, self.core.modes());
         let mounted = &mut self.mounted;
         let mut journal = Vec::new();
-        #[cfg(exact_positions)]
         let mut replacement = None;
+        let mut windows = None;
+        let mut refusal = None;
         self.core
             .turn(|turn| {
                 turn.with_baked_styles(baked, |turn| {
@@ -1003,6 +1006,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             )?,
                         }
                     }
+                    if SAVE && (outer || !ports.is_empty()) {
+                        let state = self.state.as_ref().ok_or(CoreFault::InvalidPlan)?;
+                        (replacement, windows) =
+                            Self::replay_labels(state, p, &publish_row, turn, outer, &ports)
+                                .map_err(|e| match e {
+                                    rows::Failure::Fault(f) => f,
+                                    rows::Failure::Trap(e) => {
+                                        refusal = Some(e.message(p));
+                                        CoreFault::InvalidPlan
+                                    }
+                                })?;
+                    }
                     #[cfg(exact_positions)]
                     if let Some((state, region, kept, _)) = moving {
                         let program = rows::Program::new::<SELECT>(
@@ -1035,7 +1050,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             })
             .map_err(|verdict| {
                 refused.get().map_or_else(
-                    || format!("replace_design_plan refused: {verdict:?}"),
+                    || {
+                        refusal
+                            .unwrap_or_else(|| format!("replace_design_plan refused: {verdict:?}"))
+                    },
                     |id| crate::style_refusal(p, id.0),
                 )
             })?;
@@ -1073,7 +1091,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state.dials = inks;
             }
             if let Some(region) = &mut state.region {
-                #[cfg(exact_positions)]
+                if let Some(change) = windows {
+                    let payload = region
+                        .program
+                        .downcast_mut::<Payload>()
+                        .expect("window registry");
+                    change.install(&mut payload.windows);
+                }
                 if let Some(change) = replacement {
                     region.install_region(change);
                 }

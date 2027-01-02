@@ -8,6 +8,9 @@ use exact_core::Ordered;
 use exact_core::SmallSort;
 use exact_core_regions::template::{Forest, Sole};
 
+#[cfg(not(exact_core_no_std))]
+mod saves;
+
 pub(in crate::state) struct Payload {
     pub(in crate::state) program: Box<dyn Any>,
     pub(in crate::state) windows: Windows,
