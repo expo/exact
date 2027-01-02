@@ -130,6 +130,18 @@ pub fn check_options(options: &crate::Build) -> Vec<Diagnostic> {
     }
 }
 
+/// Compile for one of the two checks. They compile differently, so neither can take the plan that
+/// the session keeps of the other, and in a large app it is as large as the one checked here.
+fn compile_checked(
+    session: &mut contract::CompileSession,
+    entry: &Path,
+    development: bool,
+) -> Result<crate::build_prepare::Compiled, Vec<contract::CompileError>> {
+    let compiled = session.compile_path_mapped_with_omissions(entry, development);
+    session.forget_plan();
+    compiled
+}
+
 fn check_build(
     entry: &Path,
     session: &mut contract::CompileSession,
@@ -142,7 +154,7 @@ fn check_build(
     let root = app.canonicalize().unwrap_or_else(|_| app.to_owned());
     let path = entry.file_name().map(|name| root.join(name));
     let entry = path.as_deref().unwrap_or(entry);
-    let compiled = match session.compile_path_mapped_with_omissions(entry, development) {
+    let compiled = match compile_checked(session, entry, development) {
         Ok(compiled) => compiled,
         Err(errors) => {
             return errors
@@ -885,4 +897,46 @@ component Editor:
     std::fs::write(&entry, source).unwrap();
     let findings = check_source(&entry, source);
     assert!(findings.is_empty(), "{findings:?}");
+}
+
+/// The session's copy of a plan would stand beside the one that the check projects. Counted in
+/// plans, because the memory of a small app says nothing.
+#[test]
+fn a_check_holds_no_plan_in_its_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"name":"Kept","id":"org.example.kept"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &entry,
+        r#"component App:
+  view:
+    column:
+      Card(busy=false)
+component Card(busy: bool):
+  view:
+    column:
+      if busy:
+        text "Wait"
+      else:
+        text "Ready"
+"#,
+    )
+    .unwrap();
+    for development in [false, true] {
+        let mut session = contract::CompileSession::new();
+        let compiled = compile_checked(&mut session, &entry, development).unwrap();
+        assert!(compiled.1.unpruned().is_some());
+        assert_eq!(session.kept_plans(), 0);
+        // A compile that keeps its plans is refused here.
+        session
+            .compile_path_mapped_with_omissions(&entry, development)
+            .unwrap();
+        assert_eq!(session.kept_plans(), 2);
+        assert!(check_session(&entry, &mut session).is_empty());
+        assert_eq!(session.kept_plans(), 0);
+    }
 }

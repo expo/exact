@@ -4,7 +4,7 @@ use crate::components::{component_inputs, component_reads};
 #[cfg(test)]
 use crate::components_admit::AdmissionWork;
 use crate::components_frames::{bundled_family, style_prop_reads, style_results};
-use contract_syntax::{Attr, Component, Expr, Node, Nodes, Span, VisitSpans};
+use contract_syntax::{Attr, Component, Expr, Node, Nodes, Part, Span, VisitSpans};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::mem::discriminant;
@@ -948,15 +948,56 @@ enum StyleLeaf<'a> {
     Ident(&'a str),
 }
 
-fn normalize_lifted_idents<'a>(value: &mut Expr, lifted: &mut impl FnMut(&str) -> Option<&'a str>) {
-    if let Expr::Ident(name, _) = value {
-        if let Some(first) = lifted(name) {
-            first.clone_into(name);
+/// Zero the spans of a style value, and let each lifted name be the first one of its declaration.
+/// The arms of a choice stay shared: `parts` holds the result for each one read before, by its
+/// place in the expanded view. A whole copy of each value would weigh more than that view.
+fn normalize_style<'a>(
+    value: &mut Expr,
+    parts: &mut HashMap<*const Expr, Part>,
+    lifted: &mut impl FnMut(&str) -> Option<&'a str>,
+) {
+    let (choice, span) = match value {
+        Expr::Ternary(a, b, c, span) => ([a, b, c], span),
+        Expr::Match {
+            subject,
+            some,
+            none,
+            span,
+            ..
+        } => ([subject, some, none], span),
+        Expr::Ident(name, span) => {
+            *span = Span::default();
+            if let Some(first) = lifted(name) {
+                first.clone_into(name);
+            }
+            return;
         }
-    } else {
-        for child in value.operands_mut() {
-            normalize_lifted_idents(child, lifted);
+        _ => {
+            let nothing = Expr::None(Span::default());
+            let operands = value.operands_mut();
+            let mut operands: Vec<_> = operands
+                .map(|e| std::mem::replace(e, nothing.clone()))
+                .collect();
+            value.visit_spans(&mut |span| *span = Span::default());
+            for (place, mut operand) in value.operands_mut().zip(operands.drain(..)) {
+                normalize_style(&mut operand, parts, lifted);
+                *place = operand;
+            }
+            return;
         }
+    };
+    *span = Span::default();
+    for part in choice {
+        let key = std::ptr::from_ref(Part::as_ref(part));
+        if let Some(seen) = parts.get(&key) {
+            part.clone_from(seen);
+            continue;
+        }
+        let mut own = Expr::clone(part);
+        normalize_style(&mut own, parts, lifted);
+        *part = Part::new(own);
+        let before = parts.insert(key, part.clone());
+        debug_assert!(before.is_none(), "a part is prepared once");
     }
 }
 
@@ -1065,6 +1106,7 @@ pub(crate) fn expanded_input_refusals<'a>(
         (*first_ty == ty).then_some(first.as_str())
     };
     let mut leaves = HashMap::new();
+    let mut parts = HashMap::new();
     let mut expressions: HashMap<(StyleCheck, u64), Vec<(Expr, bool)>> = HashMap::new();
     // Every candidate is checked against the same root scope and design. A second path
     // to a list supplies no new value, even when different parents draw it.
@@ -1167,10 +1209,7 @@ pub(crate) fn expanded_input_refusals<'a>(
                 *leaves.entry((key, leaf)).or_insert_with(check)
             } else {
                 let mut value = a.value.clone();
-                value.visit_spans(&mut |span| *span = Span::default());
-                if has_lifted {
-                    normalize_lifted_idents(&mut value, &mut lifted);
-                }
+                normalize_style(&mut value, &mut parts, &mut lifted);
                 let seen = expressions.entry((key, style_bucket(&value))).or_default();
                 #[cfg(test)]
                 {
@@ -1193,6 +1232,10 @@ pub(crate) fn expanded_input_refusals<'a>(
                 refused.insert(name);
             }
         }
+    }
+    #[cfg(test)]
+    {
+        work.style_parts += parts.len();
     }
     for (name, _, kind) in candidates.into_values() {
         if let StyleCheckKind::ScrollLimit { seen } = kind {

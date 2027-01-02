@@ -258,13 +258,13 @@ pub(in crate::inline) fn route_visits_expr(
 fn answer_at(name: &str, index: Expr, shape: &TypeExpr, span: Span) -> Expr {
     let name = Expr::Ident(name.into(), span);
     let one = |subject: Expr| Expr::Match {
-        subject: Box::new(subject),
+        subject: crate::Part::new(subject),
         var: "@val".into(),
-        some: Box::new(Expr::List(
+        some: crate::Part::new(Expr::List(
             vec![Expr::Ident("@val".into(), span)].into(),
             span,
         )),
-        none: Box::new(Expr::List(Default::default(), span)),
+        none: crate::Part::new(Expr::List(Default::default(), span)),
         span,
     };
     if !matches!(shape, TypeExpr::Option(..)) {
@@ -293,10 +293,10 @@ fn first_answer(answers: Expr, shape: &TypeExpr, fallback: Expr, span: Span) -> 
         return first;
     }
     Expr::Match {
-        subject: Box::new(first),
+        subject: crate::Part::new(first),
         var: "@hit".into(),
-        some: Box::new(Expr::Ident("@hit".into(), span)),
-        none: Box::new(fallback),
+        some: crate::Part::new(Expr::Ident("@hit".into(), span)),
+        none: crate::Part::new(fallback),
         span,
     }
 }
@@ -339,10 +339,10 @@ pub(in crate::inline) fn route_resource_lookup_expr(
             visits.clone(),
             Expr::Arrow {
                 params: vec!["@candidate".into(), "@ri".into()],
-                body: Box::new(Expr::Ternary(
-                    Box::new(eq_id),
-                    Box::new(some_list),
-                    Box::new(Expr::List(Default::default(), span)),
+                body: Box::new(Expr::choice(
+                    eq_id,
+                    some_list,
+                    Expr::List(Default::default(), span),
                     span,
                 )),
                 span,

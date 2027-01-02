@@ -217,10 +217,10 @@ impl Row {
             span,
         );
         Expr::Match {
-            subject: Box::new(at),
+            subject: crate::Part::new(at),
             var: "@answer".into(),
-            some: Box::new(Expr::Ident("@answer".into(), span)),
-            none: Box::new(fallback),
+            some: crate::Part::new(Expr::Ident("@answer".into(), span)),
+            none: crate::Part::new(fallback),
             span,
         }
     }

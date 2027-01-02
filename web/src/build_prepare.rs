@@ -201,7 +201,7 @@ pub(crate) fn prepare_for(
     };
     let publishes = !options.development && !census.check_only;
     let full = original.as_deref().or_else(|| source.1.unpruned());
-    let large = !check_only && full.unwrap_or(source).0.nodes.len() > LARGE_PLAN;
+    let large = !census.unpublished && full.unwrap_or(source).0.nodes.len() > LARGE_PLAN;
     if let Some(unpruned) = full.or_else(|| publishes.then(settles)?) {
         // Checking the omitted arms can itself project the entire site.
         if large {
@@ -242,10 +242,10 @@ pub(crate) fn prepare_for(
         *installed = None;
     }
     drop(original);
+    if large {
+        exact_op::memory::release();
+    }
     if !check_only {
-        if large {
-            exact_op::memory::release();
-        }
         publication_memory(source.0.nodes.len(), kept);
     }
     let preparing = begin();

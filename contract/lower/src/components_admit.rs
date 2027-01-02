@@ -143,6 +143,8 @@ pub(crate) struct AdmissionWork {
     pub(crate) style_checks: usize,
     /// Prior values in the buckets searched by admission.
     pub(crate) style_probes: usize,
+    /// Conditions and arms of style values that admission prepared to compare.
+    pub(crate) style_parts: usize,
 }
 
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its

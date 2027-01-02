@@ -128,12 +128,7 @@ fn route_dispatch_expr(entry_var: &str, pairs: &[(String, Expr)], span: Span) ->
             Box::new(Expr::Str(route.clone(), span)),
             span,
         );
-        expr = Expr::Ternary(
-            Box::new(cond),
-            Box::new(value.clone()),
-            Box::new(expr),
-            span,
-        );
+        expr = Expr::choice(cond, value.clone(), expr, span);
     }
     Some(expr)
 }

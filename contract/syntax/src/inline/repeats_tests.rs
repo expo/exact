@@ -419,3 +419,100 @@ fn a_fill_in_a_box_and_a_description_list_checks_the_second_parent() {
         assert_eq!(conditions, 2);
     }
 }
+
+/// A region below an element must not keep the lists above it apart: an app with a condition in
+/// each of its cards would hold its whole view twice while the compiler chooses shared bodies.
+#[test]
+fn a_selection_reads_every_kind_of_region_from_the_checked_view() {
+    use crate::Node;
+    for region in [
+        "if on:\n          text label\n        else:\n          text \"off\"",
+        "if on:\n          if label == \"a\":\n            text label",
+        "for n in rows key=n:\n          text n",
+        "match pick:\n          case some(n):\n            text n\n          case none:\n            text \"none\"",
+        "with style(color=\"red\"):\n          text label",
+        "let twice = label + label\n        text twice",
+        "Frame():\n          if on:\n            text label",
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      Card(label="a")
+      Badge()
+component Card(label: string):
+  state on = false
+  state rows = ["x"]
+  state pick: string? = none
+  view:
+    column role="group":
+      row:
+        {region}
+component Frame:
+  slot
+  view:
+    column:
+      children
+component Badge:
+  view:
+    text "Badge"
+"#
+        );
+        let file = crate::parse(&source).unwrap_or_else(|e| panic!("{region}: {e:?}"));
+        let (checked, errors) = expand_checked(&file, true);
+        assert!(errors.is_empty(), "{region}: {errors:?}");
+        let keep = BTreeSet::from(["Badge".to_owned()]);
+        let select = |ex| super::expand_selective_sites(&file, &keep, None, true, ex);
+        let selected = select(&checked);
+        let group = |ex: &Expanded| {
+            let found = Node::walk(&ex.root.view).find_map(|node| match node {
+                Node::Element { attrs, children, .. } if !attrs.is_empty() => {
+                    Some(children.as_ptr())
+                }
+                _ => None,
+            });
+            found.expect("the card")
+        };
+        assert_eq!(group(&selected.0), group(&checked), "{region}");
+        let mut empty = checked.clone();
+        empty.root.view.clear();
+        assert_eq!(select(&empty), selected, "{region}");
+    }
+}
+
+/// A choice passed as an argument is written out at every read. Counted in copies of its first arm,
+/// because the memory of a small app says nothing.
+#[test]
+fn every_read_of_an_argument_shares_the_parts_of_its_choice() {
+    use crate::{Expr, Node};
+    let source = r#"component App:
+  state step = 0
+  view:
+    column:
+      Outer(tone=(step == 0 ? "new" : step == 1 ? "open" : "done"))
+component Outer(tone: string):
+  view:
+    column:
+      Inner(tone=tone)
+      Inner(tone=tone)
+component Inner(tone: string):
+  view:
+    column padding=(tone == "open" ? 8 : 12) gap=(tone == "done" ? 0 : 4):
+      text tone
+"#;
+    for (view, errors) in expand(source) {
+        assert!(errors.is_empty(), "{errors:?}");
+        let reads: Vec<*const Expr> = Node::walk(&view.root.view)
+            .flat_map(Node::exprs)
+            .flat_map(Expr::walk)
+            .filter_map(|e| match e {
+                Expr::Ternary(_, yes, ..) => Some(yes.as_ref()),
+                _ => None,
+            })
+            .filter(|yes| matches!(yes, Expr::Str(word, _) if word == "new"))
+            .map(std::ptr::from_ref)
+            .collect();
+        assert_eq!(reads.len(), 6, "three reads in each of two calls");
+        assert_eq!(BTreeSet::from_iter(reads).len(), 1);
+    }
+}
