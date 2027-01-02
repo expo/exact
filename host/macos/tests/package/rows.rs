@@ -62,7 +62,8 @@ component About:
 
 component Detail(id: string):
   view:
-    text `Room ${id}` testId=`opened-${id}`
+    scroll display="flex" height=80 flex-direction=`column${id == "z" ? "-reverse" : ""}`:
+      text `Room ${id}` testId=`opened-${id}`
 "#;
 
 #[test]
@@ -125,8 +126,11 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         if step != "stop" {
             assert!(fs::read_to_string(log).unwrap().contains("done"), "{step}");
         }
-        if step == "bad" {
-            assert!(errors.contains("intents.entities.room: "), "{errors}");
+        match step {
+            "bad" => assert!(errors.contains("intents.entities.room: "), "{errors}"),
+            "refusedBoot" => assert!(errors.contains("layout.reverse-scroll"), "{errors}"),
+            "removedRoute" => assert!(errors.contains("exact-macos refusal:"), "{errors}"),
+            _ => {}
         }
         assert!(!errors.contains("team"), "the log names a key: {errors}");
     };
@@ -135,8 +139,18 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     launch(&built.executable, "refused");
     fs::remove_file(&refuses).unwrap();
     for step in [
-        "read", "cold", "restored", "missing", "intent", "pending", "stuck", "retry", "io", "bad",
+        "read",
+        "cold",
+        "restored",
+        "missing",
+        "intent",
+        "pending",
+        "stuck",
+        "retry",
+        "io",
+        "bad",
         "badCold",
+        "duringLookup",
     ] {
         launch(&built.executable, step);
     }
@@ -148,7 +162,15 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         &release_in(workspace_root().join("target/macos-rows")),
     )
     .unwrap();
-    for step in ["cold", "restored", "missing", "reopen", "bad"] {
+    for step in [
+        "cold",
+        "restored",
+        "missing",
+        "reopen",
+        "bad",
+        "duringLookup",
+        "refusedBoot",
+    ] {
         launch(&windows.executable, step);
     }
 
@@ -157,6 +179,12 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     assert!(mark.is_file());
     assert_eq!(fs::read_to_string(index.join("general")).unwrap(), "Lobby");
     manifest["intents"]["entities"]["room"]["search"] = false.into();
+    manifest["host"] = serde_json::json!({"macos": {"window": {"keepRunning": true}}});
+    let kept = ROOMS.replace(
+        "component App:",
+        "component App:\n  mutation saved as shape string keep 5m",
+    );
+    fs::write(app.join("app.contract"), kept).unwrap();
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
     let quiet = build_app(
         &app,
@@ -165,6 +193,7 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     .unwrap();
     launch(&quiet.executable, "quiet");
     launch(&quiet.executable, "quietAgain");
+    launch(&quiet.executable, "removedRoute");
     fs::remove_file(&mark).unwrap();
     fs::create_dir(&mark).unwrap();
     fs::write(index.join("general"), "Lobby").unwrap();

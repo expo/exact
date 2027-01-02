@@ -68,6 +68,17 @@ private final class LiveRows: @unchecked Sendable {
     if live != nil || refused { return live }
     return await withCheckedContinuation { waiting.append($0) }
   }
+
+  /// Chain arrivals in order while the first lookup owns the window.
+  func afterOpening(_ work: @escaping @MainActor () async throws -> Void) -> Task<Void, Error> {
+    let previous = opening
+    let next = Task { @MainActor in
+      _ = await previous?.result
+      try await work()
+    }
+    if previous != nil { opening = next }
+    return next
+  }
 }
 
 /// A cold selection reserves the first window while the writer opens. Attach that
@@ -75,8 +86,6 @@ private final class LiveRows: @unchecked Sendable {
 @MainActor final class RowStartup: RowOrigin {
   private var answer: CheckedContinuation<UnsafeMutableRawPointer?, Never>?
   private var refusal: String?
-  // The view reads the session error when it presents a refusal.
-  var opened = false
 
   override func mount(_ raw: UnsafeMutableRawPointer, first: UInt64) {
     answer?.resume(returning: raw)
@@ -109,7 +118,7 @@ private final class LiveRows: @unchecked Sendable {
       super.refuse(refusal)
     }
     showMacWindow(window)
-    guard opened else { throw RefusedRowAddress() }
+    guard view.protocolOpens.booted else { throw RefusedRowAddress() }
     guard address != nil else { throw MissingCollectionRow() }
   }
 }
@@ -128,6 +137,15 @@ private final class LiveRows: @unchecked Sendable {
 /// A start that looks a row up owns the first window. The launch finishes after it.
 @MainActor func waitsForRow(_ app: ExactMacAppDelegate) -> Bool {
   RowSource.of(app).opening != nil
+}
+
+@discardableResult @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String)
+  -> Bool
+{
+  let source = RowSource.of(app)
+  guard source.opening != nil else { return receiveMacProtocol(app, route) }
+  _ = source.afterOpening { _ = receiveMacProtocol(app, route) }
+  return true
 }
 
 /// Wait until every window has its first frame and no open runs. The router then answers the
@@ -152,7 +170,6 @@ private final class LiveRows: @unchecked Sendable {
   {
     source.live = nil
     source.refused = false
-    app.startIfNeeded(presentation: .auxiliariesOnly)
     let start = Task { @MainActor in
       defer {
         source.opening = nil
@@ -161,15 +178,14 @@ private final class LiveRows: @unchecked Sendable {
       try await RowStartup().open(app, id)
     }
     source.opening = start
+    app.startIfNeeded(presentation: .auxiliariesOnly)
     return start
   }
-  let first = source.opening
-  return Task { @MainActor in
-    _ = await first?.result
+  return source.afterOpening {
+    if !spotlight { try await waitForWindows() }
     let address = await rowAddress(app, id)
     guard address != nil || spotlight else { throw MissingCollectionRow() }
-    if !spotlight { try await waitForWindows() }
-    guard openMacProtocol(app, address ?? app.defaultStartURL) else { throw RefusedRowAddress() }
+    guard receiveMacProtocol(app, address ?? app.defaultStartURL) else { throw RefusedRowAddress() }
   }
 }
 

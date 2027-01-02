@@ -1,5 +1,7 @@
 @MainActor final class AppProtocolOpens {
   var epoch: UInt64 = 0
+  /// A collection session answers its first open before its first frame.
+  var booted = false
   var accepted = false
   /// The engine has an open whose answer has not shown a window yet.
   private var asked = false

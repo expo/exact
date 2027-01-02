@@ -1435,16 +1435,11 @@ component App:
 fn a_page_for_one_unshared_window_waits_for_the_engine() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(
-        root.join("app.contract"),
-        include_str!("../../../modules/packages/notifications/tests/route/app.contract"),
-    )
-    .unwrap();
-    fs::write(
-        root.join("app.json"),
-        include_str!("../../../modules/packages/notifications/tests/rooms/app.json"),
-    )
-    .unwrap();
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../modules/packages/notifications/tests");
+    for (folder, file) in [("route", "app.contract"), ("rooms", "app.json")] {
+        fs::copy(fixtures.join(folder).join(file), root.join(file)).unwrap();
+    }
     let app = super::super::compile_presented_app(root, None, false).unwrap();
     for worker in [false, true] {
         let mut config = super::super::MacosAppConfig::load(root).unwrap();

@@ -123,7 +123,9 @@ enum DoubleLaunch: ExactLaunchDefaults {
   // Exercise the opening event before the background runner starts a default window.
   static func registrationDefaults() -> [String: Any] {
     IndexDouble.install()
-    let early = ["cold", "restored", "missing", "intent", "reopen", "badCold", "pending"]
+    let early = [
+      "cold", "restored", "missing", "intent", "reopen", "badCold", "pending", "duringLookup",
+    ]
     guard early.contains(step) else { return [:] }
     let system = NSApplication.shared
     let app = ExactMacAppDelegate()
@@ -165,6 +167,11 @@ enum DoubleLaunch: ExactLaunchDefaults {
       app.applicationWillFinishLaunching(
         Notification(name: NSApplication.willFinishLaunchingNotification))
       select(app, step == "missing" ? "old" : "general")
+      if step == "duringLookup" {
+        check(app.started && app.sessionView == nil)
+        // A reminder arrives before the selected room has a window.
+        openMacProtocol(app, "/about")
+      }
       // The writer answers after AppKit has returned the windows and finished the launch.
       if step == "restored" {
         restore(MacWindowRecord.primary)
@@ -181,6 +188,29 @@ enum DoubleLaunch: ExactLaunchDefaults {
     let app = NSApp.delegate as! ExactMacAppDelegate
     Task { @MainActor in
       switch step {
+      case "duringLookup":
+        await until("reminder after Spotlight") { app.sessionView?.stepTarget("rename").id != nil }
+        check(app.sessionView?.startURL == "/rooms/general")
+        check(appLiveWindowCount(app) == 1)
+      case "removedRoute":
+        await until("home") { app.sessionView?.stepTarget("add").id != nil }
+        check(macosHasSharedApp && !macosHasMultiWindow)
+        let view = app.sessionView!
+        view.window!.performClose(nil)
+        check(app.keptWindow.active)
+        check(!openMacProtocol(app, "/removed"))
+        check(!app.keptWindow.active && app.keptWindow.restores == 1, "refusal stayed hidden")
+        check(view.stepTarget("add").id != nil)
+      case "refusedBoot":
+        await until("home") { app.sessionView?.stepTarget("add").id != nil }
+        // The URL is valid, but its page asks for a reversed scroll container.
+        do {
+          try await open("z")
+          fatalError("Open succeeded despite the layout refusal")
+        } catch is RefusedRowAddress {} catch { fatalError("\(error)") }
+        check(appLiveWindowCount(app) == 1, "kept a hidden window")
+        try! await open("general")
+        check(appLiveWindowCount(app) == 2)
       case "cold", "restored", "missing":
         await until("first page") { app.sessionView?.firstFrameTime != nil }
         let url = app.sessionView!.startURL
@@ -305,10 +335,24 @@ enum DoubleLaunch: ExactLaunchDefaults {
 
   @MainActor static func deleteWhileRefused(_ app: ExactMacAppDelegate) async {
     await press(app, "about")
+    await until("remove") { app.sessionView?.stepTarget("remove").id != nil }
+    let view = app.sessionView!
+    let opens = view.protocolOpens
+    opens.accepted = true
+    opens.waiting = 1
+    let next = openCollectionRow(app, "old", spotlight: false)
+    await Task.yield()
     let calls = IndexDouble.calls
     await press(app, "remove")
     await until("refusal") { IndexDouble.calls > calls }
     check(IndexDouble.items["old"] == "Old")
+    opens.waiting = 0
+    opens.finish(view)
+    do {
+      try await next.value
+      fatalError("opened a room deleted during the wait")
+    } catch is MissingCollectionRow {} catch { fatalError("\(error)") }
+    check(view.stepTarget("remove").id != nil)
   }
 
   @MainActor static func read(_ app: ExactMacAppDelegate) async {

@@ -295,15 +295,21 @@ private extension MacOriginWindows {
     for route in waiting { open(app, route) }
   }
 }
-@discardableResult @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) -> Bool {
-  MacOriginWindows.current(app)?.open(app, route) ?? false
-}
 "# } else { r#"@MainActor func protocolEpoch(_ view: SessionView) -> UInt64 { 0 }
-@discardableResult @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) -> Bool {
-  guard let view = app.sessionView else { return false }
-  return view.protocolOpens.receive(route, view, 0)
-}
 "# });
+        if !windows {
+            let receive = if selected.rows.is_some() {
+                "receiveMacProtocol"
+            } else {
+                "openMacProtocol"
+            };
+            writeln!(swift, "@discardableResult @MainActor func {receive}(_ app: ExactMacAppDelegate, _ route: String) -> Bool {{").unwrap();
+            swift_sources!(swift; local => ["  MacOriginWindows.current(app)?.open(app, route) ?? false\n"]
+                else r#"  guard let view = app.sessionView else { return false }
+  return view.protocolOpens.receive(route, view, 0)
+"#);
+            swift.push_str("}\n");
+        }
         swift.push_str(include_str!("../swift/ProtocolOpens.swift"));
         swift_sources!(header; selected.worker_engine => [
             "int32_t exact_worker_protocol_open(void *, const uint8_t *, size_t, uint64_t *);\n",
