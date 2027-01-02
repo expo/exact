@@ -805,7 +805,7 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"phase":"web_views","nodes":1261,"reg
 - `draft` prints pages whose views load from files of their own. If that works, the draft is the site and no other pass follows.
 - `site` prints the pages as they are published.
 
-`again` says why the pages are printed a second time. With `no_separate_view`, no view of the client shell is large enough for a file of its own. The draft usually stops after its first page then, and the ending line has `"views":1`. With `refused`, a page cannot be printed in that form. The draft stops at that page, and the `web.region-fallback` warning gives the reason.
+`again` says why the pages are printed a second time. With `no_separate_view`, no view of the client shell is large enough for a file of its own. The draft usually stops after its first page then, and the ending line has `"views":1`. With `refused`, a page cannot be printed in that form. The draft then stops early: one worker prints nothing after that page, while several first finish the pages before it. The `web.region-fallback` warning gives the reason.
 
 On a large site `web_views` can take minutes. A `running` line tells how many pages are finished after each tenth of them, and more often when pages are slow:
 

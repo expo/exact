@@ -1039,6 +1039,46 @@ fn a_second_projection_says_why() {
     );
 }
 
+#[test]
+fn each_pass_of_a_check_and_of_a_refused_draft_is_named() {
+    let passes = |rows: &[serde_json::Value]| -> Vec<_> {
+        (rows.iter().filter(|row| row["phase"] == "web_views"))
+            .map(|row| serde_json::json!([row["pass"], row["again"]]))
+            .collect()
+    };
+    let (result, rows) = check_progress(&constant_arm_site("      Mark()\n", ""), "1");
+    assert_eq!(result["verdict"], "pass", "{result:#}");
+    assert_eq!(passes(&rows)[0], serde_json::json!(["check", null]));
+
+    // The second of these pages names an element that does not exist.
+    let mut routes = String::from("  p0 \"/\" render=build\n");
+    let mut view = String::new();
+    for i in 1..33 {
+        routes += &format!("  p{i} \"/p{i}\" render=build\n");
+        view += &format!("      if top(nav).name == \"p{i}\":\n        text \"Page {i}\"\n");
+    }
+    view = view.replace("\"Page 1\"", "\"Page 1\" aria-labelledby=\"missing\"");
+    let source = format!(
+        r#"routes nav:
+{routes}component App:
+  state count = 0
+  action add:
+    count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${{top(nav).id}}` navigate=follow:
+      if top(nav).name == "p0":
+        button press=add:
+          text "Add"
+        text `${{count}}`
+{view}"#
+    );
+    let (_, rows) = check_progress(&source, "1");
+    let expected = serde_json::json!([["draft", null], ["site", "refused"]]);
+    assert_eq!(serde_json::json!(passes(&rows)), expected, "{rows:#?}");
+}
+
 /// Whether a finding comes before the second check.
 fn tells_first(rows: &[serde_json::Value]) -> bool {
     let finding = rows.iter().position(|row| row["finding"].is_string());
