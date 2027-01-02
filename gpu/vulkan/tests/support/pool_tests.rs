@@ -96,8 +96,8 @@ fn below_a_run_of_vertex_entries_the_asking_thread_compiles_every_batch_alone() 
 
 /// A device that holds a run of vertex entries makes its seven threads once, ahead of any
 /// frame, and a batch of three and batches of eight and four find them kept; a device whose
-/// saved cache loaded makes none. Each is joined as its device is dropped, and nothing is
-/// left with the driver.
+/// saved cache loaded makes none and no warming pipeline. Each is joined as its device is
+/// dropped, and nothing is left with the driver.
 #[test]
 fn a_run_makes_the_threads_once_and_a_loaded_cache_makes_none() {
     let (mut three, frame) = run(None, 3);
@@ -115,6 +115,7 @@ fn a_run_makes_the_threads_once_and_a_loaded_cache_makes_none() {
 
     let (mut warm, frame) = run(Some(&saved), 12);
     assert!(warm.pipeline_cache().loaded);
+    assert!(warm.cx.pipeline_calls().is_empty());
     replay(&mut warm, SubmissionId(1), &frame);
     assert_eq!((threads(&warm), warm.cx.live_pipelines()), ((0, 0), 12));
     assert_eq!(dropped(warm, "a loaded cache"), ([0, 0, 0], [0, 0]));
