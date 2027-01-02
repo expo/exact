@@ -12,15 +12,14 @@ pub enum Intent {
 #[derive(Default)]
 pub(super) struct Local {
     pub intents: Vec<(Intent, String)>,
-    pub projecting: bool,
-    /// What the operations show. Unlike the app's assignments, these writes clear no failure.
-    pub projected: Vec<(SlotsId, Value)>,
+    /// Writes from the records skip mutation assignment, which would clear the last failure.
+    pub projected: Option<Vec<(SlotsId, Value)>>,
 }
 
 pub(super) fn collect(
     plan: &Plan,
     sends: Vec<exact_core_data::Send>,
-    writes: &mut Vec<(SlotsId, Value)>,
+    writes: &[(SlotsId, Value)],
     collecting: bool,
     mut ordered: Vec<Intent>,
     owners: &BTreeMap<usize, String>,
@@ -62,11 +61,7 @@ pub(super) fn collect(
     }
     for intent in ordered {
         let index = match &intent {
-            Intent::Send { index, .. } => {
-                // A send clears the last answer and failure, as an assignment of `none` does.
-                writes.push((plan.mutations[*index].slot, Value::NONE));
-                *index
-            }
+            Intent::Send { index, .. } => *index,
             Intent::Forget(index) => *index,
         };
         out.push((intent, owners.get(&index).cloned().unwrap_or_default()));
@@ -120,15 +115,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         writes: Vec<(SlotsId, Value)>,
         flags: Vec<(usize, bool)>,
+        resets: Vec<(SlotsId, Value)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.kept_mutations.projecting = true;
-        self.kept_mutations.projected = writes;
+        self.kept_mutations.projected = Some(writes);
         let result = self.settle_intents(ActionIntents {
+            writes: resets,
             kept_flags: flags,
             ..Default::default()
         });
-        self.kept_mutations.projecting = false;
-        self.kept_mutations.projected.clear();
+        self.kept_mutations.projected = None;
         result
     }
     pub fn kept_transport(

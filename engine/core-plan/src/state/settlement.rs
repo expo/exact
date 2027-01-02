@@ -162,7 +162,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
         let mut kept_intents = Vec::new();
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
-        let collecting_kept = !self.kept_mutations.projecting;
+        let collecting_kept = self.kept_mutations.projected.is_none();
         #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
         let kept_owners: BTreeMap<_, _> = self
             .plan
@@ -333,7 +333,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let sends = kept_mutations::collect(
                 &self.plan,
                 sends,
-                &mut writes,
+                &writes,
                 collecting_kept,
                 kept_order,
                 &kept_owners,
@@ -360,7 +360,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 None
             };
             #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
-            writes.append(&mut self.kept_mutations.projected);
+            if let Some(projected) = &mut self.kept_mutations.projected {
+                writes.append(projected);
+            }
             if let (true, Some(mutations)) = (DATA, &mutation_changes) {
                 writes.extend(mutations.value.clone());
                 demands.extend(

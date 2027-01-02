@@ -76,23 +76,21 @@ fn a_press_retries_an_unreadable_store_now() {
 }
 
 const SHOWN: &str = "  source orders() -> Order:\n    get \"/orders\"\n";
-fn refreshing() -> Arc<ExactApp> {
-    let source = APP
-        .replace("component App:", &format!("{SHOWN}component App:"))
+fn refreshing() -> String {
+    APP.replace("component App:", &format!("{SHOWN}component App:"))
         .replace(
             "  state result",
             "  resource shown = shop.orders() as shape Order else empty(id=\"\")\n  state result",
         )
         .replace("    keep 5m", "    keep 5m\n    refreshes shown")
-        .replace("    text result", "    text \"${result} ${shown.id}\"");
-    app(&source, &Memory::new(7))
+        .replace("    text result", "    text `${result} ${shown.id}`")
 }
 
 /// The server may have applied a lost write, so only another read can show it.
 #[test]
 fn a_lost_operation_asks_its_resources_again() {
     let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
-    let mut w = Window::new(refreshing(), 1, clock);
+    let mut w = Window::new(app(&refreshing(), &Memory::new(7)), 1, clock);
     let first = w.work();
     assert_eq!(first.method, "GET");
     w.engine
@@ -113,10 +111,17 @@ fn a_lost_operation_asks_its_resources_again() {
 #[test]
 fn a_new_send_clears_the_refusal_of_the_last_one() {
     let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
-    let mut w = Window::new(app(APP, &Memory::new(11)), 1, clock);
-    let failed = |w: &Window| {
+    let source = APP
+        .replace(
+            "  view:",
+            r#"  derive problem = failed(bought) ? (failure(bought)?.code ?? "missing") : ""
+  view:"#,
+        )
+        .replace("    text result", "    text problem");
+    let mut w = Window::new(app(&source, &Memory::new(11)), 1, clock);
+    let problem = |w: &Window| {
         let session = w.engine.session.as_ref().unwrap();
-        session.mutation_snapshot("bought").unwrap().1 != exact_plan::Value::NONE
+        session.derive_by_name("problem").unwrap().clone()
     };
     w.action("buy");
     let refused = w.work();
@@ -127,11 +132,11 @@ fn a_new_send_clears_the_refusal_of_the_last_one() {
     };
     w.engine.deliver_reply(&refused.capability, answer);
     w.until(|e| result(e) == "error");
-    assert!(failed(&w));
+    assert_eq!(problem(&w), exact_plan::Value::str("error"));
     w.action("buy");
-    assert!(!failed(&w), "the press keeps the old failure");
+    assert_eq!(problem(&w), exact_plan::Value::str(""));
     w.work();
-    assert!(!failed(&w), "the open send shows the old failure");
+    assert_eq!(problem(&w), exact_plan::Value::str(""));
 }
 
 /// An ignored press or a second `none` changes no operation, so nothing would correct the flag.
@@ -182,4 +187,85 @@ fn a_refusal_in_a_queue_stays_visible() {
     let (pending, failure) = session.mutation_snapshot("bought").unwrap();
     assert_eq!(pending, exact_plan::Value::Bool(false));
     assert_ne!(failure, exact_plan::Value::NONE);
+}
+
+#[test]
+fn an_invalid_send_leaves_the_answer_in_place_during_the_action() {
+    let memory = Memory::new(31);
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    // A later projection can restore the answer, so catch its absence in the send turn.
+    let source = servers().replace(
+        "  view:\n    text result",
+        r#"  derive guard = result == "done " && (bought?.id ?? "") == "" ? 1 / 0 : 1
+  view:
+    text guard"#,
+    );
+    let mut w = Window::new(app(&source, &memory), 1, clock);
+    w.action("valid");
+    let first = w.work();
+    w.engine
+        .deliver_reply(&first.capability, reply(r#"{"id":"first"}"#));
+    w.until(|e| result(e) == "done " && seen(&memory));
+    w.action("buy");
+    w.until(|e| result(e) == "done error ");
+    assert!(w.engine.released_http().is_empty());
+}
+
+#[test]
+fn an_ignored_send_preserves_the_value_assigned_by_the_action() {
+    use exact_plan::Value;
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let source = APP.replace(
+        "  action buy:",
+        r#"  action again:
+    bought = some(Order(id="local"))
+    send bought = shop.buy("other")
+  action buy:"#,
+    );
+    let mut w = Window::new(app(&source, &Memory::new(37)), 1, clock);
+    w.action("buy");
+    let first = w.work();
+    w.action("again");
+    let session = w.engine.session.as_ref().unwrap();
+    assert_eq!(
+        session.slot_by_name("bought"),
+        Some(&Value::some(Value::Record([Value::str("local")].into())))
+    );
+    assert!(w.engine.released_http().is_empty());
+    w.engine
+        .deliver_reply(&first.capability, reply(r#"{"id":"first"}"#));
+    w.until(|e| result(e) == "done");
+}
+
+#[test]
+fn an_unseen_answer_that_no_longer_decodes_refreshes_without_a_handler() {
+    let now = 1_800_000_000_000;
+    let mut memory = Memory::new(47);
+    let old = APP.replace("id: string", "id: number");
+    let mut previous = Window::new(app(&old, &memory), 1, Arc::new(AtomicI64::new(now)));
+    previous.action("buy");
+    let buy = previous.work();
+    previous
+        .engine
+        .deliver_reply(&buy.capability, reply(r#"{"id":7}"#));
+    previous.until(|_| seen(&memory));
+    drop(previous);
+    let mut record = exact_kept::decode(&memory.records()[0].1).unwrap();
+    // Relaunch after saving the answer but before acknowledging its handler.
+    record.seen = false;
+    memory
+        .save(&record.id, &exact_kept::encode(&record))
+        .unwrap();
+    let (release, ready) = mpsc::channel();
+    let shared = ExactApp::new(contract::compile(&refreshing()).unwrap());
+    shared.set_kept_store(Box::new(LoadBlocked { memory, ready }));
+    let mut w = Window::loading(shared, 1, Arc::new(AtomicI64::new(now)));
+    let first = w.work();
+    assert_eq!(first.method, "GET");
+    w.engine
+        .deliver_reply(&first.capability, reply(r#"{"id":"old"}"#));
+    release.send(()).unwrap();
+    w.until(|e| state(e) == "lost" && !e.kept_storage_waits());
+    assert_eq!(w.work().method, "GET");
+    assert_eq!(result(&w.engine), "");
 }

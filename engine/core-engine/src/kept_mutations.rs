@@ -622,6 +622,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             });
         }
         let waits;
+        let mut accepted = Vec::new();
         let (events, operations, changed) = {
             let mut guard = app.kept_mutations.0.lock().unwrap();
             let runtime = guard.get_or_insert_with(|| Runtime::without_store(&app));
@@ -655,7 +656,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if waits {
                 self.hold_kept_intents(queued);
             } else {
-                self.apply_kept_intents(runtime, queued, window, now);
+                self.apply_kept_intents(runtime, queued, window, now, &mut accepted);
             }
             runtime.set_window(window, owners.clone(), now);
             #[cfg(exact_servers)]
@@ -740,8 +741,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         }
                         #[cfg(exact_engine_development)]
                         self.observe_kept_outcome(&id);
-                        let lost = matches!(outcome, Outcome::Lost);
-                        let unreadable = matches!(&outcome, Outcome::Done(text) if self.decode_kept(index, text).is_none());
                         #[cfg(exact_engine_development)]
                         let failure = match &outcome {
                             Outcome::Failed(f) => Some(f.code.clone()),
@@ -757,7 +756,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             )),
                             Outcome::Lost => Err(exact_core_plan::WorkFailure::retired()),
                         };
-                        self.project_kept(&operations);
+                        #[cfg(exact_engine_development)]
+                        let handled = answer.is_ok() || failure.is_some();
+                        self.project_kept(&operations, &mut accepted);
                         // A retired answer runs no handler, but the server may have applied the
                         // write, so its turn asks the resources of `refreshes` again.
                         let issued = self.session.as_mut().unwrap().prepare_kept_reply(index);
@@ -798,7 +799,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                     self.log.refused.push((turn, reason));
                                 }
                                 #[cfg(exact_engine_development)]
-                                if !lost && !unreadable {
+                                if handled {
                                     self.observe_kept_handler(&id, index, &actor, failure);
                                 }
                             }
@@ -807,7 +808,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             }
                         }
 
-                        self.project_kept(&operations);
+                        self.project_kept(&operations, &mut accepted);
                         if let Some(runtime) = app.kept_mutations.0.lock().unwrap().as_mut() {
                             let queued = self
                                 .session
@@ -821,7 +822,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                     owner,
                                 })
                                 .collect();
-                            self.apply_kept_intents(runtime, queued, window, now);
+                            self.apply_kept_intents(runtime, queued, window, now, &mut accepted);
                             runtime.tells.remove(&id);
                             runtime.step(Input::Told { id, now });
                             let owners = self
@@ -904,7 +905,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 follow_up,
             )
         };
-        self.project_kept(&operations);
+        self.project_kept(&operations, &mut accepted);
         self.kept_mutations.seen = Some(revision);
         self.kept_mutations.busy = false;
         if self.kept_mutations.input_writes.is_none() && (acted || changed != revision) {
@@ -936,6 +937,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         queued: Vec<Queued>,
         window: u64,
         now: i64,
+        accepted: &mut Vec<Key>,
     ) {
         for Queued {
             intent,
@@ -1031,9 +1033,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     );
                     runtime.carriers.insert(id.clone(), window);
                     runtime.step(Input::Send { record, queue, now });
-                    if !runtime.operations().any(|(r, _)| r.id == id)
-                        && !runtime.tells.contains_key(&id)
-                    {
+                    let created = runtime.operations().any(|(r, _)| r.id == id);
+                    if created {
+                        accepted.push(key);
+                    }
+                    if !created && !runtime.tells.contains_key(&id) {
                         runtime.carriers.remove(&id);
                     } else {
                         #[cfg(exact_engine_development)]
@@ -1060,8 +1064,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             answer.graphql,
         )
     }
-    fn project_kept(&mut self, operations: &[(Record, State)]) {
+    fn project_kept(&mut self, operations: &[(Record, State)], accepted: &mut Vec<Key>) {
         use exact_plan::Value;
+        let mut resets = Vec::new();
         let mut writes = Vec::new();
         let mut flags = Vec::new();
         let mut pending_updates = Vec::new();
@@ -1080,13 +1085,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .find(|(_, s)| !matches!(s, State::Done | State::Failed | State::Lost))
                 .copied()
                 .or_else(|| records.last().copied());
-            let unreadable = chosen.is_some_and(|(r, state)| {
-                *state == State::Done
-                    && r.answer
-                        .as_ref()
-                        .and_then(|a| self.decode_kept(index, a))
-                        .is_none()
-            });
+            let answer = chosen
+                .filter(|(_, state)| *state == State::Done)
+                .and_then(|(r, _)| r.answer.as_ref())
+                .and_then(|text| self.decode_kept(index, text));
+            let unreadable = matches!(chosen, Some((_, State::Done))) && answer.is_none();
             let value = chosen
                 .filter(|(_, s)| !matches!(s, State::Done | State::Failed) || unreadable)
                 .map_or(Value::NONE, |(r, state)| {
@@ -1113,8 +1116,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ))
                 });
             let current = chosen.map(|(r, _)| r.id.clone());
+            let key = (name.to_owned(), owner);
+            // Only a send that created an operation clears the previous failure.
+            let reset = accepted.contains(&key);
+            if reset {
+                resets.push((mutation.slot, Value::NONE));
+            }
             if self.kept_mutations.visible.get(&index) != current.as_ref() {
-                if session.slot(mutation.slot) != Some(&Value::NONE) {
+                if !reset && session.slot(mutation.slot) != Some(&Value::NONE) {
                     writes.push((mutation.slot, Value::NONE));
                 }
                 if let Some(id) = current {
@@ -1129,8 +1138,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let pending = records
                 .iter()
                 .any(|(_, s)| !matches!(s, State::Done | State::Failed | State::Lost));
-            let waits = (self.kept_mutations.intents.iter()).any(|q| q.sends(index, &owner));
-            let key = (name.to_owned(), owner);
+            let waits = (self.kept_mutations.intents.iter()).any(|q| q.sends(index, &key.1));
             #[cfg(exact_servers)]
             let waits = waits
                 || (self.kept_app()).is_some_and(|app| {
@@ -1146,21 +1154,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             {
                 flags.push((index, pending));
             }
-            if let Some((r, State::Done)) = chosen {
-                if let Some(value) = r
-                    .answer
-                    .as_ref()
-                    .and_then(|b| self.decode_kept(index, b))
-                    .map(Value::some)
-                {
-                    if session.slot(mutation.slot) != Some(&value) {
-                        writes.push((mutation.slot, value));
-                    }
+            if let Some(value) = answer.map(Value::some) {
+                if session.slot(mutation.slot) != Some(&value) {
+                    writes.push((mutation.slot, value));
                 }
             }
         }
-        let applied = if !writes.is_empty() || !flags.is_empty() {
-            let result = self.session.as_mut().unwrap().project_kept(writes, flags);
+        accepted.clear();
+        let applied = if !writes.is_empty() || !flags.is_empty() || !resets.is_empty() {
+            let result = self
+                .session
+                .as_mut()
+                .unwrap()
+                .project_kept(writes, flags, resets);
             self.kept_mutations.projecting = true;
             let verdict = self.record_root_state(result);
             self.kept_mutations.projecting = false;
