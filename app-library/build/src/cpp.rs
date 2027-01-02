@@ -119,7 +119,7 @@ fn cxx_compiler(
 /// Renders `exact_types.hpp` for `app.cpp` from `plans` without invoking `clang++`, used by build
 /// and cache-key calculation on Web and hostless tests.
 pub fn cpp_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    cpp_types_for(app, plans, "")
+    cpp_types_for(app, plans, "wasm32-unknown-unknown")
 }
 
 pub(crate) fn cpp_types_for(

@@ -147,7 +147,10 @@ pub(crate) fn cpp_exports(app: &std::path::Path, target: &str) -> Result<ExportD
     let mut offsets = Vec::new();
     for (path, raw) in &files {
         offsets.push((clean.len(), path.strip_prefix(&root).unwrap_or(path)));
-        clean.push_str(&strip_cpp_comments_and_strings(raw));
+        clean.push_str(&crate::code_text::strip_comments_and_strings(
+            raw,
+            crate::Language::Cpp,
+        ));
         clean.push_str("\n;\n");
     }
     let bodies = crate::direct::type_bodies(&clean);
@@ -175,8 +178,27 @@ pub(crate) fn cpp_exports(app: &std::path::Path, target: &str) -> Result<ExportD
 }
 
 fn sender_type(clean: &str, ty: &str) -> String {
+    let mut ty = ty.to_owned();
+    let mut seen = std::collections::BTreeSet::new();
+    while seen.insert(ty.clone()) {
+        let Some(next) = alias_type(clean, &ty) else {
+            break;
+        };
+        ty = next;
+    }
+    ty
+}
+
+fn alias_type(clean: &str, ty: &str) -> Option<String> {
     let (name, args) = ty.split_once('<').unwrap_or((ty, ""));
     for statement in clean.split(';') {
+        if let Some((_, def)) = statement.rsplit_once("typedef ") {
+            if let Some((value, key)) = def.trim().rsplit_once(char::is_whitespace) {
+                if key == name {
+                    return Some(compact_type(value));
+                }
+            }
+        }
         let Some((_, alias)) = statement.rsplit_once("using ") else {
             continue;
         };
@@ -189,19 +211,19 @@ fn sender_type(clean: &str, ty: &str) -> String {
         let value = compact_type(value);
         if !args.is_empty() {
             if let Some((wrapper, _)) = value.split_once('<') {
-                return format!("{wrapper}<{args}");
+                return Some(format!("{wrapper}<{args}"));
             }
         }
-        return value;
+        return Some(value);
     }
-    ty.to_owned()
+    None
 }
 
 fn read_methods(
     clean: &str,
     body: &str,
     remaining: &mut std::collections::BTreeMap<String, &str>,
-    streams: &mut std::collections::BTreeMap<String, crate::ir::StreamSourceIr>,
+    streams: &mut std::collections::BTreeMap<String, Option<crate::ir::StreamSourceIr>>,
     offsets: &[(usize, &std::path::Path)],
 ) -> Result<(), String> {
     use crate::ir::{StreamMode, StreamSourceIr};
@@ -232,6 +254,7 @@ fn read_methods(
         if !member {
             continue;
         }
+        let header = header.rsplit_once("]]").map_or(header, |(_, tail)| tail);
         let Some((prefix, rest)) = header.split_once('(') else {
             continue;
         };
@@ -274,7 +297,10 @@ fn read_methods(
             return Err(format!("{path}:{line}: write the return type of `{method}` explicitly. Use `exact::Task<T>` for one answer or `exact::Task<void>` with a final `exact::Stream<T>` or `exact::EveryStream<T>` for a stream."));
         }
         let args = split_top_level(params, ',');
-        let Some(last) = args.last() else { continue };
+        let Some(last) = args.last() else {
+            streams.insert(name.to_owned(), None);
+            continue;
+        };
         let ty = compact_type(&strip_param_name(last.split('=').next().unwrap()));
         let ty = sender_type(clean, ty.trim_start_matches("::"));
         let ty = ty.trim_start_matches("::");
@@ -284,14 +310,20 @@ fn read_methods(
             } else if let Some(t) = strip_wrapper(ty, &["exact::Stream<", "Stream<"]) {
                 (StreamMode::Latest, t)
             } else {
+                if matches!(ty, "std::string" | "double" | "bool") {
+                    streams.insert(name.to_owned(), None);
+                }
                 continue;
             };
         streams.insert(
             name.to_owned(),
-            StreamSourceIr {
+            Some(StreamSourceIr {
                 mode,
-                is_bytes: matches!(sample.as_str(), "exact::Bytes" | "Bytes"),
-            },
+                is_bytes: matches!(
+                    sender_type(clean, &sample).as_str(),
+                    "exact::Bytes" | "Bytes"
+                ),
+            }),
         );
     }
     Ok(())
@@ -309,7 +341,7 @@ pub(crate) fn inspect_cpp_direct(
             ..Default::default()
         });
     }
-    let clean = strip_cpp_comments_and_strings(app_cpp);
+    let clean = crate::code_text::strip_comments_and_strings(app_cpp, crate::Language::Cpp);
     let mut functions = Vec::with_capacity(export.direct.len());
     let mut fallible = Vec::with_capacity(export.direct.len());
     let mut owners = Vec::with_capacity(export.direct.len());
@@ -651,54 +683,6 @@ fn find_cpp_fn_signature(clean: &str, fn_name: &str) -> Option<(String, String)>
         }
     }
     None
-}
-
-fn strip_cpp_comments_and_strings(src: &str) -> String {
-    let bytes = src.as_bytes();
-    let mut out = String::with_capacity(src.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                if bytes[i] == b'\n' {
-                    out.push('\n');
-                }
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            out.push(' ');
-            continue;
-        }
-        if bytes[i] == b'"' || bytes[i] == b'\'' {
-            let q = bytes[i];
-            out.push(q as char);
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == q {
-                    out.push(q as char);
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        let ch = src[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
 }
 
 fn scan_macro_items(rest: &str) -> Option<Vec<String>> {

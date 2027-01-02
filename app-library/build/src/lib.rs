@@ -553,6 +553,15 @@ pub fn check_all_sources(
     app: &Path,
     plan_sources: &[String],
 ) -> Result<Vec<(Language, Vec<String>)>, String> {
+    check_all_sources_for(app, plan_sources, &host_target())
+}
+
+/// Check the same configured headers as the target compiler.
+pub fn check_all_sources_for(
+    app: &Path,
+    plan_sources: &[String],
+    target: &str,
+) -> Result<Vec<(Language, Vec<String>)>, String> {
     let langs = detect_all(app)?;
     if langs.is_empty() {
         return Ok(Vec::new());
@@ -571,7 +580,7 @@ pub fn check_all_sources(
     let mut by_lang = Vec::with_capacity(langs.len());
     for (lang, path) in langs {
         let exported = if lang == Language::Cpp {
-            direct_cpp::cpp_exports(app, "")?.sources
+            direct_cpp::cpp_exports(app, target)?.sources
         } else {
             let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             lang.sources_in(&text)?

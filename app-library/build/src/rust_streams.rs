@@ -13,7 +13,7 @@ pub(crate) fn detect(
     sources: &[String],
     app: Option<&Path>,
     target: &str,
-) -> BTreeMap<String, StreamSourceIr> {
+) -> BTreeMap<String, Option<StreamSourceIr>> {
     let mut found = BTreeMap::new();
     if sources.is_empty() {
         return found;
@@ -26,7 +26,10 @@ pub(crate) fn detect(
     let ty = ty
         .trim_start_matches("crate::")
         .trim_start_matches("self::");
-    let imported = resolve_import(&file.items, ty, "", target);
+    let mut parts = ty.split("::");
+    let first = parts.next().unwrap();
+    let imported =
+        resolve_import(&file.items, first, "", target).map(|root| resolve_path(&root, parts));
     let mut scan = Scan {
         owner: imported.as_deref().unwrap_or(ty),
         methods: sources
@@ -36,8 +39,12 @@ pub(crate) fn detect(
         target,
         visiting: BTreeSet::new(),
         found: &mut found,
+        fallback: BTreeMap::new(),
     };
     scan.visit(&file.items, "", app, app);
+    for (name, stream) in scan.fallback {
+        found.entry(name).or_insert(Some(stream));
+    }
     found
 }
 
@@ -46,7 +53,8 @@ struct Scan<'a> {
     methods: BTreeMap<String, &'a str>,
     target: Option<&'static cfg_expr::targets::TargetInfo>,
     visiting: BTreeSet<PathBuf>,
-    found: &'a mut BTreeMap<String, StreamSourceIr>,
+    fallback: BTreeMap<String, StreamSourceIr>,
+    found: &'a mut BTreeMap<String, Option<StreamSourceIr>>,
 }
 
 fn resolve_import(
@@ -166,7 +174,7 @@ impl Scan<'_> {
                 names.next();
             }
             let path = resolve_path(import.as_deref().unwrap_or(module), names);
-            if imp.trait_.is_some() || path != self.owner || !enabled(&imp.attrs, self.target) {
+            if imp.trait_.is_some() || !enabled(&imp.attrs, self.target) {
                 continue;
             }
             for member in &imp.items {
@@ -176,13 +184,25 @@ impl Scan<'_> {
                 let Some(&name) = self.methods.get(&f.sig.ident.to_string()) else {
                     continue;
                 };
+                if !enabled(&f.attrs, self.target) {
+                    continue;
+                }
                 let Some(syn::FnArg::Typed(arg)) = f.sig.inputs.last() else {
+                    if path == self.owner {
+                        self.found.entry(name.to_owned()).or_insert(None);
+                    }
                     continue;
                 };
                 if let Some(info) = crate::direct::classify_stream_param_type(&arg.ty) {
-                    if enabled(&f.attrs, self.target) {
-                        self.found.insert(name.to_owned(), info);
+                    if path == self.owner {
+                        self.found.insert(name.to_owned(), Some(info));
+                    } else {
+                        self.fallback.insert(name.to_owned(), info);
                     }
+                } else if path == self.owner
+                    && matches!(arg.ty.as_ref(),syn::Type::Path(t) if ["String","bool","f64"].iter().any(|name|t.path.is_ident(name)))
+                {
+                    self.found.entry(name.to_owned()).or_insert(None);
                 }
             }
         }

@@ -70,7 +70,7 @@ pub fn build_host_libraries(
                 let plans = plans.ok_or_else(|| {
                     "app.cpp requires compiled Contract plans for exact_types.hpp.".to_owned()
                 })?;
-                Some(cpp::cpp_types_source(&app_canon, plans)?)
+                Some(cpp::cpp_types_for(&app_canon, plans, &target)?)
             }
             Language::Zig => {
                 let plans = plans.ok_or_else(|| {
@@ -94,7 +94,7 @@ pub fn build_host_libraries(
                 let plans = plans.ok_or_else(|| {
                     "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
                 })?;
-                Some(swift::swift_types_source(&app_canon, plans)?)
+                Some(swift::swift_types_for(&app_canon, plans, &target)?)
             }
             Language::Kotlin => {
                 let plans = plans.ok_or_else(|| {

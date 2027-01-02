@@ -763,6 +763,8 @@ exact_app::export!(App: title, live);"#;
     let imported = "mod feed { pub struct App; } use feed::App; impl App { fn title(&self, out: Stream<String>) {} }\nexact_app::export!(feed::App: title);";
     let sibling = "mod feed { pub struct App; } mod other { use crate::feed::App; impl App { pub fn title(&self, out: Stream<String>) {} } }\nexact_app::export!(feed::App: title);";
     let inherited = "struct Base { exact::Task<void> ticks(exact::EveryStream<double>); }; struct Rooms: Base {};\nEXACT_EXPORT(Rooms, ticks);";
+    let kotlin_names="class Other { fun title(out: Stream<String>) {} } class Rooms { fun title(): String = \"ok\" }\nval exactApp = exactExport(::Rooms, \"title\")";
+    let argument = "struct Other { exact::Task<void> title(exact::Stream<std::string>); }; struct Rooms { exact::Task<std::string> title(double n); };\nEXACT_EXPORT(Rooms, title);";
     let hidden = "struct Base { exact::Task<void> ticks(exact::EveryStream<double>); }; struct Rooms: Base { exact::Task<double> ticks(); };\nEXACT_EXPORT(Rooms, ticks);";
     let default_sender = CPP.replace("double> out)", "double> out = {})");
     let outside = "struct Rooms { exact::Task<void> ticks(exact::EveryStream<double>); }; exact::Task<void> Rooms::ticks(exact::EveryStream<double> out) { co_return; }\nEXACT_EXPORT(Rooms, ticks);";
@@ -785,6 +787,8 @@ exact_app::export!(App: title, live);"#;
             "ticks",
             Some(true),
         ),
+        (MAC, Language::Kotlin, kotlin_names, "title", Some(false)),
+        (MAC, Language::Cpp, argument, "title", Some(false)),
         (MAC, Language::Cpp, hidden, "ticks", Some(false)),
         (MAC, Language::Cpp, outside, "ticks", Some(true)),
         (MAC, Language::Cpp, explicit.as_str(), "title", Some(false)),
@@ -828,7 +832,12 @@ exact_app::export!(App: title, live);"#;
         }
         let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
         let ty = b.primitive(if name == "ticks" { Number } else { Text });
-        b.source(name, &[], ty);
+        if code == argument {
+            let number = b.primitive(Number);
+            b.source(name, &[number], ty);
+        } else {
+            b.source(name, &[], ty);
+        }
         let plans = ContractPlans::from_plan(b.finish().unwrap());
         let plan = plans.dispatch_plan();
         let checked = check_all_sources(app, &[name.into()]);
@@ -913,4 +922,98 @@ fn ios_stream_in_target_source() {
         .unwrap()
         .library
         .is_file());
+}
+
+#[test]
+fn uncertain_methods_keep_frame_delivery() {
+    let cases = [
+        ("import", "rs", "mod feed { pub mod captions { pub struct Rooms; } } use feed::captions; impl captions::Rooms { fn ticks(&self,out: Stream<String>) {} }\nexact_app::export!(captions::Rooms: ticks);"),
+        ("extension", "swift", "protocol Marker {}\nextension Rooms: Marker {}\nclass Base { func ticks(_ out: Stream<String>) async throws {} }\nfinal class Rooms: Base {}\nlet exactApp = exactExport(Rooms.self, \"ticks\")"),
+        ("template", "cpp", "template <class T> struct Base { exact::Task<void> ticks(exact::Stream<T> out); }; struct Rooms: Base<double> {};"),
+        ("attribute", "cpp", "struct Rooms { [[deprecated(\"old\")]] exact::Task<void> ticks(exact::Stream<double> out); };"),
+        ("raw", "cpp", r#"const char* s = R"d(" { )d"; struct Rooms { exact::Task<void> ticks(exact::Stream<double>); };"#),
+        ("chain", "cpp", "using S = exact::Stream<double>; using Ticks = S; struct Rooms { exact::Task<void> ticks(Ticks out); };"),
+        ("typedef", "cpp", "typedef exact::Stream<double> Ticks; struct Rooms { exact::Task<void> ticks(Ticks out); };"),
+        ("auto", "cpp", "struct Rooms { exact::Task<void> ticks(auto out); };"),
+        ("bytes", "cpp", "using Raw = exact::Bytes; struct Rooms { exact::Task<void> ticks(exact::Stream<Raw> out); };"),
+        ("hh", "cpp", "#include \"rooms.hh\""),
+        ("hxx", "cpp", "#include \"rooms.hxx\""),
+        ("target", "cpp", "#include \"rooms.hpp\""),
+        ("unknown", "cpp", "namespace feed { struct App { exact::Task<void> ticks(exact::Stream<double>); }; } using Rooms = feed::App;"),
+    ];
+    for (case, file, body) in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path();
+        if body.starts_with("#include") {
+            let dir = if case == "target" {
+                fs::write(
+                    app.join("app.json"),
+                    r#"{"code":{"cpp":{"macos":{"includes":["feed"]}}}}"#,
+                )
+                .unwrap();
+                fs::create_dir(app.join("feed")).unwrap();
+                app.join("feed")
+            } else {
+                app.to_owned()
+            };
+            fs::write(
+                dir.join(body.split('"').nth(1).unwrap()),
+                "struct Rooms { exact::Task<void> ticks(exact::Stream<double>); };",
+            )
+            .unwrap();
+        }
+        let code = if file == "cpp" {
+            format!("{body}\nEXACT_EXPORT(Rooms, ticks);")
+        } else {
+            body.to_owned()
+        };
+        fs::write(app.join(format!("app.{file}")), code).unwrap();
+        let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+        let ty = b.primitive(if matches!(case, "bytes" | "import" | "extension") {
+            exact_plan::TypeKind::String
+        } else {
+            exact_plan::TypeKind::Number
+        });
+        b.source("ticks", &[], ty);
+        let plans = crate::ContractPlans::from_plan(b.finish().unwrap());
+        let target = "aarch64-apple-darwin";
+        let plan = plans.dispatch_plan();
+        let linked = services_for_plan(app, &serde_json::Value::Null, plan, target)
+            .unwrap()
+            .streams;
+        let stream = active_stream(app, plan, target).unwrap();
+        let generated = match file {
+            "cpp" => {
+                let header = crate::cpp::cpp_types_for(app, &plans, target).unwrap();
+                match case {
+                    "bytes" => header.contains("exact::Stream<exact::Bytes>"),
+                    "auto" | "unknown" => header.contains("auto &&...out"),
+                    _ => header.contains("exact::Stream<double>"),
+                }
+            }
+            "rs" => crate::codegen::types_source_for(app, &plans, target)
+                .unwrap()
+                .contains("open_for_current_call"),
+            _ => crate::swift::render_swift_generated_for(app, &plans, target)
+                .unwrap()
+                .1
+                .contains("_openForCurrentCall"),
+        };
+        assert!(linked, "{case}");
+        assert!(generated, "{case}");
+        assert_eq!(stream, (case != "auto").then_some("ticks"), "{case}");
+        if case == "target" {
+            fs::write(
+                app.join("feed/rooms.hpp"),
+                "/* test\nline */\nstruct Rooms { [[deprecated(\"old\")]] auto ticks(); };",
+            )
+            .unwrap();
+            let error = crate::check_all_sources_for(app, &["ticks".into()], target).unwrap_err();
+            assert!(
+                error.contains("rooms.hpp:3") && error.contains("ticks"),
+                "{error}"
+            );
+            crate::check_all_sources_for(app, &["ticks".into()], "aarch64-apple-ios").unwrap();
+        }
+    }
 }

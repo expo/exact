@@ -15,8 +15,8 @@ pub struct ExportDecl {
     pub app_type: Option<String>,
     pub sources: Vec<String>,
     pub direct: Vec<String>,
-    /// Exported sources with a typed stream sender as their final parameter.
-    pub stream_sources: BTreeMap<String, crate::ir::StreamSourceIr>,
+    /// A complete signature gives a sender or a single answer. Missing keys are unknown.
+    pub stream_sources: BTreeMap<String, Option<crate::ir::StreamSourceIr>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -879,6 +879,11 @@ pub(crate) fn type_bodies(clean: &str) -> Vec<(&str, &str, &str)> {
                 if depth == 0 {
                     let header = &clean[start..open];
                     start = i + 1;
+                    let header = if let Some((_, args)) = header.rsplit_once("template") {
+                        args.split_once('>').map_or(header, |(_, tail)| tail)
+                    } else {
+                        header
+                    };
                     let mut words = header
                         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
                         .filter(|s| !s.is_empty());
@@ -900,7 +905,12 @@ pub(crate) fn type_bodies(clean: &str) -> Vec<(&str, &str, &str)> {
                     } else if let Some(name) = words.next() {
                         let after_name = &header
                             [name.as_ptr() as usize - header.as_ptr() as usize + name.len()..];
-                        bodies.push((name, base_type(after_name), &clean[open..=i]));
+                        let base = if kind == "extension" {
+                            ""
+                        } else {
+                            base_type(after_name)
+                        };
+                        bodies.push((name, base, &clean[open..=i]));
                     }
                 }
             }

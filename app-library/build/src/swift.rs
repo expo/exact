@@ -106,9 +106,17 @@ pub(crate) fn render_swift_generated_for(
     Ok((types_src, entry_src, packages_src))
 }
 
-/// Combined generated Swift source for cache-key stamping in `host_test.rs`.
+/// Combined generated Swift source for the web cache key.
 pub fn swift_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    let (types, entry, packages) = render_swift_generated_for(app, plans, "aarch64-apple-darwin")?;
+    swift_types_for(app, plans, "wasm32-unknown-unknown")
+}
+
+pub(crate) fn swift_types_for(
+    app: &Path,
+    plans: &ContractPlans,
+    target: &str,
+) -> Result<String, String> {
+    let (types, entry, packages) = render_swift_generated_for(app, plans, target)?;
     let mut out = format!("{types}\n// --- ENTRY ---\n{entry}");
     if let Some(pkg) = packages {
         out.push_str("\n// --- PACKAGES ---\n");

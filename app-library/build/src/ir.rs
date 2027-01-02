@@ -440,7 +440,7 @@ pub fn build(
                 true,
                 exported,
                 whole_map.contains_key(name),
-                decl.stream_sources.get(name).copied(),
+                decl.stream_sources.get(name).copied().flatten(),
             )?);
         } else if let Some(&row) = whole_map.get(name) {
             sources.push(build_source(
@@ -451,7 +451,7 @@ pub fn build(
                 false,
                 exported,
                 true,
-                decl.stream_sources.get(name).copied(),
+                decl.stream_sources.get(name).copied().flatten(),
             )?);
         } else {
             sources.push(SourceIr {
@@ -462,7 +462,7 @@ pub fn build(
                 params: Vec::new(),
                 ret: None,
                 ret_table: None,
-                stream: decl.stream_sources.get(name).copied(),
+                stream: decl.stream_sources.get(name).copied().flatten(),
                 scalar_count: 0,
                 table_count: 0,
             });

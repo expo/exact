@@ -3,7 +3,7 @@
 //! A release links it.
 use super::*;
 pub use exact_library_build::{
-    active_stream, capabilities, check_all_sources, check_service_grants, delivery_digest,
+    active_stream, capabilities, check_all_sources_for, check_service_grants, delivery_digest,
     detect_all, detect_all_for, direct, drawing_only_module, file, sends, services_for_plan,
     services_need, sources, Host, KotlinNativeDevCompiler, Language,
 };
@@ -219,7 +219,11 @@ pub fn check_ios(
     }
     grants(&manifest.json)?;
     check_service_grants(app, &manifest.json, Some(Host::Ios))?;
-    let by_lang = check_all_sources(app, &exact_core_plan::app_sources(plan))?;
+    let by_lang = check_all_sources_for(
+        app,
+        &exact_core_plan::app_sources(plan),
+        "aarch64-apple-ios",
+    )?;
     for name in manifest.data_actor() {
         if let Some((lang, _)) = by_lang
             .iter()

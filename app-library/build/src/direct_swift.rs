@@ -117,7 +117,7 @@ pub(crate) fn detect_swift_stream_sources(
     text: &str,
     app_type: Option<&str>,
     sources: &[String],
-) -> std::collections::BTreeMap<String, crate::ir::StreamSourceIr> {
+) -> std::collections::BTreeMap<String, Option<crate::ir::StreamSourceIr>> {
     let mut found = std::collections::BTreeMap::new();
     let Some(app_type) = app_type else {
         return found;
@@ -143,12 +143,20 @@ pub(crate) fn detect_swift_stream_sources(
                 .filter(|(name, _, _)| name == owner)
                 .find_map(|(_, _, body)| find_method_params(body, "func", source_name))
         });
-        if let Some(params_raw) = params {
+        if params.as_ref().is_some_and(|p| p.trim().is_empty()) {
+            found.insert(source_name.clone(), None);
+            continue;
+        }
+        let resolved = params.is_some();
+        if let Some(params_raw) = params.or_else(|| find_method_params(&clean, "func", source_name))
+        {
             let params = split_top_level(&params_raw, ',');
             if let Some(last) = params.last().map(|s| s.trim()).filter(|s| !s.is_empty()) {
                 if let Some((_, ty_part)) = last.split_once(':') {
                     if let Some(info) = classify_swift_stream_param(ty_part) {
-                        found.insert(source_name.clone(), info);
+                        found.insert(source_name.clone(), Some(info));
+                    } else if resolved && matches!(ty_part.trim(), "String" | "Bool" | "Double") {
+                        found.insert(source_name.clone(), None);
                     }
                 }
             }
