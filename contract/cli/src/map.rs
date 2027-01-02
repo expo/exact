@@ -251,6 +251,11 @@ impl SourceMap {
         &self.sources.omitted_exports
     }
 
+    /// Whether only the functions that this target omits import `exact:secrets`.
+    pub fn omits_secrets(&self) -> bool {
+        self.sources.omits_secrets
+    }
+
     /// The last TypeScript source can disappear with its platform arm.
     pub fn omits_script(&self, plan: &Plan) -> bool {
         !self.omitted_exports().is_empty() && !exact_core_plan::has_app_sources(plan)
@@ -892,6 +897,14 @@ impl SourceMap {
     pub fn node(&self, node: usize) -> Option<(&std::path::Path, (Span, Span))> {
         let site = self.sites.nodes.get(node)?;
         Some((self.sources.path(site.span), (site.span, site.end)))
+    }
+
+    /// The app instance, even when another component declares its entire view.
+    pub fn root_component_name(&self) -> Option<&str> {
+        self.sites
+            .instances
+            .first()
+            .map(|root| root.component.as_str())
     }
 
     /// The component whose view declared this element, including inlined views.
