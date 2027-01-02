@@ -154,6 +154,7 @@ fn numeric_windows_index_unread_keys_and_keep_duplicate_ordinals() {
             Selection {
                 element: true,
                 proven: true,
+                estimated: true,
                 lazy: true,
                 ..Selection::default()
             },
@@ -167,15 +168,36 @@ fn numeric_windows_index_unread_keys_and_keep_duplicate_ordinals() {
         let check = r#"
 const node={},state={keys:new Map(),slots:new Map(),rail:{style:{}},queue(){}};
 windowLists.set(node,state);
-const key=v=>v,row=(item,id,site)=>[{text:id+'/'+site[1]}];
+let changes,reads=0;
+state.markKeys=indices=>{changes=indices};
+const key=v=>{reads++;return v},row=(item,id,site)=>[{text:id+'/'+site[1]}];
 function show(list,label='a'){
   const rows=windowEach(list,key,row,['',label],'n1',2,1);
   windowRows(node,{windowPitch:24,children:rows});
   return rows;
 }
+const dense=show([-10,-9,-8]);
+const id=qualified?'n1[[2,"-9:0"]]':'n1r2:-9:0';
+if(dense._same.raw.length||Object.hasOwn(dense,1))throw Error('allocated unread keys');
+if(state.keys.get(id)!==1||state.keys.has(id.replace('-9','-9.5')))throw Error('dense lookup');
+if(state.keys.findItem(-9)!==1||state.keys.findItem('-9')!==undefined)throw Error('item lookup');
+if(windowResolve(null,dense[1]).text!=='-9:0/a')throw Error('dense scope');
+show([-10,-9]);
+if(changes.join()!=='2')throw Error('missed shrink');
+show([-10,-9,2]);
+if(changes.join()!=='2'||state.keys.get(id)!==1)throw Error('lost sparse prefix');
+const repeated=show([-10,-9,-8,-9]);
+if(state.keys.get(repeated[3].key)!==3||repeated[3].key===id)throw Error('late duplicate');
+if(reads!==12)throw Error('repeated key evaluation');
+const edge=Number.MAX_SAFE_INTEGER;
+const large=show([edge-1,edge,edge+1]);
+if(state.keys.get(large[2].key)!==2||large._same.index)throw Error('unsafe key');
+const zero=show([-1,-0,1]);
+if(state.keys.get(zero[1].key)!==1||state.keys.has(zero[1].key.replace('0:0','-0:0')))throw Error('negative zero');
+show([]);
+if(state.keys.has(id)||state.keys.size)throw Error('empty range');
 const list=[4,-9,5000000000], first=show(list);
 if(Object.hasOwn(first,1))throw Error('indexed by building unread row');
-const id=qualified?'n1[[2,"-9:0"]]':'n1r2:-9:0';
 if(state.keys.get(id)!==1||state.keys.has(id.replace('n1','n2'))||state.keys.has(id.replace('-9','-09')))throw Error('wrong index');
 if(first[1].key!==id||windowResolve(null,first[1]).text!=='-9:0/a')throw Error('wrong key');
 const fresh=show(list,'b');
@@ -194,6 +216,70 @@ if(state.keys.get(id)!==1||state.keys.has(mixed[1].key))throw Error('stale dupli
             "const r={{addEventListener(){{}}}},qualified={qualified};{runtime}{check}"
         ));
     }
+}
+
+#[test]
+fn indexed_reveals_and_pins_skip_unrequested_rows() {
+    let page = crate::expr_tests::build(
+        r#"component App:
+  action jump:
+    scrollIntoView("rows", 70)
+  view:
+    column:
+      button "Jump" press=jump
+      list id="rows" virtualized=true height=200 keep-mounted=[70]:
+        for i in range(100) key=i:
+          column height=40:
+            text i.toString()
+"#,
+    )
+    .unwrap();
+    let (_, seek) = page.split_once("const seekByKey=").unwrap();
+    let (seek, _) = seek.split_once("return seek;})();").unwrap();
+    let runtime = super::super::runtime(
+        false,
+        (false, false),
+        false,
+        Selection {
+            element: true,
+            proven: true,
+            lazy: true,
+            keep: true,
+            ..Selection::default()
+        },
+        false,
+        Default::default(),
+        false,
+        (false, false),
+        (false, true, false, false),
+    )
+    .unwrap();
+    let check = r#"
+const node={};
+function focusById(id,key,visit){visit(node)}
+function goal(next,item){
+  // Stop when the command hands its goal to layout.
+  let found;
+  windowLists.set(node,{next,set goal(key){found=key;throw node}});
+  try{seekByKey(['rows',item])}catch(e){if(e!==node)throw e}
+  return found;
+}
+const rows=list=>windowEach(list,x=>x,()=>[],[''],'n1',2,1);
+const first=rows([-2,-1,0,1,2]);
+if(goal(first,2)!==first[4].key||goal(first,'2')!==undefined||goal(first,3)!==undefined)throw Error('wrong reveal');
+if(Object.hasOwn(first,1))throw Error('reveal read an intervening row');
+const state={next:first,slots:new Map()},next=rows([2,7,0,8,-2]);
+windowKeep(state,next,[-2,null,2,-2,6,-0,0,'8']);
+if(state.authoredPins.join()!=='0,2,4'||!state.requestPins)throw Error('wrong pins');
+if(Object.hasOwn(next,1))throw Error('pin read an intervening row');
+const mixed=rows([2,'2',2]);
+if(goal(mixed,'2')!==mixed[1].key||goal(mixed,2)!==mixed[0].key)throw Error('wrong ordinal');
+windowKeep(state,mixed,['2',2]);
+if(state.authoredPins.join()!=='0,1')throw Error('wrong ordinal pins');
+"#;
+    crate::tests::run_js(&format!(
+        "const r={{addEventListener(){{}}}};{runtime}const seekByKey={seek}return seek;}})();{check}"
+    ));
 }
 
 #[test]

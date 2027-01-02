@@ -125,6 +125,9 @@ impl Drop for Turn<'_> {
     }
 }
 
+/// An address, and the sign-out that the request for it came after.
+type Address = (u64, String);
+
 pub(super) struct Port {
     pub files: Arc<forms::files::Budget>,
     ticket: Ticket,
@@ -133,6 +136,9 @@ pub(super) struct Port {
     url: String,
     /// The app has a `beforeunload` handler.
     asks: bool,
+    /// The app closes this window, which then takes no address.
+    leaves: bool,
+    asked: Arc<Mutex<Option<Address>>>,
     pub workspace: Option<api::workspace::Workspace>,
     #[cfg(feature = "facts")]
     installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
@@ -187,6 +193,8 @@ impl Port {
             id,
             url,
             asks: false,
+            leaves: false,
+            asked: Arc::default(),
             workspace: app.workspace.clone(),
             #[cfg(feature = "facts")]
             installed: api::delivery::installed(app).map(|v| v.facts()),
@@ -209,6 +217,21 @@ impl Port {
         }
     }
 
+    /// The page closes its window, which leaves each later request to a new one.
+    pub fn leave(&mut self) {
+        self.leaves = true;
+    }
+
+    /// Whether the page goes to the address that another window asked of it.
+    pub fn take(&self, epoch: u64, url: &str) -> bool {
+        if !self.leaves {
+            let mut asked = self.asked.lock().unwrap();
+            // A later request can have replaced it.
+            asked.take_if(|(at, to)| *at == epoch && to == url);
+        }
+        !self.leaves
+    }
+
     pub fn report(&mut self, url: String, mut intents: Vec<WindowIntent>) {
         let epoch = self.ticket.epoch();
         let reset = self.reported != epoch;
@@ -216,6 +239,8 @@ impl Port {
             self.reported = epoch;
             intents.clear();
         }
+        let closes = |intent: &WindowIntent| matches!(intent, WindowIntent::Close { .. });
+        self.leaves |= intents.iter().any(closes);
         if reset || self.url != url || !intents.is_empty() {
             self.url.clone_from(&url);
             let _ = self
@@ -245,6 +270,9 @@ struct Entry {
     window: Window,
     input: Sender<Action>,
     url: String,
+    /// An address that another window asked of this one and that its page has not taken. It can be
+    /// the one that it shows, because a window that closes first leaves it to a new one.
+    asked: Arc<Mutex<Option<Address>>>,
 }
 
 impl Entry {
@@ -261,6 +289,7 @@ impl Entry {
             window: window.clone(),
             input: input.clone(),
             url: port.url.clone(),
+            asked: port.asked.clone(),
         };
         (
             entry,
@@ -290,13 +319,19 @@ impl Entry {
     }
 }
 
+/// Carry out what the window `source` asked. A window that `leaves` also asked to close, so it does
+/// not answer its own request. Its frame closes it, because the person can still keep it.
 fn request(
     intent: WindowIntent,
     source: u64,
     live: &BTreeMap<u64, Entry>,
-    launch: &mut Vec<(u64, String)>,
+    launch: &mut Vec<Address>,
     owns: impl Fn(&str, &str) -> bool,
+    leaves: bool,
 ) {
+    if matches!(intent, WindowIntent::Close { force: false, .. }) {
+        return;
+    }
     let WindowIntent::Open {
         url,
         target_id,
@@ -309,14 +344,14 @@ fn request(
         return;
     };
     if let (true, Some(target)) = (reuse, target_id) {
-        if let Some(entry) = live.values().find(|e| {
-            !e.closing.load(Ordering::Acquire)
+        if let Some((_, entry)) = live.iter().find(|(id, e)| {
+            !(leaves && **id == source)
+                && !e.closing.load(Ordering::Acquire)
                 && e.ticket.accepts(issued_epoch)
                 && owns(&e.url, &target)
         }) {
-            if entry.url != url {
-                let _ = entry.input.send(Action::Open(issued_epoch, url));
-            }
+            *entry.asked.lock().unwrap() = Some((issued_epoch, url.clone()));
+            let _ = entry.input.send(Action::Open(issued_epoch, url));
             entry.window.present();
             return;
         }
@@ -330,6 +365,11 @@ fn request(
         }
     }
     launch.push((issued_epoch, url));
+}
+
+/// Forget a window that has closed. Returns the address that its page did not take.
+fn retire(id: u64, live: &mut BTreeMap<u64, Entry>) -> Option<Address> {
+    live.remove(&id)?.asked.lock().unwrap().take()
 }
 
 pub(super) fn run<const MOTION: bool, C: crate::Calls + 'static>(
@@ -398,7 +438,7 @@ where
     F: FnOnce(&Plan, &mut api::Images) -> Result<(C, H), String> + Send + 'static,
 {
     let settings = settings::open(&plan, || data_dir(app));
-    let group = exact_core_link::plan_uses_open_window(&plan).then(|| Group::of(&plan));
+    let group = api::opens_windows(&plan).then(|| Group::of(&plan));
     grouped::<MOTION, _>(
         app,
         &plan,
@@ -445,7 +485,7 @@ where
         spec.launches = entry.launches();
         spec.hidden = entry.at_login();
     }
-    let routes = if exact_core_link::plan_uses_open_window(plan) {
+    let routes = if api::opens_windows(plan) {
         Some((exact_core_plan::ROUTES.launch)(plan, entry.url())?.0)
     } else {
         None
@@ -543,7 +583,8 @@ where
             };
             match event {
                 Some(Event::Retire(id)) => {
-                    live.remove(&id);
+                    let asked = retire(id, &mut live);
+                    launch.extend(asked.filter(|_| !stopping));
                 }
                 Some(Event::Reset(issuer, epoch)) if current(epoch) => {
                     for (&id, entry) in &live {
@@ -570,17 +611,19 @@ where
                         continue;
                     }
                     source.url = url;
+                    let leaves = (intents.iter()).any(|i| matches!(i, WindowIntent::Close { .. }));
                     for intent in intents {
                         let (WindowIntent::Open { issued_epoch, .. }
                         | WindowIntent::Close { issued_epoch, .. }) = &intent;
                         if *issued_epoch == epoch && current(epoch) {
-                            request(intent, id, &live, &mut launch, owns);
+                            request(intent, id, &live, &mut launch, owns, leaves);
                         }
                     }
                 }
                 #[cfg(feature = "tray")]
                 Some(Event::Quit) => {
                     for entry in live.values() {
+                        entry.asked.lock().unwrap().take();
                         entry.quit();
                     }
                 }

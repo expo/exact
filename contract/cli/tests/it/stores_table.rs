@@ -7,6 +7,7 @@ use std::path::Path;
 /// A kind of member. In each text `§draft` is `desk.draft` with a store and `draft` by hand, and
 /// `{a|b}` is `a` with a store and `b` by hand. `~focus` is `focus` in a store and `heldfocus` by
 /// hand: the plan keeps one copy of a text, which `focus` by hand would share with the command.
+#[derive(Clone, Copy)]
 struct Kind {
     name: &'static str,
     members: &'static str,
@@ -30,6 +31,9 @@ struct Kind {
     bounded: bool,
     /// Only the root can have the member, and by hand a component that nobody shows is refused.
     kept: bool,
+    /// The members without a `where`. Nobody can provide an action by hand whose parameter has
+    /// one, so there the store makes the plan that these members make by hand.
+    unbounded: Option<&'static str>,
 }
 
 const NOTHING: Kind = Kind {
@@ -44,6 +48,7 @@ const NOTHING: Kind = Kind {
     alike: false,
     bounded: false,
     kept: false,
+    unbounded: None,
 };
 
 const KINDS: &[Kind] = &[
@@ -52,7 +57,10 @@ const KINDS: &[Kind] = &[
         members: "  state draft = \"\"\n  action edit(value: string):\n    draft = value\n",
         owner: "      text §draft\n      button \"Owner\" press=§edit(\"a\")\n",
         reader: "      input value=§draft input=§edit aria-label=\"Draft\"\n",
-        injects: &[("draft", "string", "draft"), ("edit", "action(string)", "edit")],
+        injects: &[
+            ("draft", "string", "draft"),
+            ("edit", "action(string)", "edit"),
+        ],
         when: "§draft != \"\"",
         call: "§edit(\"b\")",
         ..NOTHING
@@ -65,6 +73,7 @@ const KINDS: &[Kind] = &[
         injects: &[("count", "number", "count")],
         when: "§count > 0",
         call: "§put(2)",
+        unbounded: Some("  state count: number = 0\n  action put(to: number):\n    count = to\n"),
         ..NOTHING
     },
     Kind {
@@ -141,7 +150,10 @@ const KINDS: &[Kind] = &[
         members: "  resource order = getOrder(\"7\") when visitVisible() as shape Order else empty()\n",
         owner: "      text §order.title\n",
         reader: "      text §order.title\n      if {pending(desk.order)|waits}:\n        text \"Wait\"\n",
-        injects: &[("order", "Order", "order"), ("waits", "bool", "pending(order)")],
+        injects: &[
+            ("order", "Order", "order"),
+            ("waits", "bool", "pending(order)"),
+        ],
         when: "§order.title != \"\"",
         ..NOTHING
     },
@@ -178,7 +190,10 @@ const KINDS: &[Kind] = &[
         members: "  state draft = \"\"\n  mutation saved as shape Saved\n  action save:\n    send saved = saveOrder(\"7\", draft)\n",
         owner: "      if pending(§saved):\n        text \"Saving\"\n      if failed(§saved):\n        text (failure(§saved)?.message ?? \"\")\n",
         reader: "      if {pending(desk.saved)|savedPending}:\n        text \"Saving\"\n      button \"Save\" press=§save\n",
-        injects: &[("save", "action()", "save"), ("savedPending", "bool", "pending(saved)")],
+        injects: &[
+            ("save", "action()", "save"),
+            ("savedPending", "bool", "pending(saved)"),
+        ],
         when: "§draft != \"\"",
         call: "§save()",
         ..NOTHING
@@ -198,7 +213,10 @@ const KINDS: &[Kind] = &[
         members: "  state ~focus = \"\"\n  action go(value: string):\n    ~focus = value\n    focus(\"field\")\n",
         owner: "      text §~focus\n      input value=\"\" id=\"field\" aria-label=\"Field\"\n",
         reader: "      text §~focus\n      button \"Go\" press=§go(\"a\")\n",
-        injects: &[("heldfocus", "string", "heldfocus"), ("go", "action(string)", "go")],
+        injects: &[
+            ("heldfocus", "string", "heldfocus"),
+            ("go", "action(string)", "go"),
+        ],
         when: "§~focus != \"\"",
         call: "§go(\"b\")",
         ..NOTHING
@@ -267,7 +285,10 @@ const KINDS: &[Kind] = &[
         members: "  state draft = \"\"\n  state seen = 0\n  action edit(value: string):\n    draft = value\n  action note:\n    seen = seen + 1\n  task look key=draft:\n    change(note)\n",
         owner: "      text `${§seen}`\n",
         reader: "      input value=§draft input=§edit aria-label=\"Draft\"\n",
-        injects: &[("draft", "string", "draft"), ("edit", "action(string)", "edit")],
+        injects: &[
+            ("draft", "string", "draft"),
+            ("edit", "action(string)", "edit"),
+        ],
         when: "§seen > 1",
         call: "§edit(\"b\")",
         ..NOTHING
@@ -277,7 +298,10 @@ const KINDS: &[Kind] = &[
         members: "  state draft = \"a\" persist\n  action edit(value: string):\n    draft = value\n  action clear:\n    forget draft\n",
         owner: "      text §draft\n      button \"Clear\" press=§clear\n",
         reader: "      input value=§draft input=§edit aria-label=\"Draft\"\n",
-        injects: &[("draft", "string", "draft"), ("edit", "action(string)", "edit")],
+        injects: &[
+            ("draft", "string", "draft"),
+            ("edit", "action(string)", "edit"),
+        ],
         when: "§draft != \"\"",
         call: "§clear()",
         kept: true,
@@ -300,7 +324,11 @@ const KINDS: &[Kind] = &[
         below: "store Inner(draft: string):\n  state count: number where 0..10 = 1\n  derive long = draft.length > count\n  resource page = getText(draft) as shape string else empty()\n  mutation stored as shape Saved refreshes page\n  action put(to: number where 0..10):\n    count = to\n  action keep:\n    send stored = saveOrder(\"7\", draft)\n  task beat when long:\n    every(1s, keep)\n",
         owner: "      text §line\n",
         reader: "      text §draft\n      button §line press=§go\n",
-        injects: &[("draft", "string", "draft"), ("line", "string", "line"), ("go", "action()", "go")],
+        injects: &[
+            ("draft", "string", "draft"),
+            ("line", "string", "line"),
+            ("go", "action()", "go"),
+        ],
         when: "§draft != \"\"",
         call: "§go()",
         ..NOTHING
@@ -504,7 +532,10 @@ fn app(kind: &Kind, used: Use, place: Place, by_hand: bool) -> Vec<(&'static str
         }
     };
     let calls = match used {
-        Use::Call => format!("  state ticks = 0\n  state ran = false\n  action run:\n    ticks = ticks + 1\n    {}\n", kind.call),
+        Use::Call => format!(
+            "  state ticks = 0\n  state ran = false\n  action run:\n    ticks = ticks + 1\n    {}\n",
+            kind.call
+        ),
         Use::Task => format!(
             "  state ticks = 0\n  state ran = false\n  task tick when {}:\n    after(1s, run)\n  action run:\n    {}\n",
             kind.when, kind.call
@@ -593,7 +624,9 @@ fn app(kind: &Kind, used: Use, place: Place, by_hand: bool) -> Vec<(&'static str
                 "[Item(ready=true)].some(desk => desk.ready) && ({})",
                 kind.when
             );
-            format!("type Item = {{ ready: bool }}\n\nroutes nav:\n  home \"/\" Home\n  far \"/far\" Home\n    when {guard} else redirect home\n")
+            format!(
+                "type Item = {{ ready: bool }}\n\nroutes nav:\n  home \"/\" Home\n  far \"/far\" Home\n    when {guard} else redirect home\n"
+            )
         }
         (_, true) => "routes nav:\n  home \"/\" Home\n  order \"/order\" Screen\n".into(),
         _ => String::new(),
@@ -770,15 +803,6 @@ fn compare(place: Place, uses: &[Use]) {
             if used == Use::Unowned && (hand.is_ok() || placed) {
                 hand = outcome(&app(&NOTHING, used, place, true), used);
             }
-            // An inject by hand has no `where`, so an action with one cannot be provided by hand. A
-            // `where` leaves nothing in the plan, which is then that of the form without it.
-            if store.is_ok() && hand == Err("type-refinement-unproved at `put`".to_owned()) {
-                let mut files = app(kind, used, place, true);
-                for (_, text) in &mut files {
-                    *text = text.replace(" where 0..10", "");
-                }
-                hand = outcome(&files, used);
-            }
             if let Err(hand) = &hand {
                 refused.push(format!("{cell}: {hand}"));
             }
@@ -788,6 +812,13 @@ fn compare(place: Place, uses: &[Use]) {
                     differ.push(format!("{cell}\n    store: {store:.200?}"));
                 }
                 continue;
+            }
+            let provided = matches!(used, Use::ReaderCall | Use::OwnerArm | Use::ReaderArm);
+            if let Some(members) = kind.unbounded.filter(|_| provided) {
+                if hand != Err("type-refinement-unproved at `put`".to_owned()) {
+                    differ.push(format!("{cell}\n    hand: {hand:.200?}"));
+                }
+                hand = outcome(&app(&Kind { members, ..*kind }, used, place, true), used);
             }
             let alike = kind.alike && used != Use::Owner && store.is_ok() && hand.is_ok();
             if store == hand || alike {
