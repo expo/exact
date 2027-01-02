@@ -1121,7 +1121,7 @@ component App:
                 &format!(
                     r#"source profile() -> string:
   url "https://chat.example.com/me"
-  header "Authorization" "Public"
+  header "X-Token" "Public"
 {usage}"#
                 ),
             );
