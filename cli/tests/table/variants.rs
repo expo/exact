@@ -592,10 +592,12 @@ fn policy_warning_renews_the_selected_variant() {
     );
 }
 
+const RECORDER: &str = "local/recorder";
+
 fn ios_stream_app() -> Scratch {
     let app = json!({
         "app": {"id": "org.example.notes", "name": "Notes"},
-        "packages": ["local/recorder"],
+        "packages": [RECORDER],
         "variants": {"dev": {"idSuffix": ".dev", "name": "Notes Dev"}}
     });
     Scratch::new(&[
@@ -703,7 +705,7 @@ fn ios_account_accepts_a_direct_module_stream() {
         "scopes":["openid","profile"], "callback":"org.example.notes:/oauth", "secret":"auth.access_token"
     });
     std::fs::write(manifest, app.to_string()).unwrap();
-    ios_check_and_plan(&dir, Ok(&["module.local/recorder"]));
+    ios_check_and_plan(&dir, Ok(&[&format!("module.{RECORDER}")]));
 }
 
 #[test]
