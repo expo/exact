@@ -35,16 +35,34 @@ fn root_manifest_survives_the_last_kotlin_call() {
         "<network-security-config/>",
     )
     .unwrap();
+    let repo = dir.path().join("repo");
+    let artifact = repo.join("dev/test/network/1");
+    fs::create_dir_all(&artifact).unwrap();
+    fs::write(
+        artifact.join("network-1.pom"),
+        "<project><groupId>dev.test</groupId><artifactId>network</artifactId><version>1</version><packaging>aar</packaging></project>",
+    ).unwrap();
     assert!(Command::new("jar")
         .arg("cf")
-        .arg(app.join("network.aar"))
+        .arg(artifact.join("network-1.aar"))
         .arg("-C")
         .arg(&library)
         .arg(".")
         .status()
         .unwrap()
         .success());
-    fs::write(app.join("app.json"), r#"{"app":{"id":"dev.exact.manifest","name":"Manifest"},"code":{"kotlin":{"libraries":["network.aar"]}}}"#).unwrap();
+    fs::write(
+        app.join("app.json"),
+        serde_json::json!({
+            "app":{"id":"dev.exact.manifest","name":"Manifest"},
+            "code":{"kotlin":{
+                "dependencies":["dev.test:network:1"],
+                "repositories":[format!("file://{}",repo.display())]
+            }}
+        })
+        .to_string(),
+    )
+    .unwrap();
     fs::write(
         app.join("app.ts"),
         "export function other() { return \"ok\"; }",
@@ -81,6 +99,10 @@ val exactApp = exactExport(::App, "deviceVersion")
         ),
         ("", ""),
     ] {
+        if binding.is_empty() {
+            // The build without a Kotlin call must reuse the first build's download.
+            fs::rename(&repo, dir.path().join("offline")).unwrap();
+        }
         fs::write(app.join("app.contract"), format!(
             "component App:\n  resource b = other() as shape string\n{binding}  view:\n    column:\n      text b\n{text}"
         )).unwrap();

@@ -360,7 +360,7 @@ set -- "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 # With all plain HTTP permitted, the bytecode has nothing to add.
 if [ "$allow_cleartext" = 0 ] && [ -s "$stage/assets/app.ibc" ]; then set -- "$@" "$stage/assets/app.ibc"; fi
 if [ "${app_code_kotlin:-0}" = 0 ] && [ -f "$app_dir/app.json" ]; then
-    set -- "$@" --dependencies "$kotlin_work" "$app_code_work/kotlin" "$profile"
+    set -- "$@" --dependencies "$kotlin_work" "$app_code_work" "$profile"
 fi
 if [ "$offline" = 1 ]; then set -- "$@" --offline; fi
 if [ "$allow_cleartext" = 1 ]; then set -- "$@" --allow-cleartext; fi
