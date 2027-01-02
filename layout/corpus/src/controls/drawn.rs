@@ -913,6 +913,15 @@ fn a_line_of_directional_marks_has_height() {
 }
 
 #[test]
+fn a_space_after_a_directional_mark_stays() {
+    let reading = observe(&document("\u{200e} x", 96, 0, false)).unwrap();
+    assert_eq!(
+        reading["boxes"][0]["lines"],
+        json!([[0, 0, 32 * 64, 16 * 64]])
+    );
+}
+
+#[test]
 fn a_collapsible_space_after_a_preserved_one_stays() {
     for mode in [
         WhiteSpace::Pre,
