@@ -20,9 +20,9 @@ if you switch tabs. Put this shared action in one
 `row navigationTabAccessory=true` beside the `tablist`. Give the message
 `role="status"` so VoiceOver and TalkBack announce it. Undo expires after
 eight seconds when iOS reports VoiceOver is off. With VoiceOver on, or on
-Android where `screenReader` is `"unknown"`, Undo stays until you use it,
-dismiss it or change another bookmark. Run `contract vocab duo` for a smaller
-example.
+Android where `screenReader` is `"unknown"`, Undo stays until you use it or
+dismiss it. If you change another bookmark, Undo applies to that latest
+change. Run `contract vocab duo` for a smaller example.
 
 The Mac also draws the starter's row as written, because its tabs have
 symbols. A tab row in the page becomes a segmented control there only

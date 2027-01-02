@@ -1278,8 +1278,29 @@ fn tabs_starter_keeps_undo_across_tabs_while_a_reader_may_be_active() {
             host != "web" && reader != "off",
             "{host} {reader}"
         );
+        if reader == "off" {
+            app.act("toggle", vec![Value::str("pier")]).unwrap();
+            app.advance(9000.).unwrap();
+            app.act("toggle", vec![Value::str("park")]).unwrap();
+            app.advance(16999.).unwrap();
+            assert!(visible(&app));
+            app.advance(17000.).unwrap();
+            assert!(!visible(&app));
+        }
         if visible(&app) {
+            app.act("toggle", vec![Value::str("pier")]).unwrap();
+            assert!(visible(&app));
             app.act("undo", vec![]).unwrap();
+            assert!(!visible(&app));
+            assert!(
+                matches!(app.slot("saved"), Some(Value::List(items)) if items.len() == 1 && items[0] == Value::str("park"))
+            );
+            app.act("toggle", vec![Value::str("park")]).unwrap();
+            let kernel = app.kernel();
+            let undo = kernel.node(kernel.find_by_test_id("undo-save")[0]).unwrap();
+            let row = kernel.node(undo.parent.unwrap()).unwrap();
+            assert!(row.style.column_gap >= 8.);
+            app.act("dismissUndo", vec![]).unwrap();
             assert!(!visible(&app));
             assert!(matches!(app.slot("saved"), Some(Value::List(items)) if items.is_empty()));
         }

@@ -133,7 +133,7 @@ component App:
                         row padding-top=10 padding-bottom=10:
                           text p.about flex=1 min-width=0 testId=`about-${t.name}`
       if (page.platform == "ios" || page.platform == "android") && showUndo:
-        row navigationTabAccessory=true height=48 align-items="center" padding="0 16px":
+        row navigationTabAccessory=true gap=8 height=48 align-items="center" padding="0 16px":
           text (saved.length > previous.length ? "Added to Saved. Undo available." : "Removed from Saved. Undo available.")
             role="status"
             flex=1
