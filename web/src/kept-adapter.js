@@ -50,7 +50,13 @@ export class KeptAdapter {
       this.keeper?.publish();
       if (document.visibilityState === 'visible') this.show();
     };
-    this.left = ({key, newValue}) => { if (newValue && key?.startsWith(this.name + ':') && this.keeper?.ready) this.keeper.take(); };
+    this.left = ({key, newValue}) => {
+      const k = this.keeper;
+      if (!k || !newValue || !key?.startsWith(this.name + ':')) return;
+      if (k.ready) k.take();
+      // The tab with the lock may not run any more, so a tab that only waits reads again.
+      else if (!k.held && !k.loading && !k.inputs.length) k.recover();
+    };
     this.unload = event => {
       // A closing tab can end its scripts before `pagehide` has run. If localStorage refuses, the page requests the browser's confirmation.
       for (const k of this.keepers) if (!k.leave()) event.preventDefault();

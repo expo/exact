@@ -370,6 +370,19 @@ test('source fault: a copied press that failed is sent by the next keeper', asyn
   expect(await run(replace(adapter, 'if (input.entry) { this.uncopy(input); this.leave(); }', ''))).not.toEqual([]);
 }, 10000);
 
+test('an idle tab takes over a copied press when the tab with the lock stops running', async () => {
+  const told = async text => {
+    const w = model(701, text); w.network = 'good'; w.settling = true;
+    const a = w.open('a'), b = w.open('a'); w.open('a'); await w.pump(50);
+    press(w, a); w.revokeDelay = 1; cancel(w, b); await w.pump(30);
+    b.paused = true; w.end(a, true); await w.pump(60000);
+    return [...w.heard.values()].map(o => o.failure?.code);
+  };
+  // The lock changes hands after the deadline of this press.
+  expect(await told(adapter)).toEqual(['offline']);
+  expect(await told(replace(adapter, 'else if (!k.held && !k.loading && !k.inputs.length) k.recover();', ''))).toEqual([]);
+}, 10000);
+
 test('a page listens for beforeunload only while a press is unsaved', async () => {
   for (const silent of [false, 'open']) {
     const w = model(701); w.network = 'good'; w.silent = silent;
