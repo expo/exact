@@ -893,6 +893,75 @@ component Reader:
     );
 }
 
+/// Every preview of a file with a store under `provide:` has the values that the app gives to
+/// names such as `dial` and `share`, whether or not the preview itself gives the store.
+#[test]
+fn a_preview_with_a_store_reads_dials_shares_and_tokens_as_the_app_does() {
+    let app = r#"store Desk(tone: string):
+  derive paper = tone
+  derive hue = dial("hue")
+  mutation sent as shape string
+  action pass:
+    send sent = share(url="https://a.example")
+component App:
+  store desk = Desk("var(--ink)")
+  provide:
+    desk
+  view:
+    column:
+      Reader()
+      Plain()
+component Reader:
+  inject:
+    desk: Desk
+  view:
+    column:
+      text `${desk.paper} ${desk.hue} ${dial("hue")}` color=desk.paper
+      button "Share" press=desk.pass
+component Plain:
+  mutation sent as shape string
+  action pass:
+    send sent = share(url="https://a.example")
+  view:
+    button `${dial("hue")}` press=pass
+preview "Reader":
+  provide:
+    desk = Desk("var(--paper)")
+  Reader()
+preview "Owner":
+  App()
+preview "Plain":
+  Plain()
+"#;
+    let design =
+        "forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = oklch(0.2 0.1 hue)\n  paper = #cccccc\n";
+    let entry = Folder::app(&[("app.contract", app), ("app.forma", design)]);
+    let report = contract::verify_previews_path_json(&entry, None, None).unwrap();
+    let shown: Vec<_> = (report["previews"].as_array().unwrap().iter())
+        .map(|p| (p["a11y_tree"][0]["label"].as_str(), &p["diagnostics"]))
+        .collect();
+    let none = serde_json::json!([]);
+    assert_eq!(
+        shown,
+        [
+            (Some("paper 295 295"), &none),
+            (Some("ink 295 295"), &none),
+            (Some("295"), &none)
+        ]
+    );
+    for name in ["Reader", "Owner", "Plain"] {
+        let built = contract::CompileSession::new()
+            .compile_dev_preview(&entry, "macos", name)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let contract::PortCompiled::Ordinary(plan, _) = built else {
+            panic!("a preview is one plan");
+        };
+        let plan = format!("{plan:?}");
+        let token = ["var(--ink", "var(--paper"].map(|t| plan.contains(t));
+        assert_eq!(token, [false; 2], "{name}");
+    }
+}
+
 #[test]
 fn a_guard_keeps_the_types_of_the_root_states() {
     let app = |store: bool| {

@@ -22,7 +22,7 @@ use exact_data_seam::{DataError, DataSource};
 use exact_kernel_style::style_tree::{StyleNodeRef, StyleTree};
 use exact_kernel_style::{Display, NodeType, PropId};
 use exact_plan_analysis::viewport::{Preferences, Viewport};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -133,8 +133,8 @@ pub fn verify_previews_path_json(
     filter: Option<&str>,
     stdin_src: Option<&str>,
 ) -> Result<serde_json::Value, Vec<CompileError>> {
-    let mut source = None;
-    let (file, srcs, app_root) = load_multifile(path, stdin_src, Some(&mut source))?;
+    let mut samples = Samples::new();
+    let (file, srcs, app_root) = load_multifile(path, stdin_src, Some(&mut samples))?;
     let strings = crate::strings::load(&app_root, path)?;
     let mut normalized_base = file.clone();
     let _ = contract_syntax::normalize_merged(&mut normalized_base);
@@ -142,22 +142,29 @@ pub fn verify_previews_path_json(
     let mut results = Vec::new();
     let mut all_ok = true;
     // Each preview sizes the components that it draws.
-    let mut written = source.unwrap_or_else(|| Box::new(file.clone()));
+    let mut written = file.clone();
     if let Some(app) = written.names.vnext_mut().unsized_app.take() {
         written.components = app.components;
         written.names.vnext_mut().previews = app.previews;
     }
 
-    for p in written.previews() {
+    for (at, p) in written.previews().iter().enumerate() {
         if let Some(f) = filter {
             if !p.name.contains(f) {
                 continue;
             }
         }
-        let base = (&file, &*written);
         let item = verify_one_preview(
-            base,
-            base_types.as_ref(),
+            || match samples.remove(&at) {
+                Some(sample) => sample,
+                None => {
+                    let mut sample = build_preview_file((&file, &written), base_types.as_ref(), p);
+                    crate::dials::preview(&file, &mut sample);
+                    contract_syntax::normalize_merged(&mut sample).map_err(|e| vec![e.into()])?;
+                    contract_types::stores::type_injects(&mut sample);
+                    Ok(sample)
+                }
+            },
             strings.clone(),
             &srcs,
             &app_root,
@@ -178,7 +185,7 @@ pub fn verify_previews_path_json(
 fn load_multifile(
     path: &Path,
     stdin_src: Option<&str>,
-    written: Option<&mut Option<Box<File>>>,
+    samples: Option<&mut Samples>,
 ) -> Result<(File, crate::sources::Sources, std::path::PathBuf), Vec<CompileError>> {
     let src = match stdin_src {
         Some(s) => s.to_string(),
@@ -218,7 +225,7 @@ fn load_multifile(
         &src,
         &app_root,
         &mut refused,
-        written,
+        samples,
     );
     let file = file?;
     if !refused.errors.is_empty() {
@@ -348,8 +355,7 @@ fn preview_diag(id: &str, message: &str, span: Span) -> serde_json::Value {
 }
 
 fn verify_one_preview(
-    base: (&File, &File),
-    base_types: Option<&Types>,
+    sample: impl FnOnce() -> Result<File, Vec<CompileError>>,
     strings: Option<Arc<Strings>>,
     srcs: &crate::sources::Sources,
     app_root: &Path,
@@ -371,8 +377,10 @@ fn verify_one_preview(
         });
     }
 
-    let synth = build_preview_file(base, base_types, p);
-    let plan = match compile_preview_plan(&synth, srcs, app_root, strings) {
+    let plan = sample()
+        .map_err(|all| all.into_iter().map(|e| srcs.resolve(e)).collect())
+        .and_then(|sample| compile_preview_plan(&sample, srcs, app_root, strings));
+    let plan = match plan {
         Ok(plan) => plan,
         Err(errs) => {
             for e in errs {
@@ -541,7 +549,7 @@ impl PreviewLaunch {
 
 /// Select before platform pruning and sizing so only the sample sizes its children.
 pub(crate) fn select(
-    file: &File,
+    (file, written): (&File, Option<&File>),
     name: &str,
     strings: Option<Arc<Strings>>,
     target: Option<&str>,
@@ -599,7 +607,7 @@ pub(crate) fn select(
         .unwrap()
         .retain(|key, _| key != "now" && p.options.iter().any(|option| option.name == *key));
     Ok((
-        build_preview_file((&base, file), types.as_ref(), p),
+        build_preview_file((&base, sample_source(file, written, p)), types.as_ref(), p),
         Box::new(PreviewLaunch {
             now: p
                 .options
@@ -618,20 +626,43 @@ fn preview_types(base: &File, strings: Option<Arc<Strings>>) -> Option<Types> {
         .map(contract_lower::preview_types)
 }
 
-/// A preview can own a store in place of the component that normally provides it.
-/// Keep the scoped source so that ordinary store expansion runs on that root.
-pub(crate) fn store_source(
-    file: &File,
-    tokens: Option<&contract_lower::var_tokens::Tokens>,
-) -> Option<Box<File>> {
-    let mut bindings = file.previews().iter().flat_map(|p| &p.provides);
-    bindings.find_map(|b| preview_store(file, b))?;
-    let mut source = Box::new(file.clone());
-    if let Some(tokens) = tokens {
-        // The loader checks the same inputs and reports their errors in the app.
-        contract_lower::var_tokens::rewrite_inputs(&mut source, tokens);
-    }
-    Some(source)
+/// The previews that give a store, by their places in the file, each as an app of its own that is
+/// ready to check.
+pub(crate) type Samples = BTreeMap<usize, Result<File, Vec<CompileError>>>;
+
+/// The program before its stores are lifted, if a preview gives one: the root of that preview
+/// owns the store, and takes the members as any component does.
+pub(crate) fn store_source(file: &File) -> Option<Box<File>> {
+    let gives = file.previews().iter().any(|p| gives_store(file, p));
+    gives.then(|| Box::new(file.clone()))
+}
+
+fn gives_store(file: &File, p: &PreviewDecl) -> bool {
+    p.provides.iter().any(|b| preview_store(file, b).is_some())
+}
+
+/// What the sample of `p` is made from: `written`, which [`store_source`] kept, if it gives a store.
+fn sample_source<'a>(file: &'a File, written: Option<&'a File>, p: &PreviewDecl) -> &'a File {
+    written.filter(|w| gives_store(w, p)).unwrap_or(file)
+}
+
+/// Each preview of `written` that gives a store, which `prepare` takes through the passes of the
+/// loader as it took the app, `file`.
+pub(crate) fn samples(
+    (file, written): (&File, &File),
+    strings: Option<Arc<Strings>>,
+    prepare: impl Fn(&mut File) -> Result<(), Vec<CompileError>>,
+) -> Samples {
+    let types = preview_types(file, strings);
+    let previews = written.previews().iter().enumerate();
+    previews
+        .filter(|(_, p)| gives_store(written, p))
+        .map(|(at, p)| {
+            let mut sample = build_preview_file((file, written), types.as_ref(), p);
+            let prepared = prepare(&mut sample);
+            (at, prepared.map(|()| sample))
+        })
+        .collect()
 }
 
 /// Synthesize a throwaway root component (`__PreviewRoot`) wrapping `p.body` and `p.provides`,
@@ -667,8 +698,6 @@ fn build_preview_file(
         &mut Vec::new(),
     );
 
-    let mut states = Vec::new();
-    let mut derives = Vec::new();
     let authored = values..provides.len();
     // Bind stores after the fallback actions. Each expands to several bindings.
     provides.extend(owned.iter().map(|used| contract_syntax::Binding {
@@ -676,15 +705,6 @@ fn build_preview_file(
         expr: Expr::Ident(used.alias.clone(), used.span),
         span: used.span,
     }));
-    if let Some(root) = base_file.components.first() {
-        crate::dials::preview(
-            root,
-            &mut states,
-            &mut derives,
-            &mut stub_actions,
-            &mut provides,
-        );
-    }
 
     // A preview shows one page. In a component's own file `base_file` takes the component for the
     // root, so it cannot tell whether the component asks.
@@ -748,9 +768,9 @@ fn build_preview_file(
         exposes: Vec::new(),
         slot: false,
         unnamed_slot: false,
-        states,
+        states: Vec::new(),
         persist: Vec::new(),
-        derives,
+        derives: Vec::new(),
         resources: root_resources,
         mutations: Vec::new(),
         actions: stub_actions,
@@ -906,16 +926,12 @@ fn stub_params_for_action(
 }
 
 fn compile_preview_plan(
-    synth: &File,
+    sample: &File,
     srcs: &crate::sources::Sources,
     app_root: &Path,
     strings: Option<Arc<Strings>>,
 ) -> Result<exact_plan::Plan, Vec<CompileError>> {
-    let mut normalized = synth.clone();
-    contract_syntax::normalize_merged(&mut normalized)
-        .map_err(|e| vec![srcs.resolve(CompileError::from(e))])?;
-    contract_types::stores::type_injects(&mut normalized);
-    crate::lowered::or_keyed(&normalized, |file| {
+    crate::lowered::or_keyed(sample, |file| {
         let checked =
             contract_types::check_all(file, false, style, strings.clone()).map_err(|errs| {
                 errs.into_iter()

@@ -76,7 +76,10 @@ pub(crate) fn load_edit(
     }
     let key = crate::cx::contract_key(path);
     let app = root.join("app.contract");
-    let entry = sources::read_entry_source(cx, root, &app)?;
+    let Ok(entry) = sources::read_entry_source(cx, root, &app) else {
+        // An entry with another name is not known here. The file's own error is the one to show.
+        return sources::load_in(cx, path, text, root).map(|(file, _)| (file, 0));
+    };
     cx.contract_overlays.insert(key.clone(), text.into());
     let (file, sources) = sources::load_in(cx, &app, &entry.text, root)?;
     if let Some(id) = sources.paths().iter().position(|p| p == &key) {

@@ -776,3 +776,20 @@ fn formatting_and_migrating_members_keeps_the_owners_store_and_imported_style() 
         assert_eq!(contract::compile_path(&root).unwrap().encode(), before);
     }
 }
+
+/// The formatter finds the owner only from `app.contract`. Without one, the error is about the
+/// members file, and not about a file that the app does not have.
+#[test]
+fn a_members_file_without_an_app_contract_keeps_its_own_error() {
+    let app = App::new();
+    app.write("main.contract", "store Desk:\n  action edit(value: string):\n    let same = value\ncomponent App:\n  store desk = Desk()\n  members \"./part.contract\"\n  view:\n    text \"x\"\n");
+    let source = "members App:\n  action reset:\n    desk.edit(\"a\")\n";
+    let part = app.write("part.contract", source);
+    for canonical in [false, true] {
+        let error = contract::format_source_at(&part, source, canonical, |_| Ok(())).unwrap_err();
+        assert_eq!(
+            (&*error.id, error.span.line),
+            ("syntax-expected-statement", 3)
+        );
+    }
+}

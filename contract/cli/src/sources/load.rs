@@ -39,7 +39,7 @@ pub(crate) fn load_partial_with_sources(
     src: &str,
     app_root: &Path,
     refused: &mut Refused,
-    preview: Option<&mut Option<Box<File>>>,
+    samples: Option<&mut crate::previews::Samples>,
 ) -> (Result<File, Vec<CompileError>>, Sources) {
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
@@ -54,7 +54,7 @@ pub(crate) fn load_partial_with_sources(
     });
     let mut loader = Loader::new(cx, app_root, path, path.to_path_buf(), src, &root_key);
     let authored = loader.load_root(&root_key, src);
-    let loaded = loader.finish(path, authored, preview);
+    let loaded = loader.finish(path, authored, samples);
     loader.observe_paths();
     *refused = std::mem::take(&mut loader.refused);
     (loaded, loader.sources)
@@ -89,6 +89,15 @@ impl Loader<'_, '_> {
             paths.extend_from_slice(&self.sources.paths);
             paths.extend_from_slice(&self.sources.consulted);
         }
+    }
+
+    pub(super) fn selected_entry(&self, file: &File) -> Option<File> {
+        // A session without a host or a target answers `exactPage().platform` as the web.
+        let hostless = self.cx.hostless.then_some("web");
+        let target = self.cx.page_target.as_deref().or(hostless)?;
+        let manifest = self.sources.manifest.as_ref();
+        let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
+        contract_syntax::select_platform(file, target, &exact_plan::page::PLATFORMS, &started)
     }
 
     pub(super) fn load_inputs(&mut self) -> Result<(), Vec<CompileError>> {

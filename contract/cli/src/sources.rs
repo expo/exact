@@ -287,21 +287,12 @@ pub(crate) fn read_all_in(
 }
 
 impl Loader<'_, '_> {
-    fn selected_entry(&self, file: &File) -> Option<File> {
-        // A session without a host or a target answers `exactPage().platform` as the web.
-        let hostless = self.cx.hostless.then_some("web");
-        let target = self.cx.page_target.as_deref().or(hostless)?;
-        let manifest = self.sources.manifest.as_ref();
-        let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
-        contract_syntax::select_platform(file, target, &exact_plan::page::PLATFORMS, &started)
-    }
-
     /// The program rooted at `path` (canonically `root_key`), loaded and scoped.
     fn finish(
         &mut self,
         path: &Path,
         authored: Result<(), Vec<CompileError>>,
-        written: Option<&mut Option<Box<File>>>,
+        samples: Option<&mut crate::previews::Samples>,
     ) -> Result<File, Vec<CompileError>> {
         let resolve = |sources: &Sources, all: Vec<CompileError>| {
             all.into_iter()
@@ -400,21 +391,13 @@ impl Loader<'_, '_> {
                 file.library_packages = library.packages;
                 file.design = design;
                 file.package_designs = package_designs;
-                let mut sample = None;
-                if let Some(out) = written.or(self.cx.preview.as_ref().map(|_| &mut sample)) {
-                    *out = crate::previews::store_source(&file, self.vars.as_ref());
-                }
+                let written = (samples.is_some() || self.cx.preview.is_some())
+                    .then(|| crate::previews::store_source(&file))
+                    .flatten();
                 self.sources.store_lines = Arc::new(crate::store_lines::StoreLines::of(&file));
-                contract_syntax::stores::lift(&mut file)
-                    .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
-                if let Some(tokens) = &self.vars {
-                    let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
-                    if !inputs.refused.is_empty() {
-                        let errors = inputs.refused.into_iter().map(CompileError::from).collect();
-                        return Err(resolve(&self.sources, errors));
-                    }
-                    self.sources.var_fallbacks.extend(inputs.fallbacks);
-                }
+                let vars = self.vars.as_ref();
+                let mut fallbacks =
+                    stores::lift(&mut file, vars).map_err(|all| resolve(&self.sources, all))?;
                 let manifest = self.sources.manifest.as_ref();
                 let preview = if let Some(name) = &self.cx.preview {
                     let app = manifest.expect("preview admission holds the manifest");
@@ -452,7 +435,7 @@ impl Loader<'_, '_> {
                 let mut launch = None;
                 if let Some((name, strings)) = preview {
                     let (sample, options) = crate::previews::select(
-                        sample.as_deref().unwrap_or(&file),
+                        (&file, written.as_deref()),
                         name,
                         strings,
                         target,
@@ -463,6 +446,11 @@ impl Loader<'_, '_> {
                     )
                     .map_err(|errors| resolve(&self.sources, errors))?;
                     file = sample;
+                    // A sample that gives no store is made from the lifted program.
+                    if !file.components[0].stores.owned.is_empty() {
+                        fallbacks = stores::lift(&mut file, vars)
+                            .map_err(|all| resolve(&self.sources, all))?;
+                    }
                     launch = Some(options);
                 }
                 let mut selected = self.selected_entry(&file);
@@ -482,11 +470,23 @@ impl Loader<'_, '_> {
                 };
                 let normalized = normalize(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
+                if let (Some(samples), Some(written)) = (samples, &written) {
+                    let strings = crate::strings::load(self.app_root, path)?;
+                    *samples = crate::previews::samples((&file, written), strings, |sample| {
+                        stores::lift(sample, vars)?;
+                        if let Some(map) = self.sources.map_view() {
+                            crate::package_views::map_children(map, sample).map_err(|e| vec![e])?;
+                        }
+                        let normalized = contract_syntax::normalize_merged(sample);
+                        finish(sample, normalized)
+                    });
+                }
                 let selected = selected.and_then(|mut file| {
                     let normalized = contract_syntax::normalize_selected(&mut file);
                     finish(&mut file, normalized).ok()?;
                     Some(Box::new(file))
                 });
+                self.sources.var_fallbacks.extend(fallbacks);
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 if target == Some("android") {
                     let errors = self.sources.check_android_snapshots(&mut file);
