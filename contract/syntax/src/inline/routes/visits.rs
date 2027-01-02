@@ -39,6 +39,7 @@ pub(in crate::inline) fn visit_inputs(
         let Some((owner, entry)) = visits.get(&r.name) else {
             continue;
         };
+        let keyed = entry.starts_with(Node::USE_BINDER);
         let reads = r.request_reads();
         let mut pending: Vec<_> = reads.iter().map(|id| (id.clone(), None)).collect();
         let mut required = BTreeSet::new();
@@ -48,10 +49,14 @@ pub(in crate::inline) fn visit_inputs(
                 let input = name.split('#').next().unwrap();
                 super::SyntaxError {
                     id: "syntax-child-request-state",
-                    message: format!(
-                        "Route resource `{resource}` cannot read `{input}` {why}. \
+                    message: if keyed {
+                        format!("Keyed resource `{resource}` cannot read `{input}` {why}. Pass a value from outside the arm or initialize the input from a prop.")
+                    } else {
+                        format!(
+                            "Route resource `{resource}` cannot read `{input}` {why}. \
                          Pass a route parameter or move the source to the root."
-                    ),
+                        )
+                    },
                     span: r.span,
                 }
             };
@@ -66,8 +71,8 @@ pub(in crate::inline) fn visit_inputs(
                         continue;
                     }
                     let error = match source == owner {
-                        true if authored(&name) == authored(&r.name) => own(r),
-                        true => later(r, &name),
+                        true if authored(&name) == authored(&r.name) => own(r, keyed),
+                        true => later(r, &name, keyed),
                         false => refuse("unless it is an earlier resource of this visit"),
                     };
                     refused.push((r.name.clone(), error));
@@ -79,7 +84,7 @@ pub(in crate::inline) fn visit_inputs(
                 }
                 continue;
             };
-            if owners[slot] == Owner::Root {
+            if owners[slot] == Owner::Root || (keyed && owners[slot] == Owner::Instance) {
                 continue;
             }
             if owners[slot] != *owner || !matches!(owner, Owner::Arm { .. }) {
@@ -151,19 +156,28 @@ fn authored(name: &str) -> &str {
     name.split(['#', '@']).next().unwrap()
 }
 
-fn own(r: &crate::ast::ResourceDecl) -> super::SyntaxError {
+fn kind(keyed: bool) -> &'static str {
+    if keyed {
+        "Keyed"
+    } else {
+        "Route"
+    }
+}
+
+fn own(r: &crate::ast::ResourceDecl, keyed: bool) -> super::SyntaxError {
     let resource = r.name.split('#').next().unwrap();
     super::SyntaxError {
         id: "syntax-child-request-state",
         message: format!(
-            "Route resource `{resource}` cannot read its own answer or status to decide what it \
-             asks. Keep what it needs in a state, or read another resource declared above it."
+            "{} resource `{resource}` cannot read its own answer or status to decide what it \
+             asks. Keep what it needs in a state, or read another resource declared above it.",
+            kind(keyed)
         ),
         span: r.span,
     }
 }
 
-fn later(r: &crate::ast::ResourceDecl, read: &str) -> super::SyntaxError {
+fn later(r: &crate::ast::ResourceDecl, read: &str, keyed: bool) -> super::SyntaxError {
     let resource = r.name.split('#').next().unwrap();
     let input = read.split('#').next().unwrap();
     // Two members of one store change places there, and one of a store moves with its line.
@@ -172,7 +186,7 @@ fn later(r: &crate::ast::ResourceDecl, read: &str) -> super::SyntaxError {
         (Some(a), Some(b)) if a == b => {
             let own = |name: &str| name[a.len() + 1..].to_owned();
             format!(
-                "In the store, declare `{}` above `{}`",
+                "in the store, declare `{}` above `{}`",
                 own(input),
                 own(resource)
             )
@@ -183,8 +197,10 @@ fn later(r: &crate::ast::ResourceDecl, read: &str) -> super::SyntaxError {
     super::SyntaxError {
         id: "syntax-child-request-state",
         message: format!(
-            "Route resource `{resource}` reads `{input}`, which is declared below it. The requests \
-             of a screen run in the order of their declarations, so {declared}."
+            "{} resource `{resource}` reads `{input}`, which is declared below it. The requests of \
+             a {} run in the order of their declarations, so {declared}.",
+            kind(keyed),
+            if keyed { "call" } else { "screen" }
         ),
         span: r.span,
     }
