@@ -21,6 +21,8 @@ pub struct Paragraph {
     /// The paragraph's source text, an atomic inline as the one byte U+0001
     /// (the solver counts it as one source byte).
     text: String,
+    /// Inline content has been met, though it can have no text.
+    met: bool,
 }
 
 impl Paragraph {
@@ -70,7 +72,6 @@ pub fn paragraphs(tree: &dyn LayoutTree, keys: &[NodeKey]) -> Vec<Vec<Paragraph>
         paragraph: &mut Paragraph,
         done: &mut Vec<Paragraph>,
         key: NodeKey,
-        inside_inline: bool,
     ) {
         for &child in tree.children(key) {
             let style = tree.style(child);
@@ -81,30 +82,26 @@ pub fn paragraphs(tree: &dyn LayoutTree, keys: &[NodeKey]) -> Vec<Vec<Paragraph>
                     || matches!(style.position, Position::Absolute | Position::Fixed));
             match style.display {
                 Display::None => (),
-                _ if out_of_flow => {
-                    if style.float != FloatSide::None
-                        && !inside_inline
-                        && !paragraph.text.is_empty()
-                    {
-                        done.push(std::mem::take(paragraph));
-                    }
-                }
+                _ if out_of_flow => (),
                 Display::Contents => {
-                    // The block's child walk admits rendered text; an inline's
-                    // child walk collects every anonymous text node.
-                    if inside_inline || rendered_text(tree, child) {
+                    // White space alone starts no paragraph. Inside one it
+                    // is collected like any other text.
+                    if paragraph.met || rendered_text(tree, child) {
+                        paragraph.met = true;
                         text(tree, paragraph, child);
                     }
-                    members(tree, paragraph, done, child, inside_inline);
+                    members(tree, paragraph, done, child);
                 }
                 Display::Inline if !tree.has_measured_leaf(child) => {
+                    paragraph.met = true;
                     text(tree, paragraph, child);
-                    members(tree, paragraph, done, child, true);
+                    members(tree, paragraph, done, child);
                 }
                 Display::Inline
                 | Display::InlineBlock
                 | Display::InlineFlex
                 | Display::InlineGrid => {
+                    paragraph.met = true;
                     paragraph.text.push('\u{1}');
                 }
                 _ => done.push(std::mem::take(paragraph)),
@@ -116,9 +113,10 @@ pub fn paragraphs(tree: &dyn LayoutTree, keys: &[NodeKey]) -> Vec<Vec<Paragraph>
             let mut done = Vec::new();
             let mut paragraph = Paragraph::default();
             if rendered_text(tree, key) {
+                paragraph.met = true;
                 text(tree, &mut paragraph, key);
             }
-            members(tree, &mut paragraph, &mut done, key, false);
+            members(tree, &mut paragraph, &mut done, key);
             done.push(paragraph);
             for p in &mut done {
                 p.direction = tree.style(key).writing.direction;

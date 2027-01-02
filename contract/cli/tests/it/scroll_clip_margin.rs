@@ -133,7 +133,9 @@ fn bottom_bar_names_the_scroll_and_the_hosts_that_reserve_it() {
         "bottom #",
         "bottom #books -3px",
         "bottom #books 2",
-        "bottom #books 3px 4px",
+        "bottom #books 3px -4px",
+        "bottom #books 3px 4",
+        "bottom #books 3px 4px 5px",
     ] {
         assert!(contract::compile(&source.replace("bottom #books 8px", invalid)).is_err());
     }
@@ -173,6 +175,8 @@ component Items(visit: string, gap: string, wide: bool):
     let path = std::path::Path::new("app.contract");
     for value in [
         "`bottom #items-${visit} 8px`",
+        "`bottom #items-${visit} 8px 4px`",
+        "`bottom #items-${visit} 0 20px`",
         "`bottom #items-${visit}`",
         "`bottom #${visit}`",
         "`bottom #${visit}-${visit}-items 0px`",
@@ -195,7 +199,8 @@ component Items(visit: string, gap: string, wide: bool):
         "`bottom ${visit} 8px`",
         "`bottom #items-${visit} 8`",
         "`bottom #items-${visit} -3px`",
-        "`bottom #items-${visit} 8px 4px`",
+        "`bottom #items-${visit} 8px ${gap}`",
+        "`bottom #items-${visit} 8px -4px`",
         "`bottom #items-${visit} ${gap}`",
         "`bottom #items-${visit} 1${visit}px`",
         "`bottom #items ${-3}px`",

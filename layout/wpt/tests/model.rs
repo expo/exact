@@ -136,6 +136,12 @@ pub struct Case {
     pub area: &'static str,
 }
 
+pub enum Overrides<'a> {
+    None,
+    Inline(&'a BTreeMap<usize, BTreeMap<String, String>>),
+    Positions(&'a BTreeMap<usize, String>),
+}
+
 pub fn convert(
     doc: &Document<'_>,
     doc_path: &str,
@@ -147,7 +153,7 @@ pub fn convert(
         doc_path,
         files,
         font,
-        &BTreeMap::new(),
+        Overrides::None,
         &mut FaceSizes::default(),
     )
 }
@@ -157,7 +163,7 @@ pub fn convert_with_overrides(
     doc_path: &str,
     files: &Files,
     font: &Font<'_>,
-    overrides: &BTreeMap<usize, BTreeMap<String, String>>,
+    overrides: Overrides<'_>,
     faces: &mut FaceSizes,
 ) -> Result<Case, String> {
     let mut anchors = crate::anchors::Queries::default();
@@ -312,6 +318,11 @@ pub fn convert_with_overrides(
         labels.extend(containment::labels(doc, &styles, &computed, &before_boxes)?);
         labels
     };
+    if !anchors.is_empty() {
+        if let Some(labels) = grid_labels::positioned(doc, &computed) {
+            independent_text.extend(labels);
+        }
+    }
     if let Some(labels) = flow::scroll_labels(doc, &styles, &computed, generated) {
         independent_text.extend(labels);
     } else if doc.elements.iter().any(|node| node.name == "em") {
@@ -342,6 +353,7 @@ pub fn convert_with_overrides(
         checks_sticky_offset: crate::compare::may_check_offset(doc, |i| {
             !styles[i].hidden && computed[i].style.position == Position::Sticky
         }),
+        checks_anchor_geometry: !anchors.is_empty(),
         independent_text,
         digit_paragraphs: digits::paragraphs(doc, &styles, generated)?,
         flex_progress: None,
@@ -430,6 +442,7 @@ struct Build<'a, 'doc, 'font> {
     buttons: &'a mut BTreeSet<NodeKey>,
     first_float: Option<usize>,
     checks_sticky_offset: bool,
+    checks_anchor_geometry: bool,
     independent_text: BTreeSet<usize>,
     digit_paragraphs: bool,
     flex_progress: Option<usize>,
@@ -566,9 +579,13 @@ impl Build<'_, '_, '_> {
                     }
                 }
             }
-            // Even an empty atom shares a line with its parent's strut.
-            // Floats and wrapping can turn its height into a horizontal shift.
-            if needs_inline_font || (has_inline_atom && self.checks_sticky_offset) {
+            // The parent's strut can move a sticky box or an anchor and
+            // change which position fits, even when the atom has no text.
+            if needs_inline_font
+                || has_inline_atom
+                    && (self.checks_sticky_offset
+                        || self.checks_anchor_geometry && !self.serif_line(index))
+            {
                 return Err("font".into());
             }
             if has_inline_atom && !self.independent_text.is_empty() {
@@ -658,7 +675,7 @@ impl Build<'_, '_, '_> {
                         && self.styles[*id].clear == ClearSide::None =>
                 {
                     // A zero-height separator omits the break's line box.
-                    if self.checks_sticky_offset {
+                    if self.checks_sticky_offset || self.checks_anchor_geometry {
                         return Err("br context".into());
                     }
                     let bkey = self.tree.insert(
@@ -728,7 +745,10 @@ impl Build<'_, '_, '_> {
                         };
                         self.glyphs.insert(ch, glyph);
                     }
-                    let owner = if rendered_children || atomic(style.display) {
+                    let owner = if style.column_part == Some(columns::Part::Text) {
+                        // The column solver cuts the lines of block children.
+                        boxes::insert_anonymous(self.tree, key, Display::Block)
+                    } else if rendered_children || atomic(style.display) {
                         // Only collapsible whitespace needs an inline owner to
                         // survive the contents walk. An extra box edge changes
                         // where a preserved space or a positioned child wraps.

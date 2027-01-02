@@ -5,6 +5,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
+#[path = "frames/strikes.rs"]
+mod strikes;
 #[path = "frames/underlines.rs"]
 mod underlines;
 

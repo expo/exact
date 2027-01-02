@@ -26,25 +26,57 @@ impl WatchInputs {
 
     pub fn paths(&mut self, dir: &Path, watch_ios: bool) -> BTreeSet<PathBuf> {
         let mut paths = BTreeSet::new();
-        let mut collect = |entry, cache: &mut snapshot::StageCache| {
-            let mut roots = snapshot::PackageRoots::default();
-            if let Ok(mut staged) =
-                snapshot::stage_cached(dir, entry, Some(&mut roots), Some(&mut paths), Some(cache))
-            {
-                let files = std::mem::take(&mut staged.digests);
-                cache.keep(staged, files);
-            }
-        };
         if dir.join("app.ts").is_file() {
-            collect("app.ts", &mut self.app);
+            collect(dir, "app.ts", &mut self.app, &mut paths);
         }
         if watch_ios && dir.join("watchos.ts").is_file() {
-            collect(
-                "watchos.ts",
-                self.watch.get_or_insert_with(Default::default),
-            );
+            let watch = self.watch.get_or_insert_with(Default::default);
+            collect(dir, "watchos.ts", watch, &mut paths);
         }
         paths
+    }
+}
+
+/// Add what the modules that `entry` reaches look up. Returns false if a module stopped the walk,
+/// so others can be missing.
+fn collect(
+    dir: &Path,
+    entry: &str,
+    cache: &mut snapshot::StageCache,
+    paths: &mut BTreeSet<PathBuf>,
+) -> bool {
+    let mut roots = snapshot::PackageRoots::default();
+    let staged = snapshot::stage_cached(dir, entry, Some(&mut roots), Some(paths), Some(cache));
+    let Ok(mut staged) = staged else {
+        return false;
+    };
+    let files = std::mem::take(&mut staged.digests);
+    cache.keep(staged, files);
+    true
+}
+
+/// Whether a walk of the app's directory visits `path`, which is relative to it.
+pub fn walked(path: &Path) -> bool {
+    let mut names = path.iter().map(|name| name.to_string_lossy());
+    names.all(|name| !matches!(&*name, "target" | "node_modules") && !name.starts_with('.'))
+}
+
+impl crate::AppBundleCache {
+    /// The scripts of the app that `app.ts` reaches, and the names looked up for them, whether or
+    /// not the page bundles app.ts. Includes `app` itself if they cannot all be found. Leaves out
+    /// hidden folders and dependencies, which a directory walk of the app skips too.
+    pub fn scripts(&mut self, app: &Path) -> Vec<PathBuf> {
+        let mut paths = BTreeSet::new();
+        if !app.join("app.ts").is_file() {
+            return Vec::new();
+        }
+        let whole = collect(app, "app.ts", &mut self.stage, &mut paths);
+        paths.retain(|path| {
+            path.extension().is_some_and(|extension| extension == "ts")
+                && path.strip_prefix(app).is_ok_and(walked)
+        });
+        paths.extend((!whole).then(|| app.to_owned()));
+        paths.into_iter().collect()
     }
 }
 

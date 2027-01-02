@@ -533,9 +533,9 @@ fn check_sidebar(
         if prop(&node, PropId::ListStyle).and_then(|b| b.direct_text(plan)) != Some("sidebar") {
             continue;
         }
-        let message = if !matches!(target, "ios" | "macos") {
+        let message = if !matches!(target, "ios" | "macos" | "web") {
             format!(
-                r#"`listStyle="sidebar"` needs an iOS or macOS split. Use `listStyle="inset-grouped"` on {target}."#
+                r#"`listStyle="sidebar"` needs a split on iOS, macOS or the web. Use `listStyle="inset-grouped"` on {target}."#
             )
         } else {
             let id = prop(&node, PropId::Id);

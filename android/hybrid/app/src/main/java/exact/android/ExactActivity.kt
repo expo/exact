@@ -26,13 +26,17 @@ open class ExactActivity : IconActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
-    private val splashExit = SplashExit(presentations::postDelayed, presentations::removeCallbacks) {
-        if (!activityDestroyed) {
-            window.setBackgroundDrawable(null)
-            canvasView.becomeGround()
-        }
-        releaseShown()
-    }
+    private val splashExit = SplashExit(
+        presentations::postDelayed,
+        presentations::removeCallbacks,
+        clearBackground = {
+            if (!activityDestroyed) {
+                window.setBackgroundDrawable(null)
+                canvasView.becomeGround()
+            }
+        },
+        shown = { releaseShown() },
+    )
 
     private val results = OwnerResults(
         undrawn = { activityResumed && deadlineWake.framed && ::canvasView.isInitialized && canvasView.isDirty },
@@ -154,7 +158,7 @@ open class ExactActivity : IconActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (UNIFORM) scene.uniform.prepare(codeCacheDir)
+        if (UNIFORM) scene.uniform.prepare(codeCacheDir) { splashExit.covers }
         val appHost = application as? ExactAppHost
         if (OWNS_APP && appHost == null) {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }
@@ -550,6 +554,8 @@ open class ExactActivity : IconActivity() {
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
+            // Only an activity that Android starts anew in a task of its own is sure to have one.
+            splashExit.covers = isTaskRoot && savedInstanceState == null
             hideLateSplash(window, splashExit)
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView

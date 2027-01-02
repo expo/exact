@@ -1,4 +1,4 @@
-//! Named anchor queries in unfragmented block flow (CSS Anchor Positioning 1 §§2.3, 3.2, 5.1).
+//! Named anchor queries in unfragmented layouts (CSS Anchor Positioning 1 §§2.3, 3.2, 5.1).
 use super::PositionedBox;
 use alloc::{collections::BTreeMap, vec};
 use exact_layout::*;
@@ -55,6 +55,39 @@ struct Block {
     geometry: Option<Geometry>,
 }
 
+impl Block {
+    fn geometry(&self) -> Result<&Geometry, &'static str> {
+        self.geometry.as_ref().ok_or("missing anchor fragment")
+    }
+}
+
+/// Whether the static position is the right or bottom margin edge.
+/// With two automatic insets that edge can lie outside the containing
+/// block (CSS Position 3 §4). A line's bidi level, centering or a safe
+/// shift can hide the edge in the final placement.
+fn static_high_edge(
+    child: &BoxStyle,
+    parent: &BoxStyle,
+    axis: usize,
+) -> Result<bool, &'static str> {
+    let writing = parent.writing;
+    let reversed = writing.reversed_physical_axes()[axis];
+    if child.hypothetical_inline {
+        // An inline takes its block position from the line, even with align-self: end.
+        if axis == usize::from(writing.mode.is_vertical()) {
+            return Err("position try static alignment");
+        }
+        return Ok(reversed);
+    }
+    match super::flow::static_alignment(child, parent).map(|align| align[axis]) {
+        None => Ok(reversed),
+        Some(StaticAlignment::Near) => Ok(false),
+        Some(StaticAlignment::Far) => Ok(true),
+        Some(StaticAlignment::SpaceEnd) => Ok(!reversed),
+        _ => Err("position try static alignment"),
+    }
+}
+
 /// The scope of one layout. Resolve independent queries together, then lay out
 /// the changed absolute boxes. Rebuild the scope after a change to an anchor.
 ///
@@ -65,10 +98,22 @@ struct Block {
 pub struct AnchorSizes<'a> {
     tree: &'a dyn LayoutTree,
     blocks: BTreeMap<NodeKey, Block>,
+    grid_areas: BTreeMap<NodeKey, OutOfFlow>,
 }
 
 impl<'a> AnchorSizes<'a> {
     pub fn from_layout<T: LayoutTree>(job: &'a LayoutJob<T>) -> Result<Self, &'static str> {
+        Self::from_layout_with_grids(job, |_, _| None)
+    }
+
+    /// A grid solver can supply positioned areas keyed by absolute child.
+    /// Each static rectangle spans the area relative to the grid's border
+    /// box, with the alignment used for two automatic insets. Return `None`
+    /// for a grid whose areas cannot be recovered from this layout.
+    pub fn from_layout_with_grids<T: LayoutTree>(
+        job: &'a LayoutJob<T>,
+        areas: impl Fn(&dyn LayoutTree, &Fragment) -> Option<BTreeMap<NodeKey, OutOfFlow>>,
+    ) -> Result<Self, &'static str> {
         let root = job.accepted_root().ok_or("anchor layout root")?;
         let tree = job.tree();
         let mut blocks = BTreeMap::new();
@@ -84,7 +129,13 @@ impl<'a> AnchorSizes<'a> {
             if style.display == Display::None {
                 continue;
             }
-            if !matches!(style.display, Display::Block | Display::FlowRoot)
+            let atomic_leaf = style.display == Display::InlineBlock
+                && style.position == Position::Static
+                && tree.children(node).is_empty();
+            if !(matches!(
+                style.display,
+                Display::Block | Display::FlowRoot | Display::Grid
+            ) || atomic_leaf)
                 || !matches!(
                     style.position,
                     Position::Static | Position::Relative | Position::Absolute
@@ -120,6 +171,7 @@ impl<'a> AnchorSizes<'a> {
 
         // Follow relative shifts and hoisted boxes. Keep page origins in
         // LayoutSum and convert only the final inset to LayoutUnit.
+        let mut grid_areas = BTreeMap::new();
         let mut fragments = vec![(root, [LayoutSum::ZERO; 2])];
         while let Some((id, origin)) = fragments.pop() {
             let fragment = job.arena().borrow(id);
@@ -131,6 +183,9 @@ impl<'a> AnchorSizes<'a> {
             }
             if fragment.index != 0 || fragment.break_token.is_some() || block.geometry.is_some() {
                 return Err("fragmented anchor box");
+            }
+            if tree.style(fragment.node).display == Display::Grid {
+                grid_areas.extend(areas(tree, &fragment).ok_or("anchor grid area")?);
             }
             block.geometry = Some(Geometry {
                 origin,
@@ -145,7 +200,11 @@ impl<'a> AnchorSizes<'a> {
         if blocks.values().any(|block| block.geometry.is_none()) {
             return Err("missing anchor fragment");
         }
-        Ok(Self { tree, blocks })
+        Ok(Self {
+            tree,
+            blocks,
+            grid_areas,
+        })
     }
 
     /// Supply only boxes whose complete effect is known to be an identity
@@ -165,16 +224,112 @@ impl<'a> AnchorSizes<'a> {
         Ok(self)
     }
 
-    fn lookup(
-        &self,
-        target: NodeKey,
-        candidates: &[NodeKey],
-    ) -> Result<Option<(NodeKey, &Geometry)>, &'static str> {
+    fn absolute(&self, target: NodeKey) -> Result<(&Block, NodeKey), &'static str> {
         let query = self.blocks.get(&target).ok_or("anchor target")?;
         let container = query
             .container
             .filter(|_| query.absolute)
             .ok_or("anchor containing block")?;
+        Ok((query, container))
+    }
+
+    fn containing_area(
+        &self,
+        target: NodeKey,
+        container: NodeKey,
+    ) -> Result<(LayoutRect, Option<&OutOfFlow>), &'static str> {
+        let parent = self.tree.style(container);
+        if parent.display == Display::Grid {
+            let entry = self.grid_areas.get(&target).ok_or("anchor grid area")?;
+            let size = entry.static_rect.ok_or("anchor grid area")?.size;
+            let area = LayoutRect {
+                x: entry.static_position.x,
+                y: entry.static_position.y,
+                width: size.width,
+                height: size.height,
+            };
+            return Ok((area, Some(entry)));
+        }
+        let area = PositionedBox::padding_box(
+            parent.padding_edge_inset(),
+            parent.absolute_clearance,
+            self.blocks[&container].geometry()?.size,
+        );
+        Ok((area, None))
+    }
+
+    /// CSS Anchor Positioning 1 §6.5. Test a laid-out option's own margin
+    /// box before correcting crossed insets to zero available space.
+    /// With two automatic insets, use the static margin edge in block flow
+    /// or the space left by grid alignment. The caller supplies independent
+    /// options in order, with no scroll shift.
+    pub fn fits_position_try(&self, target: NodeKey) -> Result<bool, &'static str> {
+        let (query, container) = self.absolute(target)?;
+        let cb = self.blocks[&container].geometry()?;
+        let child = query.geometry()?;
+        let parent = self.tree.style(container);
+        if parent.is_scroll_container() {
+            return Err("position try scroll container");
+        }
+        let cl = parent.absolute_clearance;
+        let (rect, grid) = self.containing_area(target, container)?;
+        let bounds = [rect.width, rect.height];
+        let style = self.tree.style(target);
+        let calc = self.tree.calc_table();
+        let insets = style
+            .positioned_insets(rect, [cl.top, cl.right, cl.bottom, cl.left], calc)
+            .map_err(|_| "position try inset")?;
+        let inline = |writing: Writing| bounds[usize::from(writing.mode.is_vertical())];
+        let margins = style
+            .positioned_margins(inline(parent.writing), inline(style.writing), calc)
+            .map_err(|_| "position try margin")?
+            .placement;
+        let [Some(top), Some(right), Some(bottom), Some(left)] = margins else {
+            return Err("position try margin");
+        };
+        let margins = [top, right, bottom, left];
+        if margins.iter().any(|&m| m < LayoutUnit::ZERO) {
+            return Err("position try margin");
+        }
+        for (axis, [lo, hi]) in [[3, 1], [0, 2]].into_iter().enumerate() {
+            let offset = [rect.x, rect.y][axis];
+            let origin = cb.origin[axis].add_unit(offset);
+            let extent = [child.size.width, child.size.height][axis];
+            let low = child.origin[axis].sub_unit(margins[lo]);
+            let high = child.origin[axis].add_unit(extent).add_unit(margins[hi]);
+            let far = origin.add_unit(bounds[axis]);
+            let fits = match (insets[lo], insets[hi], grid) {
+                (None, None, Some(entry)) => {
+                    let (start, space) = entry.static_space(axis, offset, bounds[axis]);
+                    let edge = cb.origin[axis].add_unit(start);
+                    low >= edge && high <= edge.add_unit(space)
+                }
+                (None, None, None) => {
+                    let exporter = self.tree.parent(target).ok_or("anchor containing block")?;
+                    if static_high_edge(style, self.tree.style(exporter), axis)? {
+                        low >= origin
+                    } else {
+                        high <= far
+                    }
+                }
+                (start, end, _) => {
+                    low >= origin.add_unit(start.unwrap_or_default())
+                        && high <= far.sub_unit(end.unwrap_or_default())
+                }
+            };
+            if !fits {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn lookup(
+        &self,
+        target: NodeKey,
+        candidates: &[NodeKey],
+    ) -> Result<Option<(NodeKey, &Geometry)>, &'static str> {
+        let (query, container) = self.absolute(target)?;
         // At the shared containing block, an in-flow subtree is already
         // laid out. An absolute subtree must precede the query.
         let available = |node: &NodeKey| {
@@ -203,8 +358,7 @@ impl<'a> AnchorSizes<'a> {
         if crosses_space {
             return Err("anchor coordinate space");
         }
-        let geometry = anchor.geometry.as_ref().ok_or("missing anchor fragment")?;
-        Ok(Some((container, geometry)))
+        Ok(Some((container, anchor.geometry()?)))
     }
 
     /// Resolve `anchor-size()` from all boxes with the queried name.
@@ -233,7 +387,7 @@ impl<'a> AnchorSizes<'a> {
         }))
     }
 
-    /// Resolve `anchor()` from the containing padding edge to a point on
+    /// Resolve `anchor()` from the containing block edge to a point on
     /// the named border box. A missing anchor or a perpendicular side
     /// selects the declaration's fallback. The inset is already inside
     /// any host clearance, so the target must not credit it again.
@@ -247,10 +401,7 @@ impl<'a> AnchorSizes<'a> {
         let Some((container, anchor)) = self.lookup(target, candidates)? else {
             return Ok(None);
         };
-        let cb = self.blocks[&container]
-            .geometry
-            .as_ref()
-            .ok_or("missing anchor fragment")?;
+        let cb = self.blocks[&container].geometry()?;
         let axis = inset.axis();
         let style = self.tree.style(container);
         let length = [anchor.size.width, anchor.size.height][axis];
@@ -271,7 +422,7 @@ impl<'a> AnchorSizes<'a> {
         {
             return Err("anchor clearance");
         }
-        let rect = PositionedBox::padding_box(style.padding_edge_inset(), cl, cb.size);
+        let (rect, _) = self.containing_area(target, container)?;
         let low = cb.origin[axis].add_unit([rect.x, rect.y][axis]);
         let point = i128::from(anchor.origin[axis].raw()) + i128::from(delta.raw());
         let distance = if inset.high() {

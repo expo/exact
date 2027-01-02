@@ -186,6 +186,7 @@ fn try_answer_cold_block_inner(
         || sp.exclusions.is_some()
         || sp.clearance_floor.is_some()
         || sp.writing != Writing::default()
+        || sp.orthogonal_flow
     {
         return None;
     }

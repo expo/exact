@@ -65,7 +65,7 @@ component Card:
 - On Android, the last entry for each property wins. On a panel with its own `visibility`, `all 600ms` times `opacity`, `rotate`, `scale`, `translate` and `visibility`. To hide immediately while other changes animate, append `visibility 0s`. For a box with a `transform` list, name the properties explicitly. A timed `transform` shares a clock with `rotate`, so it cannot follow `all` on that box.
 - Android also refuses `opacity` transitions on a box with a `gesture`. On a photo moved by `transformDragFor`, it refuses `opacity` and `rotate` transitions, and `translate` transitions that use percentages. For a `translate` transition beside `transform-origin`, the box needs a [`transform` list](#play-a-sequence-with-keyframes) at rest or in every choice of `animation`.
 - Linux draws a moving box where it is, and a press lands on it there. A `transform` list that leaves the box no area, such as `scaleX(0)`, hides it. `exact check linux` refuses `scale` in a `:hover`, `:active` or `:focus-visible` block of a box with a `transform` list, keyframes of `transform` or a `transform-origin`: put them on a box around that one. `exact check linux` refuses a transition of any other property by name, and a `rotate` about another axis than z. A `color` moves on the `text` itself, in a `transition` or in `keyframes`: a text that only inherits a changing color changes at once. A text inside it with a `color` of its own keeps that color. The check also refuses motion on a popover, except [its `visibility`](#hide-a-panel-after-it-has-closed), and on a sticky box, a row that a drag reorders, an `svg` and its shapes, text inside a paragraph and a box with a `gesture`: put it on a box inside or around that one. A `dialog` itself plays only `opacity`, from a `transition` or from the keyframes of its `animation`, which start each time it opens. It blocks the page from the first frame of the fade. Put other motion on a box inside the dialog.
-- On Linux, an app with a device-local collection can move rows and other boxes unless it also uses `app.ts`. For an app with live Rust queries, [install its presenter with `query-motion`](rust-data.md#live-queries). An app that calls `copyText`, has native modules or uses a package such as `@exact/notifications` or `@exact/clipboard` can move them too, also beside a collection, an account or `app.ts`, because `exact build linux` compiles its window. Without such a package, combining a collection with `app.ts` rules out both motion and `visibility`. So do drag and drop, an account with [compiled app code](compiled-app-code.md), live activities, build facts, signed updates, server regions and games. The same applies to an app whose translated text, `exactTime()` or `time` element makes the check report build facts. To hide an element in such an app, put it under an `if`. `exact check linux` names the part that prevents it. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), an app without a collection has both beside live activities, build facts and server regions. The window of a collection takes no gesture.
+- On Linux, an app with a device-local collection or an account can move rows and other boxes, also beside `app.ts` or [compiled app code](compiled-app-code.md). For an app with live Rust queries, [install its presenter with `query-motion`](rust-data.md#live-queries). An app that calls `copyText`, has native modules or uses a package such as `@exact/notifications` or `@exact/clipboard` can move them too, because `exact build linux` compiles its window. Drag and drop, live activities, signed updates without `dataActor` or compiled app code, server regions and games rule out both motion and `visibility`. To hide an element in such an app, put it under an `if`. `exact check linux` names the part that prevents it. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), an app without a collection has both beside live activities and server regions. The window of a collection takes no gesture.
 
 This awning hangs from its top edge. Halfway through the change, the box has a shear of −1.5° and a vertical scale of 1.03. Press Swing again at that point and the awning returns to rest in 150 ms.
 
@@ -85,6 +85,47 @@ component App:
 On Android, put the transition on a canvas box. Keep native controls outside it. Put gestures, keyframes and a separate `rotate` transition on a surrounding box. Matching functions interpolate their arguments, so the awning above moves through half the angle at halfway. When the functions differ, Android, Linux and the web interpolate the two matrices for an explicit `transform` transition.
 
 On iOS and macOS, choose either a transition or keyframes for the list. Put a gesture or a separate animation of `translate`, `rotate` or `scale` on a surrounding `box`.
+
+The rows of a [collection](data.md#keep-records-in-a-collection) move in the same way. In this task list for the web, Android, macOS and Linux, a finished task fades to 40% in 300 ms, and `app.ts` tidies each title before it is saved.
+
+```ts app.ts
+export function tidy(title: string): string {
+  const text = title.trim();
+  return text.slice(0, 1).toUpperCase() + text.slice(1);
+}
+```
+
+```contract
+type Task = {
+  id: string,
+  title: string,
+  done: bool,
+}
+
+collection tasks: Task key id origin:
+  order (title)
+
+component Tasks:
+  state draft = ""
+  resource title = tidy(draft) as shape string else empty()
+  action type(v: string):
+    draft = v
+  action add:
+    if title != "":
+      write tasks.add(Task(title=title, done=false))
+      draft = ""
+  action finish(t: Task):
+    write tasks.set(t.id, done=true)
+  view:
+    column gap=8:
+      input value=draft input=type aria-label="Task"
+      button "Add" press=add
+      list virtualized=true height=384 estimated-item-height=48:
+        for t in tasks:
+          row height=48 gap=8:
+            text t.title opacity=(t.done ? 0.4 : 1) transition="opacity 300ms"
+            button "Done" press=finish(t) aria-label=`Finish ${t.title}`
+```
 
 ### Hide a panel after it has closed
 
@@ -1153,14 +1194,16 @@ component Counter:
       text `Added ${n}`
 ```
 
-| Feedback | Web | iOS | macOS | Android | Linux |
-| --- | --- | --- | --- | --- | --- |
-| `:active` with `scale` | Yes | Yes | Yes | Yes | Yes |
-| `-exact-press-haptic` | Yes | Yes | Yes | Refused | Refused |
-| `:hover` with `scale` | Yes | Immediate | Immediate | Yes | Yes |
-| `:focus-visible` with `scale` | Yes | Immediate | Immediate | Not yet | Yes |
+On Android, Linux and Windows, remove `-exact-press-haptic="impact-light"` to run this example.
 
-- iOS, macOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. Linux, and Windows with the uniform renderer, follow the `transition`, and change at once without one. The control keeps its resting touch area. On a Mac, a press shows while the mouse button is down, not for a key.
+| Feedback | Web | iOS | macOS | Android | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- |
+| `:active` with `scale` | Yes | Yes | Yes | Yes | Yes | Yes |
+| `-exact-press-haptic` | Yes | Yes | Yes | Refused | Refused | Refused |
+| `:hover` with `scale` | Yes | Immediate | Immediate | Yes | Yes | [Uniform renderer](styles.md#states) only |
+| `:focus-visible` with `scale` | Yes | Immediate | Immediate | Not yet | Yes | Uniform renderer only |
+
+- iOS, macOS and Android play a press over 120 ms with an ease-out curve in each direction, whatever the `transition` says. On Linux and Windows, `opacity` and `scale` follow the `transition` and change at once without one. The control keeps its resting touch area. On a Mac, a press shows while the mouse button is down, not for a key.
 - On iOS, a link dims while it is held, unless its `:active` block styles the link or [a child it names](styles.md#a-child-in-its-parents-state).
 - A Mac plays cues on a trackpad with haptic feedback, and other hardware does nothing. macOS has three patterns: `selection`, `impact-light` and `impact-soft` play [`alignment`](https://developer.apple.com/documentation/appkit/nshapticfeedbackmanager/feedbackpattern), the other impacts play `generic`, and `success`, `warning` and `error` play `levelChange`. The same holds for the `haptic` action.
 - On Android, a control with `:active` paint, on itself or on [a child that it names](styles.md#a-child-in-its-parents-state), or with `-exact-press-opacity` plays that in place of the default ripple. Inside a `scroll` or `list`, the press waits a moment so that a scroll does not set it off. A quick tap still reaches the full effect. A link inside a paragraph keeps the ripple, and so does a control with glass or an opaque gradient whose `:active` changes only the fill. A native view that draws on its own surface, such as a camera preview, neither scales nor fades with a pressed control around it. A `video` or `iframe` scales with the control and does not fade.

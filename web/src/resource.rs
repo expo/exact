@@ -126,6 +126,7 @@ impl Runtime {
 fn transactional_fact(plan: &Plan) -> bool {
     // Components, mutations and page requests need turns without scanning command roots.
     independent_turns(plan)
+        || crate::leave::selected(plan)
         || crate::height_drag::releases(plan)
         || plan.facts.local_turn()
         || crate::window_mode::repaints(plan)
@@ -150,15 +151,17 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
         || sources::failures(plan).message
-        || plan
-            .resources
-            .iter()
-            .any(|r| sources::graphql(plan).any(|name| name == plan.str(r.source)))
+        || {
+            let posts: std::collections::BTreeSet<_> = sources::graphql(plan).collect();
+            (plan.resources.iter()).any(|r| posts.contains(plan.str(r.source)))
+        }
         || plan
             .slots
             .iter()
             .enumerate()
-            .any(|(id, s)| s.owner.is_some() && plan.delayed_slot(id))
+            .filter(|(_, slot)| slot.owner.is_some())
+            // The resource script has one variable for a slot, not one for each row.
+            .any(|(id, _)| plan.delayed_slot(id) || !crate::bindings::only_starts(plan, id as u32))
         || plan.view_handlers().any(|h| {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
@@ -403,7 +406,7 @@ impl<'a> NodeContext<'a> {
         if pressable {
             attrs.push("type:\"button\"".into());
             let reset = props::pressable_reset(plan, id);
-            base.push_str(if implied {
+            base.push_str(if implied && !reset.is_empty() {
                 reset.strip_suffix("color:inherit;").unwrap()
             } else {
                 &reset
@@ -540,6 +543,15 @@ impl<'a> NodeContext<'a> {
                     let head = (node.node_type == NodeType::Head as u8)
                         .then(|| crate::head::field(prop))
                         .flatten();
+                    if split && prop == PropId::NavigationScroll && split::sidebar::enabled(plan) {
+                        let raw = read(census);
+                        let name = keep(census, raw)?;
+                        form_attrs
+                            .as_mut()
+                            .unwrap_or(&mut attrs)
+                            .push(format!("'data-route-sidebar':{name}"));
+                        return Ok(());
+                    }
                     if prop == PropId::NavigationBack && split::names_back(plan) {
                         let name = read(census);
                         attrs.push(format!("'data-sheet-back':{name}"));
@@ -985,7 +997,7 @@ impl<'a> NodeContext<'a> {
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
-                mounted_action = Some(shapes.action(&h, &body, mode_arg));
+                mounted_action = Some(shapes.action(plan, &h, &body, mode_arg));
                 "shapeDoor".into()
             } else {
                 body = census

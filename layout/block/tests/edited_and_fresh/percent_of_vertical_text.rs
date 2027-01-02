@@ -195,3 +195,23 @@ fn a_grid_of_vertical_text_is_as_wide_as_the_maximum_height_around_it_makes_it()
         assert_eq!(after[3][3].2.width, units(32));
     }
 }
+
+/// Its ratio gives the box its height, and no content raises it over a minimum of zero.
+#[test]
+fn a_horizontal_box_with_a_ratio_in_a_vertical_box_is_shown() {
+    let shown = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(3., 2.)),
+        min_size: [LengthValue::Auto, px(0.)],
+        ..block()
+    };
+    let hidden = BoxStyle {
+        display: Display::None,
+        ..shown.clone()
+    };
+    let high = node(sized(LengthValue::Auto, px(60.)), vec![]);
+    let page = node(
+        block(),
+        vec![node(vertical(block()), vec![node(hidden, vec![high])])],
+    );
+    assert_fresh(page, &[Edit::Style(2, shown)]);
+}

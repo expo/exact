@@ -1,6 +1,37 @@
 import assert from 'node:assert/strict';
 
-export function declaredSplitFocusTests({ regressionTest, engines, fillFilter, frames }) {
+export function declaredSplitFocusTests({ regressionTest, engines, fillFilter, frames, resizeAndPaint }) {
+  regressionTest('split-sidebar', 800, 'sidebar actions keep the current detail', async (page, url) => {
+    await page.goto(new URL('/deck', url).href);
+    const current = () => page.locator('[aria-current=page]').allTextContents();
+    const support = page.getByTestId('support');
+    await frames(page);
+    assert.equal(await support.getAttribute('aria-current'), 'step');
+    assert.deepEqual(await current(), ['Deck']);
+    await page.getByRole('button', { name: 'Add 0' }).click();
+    await page.getByText('Add 1').waitFor();
+    assert.deepEqual(await current(), ['Deck']);
+    await page.getByText('Add 1').click();
+    await page.getByText('Add 2').waitFor();
+    assert.deepEqual(await current(), ['Alternative']);
+    await page.getByText('Add 2').click();
+    await page.getByText('Add 3').waitFor();
+    assert.deepEqual(await current(), ['Deck']);
+    await page.getByRole('link', { name: 'Usage Stats' }).click();
+    const done = page.getByRole('button', { name: 'Done' });
+    await done.waitFor();
+    assert.deepEqual(await current(), ['Deck']);
+    await done.click();
+    await frames(page);
+    assert.deepEqual(await current(), ['Deck']);
+    await page.getByRole('button', { name: 'Show books' }).click();
+    await page.getByText('Book list').waitFor();
+    assert.deepEqual(await current(), ['Books']);
+    await resizeAndPaint(page, 500);
+    assert.deepEqual(await current(), []);
+    assert.equal(await support.getAttribute('aria-current'), 'step');
+  }, engines);
+
   for (const [width, value, target] of [[599, 'edit', 'Draft'], [900, 'edit', 'Draft'], [900, 'reply', 'Reply']]) {
     regressionTest('split-focus', width, `sends the next key to ${target} at ${width}`, async (page, url) => {
       const field = await fillFilter(page, url, value);

@@ -1,5 +1,6 @@
 use super::*;
 use exact_apple_stamp::drag_files::needs_drag_reads;
+use exact_delivery::prepare::PlanRefusal;
 use sha2::{Digest, Sha256};
 
 #[path = "delivery_mac.rs"]
@@ -313,6 +314,7 @@ pub fn check_ios_bytecode(
         return Ok(());
     };
     check_ios_secret_store(bytes, &manifest.linked_capabilities)?;
+    exact_js_ibex::capsec_direct::check_direct_metadata(bytes)?;
     if let Some(plan) = script_plan {
         check_exports(
             plan,
@@ -363,17 +365,26 @@ pub fn check_prepared_ios_update(
     plan: &exact_plan::Plan,
     manifest: &exact_delivery::BundleManifest,
     prefix: &exact_delivery::prepare::AssetPrefix<'_>,
+) -> std::result::Result<(), PlanRefusal> {
+    if !plan.declared_defaults().is_empty()
+        && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
+    {
+        return Err(PlanRefusal::binary("The first field default needs a new iOS build with the field-default reader. Ship that build before this update."));
+    }
+    Ok(check_listed_needs(prior, plan, manifest, prefix)?)
+}
+
+fn check_listed_needs(
+    prior: Option<&exact_plan::Plan>,
+    plan: &exact_plan::Plan,
+    manifest: &exact_delivery::BundleManifest,
+    prefix: &exact_delivery::prepare::AssetPrefix<'_>,
 ) -> std::result::Result<(), String> {
     use exact_apple_stamp::vectors::bake;
     use exact_delivery::{IOS_ROUTES, IOS_VECTORS, IOS_WORLDS, VECTORS};
     const COPY: &str = "Copy linked_capabilities from delivery.json and the assets from delivery-assets.json, both in the app that the candidate was built as.";
     let needs = ios_plan_needs(plan, false);
     let listed = &manifest.linked_capabilities;
-    if !plan.declared_defaults().is_empty()
-        && prior.is_some_and(|plan| plan.declared_defaults().is_empty())
-    {
-        return Err("The first field default needs a new iOS build with the field-default reader. Ship that build before this update.".into());
-    }
     images::check_pictures(plan, manifest, prefix).map_err(|why| format!("{why} {COPY}"))?;
     if needs.contains(WORLD_MODELS) && !listed.contains(WORLD_MODELS) {
         return Err(format!("The update uses loadModel or unloadModel. Ship a binary with game model support. {COPY}"));

@@ -47,17 +47,10 @@ pub(crate) fn picture_refusal(file: &str) -> String {
 /// What a page passes on of the arguments of `share`.
 pub(crate) fn data(plan: &Plan, args: &[String]) -> Result<String, String> {
     match args {
-        // The Web Share API has no HTML. Its receivers get the text.
-        [title, text, url, files] | [title, text, url, files, _] if files == "null" => {
-            Ok(format!("{title},{text},{url}"))
-        }
-        [title, text, url, files] | [title, text, url, files, _]
-            if plan.facts.modules.shares_files =>
-        {
+        // The browser chooses the preview and takes plain text.
+        [title, text, url, files, ..] if files == "null" => Ok(format!("{title},{text},{url}")),
+        [title, text, url, files, ..] if plan.facts.modules.shares_files => {
             Ok(format!("{title},{text},{url},{files}"))
-        }
-        [_, _, _, _, _, _] => {
-            Err("The share sheet of a browser takes no `preview=`. Remove it.".into())
         }
         _ => Err(
             "Web share gets its files from the app. Add `\"modules\": [\"app-sources\"]` to \

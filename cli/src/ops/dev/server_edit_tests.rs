@@ -37,7 +37,7 @@ fn only_a_word_edit_can_update_the_open_page() {
             fs::write(&path, text).unwrap();
         }
         let old = server.state.active.lock().unwrap().revision.clone();
-        let outcome = server.publish(false, Some(&path), || false);
+        let outcome = server.publish(false, Some(&path), |_| false);
         let version = request(
             &server,
             "GET",
@@ -89,7 +89,7 @@ fn only_a_word_edit_can_update_the_open_page() {
         .any(|w| w.contains("web.control-readonly")));
     let path = strings.join("en.json");
     fs::write(&path, en.replace("Add", "More")).unwrap();
-    let full = server.publish(false, Some(&path), || false);
+    let full = server.publish(false, Some(&path), |_| false);
     assert!(full.passed, "{}", full.summary);
     assert_eq!(full.warnings, warned.warnings);
     assert!(server.state.active.lock().unwrap().translation.is_none());

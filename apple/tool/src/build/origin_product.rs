@@ -468,7 +468,7 @@ pub(super) fn command(
     (probe, selected, hooks): (bool, OriginArchive, &swift_hooks::SwiftHooks),
 ) -> Result<(std::process::Command, Vec<String>)> {
     let mut flags = Vec::new();
-    let images = selected.list_selection && hooks.images;
+    let images = hooks.images;
     catalogue_flags(&mut flags, catalogue, images);
     let needs_native = selected.list_selection
         || selected.markdown_runs
@@ -501,12 +501,18 @@ pub(super) fn command(
         probe,
         (selected.collection, hooks.clock),
     );
-    directory.as_mut_os_string().push(selected.colour_suffix());
+    let code = exact_apple_stamp::host_manifest::sha256_hex(selected.code.to_string().as_bytes());
+    directory
+        .as_mut_os_string()
+        .push(format!("-{}", &code[..12]));
     if images {
         directory.as_mut_os_string().push("-img");
     }
     if catalogue != "rust" {
         directory.as_mut_os_string().push(format!("-{catalogue}"));
+    }
+    if hooks.origin_requests {
+        directory.as_mut_os_string().push("-requests");
     }
     if hooks.account_windows {
         directory.as_mut_os_string().push("-windows");
@@ -712,6 +718,9 @@ pub(super) fn command(
         args.extend(strings(&["--features", "startup-probe"]));
     }
     args.extend(strings(selected.collection.features()));
+    if hooks.origin_requests {
+        args.extend(strings(&["--features", "requests"]));
+    }
     if hooks.account_windows {
         args.extend(strings(&["--features", "windows"]));
     }
@@ -889,5 +898,21 @@ let exact_session_take_renewed = exact_origin_view_take_renewed
             *swift += "@inline(__always) func originProbeBackground(_ app: SessionView) {}\n";
         }
         *swift += "@inline(__always) func originProbeReading(_ startup: OriginStartup) -> [String: Any] { [:] }\n@inline(__always) func originProbeTeardown(_ startup: OriginStartup, _ write: @escaping () -> Void) {}\n";
+    }
+}
+
+impl swift_hooks::SwiftHooks {
+    pub(super) fn link_origin_requests(&mut self, transport: bool, out: &mut String) {
+        self.origin_requests = self.local_collection && transport;
+        if self.origin_requests {
+            *out += r#"func stagesKeptAnswers(_: SessionView) -> Bool { true }
+@MainActor func installOriginTransport(_ scene: OriginStartup, _ view: SessionView) {
+  let primary = scene.isFirstScene
+  let delegate = UIApplication.shared.delegate as? TransportAppDelegate
+  let early = primary ? delegate?.takeEarlyTransport() : nil
+  view.installTransport(early ?? TransportOwner(), persistKept: primary)
+}
+"#;
+        }
     }
 }

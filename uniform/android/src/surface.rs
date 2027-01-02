@@ -17,14 +17,16 @@ use std::{
     collections::VecDeque,
     ffi::{CStr, CString, c_char, c_int},
     fs::{self, File},
-    mem,
-    path::PathBuf,
+    io, mem,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
-        mpsc::{self, Receiver, Sender, TryRecvError, channel},
+        mpsc::{Receiver, Sender, TryRecvError, channel},
     },
 };
 
+/// What the file with the letters of the last start ends with, beside that of the shaders.
+pub const LETTERS: &str = "letters";
 /// The handles of a surface's renderer begin at a multiple of the second number after the first, and
 /// those of the tiles of every surface at the third. The host takes a tile's as a number above zero.
 const FIRST: u32 = 16;
@@ -152,6 +154,10 @@ impl Cache {
 
     /// Writes them if there are others than the file has. A launch without the file compiles them again.
     fn save(&mut self, device: &VulkanDevice) {
+        if let Some(letters) = exact_uniform::end_start() {
+            let written = write(&self.file.with_extension(LETTERS), &letters);
+            written.unwrap_or_else(|why| log(&format!("The letters are not kept: {why}")));
+        }
         let created = device.pipeline_cache().created;
         if mem::replace(&mut self.created, created) == created {
             return;
@@ -160,15 +166,19 @@ impl Cache {
             return;
         };
         if bytes != self.bytes {
-            // Whoever reads the file finds all of it.
-            let part = self.file.with_extension("part");
-            let written = fs::write(&part, &bytes).and_then(|()| fs::rename(&part, &self.file));
-            match written {
+            match write(&self.file, &bytes) {
                 Ok(()) => self.bytes = bytes,
                 Err(why) => log(&format!("The compiled shaders are not kept: {why}")),
             }
         }
     }
+}
+
+/// Writes a file of which whoever reads it finds all.
+fn write(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let part = file.with_extension("part");
+    fs::write(&part, bytes)?;
+    fs::rename(&part, file)
 }
 
 /// The buffer of the window that a frame draws, the frame that it had before, and when the window shows
@@ -337,8 +347,6 @@ pub struct Surface {
 /// A device that its thread is opening.
 struct Opening {
     gpu: Gpu,
-    /// Why it cannot, or none.
-    answer: Receiver<Option<String>>,
     compiled: Receiver<()>,
 }
 
@@ -346,7 +354,7 @@ struct Opening {
 static PREPARED: Mutex<Option<Opening>> = Mutex::new(None);
 
 impl Gpu {
-    /// Begins to open the device while the app starts. The next [`Self::open`] waits for what is left.
+    /// Begins to open the device while the app starts, for the next [`Self::open`].
     pub fn prepare(cache: PathBuf) {
         let mut prepared = PREPARED.lock().unwrap();
         if prepared.is_none() {
@@ -356,17 +364,12 @@ impl Gpu {
     }
 
     /// Opens the device with the shaders that an earlier launch compiled and kept in `cache`, a file that
-    /// only this app can write. Without the file this does not wait for the device. What it gives besides then tells
-    /// once that the device has its shaders, and ends without that if it cannot open.
-    pub fn open(cache: PathBuf) -> Result<(Self, Option<Receiver<()>>), String> {
-        let compiles = !cache.exists();
+    /// only this app can write. This does not wait for the device. What it gives besides tells once that the device has
+    /// its shaders, and ends without that if it cannot open.
+    pub fn open(cache: PathBuf) -> Result<(Self, Receiver<()>), String> {
         let prepared = PREPARED.lock().unwrap().take();
         let opening = prepared.map_or_else(|| Self::begin(cache), Ok)?;
-        let failed = match compiles {
-            true => opening.answer.try_recv().unwrap_or_default(),
-            false => opening.answer.recv().map_err(|why| why.to_string())?,
-        };
-        failed.map_or(Ok((opening.gpu, compiles.then_some(opening.compiled))), Err)
+        Ok((opening.gpu, opening.compiled))
     }
 
     fn begin(cache: PathBuf) -> Result<Opening, String> {
@@ -386,7 +389,7 @@ impl Gpu {
         let page = key("fs_main").ok_or("the build has no shader for a page")?;
         let copy = key("fs_moved").ok_or("the build has no shader for a copy")?;
         let ((work, works), (tell, told)) = (channel(), channel());
-        let ((opened, answer), (compiles, compiled)) = (channel(), channel());
+        let (compiles, compiled) = channel();
         LATER.lock().unwrap().hosts |= !cache.exists();
         let thread = std::thread::Builder::new().name("uniform GPU".into());
         let started = thread.spawn(move || {
@@ -408,16 +411,15 @@ impl Gpu {
                 };
                 refused_driver(&driver).map_or(Ok(device), Err)
             });
-            let mut device =
+            let device =
                 device.and_then(|mut device| device.register_manifest(MANIFEST).map(|()| device));
-            if let Err(mpsc::SendError(Some(why))) = opened.send(device.as_ref().err().cloned()) {
-                // The view did not wait for it.
-                log(&format!("The uniform renderer cannot draw here: {why}"));
-            }
-            if let Ok(device) = &mut device {
-                // Not before, as the driver's own threads keep the priority that this one has when it starts them.
-                hurry();
-                draw(device, &works, &tell, &mut kept, &compiles);
+            match device {
+                Ok(mut device) => {
+                    // Not before, as the driver's own threads keep the priority that this one has when it starts them.
+                    hurry();
+                    draw(&mut device, &works, &tell, &mut kept, &compiles);
+                }
+                Err(why) => log(&format!("The uniform renderer cannot draw here: {why}")),
             }
         });
         started.map_err(|why| why.to_string())?;
@@ -441,11 +443,7 @@ impl Gpu {
         Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT, false);
         gpu.copier.create(&mut frame);
         gpu.give(frame, vec![]);
-        Ok(Opening {
-            gpu,
-            answer,
-            compiled,
-        })
+        Ok(Opening { gpu, compiled })
     }
 
     /// Gives the thread a frame, and gives its number.
