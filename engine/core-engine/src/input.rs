@@ -444,8 +444,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 })
                 .is_some();
         }
+        let reached = self.displayed(target, accepts).is_some();
+        // The scene marks no text or box with only an address as a control. A press follows the address.
+        #[cfg(all(exact_dynamic_host, not(exact_native)))]
+        if !reached
+            && matches!(input, Event::Press { .. } | Event::MousePress { .. })
+            && self.has_address(target.node)
+        {
+            return self
+                .displayed(target, |scene, t| {
+                    t.revision <= scene.header.revision
+                        && scene.item(t.node).is_some_and(|item| {
+                            item.node.generation == t.generation
+                                && item.node.flags & exact_scene::flag::DISABLED == 0
+                                && !self.scene_inert(scene, t.node)
+                        })
+                })
+                .is_some();
+        }
         let _ = input;
-        self.displayed(target, accepts).is_some()
+        reached
     }
 
     pub(super) fn displayed(
@@ -554,8 +572,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         event: &mut Event,
         writes: &mut Vec<Write>,
-        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
+        #[cfg(exact_engine_development)] mut detail: Option<&mut Detail>,
     ) -> Verdict {
+        #[cfg(exact_engine_development)]
+        if self.authored_test() {
+            if let Some(verdict) = self.authored_edit_focus(event, writes, detail.as_deref_mut()) {
+                return verdict;
+            }
+            // Record the whole replacement, as for an ordinary text edit.
+            if let Event::Append { node, text } = event {
+                *event = Event::Text {
+                    node: *node,
+                    text: match self.authored_append(*node, text) {
+                        Ok(value) => value,
+                        Err(verdict) => return verdict,
+                    },
+                };
+            }
+        }
         let Some(session) = &mut self.session else {
             return if matches!(event, Event::Observed { .. }) {
                 Verdict::Dropped
@@ -593,6 +627,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Module { event, payload } => self.authored_module_event(event, payload, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
+            #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+            Event::Append { .. } => Verdict::AppRefused,
             #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
             Event::Key { .. }
             | Event::Reveal { .. }
