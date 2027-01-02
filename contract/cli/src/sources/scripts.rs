@@ -204,7 +204,10 @@ impl<'a> Visit<'a> for Imports {
         if type_only && !local {
             return;
         }
-        let mut bindings = ImportedNames::default();
+        let mut bindings = ImportedNames {
+            bare: !type_only && node.specifiers.iter().flatten().next().is_none(),
+            ..Default::default()
+        };
         for specifier in node.specifiers.iter().flatten() {
             let (name, ty) = match specifier {
                 ImportDeclarationSpecifier::ImportNamespaceSpecifier(row) => {
@@ -229,11 +232,7 @@ impl<'a> Visit<'a> for Imports {
                 bindings.names.insert(name);
             }
         }
-        if local
-            || bindings.all
-            || !bindings.names.is_empty()
-            || node.specifiers.as_ref().is_none_or(|rows| rows.is_empty())
-        {
+        if local || bindings.all || bindings.bare || !bindings.names.is_empty() {
             self.record(source, bindings, node.span);
         }
     }
@@ -244,7 +243,10 @@ impl<'a> Visit<'a> for Imports {
         if node.export_kind.is_type() && !local {
             return;
         }
-        let mut bindings = ImportedNames::default();
+        let mut bindings = ImportedNames {
+            bare: !node.export_kind.is_type() && node.specifiers.is_empty(),
+            ..Default::default()
+        };
         for row in &node.specifiers {
             let name = row.local.name().to_string();
             if node.export_kind.is_type() || row.export_kind.is_type() {
@@ -253,7 +255,7 @@ impl<'a> Visit<'a> for Imports {
                 bindings.names.insert(name);
             }
         }
-        if local || !bindings.names.is_empty() || node.specifiers.is_empty() {
+        if local || bindings.bare || !bindings.names.is_empty() {
             self.record(source, bindings, node.span);
         }
     }

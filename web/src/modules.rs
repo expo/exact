@@ -1366,7 +1366,7 @@ fn package_import(app: &Path, manifest: &Value, error: &exact_js_ts_build::Build
         page_script::bundling(manifest),
         &error.message,
         exact_js_ts_build::package_hosts(app, &error.message),
-        (&file, &text, start..start),
+        (&file, &text, start..start + at.len as usize),
     )
 }
 

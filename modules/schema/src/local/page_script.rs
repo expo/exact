@@ -3,9 +3,6 @@
 use serde_json::Value;
 use std::path::Path;
 
-/// The functions of `app.ts` that the page calls for files, besides the sources.
-pub const FILE_HANDLERS: [&str; 3] = ["pickFiles", "saveFile", "shareFiles"];
-
 /// Whether app.json runs the app's web code with the privileges of the page.
 pub fn app_sources(manifest: &Value) -> bool {
     manifest["modules"]
@@ -22,7 +19,7 @@ pub fn app_web_entry(app: &Path) -> Option<&'static str> {
 }
 
 /// Whether the page runs `app.ts`. `sources` says that it reads a source that compiled code does
-/// not answer, and `handlers` that it calls one of [`FILE_HANDLERS`].
+/// not answer, and `handlers` that it calls `pickFiles`, `saveFile` or `shareFiles`.
 pub fn runs(app: &Path, manifest: &Value, sources: bool, handlers: bool) -> bool {
     if app_sources(manifest) {
         (sources || handlers) && app_web_entry(app).is_none()

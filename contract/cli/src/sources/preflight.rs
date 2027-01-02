@@ -724,7 +724,7 @@ impl Loader<'_, '_> {
             }
         }
         let mut imports = self.admission_scopes();
-        let selected = target.and_then(|target| {
+        let mut selected = target.and_then(|target| {
             // Widgets and live activities keep both arms. The watch has its own target.
             let whole = if target == "watchos" {
                 BTreeSet::new()
@@ -749,9 +749,8 @@ impl Loader<'_, '_> {
             judged,
         );
         let mut leaves_out_slots = false;
-        #[cfg_attr(not(feature = "ts-imports"), allow(unused_mut))]
-        let mut run = selected.map(|mut selected| {
-            self.exchange(&mut selected);
+        let run = selected.as_mut().map(|selected| {
+            self.exchange(selected);
             let (run, placed) = self.calls(
                 &mut imports,
                 primary,
@@ -762,7 +761,7 @@ impl Loader<'_, '_> {
             );
             leaves_out_slots = placed != placements;
             placements = placed;
-            self.exchange(&mut selected);
+            self.exchange(selected);
             run
         });
         self.imports = imports;
@@ -781,9 +780,20 @@ impl Loader<'_, '_> {
         let refused = refused.into_iter().next();
         self.edge_errors
             .extend(refused.map(|refused| refused.error));
+        #[cfg_attr(not(feature = "ts-imports"), allow(unused_mut))]
+        let mut calls = EntryCalls {
+            written,
+            run,
+            leaves_out_slots,
+            unrun: BTreeSet::new(),
+        };
         #[cfg(feature = "ts-imports")]
         if target == Some("web") && !scripts.is_empty() {
-            self.select_page_script(&scripts, &compiled, &manifest.json, &mut written, &mut run);
+            let selected = selected.as_mut();
+            let selected = selected.map_or(&mut [][..], |selected| selected.as_mut_slice());
+            self.exchange(selected);
+            self.select_page_script(&scripts, &compiled, &manifest.json, &names, &mut calls);
+            self.exchange(selected);
         }
         self.keep_going = false;
         let sources = &self.sources;
@@ -809,11 +819,7 @@ impl Loader<'_, '_> {
                 }
             }
         }
-        EntryCalls {
-            written,
-            run,
-            leaves_out_slots,
-        }
+        calls
     }
 
     /// The package calls that the entry's components reach, with the declarations of the views and
@@ -995,7 +1001,7 @@ impl Loader<'_, '_> {
         units.find_map(|(at, unit)| Some((at, first(&unit.file)?)))
     }
 
-    fn reached(
+    pub(super) fn reached(
         &self,
         imports: Option<&ImportScopes>,
         primary: bool,

@@ -1348,24 +1348,70 @@ fn a_check_without_a_host_refuses_the_import_that_a_page_runs() {
     );
     app.write("modules/lens/ios/Lens.swift", "// The provider\n");
     app.write("app.contract", "component App:\n  resource word = read() as shape bool else empty()\n  view:\n    text (word ? \"yes\" : \"no\")\n");
-    app.write(
-        "app.ts",
-        "import { known } from 'local/lens';\nexport const read = async () => known();\n",
-    );
-    for target in [None, Some("web")] {
-        let errors = contract::preflight(&app.0, target).unwrap_err();
-        let [error] = errors.as_slice() else {
-            panic!("{target:?}: {errors:?}")
-        };
-        assert!(error.file.ends_with("app.ts"), "{target:?}: {error:?}");
-        assert_eq!(error.source_span().map(|span| span.line), Some(1));
-        assert_eq!(error.name.as_deref(), Some("local/lens"));
+    let script = "import { known } from 'local/lens';\nexport const read = async () => known();\n";
+    app.write("lens.ts", script);
+    for (text, file) in [
+        (script, "app.ts"),
+        ("export { read } from './lens';\n", "lens.ts"),
+        ("export * from './lens';\n", "lens.ts"),
+    ] {
+        app.write("app.ts", text);
+        for target in [None, Some("web")] {
+            let errors = contract::preflight(&app.0, target).err();
+            let errors = errors.unwrap_or_default();
+            let [error] = errors.as_slice() else {
+                panic!("{text} {target:?}: {errors:?}")
+            };
+            assert!(error.file.ends_with(file), "{text} {target:?}: {error:?}");
+            assert_eq!(error.source_span().map(|span| span.line), Some(1));
+            assert_eq!(error.name.as_deref(), Some("local/lens"));
+        }
     }
+    app.write("app.ts", script);
+    app.write(
+        "word.contract",
+        "members App:\n  resource word = read() as shape bool else empty()\n",
+    );
+    for page in [
+        "component App:\n  members \"./word.contract\"\n  view:\n    text (word ? \"yes\" : \"no\")\n",
+        "routes nav:\n  item \"/item/:id\" render=build pages=read()\ncomponent App:\n  view:\n    text \"Hello\"\n",
+    ] {
+        app.write("app.contract", page);
+        let refused = [(UNSUPPORTED.into(), "local/lens".into())];
+        assert_eq!(refusals(&app, Some("web")), refused, "{page}");
+    }
+    // The other pages run an action of their own with the name of the export. Only a component that
+    // they do not show reads the source.
+    for page in [
+        "component App:\n  state count = 0\n  action read:\n    count = 1\n  action first:\n    read()\n  view:\n    button \"Count\" press=first\ncomponent Spare:\n  resource word = read() as shape bool else empty()\n  view:\n    text (word ? \"yes\" : \"no\")\n",
+        "component App:\n  view:\n    text \"Hello\"\n",
+        "component App:\n  state count = 0\n  action read:\n    count = 1\n  action first:\n    read()\n  view:\n    button \"Count\" press=first\n",
+    ] {
+        app.write("app.contract", page);
+        for target in [None, Some("web"), Some("ios")] {
+            assert_eq!(refusals(&app, target), [], "{page} {target:?}");
+        }
+    }
+    app.write("app.contract", "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page\n  state count = 0\n  action read:\n    count = 1\n  action first:\n    read()\n  view:\n    column:\n      button \"Count\" press=first\n      if page.platform == \"ios\":\n        Phone()\ncomponent Phone:\n  resource word = read() as shape bool else empty()\n  view:\n    text (word ? \"yes\" : \"no\")\n");
+    assert_eq!(refusals(&app, Some("web")), [], "an arm of iOS");
+}
+
+/// An import without a name asks nothing of app.json. The web publisher refuses it if the page runs it.
+#[test]
+fn an_import_without_a_name_is_no_fault_of_app_json() {
+    let app = App::new();
+    app.manifest(&listed(&["@exact/bluetooth"]));
     app.write(
         "app.contract",
         "component App:\n  view:\n    text \"Hello\"\n",
     );
-    for target in [None, Some("web"), Some("ios")] {
-        assert_eq!(refusals(&app, target), [], "{target:?}");
+    for list in ["", "{} from "] {
+        app.write(
+            "app.ts",
+            &format!("import {list}'@exact/bluetooth';\nexport const read = async () => 1;\n"),
+        );
+        assert_eq!(refusals(&app, Some("web")), [], "{list}");
+        let mac = [(UNSUPPORTED.into(), "@exact/bluetooth".into())];
+        assert_eq!(refusals(&app, None), mac, "{list}");
     }
 }

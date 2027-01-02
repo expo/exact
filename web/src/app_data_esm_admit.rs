@@ -469,49 +469,56 @@ pub(crate) fn admit_resources(plan: &exact_plan::Plan, names: &[String]) -> Resu
 pub(super) fn check_imports(
     root: &std::path::Path,
     client: bool,
-    program: &ast::Program<'_>,
+    semantic: &oxc_semantic::Semantic<'_>,
+    declarations: &exact_js_ts_build::contract_types::Imports,
     name: &str,
-    source: &str,
 ) -> Result<(), Refused> {
-    for stmt in &program.body {
-        // An empty list still evaluates the module.
-        let (literal, runtime) = match stmt {
-            ast::Statement::ImportDeclaration(import) => {
-                let runtime = import.specifiers.as_ref().is_none_or(|specs| {
-                    specs.is_empty()
-                        || specs.iter().any(|spec| match spec {
-                            ast::ImportDeclarationSpecifier::ImportSpecifier(spec) => {
-                                !spec.import_kind.is_type()
-                            }
-                            _ => true,
-                        })
-                });
-                (&import.source, runtime && !import.import_kind.is_type())
-            }
-            ast::Statement::ExportFromDeclaration(export) => {
-                let specs = &export.specifiers;
-                let runtime =
-                    specs.is_empty() || specs.iter().any(|spec| !spec.export_kind.is_type());
-                (&export.source, runtime && !export.export_kind.is_type())
-            }
-            ast::Statement::ExportAllDeclaration(export) => {
-                (&export.source, !export.export_kind.is_type())
-            }
-            ast::Statement::TSImportEqualsDeclaration(import) => {
-                let ast::TSModuleReference::ExternalModuleReference(module) =
-                    &import.module_reference
-                else {
+    use ast::ImportDeclarationSpecifier::ImportSpecifier;
+    let source = semantic.source_text();
+    for node in semantic.nodes().iter() {
+        let span = node.kind().span();
+        // The module that the import evaluates, and what to write if its form is refused.
+        let (literal, remedy) = match node.kind() {
+            AstKind::ImportDeclaration(import) if !import.import_kind.is_type() => {
+                // An empty list still evaluates the module.
+                let mut names = import.specifiers.iter().flatten().peekable();
+                let named = names.peek().is_some();
+                let value =
+                    |spec: &_| !matches!(spec, ImportSpecifier(s) if s.import_kind.is_type());
+                if named && !names.clone().any(value) {
                     continue;
-                };
-                (&module.expression, !import.import_kind.is_type())
+                }
+                let listed = named && names.all(|spec| matches!(spec, ImportSpecifier(_)));
+                (Some(&import.source), (!listed).then_some(NAMED))
             }
+            AstKind::TSImportEqualsDeclaration(import) if !import.import_kind.is_type() => {
+                match &import.module_reference {
+                    ast::TSModuleReference::ExternalModuleReference(module) => {
+                        (Some(&module.expression), Some(NAMED))
+                    }
+                    _ => continue,
+                }
+            }
+            AstKind::ExportFromDeclaration(export) if !export.export_kind.is_type() => {
+                let specs = &export.specifiers;
+                if !specs.is_empty() && specs.iter().all(|spec| spec.export_kind.is_type()) {
+                    continue;
+                }
+                (Some(&export.source), Some(FORWARDED))
+            }
+            AstKind::ExportAllDeclaration(export) if !export.export_kind.is_type() => {
+                (Some(&export.source), Some(FORWARDED))
+            }
+            AstKind::ImportExpression(import) => match import.source.get_inner_expression() {
+                ast::Expression::StringLiteral(literal) => (Some(&**literal), Some(DYNAMIC)),
+                _ => (None, Some(DYNAMIC)),
+            },
             _ => continue,
         };
-        if !runtime {
+        if declarations.erases(span) {
             continue;
         }
-        let specifier = literal.value.as_str().unwrap_or_default();
-        let span = stmt.span();
+        let specifier = literal.and_then(|s| s.value.as_str()).unwrap_or_default();
         let at = (name, source, span.start as usize..span.end as usize);
         if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
             let hosts = exact_js_ts_build::package_hosts(root, specifier);
@@ -524,13 +531,22 @@ pub(super) fn check_imports(
                 return Err(Refused::package_import(bundling, specifier, hosts, at));
             }
         }
-        if matches!(stmt, ast::Statement::TSImportEqualsDeclaration(_)) {
+        if let Some(remedy) = remedy {
+            let import = span.source_text(source);
+            let module = match specifier {
+                "" => "module",
+                name => name,
+            };
             let message = format!(
-                "TypeScript on the web needs a named import, as in `import {{ name }} from \"{specifier}\"`, in place of `{}`.",
-                span.source_text(source)
+                "TypeScript on the web needs a named import, as in `import {{ name }} from \"{module}\"`, in place of `{import}`.{remedy}"
             );
             return Err(Refused::located(&message, at));
         }
     }
     Ok(())
 }
+
+/// What the refusal of each form of import adds.
+const NAMED: &str = "";
+const FORWARDED: &str = " Export a function that calls the imported name.";
+const DYNAMIC: &str = " Write it at the top of the file.";

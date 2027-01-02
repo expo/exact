@@ -1217,6 +1217,9 @@ pub(super) struct ImportedNames {
     pub(super) refuse_stream: bool,
     #[cfg(feature = "ts-imports")]
     pub(super) star: bool,
+    /// Whether the import has no name and only evaluates the package.
+    #[cfg(feature = "ts-imports")]
+    pub(super) bare: bool,
     /// One package can be imported by several files in the same directory.
     pub(super) sites: BTreeMap<String, (PathBuf, Span)>,
 }

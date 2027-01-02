@@ -352,6 +352,9 @@ pub struct Location {
     pub file: PathBuf,
     pub line: u32,
     pub col: u32,
+    /// The bytes that the place covers, or 0 where only its start is known.
+    #[serde(skip)]
+    pub len: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -595,6 +598,7 @@ fn build_staged(
                 file: req.app_dir.join(req.entry_file),
                 line,
                 col,
+                len: 0,
             });
             refused_grants = Some(refusal);
             // The other checks still run, without a grant and without this export.
@@ -1207,6 +1211,7 @@ fn bundle(
             file: req.app_dir.join(req.entry_file),
             line: places[0].0,
             col: places[0].1,
+            len: 0,
         });
         reasons.push(refusal);
     }

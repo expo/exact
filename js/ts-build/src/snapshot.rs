@@ -85,8 +85,8 @@ pub(super) struct CheckerWork {
     pub(super) runtime_table: bool,
     pub(super) mounts: SourceMounts,
     /// The first import of a package of host operations that is more than a type, with its file and
-    /// offset.
-    pub(super) package_import: Option<(PathBuf, u32, String)>,
+    /// span.
+    pub(super) package_import: Option<(PathBuf, oxc_span::Span, String)>,
     /// Whether the next build may start from this stage.
     pub(super) kept: bool,
     bytes: u64,
@@ -1197,8 +1197,8 @@ struct ModuleRefs {
     storage: bool,
     /// Each module and whether the import survives type erasure.
     specifiers: Vec<(String, bool)>,
-    /// The first import of a package of host operations that survives type erasure, and its offset.
-    package: Option<(String, u32)>,
+    /// The first import of a package of host operations that survives type erasure, and its span.
+    package: Option<(String, oxc_span::Span)>,
     direct_imports: BTreeSet<String>,
     direct_wildcard: bool,
     upload_progress: bool,
@@ -1217,7 +1217,7 @@ fn literal_string(literal: &StringLiteral<'_>) -> String {
 impl ModuleRefs {
     fn import(&mut self, id: String, runtime: bool, at: oxc_span::Span) {
         if runtime && self.package.is_none() && crate::local::hosted(&id) {
-            self.package = Some((id.clone(), at.start));
+            self.package = Some((id.clone(), at));
         }
         self.specifiers.push((id, runtime));
     }
