@@ -987,10 +987,6 @@ object PlainStubParityTest {
     assert!(!focus.contains("ChildOrderStubKt."));
 
     let mut image_kt = stub_kt.clone();
-    image_kt.retain(|p| !p.ends_with("DeliveryStub.kt"));
-    image_kt.push(java.join("delivery/ReleaseWindows.kt"));
-    image_kt.push(java.join("delivery/pictures/ReleasePictures.kt"));
-    image_kt.push(root.join("android/hybrid/tests/jvm/SignedPicturesTest.kt"));
     image_kt.retain(|p| !p.ends_with("ImageStoreStub.kt") && !p.ends_with("ExactSymbolStub.kt"));
     image_kt.push(java.join("symbols/ExactSymbolRenderer.kt"));
     image_kt.retain(|p| {
@@ -1021,6 +1017,10 @@ object PlainStubParityTest {
         "kotlinc images without handlers",
     );
     // Most apps with pictures ask for no size of one.
+    image_kt.retain(|p| !p.ends_with("DeliveryStub.kt"));
+    image_kt.push(java.join("delivery/ReleaseWindows.kt"));
+    image_kt.push(java.join("delivery/pictures/ReleasePictures.kt"));
+    image_kt.push(root.join("android/hybrid/tests/jvm/SignedPicturesTest.kt"));
     let small_kt = image_kt.iter().map(|p| match p.file_name().unwrap() {
         name if name == "ImageSizes.kt" => java.join("ImageSizesStub.kt"),
         _ => p.clone(),
@@ -1033,7 +1033,7 @@ object PlainStubParityTest {
             .arg(&stub_cp)
             .args(small_kt)
             .arg("-d")
-            .arg(unsized_classes),
+            .arg(&unsized_classes),
         "kotlinc images without sizes",
     );
     for stub in ["ImageResultsStubKt", "ImageDataStubKt"] {
@@ -1059,20 +1059,27 @@ object PlainStubParityTest {
     run_checked(
         jdk.command("javac")
             .args(["--release", "17", "-d"])
-            .arg(&image_classes)
+            .arg(&unsized_classes)
             .arg(root.join("android/hybrid/tests/updates/Log.java")),
         "javac Log for signed pictures",
+    );
+    let signed_cp = std::env::join_paths([
+        &stub_android_classes,
+        &unsized_classes,
+        &android_jar,
+        &stdlib,
+    ])
+    .unwrap();
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(signed_cp)
+            .arg("exact.android.SignedPicturesTest"),
+        "java SignedPicturesTest",
     );
     let image_cp =
         std::env::join_paths([&stub_android_classes, &image_classes, &android_jar, &stdlib])
             .unwrap();
-    run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&image_cp)
-            .arg("exact.android.SignedPicturesTest"),
-        "java SignedPicturesTest",
-    );
     run_checked(
         jdk.command("java")
             .arg("-cp")
