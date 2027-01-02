@@ -206,9 +206,31 @@ fn app_root(file: &Path) -> Option<(String, exact_trust::RootMetadata)> {
 
 pub fn sign(request: &Request) -> Outcome {
     offline(request, |manifest, now| {
+        let keys = request.cwd.join(request.string("keys").unwrap());
+        let bootstrap = request.path("bootstrap").unwrap();
+        let path = manifest.with_file_name("update.json");
+        if !request.flag("enroll") && request.arg("ios-build").is_some() {
+            return Err("Use --ios-build with --enroll when signing the embedded release.".into());
+        }
+        #[cfg(not(unix))]
+        if request.flag("enroll") {
+            return Err("Local channel enrollment requires a Unix filesystem.".into());
+        }
+        #[cfg(unix)]
+        let enrollment = request
+            .flag("enroll")
+            .then(|| {
+                super::release::channel::enroll(
+                    request,
+                    &keys,
+                    &bootstrap,
+                    &request.cwd.join(manifest),
+                )
+            })
+            .transpose()?;
         let signed = signer::sign(
-            &request.cwd.join(request.string("keys").unwrap()),
-            &request.path("bootstrap").unwrap(),
+            &keys,
+            &bootstrap,
             &request.cwd.join(manifest),
             request.string("sha256").unwrap(),
             request.integer("sequence").map(|sequence| sequence as u64),
@@ -216,14 +238,22 @@ pub fn sign(request: &Request) -> Outcome {
             now,
         )?;
         let sequence = signed.sequence;
-        let path = manifest.with_file_name("update.json");
         let mut findings = Vec::from_iter(range_warning(&signed));
         findings.extend(root_warning(request, &[signed.root], true));
-        Ok(Outcome {
+        let mut out = Outcome {
             result: json!({"update": path, "sequence": sequence}),
             text: format!("Signed sequence {sequence} in {}.", path.display()),
             findings,
             ..Outcome::default()
-        })
+        };
+        #[cfg(unix)]
+        if let Some(mut entry) = enrollment {
+            entry.recovery_sha256 = exact_trust::sha256_hex(&signed.update);
+            signer::save(&keys.join("enrollment.json"), &serde_json::to_vec(&entry)?)?;
+            out.result["channel"] = json!(entry.channel);
+            out.text
+                .push_str(&format!(" Enrolled in {}.", entry.channel));
+        }
+        Ok(out)
     })
 }

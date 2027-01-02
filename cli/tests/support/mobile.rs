@@ -498,6 +498,10 @@ fn seeded_account_typescript_call_selects_the_host_product() {
 #[path = "sets.rs"]
 mod sets;
 
+#[cfg(unix)]
+#[path = "channels.rs"]
+mod channels;
+
 #[test]
 fn ios_delivery_check_requires_signed_delivery_and_takes_no_origin() {
     let source = b"component App:\n  action check:\n    deliveryCheck()\n  view:\n    button \"Check\" press=check\n";

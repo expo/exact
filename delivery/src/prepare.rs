@@ -10,6 +10,7 @@ use exact_trust::{
     sha256_bytes, verify_update, RingEd25519Verifier, RootMetadata, TrustError, TrustState,
     VerifierPolicy,
 };
+use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ pub use macos::{
 #[cfg(unix)]
 mod sets;
 #[cfg(unix)]
-pub use sets::{release_set, SetReceipt};
+pub use sets::{channel, release_set, SetReceipt};
 
 pub struct Comparison {
     pub target: String,
@@ -82,15 +83,41 @@ pub struct PlanNeeds {
     pub persisted: fn(&[u8], &[u8], Option<&[u8]>) -> std::result::Result<bool, String>,
 }
 
+#[derive(Clone, Copy)]
+struct Proposal<'a> {
+    dir: &'a Directory,
+    manifest: &'a BundleManifest,
+    bound: Option<&'a [u8]>,
+}
+
+impl<'a> Proposal<'a> {
+    fn from_files(dir: &'a Directory, manifest: &'a BundleManifest) -> Self {
+        Self {
+            dir,
+            manifest,
+            bound: None,
+        }
+    }
+
+    fn plan(self, name: &str) -> Result<Cow<'a, [u8]>> {
+        match self.bound {
+            Some(bytes) => Ok(Cow::Borrowed(bytes)),
+            None => asset(self.dir, self.manifest, name).map(Cow::Owned),
+        }
+    }
+}
+
 fn check_saved_states(
     prior: (&Directory, &BundleManifest),
-    next: (&Directory, &BundleManifest),
+    next: Proposal<'_>,
     newest: Option<(&Directory, &BundleManifest)>,
     needs: PlanNeeds,
 ) -> Result<bool> {
     let mut checked = true;
     let mut found = false;
-    for name in crate::plan_asset_names(next.1).filter(|name| prior.1.assets.contains_key(*name)) {
+    for name in
+        crate::plan_asset_names(next.manifest).filter(|name| prior.1.assets.contains_key(*name))
+    {
         found = true;
         let latest = newest
             .filter(|(_, m)| m.assets.contains_key(name))
@@ -98,7 +125,7 @@ fn check_saved_states(
             .transpose()?;
         checked = (needs.persisted)(
             &asset(prior.0, prior.1, name)?,
-            &asset(next.0, next.1, name)?,
+            &next.plan(name)?,
             latest.as_deref(),
         )
         .map_err(invalid)?
@@ -110,22 +137,25 @@ fn check_saved_states(
 /// Returns whether the saved states were compared and whether every plan was read.
 fn check_plan_needs(
     prior: (&Directory, &BundleManifest),
-    next: (&Directory, &BundleManifest),
+    next: Proposal<'_>,
     needs: PlanNeeds,
     build: Option<(&dyn PlanCheck, &str, Option<&str>)>,
     newest: Option<(&Directory, &BundleManifest)>,
 ) -> Result<(bool, bool)> {
     let ibc = next
-        .1
+        .manifest
         .assets
         .contains_key("app.ibc")
-        .then(|| asset(next.0, next.1, "app.ibc"))
+        .then(|| asset(next.dir, next.manifest, "app.ibc"))
         .transpose()?;
-    let plans: Vec<_> = crate::plan_asset_names(next.1).collect();
+    let plans: Vec<_> = crate::plan_asset_names(next.manifest).collect();
     // An iOS app opens one of these plans. The manifest does not tell which.
     let unread = |name: &&String| name.ends_with(".plan") && !plans.contains(&name.as_str());
-    let mut files = next.1.assets.keys();
-    if let Some(name) = files.find(unread).filter(|_| next.1.target == "ios-arm64") {
+    let mut files = next.manifest.assets.keys();
+    if let Some(name) = files
+        .find(unread)
+        .filter(|_| next.manifest.target == "ios-arm64")
+    {
         return Err(invalid(format!(
             "No iOS app opens {name} and no check covers it. Remove it from the manifest."
         )));
@@ -142,20 +172,20 @@ fn check_plan_needs(
         };
         let old = read(prior)?.unwrap_or_default();
         let latest = newest.map(read).transpose()?.flatten();
-        let plan = asset(next.0, next.1, name)?;
+        let plan = next.plan(name)?;
         if let Some((build, base, route)) = build {
             build
                 .verify(route, base, &old, (name, &plan), ibc.as_deref())
                 .map_err(invalid)?;
         }
         read_all &= (needs.installed)(
-            next.1,
+            next.manifest,
             (&old, prior.1.assets.contains_key("app.ibc")),
             (name, &plan),
             ibc.as_deref(),
             latest.as_deref(),
             &|blob| {
-                let file = open(next.0, &encode_hex(blob.sha256)).map_err(|e| e.to_string())?;
+                let file = open(next.dir, &encode_hex(blob.sha256)).map_err(|e| e.to_string())?;
                 let mut prefix = Vec::new();
                 file.take(32)
                     .read_to_end(&mut prefix)
@@ -167,7 +197,7 @@ fn check_plan_needs(
     }
     if plans.is_empty() && ibc.is_some() {
         (needs.installed)(
-            next.1,
+            next.manifest,
             (&[], false),
             ("", &[]),
             ibc.as_deref(),
@@ -197,7 +227,7 @@ fn bounded(file: File, limit: usize) -> Result<Vec<u8>> {
     }
 }
 
-fn input(path: &Path) -> Result<Vec<u8>> {
+pub fn input(path: &Path) -> Result<Vec<u8>> {
     bounded(open_input(path)?, METADATA_JSON_LIMIT)
 }
 
@@ -481,7 +511,8 @@ fn signed_candidate(
             if retain_picture_readers(app, &mut manifest.linked_capabilities) {
                 let dir = blobs(candidate)?;
                 let files = (&dir, &manifest);
-                if check_plan_needs(files, files, needs, None, None)?.1 {
+                let next = Proposal::from_files(&dir, &manifest);
+                if check_plan_needs(files, next, needs, None, None)?.1 {
                     check_envelope(&manifest, envelope)?;
                     return Err(invalid(format!("{why}. Run exact push --check and sign its digest with the shipped delivery.json.")));
                 }
@@ -629,7 +660,7 @@ pub fn compare_with(
     }
     let (saved_states, read) = check_plan_needs(
         (&source, &old),
-        (&src, &new),
+        Proposal::from_files(&src, &new),
         needs,
         ios.map(|build| (build, bootstrap_sha256.as_str(), None)),
         None,

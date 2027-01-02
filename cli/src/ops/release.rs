@@ -4,6 +4,8 @@
 use exact_android_tool::windows_host as android;
 #[cfg(any(unix, test))]
 mod build_log;
+#[cfg(unix)]
+pub(super) mod channel;
 mod expressions;
 mod installed;
 mod mac_push;

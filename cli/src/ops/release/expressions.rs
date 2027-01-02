@@ -23,6 +23,7 @@ struct Notes {
     unrecorded: Vec<String>,
     unknown_http: Vec<Option<String>>,
     unknown_compiled: Vec<Option<String>>,
+    missing_http: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -78,6 +79,15 @@ impl Build {
             coverage: Cell::default(),
             notes: RefCell::default(),
         })
+    }
+
+    pub fn check_bootstrap(&self, digest: &str) -> Result<(), String> {
+        if self.record.bootstrap_sha256.as_deref() != Some(digest) {
+            return Err(
+                "iOS expressions and styles not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
+            );
+        }
+        Ok(())
     }
 
     pub fn check_source(&self, cwd: &Path) -> Result<Outcome, String> {
@@ -267,6 +277,23 @@ fn route_prefix(route: Option<&str>) -> String {
     route.map_or_else(String::new, |name| format!("route {name}: "))
 }
 
+#[cfg(unix)]
+impl exact_delivery::prepare::channel::ChannelBuild for Build {
+    fn missing_links(&self) -> Result<bool, String> {
+        let notes = self.notes.borrow();
+        if !notes.unknown_compiled.is_empty()
+            || !notes.unknown_http.is_empty()
+            || !notes.unrecorded.is_empty()
+        {
+            return Err("This iOS record cannot confirm all the links. Supply a current build record before a channel push.".into());
+        }
+        Ok(matches!(
+            self.coverage.get(),
+            Coverage::Compared { bodies, styles, kinds } if bodies + styles + kinds != 0 || notes.missing_http
+        ))
+    }
+}
+
 impl PlanCheck for Build {
     fn record_sha256(&self) -> [u8; 32] {
         self.digest
@@ -304,8 +331,15 @@ impl Build {
         }
         if exact_apple_tool::build::app_http(script) {
             match self.record.app_http {
-                Some(false) => return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into()),
-                None => self.notes.borrow_mut().unknown_http.push(route.map(String::from)),
+                Some(false) => {
+                    self.notes.borrow_mut().missing_http = true;
+                    return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into());
+                }
+                None => self
+                    .notes
+                    .borrow_mut()
+                    .unknown_http
+                    .push(route.map(String::from)),
                 Some(true) => (),
             }
         }
@@ -320,11 +354,7 @@ impl Build {
         (name, bytes): (&str, &[u8]),
     ) -> Result<exact_plan::Plan, String> {
         self.coverage.set(Coverage::Unchecked);
-        if self.record.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
-            return Err(
-                "iOS expressions and styles not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
-            );
-        }
+        self.check_bootstrap(bootstrap_sha256)?;
         if name != self.record.plan_name() {
             return Err(format!("The selected build does not open {name}. Check the update against the build that opens this plan."));
         }

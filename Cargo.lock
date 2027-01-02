@@ -2286,6 +2286,7 @@ dependencies = [
  "exact-js-ts-build",
  "exact-library-build",
  "exact-linux-api",
+ "exact-loader",
  "exact-location",
  "exact-macos",
  "exact-module-schema",

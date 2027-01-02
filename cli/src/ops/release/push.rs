@@ -96,6 +96,12 @@ fn policy(request: &Request) -> Outcome {
 
 /// Check iOS source, publish a Mac build or compare prepared releases (LLP 1209.002.000 D3).
 pub fn push(request: &Request) -> Outcome {
+    if let Some(name) = request.string("channel") {
+        #[cfg(unix)]
+        return channel::push(request, name);
+        #[cfg(not(unix))]
+        return refuse(format!("Local channel {name} requires a Unix filesystem."));
+    }
     if request.host == Some("ios") {
         let usage = "Use exact push ios --check --against RECORD_SHA256:EXECUTABLE. For prepared updates use exact push --ios-build without a host.";
         let Some(selected) = request.string("against") else {
@@ -165,15 +171,18 @@ pub(super) const PLAN_NEEDS: exact_delivery::prepare::PlanNeeds =
         persisted: persisted_pair,
     };
 
+pub(super) fn collection(bytes: &[u8]) -> Result<exact_plan::collection::CollectionPlan, String> {
+    use exact_plan::collection::{Admission, CollectionPlan};
+    CollectionPlan::decode_with_paging(bytes, Admission::Open, |bytes, admission| {
+        CollectionPlan::decode_with_account(bytes, admission, CollectionPlan::decode_extended)
+    })
+    .map_err(|e| e.to_string())
+}
+
 /// A plan that this toolchain cannot read stays pending, as the receipt says.
 fn read_plan(bytes: &[u8]) -> Result<Option<exact_plan::Plan>, String> {
-    use exact_plan::collection::{Admission, CollectionPlan};
-    let origin = || {
-        CollectionPlan::decode_with_paging(bytes, Admission::Open, |bytes, admission| {
-            CollectionPlan::decode_with_account(bytes, admission, CollectionPlan::decode_extended)
-        })
-    };
-    Ok(exact_macos::build::comparison_plan(bytes)?.or_else(|| Some(origin().ok()?.into_plan())))
+    Ok(exact_macos::build::comparison_plan(bytes)?
+        .or_else(|| Some(collection(bytes).ok()?.into_plan())))
 }
 
 pub(super) fn persisted_pair(

@@ -310,7 +310,7 @@ fn titled_source(call: &str) -> String {
     )
 }
 
-fn titled(call: &str) -> Vec<u8> {
+pub(super) fn titled(call: &str) -> Vec<u8> {
     contract::compile(&titled_source(call)).unwrap().encode()
 }
 
@@ -321,7 +321,7 @@ fn script(functions: &[&str]) -> String {
         .collect()
 }
 
-fn module(functions: &[&str]) -> Vec<u8> {
+pub(super) fn module(functions: &[&str]) -> Vec<u8> {
     exact_js_ibex_compile::compile_module("app.ts", &script(functions))
         .unwrap()
         .bytes
@@ -399,7 +399,7 @@ fn a_build_that_reads_app_ibc_needs_it_after_the_last_call_is_gone() {
     }
 }
 
-fn http_module() -> Vec<u8> {
+pub(super) fn http_module() -> Vec<u8> {
     use exact_js_ibex_compile::{compile_bundle, BundleInput};
     let source = r#"import { fetch } from "exact:http"
 async function label() { return (await fetch("https://api.example.test", {})).text() }
