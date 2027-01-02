@@ -691,6 +691,6 @@ component App:
         plan.facts.route_options.slide = true;
         plan.facts.route_options.page_fade = true;
         let script = crate::page_motion::script(&plan);
-        assert_eq!(script.contains("['input','change']"), verb == "reset");
+        assert_eq!(script.contains("$slideEdit"), verb == "reset");
     }
 }

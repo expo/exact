@@ -1360,7 +1360,22 @@ component Field(id: string, onEdit: action(string)):
     ]);
   });
 
+// A composition can deliver its text before the final input or after it.
+function compose(field, early) {
+  return field.evaluate((n, early) => {
+    const commit = type => n.dispatchEvent(new CompositionEvent(type, {bubbles: true, data: n.value}));
+    commit('compositionstart');
+    n.value = 'private';
+    if (early) n.dispatchEvent(new InputEvent('input', {bubbles: true, isComposing: true}));
+    n.value = 'private';
+    commit('compositionend');
+    if (!early) n.dispatchEvent(new InputEvent('input', {bubbles: true}));
+  }, early);
+}
+
 for (const [kind, control, edit, initial, next] of [
+  ['composed text', 'input input=edit', field => compose(field, false), '', 'private'],
+  ['bound composition', 'input value=draft input=edit', field => compose(field, true), '', 'private'],
   ['text', 'input input=edit', field => field.fill('private'), '', 'private'],
   ['checkbox', 'input type="checkbox" checked=(draft != "") change=tick', field => field.press('Space'), false, 'private'],
   ['range', 'input type="range" min=0 max=9 value=(draft == "" ? 0 : 1) change=move', field => field.press('ArrowRight'), '0', '1'],

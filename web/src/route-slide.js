@@ -31,18 +31,9 @@ slideMotion.addEventListener('change',()=>{
   }
 });
 /*drafts{*/let slideResets=0;
-for(const type of ['input','change','click'])r.addEventListener(type,event=>{
-  const n=event.target;
-  if(n._resetInput&&type!=='click'){
-    delete n._resetInput;
-    if(type==='change')return event.stopImmediatePropagation();
-  }
-  if(!slideUpdate||type==='click'&&n.type!=='checkbox')return;
-  const resets=slideResets;
-  slideFlush();
-  if(slideResets===resets)return;
-  $discardEdit(event,n);
-},true);
+for(const type of ['input','change','click','compositionstart','compositionend']){
+  r.addEventListener(type,$slideEdit,true);
+}
 /*}else{*//*}drafts*/r.addEventListener('click',event=>{
   if(!slideUpdate)return/*page-fade{*/ slideAnimation?.skipTransition()/*}else{*//*}page-fade*/;
   const source=event.target instanceof Element?event.target:event.target.parentElement;

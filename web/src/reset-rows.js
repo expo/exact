@@ -16,11 +16,30 @@ function $resetRows(/*snapshot{*/saved/*}else{*//*}snapshot*/){
     /*}else{*//*}pages*/$dropped=null;
   }/*}else{*//*}blur*/
 }
-/*}else{*//*}rows*//*fade{*/function $discardEdit(event,n){
+/*}else{*//*}rows*//*fade{*/function $slideEdit(event){
+  const {target:n,type}=event;
+  if(type==='compositionstart'){
+    delete n._resetInput;
+    return;
+  }
+  if(type==='click'&&n.type!=='checkbox')return;
+  // A discarded input can still commit through change or compositionend.
+  const paired=n._resetInput===type||n._resetInput==='compositionend'&&event.isComposing;
+  if(type!=='click')delete n._resetInput;
+  if(!paired){
+    if(!slideUpdate)return;
+    const resets=slideResets;
+    slideFlush();
+    if(slideResets===resets)return;
+  }
   event.stopImmediatePropagation();
-  /* The change paired with this input would submit the restored value.
-     A fresh input starts a new edit even if no change followed this one. */
-  if(event.type==='input'&&(n.localName==='select'||n.type==='range'))n._resetInput=true;
+  if(event.isComposing)n._resetInput='compositionend';
+  else if(type==='input'&&(n.localName==='select'||n.type==='range'))n._resetInput='change';
+  if(type==='compositionend'||event.isComposing){
+    n.composing=n._eventComposing=false;
+    n._composition=null;
+    n._eventEnding=true;
+  }
   const repair=()=>{
     if(!n.isConnected)return;
     if(n.model!==undefined&&typeof controlRepair==='function')controlRepair(n);
@@ -36,6 +55,7 @@ function $resetRows(/*snapshot{*/saved/*}else{*//*}snapshot*/){
     event.preventDefault();
     setTimeout(repair,0);
   }else repair();
+  if(type==='compositionend')n._heard=n.value;
 }
 /*}else{*//*}fade*/function $resetEnd(){
   /*fade{*/if($ended())slideResets++;
