@@ -5,13 +5,15 @@ extension Observe {
     defer { app.terminate() }
     let result = app.staticTexts["result"]
     XCTAssertTrue(result.waitForExistence(timeout: 10), app.debugDescription)
-    let start = CGPoint(x: 100, y: 400)
-    let end = CGPoint(x: 220, y: 240)
-    for (turn, label) in [(CGPoint(x: 220, y: 400), "Still"), (CGPoint(x: 100, y: 240), "Tracked")]
+    // The second drag must still hit the photo after the first moves it right.
+    let start = CGPoint(x: 160, y: 400)
+    let end = CGPoint(x: 280, y: 240)
+    for (turn, label) in [(CGPoint(x: 280, y: 400), "Still"), (CGPoint(x: 160, y: 240), "Tracked")]
     {
       try touches([[(start, 0), (turn, 0.3), (end, 0.6), (end, 0.8)]])
       XCTAssertTrue(result.wait(for: \.label, toEqual: label, timeout: 5), app.debugDescription)
     }
+    XCTAssertEqual(app.otherElements["sheet"].frame.height, 240, accuracy: 1)
   }
 
   func testDirections() throws {
