@@ -96,9 +96,11 @@ refuses a field it does not provide.
 [`exactPage()`](#page-fields) has limits in some native apps. An iOS app with a
 [collection](../docs/site/pages/data.md#check-which-hosts-run-it) that works
 without sign-in can read only `platform`. `exact check linux` refuses
-`exactPage()` in an app with a collection, an account, `@exact/notifications`,
-`host.linux.drawing`, live activities, signed updates, server regions or a
-game.
+`exactPage()` in an app with a collection, an account, `host.linux.drawing`,
+live activities, server regions or a game. It also refuses `exactPage()` in an
+app with signed updates unless the app uses `nextLaunch` mode and either has
+[`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux) or calls
+[compiled app code](../docs/site/pages/compiled-app-code.md).
 
 For browser behavior, see [Read the browser clock and color
 scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).

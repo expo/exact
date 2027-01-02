@@ -145,7 +145,9 @@ A built app with a [`restore` state](../data.md#keep-a-value-with-its-window) op
 
 To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.id` in `app.json`. If the window title warns that settings won’t be saved, use the first copy you opened. If only one copy is open, check the error in the terminal. Set `XDG_DATA_HOME` or `HOME` to an absolute path and make sure the app can open its private settings directory.
 
-Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
+Collections, canvas drawers and game trials use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers and game trials refuse that command.
+
+An ordinary GTK app with [signed updates](#signed-updates) in `nextLaunch` mode saves `persist` values and the chosen language if it also has [`dataActor`](../typescript.md#keep-a-client-on-linux) or calls [compiled app code](../compiled-app-code.md). Other apps with signed updates start with the declared value on each launch and refuse `setLocale`. In `nextLaunch` mode, `exact check linux` also refuses [strings tables](../contract.md#translated-text) in a GTK app written entirely in Contract, even if the app never calls `setLocale`.
 
 An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together. The same feature shows [a game of your own](../../../@main/game/GUIDE.md#in-an-app-on-linux), which you name under `worlds` in `app.json`. If the page [loads models into that game](../../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer), install the presenters with `surface-models` in place of `surfaces`.
 
