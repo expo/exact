@@ -9,6 +9,7 @@ internal fun testSplashExit() {
         var timeout: Runnable? = null
         var removed = 0
         var cleared = 0
+        var shown = 0
         val exit = SplashExit(
             { task, delay ->
                 check(delay == 1_000L && timeout == null)
@@ -17,6 +18,7 @@ internal fun testSplashExit() {
             },
             { task -> if (task === timeout) timeout = null },
             { cleared++ },
+            { shown++ },
         )
         exit.handoff(animated) { removed++ }
         val timer = timeout
@@ -38,7 +40,7 @@ internal fun testSplashExit() {
         check(removed == 1 && timeout == null) { "$label kept the splash over the page" }
         check(cleared == 0 && !exit.backgroundCleared) { "$label lost its background before the page" }
         frame.run()
-        check(removed == 1 && cleared == 1 && timeout == null && exit.backgroundCleared) {
+        check(removed == 1 && cleared == 1 && shown == 1 && timeout == null && exit.backgroundCleared) {
             "$label did not release on draw"
         }
         frame.run() // The other window can commit the same scene.
@@ -56,7 +58,8 @@ internal fun testSplashExit() {
 
     var removed = 0
     var clears = 0
-    fun exit() = SplashExit({ _, _ -> true }, {}, { clears++ })
+    var shows = 0
+    fun exit() = SplashExit({ _, _ -> true }, {}, { clears++ }, { shows++ })
     val warm = exit()
     check(warm.afterApply(SceneState()) == null)
     val content = SceneState().apply {
@@ -77,14 +80,22 @@ internal fun testSplashExit() {
     check(hidden == 1) { "kept a splash over the page that Android has not handed over" }
     covered.attached { hidden++ }
     check(hidden == 2) { "covered the page again" }
+    check(clears == 1) { "cleared the background that showed" }
+
+    val early = exit()
+    early.covers = true
+    val frame = early.afterApply(content)!!
+    check(clears == 2 && shows == 1) { "kept a background that the splash window covers, or told of a frame too soon" }
+    frame.run()
+    check(clears == 2 && shows == 2) { "cleared the background twice, or did not tell of the frame" }
 
     val refused = exit()
     refused.finish()
     refused.handoff { removed++ }
-    check(removed == 2 && clears == 1)
+    check(removed == 2 && clears == 2)
 
     val destroyed = exit()
     destroyed.handoff { removed++ }
     destroyed.finish()
-    check(removed == 3 && clears == 1)
+    check(removed == 3 && clears == 2)
 }
