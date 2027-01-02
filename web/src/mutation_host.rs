@@ -408,8 +408,9 @@ pub(super) fn page_request_template(
         );
         template.push_str(&crate::events::compact_script(&script));
     }
-    if delivery && sources::fences_sends(plan) {
+    if writes && sources::fences_sends(plan) {
         let choices = [
+            ("refresh", !plan.mutation_refreshes.is_empty()),
             ("kept", !plan.kept_mutations.is_empty()),
             ("shares", crate::commands::sends_share(plan)),
             ("owners", owners),

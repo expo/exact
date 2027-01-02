@@ -116,7 +116,13 @@ function persistChange({storageArea, key}) {
   try {
     if (storageArea !== globalThis.localStorage) return;
     /*fences{*/// The event of the `reset` itself comes after these values, and takes them together.
-    if (Date.now() - globalThis.localStorage.getItem('exact:saves:' + routeAfKey) < 1000) return;
+    const stamp = storageArea.getItem('exact:saves:' + routeAfKey);
+    const age = Date.now() - Number(stamp);
+    if (stamp !== null && age >= 0 && age < 1000) {
+      // A tab can close between saving a value and publishing its reset.
+      setTimeout(() => persistChange({storageArea, key}), 1000 - age);
+      return;
+    }
     /*}else{*//*}fences*/
   } catch { return; }
   /*fences{*/// The storage can be ahead of its events.
@@ -206,9 +212,24 @@ function persistFence(commit) {
   commit();
   try { globalThis.localStorage.removeItem(saves); } catch {}
 }
-// The tab that sent this stored its `reset` beside the values. Without that record they can come later.
-function persistTold(sent) {
-  return !sent.s || routeAfNum(routeAfRead()?.g) >= routeAfNum(sent.g);
+// A guard reads the saved slots in this turn, before ordinary writes settle. A tab that
+// cannot read the new login must leave the old one even if only the channel reached it.
+function persistReset(missing) {
+  const values = read();
+  try { globalThis.localStorage.length; } catch { missing = true; }
+  if (missing) {
+    for (const row of PERSIST_SLOTS) {
+      if (row[4]) continue;
+      values[row[0]] = row.initial;
+      row.saved = persistSnapshot(row.initial);
+    }
+  } else {
+    for (const [row, value, next] of persistNews()) {
+      values[row[0]] = value;
+      row.saved = next;
+    }
+  }
+  restore(values);
 }
 /*}else{*//*}fences*/function persistSave(/*forget{*/rows/*}else{*//*}forget*/) {/*account{*/
   if (!persistPartition) return;/*}else{*//*}account*/

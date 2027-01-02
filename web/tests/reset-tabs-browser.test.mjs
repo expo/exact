@@ -313,6 +313,86 @@ component App:
       text titles.join(", ") testId="titles"
       text \`\${pictures.map(p => \`\${p.width}\`).join(", ")}\` testId="widths"
 `;
+const ending=`routes nav:
+  home "/":
+    when token == "ann" else redirect login
+  login "/login"
+source save(token: string) -> string:
+  origin serving
+  method POST
+  url "/save?token={token}"
+component App:
+  state token = "" persist
+  state ran = ""
+  mutation saved as shape string
+    on failed(e):
+      ran = \`\${ran}#\${token}@\${top(nav).name}\`
+      written = some("new")
+      send retry = save(token)
+      send keyed = save(token) key="new"
+  mutation fresh as shape string
+  mutation written as shape string
+  mutation retry as shape string
+  mutation keyed as shape string parallel
+  action start:
+    token = "ann"
+    nav = go(nav, "/")
+    saved = some("old")
+    written = some("old")
+    retry = some("old")
+    keyed = some("old")
+  action saveBoth:
+    send saved = save(token)
+    send fresh = save(token)
+  action leave:
+    token = "bo"
+    nav = reset(nav, "/login")
+  view:
+    column:
+      button "Start" press=start
+      button "Save" press=saveBoth
+      button "Leave" press=leave
+      text \`\${token}@\${top(nav).name}\` testId="who"
+      text ran testId="ran"
+      text \`\${saved ?? "-"}|\${failure(saved)?.code ?? "-"}|\${failure(fresh)?.code ?? "-"}\` testId="ended"
+      text \`\${written ?? "-"}|\${retry ?? "-"}|\${keyed ?? "-"}|\${pending(retry)}|\${pending(keyed, "new")}\` testId="started"
+      for id in ["local"] key=id:
+        Child(id=id)
+component Child(id: string):
+  mutation local as shape string
+  action mark:
+    local = some(id)
+  view:
+    column:
+      button "Mark" press=mark
+      text (local ?? "-") testId="local"
+`;
+const kept=`routes nav:
+  home "/"
+  detail "/detail":
+    when token != "" else redirect home
+source order(token: string) -> string:
+  origin serving
+  url "/title"
+  header "Authorization" "Bearer {token}"
+  header "Idempotency-Key" "{operation}"
+component App:
+  state token = "ann"
+  mutation bought as shape string
+    keep 5m for token
+  action change:
+    token = "bo"
+  action buy:
+    send bought = order(token)
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      button "Change" press=change
+      button "Buy" press=buy
+      button "Leave" press=leave
+      text (bought ?? "-") testId="answer"
+`;
 const servers={},asked=[],pairs=[],answers={'Bearer ann':['Oak']};
 let root,browser,person,held,late;
 beforeAll(async()=>{
@@ -328,6 +408,13 @@ beforeAll(async()=>{
   servers.launched=publish('launched',launched);
   servers.faded=publish('faded',faded,{web_routes:{client_shell:true,transition:'fade'}});
   servers.twice=publish('twice',twice);
+  servers.refresh=publish('refresh',sends
+    .replace('component App:', 'source list() -> string[]:\n  origin serving\n  url "/session"\ncomponent App:\n  resource rows = list()')
+    .replace('queue then done','queue refreshes rows then done')
+    .replace('action done:', 'action done(reply: string):')
+    .replace('text token testId="token"', 'text rows.join("") testId="rows"\n      text token testId="token"'),{},['--dev']);
+  servers.ending=publish('ending',ending);
+  servers.kept=publish('kept',kept);
   servers.sends=publish('sends',sends);
   servers.tokens=publish('tokens',tokens);
   servers.themed=publish('themed',themed,{web_settings:{version:1,slots:{theme:{from:[{key:'old-theme'}]}}}});
@@ -339,12 +426,12 @@ afterAll(async()=>{
   if(root)rmSync(root,{recursive:true,force:true});
 });
 
-function publish(name,source,manifest={}){
+function publish(name,source,manifest={},flags=[]){
   const app=join(root,name),out=app+'-site';
   mkdirSync(app);
   writeFileSync(join(app,'app.json'),JSON.stringify({name:'Rows',app:{id:'dev.exact.rows',name:'Rows'},...manifest}));
   writeFileSync(join(app,'app.contract'),source);
-  const built=Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER),'--static-web','build',app,'--out',out,'--json']);
+  const built=Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER),'--static-web','build',app,'--out',out,'--json',...flags]);
   expect(built.exitCode,built.stdout.toString().slice(0,1300)).toBe(0);
   writeFileSync(out+'.json',built.stdout);
   const serve=staticPublication(out);
@@ -790,5 +877,93 @@ test('an answer that the browser keeps for one token is not given to the next',a
       await shows(page,'titles','');
     }
     expect(asked.toSorted()).toEqual(['/thumb Bearer ann','/thumb Bearer bo','/title Bearer ann','/title Bearer bo']);
+  }finally{await context.close();}
+},30000);
+
+for(const storage of ['available','blocked']){
+  test(`a reset over the channel ends old sends before their handlers run with storage ${storage}`,async()=>{
+    const context=await browser.newContext();
+    try{
+      const first=await context.newPage(),second=await context.newPage();
+      await first.addInitScript(blocked=>{
+        addEventListener('storage',event=>event.stopImmediatePropagation());
+        if(blocked)Object.defineProperty(window,'localStorage',{get(){throw Error('blocked');}});
+      },storage==='blocked');
+      for(const page of [first,second])await visit(page,servers.ending,'/login');
+      await press(first,'Start');
+      await press(first,'Mark');
+      await shows(first,'who','ann@home');
+      person='Oak';
+      late=Promise.withResolvers();
+      const tokens=[];
+      first.on('request',request=>{
+        const url=new URL(request.url());
+        if(url.pathname==='/save')tokens.push(url.searchParams.get('token'));
+      });
+      await press(first,'Save');
+      await shows(first,'ended','old|-|-');
+      await shows(first,'started','old|old|old|false|false');
+      await shows(first,'local','local');
+      person='Fir';
+      await press(second,'Leave');
+      await first.waitForFunction(()=>document.querySelector('[data-testid="ran"]').textContent);
+      const state=await Promise.all(['ran','ended','started','local'].map(id=>first.getByTestId(id).textContent()));
+      const next=storage==='blocked'?'':'bo';
+      expect(state).toEqual([`#${next}@login`,'-|unknown|unknown','new|-|-|true|true','local']);
+      person='Fir';
+      late.resolve();
+      await shows(first,'started','new|Fir|Fir|false|false');
+      expect(tokens).toEqual(['ann','ann',next,next]);
+    }finally{
+      late?.resolve();
+      late=undefined;
+      await context.close();
+    }
+  },30000);
+}
+
+test('a kept GET keeps its answer across a sibling reset but asks again with another token',async()=>{
+  const context=await browser.newContext();
+  asked.length=0;
+  try{
+    const first=await context.newPage(),second=await context.newPage();
+    for(const page of [first,second])await visit(page,servers.kept);
+    await press(first,'Buy');
+    await shows(first,'answer','Bearer ann');
+    await press(second,'Leave');
+    await first.waitForFunction(()=>Object.keys(localStorage).some(key=>key.startsWith('exact:af:')));
+    expect(await first.getByTestId('answer').textContent()).toBe('Bearer ann');
+    await press(first,'Change');
+    await shows(first,'answer','-');
+    await press(first,'Buy');
+    await first.waitForFunction(()=>document.querySelector('[data-testid="answer"]').textContent!=='-');
+    expect(await first.getByTestId('answer').textContent()).toBe('Bearer bo');
+    expect(asked).toEqual(['/title Bearer ann','/title Bearer bo']);
+  }finally{await context.close();}
+},30000);
+
+test('a reset drops a reply still waiting for its handler and refreshes after the last writer',async()=>{
+  const context=await browser.newContext();
+  person='Oak';
+  try{
+    const first=await context.newPage(),second=await context.newPage();
+    for(const page of [first,second])await visit(page,servers.refresh,'/login');
+    await press(second,'Ann');
+    await shows(first,'token','ann');
+    await shows(first,'rows','Oak');
+    await first.evaluate(()=>{document.body.exact.deferLanding=true;});
+    await press(first,'Save');
+    await shows(first,'sends','Oak|none||');
+    await shows(first,'rows','Oak');
+    await press(first,'Save');
+    await shows(first,'pending','waits');
+    person='Fir';
+    await press(second,'Bo');
+    await shows(first,'token','bo');
+    await first.evaluate(()=>{document.body.exact.deferLanding=false;});
+    await shows(first,'rows','Fir');
+    await shows(first,'pending','idle');
+    await first.waitForFunction(()=>document.querySelector('[data-testid="sends"]').textContent.includes('offline'));
+    expect(await first.getByTestId('sends').textContent()).toBe('none|none|| offline');
   }finally{await context.close();}
 },30000);
