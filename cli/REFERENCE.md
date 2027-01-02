@@ -1013,8 +1013,8 @@ Target: none.
 Optional arguments:
   --trust-root <path>  Root trust file or enrolled directory for read-only --releases verification.
 Flags:
-  --check      Report the qualified pin without changing the current pin. May record verification in app.json.
-  --releases   With --check, verify and list the releases of the signed catalog.
+  --check      Report the qualified pin without changing the app's. May record the verification in app.json and .exact/trust-state.json.
+  --releases   With --check, verify and list the releases of the signed catalog; writes nothing.
   --all-pages  Walk hash-chained catalog history pages back to sequence 1 (requires --releases).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
