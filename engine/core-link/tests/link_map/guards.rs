@@ -38,6 +38,10 @@ fn the_guards_block_is_held_only_where_it_is_selected() {
             );
         }
     }
+    // A button is laid out as HTML's only where the plan has one with a box.
+    let button = &["exact_layout_block", "button"];
+    assert_eq!(guarded.family(button), 0, "panel has no button");
+    assert_ne!(list.family(button), 0, "list lacks its button's layout");
     let carried = PRODUCTS.iter().find(|p| p.name == "carried").unwrap();
     let seeded = product("seed_carried_guards", &plan(carried.contract).encode());
     println!(

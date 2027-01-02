@@ -28,9 +28,8 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
         &["exact_core_engine", "border", "paint"],
         &["exact_core", "layout_seam", "read_border"],
         &["exact_core_plan", "baked", "mount_operands"],
+        &["exact_core_plan", "code", "domain"],
     ];
-    // Hello's links select no reader of computed values, so its seed cannot hold one.
-    let computed = &["exact_core_plan", "code", "domain"][..];
     let words = &["exact_core_plan", "translate", "first_word"][..];
     let grid_guard = &["exact_core_plan", "style_selection", "grid_guard_in_scope"][..];
     let choice = &["exact_core_plan", "code", "string_choice"][..];
@@ -86,7 +85,7 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
             assert_eq!(map.family(token), 0, "{name} has no themed display");
         }
         if let Some(styled) = styled {
-            for path in style_fields.iter().copied().chain([computed]) {
+            for path in style_fields {
                 assert_eq!(map.family(path) != 0, styled, "{name}: {path:?}");
             }
         }

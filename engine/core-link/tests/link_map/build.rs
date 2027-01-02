@@ -92,6 +92,22 @@ fn plan_cfgs(plan: &exact_plan::Plan) -> Vec<&'static str> {
 
 const NO_SYSTEM_SPACING: &str = "exact_no_system_spacing";
 
+/// The folder of a set of switches, beside that of every other set.
+fn switch_folder(cfgs: &[&str]) -> String {
+    match cfgs {
+        [] => "no_switch".into(),
+        _ => cfgs.join("+"),
+    }
+}
+
+#[test]
+fn no_set_of_switches_builds_in_the_folder_that_holds_the_others() {
+    for cfgs in [&[][..], &[NO_SYSTEM_SPACING]] {
+        let folder = PathBuf::from(switch_folder(cfgs));
+        assert_eq!(folder.components().count(), 1, "{cfgs:?}");
+    }
+}
+
 /// A build with these switches in a target directory that only this set of switches uses.
 /// Another set in the same directory would build every crate again.
 fn cargo_with(cfgs: &[&str], package: &str) -> Command {
@@ -102,7 +118,7 @@ fn cargo_with(cfgs: &[&str], package: &str) -> Command {
         .env_remove("EXACT_ORIGIN_CODE")
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
         .args(["rustc", "-p", package, "--target-dir"])
-        .arg(link_directory().join("target").join(cfgs.join("+")));
+        .arg(link_directory().join("target").join(switch_folder(cfgs)));
     cargo
 }
 
@@ -136,26 +152,38 @@ fn selected_product(example: &str, links: &std::path::Path, plan: &[u8]) -> Arc<
 
 /// The example, and the product and seeds that are built for the same plan.
 fn of_one_plan(example: &str) -> Vec<String> {
-    // `seed_state_clips` changes `product_state`, and `seed_adapter_hello_data` changes
-    // `adapter_hello`.
-    fn plan_of(example: &str) -> (bool, &str) {
-        let name = example.strip_prefix("seed_").unwrap_or(example);
-        let adapter = name.strip_prefix("adapter_");
-        let name = adapter.or(name.strip_prefix("product_")).unwrap_or(name);
-        (adapter.is_some(), name.split('_').next().unwrap())
-    }
-    let directory = match plan_of(example).0 {
+    let directory = match example.trim_start_matches("seed_").starts_with("adapter_") {
         true => "engine/core-products/examples",
         false => "engine/core-link/examples",
     };
     let files = std::fs::read_dir(workspace().join(directory)).unwrap();
-    let mut names: Vec<_> = files
-        .filter_map(|file| file.unwrap().file_name().into_string().ok())
-        .filter_map(|file| file.strip_suffix(".rs").map(str::to_owned))
-        .filter(|name| plan_of(name) == plan_of(example))
-        .collect();
-    names.sort();
-    names
+    let names = files.filter_map(|file| file.unwrap().file_name().into_string().ok());
+    let names = names.filter_map(|file| file.strip_suffix(".rs").map(str::to_owned));
+    with_plan_of(example, &names.collect::<Vec<_>>())
+}
+
+/// The names that share the example's plan. A product has a plan of its own, and a seed has
+/// that of the product it is named after: `seed_state_clips` changes `product_state`, and
+/// `seed_adapter_hello_data` changes `adapter_hello`.
+fn with_plan_of(example: &str, names: &[String]) -> Vec<String> {
+    let product_of = |name: &str| {
+        let Some(seed) = name.strip_prefix("seed_") else {
+            return name.to_owned();
+        };
+        let changed = names.iter().filter(|product| {
+            let rest = seed.strip_prefix(product.trim_start_matches("product_"));
+            rest.is_some_and(|rest| rest.starts_with('_'))
+        });
+        let changed = changed.max_by_key(|product| product.len());
+        changed
+            .unwrap_or_else(|| panic!("{name} changes no product"))
+            .clone()
+    };
+    let product = product_of(example);
+    let same = names.iter().filter(|name| product_of(name) == product);
+    let mut same: Vec<_> = same.cloned().collect();
+    same.sort();
+    same
 }
 
 #[test]
@@ -165,6 +193,15 @@ fn the_examples_of_a_plan_are_built_together() {
     assert_eq!(of_one_plan("seed_style_session"), style);
     assert_eq!(of_one_plan("adapter_list"), ["adapter_list"]);
     assert!(of_one_plan("seed_adapter_hello_data").contains(&"adapter_hello".into()));
+    // Two plans whose names begin with the same word.
+    let names = [
+        "adapter_block",
+        "adapter_block_option",
+        "seed_adapter_block_option_list",
+    ];
+    let names = names.map(str::to_owned);
+    assert_eq!(with_plan_of("adapter_block", &names), names[..1]);
+    assert_eq!(with_plan_of("adapter_block_option", &names), names[1..]);
 }
 
 /// Build a host as an app's build makes the session archive of a collection, which reads
