@@ -200,7 +200,7 @@ fn build_with_products(
     let app_code = app_code_present || resident_live;
     let ibex_carrier = live || origin.is_none() && app_bytecode.is_some();
     let app_direct = resident_live
-        || origin.as_ref().is_some_and(|o| o.account_direct)
+        || app_code_present && origin.as_ref().is_some_and(|o| o.account_direct)
         || (options.development && app_code_present && ibex_carrier)
         || app_code_present && ibex_carrier && app_direct(app_bytecode.as_deref());
     let app_http = live

@@ -1320,7 +1320,7 @@ fn check_idle_image_reports(app: &mut App, view: *mut c_void) {
     assert_eq!(app.signal.count(), before);
 }
 
-#[cfg(all(exact_app_direct, exact_app_library, feature = "account-actor"))]
+#[cfg(all(exact_app_direct, exact_app_library, feature = "app-sources"))]
 #[test]
 fn direct_calls_follow_their_window_and_login() {
     use crate::carrier::Completion;
@@ -1390,8 +1390,15 @@ export { label };"#;
         })
         .bytes;
     let mut app = App::launch(&world);
-    app.origin.app =
-        Some(crate::app::App::new(&world.app.envelope, bytes, vec!["label".into()]).unwrap());
+    app.origin.app = Some(
+        crate::app::App::new(
+            &world.app.envelope,
+            bytes,
+            #[cfg(feature = "account-actor")]
+            vec!["label".into()],
+        )
+        .unwrap(),
+    );
     let libraries = crate::app_code::AppLibraries::linked(&[entry], "");
     unsafe { app.origin.libraries.install(&libraries).unwrap() };
     let mut late = Vec::new();
@@ -1410,9 +1417,14 @@ export { label };"#;
         }
         post(app.engine(A), "draft", Some("again"));
         app.settle();
+        let again = if cfg!(feature = "account-actor") {
+            "again/42/2"
+        } else {
+            "again/42/1"
+        };
         assert_eq!(
             app.engine(A).resource("caption"),
-            Some(&exact_plan::Value::str("again/42/2"))
+            Some(&exact_plan::Value::str(again))
         );
         if account == support::ACCOUNTS[0] {
             for id in [A, B] {

@@ -429,11 +429,6 @@ fn account_direct_imports_select_the_ios_archive() {
         ),
     ]);
     let dir = app.path();
-    fs::write(
-        dir.join("app.rs"),
-        "exact_app::export!(direct: score);\nfn score() -> f64 { 42.0 }\n",
-    )
-    .unwrap();
     let example = r#"import { score } from "exact:app"
 import { table } from "exact:table"
 
@@ -446,30 +441,32 @@ export function visit(draft: string): number {
     let plain = "export function visit(draft: string) { return draft.length }";
     let table = r#"import { table } from "exact:table"
 export function visit(draft: string) { return table.Score([]).length + draft.length }"#;
-    for actor in [false, true] {
-        if actor {
-            edit_manifest(
-                dir,
-                "dataActor",
-                serde_json::json!({"scope":"session-reset","sources":["visit"]}),
-            );
-        }
+    let compile = |script: &str| {
         let manifest = contract::Manifest::read(dir).unwrap();
-        for (script, direct) in [(plain, false), (example, true), (table, true)] {
-            fs::write(dir.join("app.ts"), script).unwrap();
-            let action = BuildAction::LinkPath {
-                core: true,
-                out: None,
-            };
-            let (_, admitted) = admit(dir, &manifest, action, Options::release(false)).unwrap();
-            let origin = admitted.origin.unwrap();
-            let ((plan, _), ..) = admitted.compiled.unwrap();
-            let hooks = swift_hooks::SwiftHooks {
-                app_code: app_code::uses_any(dir, &plan),
-                account_view: true,
-                ..Default::default()
-            };
-            let archive = origin_product::account_archive("rust", origin.archive, &origin, &hooks);
+        fs::write(dir.join("app.ts"), script).unwrap();
+        let action = BuildAction::LinkPath {
+            core: true,
+            out: None,
+        };
+        admit(dir, &manifest, action, Options::release(false)).map(|(_, admitted)| admitted)
+    };
+    let why = compile(table).err().unwrap();
+    assert!(
+        why.to_string()
+            .contains("requires at least one direct function"),
+        "{why}"
+    );
+    let check = |script: &str, direct| {
+        let admitted = compile(script).unwrap();
+        let origin = admitted.origin.unwrap();
+        let ((plan, _), ..) = admitted.compiled.unwrap();
+        let hooks = swift_hooks::SwiftHooks {
+            app_code: app_code::uses_any(dir, &plan),
+            account_view: true,
+            ..Default::default()
+        };
+        let archive = origin_product::account_archive("rust", origin.archive, &origin, &hooks);
+        let check_flags = |archive, expected| {
             let (_, args) = delivery::archive_command(
                 catalogue::target(false),
                 "account-origin",
@@ -480,10 +477,40 @@ export function visit(draft: string) { return table.Score([]).length + draft.len
             for flag in ["exact_app_direct", "exact_app_library"] {
                 assert_eq!(
                     args.iter().any(|arg| arg.contains(flag)),
-                    direct,
+                    expected,
                     "{flag} for {script}"
                 );
             }
+            let at = args.iter().position(|s| s == "--target-dir").unwrap();
+            assert_eq!(args[at + 1].contains("-app-direct"), expected, "{script}");
+        };
+        check_flags(archive, direct);
+        if script == table {
+            // A table import alone cannot select a library the host does not link.
+            check_flags(
+                delivery::AccountArchive {
+                    app_code: false,
+                    ..archive
+                },
+                false,
+            );
         }
+    };
+    fs::write(
+        dir.join("app.rs"),
+        "exact_app::export!(direct: score);\nfn score() -> f64 { 42.0 }\n",
+    )
+    .unwrap();
+    for actor in [false, true] {
+        if actor {
+            edit_manifest(
+                dir,
+                "dataActor",
+                serde_json::json!({"scope":"session-reset","sources":["visit"]}),
+            );
+        }
+        check(plain, false);
+        check(example, true);
+        check(table, true);
     }
 }

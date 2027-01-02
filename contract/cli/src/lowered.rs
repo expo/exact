@@ -413,7 +413,10 @@ pub(crate) fn compile_loaded_plan(
 ) -> Result<Plan, Vec<CompileError>> {
     let mut cx = CompileCx::empty();
     let port = !file.collections().is_empty();
-    cx.page_target = if port { build_host } else { target }.map(str::to_owned);
+    cx.page_target = target.map(str::to_owned);
+    if port {
+        cx.collection_host = build_host.map(str::to_owned);
+    }
     let mut refused = sources::Refused::default();
     let options = (
         CaptureSites::None,

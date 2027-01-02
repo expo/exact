@@ -899,13 +899,32 @@ mod app_code_plans_tests {
         fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         let source = fs::read_to_string(fixture.join("app.contract"))
             .unwrap()
+            .replace("type Note =", "type Page = { platform: string }\ntype Note =")
             .replace(
                 "  resource account =",
-                "  resource visits = visit() as shape number\n  resource account =",
+                "  resource page = exactPage() as shape Page\n  resource visits = visit() as shape number\n  resource account =",
             )
-            .replace("    column:", "    column:\n      text visits.toString()");
+            .replace(
+                "    column:",
+                r#"    column:
+      text visits.toString()
+      if page.platform == "ios":
+        button "Definition" popovertarget="word"
+        column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":
+          text "Definition""#,
+            );
         fs::write(app.join("app.contract"), source).unwrap();
-        fs::write(app.join("app.ts"), "export function visit() { return 1 }").unwrap();
+        fs::write(
+            app.join("app.rs"),
+            "exact_app::export!(direct: score);\nfn score() -> f64 { 42.0 }",
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.ts"),
+            r#"import { score } from "exact:app"
+export function visit() { return score() }"#,
+        )
+        .unwrap();
         for host in ["ios", "macos"] {
             app_code_plans(app, None, Some(host)).unwrap();
         }

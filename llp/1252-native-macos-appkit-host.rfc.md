@@ -2619,9 +2619,11 @@ own credentials with `exact:secrets` and sends requests with `exact:http`.
 
 On macOS and iOS the account door gives each window a worker for the
 current login. Bind `exact:app` and `exact:table` to the compiled exports
-and table schemas when the worker starts. Compiled sources still run on
-the library thread. A login change retires every worker and the door
-refuses its outstanding replies before they can write to the collection.
+and table schemas when the worker starts. Only sources in `dataActor.sources`
+share module state in that window. Other TypeScript calls start with fresh
+state. Compiled sources run on the library thread. A login change retires
+every worker. The door refuses outstanding replies from the previous login
+before they can write to the collection.
 
 A local collection sends compiled calls to its window's worker once
 the initial read finishes. The first sample can then write a row.

@@ -819,6 +819,7 @@ fn archive_variant(
     let root = root();
     let package = format!("exact-apple-{unit}");
     let kept = unit == "development" || account.is_some_and(|a| a.archive.kept_mutations);
+    let direct = account.is_some_and(|a| a.app_code && a.origin.account_direct);
     let http = account.is_some_and(|a| a.app_code && a.app_http);
     let update_http = account.is_some_and(|a| a.update_script && a.origin.actor_http);
     let suffix: String = selected([
@@ -977,10 +978,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.native_measure), "-native-measure"),
         (account.is_some_and(|a| a.uniform), "-uniform"),
         (account.is_some_and(|a| a.app_code), "-app-code"),
-        (
-            account.is_some_and(|a| a.origin.account_direct),
-            "-app-direct",
-        ),
+        (direct, "-app-direct"),
         (http, "-app-http"),
     ])
     .collect();
@@ -1125,7 +1123,7 @@ fn archive_variant(
             (account.native_measure, "exact_native_measure"),
             (account.uniform, origin_product::TEXT),
             (account.app_code, "exact_app_library"),
-            (app.account_direct, "exact_app_direct"),
+            (direct, "exact_app_direct"),
             (http, "exact_app_http"),
         ]));
         if account.app_code {
