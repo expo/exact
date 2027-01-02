@@ -1,10 +1,8 @@
 use super::*;
 use code_config::LibraryDep;
 
-/// The files of each local package and of the local packages that it uses. A package around the
-/// app leaves the app's folder to the source walk.
+/// The files of each local package and of the local packages that it uses.
 pub(super) fn packages(
-    app: &Path,
     mut pending: Vec<PathBuf>,
     lang: Language,
     files: &mut BTreeSet<PathBuf>,
@@ -17,7 +15,7 @@ pub(super) fn packages(
         if !seen.insert(dir.clone()) {
             continue;
         }
-        tree(&dir, app, files)?;
+        tree(&dir, files)?;
         if lang == Language::Swift {
             let manifest =
                 fs::read_to_string(dir.join("Package.swift")).map_err(|e| e.to_string())?;
@@ -37,12 +35,26 @@ pub(super) fn packages(
     Ok(())
 }
 
-/// Every file below `top`. In a repository only the files that Git tracks count, so that each
-/// clone of a commit gives the same digest.
-fn tree(top: &Path, app: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
-    let around = app != top && app.starts_with(top);
+/// The files of the package in `top`. In a repository only those that Git tracks count, so that
+/// each clone of a commit gives the same digest. The screens of an app in or around the package
+/// update without its code, so a folder with an app counts for nothing, and a package in an
+/// app's own folder counts by its manifest, build script and sources.
+fn tree(top: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+    let holds_app = |dir: &Path| dir.join("app.contract").is_file();
     let mut folders = vec![top.to_owned()];
+    if holds_app(top) {
+        folders = Vec::new();
+        for name in ["Cargo.toml", "build.rs", "src", "Package.swift", "Sources"] {
+            let path = top.join(name);
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.is_file() {
+                files.insert(path);
+            }
+        }
+    }
     let mut seen = BTreeSet::new();
+    let mut apps = BTreeMap::new();
     while let Some(dir) = folders.pop() {
         if !seen.insert(dir.clone()) {
             continue;
@@ -54,7 +66,13 @@ fn tree(top: &Path, app: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), Str
             };
             let up = target != path && path.starts_with(&target);
             // Cargo ignores the lock file of a dependency.
-            if up || path.ends_with("Cargo.lock") || around && target.starts_with(app) {
+            if up || path.ends_with("Cargo.lock") {
+                continue;
+            }
+            let mut within = target.ancestors().skip(1).take_while(|d| *d != top);
+            if target.starts_with(top)
+                && within.any(|d| *apps.entry(d.to_owned()).or_insert_with(|| holds_app(d)))
+            {
                 continue;
             }
             if target.is_dir() {
@@ -88,7 +106,23 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
     let names = std::str::from_utf8(&out.stdout).map_err(|e| e.to_string())?;
-    Ok(names.split_terminator('\0').map(|n| dir.join(n)).collect())
+    let paths: Vec<_> = names.split_terminator('\0').map(|n| dir.join(n)).collect();
+    // A clone without these would publish an update that no installed app accepts.
+    for path in &paths {
+        if fs::symlink_metadata(path).is_err() {
+            return Err(format!(
+                "{} is in Git and not on disk. Restore it, or remove it with git rm.",
+                path.display()
+            ));
+        }
+        if path != dir && fs::read_dir(path).is_ok_and(|mut list| list.next().is_none()) {
+            return Err(format!(
+                "{} is empty. Run git submodule update --init --recursive.",
+                path.display()
+            ));
+        }
+    }
+    Ok(paths)
 }
 
 fn generated(path: &Path) -> bool {
@@ -199,7 +233,6 @@ pub(super) fn validate(folder: &Path) -> Result<(), String> {
 
 fn declared(
     folder: &Path,
-    app: &Path,
     lang: Language,
     target: &str,
     files: &mut BTreeSet<PathBuf>,
@@ -251,7 +284,7 @@ fn declared(
             }
         }
     }
-    packages(app, local, lang, files)?;
+    packages(local, lang, files)?;
     inputs.remove(&code_config::manifest_path(folder));
     Ok(inputs)
 }
@@ -310,16 +343,6 @@ fn collect(
     Ok(())
 }
 
-/// The outermost folder around `folder` that holds an app, or the module or app itself.
-fn app_folder(folder: &Path) -> &Path {
-    let own = providers::module_folder(folder).unwrap_or(folder);
-    own.ancestors()
-        .take_while(|dir| dir.starts_with(source::repository(own)))
-        .filter(|dir| dir.join("app.contract").is_file())
-        .last()
-        .unwrap_or(own)
-}
-
 fn selected(
     folder: &Path,
     lang: Language,
@@ -330,10 +353,7 @@ fn selected(
     let mut files = BTreeSet::new();
     collect(&folder, lang, false, false, &mut files)?;
     for (paths, data) in [
-        (
-            declared(&folder, app_folder(&folder), lang, target, &mut files)?,
-            false,
-        ),
+        (declared(&folder, lang, target, &mut files)?, false),
         (explicit(&folder, manifest)?, true),
     ] {
         for path in paths {
@@ -440,12 +460,20 @@ pub(crate) fn check(
         let name = display_rel(&root, &path);
         let line = serde_json::json!({"code":{"inputs":[name]}});
         // A local package counts by the files that Git tracks.
-        let git =
-            if !path.starts_with(&root) && path.starts_with(repo) && repo.join(".git").exists() {
-                "Add the file to Git, or add"
-            } else {
-                "Add"
-            };
+        let package =
+            |dir: &Path| dir.join("Cargo.toml").exists() || dir.join("Package.swift").exists();
+        let git = if matches!(lang, Language::Rust | Language::Swift)
+            && repo.join(".git").exists()
+            && path
+                .ancestors()
+                .skip(1)
+                .take_while(|d| *d != root)
+                .any(package)
+        {
+            "Add the file to Git, or add"
+        } else {
+            "Add"
+        };
         return Err(format!(
             "{} reads undeclared input {name}. {git} {line} to {}.",
             source.display(),

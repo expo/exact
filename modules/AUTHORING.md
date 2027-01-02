@@ -3895,7 +3895,11 @@ paths from each source, including Rust modules and `include_str!`, C and
 C++ includes and embeds, and Zig imports and embeds. It counts whole
 local crates and packages, including their local dependencies, by the
 files that Git tracks. Every clone of a commit then accepts the same
-updates. Add a new file to Git before a release. Outside a repository,
+updates. Add a new file to Git before a release. If you publish from
+Windows and another system, set one line ending in `.gitattributes`.
+Exact stops when a tracked file or a submodule is missing. In a folder
+with an `app.contract`, a local crate counts by `Cargo.toml`, `build.rs`
+and `src`, so a change to a screen still updates. Outside a repository,
 each file counts except those in `target`, `.build` and `.exact`.
 
 List any remaining inputs in `module.json`. For example, if a macro

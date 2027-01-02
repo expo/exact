@@ -437,6 +437,7 @@ fn a_repository_gives_one_digest_for_its_commit() {
         ("app/app.rs", "exact_app::export!(App: greet);\n#[cfg_attr(windows, path = \"pc.rs\")] #[cfg_attr(unix, path = \"sys/un.rs\")] mod os;\ncfg_if! { if #[cfg(unix)] { mod posix; } else { mod nt; } }"),
         ("app/sys/un.rs", ""),
         ("app/posix/mod.rs", ""),
+        ("admin/app.contract", ""),
     ] {
         write(kit.join(name), text);
     }
@@ -479,6 +480,7 @@ fn a_repository_gives_one_digest_for_its_commit() {
         "app/README.md",
         "app/.exact/build/x",
         "app/app.contract",
+        "admin/app.contract",
     ] {
         write(kit.join(name), "// edit");
         assert_eq!(first, digest_of(&app), "{name}");
@@ -500,6 +502,22 @@ fn a_repository_gives_one_digest_for_its_commit() {
         fs::write(kit.join(name), before).unwrap();
     }
     assert_eq!(first, digest_of(&app));
+
+    // The digest of an incomplete clone would differ without a word.
+    let error = |app: &Path| {
+        std::panic::catch_unwind(|| digest_of(app))
+            .unwrap_err()
+            .downcast::<String>()
+            .unwrap()
+    };
+    let bare = dir.path().join("bare");
+    git(
+        dir.path(),
+        &["clone", "-q", kit.to_str().unwrap(), bare.to_str().unwrap()],
+    );
+    assert!(error(&bare.join("app")).contains("git submodule update"));
+    fs::remove_file(kit.join("src/lib.rs")).unwrap();
+    assert!(error(&app).contains("src/lib.rs is in Git and not on disk"));
 }
 
 /// A package manifest is read as text, so that publishing an update needs no Swift.
@@ -520,13 +538,7 @@ fn a_swift_package_counts_with_the_packages_it_names_by_path() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    inputs::packages(
-        dir.path(),
-        vec![dir.path().join("kit")],
-        Language::Swift,
-        &mut files,
-    )
-    .unwrap();
+    inputs::packages(vec![dir.path().join("kit")], Language::Swift, &mut files).unwrap();
     assert_eq!(files.len(), 4, "{files:?}");
 }
 
@@ -554,12 +566,25 @@ fn a_crate_counts_with_the_crates_its_workspace_names_for_it() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    inputs::packages(
-        dir.path(),
-        vec![dir.path().join("a")],
-        Language::Rust,
-        &mut files,
-    )
-    .unwrap();
+    inputs::packages(vec![dir.path().join("a")], Language::Rust, &mut files).unwrap();
     assert_eq!(files.len(), 5, "{files:?}");
+}
+
+#[test]
+fn a_crate_in_the_folder_of_an_app_leaves_out_its_screens() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in [
+        "Cargo.toml",
+        "src/lib.rs",
+        "app.contract",
+        "app.ts",
+        "modules/deck/app.rs",
+    ] {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+    }
+    let mut files = BTreeSet::new();
+    inputs::packages(vec![dir.path().to_owned()], Language::Rust, &mut files).unwrap();
+    assert_eq!(files.len(), 2, "{files:?}");
 }
