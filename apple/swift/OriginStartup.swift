@@ -231,7 +231,6 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
         attachRangeReader(host, session)
         enableListPlacement(session)
         installOriginAppCode(self, host)
-        installOriginTransport(self, host)
         let changed = area.size != openingViewport.size || font != openingViewport.font
         if changed
           && !exact_origin_view_resize(session, Float(area.width), Float(area.height), font)
@@ -246,10 +245,12 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
         transferOriginDelivery(self, to: host)
         host.font = font
         guard prepareOrigin(self, host) else {
+          if host.session != nil { host.dispose() }
           dropStart()
           show("The root could not open.", retry: ExactOriginNever)
           return
         }
+        installOriginTransport(self, host)
         mounted = host
         guard !windowless else {
           dropStart()

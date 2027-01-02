@@ -54,6 +54,10 @@ import ImageIO
     var orders = Set<String>()
     let server = LocalServer { peer, request in
       if request.path == "/status" {
+        if statuses == 0 {
+          try! String(DispatchTime.now().uptimeNanoseconds).write(
+            to: report.appendingPathExtension("arrival"), atomically: true, encoding: .utf8)
+        }
         statuses += 1
         try! Data(String(statuses).utf8).write(
           to: report.appendingPathExtension("count"), options: .atomic)

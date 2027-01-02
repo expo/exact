@@ -381,7 +381,8 @@ component Books:
     write books.put(Book(id="one", title="One"))
   view:
     column:
-      button "Add book" press=add
+      if !pending(books) && !failed(books):
+        button "Add book" press=add
       list id="shelf" virtualized=true height=200 estimated-item-height=48:
         for book in books:
           row height=48:

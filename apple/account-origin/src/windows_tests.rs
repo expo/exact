@@ -1128,3 +1128,97 @@ fn compiled_replies_follow_their_window_and_login() {
         }
     }
 }
+
+#[cfg(feature = "windows")]
+#[test]
+fn taking_a_window_intent_posts_and_forgets_a_kept_refusal() {
+    use exact_engine_api::Reply;
+    use std::ptr;
+    let world = World::local().with(
+        true,
+        &[
+            (
+                "collection notes:",
+                r#"source buy() -> string:
+  url "https://shop.example/orders/{operation}"
+  method "POST"
+"#,
+            ),
+            (
+                "  action home:",
+                r#"  mutation bought as shape string
+    keep 5m for account.subject
+    on failed(e):
+      write notes.put(Note(id="one", title=e.code, updatedAt=1))
+  action buy:
+    send bought = buy()
+"#,
+            ),
+            (
+                "        button \"Sign out\"",
+                "        button \"Buy\" press=buy testId=\"buy\"\n",
+            ),
+        ],
+    );
+    let mut app = App::signed_in(&world, Seed::None);
+    let view = app.view(A);
+    let engine = app.engine(A);
+    let orders = exact_core_engine::ExactApp::new(engine.engine().plan().clone());
+    let (wake, wakes) = std::sync::mpsc::channel();
+    orders.register_window(A, None, move || {
+        let _ = wake.send(());
+    });
+    orders.set_kept_folder(world.support().join("orders"));
+    engine.engine_mut().share_kept(orders);
+    post(engine, "buy", None);
+    let until = Instant::now() + Duration::from_secs(10);
+    let wait = || {
+        wakes
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .unwrap()
+    };
+    let work = loop {
+        if let Some(work) = engine.take_work().pop() {
+            break work;
+        }
+        wait();
+    };
+    engine.deliver(
+        &work.capability,
+        Reply::Response {
+            status: 400,
+            headers: vec![],
+            body: vec![],
+        },
+    );
+    engine.forget_turns(engine.next_turn_index());
+    let take = || unsafe {
+        crate::view::exact_account_view_take_window_intent(
+            view,
+            &mut ptr::null(),
+            &mut 0,
+            &mut ptr::null(),
+            &mut 0,
+            &mut false,
+            &mut 0,
+        )
+    };
+    loop {
+        wait();
+        let before = app.signal.count();
+        assert_eq!(take(), 0);
+        let after = app.signal.count();
+        let engine = app.engine(A);
+        if engine.unsaved() != 0 {
+            assert!(after > before, "no wake for the handler edit");
+            assert_eq!(engine.turns(0).len(), 1, "keep only the last turn");
+            break;
+        }
+    }
+    let before = app.signal.count();
+    assert_eq!(take(), 0);
+    assert_eq!(app.signal.count(), before, "idle poll woke the host");
+    unsafe { exact_account_view_free(view) };
+    app.settle();
+    assert_eq!(app.notes(), [vec!["error"], vec!["error"]]);
+}

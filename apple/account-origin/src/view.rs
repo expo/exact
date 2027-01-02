@@ -529,7 +529,17 @@ entry!(exact_account_view_url(v, len: *mut usize) -> *const u8 {
 // it lends lasts until the next call.
 #[cfg(feature = "windows")]
 entry!(exact_account_view_take_window_intent(v, url: *mut *const u8, url_len: *mut usize, target: *mut *const u8, target_len: *mut usize, reuse: *mut bool, epoch: *mut u64) -> u32 {
-    let intent = v.call(|engine| Ok(engine.pop_window_intent())).flatten();
+    let mut ran = false;
+    let intent = v.call(|engine| {
+        let before = exact_plan::collection::KEPT_MUTATIONS.then(|| engine.next_turn_index());
+        let intent = engine.pop_window_intent();
+        ran = before.is_some_and(|index| index != engine.next_turn_index());
+        Ok(intent)
+    }).flatten();
+    if ran {
+        v.prune();
+        v.post_released();
+    }
     let io = &mut v.window;
     exact_apple_session::window::write_window_intent_out(io, intent, url, url_len, target, target_len, reuse, epoch)
 });

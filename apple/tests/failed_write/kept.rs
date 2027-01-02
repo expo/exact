@@ -697,10 +697,20 @@ fn ios_collection_requests() {
         });
     };
     assert!(phone.app.bundle.join("launch.exls").exists());
-    let first = phone.launch(&[]);
+    let first = phone.launch(&["--refuse-first"]);
+    let refused = until("refused preparation", || {
+        fs::read_to_string(documents.join("refused")).ok()
+    });
+    assert_eq!(refused, "attached=false disposed=true");
+    let arrival = until("launch request before retry", || {
+        fs::read_to_string(server.report.with_extension("json.arrival")).ok()
+    });
+    fs::write(documents.join("retry"), "").unwrap();
     press("Add");
     let first_view = shows(first, 1, "One", "Online 1");
     assert_eq!(requests(), "1");
+    let opening = fs::read_to_string(documents.join("opening")).unwrap();
+    assert!(arrival.parse::<u64>().unwrap() < opening.parse::<u64>().unwrap());
     assert!(first_view.contains("primary"));
     let ipad = first_view.contains("iPad");
     if ipad {

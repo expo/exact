@@ -301,12 +301,6 @@ impl Collecting {
         self.dispatch(|engine| engine.stream_input(id, input, now))
     }
 
-    /// Take the persisted values that other windows of the app saved.
-    #[cfg(not(exact_core_product))]
-    pub fn take_shared_settings(&mut self) {
-        self.turn(CoreEngine::sync_auth_fence);
-    }
-
     /// Open an ascending primary-key origin or a flat served collection with
     /// [`CollectionLinks::FLAT`]: a declaration that needs another entry is refused by name,
     /// and [`Collecting::new_selected`] opens it with the links its build emitted.
@@ -472,7 +466,8 @@ impl Collecting {
             }
             _ => None,
         };
-        let engine = inner(plan, opened)?;
+        let mut engine = inner(plan, opened)?;
+        engine.await_collection_for_kept(true);
         if engine.session() != session {
             let built = engine.session();
             return Err(format!(
@@ -849,10 +844,11 @@ impl Collecting {
                 .conclude_publish(owed_backup.clone(), false, mark_refused)
         });
         if verdict == Verdict::Accepted {
-            let _ = hook_rc
-                .borrow_mut()
-                .state
-                .conclude_publish(owed_backup, true, mark_refused);
+            let mut hook = hook_rc.borrow_mut();
+            hook.state.conclude_publish(owed_backup, true, mark_refused);
+            if exact_plan::collection::KEPT_MUTATIONS && hook.state.has_published_window() {
+                self.engine.await_collection_for_kept(false);
+            }
             self.engine.push_log(what.to_owned());
         } else {
             self.engine.push_log(format!("{what} refused"));

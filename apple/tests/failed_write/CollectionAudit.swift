@@ -1,5 +1,34 @@
 import UIKit
 
+// Hold the retry until the loopback server sees the launch request.
+@MainActor func prepareOrigin(_ startup: OriginStartup, _ host: SessionView) -> Bool {
+  let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+  let retry = dir.appendingPathComponent("retry")
+  if CommandLine.arguments.contains("--refuse-first"),
+    !FileManager.default.fileExists(atPath: retry.path)
+  {
+    let attached = host.transport != nil
+    @MainActor func checkRetry() {
+      if FileManager.default.fileExists(atPath: retry.path) {
+        startup.begin()
+      } else {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { checkRetry() }
+      }
+    }
+    DispatchQueue.main.async {
+      let state = "attached=\(attached) disposed=\(host.session == nil)"
+      try! state.write(to: dir.appendingPathComponent("refused"), atomically: true, encoding: .utf8)
+      checkRetry()
+    }
+    return false
+  }
+  if startup.isFirstScene {
+    try! String(DispatchTime.now().uptimeNanoseconds).write(
+      to: dir.appendingPathComponent("opening"), atomically: true, encoding: .utf8)
+  }
+  return true
+}
+
 @MainActor func observeLocalScenes(_ startup: OriginStartup, _ event: String) {
   if event == "connected", CommandLine.arguments.contains("--repeat-start"),
     OriginScenes.current() == nil

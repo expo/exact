@@ -24,6 +24,7 @@ impl Reader for OriginEngine {
 /// Reopen the admitted bytes, even if a later installation replaces the file.
 pub(super) struct Factory {
     app: Arc<ExactApp>,
+    opening_id: u64,
     envelope: Vec<u8>,
     links: CollectionLinks,
     rows: Option<RowPairConfig>,
@@ -52,7 +53,7 @@ impl Factory {
         engine
             .0
             .engine_mut()
-            .attach_app(self.app.clone(), id == 1, move || wake());
+            .attach_app(self.app.clone(), id == self.opening_id, move || wake());
         Ok(engine)
     }
 }
@@ -78,6 +79,7 @@ pub(super) fn opener(
         let mut home = Home::new(app.clone(), selection.plan(), launched.epoch)?;
         let peers = Rc::new(Factory {
             app,
+            opening_id: id,
             envelope,
             links,
             rows,
