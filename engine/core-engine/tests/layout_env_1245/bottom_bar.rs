@@ -7,7 +7,7 @@ fn bottom_bar_insets_its_own_list_in_the_same_revision() {
 component App:
   state step = 0
   action next:
-    step = (step + 1) % 5
+    step = (step + 1) % 6
   view:
     main height="100%" interactive-widget="resizes-content":
       button "Change" testId="next" press=next
@@ -22,9 +22,9 @@ component App:
                   row:
                     text `Book ${n}`
             text "A–Z"
-          if step != 4:
-            column testId="review" position="absolute" left=0 right=0 bottom=0 padding=12 display=(step == 3 ? "none" : "flex"):
-              -exact-scroll-content-inset=(step == 0 ? "bottom #books 8px" : "bottom #detail-books 8px")
+          if step != 5:
+            column testId="review" position="absolute" left=0 right=0 bottom=(step == 3 ? -80 : 0) padding=12 display=(step == 4 ? "none" : "flex"):
+              -exact-scroll-content-inset=(step == 0 ? "bottom #books 8px" : "bottom #detail-books 8px indicator")
               text "Review your selection" font-size=(step == 2 ? 32 : 16)
               if step == 0:
                 text "Continue"
@@ -38,7 +38,7 @@ component App:
     let rail = node_id(&mut engine, "rail");
     let node = node_id(&mut engine, "next");
     let sidebar = node_frame(&mut engine, &scene, "rail");
-    for step in 0..=5 {
+    for step in 0..=6 {
         if step > 0 {
             engine.post(exact_engine_api::Event::Press { node });
             assert_eq!(engine.run(), Verdict::Accepted);
@@ -47,16 +47,21 @@ component App:
         assert_eq!(sidebar, node_frame(&mut engine, &scene, "rail"));
         assert!(scene.row::<ScrollPolicy>(rail).is_none());
         let policy = scene.row::<ScrollPolicy>(books);
-        if matches!(step, 3 | 4) {
+        if (3..=5).contains(&step) {
             assert!(policy.is_none());
         } else {
             let (_, y, _, height) = node_frame(&mut engine, &scene, "review");
-            assert_eq!(height, [56., 40., 88., 0., 0., 56.][step]);
+            assert_eq!(height, [56., 40., 88., 0., 0., 0., 56.][step]);
             assert_eq!(y + height, 330.);
             let (row, _) = policy.unwrap();
+            assert_eq!(row.content_bottom, height + 8.);
             assert_eq!(
-                (row.content_bottom, row.vertical_bottom),
-                (height + 8., height)
+                row.vertical_bottom,
+                if matches!(step, 1 | 2) {
+                    height + 8.
+                } else {
+                    height
+                }
             );
         }
     }

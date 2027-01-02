@@ -133,6 +133,9 @@ fn bottom_bar_names_the_scroll_and_the_hosts_that_reserve_it() {
         "bottom #",
         "bottom #books -3px",
         "bottom #books 2",
+        "bottom #books indicator",
+        "bottom #books 8px indicators",
+        "bottom #books 8px indicator extra",
         "bottom #books 3px 4px",
     ] {
         assert!(contract::compile(&source.replace("bottom #books 8px", invalid)).is_err());

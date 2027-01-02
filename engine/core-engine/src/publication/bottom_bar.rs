@@ -45,8 +45,16 @@ fn matching_bars<'a>(
                 return None;
             }
             bar(row, |value| {
-                let (target, gap) = exact_schema::safe_area::bottom_bar(value)?;
-                (id == target && parent(row) == Some(scope)).then(|| (row.frame()[3], gap))
+                let (target, [content, track]) = exact_schema::safe_area::bottom_bar(value)?;
+                if id != target || parent(row) != Some(scope) {
+                    return None;
+                }
+                let [x, y, w, h] = row.frame();
+                let [_, _, width, height] = reader.with_row(scope, TextNode::frame)?;
+                if h <= 0. || y + h <= 0. || y >= height || x >= width || (w > 0. && x + w <= 0.) {
+                    return None;
+                }
+                Some((h + content, h + track))
             })?
         })?
     })
@@ -71,8 +79,7 @@ fn unique(reader: &ReaderProjection, scope: SlotId, port: SlotId, target: &str) 
     unique
 }
 
-/// Overlapping bars occupy one band. Only the document needs the gap after
-/// its last row, so measure the content and indicator reservations separately.
+/// Overlapping bars occupy one band, with an independent maximum for each edge.
 pub(crate) fn reservation(reader: &ReaderProjection, port: &TextNode) -> (f32, f32) {
     let Some(id) = port.properties.string(StringProperty::Id) else {
         return (0., 0.);
@@ -84,11 +91,9 @@ pub(crate) fn reservation(reader: &ReaderProjection, port: &TextNode) -> (f32, f
             if bars.peek().is_none() || !unique(reader, scope, port.id, id) {
                 continue;
             }
-            for (height, gap) in bars {
-                if height > 0. {
-                    content = content.max(height + gap);
-                    track = track.max(height);
-                }
+            for (document, indicator) in bars {
+                content = content.max(document);
+                track = track.max(indicator);
             }
         }
         (content, track)

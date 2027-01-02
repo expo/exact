@@ -165,8 +165,8 @@ pub enum InsetValue {
     Edges([f32; 4]),
 }
 
-/// The sibling scroll ID and optional gap after its last row (LLP 1263.000 D5.1).
-pub fn bottom_bar(value: &str) -> Option<(&str, f32)> {
+/// The scroll ID and gaps for content and the vertical indicator (LLP 1263.000 D5.1).
+pub fn bottom_bar(value: &str) -> Option<(&str, [f32; 2])> {
     let mut words = value.split_ascii_whitespace();
     if words.next()? != "bottom" {
         return None;
@@ -176,7 +176,12 @@ pub fn bottom_bar(value: &str) -> Option<(&str, f32)> {
         Some(length) => lengths(length, false, None)?[0],
         None => 0.,
     };
-    (!id.is_empty() && gap >= 0. && words.next().is_none()).then_some((id, gap))
+    let indicator = match words.next() {
+        None => 0.,
+        Some("indicator") => gap,
+        _ => return None,
+    };
+    (!id.is_empty() && gap >= 0. && words.next().is_none()).then_some((id, [gap, indicator]))
 }
 
 /// Parse the same language for literal declarations and reactive updates.
