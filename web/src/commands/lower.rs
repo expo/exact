@@ -1,5 +1,14 @@
 use super::*;
 
+// Contract checks behavior as a literal. Only a smooth call needs the media query.
+fn scroll_behavior(value: &str) -> &str {
+    if value == r#""smooth""# {
+        SMOOTH_SCROLL
+    } else {
+        value
+    }
+}
+
 pub(crate) fn lower(
     plan: &Plan,
     name: &str,
@@ -194,13 +203,14 @@ pub(crate) fn lower(
         | ("setSelectionRange", [_, _, _] | [_, _, _, _]) => {
             return Ok(target_command("elementCommand"));
         }
-        ("scrollIntoView", [_, _, _, _, _, row, _]) if row == "null" => {
+        ("scrollIntoView", [id, item, block, inline, how, row, offset]) if row == "null" => {
+            let behavior = scroll_behavior(how);
             return Ok(format!(
-                "browserCommands.push([seekByKey,[{}],{key}]);",
-                args.join(",")
+                "browserCommands.push([seekByKey,[{id},{item},{block},{inline},{behavior},{row},{offset}],{key}]);"
             ));
         }
-        ("scrollIntoView", [id, block, inline, behavior]) => {
+        ("scrollIntoView", [id, block, inline, how]) => {
+            let behavior = scroll_behavior(how);
             if let Ok(target) = serde_json::from_str::<String>(id) {
                 crate::focus::validate(plan, handler.map(|site| site.node), &target, name)?;
             }

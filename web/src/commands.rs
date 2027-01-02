@@ -119,6 +119,10 @@ pub(crate) struct Selection {
     pub(crate) game_message: bool,
 }
 
+/// Read the preference for each request, including a retry after measuring more rows.
+pub(crate) const SMOOTH_SCROLL: &str =
+    "window.matchMedia?.('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'";
+
 pub(crate) fn smooth(text: &str) -> bool {
     text == "smooth"
 }
@@ -1241,7 +1245,8 @@ pub(crate) fn wire(
                 row = select_template(&row, choice, taken);
             }
             // ACROSS also turns the percentage basis in reveal-row.js from height to width on strips.
-            let row = crate::list_window::turned(row, across);
+            let row =
+                crate::list_window::turned(row, across).replace("SMOOTH_SCROLL", SMOOTH_SCROLL);
             let leftward = crate::list_window::leftward(plan);
             script.push_str(&crate::list_window::mirrored(row, leftward));
             script.push_str("return seek;})();\n");

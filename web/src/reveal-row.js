@@ -133,7 +133,7 @@ function seek([id,item,block,inline,behavior,,offset],key){
         const y=here(),top=destination(at,y);
         return Math.max(0,Math.min(port.scrollHeight-port.clientHeight,port.scrollTop+top-y));
       };
-      const go=(behavior='smooth'/*across{*/,shown/*}else{*//*}across*/)=>{
+      const go=(behavior=SMOOTH_SCROLL/*across{*/,shown/*}else{*//*}across*/)=>{
         to=aim();
         way=Math.sign(to-port.scrollTop);
         /*across{*/if(shown)shown.scrollIntoView(asked);
