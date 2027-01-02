@@ -39,7 +39,7 @@ mod defaults;
 mod dials;
 mod family_name;
 mod fetch_body;
-pub use fetch_body::{address_origin, not_a_server, server_address};
+pub use fetch_body::{address_origin, not_a_server, resolves_away, server_address, DOT_SEGMENT};
 mod functions;
 #[cfg(exact_kept_mutations)]
 mod kept_mutations;

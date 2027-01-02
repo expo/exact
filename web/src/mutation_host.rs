@@ -1259,6 +1259,7 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
             );
         }
     }
+    out.push_str(crate::resource::sources::unmoved(plan, f));
     let _ = if has_body {
         write!(out, ",body:JSON.stringify({{{body}}}),headers:[['Accept','application/json'],['Content-Type','application/json']]}})")
     } else {

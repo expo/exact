@@ -35,7 +35,7 @@ mod platform_sources;
 mod requests;
 pub(crate) use initial_state::{constant, delayed_roots, initial, root_initializers};
 use requests::request_helpers;
-pub(crate) use requests::{carried, graphql, limit, request, request_helpers_js};
+pub(crate) use requests::{carried, graphql, limit, request, request_helpers_js, unmoved};
 #[path = "sources_state.rs"]
 mod initial_state;
 #[cfg(test)]

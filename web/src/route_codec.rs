@@ -492,6 +492,7 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
             ("spelling", spec.has("spell")),
             ("static-pages", spec.has("pages")),
             ("escaped", spec.has("literals")),
+            // The fallback refuses what `Routes::unmatched_url` refuses: dot segments that leave `//`.
             ("fallback", has_fallback),
             ("literal-first", has_typed && has_path_params),
             ("path-params", has_path_params),

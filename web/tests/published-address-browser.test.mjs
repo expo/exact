@@ -1033,7 +1033,7 @@ component App:
   }, [], {}, browser);
 }
 
-published('URL validation still rejects an unsafe turn inside a guarded href', 'href-validation', `routes nav:
+published('URL validation clears an unsafe address inside a guarded href', 'href-validation', `routes nav:
   home "/"
   chat "/chat/:id"
 component App:
@@ -1049,6 +1049,69 @@ component App:
       text id testId="id"
 `, '/', async page => {
   await press(page, 'Change');
-  expect(await page.getByTestId('chat').getAttribute('href')).toBe('/chat/first');
-  expect(await page.getByTestId('id').textContent()).toBe('first');
+  expect(await page.getByTestId('chat').getAttribute('href')).toBe(null);
+  expect(await page.getByTestId('id').textContent()).toBe('javascript:abc');
+});
+
+published('a refused address in an answer leaves the other rows in place', 'answer-addresses', `routes nav:
+  home "/" render=build
+  notfound render=build
+source sites() -> string[]:
+  url "https://site.example/sites"
+component App:
+  resource rows = sites() as shape string[] else empty()
+  view:
+    column:
+      for site in rows key=site:
+        link href=site testId="row":
+          image site alt=""
+          text site
+      text top(nav).url testId="address"
+`, null, async (page, mode, html) => {
+  const sites = ['javascript:alert(1)', '/.//other.example/a', '/fine'];
+  await page.route('https://site.example/**', route => route.fulfill({status: 404}));
+  await page.route('https://site.example/', route => route.fulfill({contentType: 'text/html', body: html}));
+  await page.route('https://site.example/sites', route => route.fulfill({json: sites}));
+  await page.goto('https://site.example/');
+  await page.getByText('/fine', {exact: true}).waitFor();
+  expect(await rows(page)).toEqual(sites);
+  const read = (tag, name) => page.locator(tag).evaluateAll((nodes, name) => nodes.map(n => n.getAttribute(name)), name);
+  expect(await read('[data-testid="row"]', 'href')).toEqual([null, null, '/fine']);
+  expect(await read('img', 'src')).toEqual(['', ...sites.slice(1)]);
+});
+
+published('a press before its module arrives keeps a stored field', 'early-stored', `routes nav:
+  home "/" render=build
+  notfound render=build
+source add(a: string) -> string:
+  url "https://site.example/add"
+  method "POST"
+component App:
+  state kept = "" persist
+  mutation added as shape string
+  action save(value: string):
+    kept = value
+  action send_it:
+    send added = add("a")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      input value=kept input=save aria-label="Kept"
+      button "Send" press=send_it
+      text (match added { case some(v) => v, case none => "" }) testId="added"
+`, '/', async page => {
+  await page.route('https://site.example/**', route => route.fulfill({
+    headers: {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'}, json: 'sent'}));
+  const field = page.getByLabel('Kept');
+  await field.fill('words');
+  await page.reload();
+  expect(await field.inputValue()).toBe('words');
+  const open = Promise.withResolvers();
+  await page.route('**/regions/**', async route => { await open.promise; await route.continue(); });
+  await page.reload({waitUntil: 'commit'});
+  await press(page, 'Send');
+  open.resolve();
+  await page.getByText('sent').waitFor();
+  expect(await field.inputValue()).toBe('words');
 });

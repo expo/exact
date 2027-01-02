@@ -43,6 +43,20 @@ fn path_chars(s: &str) -> bool {
     true
 }
 
+/// Why [`resolves_away`] refuses a request.
+pub const DOT_SEGMENT: &str = "an argument would make a `.` or `..` segment in the address";
+
+/// Whether an argument gives the path of `url` a dot segment that `template` lacks. An HTTP client
+/// resolves such a segment (RFC 3986 §5.2.4), so the request would go to another address than the
+/// one that the source declares.
+pub fn resolves_away(template: &str, url: &str) -> bool {
+    let dots = |url: &str| {
+        let path = url.split(['?', '#']).next().unwrap_or_default();
+        path.split('/').filter(|s| dot_segment(s)).count()
+    };
+    dots(url) > dots(template)
+}
+
 /// Browsers remove whole path segments of one or two dots, even when encoded.
 fn dot_segment(s: &str) -> bool {
     fn dot(s: &str) -> Option<&str> {

@@ -133,6 +133,32 @@ fn a_marked_list_leaves_out_the_items_that_do_not_match() {
 }
 
 #[test]
+fn an_argument_makes_no_dot_segment() {
+    let plan = contract::compile(
+        r#"source remove(id: string) -> string:
+  url "https://one.example/v1/items/{id}"
+  method "DELETE"
+component App:
+  mutation removed as shape string
+  action remove_it:
+    send removed = remove("a")
+  view:
+    button "Remove" press=remove_it
+"#,
+    )
+    .unwrap();
+    let sent = |id: &str| (FETCHES.request)(&plan, &plan.fetches[0], &[Value::str(id)], None);
+    for id in [".", ".."] {
+        let error = sent(id).err().unwrap();
+        assert!(error.message().unwrap().ends_with(exact_plan::DOT_SEGMENT));
+    }
+    for (id, item) in [("...", "..."), ("../a", "..%2Fa"), ("", "")] {
+        let request = sent(id).ok().unwrap();
+        assert_eq!(request.url, format!("https://one.example/v1/items/{item}"));
+    }
+}
+
+#[test]
 fn an_argument_can_name_the_server() {
     let plan = contract::compile(
         r#"type Item = { id: string }

@@ -120,6 +120,18 @@ pub fn expand(template: &str, mut fill: impl FnMut(Part<'_>) -> Option<String>) 
     Some(out)
 }
 
+/// Whether text in place of the parameters that `text` names can make a dot segment.
+pub fn may_resolve_away(template: &str, text: impl Fn(&str) -> bool) -> bool {
+    let filled = |part: &str| {
+        let url = expand(template, |p| match p {
+            Part::Param(name) => Some(if text(name) { part.into() } else { "0".into() }),
+            Part::Secret(_) => Some("0".into()),
+        });
+        url.is_some_and(|url| exact_plan::resolves_away(template, &url))
+    };
+    filled(".") || filled("..") || filled("")
+}
+
 /// The argument of parameter `name` as text, by position in `names`.
 pub fn argument(names: &[&str], args: &[Value], name: &str) -> Option<String> {
     let i = names.iter().position(|n| *n == name)?;
@@ -174,6 +186,25 @@ mod tests {
             Some("https://x.test/s?q=a%20b&n=52.5&b=true")
         );
         assert_eq!(expand("Bearer {secret:t}", |_| None), None);
+    }
+
+    #[test]
+    fn an_argument_makes_no_dot_segment() {
+        let item = "https://x.test/v1/items/{id}?q={q}";
+        for (id, refused) in [("..", true), (".", true), ("...", false), ("../a", false)] {
+            let url = expand(item, |_| Some(encode(id))).unwrap();
+            assert_eq!(exact_plan::resolves_away(item, &url), refused, "{url}");
+        }
+        for (template, open) in [
+            (item, true),
+            ("https://x.test/{a}{b}/c", true),
+            ("https://x.test/.{a}", true),
+            ("https://x.test/items/{id}.json", false),
+            ("https://x.test/items?id={id}", false),
+        ] {
+            assert_eq!(may_resolve_away(template, |_| true), open, "{template}");
+            assert!(!may_resolve_away(template, |_| false), "{template}");
+        }
     }
 
     #[test]

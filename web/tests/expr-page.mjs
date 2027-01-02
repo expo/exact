@@ -40,7 +40,7 @@ async function run(html) {
   };
   const context = vm.createContext({structuredClone,
     document, console, crypto, AbortController, Promise, queueMicrotask, setTimeout, clearTimeout,
-    location: { pathname: '/', search: '', hash: '' }, history: { state: null, replaceState() {}, pushState() {} },
+    URL, location: { pathname: '/', search: '', hash: '' }, history: { state: null, replaceState() {}, pushState() {} },
     addEventListener() {}, performance, navigator: { onLine: true },
     fetch: async () => ({ status: 200, text: async () => rows }),
   });

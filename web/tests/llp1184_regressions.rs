@@ -1023,17 +1023,21 @@ fn s1_custom_scheme_regex_escaping_and_raster_image_data_urls() {
         for (const ok of ['data:image/png;base64,iVBORw0KGgo=', 'DATA:IMAGE/WEBP;BASE64,UklGRg==', 'https://img.example/a.png', '/a.png']) {{
           if ($image(ok) !== ok) throw Error(`$image rejected valid URL ${{ok}}`);
         }}
+        const mustClear = (fn, v) => {{
+          if (fn(v) !== '') throw Error(`expected ${{fn.name}} to clear ${{JSON.stringify(v)}}`);
+        }};
         for (const bad of ['data:image/svg+xml;base64,PHN2Zz4=', 'data:text/html;base64,PHNjcmlwdD4=', 'data:image/png,raw', '\u00a0https://img.example/a.png', 'javascript:alert(1)']) {{
-          mustThrow($image, bad);
+          mustClear($image, bad);
         }}
         const blob = 'blob:https://example.com/0b1c';
-        for (const guard of [$image, $media, $href, routeHref, fragRoute]) mustThrow(guard, blob);
+        for (const guard of [$image, $media]) mustClear(guard, blob);
+        for (const guard of [$href, routeHref, fragRoute]) mustThrow(guard, blob);
         if (safeHref(blob) !== null) throw Error('safeHref admitted a blob URL');
         for (const guard of [moduleImage, moduleMedia]) {{
           if (guard(blob) !== blob) throw Error(`${{guard.name}} rejected a module object URL`);
-          for (const bad of ['javascript:alert(1)', 'data:text/html;base64,PHNjcmlwdD4=', 'blobs:x']) mustThrow(guard, bad);
+          for (const bad of ['javascript:alert(1)', 'data:text/html;base64,PHNjcmlwdD4=', 'blobs:x']) mustClear(guard, bad);
         }}
-        mustThrow(moduleMedia, 'data:image/png;base64,iVBORw0KGgo=');
+        mustClear(moduleMedia, 'data:image/png;base64,iVBORw0KGgo=');
         "#
     ));
 

@@ -108,6 +108,10 @@ fn request<const SERVERS: bool>(
             "",
         )
     })?;
+    if exact_plan::resolves_away(plan.str(row.url), &url) {
+        let why = format!("{source}: {}", exact_plan::DOT_SEGMENT);
+        return Err(Failure::new("error", &why, ""));
+    }
     let mut headers = Vec::with_capacity(plan.fetch_parts(row.headers).size_hint().0 + 2);
     for (name, expression) in plan.fetch_parts(row.headers) {
         let value = expand(expression, |part, out| match part.strip_prefix("secret:") {

@@ -96,6 +96,12 @@ pub fn request_of(
     .ok_or_else(|| {
         DataError::BadArguments(format!("{source}: an argument its URL names is not text"))
     })?;
+    if exact_plan::resolves_away(plan.str(row.url), &url) {
+        return Err(failed(
+            FailureCode::Error,
+            format!("{source}: {}", exact_plan::DOT_SEGMENT),
+        ));
+    }
     let mut request = Request::get(&url);
     request.method = plan.str(row.method).to_string();
     // Its own origin is its scope: a redirect elsewhere is refused as

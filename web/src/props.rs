@@ -408,6 +408,8 @@ pub(crate) use crate::events::dataset;
 
 #[path = "data_names.rs"]
 mod data_names;
+#[path = "href_guard.rs"]
+mod href_guard;
 pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 
 #[path = "paint_parts.rs"]
@@ -1080,12 +1082,12 @@ pub(crate) fn expression_scoped(
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;
     if id == PropId::Href
-        && crate::routes::may_refuse_href(plan, code, value)
+        && href_guard::may_refuse(plan, code, value)
         && serde_json::from_str::<String>(value).is_err()
     {
         let routed = ns == super::nodes::HTML && crate::routes::enabled(plan);
         plan.facts.live_rows.borrow_mut().clears_href = true;
-        out = crate::routes::guard_href(plan, site, code, routed, out);
+        out = href_guard::guard(plan, site, code, routed, out);
     }
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {
         out.push_str(",'data-exact-own-ink':''");
@@ -1455,11 +1457,13 @@ fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bo
     let picked = crate::modules::shows_picked(plan);
     if picked || (name == "$mediaAssets" && crate::modules::plays_clips(plan)) {
         base = base.replacen("(s){", "(s){s=r._picked?.get(s)??s;", 1);
-        if picked && plan.facts.development {
-            let remedy =
-                "URL. For a picked file, return path: URL.createObjectURL(file) from pickFiles'";
-            base = base.replacen("URL'", remedy, 1);
-        }
+    }
+    if plan.facts.development {
+        let what = choose(name == "$mediaAssets", "media src", "imageSource");
+        let file = ". For a picked file, return path: URL.createObjectURL(file) from pickFiles";
+        let needs = "needs http, https or a relative browser URL";
+        let report = format!("console.warn('{what} {needs}{}',s);", pick(picked, file));
+        base = base.replacen("return '';", &format!("{{{report}return '';}}"), 1);
     }
     if plan.facts.asset_urls.is_empty() {
         return base;

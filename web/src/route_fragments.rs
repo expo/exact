@@ -5,14 +5,45 @@ use std::collections::{BTreeMap, BTreeSet};
 const UNKNOWN: &str = "\u{1}";
 // Stands for one encoded segment. Any parameter of a route takes it, and no literal does.
 const SEGMENT: &str = "\u{2}";
+// Stands for text that holds no delimiter of an address, such as a number.
+const PLAIN: &str = "\u{3}";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    Fragment,
+    Unmatched,
+    Refused,
+    Dots,
+}
 
 pub(crate) fn fragment_link(plan: &Plan, code: exact_plan::Code) -> bool {
-    can_hold(plan, code, false)
+    can_hold(plan, code, Ask::Fragment)
 }
 
 /// Whether an address can be one that no route matches.
 pub(crate) fn unmatched_link(plan: &Plan, code: exact_plan::Code) -> bool {
-    can_hold(plan, code, true)
+    can_hold(plan, code, Ask::Unmatched)
+}
+
+/// Whether the browser's address check can refuse the address of a link.
+pub(crate) fn refused_link(plan: &Plan, code: exact_plan::Code) -> bool {
+    can_hold(plan, code, Ask::Refused)
+}
+
+/// Whether a text can be a dot segment of an address.
+pub(crate) fn dot_text(plan: &Plan, code: exact_plan::Code) -> bool {
+    can_hold(plan, code, Ask::Dots)
+}
+
+fn admitted(address: &str) -> bool {
+    use crate::sanitize::{admit_url_scheme, UrlSink};
+    !address.contains(UNKNOWN)
+        && admit_url_scheme(
+            &address.replace(SEGMENT, "a").replace(PLAIN, "a"),
+            UrlSink::Href,
+            &[],
+        )
+        .is_ok()
 }
 
 fn matched(plan: &Plan, address: &str) -> bool {
@@ -21,6 +52,7 @@ fn matched(plan: &Plan, address: &str) -> bool {
     path.starts_with("mailto:")
         || path.starts_with("tel:")
         || !path.contains(UNKNOWN)
+            && !path.contains(PLAIN)
             && (super::href(plan, path).is_ok()
                 || plan.route_pattern(path).is_some()
                 || path.contains(SEGMENT)
@@ -32,7 +64,7 @@ fn matched(plan: &Plan, address: &str) -> bool {
 }
 
 /// Follow an address through state and derived values, to a fragment or to a missing route.
-fn can_hold(plan: &Plan, code: exact_plan::Code, missing: bool) -> bool {
+fn can_hold(plan: &Plan, code: exact_plan::Code, ask: Ask) -> bool {
     use exact_plan::{Opcode, SlotsId};
     let mut pending = vec![(None, code)];
     let mut seen = BTreeSet::new();
@@ -41,12 +73,18 @@ fn can_hold(plan: &Plan, code: exact_plan::Code, missing: bool) -> bool {
         if !seen.insert((destination, code.offset, code.len)) {
             continue;
         }
-        let Some(sources) = fragment_sources(plan, code, destination, missing) else {
+        let Some(sources) = fragment_sources(plan, code, destination, ask) else {
             return true;
         };
-        if !missing && sources.raw
-            || missing && sources.texts.iter().any(|text| !matched(plan, text))
-        {
+        let mut texts = sources.texts.iter();
+        if match ask {
+            Ask::Fragment => sources.raw,
+            Ask::Unmatched => texts.any(|text| !matched(plan, text)),
+            Ask::Refused => texts.any(|text| !admitted(text)),
+            Ask::Dots => texts.any(|text| {
+                text.contains(UNKNOWN) || text.contains(PLAIN) || text.starts_with('.')
+            }),
+        } {
             return true;
         }
         for id in sources.derives {
@@ -108,14 +146,16 @@ impl FragmentSources {
     fn join(&self, end: &Self) -> Self {
         let texts = |part: &Self| {
             let mut texts = part.texts.clone();
-            if texts.is_empty() || !part.slots.is_empty() || !part.derives.is_empty() {
+            if !part.slots.is_empty() || !part.derives.is_empty() {
                 texts.insert(UNKNOWN.into());
+            } else if texts.is_empty() {
+                texts.insert(PLAIN.into());
             }
             texts
         };
         let (starts, ends) = (texts(self), texts(end));
         let past_the_path = ends.iter().all(|text| text.starts_with(['?', '#']));
-        if starts.contains(UNKNOWN) && past_the_path {
+        if (starts.contains(UNKNOWN) || starts.contains(PLAIN)) && past_the_path {
             return self.clone();
         }
         let size = |texts: &BTreeSet<String>| texts.iter().map(String::len).sum::<usize>();
@@ -166,9 +206,10 @@ fn fragment_sources(
     plan: &Plan,
     code: exact_plan::Code,
     destination: Option<u32>,
-    missing: bool,
+    ask: Ask,
 ) -> Option<FragmentSources> {
     use exact_plan::{Opcode as O, Stdlib as F, StrId};
+    let missing = ask != Ask::Fragment;
     let mut output = FragmentSources::default();
     let ops = exact_plan::bytecode::instructions(plan.code(code)).map(Result::ok);
     let complete = super::forward(ops, FragmentStack::join, |current, op| {
@@ -219,11 +260,15 @@ fn fragment_sources(
                 return Some(());
             }
             O::Call => match F::from_wire(id as u8)? {
-                F::EncodeURIComponent => Some(FragmentSources::text(UNKNOWN, false)),
+                F::EncodeURIComponent => Some(FragmentSources::text(PLAIN, false)),
                 F::EncodeRouteSegment => Some(FragmentSources::text(SEGMENT, false)),
+                F::ToString if ask == Ask::Refused => Some(FragmentSources::text(PLAIN, false)),
                 F::SearchParam | F::Fragment | F::T => Some(FragmentSources::text(UNKNOWN, true)),
                 _ => missing.then(|| FragmentSources::text(UNKNOWN, true)),
             },
+            O::CallFn if matches!(ask, Ask::Refused | Ask::Dots) => {
+                Some(FragmentSources::text(UNKNOWN, true))
+            }
             O::Concat if missing => {
                 let [start, end] = values.last_chunk::<2>()?;
                 Some(start.join(end))

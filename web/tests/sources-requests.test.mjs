@@ -551,6 +551,65 @@ component App:
   }
 }, 120000);
 
+test('an argument cannot move a request to another path', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-dot-segments-'));
+  let browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), '{"app":{"id":"com.example.dots","name":"Dots"}}');
+    writeFileSync(resolve(dir, 'app.contract'), `api shop:
+  url "https://shop.example/v1"
+  source read(id: string) -> string:
+    get "/items/{id}"
+  source drop(id: string) -> string:
+    delete "/items/{id}"
+source own(id: string) -> string:
+  origin serving
+  url "/api/{id}"
+
+component App:
+  state id = ""
+  state asked = ""
+  resource item = shop.read(asked) when asked != "" as shape string else empty()
+  resource mine = own(asked) when asked != "" as shape string else empty()
+  mutation dropped as shape string
+  action edit(value: string):
+    id = value
+  action ask:
+    asked = id
+  action remove:
+    send dropped = shop.drop(id)
+  view:
+    column:
+      input value=id input=edit testId="id" aria-label="Item"
+      button "Read" press=ask testId="read"
+      button "Drop" press=remove testId="drop"
+      text (failed(item) ? "failed" : item) testId="item"
+      text (failed(mine) ? "failed" : mine) testId="mine"
+      text (failed(dropped) ? "failed" : (match dropped { case some(v) => v, case none => "" })) testId="dropped"
+`);
+    browser = await suiteBrowser(process.env.EXACT_SOURCES_BROWSER);
+    const page = await publishedPage(dir, resolve(dir, 'site'), browser), sent = [];
+    await page.route(/shop\.example|\/api/, route => {
+      const request = route.request(), {pathname} = new URL(request.url());
+      const headers = {'access-control-allow-origin': '*', 'access-control-allow-methods': '*'};
+      if (request.method() !== 'OPTIONS') sent.push(request.method() + ' ' + pathname);
+      return route.fulfill({headers, json: pathname});
+    });
+    for (const [id, item] of [['..', null], ['.', null], ['...', '...'], ['../a', '..%2Fa']]) {
+      const path = '/v1/items/' + item, api = '/api/' + item, shown = {item: path, dropped: path, mine: api};
+      sent.length = 0;
+      await page.getByTestId('id').fill(id);
+      await page.getByTestId('read').click();
+      await page.getByTestId('drop').click();
+      for (const [name, text] of Object.entries(shown)) await until(() => page.getByTestId(name).textContent(), item ? text : 'failed');
+      expect(sent.toSorted(), id).toEqual(item ? ['DELETE ' + path, 'GET ' + api, 'GET ' + path] : []);
+    }
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);
+
 // The long list selects the page's short form for writes without resources.
 test('a write without resources or a failure handler reports a wrong server and keeps the turn', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-write-server-'));

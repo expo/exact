@@ -142,7 +142,9 @@ pub(crate) fn expression(
                 url
             }
         } else {
-            rows.href(&value)
+            // A refused address of a row or a visit leaves the rest of the page in place.
+            let url = rows.href(&value);
+            format!("(()=>{{try{{return {url}}}catch{{return ''}}}})()")
         })
     }
 }

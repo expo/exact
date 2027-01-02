@@ -36,6 +36,8 @@ component Now:
 
 - **`{param}`** is the argument as text, percent-encoded: `"a b & c"` goes as
   `a%20b%20%26%20c`. In the URL or a header it is a `string`, `number` or `bool`.
+  A request whose argument would make a `.` or `..` path segment fails without being sent,
+  because a client would resolve that segment and ask another address.
 - **The origin is the grant.** An absolute URL names its HTTP(S) origin before the first `{…}`. For an API served alongside the web app, pair `origin serving` with a root-relative URL such as `url "/api/items/{id}"`. The same publication uses the host and port that served it. Browser requests refuse redirects, and omit credentials unless they go to the account origin of [web sign-in](../../../../docs/site/pages/sign-in.md). A native app has no such server, so `exact check` refuses the line there. Declare an absolute URL, or use the source only [where the platform is the web](../../../../docs/site/pages/contract.md#use-another-file-on-one-platform).
 - **The answer** is the JSON at `pointer` (`/data/items/0`), read field by field: other
   fields are left out, an absent `option` is `none`, anything else missing is `shape`.

@@ -60,6 +60,8 @@ fn runtime(
     drawings: Pressed,
     checkbox: bool,
     controls: crate::control::ModuleControls,
+    // A field can open with a value that the document lacks.
+    opens_filled: bool,
     media: bool,
     groups: &BTreeMap<&str, Vec<&str>>,
     cooperative: bool,
@@ -179,6 +181,15 @@ fn runtime(
             "{unclicked}const first=held[0]?.[1];if(first){{put(first);if(first.end>=0)r._log.length=first.end;}}"
         )
     });
+    let select = pick(
+        controls.select,
+        "n.options?([...n.options].find(o=>o.defaultSelected)??n.options[0])?.value??'':",
+    );
+    let check = pick(checkbox, "n.type==='checkbox'?n.value:");
+    let printed = format!("[n,{select}{check}n.defaultValue,n.defaultChecked]");
+    let fields = controls.input || controls.textarea || controls.select;
+    // Only an edit made before the first press goes over the value that a field opens with.
+    let untouched = !media && fields && opens_filled;
     // `n` stands in the control whose action it runs. A submit button also runs its form's. Some
     // controls take a press through a listener and have no `onclick`, so `others` names them.
     let (late, waits) = if late.iter().all(String::is_empty) {
@@ -264,14 +275,15 @@ fn runtime(
         ),
         send = pick(media, "if(e?.call)e();else "),
         // The first snapshot was restored before activation. Keep any writes its actions made.
-        initial = pick(media, "=first"),
+        initial = choose(media, "=first", pick(untouched, "=printed")),
         // A press can precede the markup for some fields. Their later edits
         // belong only to snapshots taken after those fields arrived.
-        complete = optional(controls.input || controls.textarea || controls.select, || {
-            let select = pick(controls.select,
-                "n.options?([...n.options].find(o=>o.defaultSelected)??n.options[0])?.value??'':");
-            let check = pick(checkbox, "n.type==='checkbox'?n.value:");
-            format!("for(const[,values]of held)while(values.length<now.length){{const[n]=now[values.length];values.push([n,{select}{check}n.defaultValue,n.defaultChecked])}}")
+        complete = optional(fields, || {
+            if untouched {
+                format!("const printed=now.map(([n])=>{printed});for(const[,values]of held)values.push(...printed.slice(values.length));")
+            } else {
+                format!("for(const[,values]of held)while(values.length<now.length){{const[n]=now[values.length];values.push({printed})}}")
+            }
         }),
         rewind = rewind,
         unclicked = pick(!media, unclicked),
@@ -1049,6 +1061,9 @@ pub(crate) fn split(
         drawings,
         checkbox,
         controls,
+        plan.slots.iter().any(|slot| {
+            slot.persist || !exact_plan::bytecode::is_literal(plan, plan.code(slot.init))
+        }),
         media,
         &groups,
         cooperative,

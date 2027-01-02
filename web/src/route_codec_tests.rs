@@ -91,6 +91,40 @@ fn browser_urls_keep_pluses_distinct_from_encoded_spaces() {
     assert_eq!(result[1]["url"], result[0]["url"]);
 }
 
+#[test]
+fn an_address_that_no_route_matches_names_no_other_host() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/"
+  notfound
+component App:
+  view:
+    text top(nav).name
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    read_options(&mut plan, &json!({})).unwrap();
+    let urls = [
+        "/.//evil.test/a",
+        "/a/..//evil.test/a",
+        "/%2e//evil.test",
+        "/a/../b",
+        "/a//evil.test",
+    ];
+    let cases = urls.map(|url| (url, false));
+    for (url, result) in urls
+        .iter()
+        .zip(eval_js_codec(&emit_for_plan(&plan), &cases))
+    {
+        assert_eq!(
+            result["url"].as_str(),
+            crate::routes::address(&plan, url).ok().as_deref(),
+            "{url}"
+        );
+    }
+}
+
 fn eval_js_codec(codec_js: &str, cases: &[(&str, bool)]) -> Vec<serde_json::Value> {
     let script = format!(
         r#"{codec_js}

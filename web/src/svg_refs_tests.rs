@@ -288,7 +288,7 @@ fn a_clip_needs_a_clip_path_with_its_id() {
 }
 
 #[test]
-fn a_changing_reference_to_a_copy_refuses_a_script_address() {
+fn a_changing_reference_to_a_copy_clears_a_script_address() {
     let drawing = |href: &str| {
         format!(
             "      svg width=40 height=40:\n        path id=\"mark\" d=\"M0 0h10v40h-10z\"\n        use href={href}\n"
@@ -310,7 +310,7 @@ const links = () => all(root).map(node => node.getAttribute('href')).filter(Bool
 const before = links();
 if (before.length !== 2 || before[0] === before[1]) throw Error(before.join());
 buttons(root)[0].onclick(ev());
-if (links().join() !== before.join()) throw Error(links().join());
+if (links().join() !== before[0]) throw Error(links().join());
 "##,
         );
     }

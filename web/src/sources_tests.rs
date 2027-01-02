@@ -732,3 +732,34 @@ for(const id of [Infinity,'7']){
 "#;
     crate::tests::run_js(&format!("{fields}\nconst decode=v=>{row};\n{check}"));
 }
+
+#[test]
+fn only_an_argument_that_can_be_dots_checks_its_address() {
+    for (argument, checked) in [
+        ("\"all\"", false),
+        ("`item-${typed}`", true),
+        ("typed", true),
+        ("searchParam(top(nav), \"id\")", true),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+source read(id: string) -> string:
+  url "https://notes.example/items/{{id}}"
+component App:
+  state typed = ""
+  resource item = read({argument}) when typed != "" as shape string else empty()
+  action edit(value: string):
+    typed = value
+  view:
+    column:
+      input value=typed input=edit aria-label="Item"
+      text item
+"#
+        ))
+        .unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        let check = super::unmoved(&plan, &plan.fetches[0]);
+        assert_eq!(!check.is_empty(), checked, "{argument}");
+    }
+}
