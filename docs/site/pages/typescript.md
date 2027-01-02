@@ -147,6 +147,16 @@ A function can return its answer or a promise of it. Contract has no bytes type,
 
 With the TypeScript tools installed (see [Check your code](#check-your-code)), a build also checks each function's signature against the call. A call such as `greet(name)` cannot use an export that requires both `name` and `suffix`.
 
+You can reuse the types from `app.contract` instead of writing the return shapes twice. In the `words` folder, run `contract types app.contract -o app.contract.d.ts` to give your editor the declarations. Then import the types in `app.ts`.
+
+```ts
+import type { Result, Summary } from "./app.contract";
+```
+
+Use `Summary` as the return type of `summarize` and `Promise<Result<"checkTitle">>` as the return type of `checkTitle`. The import disappears when Exact compiles the script. An editor can also insert `import { Summary } from "./app.contract"` when you use `Summary` only as a type.
+
+Exact checks against the current Contract declarations. If you change a source signature, run the same command again to refresh the editor's copy. `exact check` warns when `app.ts` imports the types and the copy is missing or out of date. With `--strict` it does not, so use `contract types app.contract --check` in a script that must fail on an old copy.
+
 ## Return a failure
 
 A function fails by throwing, or by rejecting its promise. The failure's `code` is the error's own `code` property when that is a string of 1 to 64 printable ASCII characters without spaces, as `"E_EMPTY"` is above. Otherwise the code is `"error"`. A `code` that a getter returns does not count.
@@ -178,7 +188,7 @@ export async function checkIn(): Promise<string> {
 
 On every host, call an operation that presents a screen, such as `pickMedia`, [from a Contract action](../../@main/modules/PACKAGES.md#call-a-package-from-typescript).
 
-On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On Android and macOS you can read the stream alongside a device collection. On iOS use an app without collections. Apple account collections cannot read module streams in `app.ts`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs), also [for each row of a list](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) and in each open screen. In an Android APK, a macOS app or an iOS app, you can name the generator in `dataActor.sources` to share TypeScript state. Each reader owns its subscription. On Android, a successful `exactSignOut` closes the client’s subscriptions in that window. On iOS and macOS, a change of host login closes them in every window. If your app manages its own login, reset navigation on sign-out in each window.
+On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can also read a module’s stream with `for await`, including one that carries `bytes` (see [Read a stream in `app.ts`](../../@main/modules/AUTHORING.md#read-a-stream-in-appts)). On Android, iOS and macOS you can read the stream alongside a device collection. On iOS leave out `dataActor` when using a device collection. Apple account collections cannot read module streams in `app.ts`. An async generator can [show each value while the loop runs](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs), also [for each row of a list](../../@main/modules/AUTHORING.md#follow-a-stream-in-each-row) and in each open screen. In an Android APK, a macOS app or an iOS app without collections, you can name the generator in `dataActor.sources` to share TypeScript state. Each reader owns its subscription. On Android, a successful `exactSignOut` closes the client’s subscriptions in that window. On iOS and macOS, a change of host login closes them in every window. If your app manages its own login, reset navigation on sign-out in each window.
 
 Listing one source in `dataActor` leaves the other sources independent. This `app.json` puts only the preview in the actor.
 
@@ -239,7 +249,7 @@ test "Closing the preview leaves the notes reader running":
   expect sent frames times == 2
 ```
 
-On Android and macOS, you can add these two resources to a page with a device collection. Run `exact test` without a target while writing the module or to simulate the readers alongside an account partition. With the provider in `modules/workspace/rust/lib.rs`, run `exact test --target android` or `exact test --target macos` to check the collection and the import together. Each window opens its own readers. Closing the preview in one window leaves the other window’s subscriptions open.
+On Android, iOS and macOS, you can add these two resources to a page with a device collection. On iOS, remove `dataActor` from the example manifest and build a standalone app from a source checkout with `exact build ios --sdk simulator`. Run `exact test` without a target while writing the module or to simulate the readers alongside an account partition. With a provider for your platform, run `exact test --target android`, `exact test --target ios` or `exact test --target macos` to check the collection and the import together. Each window opens its own readers. Closing the preview in one window leaves the other window’s subscriptions open.
 
 On Linux, an app whose `app.ts` stands beside its own modules has these limits:
 
