@@ -9446,7 +9446,7 @@ component App:
 ### `lower-row-inset`
 
 ```text
-a native app sets this row of a `list virtualized=true` in by 16 points on each side, and the web does not, because the row's outermost element has no horizontal padding. Write the padding on this element, where `padding=0` makes the row as wide as the list, or write `listStyle="none"` on the list
+a native app sets this row of a `list` in by 16 points on each side, and the web does not, because the row's outermost element has no horizontal padding. Write the padding on this element, where `padding=0` makes the row as wide as the list, or write `listStyle="none"` on the list
 ```
 
 ### `lower-row-lookup`
@@ -10152,7 +10152,7 @@ A password field gives no `TextRange`, because the range would lead back to the 
 ### `lower-text-untranslated`
 
 ```text
-these words stay as written in every language of this app's `strings` tables. Put them in the tables and write `t("key")`. If they are the same in every language, as a name is, give the element the `lang` they are in
+these words stay as written in every language of this app's `strings` tables. Put them in the tables and write `t("key")`. If they are the same in every language, as a name is, give the element the `lang` they are in. `head` takes no `lang`: put them in the base table alone, which every other language falls back to
 ```
 
 ### `lower-theme-name`

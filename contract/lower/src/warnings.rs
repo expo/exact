@@ -316,7 +316,7 @@ pub(crate) fn with_text_styles(
         cx.named_host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
     ) {
-        row_inset::check(&root.view, &checked.file.styles, &repeats, &mut out);
+        row_inset::check(&root.view, &checked.file.styles, &calls, &repeats, &mut out);
     }
     untranslated::check(checked, &repeats, &mut out);
     unheard_failure::check(checked, &repeats, &mut out);
