@@ -71,7 +71,7 @@ impl<'a> Budget<'a> {
         work: &[Request],
         fetch: &(impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync),
     ) -> Result<Vec<Reply>, Answer> {
-        self.check(work.first())?;
+        self.check(None)?;
         self.limits.waves = self.limits.waves.checked_sub(1).ok_or_else(|| {
             Answer::gateway(
                 502,

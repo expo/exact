@@ -1054,7 +1054,7 @@ app if it is known, and the code of the [refusal](#refusals):
 Cannot serve /products/:id: shop/app.contract:31:14: web.static-required
 ```
 
-When there is no declaration to point to, the line names the component if known.
+When there is no declaration to point to, the line names the root component.
 An unhandled read failure or an exceeded work or byte limit returns 502. A render that
 runs out of time returns 504. Both send a short page in the app's selected language
 when a translation is available, with English as the fallback. The log identifies the

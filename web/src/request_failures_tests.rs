@@ -375,14 +375,20 @@ fn gateway_errors_identify_the_read_without_disclosing_the_request_or_reply() {
     let manifest = MANIFEST.replacen('{', r#"{"lang":"fr-CA","#, 1);
     std::fs::write(dir.path().join("app.json"), manifest).unwrap();
     let server = prepare(dir.path()).unwrap();
-    for status in [502, 504] {
+    for (status, requests, reason) in [
+        (502, 8, "The view did not handle a failed resource"),
+        (502, LIMITS.requests, "Read request limit exceeded"),
+        (504, 8, "The request deadline expired"),
+    ] {
+        let limits = Limits { requests, ..LIMITS };
         let start = Instant::now();
         let now = std::sync::Mutex::new(start);
         let fetch = |get: Get<'_>| {
             if get.resource == "item" {
                 return response(200, r#"{"name":"reply-secret","price":40}"#);
             }
-            if status == 504 {
+            // The stock is also asked for before the product is there.
+            if status == 504 && get.url.contains("reply-secret") {
                 *now.lock().unwrap() = start + LIMITS.render_timeout;
             }
             response(503, "reply-secret")
@@ -390,7 +396,7 @@ fn gateway_errors_identify_the_read_without_disclosing_the_request_or_reply() {
         let page = server
             .respond(
                 "/products/param-secret?token=query-secret",
-                LIMITS,
+                limits,
                 fetch,
                 None,
                 || *now.lock().unwrap(),
@@ -409,6 +415,7 @@ fn gateway_errors_identify_the_read_without_disclosing_the_request_or_reply() {
             "shelf",
             "app.contract:22:",
             if status == 504 { "30000 ms" } else { "0 ms" },
+            reason,
         ] {
             assert!(log.contains(part), "{part}: {log}");
         }
@@ -419,13 +426,17 @@ fn gateway_errors_identify_the_read_without_disclosing_the_request_or_reply() {
 }
 
 #[test]
-fn a_scriptless_refusal_names_the_component_with_the_handler() {
+fn a_scriptless_refusal_names_the_control_with_the_handler() {
     let server = prepared(FIXTURE, None, &[]);
+    let at = FIXTURE
+        .lines()
+        .position(|l| l.contains("press=save"))
+        .unwrap();
     let page =
         render_compiled(&server, "/products/7", LIMITS, |_| -> Response { panic!() }).unwrap();
     let log = page.log.unwrap();
     assert!(
-        log.contains("SaveButton") && log.contains("/products/:id"),
+        log.contains(&format!("app.contract:{}:", at + 1)) && log.contains("/products/:id"),
         "{log}"
     );
 }
@@ -442,16 +453,27 @@ component Child():
   view:
     text "Shop"
 "#;
-    let server = prepared(source, None, &[]);
     let limits = Limits {
         render_timeout: Duration::ZERO,
         ..LIMITS
     };
-    let page =
-        render_compiled(&server, "/products/7", limits, |_| -> Response { panic!() }).unwrap();
-    assert_eq!(page.status, 504);
-    let log = page.log.unwrap();
-    assert!(log.contains("component App"), "{log}");
+    // No read has started when the time is up, so none is to blame.
+    for (source, interactive) in [(source, false), (FIXTURE, true)] {
+        let server = prepared(source, None, &[]);
+        let page = server
+            .respond(
+                "/products/7",
+                limits,
+                |_: Get<'_>| -> Response { panic!() },
+                None,
+                Instant::now,
+                interactive,
+            )
+            .unwrap();
+        assert_eq!(page.status, 504);
+        let log = page.log.unwrap();
+        assert!(log.contains(" ms: component App: "), "{log}");
+    }
 }
 
 #[test]

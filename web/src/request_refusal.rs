@@ -51,7 +51,8 @@ pub(super) struct Refusal {
 #[derive(Clone, Debug)]
 pub(super) struct Cause {
     code: String,
-    /// The part of the plan: `node:3` or `binding:7`, as the census names it, or `resource:item`.
+    /// The part of the plan: `node:3`, `handler:3` or `binding:7`, as the census names it, or
+    /// `resource:item`.
     site: String,
 }
 
@@ -108,7 +109,6 @@ pub(super) struct Places {
     #[serde(skip)]
     loaded: std::sync::OnceLock<Option<Box<Places>>>,
     root: Option<String>,
-    components: BTreeMap<usize, String>,
     files: Vec<String>,
     nodes: Vec<Option<Place>>,
     bindings: Vec<Option<Place>>,
@@ -125,14 +125,6 @@ impl Places {
         let mut ranges = NodeRanges::new(map);
         places.bindings = vec![None; plan.bindings.len()];
         for (site, node) in plan.nodes.iter().enumerate() {
-            if plan
-                .events(&node)
-                .any(|event| event != exact_plan::EventKind::Navigate)
-            {
-                if let Some(name) = map.node_component_name(site) {
-                    places.components.insert(site, name.to_owned());
-                }
-            }
             let declared = ranges.range(site, app).ok();
             let declared = declared.map(|range| places.place(range));
             places.nodes.push(declared);
@@ -170,7 +162,7 @@ impl Places {
             *rows.get(index)?
         };
         let (file, line, column) = match kind {
-            "node" => row(&self.nodes),
+            "node" | "handler" => row(&self.nodes),
             "binding" => row(&self.bindings),
             "resource" => self.resources.get(id).copied(),
             _ => None,
@@ -188,14 +180,9 @@ impl Places {
                 None => Some("source locations unavailable".into()),
             };
         }
-        self.find(site).or_else(|| {
-            let node = site
-                .strip_prefix("handler:")
-                .and_then(|n| n.parse::<usize>().ok());
-            node.and_then(|node| self.components.get(&node))
-                .or(self.root.as_ref())
-                .map(|name| format!("component {name}"))
-        })
+        let root = self.root.as_ref();
+        self.find(site)
+            .or_else(|| root.map(|name| format!("component {name}")))
     }
 
     pub fn explain(
@@ -228,5 +215,28 @@ impl Places {
         answer.html = page(lang, answer.status);
         let line = format!("Cannot serve {pattern}: {}", parts.join(": "));
         answer.log = Some(line.replace(['\r', '\n'], " "));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page;
+
+    #[test]
+    fn every_language_has_a_page_of_its_own() {
+        let english = page(None, 502);
+        let mut pages = vec![english.clone()];
+        for language in [
+            "fr", "es", "de", "it", "pt", "ja", "zh", "ko", "ar", "ur", "he", "ru", "hi",
+        ] {
+            let html = page(Some(&format!("{language}-X")), 502);
+            assert!(html.contains(&format!(r#"lang="{language}-X""#)), "{html}");
+            let rtl = ["ar", "ur", "he"].contains(&language);
+            assert_eq!(html.contains(r#" dir="rtl""#), rtl, "{html}");
+            let text = html.split("<h1>").nth(1).unwrap().to_owned();
+            assert!(!pages.iter().any(|page| page.ends_with(&text)), "{html}");
+            pages.push(html);
+        }
+        assert_eq!(page(Some("tlh"), 502), english);
     }
 }
