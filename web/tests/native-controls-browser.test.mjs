@@ -139,6 +139,85 @@ test('cold selection mutation is refused in both published documents',async()=>{
 async function checkbox(e,send){const rows=[];async function read(){const tree=(await ax(send,'input'))[0];rows.push({role:tree.role,name:tree.name,checked:tree.states.checked,dom:await e(`document.querySelector('input').checked`),errors:await e('pageErrors')})}await read();for(let i=0;i<2;i++){await checkGesture(e,send);await read()}return rows}
 for(const kind of ['checkbox','switch'])for(const event of ['input','change','multiple'])for(const accepted of [false,true])for(const dev of [false,true])test(`${kind} ${event} ${accepted} ${dev} carries a native boolean gesture`,async()=>{const rows=await page(`${kind}-${event}-${accepted}-${dev}`,checkbox);expect(rows.map(({role,name,checked})=>({role,name,checked}))).toEqual(JSON.parse(readFileSync(resolve(temp,`${kind}-runner-${accepted}.json`),'utf8')));expect(rows.map(r=>String(r.dom))).toEqual(rows.map(r=>r.checked));expect(rows.flatMap(r=>r.errors)).toEqual([])});
 for(const kind of ['checkbox','switch'])test('static '+kind+' exposes the published checked state and native activation',async()=>{await page(kind+'-static',async(e,send)=>{expect(await e(`document.querySelector('input').checked`)).toBe(true);expect(await e(`document.querySelectorAll('label').length`)).toBe(0);await checkGesture(e,send);expect(await e(`document.querySelector('input').checked`)).toBe(false);expect((await ax(send,'input'))[0].states.checked).toBe('false')})});
+/** Opens a page of `switch-look` and gives `check` the page and a reader of the colour at a part of a control. */
+async function switches(engine,check,{seed=s=>s,...options}={}){
+ const shared=await suiteBrowser(engine);
+ const context=await shared.newContext({viewport:{width:320,height:400},...options});
+ try{
+  const view=await context.newPage();
+  await view.setContent(seed(readFileSync(resolve(temp,`switch-look-${publicationMode==='development'}.html`),'utf8')));
+  const colour=async(id,x,y=.5)=>{
+   const shot=await view.locator(`[data-testid=${id}]`).screenshot({animations:'disabled'});
+   return view.evaluate(async([data,x,y])=>{
+    const image=await createImageBitmap(await(await fetch(`data:image/png;base64,${data}`)).blob());
+    const ink=new OffscreenCanvas(image.width,image.height).getContext('2d');
+    ink.drawImage(image,0,0);
+    return [...ink.getImageData(Math.floor(image.width*x),Math.floor(image.height*y),1,1).data.slice(0,3)];
+   },[shot.toString('base64'),x,y]);
+  };
+  await check(view,colour);
+ }finally{await context.close()}
+}
+const white=[255,255,255],black=[0,0,0],grey=[134,134,139];
+async function switchLook(view,colour){
+ const box=id=>view.locator(`[data-testid=${id}]`).boundingBox();
+ const size=async id=>{const {width,height}=await box(id);return [width,height]};
+ expect(await size('plain')).toEqual([38,22]);
+ // The thumb of an off switch is at the start of a grey track.
+ expect([await colour('plain',.25),await colour('plain',.75)]).toEqual([white,grey]);
+ await view.locator('[data-testid=plain]').focus();
+ await view.keyboard.press('Space');
+ expect(await view.getByRole('switch',{name:'Plain'}).isChecked()).toBe(true);
+ expect(await colour('plain',.75)).toEqual(white);
+ expect(await colour('plain',.25)).not.toEqual(grey);
+ expect(await view.locator('[data-testid=plain]').evaluate(n=>getComputedStyle(n).outlineStyle)).not.toBe('none');
+ expect([await colour('own',.25),await colour('own',.75)]).toEqual([[204,68,17],white]);
+ // A light accent takes a dark thumb.
+ expect([await colour('light',.25),await colour('light',.75)]).toEqual([[255,221,0],black]);
+ expect(await colour('rtl',.25)).toEqual(white);
+ expect(await view.locator('[data-testid=disabled]').evaluate(n=>getComputedStyle(n).opacity)).toBe('0.5');
+ // The author's size and colours win, and the thumb follows the size.
+ expect(await size('author')).toEqual([60,30]);
+ expect([await colour('author',.25),await colour('author',.6),await colour('author',.9)]).toEqual([[0,128,0],white,white]);
+ expect(await colour('shown',.75)).toEqual(white);
+ await view.locator('[data-testid=add]').click();
+ expect(await size('added')).toEqual([38,22]);
+ expect(await colour('added',.75)).toEqual(white);
+}
+for(const engine of ['chromium','firefox']){
+ test(`${engine} draws a switch as a track with a thumb`,async()=>{
+  await switches(engine,switchLook);
+  for(const [from,to] of [['1fr auto 0fr','0fr auto 1fr'],['margin-inline-start:auto;',''],["switch:''","'data-none':''"]]){
+   const seed=s=>{const seeded=s.replaceAll(from,to);expect(seeded).not.toBe(s);return seeded};
+   expect(await rejectionMessage(switches(engine,switchLook,{seed}))).toContain('toEqual');
+  }
+ });
+ test(`${engine} keeps an off switch visible in each scheme and with forced colours`,async()=>{
+  const luminance=rgb=>rgb.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+  const contrast=(a,b)=>{const [low,high]=[luminance(a),luminance(b)].sort((a,b)=>a-b);return(high+.05)/(low+.05)};
+  // The corner of the box is outside the rounded track.
+  for(const colorScheme of ['light','dark'])await switches(engine,async(view,colour)=>{
+   expect(contrast(await colour('plain',.75),await colour('plain',0,0))).toBeGreaterThan(3);
+   expect(contrast(await colour('plain',.75),await colour('plain',.25))).toBeGreaterThan(3);
+  },{colorScheme});
+  await switches(engine,async(view,colour)=>{
+   expect(contrast(await colour('plain',.25),await colour('plain',.75))).toBeGreaterThan(4.5);
+   // The person's own palette fills a switch that is on.
+   const fill=await colour('own',.25);
+   for(const other of [await colour('own',.75),await colour('plain',.75),[204,68,17]])expect(fill).not.toEqual(other);
+  },{forcedColors:'active'});
+ });
+ test(`${engine} moves the thumb at once with reduced motion, and a finger has a taller target`,async()=>{
+  const lasts=view=>view.locator('[data-testid=plain]').evaluate(n=>getComputedStyle(n).transitionDuration);
+  await switches(engine,async view=>expect(await lasts(view)).toBe('0.15s'));
+  await switches(engine,async view=>{
+   expect(await lasts(view)).toBe('0s');
+   const {x,y}=await view.locator('[data-testid=plain]').boundingBox();
+   await view.touchscreen.tap(x+19,y-8);
+   expect(await view.getByRole('switch',{name:'Plain'}).isChecked()).toBe(true);
+  },{reducedMotion:'reduce',hasTouch:true});
+ });
+}
 test('missing checked repair is refused by the native boolean comparison',async()=>{const rows=await page('checkbox-input-false-true',checkbox,s=>once(s,'n.checked=n.model;',''));expect(rows.map(r=>String(r.dom))).not.toEqual(JSON.parse(readFileSync(resolve(temp,'checkbox-runner-false.json'),'utf8')).map(r=>r.checked))});
 test('a text payload is refused by the native boolean comparison',async()=>{const rows=await page('checkbox-input-true-true',checkbox,s=>once(s,'const p0=e.target.checked;','const p0=e.target.value;'));expect(rows.map(({role,name,checked})=>({role,name,checked}))).not.toEqual(JSON.parse(readFileSync(resolve(temp,'checkbox-runner-true.json'),'utf8')))});
 async function rangeControl(e,send){const rows=[];async function read(){const tree=(await ax(send,'input'))[0];rows.push({role:tree.role,name:tree.name,value:tree.value,min:tree.states.valuemin,max:tree.states.valuemax,dom:await e(`document.querySelector('input').value`),errors:await e('pageErrors')})}await read();for(const fraction of [.3,.8,1,0,.25]){await pointer(e,send,'input',fraction);await read()}return rows}

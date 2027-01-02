@@ -1,6 +1,11 @@
 //! `AccentColor` on the web, from the design or an `accent-color`: the accent of controls, links
 //! and fills.
-use crate::{census::Census, dial, mode, plan::Plan, projection::styles};
+use crate::{
+    census::Census,
+    dial, mode,
+    plan::Plan,
+    projection::{props, styles},
+};
 use exact_kernel_style::{gradient::color_css, style::roles, ColorValue, StyleId};
 use exact_plan::{BindingKind, BindingsRow, Code, StrId, Value};
 
@@ -29,11 +34,14 @@ pub(crate) fn mentions_accent(text: &str) -> bool {
 }
 
 /// Whether an `accent-color` colours text and fills too: the design has an accent, or the app sets
-/// one and reads the role. Other apps pay no bytes for the variables.
+/// one and reads the role or has a switch, whose track is a fill. Other apps pay no bytes for the
+/// variables.
 pub(crate) fn enabled(plan: &Plan) -> bool {
     let sets = |b: BindingsRow| b.kind == BindingKind::Style && b.id == StyleId::AccentColor as u16;
     value(plan).is_some()
-        || plan.bindings.iter().any(sets) && plan.strings.iter().any(mentions_accent)
+        || plan.bindings.iter().any(sets)
+            && (plan.strings.iter().any(mentions_accent)
+                || (0..plan.nodes.len()).any(|site| props::switches(plan, site)))
 }
 
 /// The document's rules, empty for a design without an accent whose app publishes none of its own.

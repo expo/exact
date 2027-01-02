@@ -827,6 +827,12 @@ pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option
     crate::plan::literal_string(plan, binding(plan, site, id)?.expr)
 }
 
+/// Whether the element is a checkbox that HTML's `switch` attribute makes a switch.
+pub(crate) fn switches(plan: &exact_plan::Plan, site: usize) -> bool {
+    direct(plan, site, PropId::Type) == Some("checkbox")
+        && direct(plan, site, PropId::AccessibilityRole) == Some("switch")
+}
+
 /// The attribute that a write to the property changes on this element.
 pub(crate) fn written(plan: &Plan, site: usize, id: PropId) -> Option<(&'static str, Printer)> {
     if id == PropId::Placeholder && crate::hint_fit::choices(plan, site) {
