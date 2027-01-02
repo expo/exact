@@ -40,7 +40,7 @@ component App:
   view:
     column:
       if page.platform == "ios" || page.platform == "macos":
-        inline-tip lesson="browse-decks" heading="Start your collection" message="Choose a deck to begin." symbol="rectangle.stack" primary="Browse decks" choosePrimary=browse done=(opened > 0) width="100%"
+        inline-tip lesson="browse-decks" heading="Start your collection" detail="Choose a deck to begin." symbol="rectangle.stack" primary="Browse decks" choosePrimary=browse done=(opened > 0) width="100%"
       button "Add" press=browse
       text `Opened ${opened}`
 ```

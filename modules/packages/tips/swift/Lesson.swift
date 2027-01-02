@@ -43,9 +43,9 @@ final class InlineTip: ExactTips_InlineTip {
 
   override func update(_ props: Props) {
     let tip = Lesson(
-      id: props.lesson, heading: props.heading, detail: props.message,
-      symbol: props.symbol, primary: props.primary, secondary: props.secondary)
-    if props.done {
+      id: props.lesson, heading: props.heading, detail: props.detail ?? "",
+      symbol: props.symbol ?? "", primary: props.primary ?? "", secondary: props.secondary ?? "")
+    if props.done == true {
       destroy()
       tip.invalidate(reason: .actionPerformed)
       return

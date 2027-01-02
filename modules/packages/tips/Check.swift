@@ -36,7 +36,7 @@ struct Check {
     func show(_ tip: Lesson, done: Bool = false) {
       widget.update(
         .init(
-          lesson: tip.id, heading: tip.heading, message: tip.detail,
+          lesson: tip.id, heading: tip.heading, detail: tip.detail,
           symbol: tip.symbol, done: done, primary: tip.primary, secondary: tip.secondary))
     }
     let add = lesson("add")

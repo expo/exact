@@ -2,11 +2,11 @@ module:
   view inline-tip:
     prop lesson: string
     prop heading: string
-    prop message: string = ""
-    prop symbol: string = ""
-    prop done: boolean = false
-    prop primary: string = ""
-    prop secondary: string = ""
+    prop detail: option<string>
+    prop symbol: option<string>
+    prop done: option<boolean>
+    prop primary: option<string>
+    prop secondary: option<string>
     event choosePrimary()
     event chooseSecondary()
     event dismissed()
