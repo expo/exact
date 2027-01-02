@@ -487,9 +487,12 @@ impl Delivery {
         if self.read_trust(&boot)? != verified.next_state {
             return Err(Error::StaleTrust);
         }
-        // This stage replaces a damaged one.
+        // This stage replaces a damaged one. A rename replaces anything but a directory.
         let replaced = match self.read_stage_file() {
-            Err(error) if error.is_damage() => None,
+            Err(error) if error.is_damage() => {
+                let _ = fs::remove_dir_all(self.root.join("stage.json"));
+                None
+            }
             stage => stage?,
         };
         let epoch = replaced

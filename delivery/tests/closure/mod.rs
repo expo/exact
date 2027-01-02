@@ -164,7 +164,18 @@ fn a_damaged_fallback_does_not_block_binary_upgrade() {
 
 #[test]
 fn a_damaged_file_does_not_stop_the_next_update() {
-    for name in ["stage.json", "crash", "envelope.json", "quarantine-1.json"] {
+    for (name, damage) in [
+        ("stage.json", "cut"),
+        ("stage.json", "oversized"),
+        ("stage.json", "a directory"),
+        ("crash", "cut"),
+        ("envelope.json", "cut"),
+        ("quarantine-1.json", "cut"),
+        ("quarantine-1.json", "oversized"),
+        ("quarantine-1.json", "a directory"),
+        ("quarantine-1.json", "missing"),
+    ] {
+        println!("{name}: {damage}");
         let mut fixture = Fixture::new();
         let mut store = fixture.open();
         let signed = fixture.signed(1, &fixture.manifest(&[]));
@@ -183,7 +194,13 @@ fn a_damaged_file_does_not_stop_the_next_update() {
             _ => fixture.dir.path().join(name),
         };
         let bytes = fs::read(&path).unwrap();
-        fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        fs::remove_file(&path).unwrap();
+        match damage {
+            "cut" => fs::write(&path, &bytes[..bytes.len() / 2]).unwrap(),
+            "oversized" => fs::File::create(&path).unwrap().set_len(1 << 30).unwrap(),
+            "a directory" => fs::create_dir_all(path.join("child")).unwrap(),
+            _ => {}
+        }
         // A new binary reads the receipt again.
         fixture.envelope.embedded_bundle_id = "next binary".into();
         let mut store = fixture.open();
@@ -192,7 +209,7 @@ fn a_damaged_file_does_not_stop_the_next_update() {
             "stage.json" | "crash" => ActiveRelease::Staged(first),
             _ => ActiveRelease::Embedded,
         };
-        assert_eq!(launch.active, expected, "{name}");
+        assert_eq!(launch.active, expected);
         let next = fixture.install(&mut store, 2, &[("plan", b"next")]);
         assert_eq!(store.select_launch().unwrap(), ActiveRelease::Staged(next));
     }

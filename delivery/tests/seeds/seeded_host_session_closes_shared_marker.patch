@@ -1,6 +1,6 @@
 --- a/delivery/src/host.rs
 +++ b/delivery/src/host.rs
-@@ -743,5 +743,11 @@
+@@ -748,5 +748,11 @@
      /// Read the verified stage before activation or inspect a recorded refusal.
      pub fn store(&self) -> &Delivery {
          &self.store

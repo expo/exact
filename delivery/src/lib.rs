@@ -281,8 +281,13 @@ impl Error {
     /// Whether a file of the store is gone or holds something other than what was written.
     fn is_damage(&self) -> bool {
         match self {
-            Self::Json(_) | Self::CompatibilityReceipt | Self::StaleRelease => true,
-            Self::Io(error) => error.kind() == io::ErrorKind::UnexpectedEof,
+            Self::Json(_)
+            | Self::CompatibilityReceipt
+            | Self::LaunchRecord
+            | Self::StaleRelease => true,
+            Self::Io(error) => {
+                error.kind() == io::ErrorKind::UnexpectedEof || directory::is_leaf(error)
+            }
             _ => false,
         }
     }

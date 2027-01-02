@@ -1,6 +1,6 @@
 --- a/delivery/src/lib.rs
 +++ b/delivery/src/lib.rs
-@@ -575,7 +575,7 @@
+@@ -580,7 +580,7 @@
      Ok(listed
          .difference(installed)
          .map(String::as_str)

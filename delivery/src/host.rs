@@ -108,6 +108,15 @@ pub struct SignedUpdateBundle {
     pub blobs: BTreeMap<String, Vec<u8>>,
 }
 
+/// The marker for the attempt `id`, or none once it is closed or while the disk is full. The attempt
+/// is on record by then: a host that failed for the marker would stop short of its health check.
+fn crash_marker(store: &Delivery, id: BootId) -> Result<Option<CrashMarker>> {
+    match store.open_crash_marker_if_open(id) {
+        Err(error) if error.is_full_disk() => Ok(None),
+        opened => opened,
+    }
+}
+
 /// The crash marker a host's fault handler writes, shared with the session that arms it.
 ///
 /// Every clone is the same slot. The session replaces or clears the marker under the slot's
@@ -235,11 +244,7 @@ impl HostSession {
         let generation = pinned.unwrap_or_else(|| store.open_generation(launch.active))?;
         let marker = CrashMarkerSlot::default();
         if let Some(id) = launch.boot_id {
-            match store.crash_marker(id) {
-                // The attempt is on record. To fail now would count it as a crash.
-                Err(error) if error.is_full_disk() => {}
-                opened => marker.set(Some(opened?)),
-            }
+            marker.set(crash_marker(&store, id)?);
         }
         Ok(Self {
             store,
@@ -362,7 +367,7 @@ impl HostSession {
     pub fn mark_first_pixel(&mut self, now_ms: u64) -> Result<()> {
         if let Some(id) = self.launch.boot_id {
             self.store.mark_first_pixel(id, now_ms)?;
-            self.marker.set(Some(self.store.crash_marker(id)?));
+            self.marker.set(crash_marker(&self.store, id)?);
         }
         self.first_pixel_ms = Some(now_ms);
         Ok(())
@@ -440,7 +445,7 @@ impl HostSession {
         self.generation = None;
         self.generation = Some(self.store.open_generation(active)?);
         if let Some(id) = self.launch.boot_id {
-            self.marker.set(Some(self.store.crash_marker(id)?));
+            self.marker.set(crash_marker(&self.store, id)?);
         }
         Ok(active)
     }
@@ -467,7 +472,7 @@ impl HostSession {
         match self.store.resume(&suspended, self.schema_version) {
             Ok(generation) => {
                 let marker = match self.launch.boot_id {
-                    Some(id) if !self.healthy => match self.store.open_crash_marker_if_open(id) {
+                    Some(id) if !self.healthy => match crash_marker(&self.store, id) {
                         Ok(marker) => marker,
                         Err(err) => {
                             // Restore suspended state if arming the marker fails before committing.

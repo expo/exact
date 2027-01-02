@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -856,10 +856,7 @@
+@@ -859,10 +859,7 @@
              if let Some(active) = boot.active {
                  if !active_receipt.is_some_and(|receipt| self.compatible(active, &receipt, schema))
                  {

@@ -1,6 +1,6 @@
 --- a/delivery/src/lib.rs
 +++ b/delivery/src/lib.rs
-@@ -576,7 +576,7 @@
+@@ -581,7 +581,7 @@
          .difference(installed)
          .map(String::as_str)
          .filter(move |cap| !host.is_some_and(|host| cap.starts_with(host.plan)))
