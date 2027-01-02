@@ -165,6 +165,7 @@ row_hooks! {
     listeners: String = String::new(),
     retire: String = String::new(),
     retired_events: bool = false,
+    calendar_submit: bool = false,
     root_capture: bool = false,
     modal_keys: bool = false,
     bound_dialog: bool = false,

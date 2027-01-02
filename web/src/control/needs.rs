@@ -95,6 +95,23 @@ pub(super) fn editable(plan: &Plan, site: usize, completion: bool) -> bool {
     })
 }
 
+/// Look for string operations or calls in an `input` action. A plain store needs no caret helper.
+pub(super) fn rewrites(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let inputs = node.handlers.iter().map(|id| plan.handler(id));
+    let codes = inputs
+        .filter(|h| h.event == exact_plan::EventKind::Input)
+        .map(|h| plan.action(h.action).body)
+        .collect();
+    crate::active::walk(plan, codes)
+        .iter()
+        .any(|step| match step.op {
+            Opcode::Call => exact_plan::Stdlib::from_wire(step.args[0] as u8).is_some_and(|call| {
+                call == exact_plan::Stdlib::Slice || call.returns() == "string"
+            }),
+            op => matches!(op, Opcode::CallFn | Opcode::Concat | Opcode::CallActionProp),
+        })
+}
+
 pub(crate) fn tracks_composition(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
     node.node_type == NodeType::TextInput as u8
         && (reads_control(plan, node)
