@@ -193,7 +193,7 @@ impl List {
             Some((index.held_key(i)?, top, visible.contains(&i)))
         });
         let rows: Rc<[_]> = rows.collect();
-        let paging = !self.start_armed && index.max_offset(port) > 0.;
+        let paging = self.start_edge == StartEdge::Fired && index.max_offset(port) > 0.;
         let first = rows.first().filter(|_| paging);
         self.placement.paging = first.and_then(|(key, ..)| index.position(key));
         self.placement.shown = Some(rows);

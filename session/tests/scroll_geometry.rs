@@ -80,6 +80,7 @@ fn vertical(name: &str) -> Walk {
 #[test]
 fn leaving_and_reentering_each_edge_rearms_once() {
     let w = vertical("edge-exit");
+    w.run(&["scroll", "rows", "--by", "1"]);
     w.scroll("start");
     w.scroll("start");
     w.hits("1/0");
@@ -95,6 +96,7 @@ fn leaving_and_reentering_each_edge_rearms_once() {
 #[test]
 fn only_a_page_before_the_start_rearms_it_and_an_empty_list_resets_it() {
     let w = vertical("edge-pages");
+    w.run(&["scroll", "rows", "--by", "1"]);
     w.scroll("start");
     for action in ["empty", "grow", "reorder"] {
         w.run(&["press", action]);
@@ -111,6 +113,7 @@ fn only_a_page_before_the_start_rearms_it_and_an_empty_list_resets_it() {
     w.run(&["press", "clear"]);
     w.scroll("start");
     w.run(&["press", "refill"]);
+    w.run(&["scroll", "rows", "--by", "1"]);
     w.scroll("start");
     w.scroll("start");
     w.hits("3/0");
@@ -173,6 +176,7 @@ fn a_page_after_a_leading_row_rearms_the_start_once() {
     assert_eq!(starts(), "1");
     for expected in ["2", "3"] {
         w.run(&["press", "prepend"]);
+        w.run(&["scroll", "rows", "--by", "1"]);
         // Unrelated arrivals cannot spend the page owed to the start.
         w.run(&["press", "empty"]);
         w.scroll("start");
@@ -193,6 +197,7 @@ fn replacing_the_first_row_does_not_manufacture_a_page() {
             )
         },
     );
+    w.run(&["scroll", "rows", "--by", "1"]);
     w.scroll("start");
     w.run(&["press", "reorder"]);
     w.scroll("start");

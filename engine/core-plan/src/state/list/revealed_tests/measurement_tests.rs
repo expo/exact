@@ -910,6 +910,7 @@ fn a_page_at_the_start_goes_in_front_of_the_reader_and_behind_a_leading_row() {
         for (action, row) in [Some(21), Some(20), None].into_iter().enumerate() {
             let mut s = boot(&source);
             let id = s.target("list").unwrap();
+            settle(&mut s, id, 1.);
             settle(&mut s, id, 0.);
             let (_, end) = s.window_position(id).unwrap();
             s.report_list(id, 0., end, false, crate::PLACEMENT_PIXEL);
@@ -1429,4 +1430,59 @@ fn saving_only_window_labels_skips_the_outer_render() {
     assert_eq!(s.reader().get(slot).unwrap().text, "Second");
     assert_eq!(s.core.repeated_row(slot).unwrap().label_bytes().unwrap(), 6);
     assert_eq!(s.windows().unwrap().charges(), (outer, rows + 3));
+}
+
+#[test]
+fn reachstart_waits_for_travel_when_the_rows_overflow() {
+    for (count, top) in [(23, 2167.), (1, 0.)] {
+        let plan = contract::compile(
+            &format!(
+                r#"component App:
+  state count = {count}
+  action earlier:
+    count = count + 1
+  view:
+    list testId="window" height=133 width=120 listStyle="none" virtualized=true estimated-item-height=100 reach-margin="2400px" scroll-start="end" reachstart=earlier:
+      for i in range(count) key=(count - i):
+        view height=100
+"#
+            ),
+        ).unwrap();
+        let links = crate::Links {
+            native: Some(
+                &const { crate::native_tables::NativeTables::DYNAMIC.with_windows_display(true) },
+            ),
+            ..crate::DYNAMIC
+        };
+        let mut s = crate::boot_selected(
+            &plan,
+            1,
+            Constraints::new(120 * 64, 133 * 64),
+            "/",
+            0.,
+            links.in_column(crate::StyleColumn::Neutral),
+        )
+        .unwrap();
+        let id = s.target("window").unwrap();
+        drain(&mut s);
+        let report = |s: &mut Session, at| {
+            let edge = s.report_window(id, at).unwrap().edge;
+            drain(s);
+            edge
+        };
+        let start = Some(EventKind::Reachstart);
+        assert_eq!(
+            report(&mut s, top),
+            (count == 1).then_some(EventKind::Reachstart)
+        );
+        assert_eq!(report(&mut s, top), None);
+        if count == 23 {
+            assert_eq!(report(&mut s, top - 1.), start);
+            assert_eq!(report(&mut s, top - 2.), None);
+            s.action(exact_plan::ActionsId(0), &[]).unwrap();
+            drain(&mut s);
+            assert_eq!(report(&mut s, top + 98.), None);
+            assert_eq!(report(&mut s, top + 97.), start);
+        }
+    }
 }

@@ -28,7 +28,12 @@ function windowRows(node,row){
       // during ResizeObserver delivery can invalidate that same delivery.
       const y=port===node?port.scrollTop/*padded{*/-(state.inset??0)/*}else{*//*}padded*/:scrollY;
       const h=port.clientHeight||innerHeight;
-      if(h&&state.rows&&Math.abs(y-state.offset)>h*0.35){
+      /*start{*/if(node._startQueue){
+        const at=port.scrollTop;
+        if(at<state.startAt&&h===state.height&&at<port.scrollHeight-h)state.towardStart=true;
+        state.startAt=at;
+      }
+      /*}else{*//*}start*/if(h&&state.rows&&Math.abs(y-state.offset)>h*0.35){
         if(state.frame){cancelAnimationFrame(state.frame);state.frame=0;}
         run();
         return;
@@ -285,7 +290,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
     if(time===now&&(other.right<=rect.left||rect.right<=other.left))offset=actual;
     else port._windowShift=[now,rect];
   }
-  /*}else{*//*}document-kept-port*//*holds-end{*/if(state.hold){/*landing{*/if(landing!==undefined){state.stays=0;state.opened=true;}/*}else{*//*}landing*/const at=windowStay(state,rows);if(at!==undefined)offset=actual=at;}/*}else{*//*}holds-end*//*measured{*/if(placing){/*exact{*/state.offset=offset;/*}else{*//*}exact*//*snaps{*/if(state.marks)windowMarks(state,offset);/*}else{*//*}snaps*/if(changed)for(const [i,slot]of slots){/*work{*/windowWork.positions++;/*}else{*//*}work*/windowSlotStyle(offsetAt(i),slot);}if(offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*/state.move(offset);/*either-extent{*/else /*list.scroll-to*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*/return;}/*}else{*//*}measured*/
+  /*}else{*//*}document-kept-port*//*holds-end{*/if(state.hold){/*landing{*/if(landing!==undefined){state.stays=0;state.opened=true;}/*}else{*//*}landing*/const at=windowStay(state,rows);if(at!==undefined)offset=actual=at;}/*}else{*//*}holds-end*//*measured{*/if(placing){/*exact{*/state.offset=offset;/*}else{*//*}exact*//*snaps{*/if(state.marks)windowMarks(state,offset);/*}else{*//*}snaps*/if(changed)for(const [i,slot]of slots){/*work{*/windowWork.positions++;/*}else{*//*}work*/windowSlotStyle(offsetAt(i),slot);}if(offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*/state.move(offset);/*either-extent{*/else /*list.scroll-to*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*//*start{*/state.startAt=port.scrollTop;/*}else{*//*}start*/return;}/*}else{*//*}measured*/
   if(state.shorter){
     state.shorter=false;
     /*either-extent{*/if(state.publish)/*}else{*//*}either-extent*//*measured{*/state.publish(offsetAt(rows.length),true);/*}else{*//*}measured*//*either-extent{*/else /*}else{*//*}either-extent*//*proven{*/rail.style.height=offsetAt(rows.length)+'px';/*}else{*//*}proven*/
@@ -362,6 +367,10 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
   state.end=end;
   /*images{*//*either-images{*/if(state.fetches)/*}else{*//*}either-images*/windowImages(state);/*}else{*//*}images*//*pinned{*/state.pins=pins;/*}else{*//*}pinned*/
   if(/*landing{*/landing===undefined&&/*}else{*//*}landing*/offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*//*measured{*/state.move(offset);/*}else{*//*}measured*//*either-extent{*/else /*}else{*//*}either-extent*//*proven{*//*list.scroll-to*//*}else{*//*}proven*//*either-extent{*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*/
+  /*start{*/if(node._startQueue){
+    state.startAt=port.scrollTop;
+    state.overflows=port===node?port.scrollHeight>height:offsetAt(rows.length)>height;
+  }/*}else{*//*}start*/
 }
 function windowDropTree(node){/*intersection{*//*cold{*/if(!hidden)/*}else{*//*}cold*/retireIntersection(node);/*}else{*//*}intersection*//*lazy-scopes{*/if(node._windowScope){scopeRetire(node._windowScope,null);node._windowScope=null;}/*}else{*//*}lazy-scopes*/
   const state=windowLists.get(node);

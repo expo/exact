@@ -264,6 +264,9 @@ pub(crate) fn runtime(
         (true, false) => format!("{ready}b.bottom>b.top&&"),
         (true, true) => format!("{ready}(!{state}||b.bottom>b.top)&&"),
     };
+    let travel = optional(start && window_rows, || {
+        format!("if(start&&{state}){{if(!within)armed=true;if(!{state}.towardStart&&{state}.overflows)return;{state}.towardStart=false;}}")
+    });
     let source = crate::control_emission::parts(
         RUNTIME,
         &[
@@ -295,6 +298,7 @@ pub(crate) fn runtime(
                     format!("if({end_only}!within)armed=true;")
                 }
             }),
+            ("travel", &travel),
             ("finish", &finish),
             ("port-top", &top),
             ("listen", listen),

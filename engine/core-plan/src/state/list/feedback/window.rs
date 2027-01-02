@@ -514,6 +514,14 @@ impl List {
             && self.placement.goal.is_none()
     }
 
+    pub(super) fn retry_edge(&mut self, kind: EventKind) {
+        match kind {
+            EventKind::Reachstart => self.start_edge = StartEdge::Ready,
+            EventKind::Reachend => self.edge_armed = true,
+            _ => {}
+        }
+    }
+
     /// `before` is the extent at the start of the pass. New heights below the offset do not
     /// unsettle a pass that `stands`.
     pub(super) fn feedback(
@@ -522,14 +530,14 @@ impl List {
         before: (f64, f64),
         stands: bool,
         bands: [Range<usize>; 4],
-        (handles_start, handles_end): (bool, bool),
+        (handles_start, handles_end, toward_start): (bool, bool, bool),
         marks: [f32; 2],
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
         let measured = index.bands_measured(bands) && self.sections_measured();
         // Preparation can rearm a consumed edge even when it cannot fire one.
         let mut edge = None;
-        if handles_start || handles_end || !self.start_armed || !self.edge_armed {
+        if handles_start || handles_end || self.start_edge == StartEdge::Fired || !self.edge_armed {
             let margin = self.options.margin.resolve(height);
             let rows = index
                 .window_band(self.offset, height, margin)
@@ -554,10 +562,20 @@ impl List {
                 !rows.is_empty() && rows.end == index.len()
             };
             let settled = measured && !self.stepping_back();
-            self.start_armed |= settled && !start;
+            if settled && !start {
+                self.start_edge = StartEdge::Waiting;
+            } else if handles_start && toward_start && self.start_edge == StartEdge::Waiting {
+                self.start_edge = StartEdge::Ready;
+            }
             self.edge_armed |= settled && !end;
-            if handles_start && start && self.start_armed {
-                self.start_armed = false;
+            if handles_start
+                && start
+                && (self.start_edge == StartEdge::Ready
+                    || self.start_edge == StartEdge::Waiting
+                        && measured
+                        && index.scroll_extent() <= height)
+            {
+                self.start_edge = StartEdge::Fired;
                 edge = Some(EventKind::Reachstart);
             } else if handles_end && end && self.edge_armed {
                 self.edge_armed = false;
@@ -662,7 +680,7 @@ fn fixed_views_must_intersect_even_in_deep_padding() {
     let edges = [99., 100., 224., 3247., 3246., 3116., 3117.].map(|at| {
         list.offset = at - before.0;
         let bands = core::array::from_fn(|_| 0..0);
-        list.feedback(90., before, true, bands, (true, true), marks)
+        list.feedback(90., before, true, bands, (true, true, true), marks)
             .unwrap()
             .edge
     });

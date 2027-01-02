@@ -1216,7 +1216,7 @@ for(const mode of ['release','development'])test(''+mode+' reads the tail rectan
 async function laidOutVisibility(page, port = 'element') {
   await fill(page,84);
   await frames(page);
-  expect(await page.getByTestId('starts').textContent(),'the leading laid-out edge reports once').toBe('1');
+  expect(await page.getByTestId('starts').textContent(),'filling a scrollable list leaves the start armed').toBe('0');
   const displaced=await page.addStyleTag({content:'[data-testid=row-0],[data-testid=row-83]{transform:translateY(-1200px) !important}'});
   await scroll(page,port,20);
   await frames(page);
@@ -1241,7 +1241,7 @@ async function laidOutVisibility(page, port = 'element') {
   if(port==='document')await page.evaluate(()=>window.scrollTo(0,0));
   else await scroll(page,port,0);
   await frames(page);
-  expect(await page.getByTestId('starts').textContent(),'the same leading edge does not report a second time').toBe('1');
+  expect(await page.getByTestId('starts').textContent(),'returning to the start reports once').toBe('1');
   const top=()=>page.getByTestId('row-0').evaluateAll(([row])=>row?.getBoundingClientRect().top??NaN);
   const stood=await top();
   await click(page,'prepend');
@@ -1277,7 +1277,7 @@ test.serial('seed leaves an unchanged window tail spent after exit',async()=>{
 });
 
 for(const [name,anchor,replacement,failure] of [
-  ['start-uses-tail','w.slots.get(start?0:len-1)','w.slots.get(len-1)','the leading laid-out edge reports once'],
+  ['start-uses-tail','w.slots.get(start?0:len-1)','w.slots.get(len-1)','returning to the start reports once'],
   ['page-at-start','if(now>i&&','if(false&&','leaves the reader on their row'],
   ['indexed-first','||rect.bottom<=top','','the first visible key comes from its rect'],
   ['unseen-is-visible','target.run({isIntersecting,','target.run({isIntersecting:true,','an off-port tail does not intersect'],

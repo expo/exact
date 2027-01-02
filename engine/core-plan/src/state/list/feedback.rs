@@ -939,8 +939,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
     pub fn rearm_window(&mut self, id: SlotId, kind: EventKind) {
         if let Some((list, _)) = self.window_mut(id) {
-            list.start_armed |= kind == EventKind::Reachstart;
-            list.edge_armed |= kind == EventKind::Reachend;
+            list.retry_edge(kind);
         }
     }
 
@@ -1358,7 +1357,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         FeedbackChange::Windows(changes, _) => changes.edited_list(id),
                     };
                     let stands = report && confirmed && step == 0. && list.stands_as(old);
-                    let handles = (handles_start, handles_end);
+                    let handles = (handles_start, handles_end, offset < old.offset + before.0);
                     let feedback = list.feedback(height, before, stands, bands, handles, marks)?;
                     let mut journal = core::mem::take(&mut image.turn.journal);
                     if let Some(columns) = state.columns::<SELECT>() {

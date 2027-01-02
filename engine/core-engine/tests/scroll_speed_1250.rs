@@ -359,6 +359,7 @@ fn worker_prepares_the_first_visible_band_before_publication() {
             else {
                 panic!("list missing")
             };
+            scroll_and_take(&mut engine, node, ScrollMotion::Offset(1.));
             let reported = scroll_and_take(&mut engine, node, ScrollMotion::Offset(0.)).unwrap();
             assert!(String::from_utf8_lossy(&reported.utf8).contains("pages 1"));
         }
@@ -868,12 +869,10 @@ fn native_scroll_range_reports_the_key_preserved_by_reachstart() {
             r#"list scroll=moved reachstart=earlier reach-margin="40px" id="#,
         );
     let (mut engine, list) = boot_report(&source);
-    assert_eq!(
-        report(&mut engine, list, "23/3084", Completed),
-        Verdict::Accepted
-    );
-    // The three inserted rows shift the reported position by 120 points.
-    // The reading row and its offset stay fixed.
+    for at in ["24/3084", "23/3084"] {
+        assert_eq!(report(&mut engine, list, at, Completed), Verdict::Accepted);
+    }
+    // Prepending shifts the position by 120 points and keeps the reading row.
     let shifted = 23 + 3 * 40;
     let writes = engine.turns(0).pop().unwrap().writes;
     let expected = format!("{shifted}:r0:23:3404");

@@ -314,6 +314,13 @@ published('only the mounted list reports its edge', 'window-edges', edges, '/', 
   };
   for (const [starts, ends] of [['0347', '1256'], ['26', '37']]) {
     if (seen) await press(page, 'Flip');
+    await reports('');
+    for (const top of [1, 0]) {
+      await page.evaluate(({starts, top}) => {
+        for (const id of starts) document.querySelector(`[data-testid=f${id}]`).scrollTop = top;
+      }, {starts, top});
+      await settle(page);
+    }
     await reports(starts);
     await press(page, `f${ends[0]} row 0 0`);
     await page.evaluate(() => {
@@ -851,4 +858,32 @@ published('a counter above a shared list visits no row keys', 'window-counter',
     await settle(page);
     expect(await page.getByTestId('own').getAttribute('aria-label')).toBe('Later');
     expect(await work()).toEqual(before);
+  });
+
+for (const count of [23, 1])
+  published(`reachstart waits for travel only on overflow with ${count} rows`, `travel-${count}`, `component App:
+  state count = ${count}
+  state starts = 0
+  action earlier:
+    starts = starts + 1
+    if count >= 23:
+      count = count + 1
+  view:
+    column:
+      text starts testId="starts"
+      list testId="rows" height=133 listStyle="none" virtualized=true estimated-item-height=100 reach-margin="2400px" scroll-start="end" reachstart=earlier:
+        for i in range(count) key=(count - i):
+          view height=100
+`, '/', async page => {
+    const check = async (top, starts) => {
+      await settle(page);
+      expect(await text(page, 'starts')).toBe(String(starts));
+      expect(await page.getByTestId('rows').evaluate(n => n.scrollTop)).toBe(top);
+    };
+    if (count === 1) return check(0, 1);
+    await check(2167, 0);
+    await scroll('rows', 2166)(page);
+    await check(2266, 1);
+    await scroll('rows', 2265)(page);
+    await check(2365, 2);
   });
