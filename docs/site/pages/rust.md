@@ -398,6 +398,7 @@ let token = random_bytes(16);
 
 - On macOS, iOS, and Apple Watch, Exact arms `kqueue` (`EVFILT_TIMER`, `NOTE_NSECONDS | NOTE_CRITICAL`). On Linux and Android, it uses `timerfd_create(CLOCK_MONOTONIC)` (with `PR_SET_TIMERSLACK` set to 1 ns on Linux). On Windows, it uses high-resolution waitable timers (`CreateWaitableTimerExW` with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`). On the web, it uses the browser's timers.
 - `sleep`, `interval`, `timeout`, `now`, `now_ms` and `Instant` follow `clock +N` in both `exact test` and `exact test web`.
+- These clocks stand still while your code runs and move on at an `.await` that waits. `start.elapsed()` after a loop is 0 ms. To time work, keep `performanceNow()` in a Contract `state` when you start the call and subtract it when the answer arrives, or use `std::time::Instant` in an app without a web build.
 - `random_bytes` and `random_array` draw from the system's secure random source (and from a deterministic seed in `exact test`).
 
 ## Follow the app's life
