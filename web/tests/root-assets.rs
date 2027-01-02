@@ -59,6 +59,7 @@ fn local_assets_keep_their_bytes_and_build_identity() {
         previous: None,
         app_source_maps: false,
         surfaces: None,
+        jobs: None,
     };
     let first = exact_static_web::build_recorded(
         &exact_static_web::Build {

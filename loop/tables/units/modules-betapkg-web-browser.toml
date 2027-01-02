@@ -46,7 +46,6 @@ paths = [
   "web/src/modules.rs", "web/src/modules/runtime.rs",
   "web/src/modules_tests.rs",
   "web/src/props.rs",
-  "web/src/symbol.rs",
   "web/src/mutation.rs",
   "web/src/mutation_boot.rs",
   "web/src/mutation_rows.rs",

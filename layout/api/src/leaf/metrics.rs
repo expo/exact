@@ -1,6 +1,9 @@
 //! What a leaf answers when it is measured, and how its sizes relate.
 use super::*;
 
+/// Whether this product lays out an element as an HTML button ([`LeafSizing::Button`]).
+pub const BUTTON_BOXES: bool = cfg!(exact_button_boxes);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LeafSizing {
     #[default]

@@ -106,7 +106,9 @@ function makeControl({ tag = 'input', type = 'text', value = 'abcdef', active = 
   return el;
 }
 
-function buildTextRepair() {
+const insideJs = readFileSync(resolve(root, 'web/src/control/caret-inside.js'), 'utf8');
+
+function buildTextRepair(rewrites = false) {
   // Compile the single-line controlRepair from web/src/control/text.js + textarea.js (if wired).
   const usesHelper = textJs.includes('writeTextarea(') || textJs.includes('/*control.write*/');
   const writeExpr = textJs.includes('/*control.write*/')
@@ -132,7 +134,8 @@ function buildTextRepair() {
     .replace('/*control.retired*/', '')
     .replace('/*control.end*/', '')
     .replace('/*control.release*/', '');
-  const helper = usesHelper ? textareaJs : '';
+  const writer = rewrites ? insideJs + textareaJs.replace('/*control.inside*/', 'caretInside(s,t,i,b,k)||') : textareaJs;
+  const helper = usesHelper ? writer : '';
   return new Function('document', `${helper}\n${body}\nreturn { controlRepair, controlPublish };`)(page);
 }
 
@@ -164,6 +167,29 @@ test('new text that extends the character before the caret leaves the caret afte
   ]) {
     const field = makeControl({ tag: 'textarea', value });
     field.setSelectionRange(...selected);
+    controlPublish(field, next);
+    expect([field.value, field.selectionStart, field.selectionEnd], next).toEqual([next, caret, caret]);
+  }
+});
+
+test('text that an action rewrites keeps the caret after the letters before it', () => {
+  const { controlPublish } = buildTextRepair(true);
+  for (const [value, at, next, caret] of [
+    ['aa b', 1, 'AA B', 1],
+    ['1x23-456', 2, '123-456', 1],
+    ['1239-456-7', 4, '123-945-67', 5],
+    ['9123-456', 1, '912-345-6', 1],
+    // A case conversion that expands the prefix keeps the end of the replacement.
+    ['ßa', 1, 'SSA', 3],
+    ['aİbc', 1, 'AİBC', 1],
+    ['aİbc', 2, 'AİBC', 4],
+    ['aibc', 2, 'AİBC', 4],
+    // Other text takes the place of this one.
+    ['x:)a', 3, 'x🙂A', 4],
+    ['typed', 4, 'fixes', 5],
+  ]) {
+    const field = makeControl({ value });
+    field.setSelectionRange(at, at);
     controlPublish(field, next);
     expect([field.value, field.selectionStart, field.selectionEnd], next).toEqual([next, caret, caret]);
   }

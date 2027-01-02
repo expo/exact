@@ -70,9 +70,10 @@ a host that cannot link these providers.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
-- Standalone iOS and macOS apps without collections can read labels and find
-  faces in still pictures with [`@exact/vision`](#exactvision). Standalone
-  Android apps without collections can find faces with `detectFaces`. On iOS,
+- Standalone iOS apps without collections, and macOS apps without an account
+  collection, can read labels and find faces in still pictures with
+  [`@exact/vision`](#exactvision). Standalone Android apps without
+  collections can find faces with `detectFaces`. On iOS,
   macOS, Android and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can read the [level of a playing sound](#show-the-level-of-a-playing-sound).
@@ -122,9 +123,9 @@ Contract action can also
 [show a number on the taskbar button](#show-a-number-on-the-apps-icon).
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
-an [app-owned module](AUTHORING.md) for each target. The built-ins table
-omits Windows. Run `exact check windows` to find unsupported built-ins
-in your app.
+an [app-owned module](AUTHORING.md) for each target. Run `exact check` with
+a target, such as `exact check windows`, to find unsupported built-ins in
+your app.
 
 When `exact check ios` reports `modules.send`, it names each operation
 the host cannot run, even if you imported it under an alias. Adding a
@@ -1294,9 +1295,11 @@ a person pastes into a field, use its
 
 On every host except the web, use `clipboardKinds` to decide when to show Paste.
 All six hosts support `writeImage` and [`readImage`](#paste-a-picture).
-When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
-only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
-be present and it has no effect. For other restrictions, see
+When a call is unavailable, `exact check` suggests an alternative. With
+collections, an iOS app with an account collection, a macOS app with a local
+collection and an Android app can use only `writeText`. Omit the options on
+iOS and macOS. On Android, only `localOnly` may be present and it has no
+effect. For other restrictions, see
 [clipboard limits by host](#clipboard-limits-by-host).
 
 | Operation | Options | Result | Grants |
@@ -1857,21 +1860,30 @@ by asking to read it. In a test, answer it with
 
 - On a web page with account sign-in, use `copyText`, `writeText` or
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
-- On iOS, omit Canvas drawers in `data/`. An app with `worlds` cannot
-  use `writeText` or `copyText`. Without collections, an app with `surfaces` or
-  `worlds` can use `readText`, `readImage`, `hasProbableWebURL`, `writeItems`, `writeHtml`,
-  `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
+- On iOS, omit Canvas drawers in `data/`. An app with a local collection or
+  `worlds` cannot use `copyText` or `writeText` without
+  [options](#keep-a-copy-short-or-private), and an app with any collection
+  or `worlds` cannot use `copyImage`. Without collections, an app with
+  `surfaces` or `worlds` can use `readText`, `readImage`, `hasProbableWebURL`,
+  `writeText` with options, `writeItems`, `writeHtml`, `writeImage`,
+  `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
-- On macOS, omit collections.
-- On Linux, omit remote images beside `app.ts` or a device-local collection,
-  and network requests other than those that the `app.ts` of an app with
-  [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux)
-  sends. An app with an
-  [account collection](../docs/site/pages/sign-in.md) sends only the requests
-  of its sign-in and its profile, and cannot use `readImage`. With either
+- On macOS, an app with a local collection or no collection can use
+  [`copyText`](BUILTINS.md#copy-text),
+  [`copyImage`](BUILTINS.md#copy-a-picture) and, in Contract, `writeText`
+  without [options](#keep-a-copy-short-or-private). For the other clipboard
+  calls, omit collections. An app with an account collection cannot use any
+  clipboard call.
+- On Linux, beside `app.ts`, a device-local collection or reminders, omit
+  remote images and network requests other than those that `app.ts` sends
+  when the app uses
+  [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux). An
+  app with an account collection can send
+  [the requests it declares in Contract](../docs/site/pages/sign-in.md#requests-of-a-linux-app-with-sign-in),
+  but cannot show any remote image or use `readImage`. With either
   collection, use a press to read the clipboard or call `copyText` or
-  `writeText`. The only other package the app can use is
-  `@exact/notifications`, and only without an account.
+  `writeText`, and the only other packages the app can use are
+  `@exact/login-item` and, without an account, `@exact/notifications`.
 - A Linux app with [reminders](#exactnotifications) can use each of these
   calls, even with a device-local collection or `app.ts`. The
   [limits on copying text](BUILTINS.md#copy-text) apply to `writeText` and
@@ -3621,10 +3633,12 @@ with reminders omit `rust.module.package`, and keep secrets only in the
 
 Every Linux app with reminders omits `app.ibc`, `host.linux.updates`,
 `host.linux.drawing` and live activity calls such as `startActivity`.
-Linux reminder windows also exclude remote images, native views,
-network requests other than those from an `app.ts` with `dataActor` and, with a
-collection, `exactPage` and `openWindow`. The
-only other native modules they can use are the [clipboard](#exactclipboard)
+Linux reminder windows also exclude remote images and native views. Only
+`app.ts` with `dataActor` can send network requests. With a collection,
+omit `exactPage()`. Several windows can [share a local collection](../docs/site/pages/platforms/linux.md#show-a-collection-in-several-windows)
+if no route has a guard.
+
+The only other native modules these windows can use are the [clipboard](#exactclipboard)
 and [`@exact/login-item`](#exactlogin-item). They can also use
 [`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer
 events and controls such as `select` and checkboxes.

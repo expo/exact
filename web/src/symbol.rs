@@ -673,19 +673,6 @@ pub(crate) fn symbol_at(plan: &Plan, node: &NodesRow, source: &str) -> Result<Sy
     }
 }
 
-pub(crate) fn image_aliases(plan: &Plan) -> bool {
-    // An opening page also writes the images of the routes it can mount.
-    !plan.facts.asset_urls.is_empty()
-        && plan.view_nodes().any(|(site, node)| {
-            node.node_type == NodeType::Image as u8
-                && crate::plan::first_prop(plan, &node, PropId::ImageSource).is_some_and(|b| {
-                    !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
-                        && !dynamic(plan, &node)
-                        && address(plan, site, b.expr)
-                })
-        })
-}
-
 /// Whether live data can give this image a symbol, an icon or a template. Literal sources, and
 /// choices among literals, still go through the static symbol and URL checks.
 pub(crate) fn dynamic(plan: &Plan, node: &NodesRow) -> bool {
