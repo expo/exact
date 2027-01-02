@@ -144,7 +144,7 @@ pub(crate) fn run(
                     .filter(|line| !(bun && line.starts_with("Found "))),
             ),
             roots,
-            &work.mounts,
+            work,
         ));
     }
     let checker_dir = library_dir(checker).and_then(|p| p.canonicalize().ok());
@@ -175,7 +175,7 @@ pub(super) fn config(work: &crate::snapshot::CheckerWork, files: &[&str]) -> ser
         },
         "files": files
     });
-    if let Some(condition) = work.package_condition.get() {
+    if let Some(condition) = work.package_target.get().condition() {
         config["compilerOptions"]["customConditions"] = serde_json::json!([condition]);
     }
     config
@@ -277,7 +277,7 @@ fn diagnostic<'a>(
     first: usize,
     rows: impl Iterator<Item = &'a str>,
     roots: Option<&crate::snapshot::PackageRoots>,
-    mounts: &crate::snapshot::SourceMounts,
+    work: &crate::snapshot::CheckerWork,
 ) -> BuildError {
     let mut location = None;
     let mut messages = Vec::new();
@@ -340,7 +340,7 @@ fn diagnostic<'a>(
                         .map(|row| byte_column(row, col))
                 })
                 .unwrap_or(col);
-            let file = source_file(file, req.app_dir, req.dep_root, roots, mounts);
+            let file = source_file(file, req.app_dir, req.dep_root, roots, &work.mounts);
             Location { file, line, col }
         };
         messages.push(format!(
@@ -359,7 +359,8 @@ fn diagnostic<'a>(
     let mut error = BuildError::new(
         "contract-ts-typecheck",
         format!(
-            "TypeScript type check failed:\n{}",
+            "{} TypeScript type check failed:\n{}",
+            work.package_target.get().label(),
             messages.join("\n").replace(
                 stage.to_string_lossy().as_ref(),
                 &req.app_dir.to_string_lossy()
