@@ -905,8 +905,8 @@ Contract even with the iPhone out of reach. `app.ts` stays on the phone.
 
 The watch can answer calls and send HTTP requests itself. Write that code in
 [compiled app code](../../docs/site/pages/rust.md#widgets-and-apple-watch) such as `app.rs`, or
-in the `watchos.ts` file described below. watchOS cannot build `app.kt`. To send requests from
-compiled code, add a `net.fetch` grant to `grants` in `app.json`. `watchos.ts` exports its own grants.
+in the `watchos.ts` file described below. To send requests from compiled code, add a `net.fetch`
+grant to `grants` in `app.json`. `watchos.ts` exports its own grants.
 
 By default, users can install the watch app on its own. If it needs the iPhone app to work,
 add `"independent": false` inside `watch`. This sets
@@ -1291,7 +1291,7 @@ Apple releases require `wss://`. For Apple builds, use the CLI built from source
 
 On Linux, `dataActor` works beside a [collection that stays on the device](../../docs/site/pages/typescript.md#keep-a-client-on-linux). On macOS, each window of a device-local collection can keep a session actor. On iOS, a collection needs an [account app](../../docs/site/pages/sign-in.md#keep-records-per-account). An account actor runs in macOS and iOS builds.
 
-Run `exact test` without a target to test `dataActor` beside a device collection or an account collection. To check one host's limits, add `--target linux` for a device collection, or `--target ios` or `--target macos` for an account collection.
+Run `exact test` without a target to test `dataActor` beside a device collection or an account collection. To check one host's limits, add `--target android`, `--target linux` or `--target macos` for a device collection, or `--target ios` or `--target macos` for an account collection.
 
 The actor of an iOS or macOS account app can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. Each window has its own actor and can read a reply in parts with `exact:fetch`. Sign-out retires every actor. The account actor cannot use `exactBodyFrom`, `exactBodyTo` or `local/storage`.
 

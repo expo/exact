@@ -235,7 +235,7 @@ component App:
 
 A list box, a tree or a grid that you build from other elements needs roles. Write `role="listbox"`, `tree` or `grid` on the outer element, and `option`, `treeitem`, or `row` with `gridcell` on what is in it. A screen reader on the web, Android and Linux then says that a person is in a list and which item is selected.
 
-On Windows, UI Automation gets the list box or tree, its items and which item is selected. Exact does not pass on the `grid`, `row` and `gridcell` roles there, or which cell is selected. A `gridcell` with a `press` is a plain button. For Windows, put the selection in the `aria-label` of the cell, such as "Friday 12, selected".
+On Windows, UI Automation gets the list box or tree, its items and which item is selected. A `row` or `gridcell` with a `press` is a data item that a client can press, and it is read as selected only while `aria-selected` is true. Exact does not pass on the `grid` role there, or the role and selection of a `row` or `gridcell` without a `press`. Put the selection of such a cell in its `aria-label`, such as "Friday 12, selected".
 
 On iOS, VoiceOver gets a list for `listbox` and `tree`, and a group for `grid`, `treegrid` and an in-page `toolbar`. Name the container with `aria-label`. A toolbar’s buttons stay separate accessibility elements even though Tab visits the toolbar once. Give each layout row of a grid `role="row"` for [keyboard navigation](controls.md#toolbars-and-grids). VoiceOver reads the children of the row in place. An `option`, `treeitem` or `gridcell` has its own stop. VoiceOver reads its name, selection and disabled state. It has no word for these roles. A `button` with `role="option"` keeps its button trait. Activating the item runs its `press`.
 

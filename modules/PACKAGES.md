@@ -1295,9 +1295,9 @@ On every host except the web, use `clipboardKinds` to decide when to show Paste.
 All six hosts support `writeImage` and [`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. With
 collections, an iOS app with an account collection, a macOS app with a local
-or served collection, and an Android app can use only `writeText`. Omit the
-options on iOS and macOS; on Android, only `localOnly` may be present and it
-has no effect. For other restrictions, see
+collection and an Android app can use only `writeText`. Omit the options on
+iOS and macOS. On Android, only `localOnly` may be present and it has no
+effect. For other restrictions, see
 [clipboard limits by host](#clipboard-limits-by-host).
 
 | Operation | Options | Result | Grants |
@@ -1866,8 +1866,8 @@ by asking to read it. In a test, answer it with
   `writeText` with options, `writeItems`, `writeHtml`, `writeImage`,
   `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
-- On macOS, an app without an account collection (including one with a local
-  or served collection) can use [`copyText`](BUILTINS.md#copy-text),
+- On macOS, an app with a local collection or no collection can use
+  [`copyText`](BUILTINS.md#copy-text),
   [`copyImage`](BUILTINS.md#copy-a-picture) and, in Contract, `writeText`
   without [options](#keep-a-copy-short-or-private). For the other clipboard
   calls, omit collections. An app with an account collection cannot use any

@@ -953,8 +953,9 @@ Without an account, its `app.ts` can send requests of its own if the app uses
 `collection` it can have no `local/*` modules.
 
 `exact check linux` refuses `copyText` beside live activities, signed updates
-and games, and `exactPage()` and `openWindow` in an app with an account
-`collection`.
+and games. Beside `copyText`, it refuses `exactPage()` in an app with a
+`collection`, and `openWindow` if that collection belongs to an account or if
+a route has a [`when` guard](../docs/site/pages/sign-in.md#show-screens-only-to-signed-in-people).
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
