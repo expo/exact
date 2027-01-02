@@ -29,6 +29,7 @@ fn enter() -> WireAnim {
         easing: WireEasing::Linear,
         transforms: Vec::new(),
         transform_stops: 0,
+        tilts: false,
         stops: vec![stop(0., 0., [0.5, 1.]), stop(1., 1., [1., 1.])],
     }
 }
@@ -343,6 +344,7 @@ fn follow_range(
         drag: true,
         percent_mask,
         range: [0., end],
+        more: Vec::new(),
         scope: Vec::new(),
     };
     let wire = encode_base64_motion(&[fade], &[], Some(&timeline)).unwrap();
@@ -380,6 +382,44 @@ fn knee_range_keeps_the_width_until_the_next_swipe() {
     assert_eq!(sample(&mut s, 1, 87., 0.6), 1.);
     sample(&mut s, 2, 87., 0.7);
     assert_eq!(s.take_commits().len(), 1);
+}
+
+/// Two fades with their own ranges hide a control on both sides of rest.
+#[test]
+fn a_list_of_ranges_follows_both_directions_of_a_swipe() {
+    let mut s = rested();
+    assert_ne!(s.register_dsl(CARD, "swipe(both, knee=100)"), 0);
+    let fade = WireAnim {
+        delay_ms: 0.,
+        fill_mode: 1,
+        stops: vec![stop(0., 1., [1., 1.]), stop(1., 0., [1., 1.])],
+        ..enter()
+    };
+    let timeline = wire::WireTimeline {
+        view: None,
+        source: CARD as u32,
+        consumer: 1,
+        horizontal: true,
+        drag: true,
+        percent_mask: wire::KNEE_MASK,
+        range: [0., 20.],
+        more: vec![([0., -20.], wire::KNEE_MASK)],
+        scope: Vec::new(),
+    };
+    let wire = encode_base64_motion(&[fade.clone(), fade], &[], Some(&timeline)).unwrap();
+    assert_eq!(s.play_keyframes(BOX, &wire, 0., false), Some(true));
+    s.measure(CARD, 400.);
+    s.step_pointer(1, 0, 0., 0., 0., 400., 100., &[CARD]);
+    s.step_pointer(1, 1, 12., 0., 0.01, 400., 100., &[CARD]);
+    for (x, opacity, t) in [
+        (5., 0.75, 0.1),
+        (60., 0., 0.2),
+        (-5., 0.75, 0.3),
+        (-60., 0., 0.4),
+    ] {
+        s.step_pointer(1, 1, 12. + x, 0., t, 400., 100., &[CARD]);
+        assert_eq!(shown(&mut s, t).0[5], opacity, "at {x}");
+    }
 }
 
 #[test]
@@ -685,6 +725,7 @@ component App:
         delay_ms: 0.,
         fill_mode: 3,
         transform_stops: entry.transform_stops,
+        tilts: entry.tilts,
         transforms: entry
             .samples(None)
             .iter()

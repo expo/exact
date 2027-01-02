@@ -73,6 +73,76 @@ pub fn is_identity(m: Affine) -> bool {
     m == IDENTITY
 }
 
+/// `rotateX(a)` or `rotateY(a)`, alone or after `perspective(d)` (CSS Transforms 2 §12). Only a
+/// box takes one, as its whole `transform`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tilt {
+    /// True for `rotateX`, false for `rotateY`.
+    pub about_x: bool,
+    /// The distance in CSS pixels. An infinite one is `perspective(none)`.
+    pub perspective: Option<f32>,
+    /// The angle in degrees.
+    pub degrees: f32,
+}
+
+impl Tilt {
+    /// CSS's spelling. A length and an angle need a unit, except zero.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (name, args) = text.trim_ascii().split_once('(')?;
+        let (perspective, turn, angle) = if name.eq_ignore_ascii_case("perspective") {
+            let (px, rest) = args.split_once(')')?;
+            let (turn, angle) = rest.trim_ascii_start().split_once('(')?;
+            let px = px.trim_ascii();
+            let distance = match strip_unit(px, "px") {
+                Some(px) => exact_num::css_f32(px)?,
+                None => exact_num::css_f32(px).filter(|n| *n == 0.0)?,
+            };
+            if !(0.0..f32::INFINITY).contains(&distance) {
+                return None;
+            }
+            (Some(distance), turn, angle)
+        } else {
+            (None, name, args)
+        };
+        let about_x = turn.eq_ignore_ascii_case("rotateX");
+        if !about_x && !turn.eq_ignore_ascii_case("rotateY") {
+            return None;
+        }
+        let text = angle.strip_suffix(')')?.trim_ascii();
+        if text.contains(char::is_whitespace) || exact_num::css_f32(text).is_some_and(|n| n != 0.0)
+        {
+            return None;
+        }
+        Some(Self {
+            about_x,
+            perspective,
+            degrees: angle_of(text)?,
+        })
+    }
+
+    /// Canonical CSS.
+    pub fn css(&self) -> String {
+        let n = exact_num::Shortest32;
+        let turn = if self.about_x { "rotateX" } else { "rotateY" };
+        let turn = format!("{turn}({}deg)", n(self.degrees));
+        match self.perspective {
+            None => turn,
+            Some(f32::INFINITY) => format!("perspective(none) {turn}"),
+            Some(px) => format!("perspective({}px) {turn}", n(px)),
+        }
+    }
+
+    /// `1 / d`, and 0 without a perspective. CSS reads a distance under a pixel as one.
+    pub fn inverse_distance(&self) -> f32 {
+        self.perspective.map_or(0.0, |px| 1.0 / px.max(1.0))
+    }
+
+    /// Whether every number is finite.
+    pub fn is_finite(&self) -> bool {
+        self.degrees.is_finite() && self.perspective.is_none_or(|px| px.is_finite())
+    }
+}
+
 /// One transform function.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TransformFn {
@@ -90,6 +160,8 @@ pub enum TransformFn {
     SkewX(f32),
     /// `skewY(a)`.
     SkewY(f32),
+    /// A turn out of the plane, the only function of its list.
+    Tilt(Tilt),
 }
 
 impl TransformFn {
@@ -108,6 +180,15 @@ impl TransformFn {
             }
             TransformFn::SkewX(a) => TransformFn::Skew(a, 0.0).matrix(),
             TransformFn::SkewY(a) => TransformFn::Skew(0.0, a).matrix(),
+            // The plane's outline without its depth.
+            TransformFn::Tilt(tilt) => {
+                let side = (tilt.degrees as f64).to_radians().cos() as f32;
+                if tilt.about_x {
+                    scale(1.0, side)
+                } else {
+                    scale(side, 1.0)
+                }
+            }
         }
     }
 
@@ -121,6 +202,11 @@ impl TransformFn {
             TransformFn::Skew(..) => TransformFn::Skew(0.0, 0.0),
             TransformFn::SkewX(_) => TransformFn::SkewX(0.0),
             TransformFn::SkewY(_) => TransformFn::SkewY(0.0),
+            TransformFn::Tilt(tilt) => TransformFn::Tilt(Tilt {
+                perspective: tilt.perspective.map(|_| f32::INFINITY),
+                degrees: 0.0,
+                ..tilt
+            }),
         }
     }
 
@@ -136,6 +222,14 @@ impl TransformFn {
             (Skew(x, y), Skew(u, v)) => Skew(mix(x, u), mix(y, v)),
             (SkewX(a), SkewX(b)) => SkewX(mix(a, b)),
             (SkewY(a), SkewY(b)) => SkewY(mix(a, b)),
+            // CSS interpolates a perspective by its matrix, which holds the inverse distance.
+            (Self::Tilt(a), Self::Tilt(b)) => Self::Tilt(crate::transform::Tilt {
+                perspective: a
+                    .perspective
+                    .map(|_| mix(a.inverse_distance(), b.inverse_distance()).recip()),
+                degrees: mix(a.degrees, b.degrees),
+                ..a
+            }),
             _ => Matrix(mix_matrices(self.matrix(), to.matrix(), t)),
         }
     }
@@ -180,6 +274,22 @@ pub struct TransformList(pub Vec<TransformFn>);
 impl TransformList {
     /// Most functions a list may carry.
     pub const MAX: usize = 32;
+
+    /// The `transform` of a box in CSS's grammar: a list of two-dimensional functions, or a tilt.
+    pub fn parse_box(css: &str) -> Option<TransformList> {
+        match Tilt::parse(css) {
+            Some(tilt) => Some(TransformList(vec![TransformFn::Tilt(tilt)])),
+            None => Self::parse(css),
+        }
+    }
+
+    /// The list's tilt, if it is one.
+    pub fn tilt(&self) -> Option<&Tilt> {
+        match &self.0[..] {
+            [TransformFn::Tilt(tilt)] => Some(tilt),
+            _ => None,
+        }
+    }
 
     /// CSS's grammar (`rotate(45deg) translate(10px, 5px)`) or SVG's
     /// attribute grammar (`rotate(45 10 10), translate(10 5)`): numbers
@@ -265,6 +375,7 @@ impl TransformList {
                 TransformFn::SkewX(a) => write!(out, "skewX({}deg)", n(a)),
                 TransformFn::SkewY(a) => write!(out, "skewY({}deg)", n(a)),
                 TransformFn::Skew(ax, ay) => write!(out, "skew({}deg, {}deg)", n(ax), n(ay)),
+                TransformFn::Tilt(tilt) => write!(out, "{}", tilt.css()),
             };
         }
         out
@@ -276,9 +387,15 @@ impl TransformList {
     }
 
     /// Whether both lists name the same functions in the same order, or one
-    /// is `none`, so that each argument interpolates by itself.
+    /// is `none`, so that each argument interpolates by itself. Tilts match about one axis.
     pub fn matches(&self, other: &TransformList) -> bool {
-        let kind = std::mem::discriminant::<TransformFn>;
+        let kind = |f: &TransformFn| {
+            let turn = match f {
+                TransformFn::Tilt(t) => Some((t.about_x, t.perspective.is_some())),
+                _ => None,
+            };
+            (std::mem::discriminant(f), turn)
+        };
         self.0.is_empty()
             || other.0.is_empty()
             || self.0.iter().map(kind).eq(other.0.iter().map(kind))
@@ -332,7 +449,7 @@ fn function(name: &str, args: [Option<&str>; 6]) -> Option<TransformFn> {
     let buf = lower.get_mut(..name.len())?;
     buf.copy_from_slice(name.as_bytes());
     buf.make_ascii_lowercase();
-    let (len, num, ang) = (parse_length, number, angle);
+    let (len, num, ang) = (parse_length, number, angle_of);
     Some(match (&*buf, args) {
         (b"matrix", [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)]) => {
             TransformFn::Matrix([num(a)?, num(b)?, num(c)?, num(d)?, num(e)?, num(f)?])
@@ -374,7 +491,7 @@ pub fn parse_length(text: &str) -> Option<f32> {
     number(strip_unit(text, "px").unwrap_or(text))
 }
 
-fn angle(text: &str) -> Option<f32> {
+fn angle_of(text: &str) -> Option<f32> {
     const RAD: f32 = 180.0 / std::f32::consts::PI;
     // Match grad before its suffix rad.
     for (unit, scale) in [("deg", 1.0), ("grad", 0.9), ("rad", RAD), ("turn", 360.0)] {

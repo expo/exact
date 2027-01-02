@@ -697,7 +697,8 @@ pub(super) fn keyframe_anim_row(
         || !t.scope.is_empty()
         || t.consumer != 0 && !enter.is_empty())
     .then(|| {
-        let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
+        let mut ranges = (t.ranges.iter()).map(|&(ends, mask)| (ends.map(f32::from_bits), mask));
+        let (range, percent_mask) = ranges.next().unwrap_or(([0., 100.], 3));
         WireTimeline {
             #[cfg(exact_view_timelines)]
             view,
@@ -708,6 +709,7 @@ pub(super) fn keyframe_anim_row(
             consumer: t.consumer,
             range,
             percent_mask,
+            more: ranges.collect(),
         }
     });
     if enter.is_empty() && exit.is_empty() && timeline.is_none() {
@@ -744,6 +746,8 @@ pub(super) fn keyframe_anim_row(
         slice
             .iter()
             .map(|e| WireAnim {
+                #[cfg(exact_box_transforms)]
+                tilts: e.tilts,
                 #[cfg(exact_box_transforms)]
                 transform_stops: e.transform_stops,
                 #[cfg(exact_box_transforms)]

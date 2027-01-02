@@ -79,8 +79,9 @@ pub fn named_drag(
 pub(super) struct Timelines {
     /// Each drag source node, its axis and its position in percent of the knee.
     sources: Vec<(u64, bool, f64)>,
-    /// Each consumer node, what its name resolved to, and its range in points.
-    bound: Vec<(u64, NamedTimeline, [f64; 2])>,
+    /// Each consumer node, what its name resolved to, and the range of each of its animations in
+    /// points. A list shorter than the animations repeats.
+    bound: Vec<(u64, NamedTimeline, Box<[[f64; 2]]>)>,
     /// Each scroller a host has given an offset, and that offset.
     scrolls: Vec<(u64, [f64; 2])>,
 }
@@ -172,22 +173,38 @@ impl Engine {
         node: u64,
         binding: Option<(NamedTimeline, [f64; 2])>,
     ) {
-        (self.links.set_animation_timeline)(self, node, binding)
+        match binding {
+            Some((timeline, range)) => self.set_animation_ranges(node, timeline, &[range]),
+            None => (self.links.set_animation_timeline)(self, node, None),
+        }
+    }
+
+    /// Bind `node`'s animations to one timeline, each over its own range. A list shorter than
+    /// the animations repeats, and where two are in effect on a property the later one wins
+    /// (CSS Animations 1 §4.2, Web Animations 1 §5.3).
+    pub fn set_animation_ranges(
+        &mut self,
+        node: u64,
+        timeline: NamedTimeline,
+        ranges: &[[f64; 2]],
+    ) {
+        debug_assert!(!ranges.is_empty());
+        (self.links.set_animation_timeline)(self, node, Some((timeline, ranges)))
     }
 
     pub(super) fn set_animation_timeline_full(
         &mut self,
         node: u64,
-        binding: Option<(NamedTimeline, [f64; 2])>,
+        binding: Option<(NamedTimeline, &[[f64; 2]])>,
     ) {
         let at = self.timelines.bound.iter().position(|b| b.0 == node);
         match (binding, at) {
-            (Some((timeline, range)), Some(i)) => {
-                self.timelines.bound[i] = (node, timeline, range);
+            (Some((timeline, ranges)), Some(i)) => {
+                self.timelines.bound[i] = (node, timeline, ranges.into());
                 self.seek_timeline(i);
             }
-            (Some((timeline, range)), None) => {
-                self.timelines.bound.push((node, timeline, range));
+            (Some((timeline, ranges)), None) => {
+                self.timelines.bound.push((node, timeline, ranges.into()));
                 self.seek_timeline(self.timelines.bound.len() - 1);
             }
             (None, Some(i)) => {
@@ -247,12 +264,10 @@ impl Engine {
     }
 
     fn seek_timeline(&mut self, i: usize) {
-        let (node, timeline, [a, b]) = self.timelines.bound[i];
-        let step = |at: f64| if at < a { -1.0 } else { 1.0 };
-        // The source's presented translate on its axis, as progress through
-        // the range; `None` for no timeline, NaN for an inactive one. A
-        // source the engine has not heard of yet is no timeline until it is.
-        let progress = match timeline {
+        let (node, timeline) = (self.timelines.bound[i].0, self.timelines.bound[i].1);
+        // The source's presented translate on its axis; `None` for no timeline, NaN for an
+        // inactive one. A source the engine has not heard of yet is no timeline until it is.
+        let at = match timeline {
             NamedTimeline::Source(s) | NamedTimeline::Knee(s) => self
                 .timelines
                 .sources
@@ -264,40 +279,40 @@ impl Engine {
                     }
                     let v = self.value(s, Property::Translate)?;
                     Some(if x { v.x } else { v.y })
-                })
-                .map(|at| {
-                    // Unclamped: outside the range the animation is before or
-                    // after its interval, and its fill decides, as on a CSS
-                    // scroll timeline.
-                    if a == b {
-                        return step(at);
-                    }
-                    let p = (at - a) / (b - a);
-                    if p.is_finite() {
-                        p
-                    } else {
-                        0.0
-                    }
                 }),
-            // Unclamped, as a drag's: the rubber band past either end moves
-            // the consumer on, and its fill decides outside the range. A
-            // zero-length or inverted range has no positive duration: short
-            // of its start the animation is before its interval, and from
-            // the start on after it, as Chrome 158 shows it.
-            NamedTimeline::Scroll { scroller, x } => {
-                let at = (self.timelines.scrolls.iter())
+            NamedTimeline::Scroll { scroller, x } => Some(
+                (self.timelines.scrolls.iter())
                     .find(|s| s.0 == scroller)
-                    .map_or(0.0, |s| s.1[usize::from(!x)]);
-                Some(if b > a { (at - a) / (b - a) } else { step(at) })
-            }
+                    .map_or(0.0, |s| s.1[usize::from(!x)]),
+            ),
             NamedTimeline::Inactive => Some(f64::NAN),
             NamedTimeline::Missing => None,
         };
+        // Unclamped: outside its range an animation is before or after its interval, and its
+        // fill decides, as on a CSS scroll timeline. A drag can run a range backwards. On a
+        // scroller an inverted range has no positive duration: the animation is before its
+        // interval short of the start and after it from there on, as Chrome 158 shows it.
+        let scrolls = matches!(timeline, NamedTimeline::Scroll { .. });
+        let through = |at: f64, [a, b]: [f64; 2]| {
+            if at.is_nan() {
+                return at;
+            }
+            if a == b || scrolls && b < a {
+                return if at < a { -1.0 } else { 1.0 };
+            }
+            let p = (at - a) / (b - a);
+            if p.is_finite() {
+                p
+            } else {
+                0.0
+            }
+        };
+        let ranges = &self.timelines.bound[i].2;
         let Some(plays) = self.animations.get_mut(&node) else {
             return;
         };
         let mut moved = false;
-        for play in plays.iter_mut() {
+        for (play, &range) in plays.iter_mut().zip(ranges.iter().cycle()) {
             // The range spans the delay and the active interval together, as
             // Web Animations 2 converts an animation's times on a
             // progress-based timeline (Chrome agrees: the parity fixture's
@@ -305,7 +320,7 @@ impl Engine {
             // its start, a declared deviation: CSS gives it no duration and
             // shows its end. An unresolved time stays unresolved.
             let end = play.animation.end_time();
-            let local = match progress {
+            let local = match at.map(|at| through(at, range)) {
                 Some(p) if p.is_nan() => p,
                 Some(p) if end.is_finite() => p * end,
                 Some(_) => play.animation.delay.max(0.0),

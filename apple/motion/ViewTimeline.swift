@@ -39,7 +39,7 @@ import Foundation
     return nil
   }
 
-  func progress(_ visible: CGRect, _ content: CGSize, _ timeline: MotionTimeline) -> Double? {
+  func progress(_ visible: CGRect, _ content: CGSize, _ timeline: MotionTimeline) -> [Double]? {
     let size = (horizontal ? visible.width : visible.height) - leadingCredit - trailingCredit
     let extent = horizontal ? content.width - visible.width : content.height - visible.height
     guard extent > 0, size > 0 else { return nil }
@@ -67,9 +67,11 @@ import Foundation
       }
       return bounds.0 + CGFloat(value) * (percent ? (bounds.1 - bounds.0) / 100 : 1)
     }
-    let mask = timeline.percentMask
-    let a = edge(mask >> 2 & 7, timeline.start, mask & 1 != 0)
-    let b = edge(mask >> 5, timeline.end, mask & 2 != 0)
-    return b > a ? Double((at - a) / (b - a)) : (at < a ? -1 : 1)
+    return timeline.progress { range in
+      let mask = range.percentMask
+      let a = edge(mask >> 2 & 7, range.start, mask & 1 != 0)
+      let b = edge(mask >> 5, range.end, mask & 2 != 0)
+      return b > a ? Double((at - a) / (b - a)) : (at < a ? -1 : 1)
+    }
   }
 }

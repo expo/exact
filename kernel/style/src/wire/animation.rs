@@ -58,7 +58,7 @@ impl Reader<'_> {
                 for _ in 0..n {
                     let code = self.u8()?;
                     if code == TRANSFORM {
-                        let list = TransformList::parse(self.string()?);
+                        let list = TransformList::parse_box(self.string()?);
                         if list.is_none() || transform.is_some() {
                             return Err(DecodeError::BadAnimation);
                         }

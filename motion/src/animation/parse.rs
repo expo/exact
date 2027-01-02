@@ -290,7 +290,7 @@ impl Keyframes {
                     continue;
                 }
                 if name == "transform" {
-                    let list = TransformList::parse(value).ok_or_else(|| {
+                    let list = TransformList::parse_box(value).ok_or_else(|| {
                         ParseError::BadValue(format!("`{value}` is not a value `transform` takes"))
                     })?;
                     transform = Some(list);

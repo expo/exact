@@ -221,14 +221,17 @@ component App:
         let plan = contract::compile(&supported).unwrap();
         exact_macos::admit::admit_plan(&plan, dir.path(), false).unwrap();
     }
-    // Keyframes carry only planar angles. Contract refuses an axis before any host.
-    for axis in ["rotate=\"x 360deg\"", "transform=\"rotateX(360deg)\""] {
-        let source = source.replace("rotate=\"360deg\"", axis);
-        assert!(
-            contract::compile(&source).is_err(),
-            "{axis} must stay refused"
-        );
-    }
+    // `rotate` carries only planar angles. Contract refuses an axis before any host.
+    let axis = source.replace("rotate=\"360deg\"", "rotate=\"x 360deg\"");
+    assert!(contract::compile(&axis).is_err(), "{axis}");
+    // A tilt that the clock plays needs its own layer.
+    let tilt = source.replace("rotate=\"360deg\"", "transform=\"rotateX(360deg)\"");
+    let tilt = contract::compile(&tilt).unwrap();
+    let refused = exact_macos::admit::admit_plan(&tilt, dir.path(), false);
+    assert!(
+        format!("{refused:?}").contains("cannot share a layer"),
+        "{refused:?}"
+    );
 }
 
 #[test]

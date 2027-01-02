@@ -83,7 +83,7 @@ extension SessionView {
   let named = ScrollProgress(visible, content, source, scrollsLeft(host, id))
   for target in consumers {
     guard let row = timelines.rows[target.node] else { continue }
-    let progress: Double?
+    let progress: [Double]?
     if let view = target.view {
       progress = view.progress(visible, content, row.timeline)
     } else {

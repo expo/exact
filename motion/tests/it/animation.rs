@@ -803,6 +803,51 @@ fn none_can_take_timing_but_cannot_share_a_transition_list() {
     }
 }
 
+// A list of ranges gives each animation its own, and the last one in effect on a property wins.
+#[test]
+fn a_control_fades_in_both_directions_of_one_drag() {
+    let mut e = Engine::new();
+    observe(&mut e, Property::Opacity, 1.);
+    let fades = |text: &str| {
+        let mut list = Animations::parse(text).unwrap();
+        for animation in &mut list.0 {
+            animation.keyframes =
+                Keyframes::parse("from { opacity: 1 } to { opacity: 0 }").unwrap();
+        }
+        list
+    };
+    let forwards = fades("fade 1s linear forwards, fade 1s linear forwards");
+    e.set_animations(NODE, &forwards).unwrap();
+    e.set_drag_timeline(9, Some(true));
+    e.set_animation_ranges(NODE, NamedTimeline::Knee(9), &[[0., 20.], [0., -20.]]);
+    let at = |e: &mut Engine, percent| {
+        e.set_swipe_percent(9, percent);
+        e.sampled_value(NODE, Property::Opacity).map_or(1., |v| v.x)
+    };
+    for (percent, opacity) in [
+        (0., 1.),
+        (5., 0.75),
+        (20., 0.),
+        (100., 0.),
+        (-5., 0.75),
+        (-20., 0.),
+        (-100., 0.),
+        (0., 1.),
+    ] {
+        assert!((at(&mut e, percent) - opacity).abs() < 1e-9, "{percent}");
+    }
+    // A later animation that also fills before its range covers the earlier one.
+    e.set_animations(NODE, &fades("fade 1s linear both, fade 1s linear both"))
+        .unwrap();
+    assert_eq!(at(&mut e, 10.), 1.);
+    assert_eq!(at(&mut e, -10.), 0.5);
+    // A shorter list repeats.
+    let three = fades("fade 1s linear forwards, fade 1s linear forwards, fade 1s linear forwards");
+    e.set_animations(NODE, &three).unwrap();
+    e.set_animation_ranges(NODE, NamedTimeline::Knee(9), &[[50., 100.], [0., -20.]]);
+    assert_eq!(at(&mut e, 75.), 0.5);
+}
+
 #[test]
 fn a_knee_timeline_seeks_when_its_source_appears() {
     let sample = |e: &Engine| e.sampled_value(NODE, Property::Opacity).map(|v| v.x);

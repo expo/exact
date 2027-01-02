@@ -1297,8 +1297,26 @@ pub const MOTION_THEN_REPAIR: &str = "Remove `motion(…, then=…)` from this e
 /// What an app can do where the host does not report `compositionstart`.
 pub const COMPOSITION_START_REPAIR: &str = "Only the web, iOS, macOS and Android report `compositionstart`. Linux runs `input` only after a composition ends, so it needs no flag.";
 
+/// Whether a timeline holds every animation of the node. `auto` and a shared clock play.
+fn held_by_timeline(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let timeline = exact_core_plan::node_bindings(p, node)
+        .filter(|b| b.is_style(StyleId::AnimationTimeline))
+        .last();
+    timeline.is_some_and(|b| {
+        let mut held = true;
+        let closed = exact_core_plan::closed_string_words(p, &b, |text| {
+            let text = text.trim_ascii_start();
+            held &= ["--", "scroll(", "view("]
+                .iter()
+                .any(|s| text.starts_with(s));
+        });
+        closed && held
+    })
+}
+
 // A list owns the complete layer transform. A separate keyframe track cannot
 // scale or turn it about the same pivot, even when both use the same clock.
+// The presenters compose the values that a timeline holds into one matrix.
 fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
     use exact_core_plan::presentation::{may_have_gesture, transition_properties, LIST_TRANSITION};
     use exact_core_plan::{node_bindings, vocab::NodeType};
@@ -1368,6 +1386,7 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
                 list_frames |= animated;
                 listed |= list;
                 conflict |= list
+                    && !(b.is_style(StyleId::Animation) && held_by_timeline(p, &node))
                     && frames
                         .flat_map(|f| &f.values)
                         .any(|(property, _)| matches!(property, Rotate | Scale | Translate));
@@ -1378,7 +1397,7 @@ fn check_apple_lists(p: &Plan, mac: bool) -> Result<(), String> {
             return Err("Choose either a transition or keyframes for `transform` on this box. Move the other motion to a surrounding `box`.".into());
         }
         if conflict {
-            return Err("On iOS and macOS a `transform` list cannot share a layer with `translate`, `rotate` or `scale` keyframes. Animate those properties on a surrounding `box`.".into());
+            return Err("On iOS and macOS a `transform` list cannot share a layer with `translate`, `rotate` or `scale` keyframes unless the animation follows an `animation-timeline`. Animate those properties on a surrounding `box`.".into());
         }
         if mac
             && listed

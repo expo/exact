@@ -10,7 +10,17 @@ use exact_plan::NodesId;
 use std::fmt::Write;
 
 /// Only the distance inherits.
-pub(super) const RESET: &str = ":where(*){--exact-drag:initial;--exact-scope:initial;--exact-run:initial;--exact-progress:initial}";
+pub(super) fn reset(plan: &Plan) -> String {
+    let progress: String =
+        (suffixes(plan).map(|i| format!(";--exact-progress{i}:initial"))).collect();
+    format!(":where(*){{--exact-drag:initial;--exact-scope:initial;--exact-run:initial{progress}}}")
+}
+
+/// What ends the names of each animation's own properties. The first has no number.
+fn suffixes(plan: &Plan) -> impl Iterator<Item = String> + Clone {
+    let count = plan.facts.motion.drag_ranges;
+    (0..count).map(|i| if i == 0 { String::new() } else { i.to_string() })
+}
 
 impl super::Motion {
     /// Whether the runtime must find this element, which can hold a drag for its descendants.
@@ -37,26 +47,35 @@ pub(crate) fn declare(plan: &Plan, style: &StyleProps, id: StyleId, css: &mut St
                 } else {
                     format!("var(--exact-at{name},none)")
                 };
-                *css = format!("--exact-run:paused;--exact-progress:calc(({at} - var(--exact-from))/(var(--exact-to) - var(--exact-from)));");
+                *css = "--exact-run:paused;".into();
+                for i in suffixes(plan) {
+                    write!(css, "--exact-progress{i}:calc(({at} - var(--exact-from{i}))/(var(--exact-to{i}) - var(--exact-from{i})));").unwrap();
+                }
                 if plan.facts.motion.knee_range {
                     write!(css, "--exact-points:var(--exact-at{name},none);--exact-percent:var(--exact-knee{name},none);").unwrap();
                 }
             }
         }
-        RowValue::AnimationRange(range) => {
-            if let Some([from, to]) = range.lengths().or_else(|| range.knee()) {
-                if plan.facts.motion.knee_range {
-                    let unit = if range.knee().is_some() {
-                        "percent"
-                    } else {
-                        "points"
-                    };
-                    write!(css, "--exact-position:var(--exact-{unit});").unwrap();
-                }
+        RowValue::AnimationRange(ranges) => {
+            let list = ranges.list();
+            if plan.facts.motion.knee_range
+                && !list
+                    .iter()
+                    .any(|r| r.lengths().is_none() && r.knee().is_none())
+            {
+                let knee = list.iter().any(|r| r.knee().is_some());
+                let unit = if knee { "percent" } else { "points" };
+                write!(css, "--exact-position:var(--exact-{unit});").unwrap();
+            }
+            // A list shorter than the animations repeats.
+            for (i, range) in suffixes(plan).zip(list.iter().cycle()) {
+                let Some([from, to]) = range.lengths().or_else(|| range.knee()) else {
+                    continue;
+                };
                 // An empty range steps from the start to the end.
                 let from = if from == to { from - 1e-3 } else { from };
                 let [from, to] = [from, to].map(fmt_css_num);
-                write!(css, "--exact-from:{from};--exact-to:{to};").unwrap();
+                write!(css, "--exact-from{i}:{from};--exact-to{i}:{to};").unwrap();
             }
         }
         RowValue::TimelineScope(scope) => {
@@ -89,7 +108,7 @@ pub(crate) fn declare(plan: &Plan, style: &StyleProps, id: StyleId, css: &mut St
 
 /// The shorthand for an animation that can follow a drag. Without one it plays as authored.
 fn animation(plan: &Plan, list: &Animations) -> String {
-    let entries = list.0.iter().map(|a| {
+    let entries = list.0.iter().zip(suffixes(plan).cycle()).map(|(a, i)| {
         let (delay, end) = (a.delay, a.end_time());
         // An endless animation has no end to span, so it holds its start.
         let end = if end.is_finite() { end } else { 0. };
@@ -100,7 +119,7 @@ fn animation(plan: &Plan, list: &Animations) -> String {
         let [delay, end] = [delay, end].map(fmt_css_num);
         css.replacen(
             " 0s ",
-            &format!(" calc({delay}s - {end}s*var(--exact-progress,0)) "),
+            &format!(" calc({delay}s - {end}s*var(--exact-progress{i},0)) "),
             1,
         )
         .replacen(" running ", &format!(" var(--exact-run,{state}) "), 1)

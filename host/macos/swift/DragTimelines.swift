@@ -30,6 +30,14 @@ extension MacTimelines {
   }
 }
 
+/// Whether its drag holds the control, or a box around it, at no opacity. AppKit still hits such
+/// a view and UIKit does not, and a control that nobody sees takes no press.
+@MainActor func fadedByMacDrag(_ host: SessionView, _ control: UInt32) -> Bool {
+  guard let scene = host.snapshot else { return false }
+  return sequence(first: control) { UInt32(exactly: scene.parent($0)) }
+    .contains { host.fades.faded($0) }
+}
+
 @MainActor func refreshMacSwipes(_ host: SessionView) {
   host.fades.timelines.refresh(host)
 }

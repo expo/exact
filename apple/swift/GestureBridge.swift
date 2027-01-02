@@ -774,6 +774,8 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
         } else {
           cancelPress()
         }
+      } else if phase == 2, pressFaded {
+        cancelPress()
       }
       if phase >= 2 { hostSession.releaseTouch(touch) }
       // A scroll view waits for the press that this photo delivers.
@@ -814,6 +816,14 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
           != nil
     else { return nil }
     return button
+  }
+
+  /// Whether the drag has faded out the button that it began on. UIKit hits no view so faint, but
+  /// it lets a press that began earlier end on one.
+  private var pressFaded: Bool {
+    guard let button = button(), let view, button.isDescendant(of: view) else { return false }
+    return sequence(first: button, next: \.superview).prefix { $0 !== view }
+      .contains { $0.alpha < 0.01 }
   }
 
   /// UIKit can still send touchUpInside after a gesture takes the contact.

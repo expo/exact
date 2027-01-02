@@ -605,7 +605,7 @@ impl<'a> Builder<'a> {
                 && node_type.svg_tag().is_some()
                 && matches!(
                     patch.transform,
-                    exact_kernel_style::style::space::Transform::Tilt { .. }
+                    exact_kernel_style::style::space::Transform::Tilt(_)
                 )
             {
                 self.journal.push(format!(

@@ -968,7 +968,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             );
         }
         for r in drags.iter().filter(|r| r.node == node_id) {
-            refuse(format!("host.ios.{}", r.key), r.message.into(), r.hint);
+            refuse(format!("host.ios.{}", r.key), r.message.to_string(), r.hint);
         }
         if !bridge && !node.handlers.is_empty() {
             for event in build::bridge_events(plan, &node) {

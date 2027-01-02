@@ -547,26 +547,26 @@ pub(super) fn timeline(
             TimelineScope::Names(names) => names.split(", ").map(key).collect::<Option<_>>()?,
         }),
         StyleId::AnimationRange => {
-            let ends = patch
-                .animation_range
-                .0
-                .unwrap_or([RangeEdge::START, RangeEdge::END]);
             use exact_scene::motion::view_range;
             use timeline::RangeName::*;
-            let (values, mut mask) = offsets(ends.map(|edge| edge.offset));
-            for (i, edge) in ends.iter().enumerate() {
-                let code = match edge.name.unwrap_or(Cover) {
-                    Cover => view_range::COVER,
-                    Knee => exact_scene::motion::KNEE_RANGE,
-                    Contain => view_range::CONTAIN,
-                    Entry => view_range::ENTRY,
-                    Exit => view_range::EXIT,
-                    EntryCrossing => view_range::ENTRY_CROSSING,
-                    ExitCrossing => view_range::EXIT_CROSSING,
-                };
-                mask |= code << (2 + i * 3);
-            }
-            Timeline::Range(values, mask)
+            let range = |range: &timeline::AnimationRange| {
+                let ends = range.0.unwrap_or([RangeEdge::START, RangeEdge::END]);
+                let (values, mut mask) = offsets(ends.map(|edge| edge.offset));
+                for (i, edge) in ends.iter().enumerate() {
+                    let code = match edge.name.unwrap_or(Cover) {
+                        Cover => view_range::COVER,
+                        Knee => exact_scene::motion::KNEE_RANGE,
+                        Contain => view_range::CONTAIN,
+                        Entry => view_range::ENTRY,
+                        Exit => view_range::EXIT,
+                        EntryCrossing => view_range::ENTRY_CROSSING,
+                        ExitCrossing => view_range::EXIT_CROSSING,
+                    };
+                    mask |= code << (2 + i * 3);
+                }
+                (values, mask)
+            };
+            Timeline::Range(patch.animation_range.list().iter().map(range).collect())
         }
         _ => return None,
     })
@@ -608,8 +608,8 @@ pub(crate) fn render_anim_list(list: &super::super::paint::AnimList, lists: bool
         if lists {
             let _ = write!(
                 out,
-                "transform_stops: {}, transforms: Box::new([",
-                e.transform_stops
+                "tilts: {}, transform_stops: {}, transforms: Box::new([",
+                e.tilts, e.transform_stops
             );
             for (rest, samples) in &e.transforms {
                 let _ = write!(

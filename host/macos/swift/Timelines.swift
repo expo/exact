@@ -34,7 +34,7 @@
 
 extension MacFades {
   fileprivate func seek(
-    _ id: UInt32, _ progress: Double?, _ host: SessionView, byFinger: Bool = false
+    _ id: UInt32, _ progress: [Double]?, _ host: SessionView, byFinger: Bool = false
   ) {
     guard var state = states[id], let layer = state.layer else { return }
     defer { move(id, host) }
@@ -42,27 +42,51 @@ extension MacFades {
       if state.clocks.isEmpty { return }
       state.clear(keepingReturn: true)
       states[id]?.clocks = []
+      states[id]?.faded = false
       return
     }
     if state.basis.reduced && !byFinger {
       if !state.clocks.isEmpty { return }
       state.clocks = state.enter.map { _ in (0, nil) }
     } else {
-      if state.clocks.count == state.enter.count,
-        state.enter.indices.allSatisfy({
-          state.clocks[$0].pause == state.enter[$0].timelineTime(progress)
-        })
-      {
-        return
+      let times = state.enter.enumerated().map { i, spec in
+        spec.timelineTime(progress[i % progress.count])
       }
+      if state.clocks.map(\.pause) == times { return }
       // Held tracks leave the layer's placement and opacity available as
       // the resting values for implicit stops and for the next revision.
-      state.clocks = state.enter.map { (0, $0.timelineTime(progress)) }
+      state.clocks = times.map { (0, $0) }
     }
     state.clear(keepingReturn: true)
+    // The last animation in effect on a property shows.
+    var channels = Channels(state.enter) { i in
+      let spec = state.enter[i]
+      guard let time = state.clocks[i].pause else { return spec.fillsAfter }
+      return Self.directedProgress(spec, atLocalTime: time, earliest: -.infinity) != nil
+    }
+    state.moves = channels.translate ?? state.moves
+    channels.translate = nil
+    state.faded =
+      channels.opacity.flatMap { i in
+        sample(state, i, 0, Double(layer.opacity)) { $0.opacity.map(Double.init) }
+      } == 0
     states[id] = state
+    var basis = state.basis
+    if channels.list != nil {
+      // A list replaces the layer's transform, so the turn and the scale go into the matrix that
+      // it starts from.
+      if let i = channels.rotate {
+        let angle = sample(state, i, 0, Double(basis.angle)) { $0.rotate.map(Double.init) }
+        basis.angle = Float(angle ?? Double(basis.angle))
+      }
+      if let i = channels.scale {
+        let (x, y) = (Double(basis.scale), Double(basis.scaleY ?? basis.scale))
+        basis.scaleY = sample(state, i, 0, y) { $0.scale.map { Double($0.y) } }.map(Float.init)
+        basis.scale = Float(sample(state, i, 0, x) { $0.scale.map { Double($0.x) } } ?? x)
+      }
+      (channels.rotate, channels.scale) = (nil, nil)
+    }
     play(
-      state.enter, layer, state.basis, 0, fill: state.fill, clocks: state.clocks,
-      channels: state.channels)
+      state.enter, layer, basis, 0, fill: state.fill, clocks: state.clocks, channels: channels)
   }
 }

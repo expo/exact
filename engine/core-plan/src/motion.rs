@@ -72,6 +72,10 @@ pub struct AnimEntry {
     /// Each resting list that can supply an implicit endpoint has its own samples.
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
     pub transforms: Box<[ListSamples]>,
+    /// Whether the samples are tilts: after the time, the angle in degrees, the inverse of the
+    /// distance and 1 for a turn about X.
+    #[cfg(any(not(exact_core_product), exact_box_transforms))]
+    pub tilts: bool,
     /// A timing function belongs to a list leg only where that stop sets the list.
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
     pub transform_stops: u32,
@@ -147,8 +151,12 @@ pub enum Timeline {
     Drag(u32, bool),
     Scope(Box<[u32]>),
     Consumer(u32),
-    Range([u32; 2], u8),
+    /// One range for each animation, repeated when there are more.
+    Range(Box<[RangeEnds]>),
 }
+
+/// The binary32 ends of a range, and the mask that says how the wire reads them.
+pub type RangeEnds = ([u32; 2], u8);
 
 #[derive(Default)]
 pub struct TimelineInputs<'a> {
@@ -163,7 +171,7 @@ pub struct TimelineInputs<'a> {
     pub drag: bool,
     pub scope: &'a [u32],
     pub consumer: u32,
-    pub range: Option<([f32; 2], u8)>,
+    pub ranges: &'a [RangeEnds],
 }
 
 impl Timeline {
@@ -182,7 +190,7 @@ impl Timeline {
             Self::Drag(id, x) => (out.source, out.horizontal, out.drag) = (*id, *x, true),
             Self::Scope(ids) => out.scope = ids,
             Self::Consumer(id) => out.consumer = *id,
-            Self::Range(edges, mask) => out.range = Some((edges.map(f32::from_bits), *mask)),
+            Self::Range(ranges) => out.ranges = ranges,
         }
     }
 }
@@ -343,6 +351,14 @@ pub fn named_animations(plan: &exact_plan::Plan, text: &str) -> Option<exact_mot
     Some(animations)
 }
 
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_box_transforms)
+))]
+fn tilt_about_x(anim: &exact_motion::Animation) -> Option<bool> {
+    (anim.keyframes.transforms()).find_map(|list| Some(list.tilt()?.about_x))
+}
+
 /// Sample each leg, including the authored stops and the midpoint of short legs.
 /// Playback supplies the direction, repetitions and clock.
 #[cfg(all(
@@ -445,14 +461,28 @@ fn list_samples(
     let mut times: Vec<_> = times.chain([0.25, 0.5, 0.75, 1.]).collect();
     times.sort_unstable_by(f64::total_cmp);
     times.dedup_by(|a, b| *a as f32 == *b as f32);
+    let tilt = tilt_about_x(anim);
     rests
         .into_iter()
         .map(|text| {
-            let rest = TransformList::parse(&text)?;
+            let rest = TransformList::parse_box(&text)?;
             let samples = times
                 .iter()
                 .map(|&time| {
-                    let [a, b, c, d, x, y] = track.transform(time, &rest)?.matrix();
+                    let list = track.transform(time, &rest)?;
+                    let [a, b, c, d, x, y] = match tilt {
+                        None => list.matrix(),
+                        Some(about_x) => {
+                            let (degrees, inverse) = match list.tilt() {
+                                Some(t) => (t.degrees, t.inverse_distance()),
+                                None if list.0.is_empty() => (0., 0.),
+                                // The box's own list names other functions than its keyframes.
+                                None => return None,
+                            };
+                            let about_x = f32::from(u8::from(about_x));
+                            [degrees, inverse, about_x, 0., 0., 0.]
+                        }
+                    };
                     let sample = [time as f32, a, b, c, d, x, y];
                     sample
                         .iter()
@@ -591,6 +621,8 @@ pub fn parse_tracks(
             #[cfg(any(not(exact_core_product), exact_box_transforms))]
             transforms,
             #[cfg(any(not(exact_core_product), exact_box_transforms))]
+            tilts: tilt_about_x(&anim).is_some(),
+            #[cfg(any(not(exact_core_product), exact_box_transforms))]
             transform_stops: anim
                 .keyframes
                 .0
@@ -688,6 +720,43 @@ component App:
                 );
             }
         }
+    }
+
+    #[test]
+    #[cfg(not(exact_core_product))]
+    fn a_tilt_is_sampled_as_an_angle_and_an_inverse_distance() {
+        let tilts = |css: &str| {
+            let mut builder = exact_plan::builder::PlanBuilder::new(1, 1);
+            builder.keyframes("lean", css);
+            let plan = builder.finish().unwrap();
+            let text = exact_plan::Value::str("lean 1s linear");
+            let Some(crate::Declaration::KeyframeAnims(list)) =
+                parse_keyframe_animation(&plan, false, &text)
+            else {
+                panic!("refused {css}");
+            };
+            let entry = list.entries()[0].clone();
+            assert!(entry.tilts);
+            move |t: f32| {
+                let samples = entry.samples(None);
+                let sample = samples.iter().find(|s| s[0] == t.to_bits()).unwrap();
+                let [_, degrees, inverse, about_x, ..] = sample.map(f32::from_bits);
+                [degrees, 1. / inverse, about_x]
+            }
+        };
+        let lean = tilts(
+            "from { transform: perspective(800px) rotateY(-6deg) } \
+             to { transform: perspective(400px) rotateY(6deg) }",
+        );
+        assert_eq!(lean(0.), [-6., 800., 0.]);
+        // The matrix of a perspective holds the inverse of its distance.
+        let [degrees, distance, _] = lean(0.5);
+        assert!(degrees == 0. && (distance - 1600. / 3.).abs() < 0.01);
+        // `none` is the same turn at rest, seen from infinitely far.
+        let fold = tilts("from { transform: none } to { transform: rotateX(90deg) }");
+        assert_eq!(fold(0.5), [45., f32::INFINITY, 1.]);
+        let other = "from { transform: rotateX(1deg) } to { transform: rotateY(1deg) }";
+        assert!(Keyframes::parse(other).is_err());
     }
 
     #[test]

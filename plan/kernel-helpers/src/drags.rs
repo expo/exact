@@ -1,10 +1,14 @@
 //! What a drag timeline needs on every host that plays one (LLP 1057.003 D1).
 use exact_core_plan::{
-    closed_string_words, node_bindings, presentation::may_drag_along, BindingKey,
+    closed_string_words, named_animations, node_bindings,
+    presentation::{gesture_moves, may_drag_along},
+    BindingKey,
 };
-use exact_kernel_style::timeline::{self, AnimationRange, Axis, DragTimeline};
+use exact_kernel_style::timeline::{self, AnimationRanges, Axis, DragTimeline};
 use exact_kernel_style::{PropId, StyleId};
+use exact_motion::Property;
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 /// One reason that an element cannot name or follow a drag.
@@ -12,7 +16,7 @@ pub struct Refusal {
     pub node: NodesId,
     /// The end of the diagnostic key, after `host.<name>.`.
     pub key: &'static str,
-    pub message: &'static str,
+    pub message: Cow<'static, str>,
     pub hint: &'static str,
 }
 
@@ -31,13 +35,18 @@ fn all_words(plan: &Plan, b: &BindingsRow, mut test: impl FnMut(&str) -> bool) -
     closed && any && all
 }
 
+/// The timeline that a value names. A list repeats one.
+fn named(value: &str) -> Option<&str> {
+    let words = |c: char| c.is_ascii_whitespace() || c == ',';
+    (value.trim_ascii().split(words).next()).filter(|name| name.starts_with("--"))
+}
+
 /// The timelines that a style of one element names. `none` names nothing.
 fn names(plan: &Plan, node: &NodesRow, id: StyleId) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     if let Some(b) = last_style(plan, node, id) {
         all_words(plan, &b, |value| {
-            let name = value.split_ascii_whitespace().next();
-            names.extend(name.filter(|n| n.starts_with("--")).map(str::to_owned));
+            names.extend(named(value).map(str::to_owned));
             true
         });
     }
@@ -80,9 +89,35 @@ pub fn uses_knee_range(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         b.is_style(StyleId::AnimationRange)
             && !all_words(plan, &b, |s| {
-                AnimationRange::parse(s).is_none_or(|r| r.knee().is_none())
+                AnimationRanges::parse(s)
+                    .is_none_or(|ranges| ranges.list().iter().all(|r| r.knee().is_none()))
             })
     })
+}
+
+/// How many ranges the web page tells apart: 1 while the animations of each element share one,
+/// else the length of the longest `animation` list.
+pub fn range_count(plan: &Plan) -> usize {
+    timeline::link();
+    let style = |id| plan.bindings.iter().filter(move |b| b.is_style(id));
+    let listed = style(StyleId::AnimationRange).any(|b| {
+        !all_words(plan, &b, |s| {
+            AnimationRanges::parse(s).is_none_or(|ranges| ranges.list().len() == 1)
+        })
+    });
+    if !listed {
+        return 1;
+    }
+    let mut count = 1;
+    for b in style(StyleId::Animation) {
+        let closed = closed_string_words(plan, &b, |text| {
+            count = count.max(named_animations(plan, text).map_or(1, |list| list.0.len()));
+        });
+        if !closed {
+            return exact_motion::MAX_ANIMATIONS;
+        }
+    }
+    count
 }
 
 /// A template can spell a range name even when an offset comes from live state.
@@ -111,11 +146,50 @@ fn swipe_names(plan: &Plan, dragged: &BTreeSet<String>) -> BTreeSet<String> {
     swipes
 }
 
+/// The property that both the gesture of an element and an animation on its own drag set.
+fn contested(plan: &Plan, node: &NodesRow) -> Option<Property> {
+    let moves = gesture_moves(plan, node);
+    let animation = last_style(plan, node, StyleId::Animation)?;
+    let mut both = None;
+    let closed = closed_string_words(plan, &animation, |text| {
+        let list = named_animations(plan, text).unwrap_or_default();
+        let sets = list.0.iter().flat_map(|a| a.keyframes.properties());
+        both = both.or(sets.into_iter().find(|p| moves.contains(p)));
+    });
+    // An animation that the app computes can set any property.
+    both.or_else(|| moves.first().copied().filter(|_| !closed))
+}
+
+/// Who sets the look of an element that a gesture moves.
+#[derive(Clone, Copy, PartialEq)]
+enum Dragged {
+    /// The gesture alone.
+    Gesture,
+    /// The gesture, and animations of what it leaves.
+    Shared,
+}
+
+/// A browser composes the gesture's properties with animations of the others.
+pub fn web_refusals(plan: &Plan) -> Vec<Refusal> {
+    check_sources(
+        plan,
+        |_, node, x| may_drag_along(plan, node, x),
+        Dragged::Shared,
+        MOVES,
+    )
+}
+
 /// Each element that names a drag it does not make, or follows one it cannot.
 pub fn refusals(plan: &Plan) -> Vec<Refusal> {
-    check_sources(plan, |_, node, x| may_drag_along(plan, node, x),
-        "Put `-exact-drag-timeline` on the element that its own `gesture` moves, such as `gesture=\"swipe(right)\"` with `-exact-drag-timeline=\"--name x\"`. A swipe moves along `x`, and `detents(translate, …)` along `y`. Use it without `scroll-timeline`, `transformDragFor` or `heightDragFor` on it.")
+    check_sources(
+        plan,
+        |_, node, x| may_drag_along(plan, node, x),
+        Dragged::Gesture,
+        MOVES,
+    )
 }
+
+const MOVES: &str = "Put `-exact-drag-timeline` on the element that its own `gesture` moves, such as `gesture=\"swipe(right)\"` with `-exact-drag-timeline=\"--name x\"`. A swipe moves along `x`, and `detents(translate, …)` along `y`. Use it without `scroll-timeline`, `transformDragFor` or `heightDragFor` on it.";
 
 /// UIKit also moves an ancestor through a separate photo handle.
 pub fn uikit_refusals(plan: &Plan) -> Vec<Refusal> {
@@ -132,6 +206,7 @@ pub fn uikit_refusals(plan: &Plan) -> Vec<Refusal> {
     check_sources(
         plan,
         |id, node, x| may_drag_along(plan, node, x) || targets.contains(&id),
+        Dragged::Shared,
         r#"Put `-exact-drag-timeline` on the element moved by its own `gesture` or by a descendant's `transformDragFor`. Use `x` for a swipe and `y` for vertical detents. Keep the timeline off the handle and the scroller."#,
     )
 }
@@ -141,6 +216,7 @@ pub fn appkit_refusals(plan: &Plan) -> Vec<Refusal> {
     check_sources(
         plan,
         |_, node, x| x && exact_core_plan::presentation::may_swipe(plan, node),
+        Dragged::Shared,
         r#"On macOS, put `-exact-drag-timeline="--name x"` on a box that moves with `gesture="swipe(right)"`."#,
     )
 }
@@ -148,6 +224,7 @@ pub fn appkit_refusals(plan: &Plan) -> Vec<Refusal> {
 fn check_sources(
     plan: &Plan,
     moves: impl Fn(NodesId, &NodesRow, bool) -> bool,
+    look: Dragged,
     hint: &'static str,
 ) -> Vec<Refusal> {
     let dragged = dragged(plan);
@@ -160,7 +237,7 @@ fn check_sources(
     let scrolled = all_names(plan, StyleId::ScrollTimelineName);
     let viewed = all_names(plan, StyleId::ViewTimelineName);
     for (i, node) in plan.nodes.iter().enumerate() {
-        let mut refuse = |key, message, hint| {
+        let mut refuse = |key, message: Cow<'static, str>, hint| {
             let node = NodesId(i as u32);
             out.push(Refusal {
                 node,
@@ -173,32 +250,45 @@ fn check_sources(
         if !drag.is_empty() && !moves_source(plan, &node, |x| moves(NodesId(i as u32), &node, x)) {
             refuse(
                 "drag-timeline",
-                "No gesture on this element moves it along the axis of its drag timeline, so the timeline would stand still",
+                "No gesture on this element moves it along the axis of its drag timeline, so the timeline would stand still".into(),
                 hint,
             );
         }
         if !drag.is_disjoint(&scrolled) || !drag.is_disjoint(&viewed) {
             refuse(
                 "drag-timeline-name",
-                "A drag timeline has the same name as a scroll or view timeline",
+                "A drag timeline has the same name as a scroll or view timeline".into(),
                 "Give the timelines distinct names and use the matching one in each `animation-timeline`.",
             );
         }
         let follows = names(plan, &node, StyleId::AnimationTimeline);
         if !follows.is_disjoint(&drag) {
-            refuse(
-                "drag-timeline-self",
-                "An element cannot animate on its own drag, because its gesture already sets its transform and opacity",
-                "Move the animation to an element inside the one that is dragged.",
-            );
+            if look == Dragged::Gesture {
+                refuse(
+                    "drag-timeline-self",
+                    "On this platform an element cannot animate on its own drag".into(),
+                    "Move the animation, with the background and the content, to a `box` inside the one that is dragged. The web, iOS and macOS also play it on the dragged element.",
+                );
+            } else if let Some(property) = contested(plan, &node) {
+                let name = property.name();
+                refuse(
+                    "drag-timeline-self",
+                    format!("The gesture of this element sets `{name}`, so an animation on its own drag cannot").into(),
+                    "Animate a property that the gesture leaves, such as `rotate`, `transform` or `opacity` under a swipe, or move the animation to an element inside the one that is dragged.",
+                );
+            }
         }
         let mut knee = false;
         let valid = last_style(plan, &node, StyleId::AnimationRange).is_some_and(|b| {
             let mut valid = true;
             let closed = all_words(plan, &b, |text| {
-                valid &= AnimationRange::parse(text).is_some_and(|range| {
-                    knee |= range.knee().is_some();
-                    range.lengths().is_some() || range.knee().is_some()
+                valid &= AnimationRanges::parse(text).is_some_and(|ranges| {
+                    let knees = ranges.list().iter().filter(|r| r.knee().is_some()).count();
+                    knee |= knees > 0;
+                    match knees {
+                        0 => ranges.list().iter().all(|r| r.lengths().is_some()),
+                        knees => knees == ranges.list().len(),
+                    }
                 });
                 true
             });
@@ -208,12 +298,15 @@ fn check_sources(
             closed && valid
         });
         if knee
-            && !last_style(plan, &node, StyleId::AnimationTimeline)
-                .is_some_and(|b| all_words(plan, &b, |name| swipes.contains(name.trim())))
+            && !last_style(plan, &node, StyleId::AnimationTimeline).is_some_and(|b| {
+                all_words(plan, &b, |v| {
+                    named(v).is_some_and(|name| swipes.contains(name))
+                })
+            })
         {
             refuse(
                 "drag-timeline-range",
-                "The `knee` range needs a drag timeline on a swipe",
+                "The `knee` range needs a drag timeline on a swipe".into(),
                 r#"Name the swipe with `-exact-drag-timeline="--grade x"` and set `animation-timeline="--grade"`, or use two lengths."#,
             );
         } else if !valid
@@ -223,8 +316,8 @@ fn check_sources(
         {
             refuse(
                 "drag-timeline-range",
-                "An animation on a drag timeline needs an `animation-range` of two lengths or two `knee` percentages",
-                "Give the animated element two lengths, such as `animation-range=\"0px 64px\"`. Only a swipe accepts percentages of its `knee`.",
+                "An animation on a drag timeline needs an `animation-range` of two lengths or two `knee` percentages".into(),
+                "Give the animated element two lengths, such as `animation-range=\"0px 64px\"`. Only a swipe accepts percentages of its `knee`, and a list of ranges uses one of the two units.",
             );
         }
     }

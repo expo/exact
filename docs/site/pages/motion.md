@@ -773,13 +773,73 @@ component App:
 - For a drag, write the whole range as a literal or choose between literals. Every value of `animation-timeline` for a `knee` range must name a swipe. The check refuses a choice between a swipe and `auto` or `none`. It also refuses `knee` on a scroll or view timeline even when you interpolate the offset. A drag has no total length, so the check refuses bare percentages.
 - With `knee=25%` on a 400-point card, the right mark reaches half opacity at 50 points and full opacity at 100. The swipe uses the width at pointer down. If the card narrows to 300 points before the first movement, dragging 80 points still gives 80% opacity and releasing there commits nothing. The next swipe reaches full opacity and commits at 75 points.
 - Put the style on the element that moves along the named axis. On iOS, if a separate handle uses `transformDragFor="photo"`, put the timeline on the ancestor with `id="photo"`. Otherwise give the element its own `gesture`. A `swipe` drives a timeline along `x` even with `follow=both`, `detents(translate, ...)` along `y` and `photo-transform` along both. The check refuses the style on any other element, such as one that only takes a `tap` or `long-press`, on a drag handle for another element and beside `scroll-timeline`.
-- Animate an element inside or outside the dragged one, not the dragged one itself, because its gesture already sets its `translate`, `scale`, `rotate` and `opacity`. To fade the whole card, put its look and the animation on a `box` inside it.
+- On the web, iOS and macOS, the dragged element can also [animate on its own drag](#turn-a-card-as-it-moves). Android and Linux refuse that, so there put the card's look and the animation on a `box` inside it.
 - Give a drag timeline a different name from any `scroll-timeline` or `view-timeline`. The check refuses a shared name anywhere in the app.
 - An element outside the card can use the name if a parent of both has `timeline-scope="--grade"`.
 - With Reduce Motion on, the animation still follows the finger, as the card does.
 - On Linux, a swiped card returns to its place at once when the finger lifts, and the animation returns with it. With `follow=both` both spring back together.
 - On macOS the timeline follows a horizontal swipe. Give the name an explicit `x` axis, as in `--grade x`. If the app changes the knee or `cancel-press` while the card returns, the next mouse down picks it up where it is and uses the new settings.
 - Windows refuses `-exact-drag-timeline`.
+
+#### Turn a card as it moves
+
+On the web, iOS and macOS, a swiped card can turn and tilt with its own drag. This one turns by up to 18 degrees and its far edge recedes as it moves to either side. "Good" or "Again" fades in on the way to the threshold, and the buttons fade out in the first fifth of it. Release the card short of the threshold and everything returns with it.
+
+```contract
+keyframes shown:
+  from opacity=0
+  to opacity=1
+
+keyframes hidden:
+  from opacity=1
+  to opacity=0
+
+keyframes lean:
+  0% rotate="-18deg" transform="perspective(800px) rotateY(-5.625deg)" scale=1.01
+  50% rotate="0deg" transform="perspective(800px) rotateY(0deg)" scale=1
+  100% rotate="18deg" transform="perspective(800px) rotateY(5.625deg)" scale=1.01
+
+style Card:
+  animation="lean 1s linear both"
+  animation-timeline="--grade"
+  animation-range="knee -400% knee 400%"
+  @media (prefers-reduced-motion: reduce):
+    animation="none"
+
+style Mark:
+  animation="shown 1s linear both"
+  animation-timeline="--grade"
+
+style Actions:
+  animation="hidden 1s linear forwards, hidden 1s linear forwards"
+  animation-timeline="--grade, --grade"
+  animation-range="knee 0% knee 20%, knee 0% knee -20%"
+
+component App:
+  state result = "Swipe the card"
+  state taps = 0
+  action grade(value: string):
+    result = value
+  action listen:
+    taps = taps + 1
+  view:
+    column padding=20 gap=16:
+      box testId="card" class=Card width=360 height=480 background-color="#1d3557" border-radius=24 z-index=1 gesture="swipe(both, knee=25%, follow=both, cancel-press=knee, haptic=both)" swiperight=grade("Good") swipeleft=grade("Again") -exact-drag-timeline="--grade x":
+        column gap=24 padding=24:
+          text "serendipity" color="white" font-size=32
+          text "Good" testId="good" class=Mark color="#8be28b" animation-range="knee 0% knee 100%"
+          text "Again" testId="again" class=Mark color="#ff8b8b" animation-range="knee 0% knee -100%"
+          row testId="actions" class=Actions gap=12:
+            button "Listen" testId="listen" press=listen appearance="none" padding=20 color="white" background-color="#457b9d"
+      text `${result}. Listened: ${taps}` testId="result"
+```
+
+- A `swipe` sets only the card's `translate`, even with `follow=both`. The animation can set `rotate`, `scale`, `opacity` and `transform`. The check refuses a keyframe for a property that the gesture sets, and names the property.
+- A knee of 25% makes the card's whole width 400% of the knee. At 90 points to the right, this 360-point card has turned 4.5 degrees. `scale=1.01` at both ends makes up for the edge that recedes.
+- In `keyframes`, a `transform` tilt is one `rotateX()` or `rotateY()`, with an optional `perspective()` before it. Every keyframe turns about the same axis, and all of them or none have `perspective()`. `none` stands for the card at rest. The web, iOS and macOS play these keyframes. Android, Linux and Windows refuse them.
+- `Actions` has two animations, one for each direction, and `animation-range` lists a range for each. As in CSS, a shorter list repeats, and where two animations set the same property, the later one wins while it has an effect. Use `forwards` here. With `both`, the second animation would also hold its first keyframe during a drag to the right, and the buttons would stay visible. All ranges of a list use `knee` or all use lengths, and all follow one timeline. Android and Linux play such lists on an element inside the card. Windows refuses every drag timeline.
+- A control that its drag has faded to opacity 0 takes no press when the finger or mouse lifts there. This holds on the web, iOS, macOS and Android. On Linux a swipe takes the press when it begins, or at the knee with `cancel-press=knee`.
+- The `@media (prefers-reduced-motion: reduce)` block leaves out the turn and the tilt for a person who asks for less motion. The card still follows the finger, the labels and buttons still fade, and the threshold stays where it was. Without the block the card turns for everyone.
 
 ### Clocks that no host plays yet
 
@@ -1618,8 +1678,8 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `host.macos.drag-timeline` | macOS | Give a box with a `swipe` gesture an `x` timeline, such as `-exact-drag-timeline="--grade x"`. |
 | `host.ios.drag-timeline` | iOS | Neither the element’s own `gesture` nor a descendant’s `transformDragFor` moves it along the axis of its `-exact-drag-timeline`, or the element also has `scroll-timeline`, `transformDragFor` or `heightDragFor`. |
 | `host.ios.drag-timeline-name`, `host.macos.drag-timeline-name` | iOS, macOS | A drag uses the same timeline name as a `scroll-timeline` or a `view-timeline`. Give each timeline its own name. |
-| `host.ios.drag-timeline-range`, `host.macos.drag-timeline-range` | iOS, macOS | Use two lengths such as `0px 64px` for a drag, or two named percentages such as `knee 0% knee 100%` for a swipe. |
-| `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation follows its own drag. Put the animation on an element inside it, or outside it with `timeline-scope`. |
+| `host.ios.drag-timeline-range`, `host.macos.drag-timeline-range` | iOS, macOS | Use two lengths such as `0px 64px` for a drag, or two named percentages such as `knee 0% knee 100%` for a swipe. Use one of the two units for a whole list. |
+| `host.ios.drag-timeline-self`, `host.macos.drag-timeline-self` | iOS, macOS | An element's animation on its own drag sets a property that its gesture sets, such as `translate` under a `swipe`. Put that animation on an element inside it. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |
 | `command.motion.then` | iOS and macOS apps with a `collection`, and iOS apps with a `canvas` drawer | `motion("card", then=advance)`. |
 | `value.style.layout_transition` | Android | A layout transition on a `scroll`, a box whose `overflow` scrolls, a field, a video, a native view, a `dialog`, a popover or a `button` with children. |

@@ -136,7 +136,7 @@ fn keyframes_that_follow_a_drag_leave_the_timing_of_its_source() {
         knee: false,
         source: Some(8),
         horizontal: true,
-        range: [0., 100.],
+        ranges: [[0., 100.]].into(),
     };
     s.follow(9, Some(follow));
     s.sample_transform(9, 0.);

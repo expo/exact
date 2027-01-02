@@ -88,6 +88,26 @@ pub fn may_drag_along(p: &Plan, node: &NodesRow, x: bool) -> bool {
         })
 }
 
+/// The properties by which the gesture of an element moves it. A gesture that reads a value can
+/// be any.
+#[cfg(any(not(exact_core_product), exact_core_dynamic))]
+pub fn gesture_moves(p: &Plan, node: &NodesRow) -> Vec<Property> {
+    use exact_motion::gesture::{GestureClause, GestureProgram};
+    use Property::{Opacity, Rotate, Scale, Translate};
+    let Some(dsl) = known_gesture(p, node) else {
+        return vec![Translate, Scale, Rotate, Opacity];
+    };
+    let programs = dsl.clauses.iter().filter_map(|clause| match clause {
+        GestureClause::Program(program) => Some(program),
+        GestureClause::Recognizer { .. } => None,
+    });
+    (programs.flat_map(|program| match program {
+        GestureProgram::Single(program) => vec![program.property],
+        GestureProgram::TransformPair(_) => vec![Translate, Scale],
+    }))
+    .collect()
+}
+
 #[cfg(any(not(exact_core_product), exact_core_dynamic))]
 fn known_gesture(p: &Plan, node: &NodesRow) -> Option<exact_motion::gesture::GestureDsl> {
     let spec = node_bindings(p, node)

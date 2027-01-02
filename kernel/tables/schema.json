@@ -4550,13 +4550,13 @@
       "field": "animation_timeline",
       "rare": true,
       "codec": "animation-timeline",
-      "_comment": "@ref LLP 1057.003 D1, D5: CSS `animation-timeline`, `auto | <dashed-ident> | scroll([nearest | root | self] || <axis>) | view(<axis> || <inset>{1,2})` (one value for all the node's animations; a list is refused): the node's animations are held at the named or anonymous timeline's progress (a scroll, view or drag timeline), never played on the clock. @ref LLP 1055.002 D2: a fifth value, `-exact-clock(<ident>)`, keeps them on the clock from a start every animation on that clock timeline shares, a deviation LLP 1001 declares."
+      "_comment": "@ref LLP 1057.003 D1, D5: CSS `animation-timeline`, `auto | <dashed-ident> | scroll([nearest | root | self] || <axis>) | view(<axis> || <inset>{1,2})` (one timeline for all the node's animations, which a list can only repeat): the node's animations are held at the named or anonymous timeline's progress (a scroll, view or drag timeline), never played on the clock. @ref LLP 1055.002 D2: a fifth value, `-exact-clock(<ident>)`, keeps them on the clock from a start every animation on that clock timeline shares, a deviation LLP 1001 declares."
     },
     {
       "bit": 149,
       "field": "animation_range",
       "codec": "animation-range",
-      "_comment": "@ref LLP 1057.003 D1, D5: CSS `animation-range`, each end `normal | <length-percentage> | <timeline-range-name> <length-percentage>?` (one pair; a list is refused): where on the timeline the animations run 0% to 100%. A drag takes two lengths. A swipe also takes two signed percentages of its named `knee` range.",
+      "_comment": "@ref LLP 1057.003 D1, D5: CSS `animation-range`, each end `normal | <length-percentage> | <timeline-range-name> <length-percentage>?` (a comma-separated list, one for each of the node's animations, repeated when it is shorter): where on the timeline each animation runs 0% to 100%. A drag takes two lengths. A swipe also takes two signed percentages of its named `knee` range.",
       "cold": true
     },
     {

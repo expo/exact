@@ -54,10 +54,11 @@ pub struct TimelineStyle {
     pub scope: Box<[u32]>,
     /// The one that its animation follows, or 0.
     pub consumer: u32,
-    /// Whether both ends are percentages of the swipe threshold.
+    /// Whether the ends are percentages of the swipe threshold.
     pub knee: bool,
-    /// The distances in pixels or knee percentages at which the animation starts and ends.
-    pub range: [f32; 2],
+    /// The distances in pixels or knee percentages at which each animation starts and ends. A
+    /// list shorter than the animations repeats.
+    pub ranges: Box<[[f32; 2]]>,
 }
 
 impl TimelineStyle {
@@ -172,10 +173,11 @@ pub(super) fn read<const DATA: bool, const SELECT: u32>(
             horizontal: t.horizontal,
             scope: t.scope.into(),
             consumer: t.consumer,
-            knee: t
-                .range
-                .is_some_and(|(_, mask)| mask == exact_scene::motion::KNEE_MASK),
-            range: t.range.unwrap_or_default().0,
+            knee: (t.ranges.iter()).any(|&(_, mask)| mask == exact_scene::motion::KNEE_MASK),
+            ranges: match t.ranges {
+                [] => [[0.; 2]].into(),
+                ranges => (ranges.iter().map(|(ends, _)| ends.map(f32::from_bits))).collect(),
+            },
         })
     });
     let origin = paint.and_then(|p| p.scale_origin).unwrap_or_default();

@@ -24,13 +24,17 @@ private let scaleAxes: [String: CAValueFunctionName] = [
 
   // Additive transforms would sum. Keep every clock but play only the last writer.
   struct Channels {
-    var opacity, rotate, scale, translate, background: Int?
+    var opacity, rotate, scale, translate, background, list: Int?
 
-    init(_ specs: [MotionAnimSpec], atTurn: Bool = false) {
+    /// `shows` tells whether an animation that a timeline holds is in effect.
+    init(
+      _ specs: [MotionAnimSpec], atTurn: Bool = false, shows: (Int) -> Bool = { _ in true }
+    ) {
       // A filling entrance already shows. Among equal waits the last declaration wins.
       func wait(_ i: Int) -> Float { specs[i].fillsBefore ? 0 : max(0, specs[i].delayMs) }
-      for i in specs.indices {
+      for i in specs.indices where shows(i) {
         let spec = specs[i]
+        if !spec.transforms.isEmpty { list = i }
         func wins(_ previous: Int?) -> Bool {
           !atTurn || previous.map { wait(i) <= wait($0) } != false
         }
@@ -86,6 +90,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     #endif
     /// The track whose translation a timeline gives the view itself.
     var moves: Int? = nil
+    /// Whether a timeline holds the view at no opacity.
+    var faded = false
 
     func clear(keepingReturn: Bool = false) {
       clear(layer)
@@ -282,6 +288,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       #endif
     }
   }
+
+  fileprivate func faded(_ id: UInt32) -> Bool { states[id]?.faded == true }
 
   fileprivate func hasFill(_ id: UInt32) -> Bool { states[id]?.fill != nil }
 
@@ -544,7 +552,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
         if !specs[i].infinite { observe($0, i) }
       }
     }
-    if let i = specs.lastIndex(where: { !$0.transforms.isEmpty }) {
+    if let i = writers.list {
       let spec = specs[i]
       let pause = clocks?[i].pause
       let elapsed = pause ?? clocks.map { now - $0[i].start } ?? 0

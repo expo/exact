@@ -4,8 +4,8 @@
 
 use crate::style::Dimension;
 pub use exact_svg_parse::transform::{
-    apply, invert, is_identity, mul, rotate, scale, translate, Affine, TransformFn, TransformList,
-    IDENTITY,
+    apply, invert, is_identity, mul, rotate, scale, translate, Affine, Tilt, TransformFn,
+    TransformList, IDENTITY,
 };
 
 /// CSS `transform-origin`: two positions (a third, `z`, must be zero).

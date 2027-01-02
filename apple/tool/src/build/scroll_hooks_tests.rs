@@ -140,11 +140,19 @@ component App:
         let moved = moved.replace("--grade x", &format!("--grade {axis}"));
         assert_eq!(refused(&moved), "", "{gesture}");
     }
-    let own = without(
+    let own = source.replace(
         " -exact-drag",
         r#" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px" -exact-drag"#,
     );
-    assert!(own.contains("on its own drag"), "{own}");
+    assert_eq!(refused(&own), "");
+    for (gesture, sets, name) in [
+        ("swipe(right)", "translate=\"9px 0\"", "translate"),
+        ("photo-transform()", "scale=2", "scale"),
+    ] {
+        let own = own.replace("swipe(right)", gesture);
+        let error = refused(&own.replace("opacity=1", sets));
+        assert!(error.contains(&format!("sets `{name}`")), "{error}");
+    }
     // A scroller elsewhere takes the same name.
     let shared = source.replace(
         "  view:\n",

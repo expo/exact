@@ -18,7 +18,7 @@ type BeginTransformHold =
     fn(&mut Engine, u64, f64, Option<[Value; 2]>) -> Answer<Option<TransformHold>>;
 type BeginHold = fn(&mut Engine, u64, Property, f64, Option<Value>) -> Answer<Option<HoldStart>>;
 /// A node's `animation-timeline` and range.
-type TimelineBinding = Option<(NamedTimeline, [f64; 2])>;
+type TimelineBinding<'a> = Option<(NamedTimeline, &'a [[f64; 2]])>;
 
 /// The engine's animation entry points.
 pub struct EngineLinks {
@@ -38,7 +38,7 @@ pub struct EngineLinks {
     pub(super) hold_clock_joins: fn(&mut Engine),
     pub(super) join_clocks: fn(&mut Engine),
     pub(super) set_drag_timeline: fn(&mut Engine, u64, Option<bool>),
-    pub(super) set_animation_timeline: fn(&mut Engine, u64, TimelineBinding),
+    pub(super) set_animation_timeline: fn(&mut Engine, u64, TimelineBinding<'_>),
     pub(super) set_scroll_offset: fn(&mut Engine, u64, f64, f64),
     pub(super) seek_timelines: fn(&mut Engine),
     pub(super) play_transition: fn(&mut Engine, u64, Property) -> Option<PlayedTransition>,

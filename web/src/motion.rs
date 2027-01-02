@@ -213,6 +213,8 @@ pub(crate) struct Motion {
     /// The names of the drag timelines.
     pub(crate) drags: BTreeSet<String>,
     pub(crate) knee_range: bool,
+    /// How many ranges the page tells apart on one element.
+    drag_ranges: usize,
     swipe_haptic: bool,
     retune: bool,
 }
@@ -517,7 +519,8 @@ impl Motion {
         }
         motion.drags = contract::drags::dragged(plan);
         motion.knee_range = !motion.drags.is_empty() && contract::drags::uses_knee_range(plan);
-        for r in contract::drags::refusals(plan) {
+        motion.drag_ranges = contract::drags::range_count(plan);
+        for r in contract::drags::web_refusals(plan) {
             let site = format!("node:{}", r.node.0);
             let refusal = diagnostic::refusal(diagnostic::STATIC, r.message, r.hint);
             census.record_refusal(site.clone(), refusal.actual(site));
@@ -932,7 +935,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         plan.facts
             .part_rules
             .borrow_mut()
-            .insert(drags::RESET.into());
+            .insert(drags::reset(plan));
     }
     let own = pick(
         plan.facts.motion.reorder && plan.facts.route_options.embedded,

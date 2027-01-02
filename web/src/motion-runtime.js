@@ -1201,6 +1201,20 @@ export async function mountMotion(root, options = {}) {
       });
     }
   }
+  // A control that its drag has faded out takes no press, as UIKit hits no view without opacity.
+  // A click from the keyboard has no detail, and passes.
+  function faded(event) {
+    if (!event.isTrusted || !event.detail) return;
+    for (let el = event.target; el && el !== root; el = el.parentElement) {
+      const style = getComputedStyle(el);
+      if (style.opacity === '0' && style.getPropertyValue('--exact-run').trim() === 'paused') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+    }
+  }
+  root?.addEventListener?.('click', faded, true);
   // A view update can write the whole style, and with it remove the distance or change a name.
   function styled(el) {
     const scope = scopes.get(el), drag = drags.get(el);
@@ -1257,6 +1271,7 @@ export async function mountMotion(root, options = {}) {
     closed = true;
     observer?.disconnect();
     /*drag{*/cancelAnimationFrame(frame);
+    root?.removeEventListener?.('click', faded, true);
     /*}else{*//*}drag*/    /*order{*/order?.();/*}else{*//*}order*/
     for (const el of records.keys()) retire(el);
     mo.close();

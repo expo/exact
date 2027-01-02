@@ -148,7 +148,54 @@ impl RangeEdge {
     };
 }
 
-/// `animation-range`: where on the timeline the animations run from 0% to
+/// `animation-range`: one range for each of the node's animations. A list shorter than
+/// `animation` repeats, as every list of CSS Animations does. `normal` alone is no item.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AnimationRanges(Box<[AnimationRange]>);
+
+impl AnimationRanges {
+    /// A comma-separated list of at most as many ranges as a node can have animations.
+    /// Returns `None` while unlinked.
+    pub fn parse(css: &str) -> Option<Self> {
+        (super::LINKED.get()?.range)(css)
+    }
+
+    pub(super) fn parse_text(css: &str) -> Option<Self> {
+        let mut ranges = Vec::new();
+        for item in css.split(',') {
+            if ranges.len() == exact_motion::MAX_ANIMATIONS {
+                return None;
+            }
+            ranges.push(AnimationRange::parse_text(item)?);
+        }
+        // Equal ranges repeat to the same list as one of them.
+        if ranges[1..].iter().all(|range| *range == ranges[0]) {
+            ranges.truncate(usize::from(ranges[0].0.is_some()));
+        }
+        Some(Self(ranges.into()))
+    }
+
+    /// The ranges, at least one.
+    pub fn list(&self) -> &[AnimationRange] {
+        match &*self.0 {
+            [] => &[AnimationRange(None)],
+            list => list,
+        }
+    }
+
+    /// The declaration's value.
+    pub fn css(&self) -> String {
+        let list: Vec<_> = self.list().iter().map(AnimationRange::css).collect();
+        list.join(", ")
+    }
+
+    /// Whether every number in it is finite.
+    pub fn is_finite(&self) -> bool {
+        self.0.iter().all(AnimationRange::is_finite)
+    }
+}
+
+/// One `animation-range`: where on the timeline an animation runs from 0% to
 /// 100%; `None` is `normal` at both ends.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AnimationRange(pub Option<[RangeEdge; 2]>);
@@ -157,12 +204,8 @@ impl AnimationRange {
     /// `normal`, or one or two ends, each `normal`, a `<length-percentage>`
     /// or a range name with an optional `<length-percentage>` (0% at the
     /// start, 100% at the end); a lone named start ends at its range's 100%.
-    /// Equal ends select a step at that offset. Returns `None` while unlinked.
-    pub fn parse(css: &str) -> Option<Self> {
-        (super::LINKED.get()?.range)(css)
-    }
-
-    pub(super) fn parse_text(css: &str) -> Option<Self> {
+    /// Equal ends select a step at that offset.
+    fn parse_text(css: &str) -> Option<Self> {
         let mut tokens = [""; 4];
         let mut tlen = 0usize;
         for token in css.split_ascii_whitespace() {

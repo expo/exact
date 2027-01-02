@@ -133,6 +133,50 @@ fn an_indicator_fades_under_the_finger_that_swipes_a_card() -> Result<()> {
 }
 
 #[test]
+#[ignore = "turns a swiped card with and without Reduce Motion on an owned simulator"]
+fn a_swiped_card_turns_with_its_own_drag() -> Result<()> {
+    let app = "drag-turn";
+    let source = root().join("apple/tool/tests/gestures/drag-turn/app.contract");
+    let guide = fs::read_to_string(root().join("docs/site/pages/motion.md")).unwrap();
+    assert!(
+        guide.contains(&fs::read_to_string(&source).unwrap()),
+        "the guide shows another card"
+    );
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, app, &source)?;
+    let observer = concat!(
+        include_str!("gestures/Drags.swift"),
+        include_str!("gestures/CardTurn.swift")
+    )
+    .replace("PRODUCT_IDENTIFIER", &product.identifier);
+    let mut device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
+    let result = (|| -> Result<()> {
+        device.install(&product)?;
+        for (reduced, test) in [("false", "testCardTurns"), ("true", "testCardStaysUpright")] {
+            exact_apple_tool::simulator::simctl(&[
+                "spawn",
+                &device.id,
+                "defaults",
+                "write",
+                "com.apple.Accessibility",
+                "ReduceMotionEnabled",
+                "-bool",
+                reduced,
+            ])?;
+            ui::run_xctest(&device, test, &observer)?;
+        }
+        Ok(())
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
 #[ignore = "grades a card with swipe feedback on and off on an owned iOS simulator"]
 fn swipe_feedback_keeps_both_release_actions() -> Result<()> {
     drag_test(

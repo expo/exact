@@ -206,10 +206,9 @@ pub fn denied(row: &str, value: &str) -> Option<String> {
         },
         "transform" => {
             match Transform::parse(v).or_else(|| crate::box_transform::area_transform(v)) {
-                Some(Transform::Tilt { degrees, .. }) => {
-                    (f64::from(degrees).to_radians().cos().abs() < 1e-6)
-                        .then(|| format!("`transform: {v}` collapses its area"))
-                }
+                Some(Transform::Tilt(tilt)) => (f64::from(tilt.degrees).to_radians().cos().abs()
+                    < 1e-6)
+                    .then(|| format!("`transform: {v}` collapses its area")),
                 Some(Transform::Affine(t)) => {
                     let [a, b, c, d, ..] = t.matrix().map(f64::from);
                     let det = a * d - b * c;

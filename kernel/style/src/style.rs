@@ -987,7 +987,7 @@ pub enum RowValue<'a> {
     /// CSS `animation-timeline` (LLP 1057.003).
     AnimationTimeline(&'a crate::timeline::AnimationTimeline),
     /// CSS `animation-range` (LLP 1057.003).
-    AnimationRange(&'a crate::timeline::AnimationRange),
+    AnimationRange(&'a crate::timeline::AnimationRanges),
     /// CSS `timeline-scope` (LLP 1057.003 D4).
     TimelineScope(&'a crate::timeline::TimelineScope),
     /// CSS `scroll-timeline-name` or `view-timeline-name` (LLP 1057.003 D5).

@@ -351,7 +351,7 @@ fn parse_codec(s: &str) -> Codec {
             error: "BadAnimationTimeline",
         },
         "animation-range" => Codec::CssValue {
-            path: "crate::timeline::AnimationRange",
+            path: "crate::timeline::AnimationRanges",
             variant: "AnimationRange",
             error: "BadAnimationRange",
         },

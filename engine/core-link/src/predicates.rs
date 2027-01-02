@@ -22,11 +22,14 @@ pub(crate) fn box_lists(p: &Plan) -> impl Iterator<Item = usize> + '_ {
 }
 
 pub(crate) fn animates_list(p: &Plan) -> bool {
+    keyframe_lists(p, |_| true)
+}
+
+fn keyframe_lists(p: &Plan, has: fn(&exact_motion::transform::TransformList) -> bool) -> bool {
     p.keyframes.iter().any(|rule| {
         let css = p.str(rule.css);
         css.contains("transform")
-            && exact_motion::Keyframes::parse(css)
-                .is_ok_and(|frames| frames.transforms().next().is_some())
+            && exact_motion::Keyframes::parse(css).is_ok_and(|frames| frames.transforms().any(has))
     })
 }
 
@@ -38,6 +41,7 @@ pub fn has_tilt(plan: &Plan, binding: &BindingsRow) -> bool {
 
 pub fn plan_uses_box_tilts(plan: &Plan) -> bool {
     box_lists(plan).any(|i| has_tilt(plan, &plan.binding(exact_plan::BindingsId(i as u32))))
+        || keyframe_lists(plan, |list| list.tilt().is_some())
 }
 
 pub fn plan_uses_box_lists(p: &Plan) -> bool {

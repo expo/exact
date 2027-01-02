@@ -18,7 +18,7 @@
 //!   keeps the animations on the clock and only syncs their starts (LLP
 //!   1055.002); the lookup never sees it.
 //! - `animation-range` on the consumer: where on the timeline its
-//!   animations are at 0% and 100% ([`AnimationRange`]).
+//!   animations are at 0% and 100% ([`AnimationRanges`], one for each animation).
 //! - `timeline-scope: none | all | <dashed-ident>#`: names declared below a
 //!   node, in scope for the node's subtree.
 //!
@@ -46,7 +46,7 @@
 pub mod range;
 pub mod scroll;
 pub use exact_motion::NamedTimeline;
-pub use range::{AnimationRange, Offset, RangeEdge, RangeName};
+pub use range::{AnimationRange, AnimationRanges, Offset, RangeEdge, RangeName};
 pub use scroll::{reads_x, Anonymous, Scroller, TimelineName, ViewTimelineInset};
 
 /// The rows' grammar, once linked ([`link`]).
@@ -60,7 +60,7 @@ static LINKED: std::sync::OnceLock<Grammar> = std::sync::OnceLock::new();
 struct Grammar {
     drag: fn(&str) -> Option<DragTimeline>,
     timeline: fn(&str) -> Option<AnimationTimeline>,
-    range: fn(&str) -> Option<AnimationRange>,
+    range: fn(&str) -> Option<AnimationRanges>,
     scope: fn(&str) -> Option<TimelineScope>,
     name: fn(&str) -> Option<TimelineName>,
     inset: fn(&str) -> Option<ViewTimelineInset>,
@@ -71,7 +71,7 @@ pub fn link() {
     let _ = LINKED.set(Grammar {
         drag: DragTimeline::parse_text,
         timeline: AnimationTimeline::parse_text,
-        range: AnimationRange::parse_text,
+        range: AnimationRanges::parse_text,
         scope: TimelineScope::parse_text,
         name: TimelineName::parse_text,
         inset: ViewTimelineInset::parse_text,
@@ -170,13 +170,21 @@ impl DragTimeline {
 pub struct AnimationTimeline(pub Option<String>);
 
 impl AnimationTimeline {
-    /// `auto`, a `<dashed-ident>` or `-exact-clock(<ident>)`; `None` also while
-    /// unlinked.
+    /// `auto`, a `<dashed-ident>` or `-exact-clock(<ident>)`, or a list that repeats
+    /// one of them; `None` also while unlinked.
     pub fn parse(css: &str) -> Option<Self> {
         (LINKED.get()?.timeline)(css)
     }
 
+    /// All animations of a node follow one timeline, so a list repeats one value.
     fn parse_text(css: &str) -> Option<Self> {
+        let mut list = css.split(',');
+        let timeline = Self::parse_one(list.next()?)?;
+        list.all(|item| Self::parse_one(item).as_ref() == Some(&timeline))
+            .then_some(timeline)
+    }
+
+    fn parse_one(css: &str) -> Option<Self> {
         let t = css.trim();
         if t.eq_ignore_ascii_case("auto") {
             return Some(Self(None));
@@ -278,6 +286,10 @@ impl TimelineScope {
 mod tests {
     use super::*;
 
+    fn one(css: &str) -> AnimationRange {
+        AnimationRanges::parse(css).unwrap().list()[0]
+    }
+
     #[test]
     fn the_rows_round_trip() {
         link();
@@ -314,13 +326,16 @@ mod tests {
         ] {
             assert_eq!(AnimationTimeline::parse(bad), None, "{bad:?}");
         }
-        let r = AnimationRange::parse("0px 300px").unwrap();
+        for same in ["--a, --a", " --a,--a , --a"] {
+            assert_eq!(AnimationTimeline::parse(same).unwrap().css(), "--a");
+        }
+        for mixed in ["--a, --b", "auto, --a", "--a,", ",--a"] {
+            assert_eq!(AnimationTimeline::parse(mixed), None, "{mixed:?}");
+        }
+        let r = AnimationRanges::parse("0px 300px").unwrap();
         assert_eq!(r.css(), "0px 300px");
-        assert_eq!(r.lengths(), Some([0.0, 300.0]));
-        assert_eq!(
-            AnimationRange::parse("10 10").unwrap().lengths(),
-            Some([10., 10.])
-        );
+        assert_eq!(r.list()[0].lengths(), Some([0.0, 300.0]));
+        assert_eq!(one("10 10").lengths(), Some([10., 10.]));
         let s = TimelineScope::parse(" --a,--b ").unwrap();
         assert_eq!(s.css(), "--a, --b");
         assert_eq!(TimelineScope::parse(&s.css()), Some(s));
@@ -415,10 +430,18 @@ mod tests {
             // A unit is ASCII case-insensitive (CSS Values 4 §6).
             ("0PX 300Px", "0px 300px"),
             ("entry 20PX", "entry 20px entry 100%"),
+            (
+                "knee 0% knee 20%,knee 0% knee -20%",
+                "knee 0% knee 20%, knee 0% knee -20%",
+            ),
+            ("normal, entry", "normal, entry 0% entry 100%"),
+            // A repeated range is the list of one.
+            ("10px 20px, 10px 20px", "10px 20px"),
+            ("normal, normal", "normal"),
         ] {
-            let r = AnimationRange::parse(text).unwrap_or_else(|| panic!("{text}"));
+            let r = AnimationRanges::parse(text).unwrap_or_else(|| panic!("{text}"));
             assert_eq!(r.css(), css, "{text}");
-            assert_eq!(AnimationRange::parse(&r.css()), Some(r), "{text}");
+            assert_eq!(AnimationRanges::parse(&r.css()), Some(r), "{text}");
         }
         for bad in [
             "",
@@ -430,17 +453,15 @@ mod tests {
             "knee 0px knee 100%",
             "entry exit cover",
             "1em",
+            "0px 1px,",
+            "0%, 1%, 2%, 3%, 4%, 5%, 6%, 7%, 8%",
         ] {
-            assert_eq!(AnimationRange::parse(bad), None, "{bad:?}");
+            assert_eq!(AnimationRanges::parse(bad), None, "{bad:?}");
         }
-        assert_eq!(AnimationRange::parse("20% 80%").unwrap().lengths(), None);
+        assert_eq!(one("20% 80%").lengths(), None);
         // Placed on a timeline from 100 to 300 whose `exit` runs 250 to 300.
         let named = |n: RangeName| (n == RangeName::Exit).then_some([250.0, 300.0]);
-        let place = |text: &str| {
-            AnimationRange::parse(text)
-                .unwrap()
-                .place([100.0, 300.0], named)
-        };
+        let place = |text: &str| one(text).place([100.0, 300.0], named);
         assert_eq!(place("normal"), [100.0, 300.0]);
         assert_eq!(place("10% 50px"), [120.0, 150.0]);
         assert_eq!(place("exit"), [250.0, 300.0]);
@@ -460,11 +481,7 @@ mod tests {
             RangeName::Entry => Some([100.0, 150.0]),
             _ => None,
         };
-        let place = |text: &str| {
-            AnimationRange::parse(text)
-                .unwrap()
-                .place([100.0, 300.0], named)
-        };
+        let place = |text: &str| one(text).place([100.0, 300.0], named);
         // CSS gives the animation a zero active duration at its start, as
         // Chrome shows: before it, then after it, never between.
         assert_eq!(place("50px 10%"), [150.0, 150.0]);

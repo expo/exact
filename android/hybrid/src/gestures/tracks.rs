@@ -133,6 +133,7 @@ mod tests {
                 easing: WireEasing::Linear,
                 transforms: Vec::new(),
                 transform_stops: 0,
+                tilts: false,
                 stops: vec![stop.clone()],
             })
             .collect();

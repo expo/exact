@@ -565,14 +565,10 @@ fn set(
         return Some(Transform::parse(text).map_or(Declaration::Clear, |list| {
             let matrix = match list {
                 Transform::Affine(list) => BoxMatrix::Affine(list.matrix().map(f32::to_bits)),
-                Transform::Tilt {
-                    about_x,
-                    degrees,
-                    perspective,
-                } => BoxMatrix::Tilt {
-                    about_x,
-                    degrees: degrees.to_bits(),
-                    inverse: perspective.map_or(0., |px| 1. / px.max(1.)).to_bits(),
+                Transform::Tilt(tilt) => BoxMatrix::Tilt {
+                    about_x: tilt.about_x,
+                    degrees: tilt.degrees.to_bits(),
+                    inverse: tilt.inverse_distance().to_bits(),
                 },
             };
             Declaration::TransformList(

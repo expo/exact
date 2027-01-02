@@ -51,7 +51,7 @@ fn names_what_cannot_follow(target: &str) {
             DRAG,
             &format!(r#"{MARK} {}"#, DRAG.replace("right", "both")),
             9,
-            "An element cannot animate on its own drag",
+            "On this platform an element cannot animate on its own drag",
         ),
     ] {
         let [checked, saved] = check(target, card, mark);
@@ -60,6 +60,63 @@ fn names_what_cannot_follow(target: &str) {
         assert_eq!(saved.len(), 1, "{card} {mark}: {saved:?}");
         for error in checked.iter().chain(&saved) {
             assert!(error.message.contains(said), "{}", error.message);
+        }
+    }
+}
+
+#[test]
+fn a_list_gives_each_animation_a_range_of_one_kind() {
+    for target in ["android", "linux"] {
+        let card = DRAG.replace("right, knee=64", "both, knee=25%");
+        let list = |ranges: &str| {
+            format!(r#"animation-timeline="--grade, --grade" animation-range="{ranges}""#)
+        };
+        for ranges in ["knee 0% knee 20%, knee 0% knee -20%", "0px 9px, 0px -9px"] {
+            for errors in check(target, &card, &list(ranges)) {
+                assert!(errors.is_empty(), "{errors:?}");
+            }
+        }
+        for errors in check(target, &card, &list("knee 0% knee 20%, 0px -9px")) {
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(
+                errors[0].message.contains("one of the two units"),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_tilt_in_keyframes_names_the_platforms_that_play_it() {
+    let source = r#"keyframes lean:
+  from transform="perspective(800px) rotateY(-6deg)"
+  to transform="perspective(800px) rotateY(6deg)"
+component App:
+  view:
+    box animation="lean 1s linear both" width=80 height=40
+"#;
+    let path = std::path::Path::new("app.contract");
+    for (target, plays) in [
+        ("web", true),
+        ("ios", true),
+        ("macos", true),
+        ("android", false),
+        ("linux", false),
+        ("windows", false),
+    ] {
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(path, source);
+        let checked = session.check_target(path, Some(target), &mut Default::default());
+        let plan = contract::compile(source).unwrap();
+        let saved = contract::check_plan_target(&plan, target, None, path);
+        for errors in [checked.map(|_| ()), saved] {
+            let errors = errors.err().unwrap_or_default();
+            let said = |e: &contract::CompileError| {
+                e.message
+                    .contains("The web, iOS and macOS play `rotateY()` in `keyframes`")
+            };
+            assert_eq!(errors.is_empty(), plays, "{target}: {errors:?}");
+            assert!(plays || errors.iter().any(said), "{target}: {errors:?}");
         }
     }
 }

@@ -452,6 +452,9 @@ pub(super) fn style_entries<const EMIT: bool>(
                 Declaration::Timeline(t) => {
                     let expr = match t {
                         paint::Timeline::Scope(ids) => format!("Scope(Box::new({ids:?}))"),
+                        paint::Timeline::Range(ranges) => {
+                            format!("Range(Box::new({ranges:?}))")
+                        }
                         t => format!("{t:?}"),
                     };
                     format!("Timeline(exact_core_plan::paint::Timeline::{expr})")

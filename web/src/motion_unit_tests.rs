@@ -201,6 +201,8 @@ fn a_drag_timeline_on_the_web_needs_a_drag_and_a_range_in_pixels() {
     let source = r#"keyframes fade:
   from opacity=0
   to opacity=1
+keyframes slide:
+  to translate="9px 0"
 component App:
   view:
     box gesture="swipe(right)" -exact-drag-timeline="--grade x":
@@ -212,6 +214,14 @@ component App:
         crate::check_source(&request.app.join("app.contract"), &source.replace(from, to))
     };
     assert!(check("", "").is_empty(), "{:?}", check("", ""));
+    // The gesture leaves everything but `translate` to an animation of the card itself.
+    let own =
+        r#"box animation="fade 1s" animation-timeline="--grade" animation-range="0px 9px" gesture"#;
+    assert!(
+        check("box gesture", own).is_empty(),
+        "{:?}",
+        check("box gesture", own)
+    );
     for same in ["--grade inline", "--grade X", "NONE"] {
         let found = check("--grade x", same);
         assert!(found.is_empty(), "{same}: {found:?}");
@@ -220,7 +230,7 @@ component App:
         ("swipe(right)", "tap(taps=2)", "would stand still"),
         ("--grade x", "--grade y", "would stand still"),
         ("0px 64px", "0% 50%", "two lengths"),
-        ("box gesture", "box animation=\"fade 1s\" animation-timeline=\"--grade\" animation-range=\"0px 9px\" gesture", "on its own drag"),
+        ("box gesture", "box animation=\"slide 1s\" animation-timeline=\"--grade\" animation-range=\"0px 9px\" gesture", "sets `translate`"),
     ] {
         let found = check(from, to);
         let said = found.iter().any(|d| d.message.contains(message));

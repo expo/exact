@@ -133,15 +133,15 @@ impl ListTrack {
     }
 }
 
-/// The drag that a box's keyframes follow, over a range in dp.
+/// The drag that a box's keyframes follow, each over its range in dp.
 #[cfg(any(test, exact_android_drag_timelines))]
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Follow {
     /// The node whose gesture moves it. Without one the keyframes have no effect.
     pub source: Option<u64>,
     pub horizontal: bool,
     pub knee: bool,
-    pub range: [f64; 2],
+    pub ranges: Box<[[f64; 2]]>,
 }
 
 /// The canvas prefixes a timed list with its session start and current age in milliseconds.
@@ -176,14 +176,16 @@ impl crate::gestures::HybridGestureSession {
                 .and_then(|m| m.timeline.as_ref())
                 .filter(|t| t.consumer != 0)
                 .map(|t| Follow {
-                    source: (t.source != 0 && matches!(t.percent_mask, 0 | wire::KNEE_MASK))
-                        .then_some(t.source.into()),
+                    source: (t.source != 0
+                        && (t.ranges()).all(|(_, mask)| matches!(mask, 0 | wire::KNEE_MASK)))
+                    .then_some(t.source.into()),
                     knee: t.percent_mask == wire::KNEE_MASK,
                     horizontal: t.horizontal,
-                    range: t.range.map(f64::from),
+                    ranges: t.ranges().map(|(ends, _)| ends.map(f64::from)).collect(),
                 });
+            let follows = follow.is_some();
             self.follow(node, follow);
-            follow.is_some()
+            follows
         };
         #[cfg(not(any(test, exact_android_drag_timelines)))]
         let follows = false;

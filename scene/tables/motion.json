@@ -36,7 +36,8 @@
   "entry_flags": {
     "infinite": 1,
     "paused": 2,
-    "transforms": 4
+    "transforms": 4,
+    "tilts": 8
   },
   "max_transform_samples": 60,
   "prop_mask": {
@@ -61,7 +62,8 @@
   "timeline_axis_flags": {
     "horizontal": 1,
     "drag": 2,
-    "view": 4
+    "view": 4,
+    "ranges": 8
   },
   "view_ranges": ["cover", "contain", "entry", "exit", "entry_crossing", "exit_crossing"],
   "knee_range": 6,
@@ -70,6 +72,10 @@
     ["horizontal", "u8"],
     ["percent_mask", "u8"],
     ["inset", "f32[2]"]
+  ],
+  "animation_ranges": [
+    ["count", "u8"],
+    ["ranges", "(percent_mask u8, start f32, end f32)[count]"]
   ],
   "timeline": [
     ["source", "u32"],
@@ -80,7 +86,8 @@
     ["end", "f32"],
     ["scope_count", "u16"],
     ["scope", "u32[scope_count]"],
-    ["view", "view_source if axis_flags.view"]
+    ["view", "view_source if axis_flags.view"],
+    ["more", "animation_ranges if axis_flags.ranges"]
   ],
   "header": {
     "bytes": 7,

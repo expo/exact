@@ -1109,7 +1109,7 @@ impl Player {
                 calculation: motion.calculation,
                 animations: motion.animations.clone(),
                 exit: motion.exit.clone(),
-                timeline: motion.timeline,
+                timeline: motion.timeline.clone(),
                 place: motion.place.clone(),
                 new,
                 leaving: None,
@@ -1197,7 +1197,7 @@ impl Player {
             horizontal,
             rest,
             ..
-        }) = motion.timeline.drag()
+        }) = motion.timeline.drag().cloned()
         {
             state.sources.insert(source);
             state.engine.set_drag_timeline(source, Some(horizontal));

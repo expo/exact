@@ -584,12 +584,12 @@ fn bounded_css_parsers_accept_complete_values_and_reject_extra_words() {
     use exact_kernel_style::style::space::RotateAxis;
     use exact_kernel_style::style::symbols::SymbolPalette;
     use exact_kernel_style::svg::TransformOrigin;
-    use exact_kernel_style::timeline::{self, AnimationRange, AnimationTimeline};
+    use exact_kernel_style::timeline::{self, AnimationRanges, AnimationTimeline};
     use exact_kernel_style::Env;
 
     timeline::link();
     assert_eq!(
-        AnimationRange::parse("entry 10% exit 90%").unwrap().css(),
+        AnimationRanges::parse("entry 10% exit 90%").unwrap().css(),
         "entry 10% exit 90%"
     );
     assert_eq!(
@@ -604,7 +604,7 @@ fn bounded_css_parsers_accept_complete_values_and_reject_extra_words() {
     assert_eq!(RotateAxis::parse("0 1 0 1").unwrap(), axis);
     assert_eq!(TransformOrigin::parse("top left").unwrap().css(), "0% 0%");
     assert_eq!(SymbolPalette::parse("#ff0000 #00ff00").unwrap().0.len(), 2);
-    assert!(AnimationRange::parse("entry 10% exit 90% 50%").is_none());
+    assert!(AnimationRanges::parse("entry 10% exit 90% 50%").is_none());
     assert!(AnimationTimeline::parse("view(x 0% 10% 20%)").is_none());
     assert!(RotateAxis::parse("0 1 0 extra").is_none());
     assert!(TransformOrigin::parse("top left 0 0").is_none());

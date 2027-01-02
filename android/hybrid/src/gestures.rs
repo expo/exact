@@ -338,7 +338,7 @@ impl HybridGestureSession {
     #[cfg(any(test, exact_android_drag_timelines))]
     fn seek(&mut self, node: u64) {
         use exact_motion::NamedTimeline;
-        let Some(&follow) = self.follows.get(&node) else {
+        let Some(follow) = self.follows.get(&node).cloned() else {
             return;
         };
         let timeline = follow.source.map_or(NamedTimeline::Inactive, |source| {
@@ -366,7 +366,7 @@ impl HybridGestureSession {
             }
         });
         self.engine
-            .set_animation_timeline(node, Some((timeline, follow.range)));
+            .set_animation_ranges(node, timeline, &follow.ranges);
     }
 
     /// Queries the scroll arbitration bitmask for `(gesture_id, scroller_axes)`.

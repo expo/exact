@@ -146,6 +146,7 @@
     commit(host, c)
     // The release presses a button that was not dragged.
     if keeps, !took, c.button != nil { c.dragged = false }
+    if let button = c.button, fadedByMacDrag(host, button.target.node) { c.dragged = true }
     settle()
     return true
   }

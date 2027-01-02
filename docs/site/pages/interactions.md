@@ -3542,9 +3542,9 @@ component App:
         button "Lay flat" press=flatten
 ```
 
-On a `row`, `column` or `box`, choose between `"none"` and literal turns. Each turn takes one `rotateX()` or `rotateY()`. Put `perspective()` first to make the near edge look larger. Keep `translate`, `rotate` and `scale` separate. All four properties share the same `transform-origin`. Keep transitions and keyframes for `transform` off the tilted box.
+On a `row`, `column` or `box`, choose between `"none"` and literal turns. Each turn takes one `rotateX()` or `rotateY()`. Put `perspective()` first to make the near edge look larger. Keep `translate`, `rotate` and `scale` separate. All four properties share the same `transform-origin`. Keep `transform` transitions off the tilted box. To tilt a swiped card with its drag, [use `keyframes`](motion.md#turn-a-card-as-it-moves).
 
-In a list, put the pan and the turn on the card inside the item. Leave room above and below it for the near edge to grow. On iOS, `pan` can share a box with the tilt. If you use `gesture="swipe(both, knee=64)"` or move a box with `transformDragFor`, put the tilt on a child of the moving box.
+In a list, put the pan and the turn on the card inside the item. Leave room above and below it for the near edge to grow. On iOS, `pan` can share a box with the tilt. If you use `gesture="swipe(both, knee=64)"` or move a box with `transformDragFor`, put a tilt that does not follow the drag on a child of the moving box.
 
 On other hosts, use a flat card. Guard the tilted version with `if page.platform == "web" || page.platform == "ios" || page.platform == "macos":` when sharing the view.
 

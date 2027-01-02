@@ -176,14 +176,19 @@ impl Lowerer<'_> {
         } else {
             &mut sites.transform
         };
-        if matches!(site, Some((_, Some(_)))) {
+        // Fewer hosts draw a turn about X or Y than any other function.
+        let turns = |name: &str| matches!(name, "rotateX" | "rotateY");
+        let named = |wanted: &dyn Fn(&str) -> bool| {
+            lists.iter().find_map(|(text, span)| {
+                let name = text.split([' ', '(']).find(|name| wanted(name))?;
+                Some((*span, Some(name.to_owned())))
+            })
+        };
+        let turn = named(&turns);
+        if matches!(site, Some((_, Some(name))) if turn.is_none() || turns(name)) {
             return;
         }
-        let odd = lists.iter().find_map(|(text, span)| {
-            let mut names = text.split([' ', '(']);
-            let name = names.find(|n| n.starts_with("skew") || *n == "matrix")?;
-            Some((*span, Some(name.to_owned())))
-        });
+        let odd = turn.or_else(|| named(&|name| name.starts_with("skew") || name == "matrix"));
         let first = lists.first().map(|(_, span)| (*span, None));
         *site = odd.or(site.take()).or(first);
     }
@@ -252,8 +257,14 @@ const UNREADABLE: &str = "the value is a string the compiler cannot read; choose
 const CALCULATED: &str = "a keyframe moves a box by lengths in `px` and percentages. Use a percentage of the box, or bind a state";
 
 /// A keyframe's value for `name`, and why it is refused: a `transform` is read
-/// as a box's list, and any other property's value is left as it is.
+/// as a box's list or its tilt, and any other property's value is left as it is.
 pub(crate) fn keyframe(name: &str, value: String) -> (String, Option<String>) {
+    if let Some(tilt) = (name == "transform")
+        .then(|| Transform::tilt(&value))
+        .flatten()
+    {
+        return (tilt.css(), None);
+    }
     let calculates = |text: &str| Offset::read(text).is_some();
     let calculated = match name {
         "translate" => calculates(&value),

@@ -1,0 +1,46 @@
+keyframes shown:
+  from opacity=0
+  to opacity=1
+
+keyframes hidden:
+  from opacity=1
+  to opacity=0
+
+keyframes lean:
+  0% rotate="-18deg" transform="perspective(800px) rotateY(-5.625deg)" scale=1.01
+  50% rotate="0deg" transform="perspective(800px) rotateY(0deg)" scale=1
+  100% rotate="18deg" transform="perspective(800px) rotateY(5.625deg)" scale=1.01
+
+style Card:
+  animation="lean 1s linear both"
+  animation-timeline="--grade"
+  animation-range="knee -400% knee 400%"
+  @media (prefers-reduced-motion: reduce):
+    animation="none"
+
+style Mark:
+  animation="shown 1s linear both"
+  animation-timeline="--grade"
+
+style Actions:
+  animation="hidden 1s linear forwards, hidden 1s linear forwards"
+  animation-timeline="--grade, --grade"
+  animation-range="knee 0% knee 20%, knee 0% knee -20%"
+
+component App:
+  state result = "Swipe the card"
+  state taps = 0
+  action grade(value: string):
+    result = value
+  action listen:
+    taps = taps + 1
+  view:
+    column padding=20 gap=16:
+      box testId="card" class=Card width=360 height=480 background-color="#1d3557" border-radius=24 z-index=1 gesture="swipe(both, knee=25%, follow=both, cancel-press=knee, haptic=both)" swiperight=grade("Good") swipeleft=grade("Again") -exact-drag-timeline="--grade x":
+        column gap=24 padding=24:
+          text "serendipity" color="white" font-size=32
+          text "Good" testId="good" class=Mark color="#8be28b" animation-range="knee 0% knee 100%"
+          text "Again" testId="again" class=Mark color="#ff8b8b" animation-range="knee 0% knee -100%"
+          row testId="actions" class=Actions gap=12:
+            button "Listen" testId="listen" press=listen appearance="none" padding=20 color="white" background-color="#457b9d"
+      text `${result}. Listened: ${taps}` testId="result"

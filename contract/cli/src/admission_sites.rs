@@ -944,6 +944,8 @@ fn saved_transform(
             TransformFn::Skew(..) => Some("skew"),
             TransformFn::SkewX(_) => Some("skewX"),
             TransformFn::SkewY(_) => Some("skewY"),
+            TransformFn::Tilt(tilt) if tilt.about_x => Some("rotateX"),
+            TransformFn::Tilt(_) => Some("rotateY"),
             _ => None,
         })
     };
@@ -970,10 +972,23 @@ fn saved_transform(
         .chain(in_box.filter(|_| !animated))
         .peekable();
     lists.peek()?;
-    Some(lists.flatten().next())
+    // Fewer hosts draw a turn about X or Y than any other function.
+    let named: Vec<_> = lists.flatten().collect();
+    Some((named.iter().copied().find(|name| turns(name))).or(named.first().copied()))
+}
+
+fn turns(function: &str) -> bool {
+    matches!(function, "rotateX" | "rotateY")
 }
 
 fn transform_list_error(target: &str, function: Option<&str>, span: Span) -> Option<CompileError> {
+    if let Some(name) = function.filter(|name| turns(name)) {
+        return (!matches!(target, "web" | "ios" | "macos")).then(|| contract_lower::LowerError {
+            id: "lower-attr-tag",
+            message: format!("The web, iOS and macOS play `{name}()` in `keyframes`. For `{target}`, leave the tilt out, as in `class=(page.platform == \"{target}\" ? Flat : Tilted)` with `page` from `exactPage()`, and keep `translate`, `rotate`, `scale` and `opacity`."),
+            span,
+        }.into());
+    }
     let drawn = match function {
         Some(name) => format!("`{name}()` in `transform`"),
         None => "this `transform` list".into(),

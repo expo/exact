@@ -5,7 +5,7 @@ use super::{paths::SwiftFiles, swift_hooks::SwiftHooks};
 pub const NO_VIEW_TIMELINE: &str = r#"enum ViewTimeline {
   init?(_: UInt32, _: UInt32, _: MotionViewSource?, _: SessionView, _: Snapshot) { return nil }
   var source: UInt32 { switch self {} }
-  func progress(_: CGRect, _: CGSize, _: MotionTimeline) -> Double? { switch self {} }
+  func progress(_: CGRect, _: CGSize, _: MotionTimeline) -> [Double]? { switch self {} }
 }
 "#;
 

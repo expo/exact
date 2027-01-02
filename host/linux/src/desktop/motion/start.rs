@@ -1,9 +1,10 @@
 //! Where the animations of a box are on the window's frame clock (LLP 1055.003).
 use super::*;
 use exact_core_plan::paint::since_start;
+use std::sync::Arc;
 
 /// A drag takes the place of the clock while a box follows it.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Timeline {
     Frame,
     Session { at: u32, zero: Clock },
@@ -11,7 +12,7 @@ pub(super) enum Timeline {
 }
 
 impl Timeline {
-    pub(super) fn drag(self) -> Option<Follow> {
+    pub(super) fn drag(&self) -> Option<&Follow> {
         match self {
             Self::Drag(drag) => Some(drag),
             _ => None,
@@ -20,18 +21,19 @@ impl Timeline {
 }
 
 /// The drag that an animation follows instead of the clock.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Follow {
     pub timeline: NamedTimeline,
     pub horizontal: bool,
     knee: bool,
-    range: [f64; 2],
+    /// Each animation takes one, and a shorter list repeats.
+    ranges: Arc<[[f64; 2]]>,
     /// Where the dragged element stands without the drag.
     pub rest: [f64; 2],
 }
 
 impl Follow {
-    pub(super) fn binding(self) -> NamedTimeline {
+    pub(super) fn binding(&self) -> NamedTimeline {
         match self.timeline {
             NamedTimeline::Source(id) if self.knee => NamedTimeline::Knee(id),
             other => other,
@@ -64,7 +66,7 @@ impl Follow {
             },
             horizontal: found.is_ok_and(|id| names(id).is_some_and(|t| t.horizontal)),
             knee: style.knee,
-            range: style.range.map(f64::from),
+            ranges: (style.ranges.iter().map(|ends| ends.map(f64::from))).collect(),
             rest: moved.unwrap_or_default().map(f64::from),
         })
     }
@@ -141,8 +143,8 @@ impl State {
     pub(super) fn animate(&mut self, key: u64, restart: bool) {
         let moved = &self.boxes[&key];
         let mut list = moved.animations.clone();
-        let timeline = moved.timeline;
-        let bound = timeline.drag().map(|f| (f.binding(), f.range));
+        let timeline = moved.timeline.clone();
+        let bound = timeline.drag();
         if self.still && bound.is_none() {
             crate::end_at_once(&mut list);
         }
@@ -160,7 +162,10 @@ impl State {
             let _ = self.engine.set_animations_at(key, &list, elapsed, restart);
         } else {
             let _ = self.engine.set_animations(key, &list);
-            self.engine.set_animation_timeline(key, bound);
+            match bound {
+                Some(f) => (self.engine).set_animation_ranges(key, f.binding(), &f.ranges),
+                None => self.engine.set_animation_timeline(key, None),
+            }
         }
     }
 

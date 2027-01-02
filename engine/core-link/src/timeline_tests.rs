@@ -111,7 +111,7 @@ component App:
         "ViewName(",
         "ViewHorizontal(true)",
         "ViewInset([1092616192, 1082130432], 1)",
-        "Range([0, 1120403456], 107)",
+        "Range(Box::new([([0, 1120403456], 107)]))",
     ] {
         assert!(links.contains(field) && mac.contains(field), "{field}");
     }
@@ -171,9 +171,17 @@ component App
     assert_eq!(
         parsed(&knee, StyleId::AnimationRange),
         Declaration::Timeline(Timeline::Range(
-            [0, (-20f32).to_bits()],
-            exact_scene::motion::KNEE_MASK
+            [([0, (-20f32).to_bits()], exact_scene::motion::KNEE_MASK)].into()
         ))
+    );
+    let both = knee
+        .replace("knee 0% knee -20%", "knee 0% knee 20%, knee 0% knee -20%")
+        .replace("linear both", "linear forwards, fade 1s linear forwards")
+        .replace("=\"--grade\"", "=\"--grade, --grade\"");
+    let ends = |to: f32| ([0, to.to_bits()], exact_scene::motion::KNEE_MASK);
+    assert_eq!(
+        parsed(&both, StyleId::AnimationRange),
+        Declaration::Timeline(Timeline::Range([ends(20.), ends(-20.)].into()))
     );
     for (axis, horizontal) in [(" x", true), (" y", false), ("", false)] {
         let source = source.replace(" x\"", &format!("{axis}\""));
@@ -188,4 +196,32 @@ component App
             "{axis}"
         );
     }
+}
+
+#[test]
+fn a_tilt_shares_a_box_with_a_turn_that_a_timeline_holds() {
+    let source = r#"keyframes lean
+  from rotate="-18deg" scale=1.01 transform="perspective(800px) rotateY(-6deg)"
+  to rotate="18deg" scale=1.01 transform="perspective(800px) rotateY(6deg)"
+component App
+  view
+    box gesture="swipe(both, knee=25%)" -exact-drag-timeline="--grade x" animation="lean 1s linear both" animation-timeline="--grade" animation-range="knee -400% knee 400%"
+"#;
+    let plan = contract::compile(source).unwrap();
+    admit_ios(&plan, false).unwrap();
+    assert!(crate::plan_uses_box_tilts(&plan));
+    for emit in [emit_uikit, emit_appkit] {
+        let links = emit(&plan, false, false, true, false).unwrap();
+        assert!(links.contains("tilts: true"));
+    }
+    let clock = source.replace(
+        r#" animation-timeline="--grade" animation-range="knee -400% knee 400%""#,
+        "",
+    );
+    let clock = contract::compile(&clock).unwrap();
+    let refusal = emit_uikit(&clock, false, false, true, false).unwrap_err();
+    assert!(
+        refusal.contains("unless the animation follows"),
+        "{refusal}"
+    );
 }

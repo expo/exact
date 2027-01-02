@@ -550,6 +550,7 @@ fn an_explicit_transform_transition_can_mix_different_lists() {
     for source in [
         rule("skewY(0deg)"),
         rule("skewX(0deg) scaleY(1)"),
+        rule("rotateY(5deg)"),
         choice("scaleY(2)", "all"),
     ] {
         let error = contract::compile(&source).unwrap_err().to_string();
@@ -558,7 +559,7 @@ fn an_explicit_transform_transition_can_mix_different_lists() {
     }
     for (value, clause) in [
         ("skewX(5)", "takes one angle"),
-        ("rotateY(5deg)", "is a 3D function"),
+        ("rotate3d(0, 1, 0, 5deg)", "is a 3D function"),
     ] {
         let error = contract::compile(&rule(value)).unwrap_err().to_string();
         assert!(error.contains(clause), "{error}");

@@ -244,9 +244,20 @@ fn terminal_reports_only_the_turn() {
 }
 
 #[test]
-fn y_turn_keyframes_are_refused() {
-    let src = "keyframes up:\n  from transform=\"rotateY(6deg)\"\ncomponent App:\n  view:\n    box animation=\"up 1s\"\n";
-    assert_eq!(contract::compile(src).unwrap_err().id, "lower-keyframes");
+fn turn_keyframes_keep_one_axis_and_one_eye() {
+    let compile = |from: &str, to: &str| {
+        contract::compile(&format!("keyframes up:\n  from transform=\"{from}\"\n  to transform=\"{to}\"\ncomponent App:\n  view:\n    box animation=\"up 1s\"\n"))
+    };
+    compile("rotateY(6deg)", "none").unwrap();
+    compile(
+        "perspective(8px) rotateX(6deg)",
+        "perspective(9px) rotateX(0deg)",
+    )
+    .unwrap();
+    for other in ["rotateX(6deg)", "perspective(8px) rotateY(6deg)"] {
+        let error = compile("rotateY(6deg)", other).unwrap_err();
+        assert_eq!(error.id, "lower-keyframes");
+    }
 }
 
 #[test]

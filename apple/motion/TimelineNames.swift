@@ -60,12 +60,20 @@ struct TimelineBinding {
 }
 
 extension MotionTimeline {
-  func dragProgress(_ points: Double, knee: @autoclosure () -> Double) -> Double? {
-    guard percentMask == 0 || percentMask == Self.kneeMask else { return nil }
-    let at = percentMask == Self.kneeMask ? knee() : points
-    let (a, b) = (Double(start), Double(end))
-    // A descending range runs forwards as the drag moves left or up.
-    return a == b ? (at < a ? -1 : 1) : (at - a) / (b - a)
+  /// The progress through each range, or `nil` when the source cannot give one of them.
+  func progress(_ at: (MotionRange) -> Double?) -> [Double]? {
+    let all = ranges.compactMap(at)
+    return all.count == ranges.count ? all : nil
+  }
+
+  func dragProgress(_ points: Double, knee: @autoclosure () -> Double) -> [Double]? {
+    progress { range in
+      guard range.percentMask == 0 || range.percentMask == MotionRange.kneeMask else { return nil }
+      let at = range.percentMask == MotionRange.kneeMask ? knee() : points
+      let (a, b) = (Double(range.start), Double(range.end))
+      // A descending range runs forwards as the drag moves left or up.
+      return a == b ? (at < a ? -1 : 1) : (at - a) / (b - a)
+    }
   }
 }
 
@@ -80,10 +88,12 @@ struct ScrollProgress {
     at = min(max(0, offset), extent)
   }
 
-  func progress(_ timeline: MotionTimeline) -> Double? {
+  func progress(_ timeline: MotionTimeline) -> [Double]? {
     guard extent > 0 else { return nil }
-    let a = Double(timeline.start) * (timeline.percentMask & 1 == 0 ? 1 : extent / 100)
-    let b = Double(timeline.end) * (timeline.percentMask & 2 == 0 ? 1 : extent / 100)
-    return b > a ? (at - a) / (b - a) : (at < a ? -1 : 1)
+    return timeline.progress { range in
+      let a = Double(range.start) * (range.percentMask & 1 == 0 ? 1 : extent / 100)
+      let b = Double(range.end) * (range.percentMask & 2 == 0 ? 1 : extent / 100)
+      return b > a ? (at - a) / (b - a) : (at < a ? -1 : 1)
+    }
   }
 }

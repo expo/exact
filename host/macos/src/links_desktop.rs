@@ -761,8 +761,7 @@ struct MacTimelines {
         "@inline(__always) func macTimelineCreditChange(_: NSView, _: NSEdgeInsets) -> (() -> Void)? { nil }\n"
     ]);
     swift_sources!(swift; selected.swipes && !selected.drag_timelines => [
-        "@inline(__always) func refreshMacSwipes(_: SessionView) {}\n",
-        "@inline(__always) func followMacSwipe(_: SessionView, _: UInt32, _: CGFloat) {}\n"
+        include_str!("../swift/NoDragTimelines.swift")
     ]);
     swift_sources!(swift; selected.fades => [
         include_str!("../../../apple/motion/KeyframeTracks.swift"),

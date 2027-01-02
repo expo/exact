@@ -48,7 +48,10 @@ fn the_rows_reach_the_kernel_and_a_computed_animation_keeps_its_binding() {
         backdrop.rare.animation_timeline,
         AnimationTimeline(Some("--dismiss".into()))
     );
-    assert_eq!(backdrop.animation_range.lengths(), Some([0.0, 300.0]));
+    assert_eq!(
+        backdrop.animation_range.list()[0].lengths(),
+        Some([0.0, 300.0])
+    );
     assert_eq!(backdrop.animation.0[0].name, "fade");
     assert_eq!(
         style(&r, "clip").rare.timeline_scope,

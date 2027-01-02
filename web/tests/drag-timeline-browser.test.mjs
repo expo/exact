@@ -1,5 +1,5 @@
 import {expect, setDefaultTimeout, test} from 'bun:test';
-import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -230,6 +230,113 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['rel
         await page.waitForFunction(() => document.querySelector('[data-testid=card]').parentElement.scrollTop > 0);
         near((await inOneFrame('card', 'full')).y, 0);
       }
+      expect(errors).toEqual([]);
+    } finally {
+      await browser?.close();
+      rmSync(folder, {recursive: true, force: true});
+    }
+  });
+}
+
+// The card that the guide shows.
+const guide = readFileSync(new URL('../../docs/site/pages/motion.md', import.meta.url), 'utf8');
+const turning = guide.split('#### Turn a card as it moves')[1].split('```contract\n')[1].split('```')[0];
+
+for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of ['release', 'development']) {
+  test(`${engine}/${mode}: a swiped card turns with its own drag`, async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'exact-drag-turn-'));
+    let browser;
+    try {
+      const source = join(folder, 'app');
+      mkdirSync(source);
+      copyFileSync(new URL('../../apps/hello/app.json', import.meta.url), join(source, 'app.json'));
+      writeFileSync(join(source, 'app.contract'), turning);
+      browser = await suiteBrowser(engine);
+      const page = await publishedPage(source, join(folder, 'site'), browser, {flags: mode === 'development' ? ['--dev'] : []});
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.waitForFunction(() => document.querySelector('[data-testid=card]')?.$gestureDetach);
+      const look = () => page.evaluate(() => new Promise(done => {
+        const style = id => getComputedStyle(document.querySelector(`[data-testid=${id}]`));
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const card = style('card');
+          const [x, y = '0'] = card.translate.split(' ');
+          const tilt = new DOMMatrix(card.transform);
+          done({
+            x: parseFloat(x) || 0, y: parseFloat(y), turn: parseFloat(card.rotate) || 0,
+            tilt: Math.atan2(tilt.m31, tilt.m33) * 180 / Math.PI, depth: tilt.m34, scale: parseFloat(card.scale) || 1,
+            good: Number(style('good').opacity), again: Number(style('again').opacity), actions: Number(style('actions').opacity),
+          });
+        }));
+      }));
+      const near = (value, wanted, what) => expect(Math.abs(value - wanted), `${what}: ${value} is not ${wanted}`).toBeLessThan(0.02);
+      const follows = (at, leans = true) => {
+        near(at.turn, leans ? at.x / 20 : 0, 'turn');
+        near(at.tilt, leans ? at.x / 64 : 0, 'tilt');
+        near(at.scale, leans ? 1 + Math.abs(at.x) / 36000 : 1, 'scale');
+        near(at.good, Math.min(Math.max(at.x / 90, 0), 1), 'good');
+        near(at.again, Math.min(Math.max(-at.x / 90, 0), 1), 'again');
+        near(at.actions, 1 - Math.min(Math.abs(at.x) / 18, 1), 'actions');
+      };
+      const result = () => page.getByTestId('result').textContent();
+      // Leaves room for the mouse on both sides.
+      await page.addStyleTag({content: 'body { margin-left: 200px }'});
+      const button = await page.getByTestId('listen').boundingBox();
+      const [x, y] = [button.x + button.width / 2, button.y + button.height / 2];
+      const drag = async (...stops) => {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        let at;
+        for (const [dx, dy] of stops) {
+          await page.mouse.move(x + dx, y + dy);
+          at = await look();
+        }
+        return at;
+      };
+      const settled = () => page.waitForFunction(() => {
+        const card = document.querySelector('[data-testid=card]');
+        return (parseFloat(getComputedStyle(card).translate) || 0) === 0;
+      });
+
+      await page.mouse.click(x, y);
+      await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent.endsWith('Listened: 1'));
+
+      for (const reducedMotion of ['reduce', 'no-preference']) {
+        await page.emulateMedia({reducedMotion});
+        for (const way of [1, -1]) {
+          // The swipe begins after a few pixels, so the finger aims at a place of the card.
+          const start = await drag([20 * way, 0], [40 * way, 0]);
+          const lag = 40 * way - start.x;
+          for (const place of [5, 18, 90]) {
+            await page.mouse.move(x + place * way + lag, y + 120);
+            const at = await look();
+            near(at.x, place * way, 'x');
+            follows(at, reducedMotion === 'no-preference');
+            if (place === 90) {
+              near(at.actions, 0, 'actions');
+              if (reducedMotion === 'no-preference') near(at.turn, 4.5 * way, 'turn');
+              if (reducedMotion === 'no-preference') expect(at.depth).not.toBe(0);
+            }
+          }
+          // Back short of the knee, so that the release returns the card.
+          await page.mouse.move(x + 60 * way + lag, y + 120);
+          await look();
+          await page.mouse.up();
+          for (let frame = 0; frame < 8; frame++) follows(await look(), reducedMotion === 'no-preference');
+          await settled();
+          follows(await look());
+          expect(await result()).toBe('Swipe the card. Listened: 1');
+        }
+      }
+
+      // The faded button is under the mouse at a release short of the knee. It takes no press.
+      await drag([8, 0], [30, 0]);
+      await page.mouse.up();
+      await settled();
+      expect(await result()).toBe('Swipe the card. Listened: 1');
+      expect((await look()).actions).toBe(1);
+      await page.mouse.click(x, y);
+      await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent.endsWith('Listened: 2'));
       expect(errors).toEqual([]);
     } finally {
       await browser?.close();
