@@ -307,7 +307,12 @@ async fn restore_breaks(
                     .cells
                     .get(flow.index(byte))
                     .is_some_and(|c| c.is_place());
-                if place && !visible.cells[word - 1].is_forced_break() && wraps(config.white_space)
+                // `line-break: anywhere` already breaks before the spaces.
+                let earlier = restored.breaks.last().is_some_and(|last| last.byte >= byte);
+                if place
+                    && !earlier
+                    && !visible.cells[word - 1].is_forced_break()
+                    && wraps(config.white_space)
                 {
                     both_sides = Some(CssBreak {
                         byte,
@@ -524,7 +529,7 @@ async fn breaks_in_flow(
             WhiteSpace::BreakSpaces
                 if previous.is_atomic() && place.is_none() && wraps(left.white_space) =>
             {
-                return Some(BreakKind::Soft)
+                return Some(BreakKind::Soft);
             }
             WhiteSpace::BreakSpaces if !prior_space => {
                 return right.emergency().then_some(BreakKind::Emergency);

@@ -52,8 +52,9 @@ struct Trial {
     insets: [U; 2],
     /// The line in hand was broken before the last of them took its part.
     stale: bool,
-    /// The last of them fits only because the line ends at it.
-    ends: bool,
+    /// Where the line ends because a float fits there only without the spaces before it.
+    /// Every float at that place is judged alike.
+    ends: Option<usize>,
     /// The line takes no break from this one on: a float beyond it did not stay on the line.
     until: Option<usize>,
     /// The floats beside the line are placed.
@@ -217,7 +218,7 @@ impl Floats {
                 count: 0,
                 insets: [Z; 2],
                 stale: false,
-                ends: false,
+                ends: None,
                 until: None,
                 placed: false,
             });
@@ -228,10 +229,13 @@ impl Floats {
         if !trial.placed {
             // Text that wrapped to the next line takes its floats along.
             let kept = (0..trial.count)
-                .take_while(|&i| stands_on(&self.waiting[i], trial.ends && i + 1 == trial.count))
+                .take_while(|&i| {
+                    let float = &self.waiting[i];
+                    stands_on(float, trial.ends == Some(float.place.source))
+                })
                 .count();
             if kept < trial.count {
-                (trial.count, trial.insets, trial.ends) = (0, [Z; 2], false);
+                (trial.count, trial.insets, trial.ends) = (0, [Z; 2], None);
                 trial.until = Some(at.breaks);
                 for float in self.waiting.iter().take(kept) {
                     trial.count_in(float.size.unwrap().1, side(float));
@@ -240,7 +244,9 @@ impl Floats {
                 return Some(Next::Again);
             }
             while let Some(float) = self.waiting.get(trial.count) {
-                if trial.until.is_some() || trial.ends || !stands_on(float, false) {
+                let source = float.place.source;
+                let ended = trial.ends.is_some_and(|end| end != source);
+                if trial.until.is_some() || ended || !stands_on(float, trial.ends.is_some()) {
                     break;
                 }
                 let used =
@@ -277,7 +283,7 @@ impl Floats {
                 if lower || trimmed > room {
                     break;
                 }
-                trial.ends = whole > room;
+                trial.ends = trial.ends.or((whole > room).then_some(source));
                 trial.count_in([width, height], side(float));
             }
             if core::mem::take(&mut trial.stale) {

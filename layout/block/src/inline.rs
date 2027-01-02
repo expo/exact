@@ -431,18 +431,15 @@ impl Paragraph {
             return Ok(n.map_or(FlowChild::End, FlowChild::Box));
         }
         // White space alone starts no run, but parts the words of one.
-        let (parent, i) = *f.walk().last().unwrap_or(&(ctx.node, f.index));
-        let next = ctx.tree.children(parent).get(i).copied();
-        if let Some(n) = next.filter(|&n| {
-            self.inline_met
-                && ctx.tree.style(n).display == Display::Contents
-                && !ctx.tree.text(n).is_empty()
-        }) {
-            f.bump();
-            f.extras().walk.push((n, 0));
-            return Ok(FlowChild::Text(n));
-        }
-        Ok(match f.peek(ctx, scan) {
+        let met = self.inline_met;
+        let renders: &mut ScanText<'_> = &mut |tree, n| {
+            if met && !tree.text(n).is_empty() {
+                Some(true)
+            } else {
+                scan(tree, n)
+            }
+        };
+        Ok(match f.peek(ctx, renders) {
             FlowChild::Box(n) => {
                 // A positioned box of either level is in the run whose
                 // in-flow inline content stands before it or follows it:
@@ -1255,6 +1252,7 @@ impl Paragraph {
                     // glyph, no forced break, no box of its own on the line.
                     let placeholders = f.applies(BlockRule::PlaceholderPhantomLine)
                         && !line.forced
+                        && line.glyphs.is_empty()
                         && p.is_blank(&line)
                         && !line.bytes.is_empty()
                         && line

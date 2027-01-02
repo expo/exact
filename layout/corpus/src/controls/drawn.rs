@@ -1045,6 +1045,34 @@ fn floats_on_either_side_of_their_text_stand_where_chromium_puts_them() {
             json!([[0, 0, 20], [20, 0, 30], [50, 0, 32]]),
         ),
         (
+            // The space at the line's end takes no room from either float.
+            vec![
+                text("aa "),
+                float(Left, 55, 10),
+                float(Left, 10, 10),
+                text("bb"),
+            ],
+            json!([[65, 0, 32], [0, 0, 55], [55, 0, 10], [0, 16, 32]]),
+        ),
+        (
+            vec![
+                text("aa "),
+                float(Left, 55, 10),
+                float(Right, 5, 10),
+                margins(2, 0, vec![float(Left, 5, 10)]),
+            ],
+            json!([[60, 0, 32], [0, 0, 55], [95, 0, 5], [55, 0, 5]]),
+        ),
+        (
+            vec![
+                text("aa "),
+                float(Left, 55, 10),
+                float(Left, 20, 10),
+                text("bb"),
+            ],
+            json!([[55, 0, 32], [0, 0, 55], [0, 16, 20], [20, 16, 32]]),
+        ),
+        (
             // A positioned box on a later line goes below the float with its word.
             vec![float(Left, 79, 40), text("a "), node('@'), text("aaa")],
             json!([[0, 0, 79], [79, 0, 16], [0, 40, 7], [0, 40, 48]]),
