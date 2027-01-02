@@ -13,10 +13,14 @@
     return [{key:node.dataset.k,tag:node.localName,attrs:{},children:previewRows(node)}];
   });
   function reopen(body,next,queue,held){
+    // A kept frame can send a message before the new build listens. The new boot replays only
+    // `load`. `_hears` tells the preview module that the page listens, so it stays.
+    const kept=[],keep=event=>kept.push([event.target,new MessageEvent('message',event)]);
     const reset=node=>{
       for(const off of listeners.get(node)??[])off();
       listeners.delete(node);
-      for(const key of Object.keys(node))if(key.startsWith('_'))delete node[key];
+      for(const key of Object.keys(node))if(key.startsWith('_')&&key!=='_hears')delete node[key];
+      if(node.localName==='exact-preview')node.addEventListener('message',keep);
       for(const child of node.children)reset(child);
     };
     reset(body);
@@ -38,7 +42,12 @@
         match(node,row.children??[]);
       }
     };
-    held.adopt=rows=>match(body,rows);
+    held.adopt=rows=>{
+      match(body,rows);
+      for(const node of body.querySelectorAll('exact-preview'))node.removeEventListener('message',keep);
+      // The microtask runs once the turn has attached the actions and replayed `load`.
+      queueMicrotask(()=>{for(const [node,event]of kept.splice(0))node.dispatchEvent(event);});
+    };
     body.append(...queue);
   }
 

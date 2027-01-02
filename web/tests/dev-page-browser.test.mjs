@@ -22,7 +22,7 @@ const swap = (text, from, to) => {
 };
 
 // Serves `files`, opens the page and runs `check` with it. `save` edits one file.
-async function dev(engine, files, check, {path = '/', manifest = {}, flags = []} = {}) {
+async function dev(engine, files, check, {path = '/', manifest = {}, flags = [], init} = {}) {
   const app = mkdtempSync(join(work, 'app-'));
   const write = (name, text) => {
     mkdirSync(dirname(join(app, name)), {recursive: true});
@@ -45,6 +45,7 @@ async function dev(engine, files, check, {path = '/', manifest = {}, flags = []}
       server.stderr.on('data', read);
       server.on('exit', () => failed(Error(log)));
     });
+    if (init) await context.addInitScript(init);
     const page = await context.newPage();
     page.setDefaultTimeout(8_000);
     const seen = {loads: 0, errors: []};
@@ -186,6 +187,59 @@ for (const engine of engines) for (const framed of [false, true]) {
     }, {path: framed ? '/' : '/story'});
   }, 60_000);
 }
+
+for (const engine of engines) test(`${engine} gallery hears what a preview sends while a save is taken`, () => {
+  const files = {...gallery, 'app.contract': gallery['app.contract'].replace('component Gallery:\n  view:\n    iframe', `component Gallery:
+  state heard = ""
+  action loaded:
+    heard = heard + "load "
+  action hear(value: string):
+    heard = heard + value + " "
+  view:
+    column:
+      text "Top"
+      text heard testId="heard"
+      iframe`).replace('height=240', 'height=240 load=loaded message=hear')};
+  return dev(engine, files, async ({page, save, text, stays}) => {
+    const heard = value => page.waitForFunction(value => document.querySelector('[data-testid=heard]').textContent === value, value);
+    await page.frameLocator('iframe').getByText('One').waitFor();
+    await heard('load ');
+    // The new boot is in the body, but its modules have not answered.
+    await page.evaluate(() => {
+      let count = 0;
+      new MutationObserver(records => {
+        if (!records.some(({addedNodes}) => [...addedNodes].some(node => node.localName === 'script'))) return;
+        document.querySelector('exact-preview').dispatchEvent(new Event('load'));
+        previewPort.onmessage(new MessageEvent('message', {data: `sent${++count}`}));
+      }).observe(document.body, {childList: true});
+    });
+    save('app.contract', ['"Top"', '"Middle"']);
+    await text('Middle');
+    await heard('load load sent1 ');
+    save('app.contract', ['"Middle"', '"Bottom"']);
+    await text('Bottom');
+    await heard('load load sent1 load sent2 ');
+    await stays();
+  }, {init: () => {
+    const Channel = MessageChannel;
+    window.MessageChannel = function() {
+      const channel = new Channel();
+      window.previewPort = channel.port1;
+      return channel;
+    };
+  }});
+}, 60_000);
+
+test('a gallery that cannot verify a save reloads and says so', () =>
+  dev('chromium', gallery, async ({page, save, seen, log, text}) => {
+    await text('One');
+    // A page on a LAN address over HTTP has no Web Crypto.
+    await page.evaluate(() => Object.defineProperty(crypto, 'subtle', {value: undefined}));
+    save('app.ts', ['"One"', '"Two"']);
+    await text('Two');
+    assert.equal(seen.loads, 2);
+    assert.match(log(), /an open page reloads, because the browser could not verify the saved scripts/);
+  }, {path: '/story'}), 60_000);
 
 test('a different preview origin reloads the gallery with the new policy', () =>
   dev('chromium', gallery, async ({page, save, seen, log, text}) => {
