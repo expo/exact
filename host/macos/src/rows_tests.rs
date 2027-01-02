@@ -1,6 +1,7 @@
 use super::*;
 use contract::PortCompiled;
 use serde_json::{json, Value};
+use std::fs;
 
 const ROOMS: &str = r#"type Room = { id: string, topic: string, description: string, name: string }
 
@@ -61,19 +62,22 @@ fn a_kind_offers_the_rows_of_the_local_collection() {
     return links
 "#
     ));
-    let swift = rows.swift();
     for text in [
-        r#"TypeDisplayRepresentation = "Room""#,
-        r#"LocalizedStringResource = "Open Room""#,
-        r#"@Parameter(title: "Room")"#,
         "let collectionRowsSearch = true",
+        "func appSpotlightRoute(_ id: String) -> String",
+        r#"let template = "/rooms/%s""#,
     ] {
         assert!(swift.contains(text), "{text}\n{swift}");
     }
+    let handler = |rows: &Rows| (rows.sources().iter()).any(|p| p.ends_with("MacSpotlight.swift"));
+    assert!(handler(&rows));
 
     let quiet = json!({"title": "Room", "rows": "rooms", "url": "/rooms/%s"});
     let quiet = rooms(ROOMS, json!({"room": quiet})).unwrap().unwrap();
-    assert!(quiet.swift().contains("let collectionRowsSearch = false"));
+    let mut swift = String::from("    return links\n");
+    quiet.link(&mut String::new(), &mut swift);
+    assert!(swift.contains("let collectionRowsSearch = false"));
+    assert!(!swift.contains("appSpotlightRoute") && !handler(&quiet));
     let other = json!({"city": {"title": "City", "rows": "cities"}, "tag": {"title": "Tag"}});
     assert!(rooms(ROOMS, other).unwrap().is_none());
 }
@@ -144,7 +148,7 @@ fn an_app_without_a_local_collection_refuses_its_keys() {
 }
 
 #[test]
-fn account_rows_stay_out_of_search_and_shortcuts() {
+fn account_rows_stay_out_of_search() {
     let dir = tempfile::tempdir().unwrap();
     let entry = dir.path().join("app.contract");
     fs::write(
@@ -186,20 +190,5 @@ fn account_rows_stay_out_of_search_and_shortcuts() {
                 .any(|e| e.message.contains(&named) && e.message.contains("without an account")),
             "{errors:?}"
         );
-    }
-}
-
-#[test]
-fn a_shortcut_title_is_a_single_visible_line() {
-    let room = json!({"title": "OPEN", "rows": "rooms", "url": "/rooms/%s"});
-    let swift = rooms(ROOMS, json!({"room": room}))
-        .unwrap()
-        .unwrap()
-        .swift();
-    assert!(swift.contains(r#"@Parameter(title: "OPEN")"#));
-    for title in ["   ", "Room\n", "Room\u{2028}"] {
-        let room = json!({"title": title, "rows": "rooms", "url": "/rooms/%s"});
-        let error = rooms(ROOMS, json!({"room": room})).unwrap_err();
-        assert!(error.contains("intents.entities.room.title"), "{error}");
     }
 }

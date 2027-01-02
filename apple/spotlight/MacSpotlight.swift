@@ -8,11 +8,12 @@ extension ExactMacAppDelegate {
     restorationHandler: @escaping ([NSUserActivityRestoring]) -> Void
   ) -> Bool {
     guard let route = spotlightLocation(activity) else { return false }
-    open(route: route)
+    if !started {
+      startIfNeeded(at: route)
+    } else {
+      openMacProtocol(self, route)
+      if !macosUsesOrigin, !macosHasMultiWindow { showPrimaryWindow() }
+    }
     return true
-  }
-
-  @MainActor func open(route: String) {
-    if !started { startIfNeeded(at: route) } else { openMacProtocol(self, route) }
   }
 }

@@ -242,7 +242,7 @@ struct MacPickerFocus {
         !selected.worker_engine && !selected.viewport && !selected.archive_plan.native_measure;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
     let local = selected.shared_app && local_origin;
-    let routes = selected.protocol_handlers && selected.account.is_none();
+    let routes = selected.protocol_handlers && (windows || local_origin);
     if (routes && selected.shared_app) || (windows && selected.embedded_routes) {
         let prefix = if local {
             "exact_origin_view"
@@ -253,14 +253,6 @@ struct MacPickerFocus {
             "typedef struct {{ uint64_t id; const char *opening; }} ExactWindowCandidate;\n\
              bool {prefix}_protocol_window(void *, const uint8_t *, size_t, const ExactWindowCandidate *, size_t, uint64_t *);",
         ).unwrap();
-    }
-    if selected.rows.is_some() {
-        let startup = if local {
-            "MacOriginWindows"
-        } else {
-            "MacOriginStartup"
-        };
-        writeln!(swift, "typealias RowOrigin = {startup}").unwrap();
     }
     if routes {
         if selected.shared_app {
@@ -279,13 +271,12 @@ let macProtocolWindow = exact_origin_view_protocol_window
 }
 private typealias MacOriginRoutes = [String]
 private extension MacOriginWindows {
-  @discardableResult func open(_ app: ExactMacAppDelegate, _ route: String) -> Bool {
+  func open(_ app: ExactMacAppDelegate, _ route: String) {
     if opening {
       routes.append(route)
-      return true
+    } else if let session = live.first(where: { $0.session != nil })?.session {
+      routeMacWindow(app, route, session)
     }
-    guard let session = live.first(where: { $0.session != nil })?.session else { return false }
-    return routeMacWindow(app, route, session)
   }
 
   func finishRoutes() {
@@ -295,21 +286,14 @@ private extension MacOriginWindows {
     for route in waiting { open(app, route) }
   }
 }
+@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
+  MacOriginWindows.current(app)?.open(app, route)
+}
 "# } else { r#"@MainActor func protocolEpoch(_ view: SessionView) -> UInt64 { 0 }
+@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
+  if let view = app.sessionView { view.protocolOpens.receive(route, view, 0) }
+}
 "# });
-        if !windows {
-            let receive = if selected.rows.is_some() {
-                "receiveMacProtocol"
-            } else {
-                "openMacProtocol"
-            };
-            writeln!(swift, "@discardableResult @MainActor func {receive}(_ app: ExactMacAppDelegate, _ route: String) -> Bool {{").unwrap();
-            swift_sources!(swift; local => ["  MacOriginWindows.current(app)?.open(app, route) ?? false\n"]
-                else r#"  guard let view = app.sessionView else { return false }
-  return view.protocolOpens.receive(route, view, 0)
-"#);
-            swift.push_str("}\n");
-        }
         swift.push_str(include_str!("../swift/ProtocolOpens.swift"));
         swift_sources!(header; selected.worker_engine => [
             "int32_t exact_worker_protocol_open(void *, const uint8_t *, size_t, uint64_t *);\n",
@@ -347,8 +331,6 @@ private extension MacOriginWindows {
   }
 }
 @MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
-  // A reminder scheduled before the app dropped tapUrl can still open a hidden window.
-  defer { if let hidden = app.keptWindow.window { showMacWindow(hidden) } }
   let views = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }
   let live = views.filter { !$0.retired }
   guard let view = live.first(where: \.isPrimaryWindow) ?? live.first,

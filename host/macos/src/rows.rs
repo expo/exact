@@ -1,27 +1,21 @@
-//! The rows of a local collection in Spotlight and Shortcuts.
+//! The rows of a local collection in Spotlight.
 //!
 //! `intents.entities` in app.json names the collection, and its plan gives the fields that
 //! label a row. The collection's writer keeps the identifiers and labels (`apple/origin`, the
-//! `rows` feature), so a row that no list shows is found too.
+//! `rows` feature), so a row that no list shows is found too. A selected row opens as a link.
 use contract::Manifest;
-use exact_apple_tool::reject_if;
+use exact_apple_tool::{build::native_views::ENCODE, reject_if};
 use exact_plan::{collection::CollectionPlan, TypeKind};
 use std::fmt::Write;
-use std::fs;
-use std::path::{Path, PathBuf};
-
-/// The generated Swift file, whose App Intents the bundle's metadata describes.
-pub(crate) const INTENTS: &str = "RowIntents.swift";
+use std::path::PathBuf;
 
 /// The one kind of `intents.entities` whose rows are the local collection's.
 #[derive(Clone, Debug)]
 pub struct Rows {
     kind: String,
-    /// The name of one row, as Shortcuts shows it.
-    title: String,
     /// The path that opens a row, with `%s` for its identifier.
     url: String,
-    search: bool,
+    pub(crate) search: bool,
     label: usize,
     detail: Option<usize>,
 }
@@ -36,7 +30,7 @@ pub(crate) fn refuse(manifest: &Manifest) -> Result<(), String> {
         } else {
             continue;
         };
-        return Err(format!("intents.entities.{kind}.{key} offers the rows of a local collection to Spotlight and Shortcuts, and this Mac app keeps none. Remove `url` and `search: true`, or declare the collection with `origin:` and without an account."));
+        return Err(format!("intents.entities.{kind}.{key} offers the rows of a local collection to Spotlight, and this Mac app keeps none. Remove `url` and `search: true`, or declare the collection with `origin:` and without an account."));
     }
     Ok(())
 }
@@ -83,7 +77,6 @@ pub(crate) fn select(
         };
         offered = Some(Rows {
             kind: kind.clone(),
-            title: manifest.entity_title(kind)?,
             url: url.to_owned(),
             search,
             label,
@@ -93,37 +86,17 @@ pub(crate) fn select(
     Ok(offered)
 }
 
-const ROUTE: &str = r#"
-import CoreSpotlight
-
-@MainActor func waitsForSpotlight(_ app: ExactMacAppDelegate) -> Bool { true }
-
-extension ExactMacAppDelegate {
-  @MainActor func application(
-    _ application: NSApplication, continue activity: NSUserActivity,
-    restorationHandler: @escaping ([NSUserActivityRestoring]) -> Void
-  ) -> Bool {
-    guard activity.activityType == CSSearchableItemActionType,
-      let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String, !id.isEmpty
-    else { return false }
-    _ = openCollectionRow(self, id, spotlight: true)
-    return true
-  }
-}
-"#;
-
 const HEADER: &str = "
 typedef void (*ExactRow)(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t);
 void exact_origin_links_rows(void *, const char *, const char *, uint32_t, uint32_t, bool, void (*)(const void *));
-void exact_rows_read(const void *, void *, ExactRow);
-void exact_rows_address(const void *, const uint8_t *, size_t, void *, void (*)(void *, const uint8_t *, size_t));
 void exact_rows_drop(const void *);
 void *exact_rows_owed(const void *, bool, bool *, void *, ExactRow);
 bool exact_rows_finish(void *, bool);
 ";
 
 impl Rows {
-    /// Hand the labels to the collection's registry, which `swift` ends with.
+    /// Hand the labels to the collection's registry, which `swift` ends with, and declare what
+    /// the sources need to know of this app.
     pub(crate) fn link(&self, header: &mut String, swift: &mut String) {
         header.push_str(HEADER);
         let detail = self.detail.map_or("UInt32.max".into(), |at| at.to_string());
@@ -135,30 +108,29 @@ impl Rows {
             .rfind("    return links\n")
             .expect("an origin registry");
         swift.insert_str(end, &call);
-    }
-
-    /// Write the app's own declarations, and name them with the sources that they call.
-    pub(crate) fn sources(&self, work: &Path) -> Result<Vec<PathBuf>, String> {
-        let intents = work.join(INTENTS);
-        fs::write(&intents, self.swift()).map_err(|e| format!("write {INTENTS}: {e}"))?;
-        Ok(vec![
-            intents,
-            exact_apple_tool::root().join("host/macos/swift/CollectionRows.swift"),
-        ])
-    }
-
-    /// The declarations that need this app's names. The App Intents metadata takes literals only.
-    fn swift(&self) -> String {
-        let title = &self.title;
-        let open = format!("Open {title}");
-        let mut swift = include_str!("../swift/RowIntents.swift")
-            .replace("\"OPEN\"", &format!("{open:?}"))
-            .replace("\"ROW\"", &format!("{title:?}"));
-        write!(swift, "\nlet collectionRowsSearch = {}\n", self.search).unwrap();
+        writeln!(swift, "\nlet collectionRowsSearch = {}", self.search).unwrap();
         if self.search {
-            swift.push_str(ROUTE);
+            write!(
+                swift,
+                "@MainActor func appSpotlightRoute(_ id: String) -> String {{ rowRoute(id) ?? \"\" }}
+private func rowRoute(_ raw: String) -> String? {{
+  let template = {:?}
+{ENCODE}",
+                self.url
+            )
+            .unwrap();
         }
-        swift
+    }
+
+    /// A selection takes the path of a provider's `app.spotlight`, which is that of a link.
+    pub(crate) fn sources(&self) -> Vec<PathBuf> {
+        let links =
+            ["Spotlight", "MacSpotlight"].map(|name| format!("apple/spotlight/{name}.swift"));
+        let links = links.into_iter().filter(|_| self.search);
+        std::iter::once("host/macos/swift/CollectionRows.swift".into())
+            .chain(links)
+            .map(|path: String| exact_apple_tool::root().join(path))
+            .collect()
     }
 }
 

@@ -1,5 +1,5 @@
-//! The writer projects every committed row into a map shared with Shortcuts and Spotlight.
-//! At launch the store supplies the map. Only Spotlight needs a log, of what it received.
+//! The writer projects every committed row into a map that is sent to Spotlight.
+//! At launch the store supplies the map. A log records what Spotlight received.
 //! A batch goes in before publication and its final byte after acknowledgement. An unfinished
 //! batch leaves the domain's contents unknown, so the next pass replaces the entire domain.
 use exact_collection::storage::{collection_prefix, PrimaryRecord};
@@ -155,7 +155,6 @@ struct Current {
 
 pub(crate) struct Rows {
     path: PathBuf,
-    url: String,
     current: Mutex<Current>,
 }
 
@@ -180,7 +179,6 @@ impl Rows {
         }
         Self {
             path,
-            url: labels.url.clone(),
             current: Mutex::new(Current {
                 live,
                 pending,
@@ -307,6 +305,10 @@ impl Reader {
         let [Value::Text(id)] = &record.identity.key[..] else {
             return Err(unreadable());
         };
+        // Spotlight's selection event cannot name a row without an identifier.
+        if id.is_empty() {
+            return Ok(None);
+        }
         let text = |field: usize| match record.body.fields.get(field) {
             Some(Value::Text(text)) => Some(text.clone()),
             _ => None,
@@ -323,7 +325,7 @@ impl Reader {
             .and_then(|path| self.routes.table.matches_pattern_index(&path));
         if destination.is_none() || destination != self.destination {
             if !self.told.replace(true) {
-                eprintln!("intents.entities.{kind}: Spotlight and Shortcuts leave out each row whose address does not open the declared route. Put the key in a query of `url`, as in /{kind}?id=%s.");
+                eprintln!("intents.entities.{kind}: Spotlight leaves out each row whose address does not open the declared route. Put the key in a query of `url`, as in /{kind}?id=%s.");
             }
             return Ok(None);
         }
@@ -407,6 +409,12 @@ impl Tracked {
             routes: routes.tables().clone(),
             destination,
         })
+    }
+
+    /// Whether the plan has a page for a row.
+    #[cfg(any(test, exact_origin_updates))]
+    pub(crate) fn opens(&self) -> bool {
+        self.destination.is_some()
     }
 }
 
@@ -553,44 +561,8 @@ pub(crate) unsafe extern "C" fn exact_rows_drop(rows: *const Rows) {
 }
 
 /// # Safety
-/// The caller holds a reference from the writer. The receiver only borrows its arguments.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn exact_rows_read(
-    rows: *const Rows,
-    context: *mut c_void,
-    receive: Emit,
-) {
-    let current = (*rows).current.lock().unwrap();
-    emit(
-        current.live.iter().map(|(id, label)| (id, Some(label))),
-        context,
-        receive,
-    );
-}
-
-/// Give the address that opens a row, or nothing for a row that is not offered.
-///
-/// # Safety
-/// As for exact_rows_read. The identifier is readable for its length.
-#[no_mangle]
-pub(crate) unsafe extern "C" fn exact_rows_address(
-    rows: *const Rows,
-    id: *const u8,
-    len: usize,
-    context: *mut c_void,
-    receive: unsafe extern "C" fn(*mut c_void, *const u8, usize),
-) {
-    let Ok(id) = std::str::from_utf8(std::slice::from_raw_parts(id, len)) else {
-        return;
-    };
-    if (*rows).current.lock().unwrap().live.contains_key(id) {
-        let address = address(&(*rows).url, id);
-        receive(context, address.as_ptr(), address.len());
-    }
-}
-
-/// # Safety
-/// As for exact_rows_read. The caller passes a writable reset flag and finishes each batch once.
+/// The caller holds a reference from the writer, passes a writable reset flag and finishes each
+/// batch once. The receiver only borrows its arguments.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn exact_rows_owed(
     rows: *const Rows,

@@ -28,6 +28,9 @@ extension ExactMacAppDelegate: UNUserNotificationCenterDelegate {
           startIfNeeded(at: path)
         } else {
           openMacProtocol(self, path)
+          if !macosUsesOrigin, !macosHasMultiWindow, let hidden = keptWindow.window {
+            showMacWindow(hidden)
+          }
         }
       }
     }

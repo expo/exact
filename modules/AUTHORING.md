@@ -9790,8 +9790,8 @@ the current account and send a missing or inaccessible item to the
 library. If that needs a database read, return a route that does the
 lookup in a resource. The app maintains its own index.
 
-To offer the rows of a Mac app's local collection, [declare them in
-`app.json`](../docs/site/pages/platforms/macos.md#find-rows-in-spotlight-and-shortcuts)
+To index the rows of a Mac app's local collection, [declare them in
+`app.json`](../docs/site/pages/platforms/macos.md#find-rows-in-spotlight)
 instead. That needs no module.
 
 ## Rebuild after a native edit

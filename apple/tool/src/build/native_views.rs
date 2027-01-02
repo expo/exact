@@ -9,6 +9,7 @@ pub(super) mod library;
 pub mod local;
 pub mod reuse;
 mod routes;
+pub use routes::ENCODE;
 mod sdk;
 mod views;
 use std::collections::BTreeSet;

@@ -413,31 +413,3 @@ fn scroll_release_links_virtual() {
         true,
     );
 }
-
-#[test]
-fn a_hidden_window_appears_once_its_page_is_accepted_or_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let harness = dir.path().join("PageOpens.swift");
-    fs::write(&harness, include_str!("PageOpens.swift")).unwrap();
-    // The build puts this source into `Links.swift`, below its imports.
-    let opens = include_str!("../../swift/ProtocolOpens.swift");
-    let source = dir.path().join("Links.swift");
-    fs::write(&source, format!("import AppKit\n{opens}")).unwrap();
-    let executable = dir.path().join("PageOpens");
-    let compiled = Command::new("xcrun")
-        .args(["--sdk", "macosx", "swiftc", "-parse-as-library"])
-        .args(["-swift-version", "5"])
-        .arg(&source)
-        .arg(&harness)
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .unwrap();
-    let errors = String::from_utf8_lossy(&compiled.stderr);
-    assert!(compiled.status.success(), "{errors}");
-    for args in [&[][..], &["--windows"]] {
-        let run = Command::new(&executable).args(args).output().unwrap();
-        let errors = String::from_utf8_lossy(&run.stderr);
-        assert!(run.status.success(), "{args:?}: {errors}");
-    }
-}

@@ -52,21 +52,14 @@ class MacOriginStartup {
     if let start { exact_origin_drop(start) }
   }
 
-  func attachFirst(_ view: SessionView) { hostView = view }
-
   func begin(in hostView: SessionView) {
-    attachFirst(hostView)
-    begin(first: hostView.sessionId, size: hostView.bounds.size)
-  }
-
-  func begin(first: UInt64, size: NSSize) {
-    self.first = first
-    collectionRowsStarting(self)
+    self.hostView = hostView
+    first = hostView.sessionId
     guard let planPath = macOriginPlanPath() else {
       return refuse("Missing Resources/origin.plan. Rebuild the app.")
     }
-    let w = Float(max(1, size.width))
-    let h = Float(max(1, size.height))
+    let w = Float(max(1, hostView.bounds.width))
+    let h = Float(max(1, hostView.bounds.height))
     let font = Float(NSFont.systemFontSize)
     let ctx = Unmanaged.passRetained(wake).toOpaque()
     start = exact_origin_begin(
@@ -93,7 +86,6 @@ class MacOriginStartup {
   }
 
   func showRefusal(_ message: String, in hostView: SessionView) {
-    collectionRowsRefused(self)
     let label = NSTextField(wrappingLabelWithString: message)
     let bounds = hostView.bounds
     label.frame = bounds.insetBy(dx: min(20, bounds.width / 10), dy: min(20, bounds.height / 10))
@@ -126,6 +118,3 @@ class MacOriginStartup {
     }
   }
 }
-
-@inline(__always) private func collectionRowsStarting<T>(_ startup: T) {}
-@inline(__always) private func collectionRowsRefused<T>(_ startup: T) {}

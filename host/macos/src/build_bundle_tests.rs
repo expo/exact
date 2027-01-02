@@ -1510,49 +1510,6 @@ component App:
 }
 
 #[test]
-fn a_page_for_one_unshared_window_waits_for_the_engine() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../modules/packages/notifications/tests");
-    for (folder, file) in [("route", "app.contract"), ("rooms", "app.json")] {
-        fs::copy(fixtures.join(folder).join(file), root.join(file)).unwrap();
-    }
-    let app = super::super::compile_presented_app(root, None, false).unwrap();
-    for worker in [false, true] {
-        let mut config = super::super::MacosAppConfig::load(root).unwrap();
-        config.worker_engine = worker;
-        let selected = app.select(&mut config, true);
-        assert!(
-            selected.keep_running
-                && !selected.shared_app
-                && !selected.origin
-                && selected.protocol_handlers
-        );
-        let (header, swift) = super::super::emit_links(&selected);
-        assert!(swift.contains("view.protocolOpens.receive(route, view, 0)"));
-        assert!(swift.contains("showMacWindow(win)"));
-        assert_eq!(
-            header.contains("exact_worker_take_protocol"),
-            selected.worker_engine
-        );
-    }
-}
-
-#[test]
-fn notification_clicks_alone_need_no_page_routing() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../modules/packages/notifications/tests/clicks");
-    let app = super::super::compile_presented_app(&root, None, false).unwrap();
-    let mut config = super::super::MacosAppConfig::load(&root).unwrap();
-    let selected = app.select(&mut config, true);
-    let (_, swift) = super::super::emit_links(&selected);
-    assert!(app.packages.reminder_paths);
-    assert!(swift.contains("struct AppProtocolOpens"));
-    assert!(!swift.contains("class AppProtocolOpens"));
-}
-
-#[test]
 fn a_standalone_build_refuses_collection_rows() {
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();

@@ -358,17 +358,11 @@ impl MacWidgets {
         )
         .map_err(|e| e.to_string())?;
         if choices {
-            collect_intents(work, &mut args, "widget").map_err(|e| e.to_string())?;
+            fs::write(work.join("protocols.json"), INTENTS).map_err(|e| e.to_string())?;
+            super::collect_values(work, &mut args, "widget", "protocols.json");
         }
         Ok((args, choices))
     }
-}
-
-/// Have the Swift compiler record the App Intents of the module `target` for [`extract_intents`].
-pub fn collect_intents(work: &Path, args: &mut Vec<String>, target: &str) -> std::io::Result<()> {
-    fs::write(work.join("protocols.json"), INTENTS)?;
-    super::collect_values(work, args, target, "protocols.json");
-    Ok(())
 }
 
 /// Write the Edit Widget metadata after linking a configurable widget extension.
@@ -379,19 +373,6 @@ pub fn extract(
     triple: &str,
     minimum_os: &str,
 ) -> Result<(), String> {
-    let module = (NAME, "widget", "Declared.swift");
-    extract_intents(work, resources, sdk, triple, minimum_os, module)
-}
-
-/// Write the metadata of the App Intents that `file` declares in the Swift module `name`.
-pub fn extract_intents(
-    work: &Path,
-    resources: &Path,
-    sdk: &str,
-    triple: &str,
-    minimum_os: &str,
-    (name, target, file): (&str, &str, &str),
-) -> Result<(), String> {
     IntentTarget {
         out: work,
         sdk,
@@ -401,7 +382,7 @@ pub fn extract_intents(
         bundle: resources,
         executable: None,
     }
-    .write(name, target, &[work.join(file)])
+    .write(NAME, "widget", &[work.join("Declared.swift")])
     .map_err(|e| e.to_string())
 }
 

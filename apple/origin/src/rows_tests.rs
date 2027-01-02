@@ -180,22 +180,12 @@ impl Mac {
     }
 
     fn rows(&self) -> Given {
+        let current = self.current().current.lock().unwrap();
         let mut given = Given::new();
         let context = ptr::from_mut(&mut given).cast();
-        unsafe { exact_rows_read(Arc::as_ptr(self.current()), context, receive) };
+        let live = current.live.iter().map(|(id, label)| (id, Some(label)));
+        unsafe { emit(live, context, receive) };
         given
-    }
-
-    fn address(&self, id: &str) -> Option<String> {
-        unsafe extern "C" fn receive(context: *mut c_void, bytes: *const u8, len: usize) {
-            let bytes = std::slice::from_raw_parts(bytes, len).to_vec();
-            *context.cast::<Option<String>>() = Some(String::from_utf8(bytes).unwrap());
-        }
-        let mut address = None;
-        let context = ptr::from_mut(&mut address).cast();
-        let rows = Arc::as_ptr(self.current());
-        unsafe { exact_rows_address(rows, id.as_ptr(), id.len(), context, receive) };
-        address
     }
 
     fn prepare(&self) -> (*mut Delivery, bool, Given) {
@@ -380,7 +370,7 @@ fn every_interrupted_publication_recovers_the_store_on_launch() {
 }
 
 #[test]
-fn a_failed_log_write_cannot_leave_shortcuts_with_stale_choices() {
+fn a_failed_log_write_keeps_the_later_changes() {
     let mut mac = Mac::new();
     mac.launch(Some(labels()), &[&[add("a", "Alder")]]);
     mac.take();
@@ -471,18 +461,13 @@ fn a_row_whose_address_the_router_refuses_is_never_offered() {
         mac.take();
         assert_eq!(mac.indexed(), [("a b", "Library"), ("caf\u{e9}", "Cafe")]);
         assert_eq!(mac.rows().len(), 2);
-        assert_eq!(mac.address("a b").unwrap(), "/rooms/a%20b");
-        assert_eq!(mac.address("caf\u{e9}").unwrap(), "/rooms/caf%C3%A9");
-        for id in refused.iter().chain(&["gone", "cafe\u{301}"]) {
-            assert_eq!(mac.address(id), None, "{id}");
-        }
     }
     mac.launch(Some(labels()), &[&[remove("a\\b")]]);
     assert!(mac.prepare().0.is_null());
 }
 
 #[test]
-fn a_creation_page_and_a_notfound_page_are_not_room_choices() {
+fn a_creation_page_and_a_notfound_page_are_not_rooms() {
     let mut mac = Mac::new();
     let routes = ROUTES.replace(
         r#"    room "/rooms/:id" Detail"#,
@@ -507,8 +492,6 @@ component Missing:
         mac.take();
         assert_eq!(mac.indexed(), [("a b", "Library")]);
         assert_eq!(mac.rows(), given(&[("a b", Some("Library"))]));
-        assert_eq!(mac.address("new"), None);
-        assert_eq!(mac.address(""), None);
     }
 
     // The redirect reaches a declared route but drops its key.
@@ -519,4 +502,70 @@ component Missing:
     mac.launch(Some(retired), &[]);
     mac.take();
     assert!(mac.rows().is_empty() && mac.indexed().is_empty());
+}
+
+#[test]
+fn a_row_without_an_identifier_stays_out_of_a_query_address() {
+    let mut mac = Mac::new();
+    let routes = ROUTES
+        .replace(
+            r#"    room "/rooms/:id" Detail"#,
+            r#"    room "/room" ?id: string = "" Detail"#,
+        )
+        .replace(
+            "component Detail(id: string):",
+            "component Detail:\n  derive id = searchParam(top(nav), \"id\")",
+        );
+    mac.plan = contract::compile(&routes).unwrap();
+    mac.plan.app_id = APP.into();
+    let query = Labels {
+        url: "/room?id=%s".into(),
+        ..labels()
+    };
+    for writes in [&[&[add("", "Empty"), add("a/b", "Slash")][..]][..], &[]] {
+        mac.launch(Some(query.clone()), writes);
+        mac.take();
+        assert_eq!(mac.indexed(), [("a/b", "Slash")]);
+    }
+}
+
+#[cfg(feature = "rows")]
+#[test]
+fn an_update_keeps_the_page_that_opens_a_row() {
+    use crate::startup_tests::{clock_fixture, listing, CLOCK_FIXTURE};
+    let source = CLOCK_FIXTURE
+        .replace("  order (updatedAt desc)", "  order (id)")
+        .replace(
+            "component App:",
+            r#"routes nav:
+  home "/" Home:
+    room "/rooms/:id" Detail
+
+component App:
+  view:
+    main:
+      outlet
+
+component Detail(id: string):
+  view:
+    text id
+
+component Home:"#,
+        );
+    let installed = clock_fixture(&source);
+    let check = |source: &str| {
+        let mut links = listing();
+        links.router = true;
+        let mut product = crate::Product::for_plan(&installed.plan, links);
+        product.rows = Some(labels());
+        let candidate = clock_fixture(source);
+        crate::accepts_update(product, &installed.envelope, &candidate.envelope)
+    };
+    check(&source.replace("Sample", "New sample")).unwrap();
+    let dropped = source.replace("/rooms/:id", "/halls/:id");
+    let fallback = dropped.replace("\ncomponent App:", "  notfound Home\n\ncomponent App:");
+    for changed in [dropped, fallback] {
+        let reason = check(&changed).unwrap_err();
+        assert!(reason.contains("/rooms/"), "{reason}");
+    }
 }

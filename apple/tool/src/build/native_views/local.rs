@@ -90,9 +90,8 @@ pub struct Packages {
     pub calls: bool,
     pub(crate) script_streams: bool,
     pub background_calls: bool,
-    /// The delegate handles notification taps, including clicks without a URL.
+    /// A notification tap can open a page.
     pub reminder_paths: bool,
-    pub(super) tap_url: bool,
     notification_clicks: bool,
     notification_shows: bool,
     push_wakes: bool,
@@ -343,8 +342,6 @@ pub(crate) fn check_with_requests(
     if target == Target::Ios {
         super::calls::check_window_resize(plan, app).map_err(general)?;
     }
-    let tap_url = local::routed_reminders(plan);
-    let notification_clicks = local::notification_clicks(plan);
     let mut result = Packages {
         calls: has_calls(plan),
         script_streams: map.is_some_and(contract::SourceMap::imports_module_stream),
@@ -352,9 +349,8 @@ pub(crate) fn check_with_requests(
         routes: protocol_routes(app).map_err(general)?,
         lock: app.join("modules/Package.resolved"),
         views: has_views(plan) || !uses.is_empty(),
-        reminder_paths: tap_url || notification_clicks,
-        tap_url,
-        notification_clicks,
+        reminder_paths: local::routed_reminders(plan) || local::notification_clicks(plan),
+        notification_clicks: local::notification_clicks(plan),
         push_wakes: local::push_messages(plan),
         notification_shows: local::hears_reminders(plan).is_some(),
         ..Packages::default()

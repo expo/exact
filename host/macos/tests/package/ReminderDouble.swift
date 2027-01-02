@@ -49,12 +49,6 @@ private final class ReminderDouble: NSObject {
       let response = unsafeBitCast(ReminderDouble(request), to: UNNotificationResponse.self)
       center.delegate!.userNotificationCenter!(center, didReceive: response) {
         MainActor.assumeIsolated {
-          if !macosUsesOrigin {
-            precondition(macosHasSharedApp && !macosHasMultiWindow)
-            precondition(
-              !app.keptWindow.active && app.keptWindow.restores == 1, "old tap stayed hidden")
-            exit(0)
-          }
           let opened = view.testIds.values.contains("opened-general")
           precondition(app.keptWindow.active == !opened)
           precondition(app.keptWindow.restores == (opened ? 1 : 0))

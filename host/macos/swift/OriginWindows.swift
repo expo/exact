@@ -12,6 +12,7 @@
     return
   }
   let startup = MacOriginWindows()
+  objc_setAssociatedObject(app, MacOriginWindows.key, startup, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   host.originStartupStorage = startup
   startup.begin(in: host)
 }
@@ -29,7 +30,7 @@
 }
 
 /// A returning window can arrive before the writer answers the first window.
-@MainActor class MacOriginWindows: MacOriginStartup {
+@MainActor private final class MacOriginWindows: MacOriginStartup {
   static let key = unsafeBitCast(MacOriginWindows.self, to: UnsafeRawPointer.self)
   static func current(_ app: ExactMacAppDelegate) -> MacOriginWindows? {
     objc_getAssociatedObject(app, key) as? MacOriginWindows
@@ -41,11 +42,9 @@
 
   private var live: [SessionView] { views.allObjects.filter { !$0.retired } }
 
-  override func attachFirst(_ host: SessionView) {
-    if let app = NSApp.delegate as? ExactMacAppDelegate {
-      objc_setAssociatedObject(app, MacOriginWindows.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
+  override func begin(in host: SessionView) {
     views.add(host)
+    super.begin(in: host)
   }
 
   func join(_ host: SessionView) -> Bool {

@@ -370,8 +370,8 @@ extension ExactMacAppDelegate {
       precondition(send("deleted") && send(saved))
       precondition(
         lifecycleEvents == [
-          "minimize", "deleted", "/", saved, "/article/7",
-        ], "the window appeared before its page: \(lifecycleEvents)")
+          "minimize", "deleted", "/", "restore", "show", saved, "/article/7", "show",
+        ], "\(lifecycleEvents)")
     }
     exit(0)
   }

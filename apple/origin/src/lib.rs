@@ -333,6 +333,17 @@ fn accepts_update(product: Product, installed: &[u8], candidate: &[u8]) -> Resul
     if product.clock != ClockEntries::for_plan(&plan) || product.clock.wake != product.wakes {
         return Err("Changed the collection clock".into());
     }
+    // The layout above holds the collection and the fields that label its rows.
+    #[cfg(feature = "rows")]
+    if let Some(labels) = product.rows {
+        let name = &plan.declaration().name;
+        let opens = |plan: &CollectionPlan| {
+            rows::Tracked::new(plan.plan(), name, labels.clone()).map(|rows| rows.opens())
+        };
+        if !opens(&plan)? && opens(&installed)? {
+            return Err(format!("No page opens the rows at {}", labels.url));
+        }
+    }
     product
         .links
         .check_origin_plan(plan.plan(), || plan.needs_account_classification())?;

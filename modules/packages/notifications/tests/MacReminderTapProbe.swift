@@ -4,6 +4,8 @@ import AppKit
 import ExactModules
 import UserNotifications
 
+let macosHasMultiWindow = false
+let macosUsesOrigin = true
 @MainActor struct KeptWindow { var window: NSWindow? }
 @MainActor final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   var keptWindow = KeptWindow()
@@ -50,7 +52,7 @@ import UserNotifications
     await deliver("/timers/2", action: UNNotificationDefaultActionIdentifier, to: center)
     precondition(
       app.opened.last == "/timers/2" && hidden.title != "shown",
-      "the delegate showed the hidden window before the app opened the route")
+      "the delegate showed the hidden window before the collection opened the route")
 
     // The test starts this program with `--exact-background`.
     let call = CallContext(

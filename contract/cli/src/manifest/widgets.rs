@@ -133,13 +133,6 @@ pub struct EntityKind {
 use exact_plan::entry_identifier;
 
 impl Manifest {
-    /// Entity names appear as literal labels in generated App Intents.
-    pub fn entity_title(&self, kind: &str) -> Result<String, String> {
-        swift_label(&self.json["intents"]["entities"][kind]["title"]).ok_or_else(|| {
-            format!("intents.entities.{kind}.title must be a non-empty string without control characters")
-        })
-    }
-
     /// On iOS the app's own bundle replaces `widgets`. The other platforms still offer them.
     pub fn for_ios(mut self) -> Self {
         if self.json.pointer("/host/ios/widgetBundle").is_some() {
@@ -330,10 +323,12 @@ impl Manifest {
                 return Err(format!("intents.entities repeats {kind}; give each entity a unique kind"));
             }
             let at = format!("intents.entities.{kind}");
-            let Some(rows) = word(kind, "rows") else {
+            let (Some(title), Some(rows)) = (word(kind, "title"), word(kind, "rows")) else {
                 return Err(format!("{at} needs a `title` and `rows`: a widget offers this kind. `rows` names the value of the root component with the type `{{ id: string, title: string }}[]`"));
             };
-            let title = self.entity_title(kind)?;
+            if swift_label(&declared[kind]["title"]).is_none() {
+                return Err(format!("{at}.title must be a non-empty string without control characters"));
+            }
             if declared[kind]["search"] == true {
                 return Err(format!("{at}.search puts the rows of a Mac app's local collection into Spotlight, and a widget offers this kind. Remove `search`"));
             }

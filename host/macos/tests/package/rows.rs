@@ -1,4 +1,4 @@
-//! A local collection gives its rows to Spotlight and Shortcuts.
+//! A local collection gives its rows to Spotlight, and a selected row opens as a link.
 use super::*;
 
 const ROOMS: &str = r#"type Room = { id: string, title: string, description: string, visits: number }
@@ -13,7 +13,6 @@ routes nav:
     room "/rooms/:id" Detail
 
 component App:
-  state draft = "" restore
   view:
     main width="100%" height="100%":
       outlet
@@ -62,13 +61,12 @@ component About:
 
 component Detail(id: string):
   view:
-    scroll display="flex" height=80 flex-direction=`column${id == "z" ? "-reverse" : ""}`:
-      text `Room ${id}` testId=`opened-${id}`
+    text `Room ${id}` testId=`opened-${id}`
 "#;
 
 #[test]
 #[ignore = "builds and launches a collection app with a Spotlight index double"]
-fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
+fn a_collection_gives_its_rows_to_spotlight() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     let launch = app.join("modules/double/apple/launch");
@@ -94,17 +92,6 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     )
     .unwrap();
 
-    let metadata = built
-        .bundle
-        .join("Contents/Resources/Metadata.appintents/extract.actionsdata");
-    let metadata: serde_json::Value = serde_json::from_slice(&fs::read(metadata).unwrap()).unwrap();
-    let action = &metadata["actions"]["OpenCollectionRow"];
-    assert_eq!(action["title"]["key"], "Open Room", "{metadata}");
-    assert!(
-        metadata["entities"]["CollectionRow"].is_object(),
-        "{metadata}"
-    );
-
     let (home, index) = (dir.path().join("home"), dir.path().join("index"));
     fs::create_dir(&home).unwrap();
     fs::create_dir(&index).unwrap();
@@ -115,12 +102,7 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         cmd.env("CFFIXED_USER_HOME", &home)
             .env("INDEX", &index)
             .env("STEP", step);
-        if step == "storeRefused" {
-            // A headless app exits when the store refuses the first window.
-            cmd.arg("--exact-origin-dir").arg(&mark);
-        } else {
-            cmd.arg("--exact-background");
-        }
+        cmd.arg("--exact-background");
         let log = dir.path().join(step);
         cmd.stdout(fs::File::create(&log).unwrap());
         let errors = dir.path().join("errors");
@@ -131,11 +113,8 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         if step != "stop" {
             assert!(fs::read_to_string(log).unwrap().contains("done"), "{step}");
         }
-        match step {
-            "bad" => assert!(errors.contains("intents.entities.room: "), "{errors}"),
-            "refusedBoot" => assert!(errors.contains("layout.reverse-scroll"), "{errors}"),
-            "removedRoute" => assert!(errors.contains("exact-macos refusal:"), "{errors}"),
-            _ => {}
+        if step == "bad" {
+            assert!(errors.contains("intents.entities.room: "), "{errors}");
         }
         assert!(!errors.contains("team"), "the log names a key: {errors}");
     };
@@ -143,23 +122,7 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     fs::write(&refuses, "").unwrap();
     launch(&built.executable, "refused");
     fs::remove_file(&refuses).unwrap();
-    for step in [
-        "read",
-        "cold",
-        "restored",
-        "missing",
-        "intent",
-        "warm",
-        "tail",
-        "empty",
-        "storeRefused",
-        "pending",
-        "stuck",
-        "retry",
-        "bad",
-        "badCold",
-        "duringLookup",
-    ] {
+    for step in ["read", "cold", "gone", "retry", "bad"] {
         launch(&built.executable, step);
     }
 
@@ -170,16 +133,7 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
         &release_in(workspace_root().join("target/macos-rows")),
     )
     .unwrap();
-    for step in [
-        "cold",
-        "restored",
-        "missing",
-        "reopen",
-        "bad",
-        "duringLookup",
-        "refusedBoot",
-        "io",
-    ] {
+    for step in ["cold", "policy", "io"] {
         launch(&windows.executable, step);
     }
 
@@ -190,12 +144,6 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     assert!(mark.is_file());
     assert_eq!(fs::read_to_string(index.join("general")).unwrap(), "Lobby");
     manifest["intents"]["entities"]["room"]["search"] = false.into();
-    manifest["host"] = serde_json::json!({"macos": {"window": {"keepRunning": true}}});
-    let kept = ROOMS.replace(
-        "component App:",
-        "component App:\n  mutation saved as shape string keep 5m",
-    );
-    fs::write(app.join("app.contract"), kept).unwrap();
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
     let quiet = build_app(
         &app,
@@ -203,8 +151,6 @@ fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     )
     .unwrap();
     launch(&quiet.executable, "quiet");
-    launch(&quiet.executable, "quietAgain");
-    launch(&quiet.executable, "removedRoute");
     fs::write(&mark, &acknowledged).unwrap();
     fs::write(index.join("general"), "Lobby").unwrap();
     launch(&quiet.executable, "blocked");

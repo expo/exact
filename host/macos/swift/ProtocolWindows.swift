@@ -1,14 +1,8 @@
-@discardableResult @MainActor func routeMacWindow(
+@MainActor func routeMacWindow(
   _ app: ExactMacAppDelegate, _ route: String, _ handle: UnsafeMutableRawPointer
-) -> Bool {
-  guard let registry = app.windowRegistryStorage as? MacWindowRegistry else { return false }
+) {
+  guard let registry = app.windowRegistryStorage as? MacWindowRegistry else { return }
   let epoch = macProtocolEpoch(handle)
-  // A kept mutation can share an app even when there is no choice of window.
-  // Let that session answer for every address, including a removed route.
-  if !macosHasMultiWindow {
-    guard let view = app.sessionView else { return false }
-    return view.protocolOpens.receive(route, view, epoch)
-  }
   let views = registry.protocolCandidates(epoch: epoch)
   let openings = views.map { $0.snapshot == nil ? $0.startURL as NSString : nil }
   var id: UInt64 = 0
@@ -20,21 +14,18 @@
       macProtocolWindow(handle, $0.baseAddress, $0.count, candidates, candidates.count, &id)
     }
   }
-  guard valid, epoch == macProtocolEpoch(handle) else { return false }
+  guard valid, epoch == macProtocolEpoch(handle) else { return }
   if id != 0 {
-    guard let view = views.first(where: { $0.sessionId == id }) else { return false }
-    return view.protocolOpens.receive(route, view, epoch)
+    if let view = views.first(where: { $0.sessionId == id }) {
+      view.protocolOpens.receive(route, view, epoch)
+    }
+    return
   }
   let window = registry.openAuxiliaryWindow(
     planData: app.planData, url: route, title: macAppName, size: ExactWindow.openingRect.size,
     reuse: false, epoch: epoch, present: false)
-  guard let view = window.sessionView, !view.retired else { return false }
-  if macosUsesOrigin && !view.protocolOpens.booted {
-    window.close()
-    return false
-  }
+  guard let view = window.sessionView, !view.retired else { return }
   view.protocolOpens.epoch = epoch
   view.protocolOpens.accepted = true
   view.protocolOpens.finish(view)
-  return true
 }
