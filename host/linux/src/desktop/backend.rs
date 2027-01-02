@@ -314,7 +314,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     }
     #[cfg(feature = "commands")]
     fn report(&mut self, port: &mut windows::Port) {
-        port.report(self.url(), self.engine.take_window_intents());
+        let intents = self.window_report(windows::Ticket::for_port(Some(port)).epoch());
+        port.report(self.url(), intents);
     }
     fn surface(&self) -> Surface<'_> {
         Surface {
@@ -487,6 +488,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.settle_from(true)
             }
             #[cfg(feature = "commands")]
+            // The window already came to the front.
+            Action::Open(_, url) if url == self.url() => Ok(()),
+            #[cfg(feature = "commands")]
             Action::Open(_, url) => {
                 use exact_engine_api::Engine;
                 self.engine.open(&url).map_err(|e| format!("{e:?}"))?;
@@ -583,6 +587,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 self.press_with(t.node, release.press(t.node))
             }
             Action::Press(t) | Action::Menu(t, _, None) => self.press(t.node),
+            #[cfg(feature = "commands")]
+            Action::Apart(t) => self.open_apart(t.node),
             #[cfg(feature = "commands")]
             Action::Check(t, release) => {
                 // Settle once so the display never sees the edit without its press.

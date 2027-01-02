@@ -1007,12 +1007,14 @@ component App:
 ```contract
 members App:
   state step = 1
+  provide:
+    step
   view:
     text "x"
 ```
 
 ```text
-3:3 [syntax-members-section] a `members` block holds `state`, `derive`, `resource`, `mutation`, `action`, `task` and `sequence`; write `view` in the component's own body
+5:3 [syntax-members-section] a `members` block can hold only `state`, `derive`, `query`, `resource`, `mutation`, `action`, `task`, `sequence`, `provide`. Write `view` in the component's own body
 ```
 
 ### `syntax-method-call`
@@ -7262,8 +7264,11 @@ the first collection is `…` at …; keep it and remove `…`
 ```text
 A virtualized list needs one direct `for`. Put conditional content inside a row or move it outside the list.
 Beside a virtualized loop use an empty `view` with a positive numeric height, optionally with `intersect`, `testId` and `background-color`. Move other content into a row.
+Fixed views beside a virtualized loop do not support …. Remove `…` or move the view outside the list.
+Fixed views beside a virtualized loop need listStyle="none". In a grouped list put the header or footer in its section.
 For a fixed view beside the loop, use a vertical list with `height` and `listStyle="none"`. Remove class, display, scroll snapping, selection, refresh, reordering and role, or put the view outside the list.
-Only the web can place a fixed `view` beside the loop of a virtualized list. On …, remove the view and use `reachstart` or `reachend` on the list to load rows.
+The terminal cannot place a fixed view beside a virtualized loop. Remove the view and use `reachstart` or `reachend` on the list to load rows.
+Use a literal `…` on a fixed view beside the loop, or put the view in a row.
 a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)
 tvOS cannot show a virtualized list with a fixed view. Use a root canvas with text and buttons in rows or columns.
 ```
@@ -7353,13 +7358,10 @@ component App:
     column:
       Card() key=1
 component Card:
-  state shown = false
-  action show:
-    shown = true
-  task hint mount:
-    after(3000, show, wait=idle)
+  state note = "Long text"
   view:
-    text (shown ? "Hint" : "Hidden")
+    scroll:
+      text note
 ```
 
 ```text
@@ -10644,7 +10646,7 @@ component A:
 ### `contract-members-duplicate`
 
 ```text
-`…` is declared in … and in …: a component's members are one set of names across its files; rename one
+`…` is … in … and in …. Rename one of the two bindings
 ```
 
 ### `contract-members-owner`
@@ -10743,7 +10745,6 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ```text
 To read the stream `…` from `…` in app.ts on iOS, use a standalone app without collections.
 To read the stream `…` from `…` in app.ts on macOS, use a device collection or an app without collections.
-To read the stream `…` from `…` on Android, use a Contract resource or remove dataActor from app.json.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
@@ -11504,7 +11505,7 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
-/dataActor: This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux keep the collection on the device. Remove dataActor or the collection.
+/dataActor: This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux or Android keep the collection on the device. Remove dataActor or the collection.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 This target cannot draw with the uniform renderer. Remove `renderer` from app.json.

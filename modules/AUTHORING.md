@@ -351,7 +351,8 @@ call fails or the user declines.
   image decodes at thumbnail size. This can miss damage elsewhere in the file.
   The result is `"saved"` after publication, `"refused"` if the system denies
   access or `"failed"` if the image cannot be read or written. The module
-  never asks to read the library.
+  never asks to read the library. The call needs no press, so a Save button
+  can download the picture first and call `saveImage` when the file is written.
 - `findContacts(query="Lin")` returns up to 50 matching `AddressEntry`
   values with an identifier, name, first phone number and first email.
   An absent phone number or address is an empty string.
@@ -4731,7 +4732,7 @@ On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream o
 Contract cannot hold. On macOS you can use a device collection alongside the
 stream. On iOS use an app without collections. Apple account collections
 cannot read module streams in `app.ts`.
-On Android use an app without `dataActor`.
+On Android, [a session client and a page](../docs/site/pages/typescript.md#wait-for-a-promise) can each open a reader. A successful `exactSignOut` closes the client’s readers in that window.
 
 Declare the packets in `modules/link/module.contract` and put the Rust provider
 in `modules/link/rust/lib.rs`. List `"local/link"` in `packages` in `app.json`.
@@ -4895,7 +4896,7 @@ The function goes on after the page has the value. When it returns, the resource
 keeps the last one. It fails if it throws, or returns before the first `yield`.
 When the resource closes or its arguments change, its streams close too.
 
-In a macOS app with or without a device collection or an iOS app without collections, the
+In an Android or macOS app with or without a device collection, or an iOS app without collections, the
 reader can share TypeScript state with other calls. For the example above,
 add `dataActor` to `app.json` and list the functions that share the state.
 
@@ -4913,8 +4914,10 @@ Start the loop before the first `await`, as `received` does, and the
 subscription ends as soon as its reader closes. Any call in the shared state
 can have opened a later one, so while another call waits or reads on, it can
 stay open until the next value after its reader closes.
-On sign-out, reset navigation to discard the shared state and close all its
-subscriptions. Closing the window also ends the session.
+On iOS and macOS, a change of host login closes the client’s subscriptions
+in every window. On Android, a successful `exactSignOut` closes them in
+the window that signed out. If your app manages its own login, reset
+navigation on sign-out in each window. Closing a window ends its session.
 
 On the web, Exact aborts the module read before it calls `return()` on the iterator.
 Use `finally` for cleanup in `app.ts`. If the generator awaits something else,
