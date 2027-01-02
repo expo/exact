@@ -413,3 +413,44 @@ fn the_platforms_fonts_stand_in_for_what_the_bundled_one_does_not_have() {
     let asked = &platform.borrow().0[0];
     assert_eq!((asked.font, asked.lang), (FontId(7).at_size(20.), Lang(40)));
 }
+
+#[test]
+fn certified_line_feeds_keep_their_resolved_font() {
+    let mut shaper =
+        BundledShaper::with_platform(Rc::new(RefCell::new(DeterministicShaper::default())));
+    for family in [(0, false), (2, false), (0, true), (4, false)] {
+        for weight in [100, 500, 700, 900] {
+            let face = Face::requested(FontId::generic(family.0, family.1), weight);
+            for size in [0., 13.5, 64.] {
+                let font = FontId(face.index()).at_size(size);
+                assert!(BundledShaper::keeps_line_feed(font));
+                let req = ShapeRequest {
+                    paragraph: "é\n.",
+                    shared: None,
+                    target: 2..3,
+                    context: 2..3,
+                    font,
+                    features: FeatureSetId::TABULAR,
+                    level: BidiLevel(2),
+                    script: Script(script('\n') as u32),
+                    lang: shaper.language("ja"),
+                };
+                let reply = shaper.shape(&req);
+                assert!(req.accepts(&reply));
+                assert_eq!(reply.font, font);
+            }
+        }
+    }
+    for font in [
+        FontId(0),
+        FontId(901),
+        FontId::generic(0, false),
+        FontId::custom_stack(23, false),
+        FontId(Face::lent(400).index()),
+        FontId(400).at_size(-1.),
+        FontId(400).at_size(f32::NAN),
+        FontId(400).at_size(f32::MAX),
+    ] {
+        assert!(!BundledShaper::keeps_line_feed(font));
+    }
+}

@@ -484,9 +484,9 @@ fn unlinked_providers(
     let calls = local::calls(plan).filter(|row| {
         let id = modules::provider_interface(plan.str(row.package));
         match session {
-            Unlinked::AccountCollection if transport.is_none() => false,
+            Unlinked::AccountCollection if transport.is_none() && id == "local/storage" => false,
             Unlinked::Drawers => true,
-            Unlinked::Collection if unresolved || row.live => false,
+            Unlinked::Collection | Unlinked::AccountCollection if unresolved || row.live => false,
             Unlinked::Collection | Unlinked::AccountCollection => transport
                 .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
         }
