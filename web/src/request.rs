@@ -571,22 +571,21 @@ impl Server {
             Policy::Render(opening, _) if opening.ask_host && resolve.is_none() => return None,
             Policy::Render(opening, css) => (opening, css),
         };
-        let mut language = None;
+        let request = self.request.as_ref().expect("admitted request route");
+        let plan = request.plan();
+        // The first deadline check can already need a translated page.
+        let language = plan
+            .resolve_languages(languages)
+            .filter(|_| !languages.is_empty())
+            .map(|id| plan.str(id));
         let mut failures = Vec::new();
         let result = (|| {
-            let request = self.request.as_ref().expect("admitted request route");
-            let mut engine = request.engine(snapshot::host()).map_err(Answer::refused)?;
-            // Choose before opening. Initializers, guards and the first GET can all read t().
-            language = engine
-                .plan()
-                .resolve_languages(languages)
-                .filter(|_| !languages.is_empty())
-                .map(|id| engine.plan().str(id).to_owned());
             budget.check(None)?;
-            if let Some(tag) = &language {
+            let mut engine = request.engine(snapshot::host()).map_err(Answer::refused)?;
+            if let Some(tag) = language {
                 engine
                     .try_update_host_facts(|facts| {
-                        facts.preferred_languages.push(tag.clone());
+                        facts.preferred_languages.push(tag.to_owned());
                         Ok(())
                     })
                     .map_err(Answer::refused)?;
@@ -636,15 +635,10 @@ impl Server {
                         &self.pages.routes,
                         address,
                         answers,
-                        language.as_deref(),
+                        language,
                     )?
                 }
-                _ => self.document(
-                    &settled,
-                    self.opened.contains(&route),
-                    atom_css,
-                    language.as_deref(),
-                )?,
+                _ => self.document(&settled, self.opened.contains(&route), atom_css, language)?,
             };
             budget.check(None)?;
             Ok(document)
@@ -656,7 +650,7 @@ impl Server {
                 &mut answer,
                 pattern,
                 false,
-                language.as_deref().or(self.lang.as_deref()),
+                non_base_language(plan, language).or(self.lang.as_deref()),
                 now().duration_since(budget.start).as_millis(),
             );
         }

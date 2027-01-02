@@ -429,3 +429,74 @@ fn a_scriptless_refusal_names_the_component_with_the_handler() {
         "{log}"
     );
 }
+
+#[test]
+fn a_deadline_without_a_declaration_names_the_root_instance() {
+    let source = r#"routes nav:
+  shop "/" render=build:
+    product "/products/:id" render=request
+component App:
+  view:
+    Child()
+component Child():
+  view:
+    text "Shop"
+"#;
+    let server = prepared(source, None, &[]);
+    let limits = Limits {
+        render_timeout: Duration::ZERO,
+        ..LIMITS
+    };
+    let page =
+        render_compiled(&server, "/products/7", limits, |_| -> Response { panic!() }).unwrap();
+    assert_eq!(page.status, 504);
+    let log = page.log.unwrap();
+    assert!(log.contains("component App"), "{log}");
+}
+
+#[test]
+fn the_first_unhandled_declaration_wins_when_the_second_fails_first() {
+    let source = edit(FIXTURE, &[(r#"failed(shelf) ? "Ask in the shop" : "#, "")]);
+    let server = prepared(&source, None, &[]);
+    // Release the first read only after the server consumes the second 503.
+    struct Body(Option<std::sync::mpsc::Sender<()>>);
+    impl io::Read for Body {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Ok(0)
+        }
+    }
+    impl Drop for Body {
+        fn drop(&mut self) {
+            if let Some(done) = &self.0 {
+                let _ = done.send(());
+            }
+        }
+    }
+    let (done, wait) = std::sync::mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    let page = render_interactive(&server, "/products/7", LIMITS, |get| {
+        let body = match get.resource {
+            "item" => {
+                wait.lock()
+                    .unwrap()
+                    .recv_timeout(LIMITS.fetch_timeout)
+                    .unwrap();
+                Body(None)
+            }
+            "shelf" => Body(Some(done.clone())),
+            name => panic!("unexpected read {name}"),
+        };
+        Ok(Upstream {
+            status: 503,
+            headers: vec![],
+            body,
+        })
+    })
+    .unwrap();
+    assert_eq!(page.status, 502);
+    let log = page.log.unwrap();
+    assert!(
+        log.contains("resource item") && log.contains("app.contract:21:"),
+        "{log}"
+    );
+}

@@ -107,6 +107,7 @@ pub(super) struct Places {
     pub(super) external: Option<(std::path::PathBuf, String)>,
     #[serde(skip)]
     loaded: std::sync::OnceLock<Option<Box<Places>>>,
+    root: Option<String>,
     components: BTreeMap<usize, String>,
     files: Vec<String>,
     nodes: Vec<Option<Place>>,
@@ -120,13 +121,13 @@ impl Places {
         let Some((map, app)) = plan.places else {
             return places;
         };
+        places.root = map.root_component_name().map(str::to_owned);
         let mut ranges = NodeRanges::new(map);
         places.bindings = vec![None; plan.bindings.len()];
         for (site, node) in plan.nodes.iter().enumerate() {
-            if site == 0
-                || plan
-                    .events(&node)
-                    .any(|event| event != exact_plan::EventKind::Navigate)
+            if plan
+                .events(&node)
+                .any(|event| event != exact_plan::EventKind::Navigate)
             {
                 if let Some(name) = map.node_component_name(site) {
                     places.components.insert(site, name.to_owned());
@@ -190,11 +191,9 @@ impl Places {
         self.find(site).or_else(|| {
             let node = site
                 .strip_prefix("handler:")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(0);
-            self.components
-                .get(&node)
-                .or_else(|| self.components.get(&0))
+                .and_then(|n| n.parse::<usize>().ok());
+            node.and_then(|node| self.components.get(&node))
+                .or(self.root.as_ref())
                 .map(|name| format!("component {name}"))
         })
     }

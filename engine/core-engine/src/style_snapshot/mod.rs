@@ -1222,6 +1222,11 @@ impl RequestPlan {
         })
     }
 
+    /// The validated plan shared by requests before they start an engine.
+    pub fn plan(&self) -> &Plan {
+        &self.view.plan
+    }
+
     pub fn engine(&self, host: HostInputs) -> Result<CoreEngine, String> {
         let mut engine = CoreEngine::with_admission(|| Ok(self.graph.clone()), 1, host)?;
         engine.document = Some(Box::default());

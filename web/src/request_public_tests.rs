@@ -667,10 +667,16 @@ fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
         (MANIFEST, FIXTURE.to_owned(), ("app.rs", RUST)),
         (OWNED, live(), ("modules/web/index.mjs", MODULE)),
     ] {
-        let server = prepared_with(manifest, &source, &[file], &[]).unwrap();
-        let page = render_interactive(&server, "/details/7", LIMITS, no_get).unwrap();
+        let manifest = manifest.replacen('{', r#"{"lang":"fr-CA","#, 1);
+        let server = prepared_with(&manifest, &source, &[file], &[]).unwrap();
+        let target = Target {
+            url: "/details/7",
+            languages: &["ja"],
+        };
+        let page = render_interactive(&server, target, LIMITS, no_get).unwrap();
         assert_eq!(page.status, 500, "{page:?}");
-        assert!(page.html.contains("This route cannot be served"));
+        assert!(page.html.contains("<title>500</title>"));
+        assert!(page.html.contains("Page indisponible"));
         assert!(!page.html.contains("lookup"));
         let why = page.refusal.unwrap();
         assert_eq!(why, "Serve the published shell for lookup()");

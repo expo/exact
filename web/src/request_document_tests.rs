@@ -1014,6 +1014,10 @@ fn an_unconditional_choice_needs_no_answer_to_replay() {
 #[test]
 fn a_request_chooses_the_language_before_the_first_read() {
     let source = replaced(&[
+        (
+            r#"link href="/" testId="back""#,
+            r#"link href=(item.name == "bad" ? "/missing" : "/") testId="back""#,
+        ),
         ("product(route.params.id)", "product(t(\"id\"))"),
         (
             "        SaveButton()",
@@ -1067,6 +1071,27 @@ fn a_request_chooses_the_language_before_the_first_read() {
         expired.html
     );
     assert!(expired.html.contains("الصفحة غير متاحة"));
+    let refused = render(&server, arabic(), LIMITS, |url| {
+        (200, answer(url).replace("Lamp 2", "bad"))
+    });
+    assert_eq!(refused.status, 500, "{refused:?}");
+    assert!(refused.html.contains("<title>500</title>"));
+    assert!(refused.html.contains("الصفحة غير متاحة"));
+    let fallback = render(
+        &server,
+        target(),
+        Limits {
+            render_timeout: Duration::ZERO,
+            ..LIMITS
+        },
+        |_| panic!(),
+    );
+    assert_eq!(fallback.status, 504);
+    assert!(
+        fallback.html.contains(r#"<html lang="en-GB">"#),
+        "{}",
+        fallback.html
+    );
     let page = render(&server, arabic(), LIMITS, found);
     assert_eq!(page.status, 200, "{:?}", page.refusal);
     assert!(page.html.contains("Lamp 2"));
