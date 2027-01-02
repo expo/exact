@@ -3,10 +3,10 @@
 // `modules/web/index.js` ABI-1 modules (`abi === 1`, `roster`, `create`, `setProps`, `destroy`, `later`).
 // Loaded only by publications whose plan reaches a native package or app-owned native view; 0 B otherwise.
 /*views{*/const NATIVE_EVENT_NAMES = ["press", "change", "hover", "focus", "blur", "key", "submit", "load", "message"];
-// Invalid provider data never enters a turn. Say so without printing the data.
+/*}else{*//*}views*//*decode{*/// Invalid provider data never enters a turn. Say so without printing the data.
 const dropped = (event, {message}) => console.error(`exact: dropped the view event ${event}: ${message}`);
 
-/*}else{*//*}views*//*streams{*/const standardStreams = {};
+/*}else{*//*}decode*//*streams{*/const standardStreams = {};
 /*}else{*//*}streams*//*local{*/
 /*pinned*/
 
@@ -644,7 +644,7 @@ async function* latestValues(stream, clock, signal) {
     loading.clear();
     mountRoot = null;
   };
-  /*views{*/function decode(value, shape) {
+  /*decode{*/function decode(value, shape) {
     if (shape === null && value == null) return null;
     if (typeof shape === "string" && typeof value === shape && (shape !== "number" || Number.isFinite(value))) return value;
     switch (shape?.[0]) {
@@ -663,7 +663,7 @@ async function* latestValues(stream, clock, signal) {
     try { return shapes.map((shape,i) => decode(args[i], shape)); }
     catch (error) { dropped(event.slice("exact:event:".length), error); return null; }
   };
-  /*}else{*//*}views*/mounted.rows = rows;
+  /*}else{*//*}decode*/mounted.rows = rows;
   mounted.views = views;
   mounted.ready = () => Promise.all([...loading.values()]);
   return mounted;

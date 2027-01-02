@@ -26,7 +26,11 @@ pub fn run(module: &str, provider: &str) {
     if name == "audio" || name == "recognition" {
         sources.push(hybrid.join("tests/jvm/speech/Context.kt"));
     }
-    if name != "speech" {
+    if name == "speech" {
+        sources.push(root.join(format!(
+            "modules/schema/src/local/install/{module}/AudioStatus.kt"
+        )));
+    } else {
         sources.push(hybrid.join("tests/jvm/speech/Looper.kt"));
     }
     check(

@@ -198,11 +198,7 @@ impl crate::Session {
             node,
             generation,
         } = target;
-        if self.sync_auth_fence_at(now_ms)
-            || self.engine.seen_auth_epoch() != self.snapshot_auth_epoch
-        {
-            return None;
-        }
+        self.sync_auth_fence_at(now_ms);
         #[cfg(exact_dialogs)]
         if self.dialogs.blocks_background_node(&self.snapshot, node) {
             return None;

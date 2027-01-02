@@ -1232,10 +1232,36 @@ impl<
     /// How a node draws its box away from its layout.
     #[cfg(feature = "poses")]
     pub fn pose(&self, node: u32) -> Option<crate::paint::Pose> {
-        let node = self.snapshot.item(node)?.node;
+        let node = &self.snapshot.item(node)?.node;
         let size = [node.width, node.height];
-        let (_, paint) = self.engine.painted_motion(node.node, size)?;
-        exact_core_engine::resting_pose(&paint?, size).map(crate::paint::Pose)
+        let paint = if let Some(style) = self.staged_transform(node.node) {
+            let [x, y, across, down] = style.translate;
+            exact_core_plan::paint::PaintInputs {
+                translate: Some([x, y]),
+                translate_percent: Some([across, down]),
+                scale: Some(style.scale),
+                ..Default::default()
+            }
+        } else {
+            self.engine.painted_motion(node.node, size)?.1?
+        };
+        exact_core_engine::resting_pose(&paint, size).map(crate::paint::Pose)
+    }
+
+    #[cfg(feature = "poses")]
+    fn staged_transform(&self, node: u32) -> Option<&exact_core_engine::MotionStyle> {
+        let revision = self.companion.revision;
+        if self.unshown.map(|id| id.get()) != Some(revision)
+            || !self.engine.staging_motion(revision)
+        {
+            return None;
+        }
+        let style = self.companion.node(node)?.motion.as_deref()?;
+        (style.list.is_none()
+            && style.degrees == 0.
+            && style.origin == [0.; 4]
+            && style.calculation == Default::default())
+        .then_some(style)
     }
 
     pub fn stage_native_layers<const HARDWARE: bool>(

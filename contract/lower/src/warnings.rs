@@ -381,7 +381,7 @@ pub(crate) fn with_text_styles(
         &checked.file.fns,
         crate::theme::theme_decl(checked.file).as_ref(),
         &Tokens {
-            one: crate::theme::one_scheme_tokens(checked.file),
+            one: crate::theme::one_scheme_tokens(checked.file, cx),
             design: checked.file.theme.is_none(),
         },
         &repeats,

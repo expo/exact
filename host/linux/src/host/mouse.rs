@@ -154,7 +154,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let slides = presses && self.hit(x, y).is_some_and(on_slider);
         // Before the press moves the focus.
         let heard = self.hear_early((x, y), at, keys)?;
-        let holder = self.pointer_target(x, y, PointerHandlers::listens);
+        let holder = self.press_holder(x, y);
         // The engine finds a disabled element too. It hears the end, unless one inside it holds the
         // press.
         let down = heard.flatten().filter(|down| {
@@ -492,6 +492,28 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             let corner = frame.corner(Target::Pointer(at), target.rect);
             (target.node, corner)
         })
+    }
+
+    /// The innermost element that hears a press at a point. The control under it can lie outside
+    /// the box of that element, and can be disabled.
+    fn press_holder(&self, x: f32, y: f32) -> Option<(u32, Corner)> {
+        let under = self.pointer_target(x, y, PointerHandlers::listens);
+        let around = || {
+            let (px, py) = (x.floor() as i32, y.floor() as i32);
+            let frame = self.presented()?;
+            let at = (0..frame.controls.len()).rfind(|&at| frame.control_covers(at, px, py))?;
+            let mut node = frame.controls[at].node;
+            while !self.enabled(node) || self.inert(node) || !self.handlers(node).listens() {
+                let layer = self.companion.nodes.get(&node).is_some_and(|m| {
+                    m.popover.is_some() || m.semantic_tag.as_deref() == Some("dialog")
+                });
+                // What is around an open panel or dialog hears no press in it.
+                node = self.snapshot.parent(node).filter(|_| !layer)?;
+            }
+            let inner = under.is_none_or(|(held, _)| self.inside(node, held));
+            inner.then_some((node, self.painted_corner(node)?))
+        };
+        around().or(under)
     }
 
     fn point_at(
