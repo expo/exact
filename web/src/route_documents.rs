@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::control_emission::pick;
-use crate::output_measure::Workers;
+use crate::output_measure::{Room, Workers};
 use exact_plan::RenderPolicy;
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -1239,34 +1239,6 @@ pub(crate) fn workers(
     census
         .projection_workers(plan.nodes.len())
         .min(shared.routes.len() / 4, "pages")
-}
-
-/// What one document of a large plan took, and the free memory of the machine, in bytes.
-#[derive(Clone, Copy)]
-struct Room {
-    document: u64,
-    free: u64,
-}
-
-impl Room {
-    /// `grown` is what the first document added to the process, or none where all start at once.
-    fn measure(grown: u64, nodes: usize) -> Option<Self> {
-        // The document can take pages that the allocator kept from an earlier step, which this
-        // does not see. The state of a worker grows with the plan: each one added 500 to 700 bytes
-        // for a node in generated apps of 23,000 and 135,000 nodes.
-        const NODE_BYTES: u64 = 1024;
-        Some(Self {
-            document: grown.max(nodes as u64 * NODE_BYTES),
-            free: exact_diag::memory::available()?,
-        })
-    }
-
-    /// The workers that may run. Those after the first two take at most a quarter of the free
-    /// memory, so documents of four times the size still fit.
-    fn workers(self) -> usize {
-        let more = self.free / 4 / self.document.max(1);
-        crate::output_measure::LARGE_WORKERS + usize::try_from(more).unwrap_or(usize::MAX)
-    }
 }
 
 /// The stack of a projection thread: Rust's 2 MiB default, or more when `RUST_MIN_STACK`
