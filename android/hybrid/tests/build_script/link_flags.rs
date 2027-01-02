@@ -116,9 +116,11 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
     let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
     let policy = &script[script.find("[ \"$app_code_http\"").unwrap()..];
     let policy = &policy[..policy.find("if [ \"$dev_host\"").unwrap()];
-    let (clients, _) = include_str!("../../host-sources.sh")
+    let (clients, inputs) = include_str!("../../host-sources.sh")
         .split_once("for f in ")
         .unwrap();
+    let choices = inputs.split_once("case \"$base\" in").unwrap().1;
+    let choices = choices.split_once("esac").unwrap().0;
     let probe = format!(
         r#"set -eu
 rustflags= app_code_http=0 actor_modules=0 app_ibc=$has_ibc
@@ -127,17 +129,39 @@ rustflags= app_code_http=0 actor_modules=0 app_ibc=$has_ibc
 {clients}
 [ "$has_ibex_http" = "$expected_client" ]
 echo $rustflags
+host_dir=host base=LibrarySocketsStub.kt
+f=$host_dir/$base
+case "$base" in {choices} esac
+printf '%s\n' "$@" "$f"
 "#
     );
     for (code, http, upload, download, secrets, flags) in [
         ("ts", "0", "0", "0", "0", ""),
+        (
+            "ts actor socket rust",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_actor_sockets --cfg exact_app_http --cfg exact_app_library \
+             --cfg exact_no_actor_modules --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        (
+            "ts actor socket rust compiled-ws",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_actor_sockets --cfg exact_app_http --cfg exact_app_sockets --cfg exact_app_library \
+             --cfg exact_no_actor_modules --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
         (
             "ts actor socket",
             "0",
             "0",
             "0",
             "0",
-            "--cfg exact_actor_sockets --cfg exact_app_sockets --cfg exact_app_http --cfg exact_no_actor_modules \
+            "--cfg exact_actor_sockets --cfg exact_app_http --cfg exact_no_actor_modules \
              --cfg exact_no_module_calls --cfg exact_local_calls",
         ),
         (
@@ -251,6 +275,7 @@ echo $rustflags
                 ),
                 ("has_data_actor", has("actor")),
                 ("has_actor_sockets", has("socket")),
+                ("app_code_sockets", has("compiled-ws")),
                 ("has_app_code", has("rust")),
                 ("app_code_dev", has("dev")),
                 ("dev_host", has("host")),
@@ -268,7 +293,21 @@ echo $rustflags
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), flags);
+        let selected = String::from_utf8(output.stdout).unwrap();
+        let mut lines = selected.lines();
+        assert_eq!(lines.next(), Some(flags), "{code}");
+        let files: Vec<_> = lines.collect();
+        assert_eq!(
+            files.contains(&"host/appcode/LibrarySockets.kt"),
+            code.contains("socket") || code.contains("compiled-ws"),
+            "{code}: {files:?}",
+        );
+        let installer = if code.contains("compiled-ws") {
+            "host/appcode/LibrarySocketsInstall.kt"
+        } else {
+            "host/LibrarySocketsStub.kt"
+        };
+        assert_eq!(files.last(), Some(&installer), "{code}: {files:?}");
     }
 }
 

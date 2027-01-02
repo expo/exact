@@ -1,6 +1,5 @@
 package exact.android
 
-import android.content.Context
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
@@ -27,8 +26,6 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLEngineResult
 
-internal const val LIBRARY_SOCKETS = true
-
 internal object LibrarySocketsNative {
     @JvmStatic
     external fun install(handle: Long, factory: LibrarySocketsFactory)
@@ -46,12 +43,6 @@ internal object LibrarySocketsNative {
 
     @JvmStatic
     external fun release(poolCtx: Long)
-}
-
-internal fun createLibrarySocketsFactory(): Any? = LibrarySocketsFactory()
-
-internal fun installLibrarySockets(handle: Long, context: Context) {
-    LibrarySocketsNative.install(handle, createLibrarySocketsFactory() as LibrarySocketsFactory)
 }
 
 internal typealias LibrarySocketsEvent =

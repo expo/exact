@@ -84,11 +84,14 @@ the activity, so the session and its actor survive.
 Installed hosts, host packs, the Play profile and apps with signed updates
 refuse `dataActor`, because the APK binds the source names. An app with `rust.module`
 cannot have WebSockets or secrets in the actor. An app with host sign-in
-or compiled sources can. Each compiled library opening has its own pool.
-Only the actor's pool uses the actor's address checks and 1 MiB message
-limit. Closing a connecting socket removes its entry. A late lookup can
-only name that socket in that pool. The actor keeps increasing socket
-numbers across resets, and a new login cannot receive the old reply.
+or compiled sources can. Android does not add a host login's bearer to
+the actor's WebSocket handshake. Only a grant for compiled code installs
+the compiled socket factory. Each library opening gets its own pool with
+a 64 MiB message limit. Only the actor's pool uses the actor's address
+checks and 1 MiB message limit. Closing a connecting socket removes its
+entry. A late lookup can only name that socket in that pool. The actor
+keeps increasing socket numbers across resets, and a new login cannot
+receive the old reply.
 
 The window owner sends the module calls of the actor to Kotlin, through the
 queue that the other calls of `app.ts` use. A call belongs to the realm, because

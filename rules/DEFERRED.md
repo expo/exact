@@ -276,7 +276,10 @@ than the beta still needs that reason answered.
   Android APKs built from source.
   The owner released WebSockets and secrets protected by Android Keystore
   under the same waiver, including beside host sign-in and compiled app
-  code. Release APKs require secure WebSockets.
+  code. A release APK with both grants, host sign-in and an `app.rs`
+  source ran on an Android 10 emulator. Release APKs require secure
+  WebSockets. A release for Android still requires qualification on a
+  physical phone.
   Under the same waiver the owner released a session actor beside a device-local
   Mac collection, including WebSockets and app-managed Keychain credentials.
   In macOS and iOS account apps, each window can keep an actor with
@@ -296,8 +299,7 @@ than the beta still needs that reason answered.
   made with `--release`.
   Android and both Apple hosts refuse `delivery.json` because the binary fixes
   the actor's source list and transports. Direct releases with app.swift and
-  app.kt beside an actor ran on an iPhone SE on 2027-01-01. A release for
-  Android still requires qualification on a physical phone.
+  app.kt beside an actor ran on an iPhone SE on 2027-01-01.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
   a time under the actor’s `net.fetch` grants. In these standalone Apple
   apps the owner also released incremental response reads for chat replies.
