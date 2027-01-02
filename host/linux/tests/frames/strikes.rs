@@ -61,6 +61,10 @@ fn seeded_a_strike_without_a_colour_has_that_of_the_letters_of_its_box() {
             bar(&lines(&view, 1.)[0], &view)
         });
         assert_eq!(bars[0], bars[1], "{inner}");
+        // The button has its own place in the column.
+        let size =
+            |(rows, [left, right]): &(BTreeSet<usize>, [usize; 2])| (rows.len(), right - left);
+        assert_eq!(size(&bars[0]), size(&bars[2]), "{inner}");
     }
     // A strike that does not show hides no letters.
     let clear = |line: &str| {

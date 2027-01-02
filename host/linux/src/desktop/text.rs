@@ -192,8 +192,11 @@ pub(super) fn runs(
             // Layout measures these line breaks and spaces in every `white-space`.
             title.push_str(&part.text);
             let (mut run, mut look) = (run, look.clone());
-            // A part in another font does not move the lines of its text.
-            if m.text_decoration_line != 0 && line_font(part.face) != line_font(run.face) {
+            // A part in another font does not move the lines of its text, and its own strike is
+            // over a strike in the colour that the text gives.
+            let moves = line_font(part.face) != line_font(run.face);
+            let covers = part.strike && look.as_ref().is_some_and(|look| look.inks[1].is_some());
+            if m.text_decoration_line != 0 && (moves || covers) {
                 let around = Around {
                     letters: run.ink,
                     face: run.face,
@@ -269,6 +272,18 @@ pub(super) fn moved(c: &Control) -> Vec<Moved> {
         Some(Moved::of(look, start..run.end, run.ink))
     });
     moved.flatten().collect()
+}
+
+/// Those that a label does not hide. It draws the underline of a link over that of its text.
+pub(super) fn moved_over_label(c: &Control) -> Vec<Moved> {
+    let mut moved = moved(c);
+    moved.retain(|line| {
+        let start = line.start();
+        let run = c.runs.iter().find(|run| run.end as usize > start);
+        let hidden = run.is_some_and(|run| line.is_plain_underline(run.face));
+        !hidden || !links(c).iter().any(|(link, _)| link.contains(&start))
+    });
+    moved
 }
 
 /// A bound on how far such a line can be from its baseline.

@@ -56,12 +56,15 @@ fn seeded_a_strike_is_one_bar_over_words_of_another_look() {
         "font-weight=800",
         "font-size=12 text-decoration=\"underline #0000ff\"",
     ] {
-        for around in [
-            "text color=\"#00ff00\" {strike}",
-            "button appearance=\"none\" color=\"#00ff00\" {strike}",
+        for (around, next) in [
+            (
+                "text color=\"#00ff00\" {strike}",
+                "\n        text \"HHH\" color=\"#ff0000\" font-size=28",
+            ),
+            ("button appearance=\"none\" color=\"#00ff00\" {strike}", ""),
         ] {
             let around = around.replace("{strike}", strike);
-            let word = format!("text \"HHHHH\" color=\"#ff0000\" {inner}");
+            let word = format!("text \"HHHHH\" color=\"#ff0000\" {inner}{next}");
             let source = format!(
                 r##"component App:
   view:
@@ -73,14 +76,16 @@ fn seeded_a_strike_is_one_bar_over_words_of_another_look() {
             for dpi in [96, 120, 192] {
                 let width = 300 * dpi / 96;
                 let frame = render_at(&source, (width, 100 * dpi / 96), dpi);
-                let pixels = frame.pixels.iter().enumerate();
-                let green = pixels.filter(|(_, p)| {
-                    let [b, g, r, _] = p.to_le_bytes();
-                    g > b.max(r).saturating_add(60)
+                // Where green leads, and where red does.
+                let [at, letters] = [1, 2].map(|lead| {
+                    let pixels = frame.pixels.iter().enumerate();
+                    let found = pixels.filter(|(_, p)| {
+                        let p = p.to_le_bytes();
+                        (0..3).all(|i| i == lead || p[lead] > p[i].saturating_add(60))
+                    });
+                    let place = |(i, _)| (i / width as usize, i % width as usize);
+                    found.map(place).collect::<Vec<_>>()
                 });
-                let at: Vec<_> = green
-                    .map(|(i, _)| (i / width as usize, i % width as usize))
-                    .collect();
                 let side = |of: fn(&(usize, usize)) -> usize| {
                     let low = at.iter().map(of).min().unwrap();
                     at.iter().map(of).max().unwrap() + 1 - low
@@ -88,6 +93,10 @@ fn seeded_a_strike_is_one_bar_over_words_of_another_look() {
                 let (high, wide) = (side(|at| at.0), side(|at| at.1));
                 assert!(wide > 25, "{around}: {word} at {dpi}");
                 assert_eq!(at.len(), high * wide, "{around}: {word} at {dpi}");
+                // The letters are above and below it.
+                let (top, bottom) = (at[0].0, at[at.len() - 1].0);
+                let through = letters[0].0 < top && letters[letters.len() - 1].0 > bottom;
+                assert!(through, "{around}: {word} at {dpi}");
             }
         }
     }

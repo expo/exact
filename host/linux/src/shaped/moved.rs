@@ -64,6 +64,20 @@ impl Moved {
         look.placed.iter().map(line)
     }
 
+    /// The first byte of its letters.
+    pub fn start(&self) -> usize {
+        self.start as usize
+    }
+
+    /// Whether the app gives it no colour or place, and a font of this size and family puts it.
+    pub fn is_plain_underline(&self, letters: ParagraphFacts) -> bool {
+        let font = |face: ParagraphFacts| (face.size, face.family);
+        !self.through
+            && self.offset.is_none()
+            && self.ink.line.is_none()
+            && self.face.is_none_or(|own| font(own) == font(letters))
+    }
+
     /// From the baseline to the top of the line, and its thickness, where its font puts it.
     fn metrics(
         &self,

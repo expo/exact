@@ -779,7 +779,7 @@ impl Paragraph {
         self.set_overflow(self.label().overflow());
         imp.dark.set(c.palette.dark);
         let old = imp.parts.replace(parts(c).cloned().unwrap_or_default());
-        imp.moved.replace(text::moved(c));
+        imp.moved.replace(text::moved_over_label(c));
         if imp.moved.borrow().is_empty() {
             imp.leave_pixels();
         }

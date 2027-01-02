@@ -577,6 +577,49 @@ fn seeded_every_label_of_a_window_draws_the_strike_of_a_box_as_one_bar() {
     }
 }
 
+/// A strike or a link inside Markdown covers the line of its text, as in a browser.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_markdown_draws_its_own_line_over_that_of_its_text() {
+    // The colour of the longest line in the first five letters.
+    let line = |words: &str, line: &str| {
+        let (controls, ..) = decorated(&format!(
+            "      text {words:?} markup=\"markdown\" color=\"#ff0000\" font-size=20 height=60 text-decoration=\"{line}\"\n"
+        ));
+        let (pixels, width) = window_picture(&controls[0], false);
+        let rows = pixels.chunks_exact(4 * width as usize);
+        let lines = rows.flat_map(|row| {
+            let pixels: Vec<_> = row.chunks_exact(4).take(70).collect();
+            let coloured =
+                |p: &[u8]| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap() > 60;
+            let lines = pixels
+                .chunk_by(|a, b| a == b)
+                .filter(|line| coloured(line[0]));
+            lines
+                .map(|line| (line.len(), [line[0][2], line[0][1], line[0][0]]))
+                .collect::<Vec<_>>()
+        });
+        let (length, colour) = lines.max_by_key(|line| line.0).unwrap();
+        assert!(length > 30, "{words}");
+        colour
+    };
+    let (red, green) = ([255, 0, 0], [0, 255, 0]);
+    let strike = "line-through #00ff00";
+    assert_eq!(line("HHHHH **H**", strike), green);
+    for words in ["~~HHHHH~~", "**~~HHHHH~~**", "~~HHHHH~~ **H**"] {
+        assert_eq!(line(words, strike), red, "{words}");
+    }
+    let link = line("[HHHHH](https://example.com)", "none");
+    assert_ne!(link, red);
+    for words in [
+        "[HHHHH](https://example.com)",
+        "[**HHHHH**](https://example.com)",
+        "[HHHHH](https://example.com) **H**",
+    ] {
+        assert_eq!(line(words, "underline"), link, "{words}");
+    }
+}
+
 /// A text that no longer draws a line of its own does no work in each frame.
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
