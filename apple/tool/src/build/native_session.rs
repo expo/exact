@@ -644,6 +644,7 @@ impl Host {
                 (hint_size, "exact_apple_hint_size"),
                 (hint_choices, "exact_apple_hint_choices"),
                 (open_editor_find, "exact_document_commands"),
+                (exact_core_plan::pan_updates(plan), "exact_pan_updates"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),

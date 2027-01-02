@@ -413,13 +413,21 @@ component A:
 ### `syntax-derive-depth`
 
 ```text
+`let …` ends a chain of values that is too long with the derives that it reads: join some of the `let`s, or compute the derives in the root component and pass the result
+`…`… ends a chain of derives that is too long with the values that its props come from: compute it in the root component and pass the result
+a state, an action or a request reads `…`, whose derives in `…` nest more than … levels under a condition: read it in the view, shorten the chain or lift shared derives to the parent
 derives in `…` expand more than … levels deep: shorten the chain or lift shared derives to the parent
+the chain of derives in `…` is too long at `…`: shorten it or lift shared derives to the parent
+the label of a merged element reads `…`, whose derives nest more than … levels under a condition: shorten the chain, or compute the value in the root component and pass the result
 ```
 
 ### `syntax-derive-size`
 
 ```text
+a state, an action or a request reads `…`, whose derives in `…` expand past … expressions: read it in the view, shorten the chain or lift shared derives to the parent
 derives in `…` expand past … expressions: reduce repeated conditional reads or lift shared derives to the parent
+reading `…` in `…` runs the derives before it more than … times: reduce repeated conditional reads or lift shared derives to the parent
+the label of a merged element reads `…`, whose derives expand past … expressions: shorten the chain, or compute the value in the root component and pass the result
 ```
 
 ### `syntax-duplicate-attr`
@@ -5646,6 +5654,7 @@ component A:
 ### `analyze-handler-type`
 
 ```text
+`panupdate` supplies dx, dy and clause as numbers, then cancelled as a bool
 `reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` supplies only numeric payload parameters
 ```
@@ -8151,6 +8160,7 @@ A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a v
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
 Two lists name this menu in `contextPopover`. Give each list with `bind` its own menu for a `ListActionEvent`.
 Use a `ListActionEvent` on a button in a keyed list row, or in the `role="menu"` that a `list` with `bind` names in `contextPopover`. Elsewhere, pass the key explicitly to an action taking a string.
+`panupdate` supplies dx, dy and clause as numbers, then cancelled as a bool
 `reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`.
 `…` moves one row at a time, so `reorderdrop=…` cannot take `string[]`. Take the key of the row, `action …(key: string, before: string?)`, or target iOS or macOS.

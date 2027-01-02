@@ -4204,9 +4204,14 @@ impl Feed {
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
 Contract cannot hold. On Android, iOS and macOS you can use a device collection alongside
-the stream. On iOS omit `dataActor` in that case. Apple account collections
-cannot read module streams in `app.ts`.
-On Android, [a session client and a page](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise) can each open a reader. A successful `exactSignIn` or `exactSignOut` closes the client’s readers in that window.
+the stream. On iOS omit `dataActor` in that case.
+
+On iOS and macOS with an [account collection](https://exact.expo.dev/docs/learn/sign-in#keep-records-per-account),
+read a Swift module stream directly in Contract. You cannot import it in
+`app.ts`. Each window starts its own reader after sign-in. Signing out or
+changing accounts cancels the previous login’s readers in every window.
+
+On Android, [a session client and a page](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise) can each open a reader. A successful `exactSignIn` or `exactSignOut` closes the client’s readers in that window. A [guarded reset](https://exact.expo.dev/docs/learn/typescript#keep-a-client-on-android) closes them in the other windows too.
 
 Declare the packets in `modules/link/module.contract`. List `"local/link"` in `packages` in `app.json`.
 
@@ -4372,10 +4377,11 @@ Start the loop before the first `await`, as `received` does, and the
 subscription ends as soon as its reader closes. Any call in the shared state
 can have opened a later one, so while another call waits or reads on, it can
 stay open until the next value after its reader closes.
-On iOS and macOS, a change of host login closes the client’s subscriptions
-in every window. On Android, a successful `exactSignOut` closes them in
-the window that signed out. If your app manages its own login, reset
-navigation on sign-out in each window. Closing a window ends its session.
+On Android, a successful `exactSignIn` or `exactSignOut` closes the client’s
+subscriptions in the window that called it. If the app has a route guard,
+resetting navigation also ends the clients in the other windows before they
+accept another reply. Without a guard, reset navigation in each window on
+sign-out. Closing a window ends its session.
 
 On the web, Exact aborts the module read before it calls `return()` on the iterator.
 Use `finally` for cleanup in `app.ts`. If the generator awaits something else,

@@ -394,7 +394,7 @@ export const sections: NavSection[] = [
         route: 'navigation',
         path: '/docs/learn/navigation',
         source: 'site/pages/navigation.md',
-        description: 'Show a choice in a native header, add a bottom toolbar or tab accessory, and navigate between screens in tabs, sheets and split views.',
+        description: 'Add a search bar to a list, put controls in a native header or bottom toolbar, and navigate between screens in tabs, sheets and split views.',
       },
       {
         route: 'forms',
