@@ -9,6 +9,7 @@ use display::{
     returns::{Record, Returns},
 };
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Condvar, Mutex},
     thread,
@@ -149,12 +150,18 @@ impl AppWindows {
                     continue;
                 }
                 entry.started = true;
+                let (place, returning, url) = (entry.place, entry.returns, entry.url.clone());
+                // The file is read without the lock that the other windows take after each turn.
+                drop(state);
+                let returns = self.0.returns.as_ref();
+                let record = returns.map(|returns| returns.record(place, returning, id != 1));
                 return Some(Seat {
                     windows: self.clone(),
                     id,
-                    place: entry.place,
-                    returns: entry.returns,
-                    url: entry.url.clone(),
+                    place,
+                    rooted: record.as_ref().map_or(id != 1, |record| record.rooted()),
+                    record: Cell::new(record),
+                    url,
                 });
             }
             if state.live.is_empty() {
@@ -214,7 +221,8 @@ pub struct Seat {
     windows: AppWindows,
     id: u64,
     place: usize,
-    returns: bool,
+    rooted: bool,
+    record: Cell<Option<Record>>,
     url: String,
 }
 
@@ -233,17 +241,16 @@ impl Seat {
         &self.url
     }
 
-    /// What the window saves for the next launch, in an app with a `restore` state.
+    /// What the window saves for the next launch, in an app with a `restore` state. Only the first
+    /// call has it.
     pub fn record(&self) -> Option<Record> {
-        let returns = self.windows.0.returns.as_ref()?;
-        Some(returns.record(self.place, self.returns, !self.first()))
+        self.record.take()
     }
 
     /// Whether the window opens without the pages that its address would have below it. A window
     /// that comes back is what it was.
     pub fn rooted(&self) -> bool {
-        self.record()
-            .map_or(!self.first(), |record| record.rooted())
+        self.rooted
     }
 
     pub fn windows(&self) -> &AppWindows {

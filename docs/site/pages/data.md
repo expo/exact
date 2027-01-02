@@ -215,6 +215,7 @@ On iOS and Android the stack of screens returns with the window even without `re
   - On Linux, a link or an address that starts the app goes before the page and the values of its first window.
   - If a new version of the app adds, removes or changes a state of the root component or a route, its windows open once without the values that the older version saved.
   - With [Exact's sign-in](sign-in.md) on Linux, the page and the values return if the same account is still signed in. A sign-out deletes them.
+  - On Linux, an app with a Rust drawing or a game keeps the values only until its window closes. So does one with [signed updates](platforms/linux.md#signed-updates), unless it also has `dataActor` or [compiled app code](compiled-app-code.md) such as `app.rs`.
   - `exact dev` starts with the declared values. While one copy of a Linux app is open, a second copy does too, and saves none.
   - `exact check` needs an `app.id` in `app.json`. The app keeps the values in the `windows` folder of its data directory on [Linux](platforms/linux.md#run-and-build-the-app) and [Windows](platforms/windows.md#data).
 - The state holds a number, a string, a bool, a string enum or an ID, or one option or list of those. A record, a list of lists and an optional list are refused (`type-persist-type`). Choose either `persist` or `restore` for a state.

@@ -314,6 +314,10 @@ fn serve<const MOTION: bool, D: Store>(
     }
     #[cfg(feature = "collection-windows")]
     if let Some(action) = asked {
+        // That page goes before what the window had.
+        if let Some(record) = &mut channels.record {
+            record.take();
+        }
         host.input(action)?;
     }
     host.follow_hours(channels.seen.system.hours)?;

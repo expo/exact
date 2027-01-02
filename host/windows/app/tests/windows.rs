@@ -479,6 +479,61 @@ fn seeded_the_windows_that_were_open_come_back_with_their_states() {
     Desktop::returned(folder, DRAFTS, &home(0)).quit(vec![1]);
 }
 
+/// The window reads its record after it has mounted the page that it opens with.
+#[test]
+fn a_field_comes_back_with_its_text_in_the_first_frame() {
+    let packed = Packed::new(
+        r#"routes nav:
+  home "/"
+  note "/note/:id"
+component App:
+  state title = "" restore
+  action edit(text: string):
+    title = text
+  action open:
+    title = "Milk"
+    nav = push(nav, path("note", "1"))
+  view:
+    column:
+      if top(nav).name == "note":
+        input value=title input=edit autofocus=true aria-label="Title"
+      else:
+        input value=title input=edit autofocus=true aria-label="Search"
+        button "Open" press=open testId="open"
+"#,
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let field = |opens: bool| {
+        let folder = || Ok(folder.path().to_owned());
+        let returns = Returns::open(packed.2.app().plan(), folder).unwrap();
+        let mut record = returns.only(true);
+        let (size, targets) = ((400, 300), Targets::default());
+        let mut display =
+            Display::start(&packed.2, packed.page(), size, 96, targets, || {}).unwrap();
+        if let Some(found) = record.take() {
+            display.host.reopen(&found).unwrap();
+        }
+        let turn = |display: &mut Display<_>| {
+            assert!(display
+                .dispatch(Input::Expose, |frame, _| Ok(frame))
+                .unwrap());
+            let active = display.forms().active.expect("a focused field");
+            (active.face.label, active.published.text)
+        };
+        let mut shown = turn(&mut display);
+        if opens {
+            let open = display.host.find("open").unwrap();
+            display.host.press(open).unwrap();
+            shown = turn(&mut display);
+        }
+        display.host.save_to(&mut record, true);
+        shown
+    };
+    let note = ("Title".to_owned(), "Milk".to_owned());
+    assert_eq!(field(true), note);
+    assert_eq!(field(false), note);
+}
+
 #[test]
 fn a_record_of_an_app_with_other_states_is_dropped() {
     let folder = tempfile::tempdir().unwrap();

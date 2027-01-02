@@ -635,6 +635,8 @@ mod tests {
                 minimum: (100., 100.),
             },
             place: Some(place),
+            #[cfg(feature = "app-windows")]
+            record: None,
             keep: true,
             #[cfg(feature = "hints")]
             hints: [None; 2],

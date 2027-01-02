@@ -171,7 +171,7 @@ pub(super) trait Backend {
         worker::Keeps::Page
     }
     /// Show the page that the window had when the app ended. Only an app with a `restore` state
-    /// has such a record, and a game and a drawing admit none.
+    /// has such a record, and the presenters of games and drawings keep none.
     fn reopen(&mut self, _record: &[u8]) -> Result<(), String> {
         Ok(())
     }

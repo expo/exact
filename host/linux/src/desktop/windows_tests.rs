@@ -28,6 +28,16 @@ impl Port {
         port_at(1, url, unbounded().0)
     }
 
+    /// The first window of `app`, over its collection.
+    #[cfg(feature = "collection-windows")]
+    pub fn over(app: Arc<crate::host::ExactApp>) -> Self {
+        let epoch = app.auth_epoch();
+        Self {
+            ticket: Group::over(app).ticket(1, epoch, unbounded().0),
+            ..Self::alone("/")
+        }
+    }
+
     pub fn asked(&self) -> Arc<Mutex<Option<Address>>> {
         self.asked.clone()
     }
