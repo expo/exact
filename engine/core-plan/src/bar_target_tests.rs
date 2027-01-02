@@ -70,7 +70,7 @@ fn a_saved_bar_can_reach_each_arm_of_a_shared_jump() {
     add(NodeType::View, 1, PropId::ScrollContentInset, branch);
     let local = p.code(bindings);
     let mut plan = p.finish().unwrap();
-    for code in [plan.bindings[1].expr, local] {
+    for code in [plan.bindings.get(1).unwrap().expr, local] {
         plan.bindings.to_mut()[1].expr = code;
         let saved = Plan::decode(&plan.encode()).unwrap();
         assert!(bar_reaches_native_view(&saved));
