@@ -83,11 +83,11 @@ pub(super) trait Backend {
     fn take_motions(&mut self) -> Vec<(u32, u32)> {
         Vec::new()
     }
-    /// The pictures of the release that has just replaced another one. The files of a drawing
-    /// cannot change.
+    /// The pictures of the release that has just replaced another one, if it has any. The files of a
+    /// drawing cannot change.
     #[cfg(feature = "signed-live")]
-    fn take_art(&mut self) -> Option<crate::host::Art> {
-        None
+    fn take_art(&mut self) -> crate::host::Art {
+        Default::default()
     }
     /// The size that the window reports, with a sidebar beside the page.
     fn window_size(&self) -> (u32, u32) {
@@ -365,8 +365,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         }
     }
     #[cfg(feature = "signed-live")]
-    fn take_art(&mut self) -> Option<crate::host::Art> {
-        self.media.as_mut()?.art.take()
+    fn take_art(&mut self) -> crate::host::Art {
+        let media = self.media.as_mut();
+        media.and_then(|m| m.art.take()).unwrap_or_default()
     }
     fn window_size(&self) -> (u32, u32) {
         self.size()

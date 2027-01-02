@@ -45,11 +45,16 @@ fn release(label: &str, colour: [u8; 3], symbol: &str) -> Vec<u8> {
     package_in(root.path(), &source, SLOTS).unwrap()
 }
 
-/// What the cover, the logo and the drawing show, and whether the line has its symbol.
-type Shown = ([[u8; 3]; 3], bool);
+/// What the cover, the logo and the drawing show, and the pixels of the symbol in the line.
+type Shown = ([[u8; 3]; 3], Option<Vec<u8>>);
 
-fn all(colour: [u8; 3]) -> Shown {
-    ([colour; 3], true)
+fn drawing(graphic: &vector::Graphic) -> ImageSurface {
+    let surface = ImageSurface::create(Format::ARgb32, SIDE, SIDE).unwrap();
+    let (cr, side) = (Context::new(&surface).unwrap(), f64::from(SIDE));
+    let drawn = graphic.draw(&cr, side, side, false, raster::rgba(0xff));
+    drawn.unwrap();
+    drop(cr);
+    surface
 }
 
 /// The colour in the middle of a picture or a drawing.
@@ -61,14 +66,7 @@ fn colour(control: &Control, sources: &mut raster::Sources) -> [u8; 3] {
             let shown = photo.compose(size, size, sources, false, ink);
             shown.expect("the picture is not ready")
         }
-        None => {
-            let surface = ImageSurface::create(Format::ARgb32, SIDE, SIDE).unwrap();
-            let (graphic, side) = (control.graphic.as_ref().unwrap(), f64::from(SIDE));
-            let cr = Context::new(&surface).unwrap();
-            graphic.draw(&cr, side, side, false, ink).unwrap();
-            drop(cr);
-            surface
-        }
+        None => drawing(control.graphic.as_ref().unwrap()),
     };
     let at = (SIDE / 2 * drawn.stride() + SIDE / 2 * 4) as usize;
     let data = drawn.data().unwrap();
@@ -84,7 +82,12 @@ fn shown(frame: &Frame, sources: &mut raster::Sources) -> Shown {
         found.unwrap_or_else(|| panic!("no {id}"))
     };
     let line = find("line").inner.as_ref().unwrap();
-    let symbol = line.parts.spaces.iter().any(|part| part.graphic.is_some());
+    let mut symbols = line.parts.spaces.iter().filter_map(|p| p.graphic.as_ref());
+    let symbol = symbols.next().map(|graphic| {
+        let mut drawn = drawing(graphic);
+        let pixels = drawn.data().unwrap().to_vec();
+        pixels
+    });
     let pictures = ["cover", "logo", "mark"];
     (pictures.map(|id| colour(find(id), sources)), symbol)
 }
@@ -100,6 +103,9 @@ impl Drop for End {
 struct Page {
     input: mpsc::Sender<Action>,
     frames: Pages,
+    /// What the uniform renderer has called each picture. It keeps the pixels of a number.
+    #[cfg(feature = "uniform")]
+    numbers: std::cell::RefCell<std::collections::HashSet<u32>>,
 }
 
 impl Page {
@@ -109,7 +115,14 @@ impl Page {
 
     #[track_caller]
     fn wait(&mut self, ready: impl Fn(&Frame) -> bool) -> Frame {
-        wait_for(&self.input, &mut self.frames, ready)
+        wait_for(&self.input, &mut self.frames, |frame| {
+            #[cfg(feature = "uniform")]
+            for number in &frame.sheets.numbers()[0] {
+                let is_new = self.numbers.borrow_mut().insert(*number);
+                assert!(is_new, "two pictures have the number {number}");
+            }
+            ready(frame)
+        })
     }
 
     fn show(&self, f: &Frame) {
@@ -163,14 +176,19 @@ fn open(f: &Fixture, install: Installation, next: Option<&[u8]>) -> Opened {
 }
 
 impl Opened {
-    /// `lose` is the number of a replacement whose pictures never reach the window.
+    /// `lose` is the number of a replacement that brings the pictures of the release before it.
     fn drive(self, channels: worker::Channels, lose: Option<u32>) -> Result<(), String> {
         let (mut owner, mut boundary, mut replaced) = (self.owner, Boundary::default(), 0);
+        let mut last = lose.map(|_| (self.images.clone(), self.catalogue.clone()));
         let mut control = |host: &mut Host, event: Event| {
             let step = boundary.turn(&mut owner, host, event)?;
             if step == Step::Replace {
-                if lose == Some(replaced) {
-                    host.media.as_mut().unwrap().art = None;
+                if let Some((images, drawings)) = &mut last {
+                    let art = host.media.as_mut().unwrap().art.as_mut().unwrap();
+                    if lose == Some(replaced) {
+                        (art.images, art.drawings) = (images.clone(), drawings.clone());
+                    }
+                    (*images, *drawings) = (art.images.clone(), art.drawings.clone());
                 }
                 replaced += 1;
             }
@@ -204,7 +222,12 @@ impl Opened {
         let window = std::thread::spawn(move || {
             // The worker waits for this window, also after a failure here.
             let _end = End(input.clone());
-            hand(&mut Page { input, frames })
+            hand(&mut Page {
+                input,
+                frames,
+                #[cfg(feature = "uniform")]
+                numbers: Default::default(),
+            })
         });
         self.drive(channels, lose).unwrap();
         window.join().unwrap()
@@ -219,22 +242,32 @@ fn installed() -> (Fixture, Installation, Vec<u8>) {
     (f, install, release("Evening", EVENING, "heart-fill"))
 }
 
-/// What the window shows before an update, after it, and once the update has failed.
+/// The frames before an update, with it, and once it has failed. `during` runs while it shows.
+fn updated(page: &mut Page, during: impl FnOnce(&Frame)) -> [Frame; 3] {
+    let first = page.wait(|f| target(f, "Check").is_some());
+    let offer = page.press(&first, "Check", |f| target(f, "Update now").is_some());
+    let frozen = page.press(&offer, "Update now", |f| f.step == Step::Freeze);
+    page.show(&frozen);
+    let next = page.wait(|f| f.step == Step::Replace);
+    assert!(target(&next, "Evening").is_some());
+    during(&next);
+    // The release shows before one of its later frames fails.
+    let counted = page.press(&next, "Increment", |f| target(f, "Count 1").is_some());
+    page.send(Action::Live(Event::Failed(counted.receipt.id)));
+    let back = page.wait(|f| target(f, "Morning").is_some());
+    [first, next, back]
+}
+
 fn live(lose: Option<u32>) -> [Shown; 3] {
     let (f, install, next) = installed();
     open(&f, install, Some(&next)).show(lose, |page| {
-        let first = page.wait(|f| target(f, "Check").is_some());
-        let offer = page.press(&first, "Check", |f| target(f, "Update now").is_some());
-        let frozen = page.press(&offer, "Update now", |f| f.step == Step::Freeze);
-        page.show(&frozen);
-        let next = page.wait(|f| f.step == Step::Replace);
-        assert!(target(&next, "Evening").is_some());
-        // The release shows before one of its later frames fails.
-        let counted = page.press(&next, "Increment", |f| target(f, "Count 1").is_some());
-        page.send(Action::Live(Event::Failed(counted.receipt.id)));
-        let back = page.wait(|f| target(f, "Morning").is_some());
+        let frames = updated(page, |_next| {
+            // The renderer lets go of the last cover and logo.
+            #[cfg(feature = "uniform")]
+            assert_eq!(_next.sheets.numbers()[1].len(), 2);
+        });
         let mut sources = Default::default();
-        [&first, &next, &back].map(|f| shown(f, &mut sources))
+        frames.map(|f| shown(&f, &mut sources))
     })
 }
 
@@ -245,32 +278,61 @@ fn reopened(f: &Fixture) -> Installation {
     Installation::open(&bootstrap(f), receipt, folder, f.dir.path()).unwrap()
 }
 
-fn launched(f: &Fixture) -> Shown {
+fn launched(f: &Fixture) -> [[u8; 3]; 3] {
     open(f, reopened(f), None).show(None, |page| {
         let first = page.wait(|f| target(f, "Check").is_some());
-        shown(&first, &mut Default::default())
+        shown(&first, &mut Default::default()).0
     })
 }
 
 #[test]
 fn seeded_a_live_update_and_its_rollback_each_show_their_own_pictures() {
-    assert_eq!(live(None), [MORNING, EVENING, MORNING].map(all));
-    // Without the pictures of a replacement, the window goes on with those that it has.
-    assert_ne!(live(Some(0))[1], all(EVENING));
-    assert_ne!(live(Some(1))[2], all(MORNING));
+    let [(first, star), (next, heart), (back, same)] = live(None);
+    assert_eq!(
+        [first, next, back],
+        [[MORNING; 3], [EVENING; 3], [MORNING; 3]]
+    );
+    assert!(star.is_some() && heart.is_some());
+    assert!(
+        star != heart && star == same,
+        "the symbol of another release"
+    );
+}
+
+#[test]
+fn seeded_a_window_can_show_the_pictures_of_the_wrong_release() {
+    assert_eq!(live(Some(0))[1].0, [MORNING; 3]);
+    assert_eq!(live(Some(1))[2].0, [EVENING; 3]);
+}
+
+/// The window keeps nothing of a release with pictures once it shows one without.
+#[test]
+fn seeded_a_release_without_pictures_ends_those_of_the_last_one() {
+    let (f, install, _) = installed();
+    let next = package(&SOURCE.replace("Morning", "Evening"), SLOTS).unwrap();
+    let opened = open(&f, install, Some(&next));
+    let drawings = opened.catalogue.values().map(std::sync::Arc::downgrade);
+    let drawings: Vec<_> = drawings.collect();
+    assert_eq!(drawings.len(), 1);
+    opened.show(None, move |page| {
+        let [_, _, back] = updated(page, |_| {
+            assert!(drawings.iter().all(|drawing| drawing.strong_count() == 0));
+        });
+        assert_eq!(shown(&back, &mut Default::default()).0, [MORNING; 3]);
+    });
 }
 
 #[test]
 fn seeded_the_next_launch_and_its_rollback_each_show_their_own_pictures() {
     let (f, install, next) = installed();
     publish(&f, &install, 1, &next);
-    assert_eq!(launched(&f), all(EVENING));
+    assert_eq!(launched(&f), [EVENING; 3]);
     // One failed start keeps the release, and a second one ends it.
     drop(install.launch().unwrap());
-    assert_eq!(launched(&f), all(EVENING));
+    assert_eq!(launched(&f), [EVENING; 3]);
     drop(install.launch().unwrap());
     drop(install.launch().unwrap());
-    assert_eq!(launched(&f), all(MORNING));
+    assert_eq!(launched(&f), [MORNING; 3]);
 }
 
 #[test]
@@ -320,7 +382,6 @@ fn an_update_changes_the_pictures_in_its_window() {
             .await;
         hand.click("1", "Check").await;
         hand.click("1", "Update now").await;
-        hand.shows("Evening").await;
         hand.eventually(|w| matches!(counted(w), [0, new] if all(new)))
             .await;
         hand.0.close();

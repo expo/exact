@@ -122,3 +122,27 @@ pub fn decode_live(bytes: &[u8]) -> Result<(App, Plan), String> {
     header.app.payload = Some(Payload::Live(contract));
     Ok((validate_header::<false, true>(header, &plan)?, plan))
 }
+
+/// The pictures that the page loads later, or that another part of the host gives.
+#[test]
+fn seeded_only_pictures_of_the_package_are_in_an_update() {
+    let mut images = Images::default();
+    assert!(images.all_packaged());
+    images.files.insert("assets/logo.svg".into(), vec![]);
+    assert!(images.all_packaged());
+    let mut framed = images.clone();
+    framed.documents.insert(1, String::new());
+    assert!(!framed.all_packaged());
+    #[cfg(feature = "pasted")]
+    {
+        let mut pasted = images.clone();
+        pasted.pasted = Some(Default::default());
+        assert!(!pasted.all_packaged());
+    }
+    #[cfg(feature = "picture-cache")]
+    {
+        let host = serde_json::json!({ "pictureCache": { "sources": ["cover"] } });
+        images.cache = PictureCache::read(&host).unwrap();
+        assert!(!images.all_packaged());
+    }
+}

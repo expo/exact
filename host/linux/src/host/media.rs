@@ -15,6 +15,7 @@ pub(crate) struct Media {
 
 /// The pictures and drawings that a release brings.
 #[cfg(feature = "signed-live")]
+#[derive(Default)]
 pub(crate) struct Art {
     pub images: exact_linux_api::Images,
     pub drawings: std::collections::HashMap<u32, std::sync::Arc<exact_vector::shapes::Drawing>>,
