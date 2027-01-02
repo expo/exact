@@ -11,6 +11,9 @@ routes nav:
   tab saved "/saved":
     savedPlace "/saved/:id"
 
+type Reader = { screenReader: string }
+type Page = { platform: string }
+
 type Place = {
   id: string,
   name: string,
@@ -22,10 +25,17 @@ fn nameOf(places: Place[], id: string) -> string = match first(places.filter(p =
 fn matches(p: Place, q: string) -> bool = p.name.toLowerCase().includes(q.trim().toLowerCase()) || p.area.toLowerCase().includes(q.trim().toLowerCase())
 
 component App:
-  state saved = [] persist
+  state saved: string[128] = [] persist
+  state previous: string[128] = []
+  state showUndo = false
   state placesQuery = ""
   state savedQuery = ""
-  resource places = loadPlaces() as shape Place[] else empty()
+  resource reader = exactViewport() as shape Reader
+  resource page = exactPage() as shape Page
+  state places: Place[128] = [
+    Place(id="park", name="Lake Park", area="North", about="Follow the path around the lake."),
+    Place(id="pier", name="Old Pier", area="Harbor", about="Watch the ferries come and go."),
+  ]
   derive placesShown = places.filter(p => matches(p, placesQuery))
   derive savedShown = places.filter(p => saved.includes(p.id) && matches(p, savedQuery))
   action pick(name: string):
@@ -39,7 +49,17 @@ component App:
     else:
       placesQuery = v
   action toggle(id: string):
+    if page.platform == "ios" || page.platform == "android":
+      previous = saved
+      showUndo = true
     saved = saved.includes(id) ? saved.filter(s => s != id) : saved.concat([id])
+  action undo:
+    saved = previous
+    showUndo = false
+  action dismissUndo:
+    showUndo = false
+  task expireUndo when showUndo && reader.screenReader == "off" key=saved.length:
+    after(8000, dismissUndo)
   view:
     main navigationKey=`${top(nav).id}`
       navigate=follow
@@ -67,7 +87,10 @@ component App:
                     button press=toggle(e.params.id)
                       aria-label=(saved.includes(e.params.id) ? "Remove from Saved" : "Save")
                       testId=`save-${t.name}`
-                      image (saved.includes(e.params.id) ? "symbol:bookmark-fill" : "symbol:bookmark")
+                      if saved.includes(e.params.id):
+                        image "symbol:bookmark-fill"
+                      else:
+                        image "symbol:bookmark"
                   if e.name == "places" || (e.name == "saved" && saved.length > 0):
                     input type="search"
                       value=(t.name == "saved" ? savedQuery : placesQuery)
@@ -84,7 +107,7 @@ component App:
                     message="Open a place and tap the bookmark."
                   )
                 elif e.name == "places" || e.name == "saved":
-                  if (t.name == "saved" ? savedShown : placesShown).length == 0 && !pending(places):
+                  if (t.name == "saved" ? savedShown : placesShown).length == 0:
                     EmptyState(
                       symbol="symbol:search",
                       title="No Results",
@@ -109,7 +132,16 @@ component App:
                       section:
                         row padding-top=10 padding-bottom=10:
                           text p.about flex=1 min-width=0 testId=`about-${t.name}`
-      row role="tablist" testId="tabs":
+      if (page.platform == "ios" || page.platform == "android") && showUndo:
+        row navigationTabAccessory=true gap=8 height=48 align-items="center" padding="0 16px":
+          text (saved.length > previous.length ? "Added to Saved. Undo available." : "Removed from Saved. Undo available.")
+            role="status"
+            flex=1
+            min-width=0
+          button "Undo" press=undo testId="undo-save"
+          if reader.screenReader != "off":
+            button "Dismiss" press=dismissUndo
+      row role="tablist" toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : "") testId="tabs":
         button role="tab"
           aria-controls="panel-places"
           aria-selected=(nav.tab == "places")

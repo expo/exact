@@ -394,7 +394,7 @@ export const sections: NavSection[] = [
         route: 'navigation',
         path: '/docs/learn/navigation',
         source: 'site/pages/navigation.md',
-        description: 'Show a choice in a native header, add a bottom toolbar or tab accessory, and navigate between screens in tabs, sheets and split views.',
+        description: 'Place actions in a native header, toolbar or tab accessory. Navigate with tabs, an adaptive sidebar on iPhone Duo, sheets and split views.',
       },
       {
         route: 'forms',

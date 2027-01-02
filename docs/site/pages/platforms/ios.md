@@ -697,4 +697,6 @@ The last two operations belong to the panel of macOS. A module implements all th
 
 ## Foldable layouts
 
+For iPhone Duo, start with [native buttons and an adaptive sidebar](../navigation.md#buttons-and-tabs-on-iphone-duo). UIKit moves the controls as the phone opens and closes. You don't need to read the fold angle to place them.
+
 For foldable and dual-screen layouts, read `devicePosture`, `horizontalViewportSegments` and `verticalViewportSegments` from `exactViewport()` and size panes with `env(viewport-segment-* x y)` lengths. iOS reports a fold on iOS 27.1 and later, in an app built with Xcode 27.1 or later. UIKit can also [arrange two panes for you](../styles.md#let-ios-arrange-two-panes). The [Duo Lab example](https://github.com/expo/exact/tree/main/apps/duo-lab) exercises side-by-side and stacked pane arrangements on iOS, Android and the web.

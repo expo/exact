@@ -1974,6 +1974,79 @@ component App
   a `background-color` is painted behind it. Glass reacts to a finger on a box with a `press`;
   `glassInteractive=false` keeps it still, `true` makes it react without one.
 
+## duo: native actions, tabs and a sidebar on iPhone Duo
+names: iPhone Duo, iphone-duo, Duo, vertical bar, vertical-bar, vertical controls, tab rail, sidebar, sidebar-adaptable, toolbarPlacement, accessory, accessories, accessory button, accessory buttons, navigationTabAccessory, tab accessory
+
+Give frequent actions a symbol and an `aria-label` in the route's first `header`, or
+in a final `row role="toolbar" toolbarPlacement="bottom"`. UIKit can move those buttons
+to the side on the cover and in open landscape. A text-only button usually stays
+horizontal. Keep the icon in both states of a toggle.
+
+For two or more destinations, keep the root `tablist` horizontal. Put only tabs in
+it, each with a direct `image` and a name. `toolbarPlacement="sidebar-adaptable"`
+prefers a sidebar where UIKit offers it and keeps the native bar elsewhere. A
+`header` with a heading gives UIKit a place for the button that reopens the sidebar.
+Don't draw a second rail, set `appearance="none"` or branch on the hinge angle.
+
+Here Add belongs to Today. Undo acts on the total from either tab, so it goes in
+one shared accessory next to the tab list, not in another tab.
+
+```contract
+routes nav:
+  tab today "/"
+  tab log "/log"
+
+component App:
+  state glasses = 0
+  action add:
+    glasses = glasses + 1
+  action undo:
+    glasses = max(0, glasses - 1)
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` position="absolute" inset=0:
+                header:
+                  h1 (t.name == "today" ? "Today" : "Log")
+                  if t.name == "today":
+                    button press=add aria-label="Add a glass" -exact-bar-axis="vertical-preferred" -exact-visibility-priority="high":
+                      image "symbol:add"
+                if t.name == "today":
+                  column padding=20 gap=12:
+                    text `${glasses} of 8 glasses` font="-exact-title1"
+                    progress value=min(glasses, 8) max=8 aria-label="Daily goal"
+                else:
+                  list listStyle="inset-grouped" flex=1 min-height=0:
+                    section:
+                      if glasses == 0:
+                        text "No glasses yet"
+                      for i in range(min(glasses, 10)) key=i:
+                        text `Glass ${glasses - i}`
+      row navigationTabAccessory=true height=52 align-items="center" padding="0 16px":
+        text `${glasses * 250} ml` flex=1
+        button "Undo" disabled=(glasses == 0) press=undo
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        button role="tab" aria-controls="panel-today" aria-selected=(nav.tab == "today") press=pick("today"):
+          image "symbol:calendar"
+          text "Today"
+        button role="tab" aria-controls="panel-log" aria-selected=(nav.tab == "log") press=pick("log"):
+          image "symbol:list"
+          text "Log"
+```
+
+Use `-exact-visibility-priority="high"` sparingly: it keeps a key action out of
+overflow longer. `-exact-bar-axis` is iOS-only and takes effect on iOS 27.1 and
+later. The shared accessory needs iOS 26 or later; offer Undo in the page on older
+systems. Test Add on the cover, open in landscape, switch to Log and undo there.
+Close the phone and check the same total and selection.
+
+More: `contract vocab tabs foldables bar-buttons`
+
 ## bar-buttons: the navigation bar's buttons, grouped or each in its own capsule
 names: bar button, bar-button, barbuttons, UIBarButtonItem, sharesBackground, headerRight, headerLeft, toolbarItem, ToolbarItem, ToolbarItemGroup
 
@@ -1985,7 +2058,10 @@ next group. Leave their size, colour and padding unsaid. A button whose face is 
 written (a status dot beside its label, or a label in a `font-family` of yours) keeps its
 left and right padding as room inside its capsule.
 
-On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default.
+On iPhone Duo, use a symbol and an `aria-label` for frequent actions so they can move
+to the side (`contract vocab duo`). On iOS 27.1 or later, `-exact-bar-axis="vertical-preferred"`
+favors the vertical bar. `"horizontal-only"` hides a button when no horizontal bar
+is available. `"automatic"` restores the system choice.
 
 ```contract
 routes nav

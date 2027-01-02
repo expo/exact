@@ -955,7 +955,7 @@ fn every_pattern_compiles_with_expected_diagnostics() {
     }
     assert_eq!(
         termination,
-        [("list-detail", 6), ("rest", 5), ("site", 8), ("tabs", 7)]
+        [("list-detail", 6), ("rest", 5), ("site", 8)]
             .into_iter()
             .map(|(name, count)| (name.to_owned(), count))
             .collect(),
@@ -1245,4 +1245,64 @@ fn failure_vocabulary_copies_name_every_code_and_fetch_kind() {
     let guide = std::fs::read_to_string(site_page("contract.md")).unwrap();
     assert!(guide.contains("seven codes of its own"));
     assert!(grammar.contains("one of the seven"));
+}
+
+#[test]
+fn tabs_starter_keeps_undo_across_tabs_while_a_reader_may_be_active() {
+    use crate::exact_runner::{Kernel, Runner};
+    use exact_plan::Value;
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../reference/docs/patterns/tabs/app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    for (host, reader) in [
+        ("ios", "on"),
+        ("android", "unknown"),
+        ("ios", "off"),
+        ("web", "unknown"),
+    ] {
+        let example = source
+            .replace("page.platform", &format!("{host:?}"))
+            .replace("reader.screenReader", &format!("{reader:?}"));
+        let (plan, _) = contract::compile_path_source_mapped(&path, &example).unwrap();
+        let mut app =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+        let visible = |app: &Runner| !app.kernel().find_by_test_id("undo-save").is_empty();
+        app.act("toggle", vec![Value::str("park")]).unwrap();
+        app.act("pick", vec![Value::str("saved")]).unwrap();
+        app.advance(7999.).unwrap();
+        assert_eq!(visible(&app), host != "web", "{host} {reader}");
+        app.advance(8000.).unwrap();
+        assert_eq!(
+            visible(&app),
+            host != "web" && reader != "off",
+            "{host} {reader}"
+        );
+        if reader == "off" {
+            app.act("toggle", vec![Value::str("pier")]).unwrap();
+            app.advance(9000.).unwrap();
+            app.act("toggle", vec![Value::str("park")]).unwrap();
+            app.advance(16999.).unwrap();
+            assert!(visible(&app));
+            app.advance(17000.).unwrap();
+            assert!(!visible(&app));
+        }
+        if visible(&app) {
+            app.act("toggle", vec![Value::str("pier")]).unwrap();
+            assert!(visible(&app));
+            app.act("undo", vec![]).unwrap();
+            assert!(!visible(&app));
+            assert!(
+                matches!(app.slot("saved"), Some(Value::List(items)) if items.len() == 1 && items[0] == Value::str("park"))
+            );
+            app.act("toggle", vec![Value::str("park")]).unwrap();
+            let kernel = app.kernel();
+            let undo = kernel.node(kernel.find_by_test_id("undo-save")[0]).unwrap();
+            let row = kernel.node(undo.parent.unwrap()).unwrap();
+            assert!(row.style.column_gap >= 8.);
+            app.act("dismissUndo", vec![]).unwrap();
+            assert!(!visible(&app));
+            assert!(matches!(app.slot("saved"), Some(Value::List(items)) if items.is_empty()));
+        }
+    }
 }

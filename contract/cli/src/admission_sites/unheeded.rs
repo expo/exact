@@ -56,6 +56,9 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
     if matches!(target, "ios" | "macos") {
         uses.extend(dead_links(plan, target));
     }
+    if target == "ios" {
+        unhosted_tabs(plan, &mut uses);
+    }
     let reader = match target {
         "ios" => "iOS",
         "macos" => "macOS",
@@ -175,6 +178,132 @@ pub fn unheeded_uses(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> 
         }
     }
     uses
+}
+
+fn unhosted_tabs(plan: &Plan, uses: &mut Vec<(AdmissionSite, String)>) {
+    use exact_core_plan::{
+        any_word, enclosing_row, literal_text, node_bindings, BindingKey, Mounts,
+    };
+    use std::cell::LazyCell;
+    let mut cache = Default::default();
+    let mounts: Mounts<'_> = Mounts::new(plan, &mut cache);
+    let outside_route = |site| {
+        mounts.can_mount_through(site, |id| {
+            let node = plan.node(id);
+            enclosing_row(plan, &node).is_none()
+                || !node_bindings(plan, &node).any(|b| b.is_prop(PropId::NavigationKey))
+        })
+    };
+    let bars = LazyCell::new(|| native_tab_hosts(&mounts, outside_route));
+    let parents = |id| {
+        let node = plan.node(id);
+        mounts.ancestors_until(node.parent, node.arm, None, |_, _, _| true)
+    };
+    let has_sidebar = |column| {
+        let beside = parents(column);
+        bars.iter().any(|&bar| {
+            parents(bar).iter().any(|id| beside.contains(id))
+                && node_bindings(plan, &plan.node(bar)).any(|b| {
+                    b.is_prop(PropId::ToolbarPlacement)
+                        && any_word(plan, &b, |s| {
+                            matches!(s, "sidebar-adaptable" | "sidebar-adaptable customizable")
+                        })
+                })
+        })
+    };
+    let needs_bar = |name| {
+        format!(
+            r#"`{name}` needs a native iOS tab bar. Declare at least two `tab` routes. Keep only tabs in the horizontal root `row role="tablist"` and omit `appearance="none"`. Give each tab a name and a direct, visible image such as `image "symbol:book"`. Put actions in the header or a sibling accessory. See `contract vocab duo`."#
+        )
+    };
+    for (index, node) in plan.nodes.iter().enumerate() {
+        let row = NodesId(index as u32);
+        for id in node.bindings.iter() {
+            let binding = plan.binding(id);
+            if !binding.is_prop(PropId::ToolbarPlacement) {
+                continue;
+            }
+            let message = match binding.direct_text(plan) {
+                Some("sidebar-adaptable" | "sidebar-adaptable customizable") if !bars.contains(&row) =>
+                    needs_bar("toolbarPlacement=\"sidebar-adaptable\""),
+                Some("tab-accessory") if !outside_route(row) =>
+                    r#"iOS won't mount `navigationTabAccessory` inside a route. Move the row beside the root `row role="tablist"` to share it across tabs, or remove the attribute for a control in this page."#.into(),
+                Some("tab-accessory") if bars.is_empty() => needs_bar("navigationTabAccessory"),
+                Some("sidebar") if literal_text(plan, &node, PropId::SemanticTag) != Some("aside") && !has_sidebar(row) =>
+                    r#"iOS has no sidebar for this column. Put it beside the root `row role="tablist"` and give the row `toolbarPlacement="sidebar-adaptable"`. Keep essential actions on the page when the sidebar is hidden."#.into(),
+                _ => continue,
+            };
+            uses.push((AdmissionSite::NodeBinding(row, id), message));
+        }
+    }
+}
+
+fn native_tab_hosts(
+    mounts: &exact_core_plan::Mounts<'_>,
+    include: impl Fn(NodesId) -> bool,
+) -> BTreeSet<NodesId> {
+    use exact_core_plan::{
+        any_word, literal_text,
+        native_tables::{bundled_tab_icon, remote_tab_icon},
+        node_bindings, BindingKey,
+    };
+    let plan = mounts.plan();
+    let mut bars = BTreeSet::new();
+    exact_core_plan::visit_native_tab_bars(mounts, true, include, |row, _| {
+        bars.insert(row);
+    });
+    if bars.is_empty() {
+        return bars;
+    }
+    let mut fixed = BTreeMap::new();
+    for (index, tab) in plan.nodes.iter().enumerate() {
+        let Some(row) = tab.parent.filter(|id| bars.contains(id)) else {
+            continue;
+        };
+        if node_bindings(plan, &tab).any(|b| {
+            b.is_style(StyleId::Display) && b.direct_text(plan).is_none_or(|v| v == "none")
+        }) {
+            continue;
+        }
+        if !node_bindings(plan, &tab).any(|b| {
+            b.is_prop(PropId::AccessibilityRole)
+                && any_word(plan, &b, |s| {
+                    s.split_ascii_whitespace()
+                        .any(|w| w.eq_ignore_ascii_case("tab"))
+                })
+        }) {
+            bars.remove(&row);
+            continue;
+        }
+        let named = node_bindings(plan, &tab).any(|b| b.is_prop(PropId::AccessibilityLabel));
+        fixed.insert(NodesId(index as u32), (row, false, named));
+    }
+    mounts.visit_child_sites(|child, parent, _| {
+        if let Some((_, image, name)) = fixed.get_mut(&parent) {
+            let face = plan.node(child);
+            if node_bindings(plan, &face)
+                .any(|b| b.is_style(StyleId::Display) && b.direct_text(plan) == Some("none"))
+            {
+                return;
+            }
+            if face.node_type == NodeType::Image as u8 {
+                *image |= literal_text(plan, &face, PropId::ImageSource).is_none_or(|src| {
+                    src.starts_with("symbol:")
+                        || bundled_tab_icon(src)
+                        || (remote_tab_icon(src)
+                            && !literal_text(plan, &face, PropId::Loading)
+                                .is_some_and(|s| s.eq_ignore_ascii_case("only-if-cached")))
+                });
+            }
+            *name |= face.node_type == NodeType::Text as u8;
+        }
+    });
+    for (row, image, name) in fixed.into_values() {
+        if !image || !name {
+            bars.remove(&row);
+        }
+    }
+    bars
 }
 
 /// Each `position="sticky"` that scrolls away on `target`.
