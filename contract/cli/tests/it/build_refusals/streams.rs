@@ -231,3 +231,62 @@ component App:
         );
     }
 }
+
+#[test]
+fn a_resource_can_yield_each_value_of_a_module_stream() {
+    if std::env::var_os("EXACT_TS_TOOLS_DIR").is_none() {
+        eprintln!("SKIP: set EXACT_TS_TOOLS_DIR to the native TypeScript tool pack");
+        return;
+    }
+    let app = App::new();
+    app.write(
+        "modules/feed/module.contract",
+        "module:\n  stream frames: bytes lossless(2)\n",
+    );
+    app.write("modules/feed/rust/lib.rs", "");
+    app.write("modules/feed/web/index.ts", "export * from 'exact:rust';\n");
+    app.write(
+        "app.ts",
+        r#"import { frames } from "local/feed";
+export async function* read() {
+  for await (const data of frames()) yield data[0];
+}
+export function preview() { return 1; }
+"#,
+    );
+    let page = r#"component App:
+  resource current = read() as shape number else empty()
+  resource first = preview() as shape number else empty()
+  view:
+    text `${current} ${first}`
+"#;
+    app.write("app.contract", page);
+    let mut manifest = serde_json::json!({
+        "app": {"id":"dev.exact.test","name":"Test"}, "packages":["local/feed"]
+    });
+    app.write("app.json", &manifest.to_string());
+    let run = |target| app.run(&[PLAIN, &["--target", target]].concat());
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        assert!(diagnostics(&run(host), 0).is_empty(), "{host}");
+    }
+    assert!(diagnostics(&app.run(PLAIN), 0).is_empty());
+    assert_eq!(
+        diagnostics(&run("tvos"), 1)[0]["id"],
+        "contract-module-kind"
+    );
+    manifest["dataActor"] = serde_json::json!({"scope":"session-reset", "sources":["preview"]});
+    app.write("app.json", &manifest.to_string());
+    for host in ["ios", "macos", "android"] {
+        assert!(diagnostics(&run(host), 0).is_empty(), "{host}");
+    }
+    for host in ["linux", "web"] {
+        assert_eq!(diagnostics(&run(host), 1)[0]["id"], "contract-ts-typecheck");
+    }
+    let write =
+        "  mutation saved as shape number\n  action save:\n    send saved = read()\n  view:";
+    app.write("app.contract", &page.replace("  view:", write));
+    assert_eq!(
+        diagnostics(&run("ios"), 1)[0]["id"],
+        "contract-ts-typecheck"
+    );
+}

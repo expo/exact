@@ -646,10 +646,9 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
         match source_map.publication_declarations_excluding(&plan, needed, false, &app_code_sources)
         {
             Ok(mut types) => {
-                if target == Some("android") {
-                    if let Some(types) = &mut types {
-                        source_map.declare_stream_reads(&plan, &mut types.text, true);
-                    }
+                if let Some(types) = &mut types {
+                    let beside_actor = matches!(target, Some("ios" | "macos" | "android"));
+                    source_map.declare_stream_reads(&plan, &mut types.text, beside_actor);
                 }
                 types
             }
