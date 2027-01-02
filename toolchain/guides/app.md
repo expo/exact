@@ -58,7 +58,10 @@ the variant's app id.
 
 - On iOS, the [Mac worker](store.md#prepare-on-a-mac) validates and
   bundles the file when it builds a native app from source. The prebuilt
-  development host used by `exact build ios` refuses it. The build adds
+  development host used by `exact build ios` refuses it. A native build
+  from source and `exact check ios` also refuse it in an app with a
+  [collection declared with `from`](../../docs/site/pages/data.md#declare-a-collection).
+  Use a device-local `origin` collection for signed updates. The build adds
   what the app's plan needs to the bundled file's `linked_capabilities`,
   under `host.ios.v1` and `exact.module.v1` (see
   [Sign an iOS update](#sign-an-ios-update)). Do not declare these names

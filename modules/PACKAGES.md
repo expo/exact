@@ -67,8 +67,9 @@ a host that cannot link these providers.
   [call transport](AUTHORING.md#bring-a-call-transport-to-ios), a standalone
   iOS app can receive calls even when closed. It can keep a local call
   history or use one account collection in a single window. Omit Canvas drawers in `data/`.
-- Standalone iOS, macOS and Android apps without collections, and web apps, can scan
-  codes with the camera through
+- Standalone iOS apps without collections or Canvas drawers in `data/`, macOS
+  apps without an account collection, standalone Android apps and web apps can
+  scan codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
 - Standalone iOS apps without collections, and macOS apps without an account
   collection, can read labels and find faces in still pictures with
@@ -98,14 +99,19 @@ a host that cannot link these providers.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
   Use Contract for `at`, `daily`, `tapUrl`, buttons and text replies.
 
-Standalone macOS apps without collections can display a [map](#exactmaps)
-with MapKit, embed a [browser tab](#exactwebview) and
-[translate text](#exacttranslation) on the device. Standalone iOS apps
-without collections or Canvas drawers in `data/` can display the map,
-translate text and receive [Apple Pencil gestures](#exactpencil) on iPad.
-In other iOS apps, `exact check ios` names the line of each such view.
+macOS apps without an account collection can display a [map](#exactmaps)
+with MapKit. Standalone macOS apps without collections can also embed a
+[browser tab](#exactwebview) and [translate text](#exacttranslation) on the
+device. Standalone iOS apps without collections or Canvas drawers in `data/`
+can display the map, translate text and receive
+[Apple Pencil gestures](#exactpencil) on iPad. In other iOS apps,
+`exact check ios` names the line of each such view.
 
-On the web and in standalone Android apps without collections, MapLibre
+On the web, in macOS apps without an account collection and in standalone
+iOS apps without collections or Canvas drawers in `data/`, a person can
+[draw over a guide](#exactink) with `ink-canvas`.
+
+On the web and in standalone Android apps, MapLibre
 draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
@@ -336,8 +342,10 @@ A package can be for some platforms only. List it in `packages` once, and
 
 If the entry file has another name or none of those hosts is configured,
 plain `exact check` can miss a required grant. Name the target you plan
-to build. If you name no target and none of those hosts is configured,
-`exact check --strict` also checks the preview used by `exact open`.
+to build. If you name no target and `app.json` selects no host (neither
+under `host` nor through settings that select iOS, such as `controls`,
+`dataActor` or `frame_health` with mode `core`), `exact check --strict`
+also checks the preview used by `exact open`.
 
 | Diagnostic | Cause |
 |---|---|
@@ -4984,10 +4992,16 @@ Before Android 14, `isSupported` answers false and `create` and `get` answer
 ### `@exact/ink`
 
 Add `"@exact/ink"` to `packages` in `app.json`. Place `ink-canvas` above a guide
-on iOS, iPadOS, macOS or the web. The background stays transparent. On iOS
-and iPadOS, use a standalone app without collections or Canvas drawers in
-`data/`. See the
-[tracing pad](packages/ink/tests/pad/app.contract) for a complete example.
+on iOS, iPadOS, macOS or the web. The background stays transparent.
+
+- On iOS and iPadOS, use a standalone app without collections or Canvas
+  drawers in `data/`.
+- On macOS, the app can have a device-local `origin` collection or a `from`
+  collection. `exact check macos` refuses the view in an app with an account
+  collection.
+
+See the [tracing pad](packages/ink/tests/pad/app.contract) for a complete
+example.
 
 ```contract
 use ink-canvas, InkDrawing, InkStroke from "@exact/ink"
@@ -5290,7 +5304,7 @@ split. Before the first `fold`, the test has no hinge.
 ### `@exact/shader`
 
 `shader` draws one WGSL fragment shader in a `canvas` on the web, Android
-and in standalone iOS and macOS builds without signed updates.
+and in standalone iOS and macOS builds without collections or signed updates.
 Other targets refuse the package by name. It needs no grant. The
 [shader recipe](../contract/reference/docs/recipes/gpu-shader.md) has a complete
 app, the uniforms and what each argument accepts.

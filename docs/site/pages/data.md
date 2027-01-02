@@ -403,9 +403,9 @@ component Books:
 
 `collection books: Book key id origin:` names the collection, its record type and its key field. `origin` means that the app itself creates the records.
 
-- The key field is a `string`. The other fields each hold a `string`, a `number`, a `bool` or a string enum such as `enum<"low", "high">`. A named enum with cases, an option, a list or a record field gets `type-collection-field`.
+- The key field is a `string`. The other fields each hold a `string`, a `number`, a `bool` or a string enum such as `enum<"low", "high">`. A named enum with cases, a list or a record field gets `type-collection-field`, and on native hosts an option does too. On the web, a local collection can also hold an optional `string`, `number` or `bool`.
 - `order (addedAt desc)` sorts the records by one `string` or `number` field, `asc` or `desc`. Without `order`, the records are sorted by key.
-- An app declares at most one collection. A second one is refused with `type-collection-count`.
+- A native app declares at most one collection, and a second one gets `type-collection-count`. A web app can declare several local collections with distinct names.
 
 In a standalone iOS or macOS app with one window, use `from` for a read-only copy of a public list. Give the app an `app.id` in `app.json`. This example expects a JSON array such as `[{"id":1,"title":"Tea"}]`. Replace the URL with your endpoint.
 
@@ -426,7 +426,9 @@ component App:
 
 The app reads saved rows and asks for a fresh list each time it opens. A valid reply replaces the whole list, including when the array is empty. Here `timeout 1500` cancels the request after 1.5 seconds and the app ignores a late reply. Omit that line to use the host’s default. The saved rows stay in place if the request times out, the device is offline, the server returns HTTP 204, 205 or 206, or the reply fails validation. Use `failed(items)` to show that the refresh failed.
 
-Use one key, order by that key and return all rows in one reply with fields named as declared. Leave out sign-in, kept mutations and field mappings. On iOS and macOS, use a device-local `origin` collection if your app needs signed updates through `delivery.json`.
+Use one key, order by that key and return all rows in one reply with fields named as declared. Leave out sign-in, `dataActor`, kept mutations and field mappings. On iOS and macOS, use a device-local `origin` collection if your app needs signed updates through `delivery.json`.
+
+The web, Android, Linux and Windows refuse a collection declared with `from`. On those hosts, read the source with a `resource`.
 
 ### Change records
 

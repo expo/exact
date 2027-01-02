@@ -77,7 +77,7 @@ component Note(id: string):
 - A link or a [tap on a push](../../@main/modules/PACKAGES.md#register-for-push) that arrives while nobody is signed in also reaches `next`. A `go` works before any `outlet` is drawn. A sign-in that ends in `reset(nav, "/")` loses the address.
 - A sign-out clears what the root holds about the person and calls `reset` in the same action. The browser's Back then opens none of the last person's screens. In an app without `partition account`, `reset` also deletes every answer that `keep` stored, and public content is stored again when it next loads. On iOS, macOS and Android it does so from any window, also without a connection.
 - If a mutation of the root can be under way at the sign-out, set it to `none` in the same action. Otherwise [its answer arrives later](#drop-the-answer-to-a-write-at-sign-out), and `then` can put the last person's data back.
-- A search or autosave can still be waiting for a pause in typing. In every window, `reset` restores fields that feed automatic requests to their declared values, including text saved with `persist` and copies made by a task. A search runs again if its `when` condition still holds. In the window that calls `reset`, ordinary writes still waiting in a queue from earlier actions are dropped. A write queued by the sign-out action itself keeps its place. A write already on its way can still reach the server.
+- A search or autosave can still be waiting for a pause in typing. In every window, `reset` restores fields that feed automatic requests to their declared values, including text saved with `persist` and copies made by a task. A search runs again if its `when` condition still holds. `reset` drops writes from earlier actions that are still waiting in a `queue` without `keep`. Another open window drops them too when it hears of the `reset`, or fails them once in an app with route guards (see [below](#drop-the-answer-to-a-write-at-sign-out)). A write queued by the sign-out action itself keeps its place. A write already on its way can still reach the server.
 - `reset` also sets every resource of the root back to its `else` value and asks again. The answers that the last person had loaded are gone at once, also when one person signs in directly after the other. `current(orders)` is false until the new answer arrives. If the mutation that signs out still runs at the `reset`, the server can answer the new request as for the last person, and that answer stays on the screen. To prevent this, call `reset` in the `then` action of that mutation. Going to another screen or asking with another search keeps the last answer on the screen.
 - Give a resource that is asked with the person's token or ID a `when` that is false while nobody is signed in, as in `resource orders = getOrders(token) when token != ""`. Otherwise the sign-out sends a request without a person.
 - Call `reset` only for a sign-in and a sign-out. [To move between screens](contract.md#move-between-screens), use `select`, `open` or `go`.
@@ -802,6 +802,10 @@ For files, run `exact module install storage` and add `storage.files` to
 host, file access follows the account partition. A second account cannot
 open the first account's files. Signing out retains the files for the next
 login to that account. Delete them before sign-out if required.
+
+`exact check ios` refuses an account app that calls `local/storage` from
+`app.ts` and also reads a Swift module stream. Use one of them. To keep text
+or numbers beside a stream, write them to the account collection.
 
 The standalone iOS account host supports SVG, alerts, dialogs, gestures,
 drag handles, reorder lists and `share`. For `copyText`, add

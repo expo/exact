@@ -38,7 +38,14 @@ On the web, define an SVG `filter id="raised"` inside `defs` and apply it with `
 
 Write numeric `line-height` without quotes.
 
-Place a `link` beside the heading it relates to. For an inline link in a `text` paragraph, put `href` on the `text` run. That run renders as an `<a>` element. Use `rel` on the same run to specify HTML link types.
+To link a whole heading, such as a headline in a list of articles, put one `link` on a line of its own inside `h1` to `h6`. A heading that holds a `link` can hold nothing else.
+
+```text
+h2:
+  link "Fair opens" href="https://example.org/fair"
+```
+
+Place any other `link` beside the heading it relates to. For an inline link in a `text` paragraph, put `href` on the `text` run. That run renders as an `<a>` element. Use `rel` on the same run to specify HTML link types.
 
 ```contract
 text:

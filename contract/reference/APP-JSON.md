@@ -1171,7 +1171,7 @@ Which packages and native modules the app links, and how each is configured.
 
 List the capabilities your operations require in `grants`. For `app.contract`, `exact check` reports missing grants (`manifest-grant-missing`) for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` configured under `host` in `app.json`. Even an empty object such as `"ios": {}` selects that host.
 
-If the entry file has another name or none of those hosts is configured, a check without a target can pass with a missing grant. Name a target to check it alone, as in `exact check ios`. `exact check --strict` also checks the preview used by `exact open` if no host is configured and you name no target. The [security philosophy](../../security-philosophy.md) describes what grants enforce today.
+If the entry file has another name or none of those hosts is configured, a check without a target can pass with a missing grant. Name a target to check it alone, as in `exact check ios`. `exact check --strict` also checks the preview used by `exact open` if `app.json` selects no host (neither under `host` nor through settings that select iOS, such as `controls`, `dataActor` or `frame_health` with mode `core`) and you name no target. The [security philosophy](../../security-philosophy.md) describes what grants enforce today.
 
 Check [which standard package calls run on each host](../../modules/PACKAGES.md#where-packages-run) before adding grants. The web supports selected operations. On all six hosts, Contract can call `writeText` from `@exact/clipboard` as a statement. Check the [clipboard limits by host](../../modules/PACKAGES.md#clipboard-limits-by-host).
 
@@ -1209,12 +1209,12 @@ For example, a web app that takes photos and copies text includes these entries 
 
 Contract accepts these standard package views.
 
-- [`Map`](../../modules/PACKAGES.md#exactmaps) from `@exact/maps` on iOS, Android, macOS and the web. On iOS, omit Canvas drawers in `data/`.
-- [`Viewfinder`](../../modules/PACKAGES.md#take-a-photo-on-ios-android-and-the-web) from `@exact/media` on iOS, Android and the web. On iOS, omit Canvas drawers in `data/`.
-- [`barcode-scanner`](../../modules/PACKAGES.md#exactbarcode-scanner) from `@exact/barcode-scanner` on iOS, macOS, Android and the web. On iOS, omit Canvas drawers in `data/`.
-- [`ink-canvas`](../../modules/PACKAGES.md#exactink) from `@exact/ink` on macOS and the web, and in standalone iOS apps without collections or Canvas drawers in `data/`.
+- [`Map`](../../modules/PACKAGES.md#exactmaps) from `@exact/maps` on the web and Android, in macOS apps without an account collection, and in standalone iOS apps without collections or Canvas drawers in `data/`.
+- [`Viewfinder`](../../modules/PACKAGES.md#take-a-photo-on-ios-android-and-the-web) from `@exact/media` on the web and Android, and in standalone iOS apps without collections or Canvas drawers in `data/`.
+- [`barcode-scanner`](../../modules/PACKAGES.md#exactbarcode-scanner) from `@exact/barcode-scanner` on the web and Android, in macOS apps without an account collection, and in standalone iOS apps without collections or Canvas drawers in `data/`.
+- [`ink-canvas`](../../modules/PACKAGES.md#exactink) from `@exact/ink` on the web, in macOS apps without an account collection, and in standalone iOS apps without collections or Canvas drawers in `data/`.
 - [`pencil-interaction`](../../modules/PACKAGES.md#exactpencil) from `@exact/pencil` in standalone iOS apps without collections or Canvas drawers in `data/`.
-- [`shader`](../../modules/PACKAGES.md#exactshader) from `@exact/shader` on the web and Android, and in standalone iOS and macOS apps. The [shader recipe](docs/recipes/gpu-shader.md) lists the limits on each host.
+- [`shader`](../../modules/PACKAGES.md#exactshader) from `@exact/shader` on the web and Android, and in standalone iOS and macOS apps without collections or signed updates. The [shader recipe](docs/recipes/gpu-shader.md) lists the limits on each host.
 - [`Browser`](../../modules/PACKAGES.md#exactwebview) from `@exact/webview` in standalone macOS apps without collections.
 
 Contract accepts these standard package streams.
