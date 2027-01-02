@@ -42,7 +42,15 @@ impl Decoded {
     }
 
     fn body(&self, plan: &Plan, code: Code) -> Arc<Body> {
-        let shared = self.shared.get();
+        self.body_with_snapshot(plan, code, self.shared.get())
+    }
+
+    fn body_with_snapshot(
+        &self,
+        plan: &Plan,
+        code: Code,
+        shared: Option<&DecodedBodies>,
+    ) -> Arc<Body> {
         if let Some(body) = shared.and_then(|bodies| bodies.get(&code)) {
             return body.clone();
         }
@@ -120,4 +128,27 @@ pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
         pending.extend_from_slice(inputs);
     });
     found
+}
+
+#[test]
+fn lookup_rechecks_a_handoff_after_reading_the_snapshot() {
+    let raw = contract::compile(
+        r#"component App:
+  state n = 1
+  derive width = n * 2
+  view:
+    text "Size" width=width
+"#,
+    )
+    .unwrap();
+    let page = Plan::new(&raw);
+    let decoded = &page.facts.view.analysis.decoded;
+    let code = page.derives[0].body;
+    let original = decoded.body(&page, code);
+    let snapshot = decoded.shared.get();
+    assert!(snapshot.is_none());
+    decoded.share();
+    let resumed = decoded.body_with_snapshot(&page, code, snapshot);
+    assert!(Arc::ptr_eq(&original, &resumed));
+    assert!(decoded.later.lock().unwrap().is_empty());
 }
