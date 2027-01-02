@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -717,7 +717,7 @@
+@@ -735,7 +735,7 @@
              signed.timestamp.as_deref(),
              &signed.targets,
              &RingEd25519Verifier,

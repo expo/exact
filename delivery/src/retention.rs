@@ -111,10 +111,10 @@ impl Stream {
             record::TRUST_BYTES,
         )?
         .ok_or(Error::MissingTrust)?;
-        let stage = record::read_bounded::<(Stage, SignedStage)>(
+        let stage = crate::intact(record::read_bounded::<(Stage, SignedStage)>(
             &path.join("stage.json"),
             record::STAGE_BYTES,
-        )?;
+        ))?;
         if trust.owner != self.owner
             || trust.targets_floor < boot.targets_floor()
             || boot.binary != self.binary

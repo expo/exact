@@ -365,6 +365,94 @@ fn seeded_a_press_whose_drag_an_element_takes_has_one_end_in_a_real_window() {
     in_window(name, contract::compile(TAKEN).unwrap(), press_taken());
 }
 
+/// `position="fixed"` shows each button away from the column that it is written in.
+const FIXED: &str = r#"component App:
+  state log = ""
+  state here = true
+  action clear:
+    log = ""
+  action hear(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.target} ${round(e.offsetX)},${round(e.offsetY)} ${e.buttons}; `
+  action move(e: PointerEvent):
+    log = log.endsWith("move; ") ? log : `${log}move; `
+  action say(what: string):
+    log = `${log}${what}; `
+  action drop:
+    log = `${log}drop; `
+    here = false
+  view:
+    column width=400 height=400:
+      text "Page" id="page" width=100 height=40
+      column id="all" pointerdown=hear("down") pointerup=hear("up") pointercancel=say("cancel") width=300 height=40:
+        button "Off" id="off" position="fixed" left=150 top=200 width=100 height=40 disabled=true press=say("press")
+        button "On" id="on" position="fixed" left=150 top=250 width=100 height=40 press=say("press")
+      column id="grip" pointerdown=hear("drag") pointermove=move pointerup=hear("dropped") width=300 height=40:
+        input id="shut" aria-label="Shut" value="" position="fixed" left=150 top=300 width=100 height=40 disabled=true
+      column pointerdown=drop pointerup=say("up") pointercancel=say("cancel") width=300 height=40:
+        if here:
+          button "Gone" position="fixed" left=150 top=350 width=100 height=40 disabled=true
+      box ELSEWHERE width=100 height=10
+      button "Clear" press=clear width=100 height=30
+      text `Log ${log}.`
+"#;
+
+/// The logs of Chromium. The column of the first two buttons has its corner at 0,40.
+async fn press_fixed() {
+    let hand = Hand::opened("Page").await;
+    for _ in 0..2 {
+        at(&hand, 200., [200., 20.], &["click", "1"]).await;
+        logs(&hand, "down off 200,180 1; up off 200,180 0; ").await;
+        cleared(&hand).await;
+        at(&hand, 250., [200., 20.], &["click", "1"]).await;
+        logs(&hand, "down on 200,230 1; up on 200,230 0; press; ").await;
+        cleared(&hand).await;
+    }
+    // Each press has one end, also outside the button.
+    at(&hand, 200., [200., 20.], &["mousedown", "1"]).await;
+    logs(&hand, "down off 200,180 1; ").await;
+    at(&hand, 0., [20., 20.], &["mouseup", "1"]).await;
+    logs(&hand, "down off 200,180 1; up page 20,-20 0; ").await;
+    cleared(&hand).await;
+    // The column captures the pointer of a drag.
+    at(&hand, 300., [200., 20.], &["mousedown", "1"]).await;
+    logs(&hand, "drag shut 200,240 1; ").await;
+    for x in [220., 240., 260.] {
+        at(&hand, 300., [x, 20.], &[]).await;
+    }
+    at(&hand, 300., [260., 20.], &["mouseup", "1"]).await;
+    logs(&hand, "drag shut 200,240 1; move; dropped grip 260,240 0; ").await;
+    cleared(&hand).await;
+    // The press removes the button, and ends as the pointer lifts.
+    at(&hand, 350., [200., 20.], &["mousedown", "1"]).await;
+    logs(&hand, "drop; ").await;
+    hand.eventually(|window| labelled(window.upcast_ref(), "Gone").is_none())
+        .await;
+    glib::timeout_future(std::time::Duration::from_millis(200)).await;
+    logs(&hand, "drop; ").await;
+    hand.run(&["mouseup", "1"]).await;
+    logs(&hand, "drop; up; ").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_container_hears_a_press_on_its_disabled_fixed_button_in_a_real_window() {
+    let name =
+        "contacts::tests::controls::seeded_a_container_hears_a_press_on_its_disabled_fixed_button_in_a_real_window";
+    let plan = contract::compile(&FIXED.replace("ELSEWHERE", "")).unwrap();
+    in_window(name, plan, press_fixed());
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_capture_listener_elsewhere_changes_no_press_on_a_fixed_button_in_a_real_window() {
+    let name =
+        "contacts::tests::controls::seeded_a_capture_listener_elsewhere_changes_no_press_on_a_fixed_button_in_a_real_window";
+    let elsewhere = r#"pointerdowncapture=say("elsewhere")"#;
+    let plan = contract::compile(&FIXED.replace("ELSEWHERE", elsewhere)).unwrap();
+    in_window(name, plan, press_fixed());
+}
+
 const COVERED: &str = r#"component App:
   state log = ""
   action clear:
