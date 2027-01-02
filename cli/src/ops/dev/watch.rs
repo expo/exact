@@ -268,6 +268,7 @@ pub struct InputWatch {
     seen: Snapshot,
     scratch: Snapshot,
     watch_ios: bool,
+    web_scripts: Option<Box<WebScripts>>,
     scripts: Option<Box<exact_js_ts_build::calls::WatchInputs>>,
     ts_imports: Option<Vec<(PathBuf, Option<Stamp>)>>,
     data: Option<Data>,
@@ -357,6 +358,7 @@ impl InputWatch {
             surface_path,
             readers: BTreeMap::new(),
             watch_ios: false,
+            web_scripts: None,
             scripts: None,
             ts_imports: None,
             data: None,
@@ -659,6 +661,11 @@ impl InputWatch {
     }
 
     pub fn observe(&mut self, target: SourceTarget, paths: Vec<PathBuf>, complete: bool) {
+        if matches!(target, SourceTarget::Web) {
+            self.web_scripts = complete
+                .then(|| WebScripts::new(&self.root, &paths))
+                .flatten();
+        }
         self.observe_since(target, paths, complete, self.captured);
     }
 
@@ -775,6 +782,13 @@ impl InputWatch {
             }
             std::mem::swap(&mut self.seen, &mut self.scratch);
             self.refresh_contents(changed.as_mut());
+            // Keep the pre-build stamps even for unused scripts. A concurrent edit
+            // can make one of them an import while this build is running.
+            if self.ts_imports.is_none() && self.data.is_none() {
+                if let (Some(edits), Some(scripts)) = (&mut changed, &self.web_scripts) {
+                    edits.retain(|path| scripts.uses(&self.root, path));
+                }
+            }
             if !std::mem::take(&mut self.skipped) {
                 self.held = None;
                 if changed.as_ref().is_some_and(BTreeSet::is_empty) {
@@ -900,6 +914,48 @@ pub(super) fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     }
     #[cfg(not(unix))]
     None
+}
+
+/// The publisher reports TypeScript resolution, including unsuccessful probes.
+/// Other inputs can come from whole directories, independently of imports.
+pub(super) struct WebScripts(BTreeSet<PathBuf>);
+
+impl WebScripts {
+    pub(super) fn new<'a>(
+        root: &Path,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+    ) -> Option<Box<Self>> {
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("app.json")).ok()?).ok()?;
+        if manifest.get("before_build").is_some() {
+            return None;
+        }
+        let mut scripts = BTreeSet::new();
+        for path in paths {
+            if path.extension() == Some(OsStr::new("ts")) {
+                scripts.insert(path.clone());
+                if let Ok(target) = path.canonicalize() {
+                    scripts.insert(target);
+                }
+            }
+        }
+        Some(Box::new(Self(scripts)))
+    }
+
+    pub(super) fn uses(&self, root: &Path, path: &Path) -> bool {
+        if path.extension() != Some(OsStr::new("ts")) || self.0.contains(path) {
+            return true;
+        }
+        let Ok(relative) = path.strip_prefix(root) else {
+            return true;
+        };
+        // Module diagnostics and asset publication enumerate these trees.
+        relative.starts_with("modules")
+            || relative.starts_with("assets")
+            || relative == Path::new("app.ts")
+            || path.to_string_lossy().ends_with(".d.ts")
+            || path.is_symlink()
+    }
 }
 
 /// The files that a change to the app's directory can touch.

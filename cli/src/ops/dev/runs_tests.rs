@@ -276,3 +276,70 @@ fn package_workers_inherit_the_page_policy_even_before_the_restart_build() {
     assert!(headers.contains("https://tools.example"), "{headers}");
     assert_ne!(changed.revision, first.revision);
 }
+
+#[test]
+fn web_restarts_and_live_edits_follow_typescript_resolution() {
+    use watch::{InputWatch, SourceTarget};
+
+    let temp = app();
+    let root = temp.path().canonicalize().unwrap();
+    fs::write(
+        root.join("app.contract"),
+        "component App:\n  resource title = load() as shape string\n  view:\n    text title\n",
+    )
+    .unwrap();
+    let entry = root.join("app.ts");
+    let helper = root.join("benches/helper.ts");
+    fs::create_dir(root.join("benches")).unwrap();
+    fs::write(&entry, "export function load() { return 'Local' }").unwrap();
+    fs::write(&helper, "export const label = 'One'").unwrap();
+    let mut watch = InputWatch::new(&root);
+    let mut run = |expected, edit| {
+        let mut changed = false;
+        watch.rebuild(false, |_| changed = true);
+        let mut server = start(&root, false);
+        assert_eq!((home(&server).0, changed), (expected, edit));
+        let built = server.refresh();
+        assert!(built.passed, "{}", built.summary);
+        watch.observe(SourceTarget::Web, built.source_paths, true);
+        end(&root, server);
+        // Settle any lookups discovered by this build.
+        watch.rebuild(false, |_| {});
+    };
+    run(503, false);
+    run(200, false);
+    fs::write(&helper, "export const label = 'Two'").unwrap();
+    run(200, false);
+    run(200, false);
+    fs::write(
+        &entry,
+        "import {label} from './benches/helper'; export function load() { return label }",
+    )
+    .unwrap();
+    run(503, true);
+    fs::write(&helper, "export const label = 'Three'").unwrap();
+    run(503, true);
+
+    // The absent first choice still decides which module the import loads.
+    let folder = helper.with_extension("");
+    fs::create_dir(&folder).unwrap();
+    fs::rename(&helper, folder.join("index.ts")).unwrap();
+    run(503, true);
+    run(200, false);
+    fs::write(&helper, "export const label = 'Four'").unwrap();
+    run(503, true);
+
+    fs::write(&entry, "export function load() { return 'Local' }").unwrap();
+    run(503, true);
+    fs::write(&helper, "export const label = 'Unused'").unwrap();
+    run(200, false);
+
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"com.example.warm","name":"Warm"},"before_build":["prepare","benches/helper.ts"]}"#,
+    )
+    .unwrap();
+    run(503, true);
+    fs::write(&helper, "export const label = 'Prepare'").unwrap();
+    run(503, true);
+}
