@@ -391,6 +391,49 @@ component App:
       text (bought ?? "-") testId="answer"
       text (witness ?? "-") testId="witness"
 `;
+// A strict tab can show Ann only, because the share of anyone else is not a number that a derive can
+// hold. `start` refuses a page that opens without a login too.
+const strict=(guard,rows,start)=>`routes nav:
+  ${guard?'':'tab '}home "/"${guard?' Home:\n    when token != "" else redirect login':''}
+  ${guard?'':'tab '}login "/login"
+source list(token: string) -> string[]:
+  origin serving
+  url "/rows"
+  header "Authorization" "Bearer {token}"
+component App:
+  state token = "" persist
+  state draft = "" restore
+  state strict = false
+  state zero = 0
+  derive share = ${start?'top(nav).name == "home" && token == ""':'strict && token != "ann"'} ? 1 / zero : 1
+${rows?'  resource rows = list(token) when token != ""\n':''}  provide:
+    draft
+  action enter(who: string):
+    token = who
+    nav = reset(nav, "/")
+  action leave:
+    token = ""
+    nav = reset(nav, "/login")
+  action limit:
+    strict = true
+  view:
+    ${guard?'main navigationKey=`${top(nav).id}`':'column'}:
+      button "Ann" press=enter("ann")
+      button "Bo" press=enter("bo")
+      button "Leave" press=leave
+      button "Strict" press=limit
+      text share testId="share"
+      input bind=draft aria-label="Draft"
+      text token testId="token"
+      text ${rows?'rows.join(", ")':'token'} testId="rows"
+${guard?`      outlet
+component Home:
+  inject:
+    draft: string
+  view:
+    column -exact-confirm-leave=(draft != ""):
+      text "Home"
+`:''}`;
 const servers={},asked=[],pairs=[],answers={'Bearer ann':['Oak']};
 let root,browser,person,held,late;
 beforeAll(async()=>{
@@ -427,6 +470,9 @@ beforeAll(async()=>{
   action leave:`)
     .replace('      button "Leave"','      button "Strict" press=limit\n      button "Out" press=out\n      button "Leave"')
     .replace('      text ran ','      text share testId="share"\n      text ran '));
+  servers.strict=publish('strict',strict(true,true));
+  servers.strictStart=publish('strictStart',strict(false,true,true));
+  servers.strictBare=publish('strictBare',strict(false,false));
   servers.kept=publish('kept',kept);
   const cookie=JSON.parse(readFileSync(join(import.meta.dir,'auth-cookie/app.json'),'utf8'));
   servers.cookie=publish('cookie','type Account = { state: string, subject: string, error: string }\n'+kept
@@ -1383,7 +1429,7 @@ test('sends that a broadcast ended fail in a reset of this tab that comes before
   }
 },30000);
 
-test('a refused reset turn leaves the failures of the old sends to the next reset',async()=>{
+test('a tab that refuses the next login ends its sends and starts again',async()=>{
   const context=await browser.newContext();
   try{
     const first=await context.newPage(),second=await context.newPage();
@@ -1393,21 +1439,70 @@ test('a refused reset turn leaves the failures of the old sends to the next rese
     const ended=first.waitForEvent('requestfailed');
     await press(second,'Leave');
     await ended;
-    // The next turn of this page would run a handler that is due.
+    await shows(first,'who','bo@login');
     await press(first,'Mark');
     await shows(first,'local','local');
-    await first.evaluate(()=>new Promise(resolve=>setTimeout(resolve,20)));
-    expect(await first.getByTestId('who').textContent()).toBe('ann@home');
+    late.resolve();
     expect(await first.getByTestId('ran').textContent()).toBe('');
     expect(tokens).toEqual(['ann','ann']);
-    await press(second,'Out');
-    await shows(first,'ran','#@login');
-    late.resolve();
-    await shows(first,'started','new|Oak|Oak|false|false');
-    expect(tokens).toEqual(['ann','ann','','']);
   }finally{
     late?.resolve();
     late=undefined;
     await context.close();
   }
+},30000);
+
+for(const [name,what] of [['strict','with guards and a draft'],['strictStart','whose start fails too'],['strictBare','without resources']])
+  test(`a refused sign-out in a tab ${what}: it starts again and shows nothing of the last person`,async()=>{
+    const context=await browser.newContext();
+    answers['Bearer bo']=['Fir'];
+    try{
+      const first=await context.newPage(),second=await context.newPage(),starts=[],asks=[];
+      await visit(second,servers[name],'/login');
+      await press(second,'Ann');
+      await shows(second,'token','ann');
+      await visit(first,servers[name]);
+      await shows(first,'rows',name==='strictBare'?'ann':'Oak');
+      if(name!=='strictStart')await press(first,'Strict');
+      await first.getByLabel('Draft').fill('Birch');
+      first.on('dialog',dialog=>{asks.push(dialog.type());dialog.dismiss();});
+      first.on('request',request=>{if(request.isNavigationRequest())starts.push(request.url());});
+      await press(second,'Leave');
+      await shows(first,'token','');
+      await shows(first,'rows','');
+      await first.waitForLoadState();
+      expect(await first.getByLabel('Draft').inputValue()).toBe('');
+      await press(second,'Bo');
+      await shows(first,'rows',name==='strictBare'?'bo':'Fir');
+      // The start drops what the entry kept, so it replaces the document that `reload` opened.
+      expect(starts.length).toBe(2);
+      expect(asks).toEqual([]);
+    }finally{
+      delete answers['Bearer bo'];
+      await context.close();
+    }
+  },30000);
+
+test('a tab that refuses a sign-out stays empty if the settings could not be saved',async()=>{
+  const context=await browser.newContext();
+  try{
+    const first=await context.newPage(),second=await context.newPage(),starts=[];
+    await second.addInitScript(()=>{
+      const set=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(key,value){if(window.full&&key.endsWith(':token'))throw Error('full');set.call(this,key,value);};
+    });
+    await visit(second,servers.strict,'/login');
+    await press(second,'Ann');
+    await shows(second,'rows','Oak');
+    await visit(first,servers.strict);
+    await shows(first,'rows','Oak');
+    await press(first,'Strict');
+    first.on('request',request=>{if(request.isNavigationRequest())starts.push(request.url());});
+    await second.evaluate(()=>{window.full=true;});
+    await press(second,'Leave');
+    await first.waitForFunction(()=>!document.body.innerText.trim());
+    await press(second,'Leave');
+    await first.evaluate(()=>new Promise(resolve=>setTimeout(resolve)));
+    expect(starts).toEqual([]);
+  }finally{await context.close();}
 },30000);

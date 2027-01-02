@@ -219,7 +219,7 @@ function routeFenceEnd(){
   if(!w&&routeReset===routeAuthGen){const last=routeAfRead();routeFenceWait(false);if(last?.g===routeReset)routeAfStore({...last,w});}
   routeFenceTell(w);
 }
-/*}else{*//*}fence-calls*//*local-fence{*/function routeAfStore(payload){/*fresh{*/routeAfTab();/*}else{*//*}fresh*/const raw=JSON.stringify(payload);try{localStorage.setItem(routeAfKey,raw);/*saves{*/return true;/*}else{*//*}saves*/}catch{try{localStorage.removeItem(routeAfKey);}catch{}try{sessionStorage.setItem(routeAfKey,raw);}catch{}}}
+/*}else{*//*}fence-calls*//*hears-reset*//*local-fence{*/function routeAfStore(payload){/*fresh{*/routeAfTab();/*}else{*//*}fresh*/const raw=JSON.stringify(payload);try{localStorage.setItem(routeAfKey,raw);/*saves{*/return true;/*}else{*//*}saves*/}catch{try{localStorage.removeItem(routeAfKey);}catch{}try{sessionStorage.setItem(routeAfKey,raw);}catch{}}}
 function routeFenceBump(){
   /*guards{*/if(routeFenceBusy)return;/*}else{*//*}guards*/
   /*fence-sends{*//* A reset here can come before the login of the reset that ended them. */
@@ -237,7 +237,7 @@ function routeFenceCommit(){
   persistFence(lost=>{if(lost)payload.lost=true;payload.s=routeAfStore(payload);});/*}else{*/routeAfStore(payload);/*}saves*/
   /*guards{*/try{routeAfBc?.postMessage(payload);}catch{}/*}else{*//*}guards*/
 }
-/*}else{*//*}local-fence*//*guards{*/function routeFenceSync(gen,url,cleared/*saves{*/,lost/*}else{*//*}saves*//*asks{*/,wait/*}else{*//*}asks*/){const cur=Math.max(0,routeAfNum(routeAuthGen)),ng=cleared?/*saves{*/0/*}else{*/Math.max(cur+1,Date.now())/*}saves*/:routeAfNum(gen);if(ng<0||(!cleared&&ng<=cur))return;/*restored{*/routeEndRestored();/*}else{*//*}restored*/routeAuthGen=String(ng);/*fresh{*/routeAfTab();/*}else{*//*}fresh*/if(cleared)routeCleared=routeAuthGen;
+/*}else{*//*}local-fence*//*guards{*/function routeFenceSync(gen,url,cleared/*saves{*/,lost/*}else{*//*}saves*//*asks{*/,wait/*}else{*//*}asks*/){if(hidden)return;const cur=Math.max(0,routeAfNum(routeAuthGen)),ng=cleared?/*saves{*/0/*}else{*/Math.max(cur+1,Date.now())/*}saves*/:routeAfNum(gen);if(ng<0||(!cleared&&ng<=cur))return;/*restored{*/routeEndRestored();/*}else{*//*}restored*/routeAuthGen=String(ng);/*fresh{*/routeAfTab();/*}else{*//*}fresh*/if(cleared)routeCleared=routeAuthGen;
   /*asks{*/routeSettled=new Set();routeAsk=wait?'later':'now';routeFenceWait(wait);/*}else{*//*}asks*/
   if(!published||routeFenceBusy)return;
   /*split-blur{*/if(turn.waits){
@@ -256,7 +256,7 @@ function routeFenceCommit(){
     })))/*stays{*/stays=true;/*}else{*/return;/*}stays*/
   }catch{}}
   /*saves{*/};
-  /*}else{*//*}saves*/routeFenceBusy=true;try{/*client{*/$clientFence/*}else{*/turn/*}client*/((/*client{*/refused/*}else{*//*}client*/)=>{/*saves{*/
+  /*}else{*//*}saves*/let taken;routeFenceBusy=true;try{taken=/*client{*/$clientFence/*}else{*/turn/*}client*/((/*client{*/refused/*}else{*//*}client*/)=>{/*saves{*/
     persistHear(undefined,cleared||lost);
     if(typeof $hearReset==='function')$hearReset(routeAuthGen);
     admit();
@@ -267,7 +267,7 @@ function routeFenceCommit(){
     /*client{*/if(refused)return;/*}else{*//*}client*/
     nav=routeMove('open',typeof routeShape==='function'?routeShape({tabs:[],tab:'',next:nav.next}):{stack:[],next:nav.next},safeUrl);
     /*saves{*//*refusable-tabs{*/routeCleans(published.next);
-    /*}else{*//*}refusable-tabs*//*}else{*//*}saves*/});/*saves{*/if(typeof $forgetAsked==='function')$forgetAsked();/*}else{*//*}saves*//*restored{*/if(stays)writeRecord({});/*}else{*//*}restored*/}catch{}finally{routeFenceBusy=false;}}
+    /*}else{*//*}refusable-tabs*//*}else{*//*}saves*/});/*saves{*/if(typeof $forgetAsked==='function')$forgetAsked();/*}else{*//*}saves*//*restored{*/if(stays)writeRecord({});/*}else{*//*}restored*/}catch{}finally{routeFenceBusy=false;}if(taken==='CommitRefused')routeFenceLeave();}
 function routeFencePoll(){
   const rec=routeAfRead();
   if(!rec){if(routeAuthGen!=='0'&&routeAuthGen!==routeCleared)routeFenceSync(null,'/',true);}

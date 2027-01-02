@@ -51,6 +51,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-saved-size"
         | "lower-live-page"
         | "lower-lowest-param"
+        | "lower-reply-copy"
         | "lower-shared-then"
         | "lower-shared-twice"
         | "lower-sound-undeclared"

@@ -106,7 +106,8 @@ function persistHear(named, cleared) {
   // The guard reads the slots in this turn, before its queued writes run.
   restore(slots);
 }
-let persistRetry;
+// `persistReset` is the last `reset` that this tab made or heard of.
+let persistRetry, persistReset = routeAfRead()?.g;
 function persistChange(event, expired) {
   const {storageArea, key} = event;
   if (hidden || !r.isConnected) return;
@@ -133,7 +134,9 @@ function persistChange(event, expired) {
     }
     $hearReset();
   }
-  if (persistNews(key)?.length) turn(() => persistHear(key));
+  const last = persistReset;
+  persistReset = routeAfRead()?.g;
+  if (persistNews(key)?.length && turn(() => persistHear(key)) === 'CommitRefused' && persistReset !== last) routeFenceLeave();
 }
 /*}else{*/function persistChange({storageArea, key, newValue}) {
   if (/*account{*/!persistPartition || /*}else{*//*}account*/hidden || !r.isConnected) return;
@@ -172,11 +175,11 @@ function persistHearReset(cleared) {
   // A page that cannot read the storage would take it for cleared.
   try { globalThis.localStorage.length; } catch { return; }
   const gen = routeAfRead()?.g ?? '0', next = routeAfNum(gen), now = routeAfNum(routeAuthGen);
-  if (!published || !cleared && (next ? next <= now : !now)) return;
+  if (!published || hidden || !cleared && (next ? next <= now : !now)) return;
   routeEndRestored();
   routeAuthGen = gen;
   routeAfTab();
-  turn(() => {});
+  if (turn(() => {}) === 'CommitRefused') return routeFenceLeave();
   writeRecord({});
 }
 addEventListener('storage', ({key, storageArea}) => {
@@ -223,6 +226,7 @@ function persistFence(commit) {
     } else i++;
   }
   /*}else{*//*}forget*/commit(PERSIST_SLOTS.some(row => !row[4] && row.lost));
+  persistReset = routeAfRead()?.g;
   try { globalThis.localStorage.removeItem(saves); } catch {}
 }
 // A broadcast can arrive before any of the writes. Wait for the last one, even across tasks.

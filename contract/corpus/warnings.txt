@@ -380,6 +380,41 @@ component App:
       if failed(posted):
         text "Not posted. Try again."
 ---
+== lower-reply-copy
+source order(text: string, token: string) -> string:
+  url "https://shop.example/orders"
+  method "POST"
+  header "Authorization" "Bearer {token}"
+  body json
+routes nav:
+  home "/":
+    when token != "" else redirect login
+  login "/login"
+component App:
+  state token = "" persist
+  state receipt = ""
+  mutation ordered as shape string
+    then landed
+  action enter:
+    token = "ann"
+    nav = reset(nav, "/")
+  action leave:
+    token = ""
+    receipt = ""
+    nav = reset(nav, "/login")
+  action buy:
+    send ordered = order("tea", token)
+  action landed(reply: string):
+    receipt = reply
+  view:
+    column:
+      if token == "":
+        button "Sign in" press=enter
+      else:
+        button "Buy" press=buy
+        button "Sign out" press=leave
+        text (failed(ordered) ? "Not ordered. Try again." : receipt)
+---
 == lower-shared-then
 type Reply = { ok: bool }
 source reserve(id: string) -> Reply:

@@ -9,9 +9,11 @@ function $hearReset(/*saves{*/generation/*}else{*//*}saves*/){
   if(!$started||!now||now===$reset)return;
   $reset=now;
   /*saves{*/// The event of a saved state can come later, or never to a page from the back/forward cache.
-  turn(()=>{persistHear();$dropRows();});
-  /*}else{*/turn($dropRows);/*}saves*/
+  const taken=turn(()=>{persistHear();$dropRows();});
+  /*}else{*/const taken=turn($dropRows);/*}saves*/
   /*saves{*/$forgetAsked();
+  /*}else{*//*}saves*/if(taken==='CommitRefused')routeFenceLeave();
+  /*saves{*/
 }
 function $forgetAsked(){
   /*}else{*//*}saves*/if(typeof keptAsked==='object')for(const row of resources)keptAsked.delete(row.active?.request);

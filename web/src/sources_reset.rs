@@ -41,11 +41,22 @@ fn notes_reset(plan: &Plan) -> Checked<bool> {
     Ok(client && crate::app_data::client::resets(plan) || resets_rows(plan)?)
 }
 
+/// Whether this tab takes the `reset` of another tab in a turn, which it can refuse.
+fn hears_reset(plan: &Plan) -> Checked<bool> {
+    let fresh = plan.facts.route_options.fresh.is_some();
+    let takes = || crate::web_persist::fences(plan) || plan.facts.route_options.restored.is_some();
+    Ok(!plan.route_guards.is_empty() || fresh && (takes() || !first_values(plan)?.is_empty()))
+}
+
 /// Mark the `reset` in the route session. There a tab also ends its sends and the answers that
-/// resources share.
+/// resources share, and leaves its document when it refuses the `reset` of another tab.
 pub(crate) fn mark_reset(plan: &Plan, source: &str) -> Checked<String> {
     let source = select_template(source, "answers", drops_answers(plan));
     let source = select_template(&source, "fence-sends", fences_sends(plan));
+    let (confirms, embed) = (crate::leave::selected(plan), plan.facts.embed_non_doc.get());
+    let leave = select_template(include_str!("reset-leave.js"), "confirms-leave", confirms);
+    let leave = select_template(&leave, "embed", embed);
+    let source = source.replace("/*hears-reset*/", choose(hears_reset(plan)?, &leave, ""));
     Ok(select_template(&source, "reset-rows", notes_reset(plan)?))
 }
 

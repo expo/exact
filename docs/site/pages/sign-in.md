@@ -205,9 +205,11 @@ component Note:
 - Let the server send `Cache-Control: private` with a person's answers, because a proxy can keep them too. Where the browser may keep an answer that depends on the language, send [`Vary: Accept-Language`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary).
 - To check this in a test, [hold the answer](testing.md#deliver-an-old-reply-late) with `defer fetch`, sign out, and release it.
 
-**When another window or tab calls `reset`** in an app with route guards, this one clears the answers of its root mutations. A mutation with [`keep`](contract-grammar.md#resources-and-mutations) follows its owner instead. An ordinary root state keeps its value, so show the mutation itself or copy its answer into state on the screen that sends it.
+**When another window or tab calls `reset`** in an app with route guards, this one clears the answers of its root mutations. A mutation with [`keep`](contract-grammar.md#resources-and-mutations) follows its owner instead. An ordinary root state keeps its value, so show the mutation itself or copy its answer into state on the screen that sends it. `exact check` warns with `lower-reply-copy` about a root state that only ever holds a copy of an answer.
 
 Each ordinary call or HTTP write still waiting for an answer or a turn in the queue fails once. Its `on failed` handler sees the new login and can start a new send. The failure does not tell you whether the server made the write. A pending `share()` ends without running either handler.
+
+A browser tab cannot always take the change: an action that it runs can fail or exceed a limit. Such a tab clears its screen and loads the page again, which starts with the new settings. It does not ask about a draft, and the `on failed` handlers do not run. If the browser could not save the new settings, or another site embeds the app, the tab stays empty until the person loads it again.
 
 Press Save twice before the first reply, then press Sign out in another window or tab. The first one shows 2. Its next save starts a new request.
 

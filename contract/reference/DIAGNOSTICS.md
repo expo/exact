@@ -9267,6 +9267,48 @@ component App:
 6:11 warning [lower-replace-root] if the app boots and draws its launch screen, this `replace`, pressed there before anything else changes the router, is refused and `habits` does not open: a launch at `/` opens `welcome` as the only screen of its stack, where the router keeps the stack's root route and returns `nav` unchanged (the log says "replace cannot change the tab's root route"). A screen the person leaves for good, such as a welcome, is not a route of its own: make the main screen the root route and, while a `persist` flag is unset, show what `welcome` shows inside it (`contract vocab first-launch`). To open `habits` over `welcome`, with a Back to it, write `push`
 ```
 
+### `lower-reply-copy`
+
+```contract
+source order(text: string, token: string) -> string:
+  url "https://shop.example/orders"
+  method "POST"
+  header "Authorization" "Bearer {token}"
+  body json
+routes nav:
+  home "/":
+    when token != "" else redirect login
+  login "/login"
+component App:
+  state token = "" persist
+  state receipt = ""
+  mutation ordered as shape string
+    then landed
+  action enter:
+    token = "ann"
+    nav = reset(nav, "/")
+  action leave:
+    token = ""
+    receipt = ""
+    nav = reset(nav, "/login")
+  action buy:
+    send ordered = order("tea", token)
+  action landed(reply: string):
+    receipt = reply
+  view:
+    column:
+      if token == "":
+        button "Sign in" press=enter
+      else:
+        button "Buy" press=buy
+        button "Sign out" press=leave
+        text (failed(ordered) ? "Not ordered. Try again." : receipt)
+```
+
+```text
+25:5 warning [lower-reply-copy] `receipt` copies the answer to `ordered`. When another window or tab calls `reset`, this one drops `ordered` and keeps `receipt`, so the next person sees it. Show `ordered` itself, or declare `receipt` and `ordered` in the screen that uses them. If `receipt` is the sign-in, add `persist`, so that each window takes the change
+```
+
 ### `lower-resource-context`
 
 ```text

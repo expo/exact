@@ -147,9 +147,10 @@ function $clientFence(move){
   const readers=new Set($readers.keys());
   $clientEnd();
   const leave=refused=>turn(()=>{$clientRestart(readers);move(refused);});
-  if(leave(false)==='CommitRefused')leave(true);
+  const taken=leave(false);
+  return taken==='CommitRefused'?leave(true):taken;
   /*}else{*/$clientEnd();
-  turn(move);
+  return turn(move);
   /*}restart*/
 }
 /*}else{*//*}guards*//*reset{*/// Before the committed turn sends, so that its own calls reach the next client.

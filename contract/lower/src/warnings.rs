@@ -42,6 +42,7 @@ mod navigation_back;
 mod nested_header;
 mod parts;
 mod plain_field;
+mod reply_copy;
 mod required_header;
 pub(crate) mod roles;
 mod root_replace;
@@ -304,6 +305,7 @@ pub(crate) fn with_text_styles(
     // @ref LLP 1240.002 D4 — gating a `keep` resource on `!pending(r)` / `r is Ok` hides commit 0.
     launch::keep_gated_by_pending(checked, &repeats, &mut out);
     stale_answer::check(checked, &repeats, &mut out);
+    reply_copy::check(checked, &mut out);
     if cx.named_host != Some("web") {
         live_page::check(checked, &mut out);
         // The web publisher refuses such a record.
