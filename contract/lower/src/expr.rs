@@ -558,7 +558,10 @@ fn compile_name(
     };
     match reference {
         Ref::Slot(i) => asm.load_slot(l.slots[i as usize]),
-        Ref::Derive(i) => asm.load_derive(l.derives[i as usize]),
+        Ref::Derive(i) => {
+            l.sharing.reads_derive(i);
+            asm.load_derive(l.derives[i as usize])
+        }
         Ref::Resource(i) => asm.load_resource(l.resources[i as usize]),
         Ref::Mutation(i) => asm.load_slot(l.mutation_slots[i as usize]),
         Ref::Param(i) => asm.load_param(crate::operand(i as usize, span, |most| {
