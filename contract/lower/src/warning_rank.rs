@@ -85,9 +85,8 @@ pub fn web_only(id: &str, message: &str) -> bool {
 /// A warning that is information, not a problem: `forma-unreachable` names
 /// a control whose host draws the platform's own look, and `style-undrawn` a
 /// style a host the app ships does not draw (LLP 1159.000 D4), each of which
-/// the author should know of and cannot change (LLP 1121 D9). A build
-/// counts it apart, and verify and `test` do not count
-/// it (`scripts/app-cli.mjs` `information`).
+/// the author should know of and cannot change (LLP 1121 D9). `--strict`
+/// leaves it out.
 pub fn information(id: &str) -> bool {
     id == "forma-unreachable" || id == "style-undrawn"
 }
