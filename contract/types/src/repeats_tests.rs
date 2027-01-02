@@ -189,14 +189,10 @@ component Ask(n: number):
             "wide",
             "open",
             "",
-            &["syntax-child-request-state", "type-unknown-name"],
+            // `or_shared` gives the call of `Frame` a key, and its `open` can then decide the read.
+            &["check-call-key"],
         ),
-        (
-            "open",
-            "wide",
-            "",
-            &["syntax-child-request-state", "type-unknown-name"],
-        ),
+        ("open", "wide", "", &["check-call-key"]),
         (
             "wide",
             "!wide",
@@ -210,7 +206,7 @@ component Ask(n: number):
 }
 
 #[test]
-fn a_root_request_or_task_cannot_follow_a_fill_into_an_optional_match() {
+fn a_root_request_can_follow_a_fill_into_an_optional_match_and_a_task_cannot() {
     let page = r#"component App(wide: bool, pick: number?):
   view:
     column:
@@ -232,12 +228,11 @@ component Frame(wide: bool, pick: number?):
           text "None"
 component Child:
 "#;
-    for child in [
-        "  resource label = load() as shape string\n  view:\n    text label\n",
-        "  state n = 0\n  action tick:\n    n = n + 1\n  task timer mount:\n    every(1000, tick)\n  view:\n    text n.toString()\n",
-    ] {
-        refused_as_apart(&format!("{page}{child}"), &["syntax-child-request-place"]);
-    }
+    let read = "  resource label = load() as shape string\n  view:\n    text label\n";
+    let file = contract_syntax::parse(&format!("{page}{read}")).unwrap();
+    assert!(super::check_all(&file, true, |_| false, None).is_ok());
+    let task = "  state n = 0\n  action tick:\n    n = n + 1\n  task timer mount:\n    every(1000, tick)\n  view:\n    text n.toString()\n";
+    refused_as_apart(&format!("{page}{task}"), &["syntax-child-request-place"]);
 }
 
 /// The second arm repeats the refusal of the first, which is listed once. The third arm has one of

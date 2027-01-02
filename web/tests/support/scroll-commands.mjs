@@ -101,12 +101,13 @@ component Home
     tell: action
   action remind(message: string)
     tell()
+    scrollIntoView("draft")
     focus("${target}")
   view
     column
       button "Open" press=open testId="open"
       image "/late.svg" alt="Late" width=10 height=10 error=remind
-      input id="draft" value="" aria-label="Draft"
+      input id="draft" testId="draft" value="" aria-label="Draft"
       ${home}
 component Far
   view
@@ -234,12 +235,14 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
         await page(mode, source, async p => {
           // The browser does not ask for the image of a covered page.
           await asked.promise;
+          await p.evaluate(`${shown('draft')}.scrollIntoView = () => { window.scrolled = true; }`);
           await p.evaluate(press('open'));
           expect(await p.evaluate(`[location.pathname, ${active}]`)).toEqual(['/far', '']);
           expect(await p.evaluate('focusWarnings')).toEqual(mode === 'development'
             ? [expect.stringMatching(/draft is inert/)] : []);
           image.resolve(new Response(null, {status:404}));
           await fixtureReady(p, 'the covered page answers', `${shown('told')}.textContent === 'Told'`);
+          expect(await p.evaluate('!!window.scrolled')).toBe(false);
           expect(await p.evaluate(active)).toBe(focused);
         }, {seed, onRequest(path) {
           if (path !== '/late.svg') return;

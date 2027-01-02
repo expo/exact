@@ -17,7 +17,9 @@ use super::use_node::with_lets;
 use super::*;
 use crate::ast::{BinOp, ResourceEach};
 
+mod keys;
 mod tasks;
+pub use keys::{expand_with_keys, keys_calls, or_shared, Refusal};
 pub(super) use tasks::{check_task_actions, lift_tasks, refuse_framed_state, task_inputs};
 
 #[derive(Clone)]
@@ -49,6 +51,10 @@ pub(super) fn inline_each(
         unreachable!()
     };
     let keyed_use = node.is_keyed_use();
+    if keyed_use && ctx.repeats_mount(key, body) {
+        out.append(&mut inline_nodes(body, subst, ctx));
+        return;
+    }
     let tag = ctx.tag();
     let mut list = subst_expr(list, subst);
     let tabs = ctx.tabs;
@@ -210,11 +216,7 @@ impl Ctx<'_> {
     }
 
     pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
-        let whole = match self.gates.as_slice() {
-            [outer @ .., Gate::Keyed] => outer.iter().all(|g| matches!(g, Gate::Shown(_))),
-            [_] => c.tasks.is_empty(),
-            _ => false,
-        };
+        let whole = self.keyed_arm().is_some() || self.gates.len() == 1 && c.tasks.is_empty();
         self.row
             .as_deref_mut()
             .filter(|_| whole && !self.row_blocked)
@@ -277,35 +279,6 @@ pub(super) fn expand_prepared(
         return (shared, shared_errors);
     }
     (expanded, errors)
-}
-
-/// What a compile returns when it refuses a file.
-pub trait Refusal {
-    /// Whether one of its errors is `id`.
-    fn names(&self, id: &str) -> bool;
-}
-
-impl<E: Refusal> Refusal for Vec<E> {
-    fn names(&self, id: &str) -> bool {
-        self.iter().any(|e| e.names(id))
-    }
-}
-
-/// Run `compile` on `file`. If that is refused, share every retained call and return what
-/// `compile` says then. So a file is never refused because [`expand_prepared`] inlined
-/// some of its calls. A page with too many copies has them in both, so it is compiled once.
-pub fn or_shared<T, E: Refusal>(
-    file: &File,
-    mut compile: impl FnMut(&File) -> Result<T, E>,
-) -> Result<T, E> {
-    let result = compile(file);
-    let shared_alike = |e: &E| e.names(COPIES) || !inlines_shared_calls(file);
-    if file.excess().is_some() || result.as_ref().err().is_none_or(shared_alike) {
-        return result;
-    }
-    let mut shared = file.clone();
-    shared.names.vnext_mut().share_all_calls = true;
-    compile(&shared)
 }
 
 /// Whether a virtualized list takes its rows directly from the caller.
@@ -672,7 +645,8 @@ pub(super) enum Declares {
 /// adds one mount. Rows, option arms and tab panels have separate owners.
 pub(super) enum Gate {
     Shown(Expr),
-    Option,
+    /// An arm of an optional `match`, with what shows it if a call can stand there.
+    Option(Option<Expr>),
     Keyed,
     Row {
         tabs: bool,
@@ -710,7 +684,7 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         && !ctx.gates.iter().any(|g| {
             matches!(
                 g,
-                Gate::Row { .. } | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option
+                Gate::Row { .. } | Gate::Visit | Gate::Local | Gate::Panel | Gate::Option(_)
             )
         })
 }
@@ -794,20 +768,19 @@ fn placement(ctx: &Ctx<'_>, span: crate::Span) -> Option<Option<Expr>> {
     if ctx.fixed_panel() {
         return Some(None);
     }
-    let shown = ctx
-        .gates
-        .iter()
-        .try_fold(None, |shown: Option<Expr>, gate| {
-            let Gate::Shown(gate) = gate else {
-                return None;
-            };
-            let gate = gate.clone();
-            Some(Some(match shown {
-                None => gate,
-                Some(outer) => Expr::Binary(BinOp::And, Box::new(outer), Box::new(gate), span),
-            }))
-        })?;
-    Some(shown.map(|gate| with_lets(gate, &ctx.lets)))
+    conditions(&ctx.gates, &ctx.lets, span)
+}
+
+/// Whether all of `gates` show, or `None` if one of them is no condition.
+fn conditions(gates: &[Gate], lets: &[(String, Expr)], span: crate::Span) -> Option<Option<Expr>> {
+    let shown = gates.iter().try_fold(None, |shown: Option<Expr>, gate| {
+        let gate = gate.condition()?.clone();
+        Some(Some(match shown {
+            None => gate,
+            Some(outer) => Expr::Binary(BinOp::And, Box::new(outer), Box::new(gate), span),
+        }))
+    })?;
+    Some(shown.map(|gate| with_lets(gate, lets)))
 }
 
 fn hold_lets(expr: &mut Expr, lets: &[(String, Expr)]) {
@@ -843,11 +816,16 @@ pub(super) fn lift(
     let name = &c.name;
     let row = ctx.request_row(c).cloned();
     let reads = c.resources.iter().any(|r| owned.contains_key(&r.name));
-    let shown = if routed || row.is_some() || !reads {
+    let keyed = row.as_ref().and_then(|_| ctx.keyed_arm());
+    let shown = if routed || !reads {
         None
+    } else if row.is_some() {
+        // What shows the call inside a keyed one is part of each request's own gate.
+        keyed.and_then(|at| conditions(&ctx.gates[at + 1..], &ctx.lets, span).flatten())
     } else if let Some(shown) = placement(ctx, span) {
         shown
     } else {
+        let read = c.resources.iter().find(|r| owned.contains_key(&r.name));
         let mut message = if keyed_mount(ctx) {
             format!("`{name}` cannot own a read here. Put `key=` on one call outside any loop or other keyed call and keep the reader mounted for that whole call.")
         } else if let Some(row) = ctx
@@ -856,12 +834,16 @@ pub(super) fn lift(
             .filter(|r| matches!(&r.each.list, Expr::Call(f, ..) if f == "stack"))
         {
             let item = row.each.item.split('#').next().unwrap();
-            format!("`{name}` cannot own a read here. In a stack without tabs or guards, use `key={item}.id` and mount `{name}` for the whole arm of `if {item}.name == \"route\"`. Otherwise use `outlet` or pass the result from the root.")
+            if item.starts_with('@') {
+                let read = read.map_or("", |r| r.name.as_str());
+                format!("`{name}` cannot own its resource `{read}` here. On a route's screen, call it where it shows as long as the screen does, outside `if`, `match`, `for` and calls with `key=`. Otherwise declare the resource on the screen and pass the answer.")
+            } else {
+                format!("`{name}` cannot own a read here. In a stack without tabs or guards, use `key={item}.id` and mount `{name}` for the whole arm of `if {item}.name == \"route\"`. Otherwise use `outlet` or pass the result from the root.")
+            }
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
-        // The refusal is at the call, which shows neither the read nor its `store` line.
-        let read = c.resources.iter().find(|r| owned.contains_key(&r.name));
+        // The refusal is at the call, which does not show the read's `store` line.
         if let Some(r) = read {
             message = ctx.file.misplaced(c, &r.name, message, "");
         }
@@ -896,17 +878,17 @@ pub(super) fn lift(
     }
     // The root can borrow inputs from the keyed row that asks, but cannot
     // see other arms' state or a name bound by a `match` arm.
-    let keyed = row.is_some() && matches!(ctx.gates.last(), Some(Gate::Keyed));
+    let keyed_owner = keyed.map(|at| ctx.arms[at]);
+    let keyed = keyed.is_some();
+    let in_arm = |owner| matches!(owner, Owner::Arm { .. }) && Some(owner) != keyed_owner;
     let mut framed: BTreeSet<String> = ctx
         .extra_states
         .iter()
-        .filter(|(_, owner, _)| {
-            matches!(owner, Owner::Arm { .. }) && !(keyed && *owner == state_owner)
-        })
+        .filter(|(_, owner, _)| in_arm(*owner))
         .map(|(b, _, _)| b.name.clone())
         .chain(ctx.binders.iter().cloned())
         .collect();
-    if !keyed && matches!(state_owner, Owner::Arm { .. }) {
+    if in_arm(state_owner) {
         framed.extend(c.states.iter().map(|s| lifted(&s.name, n)));
     }
     framed.extend(arm_mutations(&ctx.extra_mutations, &ctx.requests).cloned());
@@ -924,7 +906,9 @@ pub(super) fn lift(
         .map(|index| (index.clone(), Expr::Number(0.0, span)))
         .collect();
     let mut first = Subst::new(&only, ctx.records);
+    let shown = shown.map(|gate| subst_expr(&gate, &mut first));
     let mut resources = Vec::new();
+    let mut refused = false;
     for r in c.resources.iter().filter(|r| owned.contains_key(&r.name)) {
         let (mut args, mut pages) = super::subst::subst_request(r, &mut renamed);
         for arg in &mut args {
@@ -974,25 +958,19 @@ pub(super) fn lift(
             ctx.refuse("syntax-child-request-state", message, r.span);
             return None;
         }
-        let read = reads.into_iter().find(|id| framed.contains(id));
-        if let Some(state) = read {
-            let state = state.split('#').next().unwrap_or(&state).to_string();
-            ctx.refuse(
-                "syntax-child-request-state",
-                format!(
-                    "`{name}`'s resource `{}` reads `{state}`, which this use's arm owns or binds and the root cannot read: pass the value as a prop from a component outside the arm, or use `{name}` outside every region",
-                    r.name
-                ),
-                r.span,
-            );
-            if row.is_some() {
-                return None;
-            }
+        let reads = reads.into_iter().filter(|id| framed.contains(id)).collect();
+        if let Some((id, message, at)) = ctx.framed_input(c, &r.name, reads, span) {
+            let message = ctx.file.misplaced(c, &r.name, message, "");
+            ctx.refuse(id, message, at);
+            refused = true;
             continue;
         }
         resources.push((lifted, mounts));
     }
     // A refusal drops the whole use, including its earlier reads.
+    if refused {
+        return None;
+    }
     for (lifted, mounts) in resources {
         ctx.owned.push(OwnedRow {
             name: lifted.name.clone(),

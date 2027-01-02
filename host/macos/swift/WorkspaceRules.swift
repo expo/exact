@@ -154,7 +154,9 @@ struct MacProjectionIndex<Value: Equatable> {
       updated = !records.isEmpty
       records.removeAll(keepingCapacity: true)
     } else {
-      for id in removed where records.removeValue(forKey: id) != nil {
+      // A scroll removes many elements, and most scenes have few records.
+      let gone = records.count < 32 ? records.keys.filter(removed.contains) : removed
+      for id in gone where records.removeValue(forKey: id) != nil {
         structural = true
         updated = true
       }

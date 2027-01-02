@@ -31,7 +31,7 @@ pub(super) fn open(
         path,
         row_markup,
         plan,
-        ranges,
+        sources,
         routes,
         census,
         live,
@@ -135,13 +135,13 @@ pub(super) fn open(
         page.html.push_str(&format!("<div{}></div>", live_key('n')));
         return Ok(None);
     }
-    let range = ranges
-        .as_mut()
-        .map(|(ranges, app)| ranges.range(site.0 as usize, app))
-        .transpose()
-        .map_err(unsupported)?;
     let at = |mut d: Diagnostic| {
-        d.range.clone_from(&range);
+        if let Some((map, app)) = *sources {
+            d.range = match provenance::range(map, site.0 as usize, app) {
+                Ok(range) => Some(range),
+                Err(why) => return unsupported(why),
+            };
+        }
         d
     };
     let needs = |e| at(unsupported(format!("Node {} needs {e}", site.0)));
@@ -869,8 +869,7 @@ pub(super) fn open(
         submit::open(&mut page.html, form_attrs, login.as_deref(), live_key('f'));
     }
     if census.development {
-        page.elements
-            .insert(path.clone(), range.expect("development ranges"));
+        page.elements.insert(path.clone(), site.0 as usize);
     }
     if *live {
         let canvas = usize::from(world);

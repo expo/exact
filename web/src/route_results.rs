@@ -149,7 +149,10 @@ fn runs_on(plan: &Plan, action: ActionsId) -> Routes {
 }
 
 /// The route that `visit.name == "route"` around these arms requires, in the only loop over visits.
-fn guarded_route(plan: &Plan, arms: &[(ArmsId, exact_plan::RegionsId)]) -> Option<StrId> {
+pub(crate) fn guarded_route(
+    plan: &Plan,
+    arms: &[(ArmsId, exact_plan::RegionsId)],
+) -> Option<StrId> {
     let visits = |&(_, region): &(_, _)| crate::route_scroll::entries(plan, region, false);
     let mut loops = (0..arms.len()).filter(|&at| visits(&arms[at]).is_some());
     let visit = loops.next().filter(|_| loops.next().is_none())?;

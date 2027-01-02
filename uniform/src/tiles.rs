@@ -23,9 +23,10 @@ const BEHIND: i32 = 1;
 /// draws nothing, and makes none of its pictures again. The system can take their memory.
 const LENT: i64 = 12;
 /// Where the system cannot, one screen's worth is kept of a page that is gone. Of what is scrolled
-/// away only its pictures are kept, as many screens' worth. They take less memory than its tiles, and
-/// the GPU draws a tile fast once they are made.
+/// away only its pictures are kept, [`AWAY`] screens' worth, and a host keeps this many for all pages
+/// that are gone. They take less memory than its tiles, and the GPU draws a tile fast once they are made.
 pub const SPARE: i64 = 4;
+pub(crate) const AWAY: i64 = 2;
 /// The shortest side of a tile in device pixels, unless its layer shows less.
 const SHORTEST: i32 = 128;
 /// How far ahead of a scroll, in parts of the view, pictures are wanted once it has begun.
@@ -582,7 +583,7 @@ impl Tiles {
         let mut plan = Plan::default();
         let mut passes = vec![];
         let mut needs = QuickSet::default();
-        let spare = if M::TAKEN { 0 } else { SPARE * self.pixels() };
+        let spare = if M::TAKEN { 0 } else { AWAY * self.pixels() };
         let complete = self.renderer.has_all(spare);
         for cell in &cells {
             if complete && !cell.near {

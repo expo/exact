@@ -305,7 +305,7 @@ pub(crate) fn face_counts(
                 return err(
                     "lower-button-style-attr",
                     if node.is_keyed_use() {
-                        "A native button cannot contain a call with `key=`. Use `button appearance=\"none\"` for a custom face."
+                        "A native button cannot contain a call with `key=`, or one under a condition whose read follows its own state. Use `button appearance=\"none\"` for a custom face."
                     } else {
                         "A native button cannot contain a `for` loop. Use `button appearance=\"none\"` for repeated children."
                     },

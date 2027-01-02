@@ -242,7 +242,10 @@ private fun testListRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) {
     }
     fun align(block: Int, smooth: Int = 0) = intArrayOf(2, 1, block, 3, smooth, 0)
     requireThrows("invalid alignment") { commands(arrayOf(align(4))) }
+    list.flags = FLAG_SCROLLS or FLAG_AX_HIDDEN
     run(align(0, 1))
+    requireHybridEquals(1000f, list.scrollY, "an accessibility-hidden ancestor still scrolls")
+    list.flags = FLAG_SCROLLS
     requireHybridEquals(1000f to true, moves.single(), "smooth chapter five")
     val firstEnd = checkNotNull(landing)
     row.y = 750.125f

@@ -229,8 +229,10 @@ component Counter:
         let path = revision["paths"]["$sites"].as_str().unwrap();
         let (status, _, sites) = request(&server, "GET", &format!("/{path}"), "");
         assert_eq!(status, 200);
-        let sites: serde_json::Value = serde_json::from_str(&sites).unwrap();
-        assert_eq!(sites[0]["position"][0], line);
+        let (version, rows, indices): (u32, Vec<serde_json::Value>, Vec<usize>) =
+            serde_json::from_str(&sites).unwrap();
+        assert_eq!(version, 1);
+        assert_eq!(rows[indices[0]]["position"][0], line);
     }
 
     save("    count = count + 1\n", "");

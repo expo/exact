@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -10,25 +10,96 @@ use exact_diag::{Diagnostic, Range};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Provenance {
-    pub version: u32,
+/// Number records in first-use order, independent of the map's iteration order.
+struct Dictionary<T>(HashMap<T, usize>);
+
+impl<T: Eq + std::hash::Hash> Dictionary<T> {
+    fn new() -> Self {
+        Self(HashMap::new())
+    }
+
+    fn index(&mut self, row: T) -> usize {
+        let next = self.0.len();
+        *self.0.entry(row).or_insert(next)
+    }
+
+    fn rows(self) -> impl Iterator<Item = T> {
+        let mut rows: Vec<_> = self.0.into_iter().collect();
+        rows.sort_unstable_by_key(|(_, index)| *index);
+        rows.into_iter().map(|(row, _)| row)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Provenance<T = usize> {
+    version: u32,
     pub inputs_sha256: String,
-    /// Each element's declaration, from its first token through its last, children included.
-    pub elements: BTreeMap<String, Range>,
+    #[serde(default)]
+    ranges: Vec<Range>,
+    /// Version 1 stored the range itself at each path.
+    elements: BTreeMap<String, T>,
+}
+
+impl Provenance {
+    pub(crate) fn collect(
+        inputs_sha256: String,
+        mut elements: BTreeMap<String, usize>,
+        map: &contract::SourceMap,
+        app: &Path,
+    ) -> Result<Self, String> {
+        // A plan node can appear on many pages, and several nodes can name one declaration.
+        let mut spans = Dictionary::new();
+        let mut nodes = HashMap::new();
+        for id in elements.values_mut() {
+            *id = match nodes.entry(*id) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    *entry.insert(spans.index(node_span(map, *id)?))
+                }
+            };
+        }
+        let mut lines = NodeRanges::new(map);
+        let ranges = spans
+            .rows()
+            .map(|(file, at)| lines.at(file, at, app))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            version: 2,
+            inputs_sha256,
+            ranges,
+            elements,
+        })
+    }
+
+    pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
+        let table: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        if table.version != 2 {
+            return Err("Unsupported provenance version; rebuild this site with --dev".into());
+        }
+        if table.elements.values().any(|&id| id >= table.ranges.len()) {
+            return Err("Invalid provenance range; rebuild this site with --dev".into());
+        }
+        Ok(table)
+    }
 }
 
 pub fn why(site: &Path, element: &str) -> Result<Range, String> {
     let bytes = std::fs::read(site.join("provenance.json"))
         .map_err(|e| format!("Cannot read provenance: {e}; build this site with --dev"))?;
-    let table: Provenance = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    if table.version != 1 {
-        return Err("Unsupported provenance version; rebuild this site with --dev".into());
-    }
-    table
-        .elements
-        .get(element)
-        .cloned()
+    let range = match Provenance::read(&bytes) {
+        Ok(table) => table
+            .elements
+            .get(element)
+            .map(|&id| table.ranges[id].clone()),
+        Err(error) => {
+            let table: Provenance<Range> = serde_json::from_slice(&bytes).map_err(|_| error)?;
+            if table.version != 1 {
+                return Err("Unsupported provenance version; rebuild this site with --dev".into());
+            }
+            table.elements.get(element).cloned()
+        }
+    };
+    range
         .ok_or_else(|| format!("No emitted element at {element}; use its path from the route root"))
 }
 
@@ -312,11 +383,13 @@ pub(crate) struct Site {
     patch: Option<Box<Patch>>,
 }
 
+#[derive(Clone, PartialEq)]
 enum Source {
     Node(Node),
     Document(Json),
 }
 
+#[derive(Clone, PartialEq)]
 struct Node {
     at: contract::DevelopmentLocation,
     origins: Origins,
@@ -408,6 +481,22 @@ impl Serialize for Site {
     }
 }
 
+/// A worker can patch the same declaration differently at each site. Compare
+/// complete rows as they are encoded, including nulls and the document trailer.
+pub(crate) fn site_table(sites: &[Site]) -> String {
+    let mut records = Dictionary::new();
+    let indices: Vec<_> = sites
+        .iter()
+        .map(|site| records.index(serde_json::to_string(site).unwrap()))
+        .collect();
+    let rows: Vec<_> = records
+        .rows()
+        .map(|row| serde_json::value::RawValue::from_string(row).unwrap())
+        .collect();
+    // Split shells carry this JSON in a script chunk. An array is also a valid statement.
+    serde_json::to_string(&(1, rows, indices)).unwrap()
+}
+
 pub(crate) fn sites(
     plan: &crate::plan::Plan,
     map: &contract::SourceMap,
@@ -447,6 +536,7 @@ pub(crate) fn sites(
     }
     let mut selection_rows: BTreeMap<usize, serde_json::Map<String, serde_json::Value>> =
         BTreeMap::new();
+    let mut sources: HashMap<_, Arc<Source>> = HashMap::new();
     let mut sites = plan
         .nodes
         .iter()
@@ -464,7 +554,7 @@ pub(crate) fn sites(
                 .filter(|&id| site_css(id))
                 .map(|id| (id.name(), crate::projection::styles::css_name(id)))
                 .collect::<BTreeMap<_, _>>();
-            let node = Node {
+            let node = Source::Node(Node {
                 at: at.clone(),
                 origins: style_origins(table, map, id),
                 declaration: session_selection.then_some(id),
@@ -474,20 +564,34 @@ pub(crate) fn sites(
                 } else {
                     serde_json::json!(css)
                 },
+            });
+            // Instances of a declaration can differ in their binding origins.
+            let source = if session_selection {
+                Arc::new(node)
+            } else {
+                let key = (&at.path, at.range);
+                match sources.get(&key) {
+                    Some(source) if **source == node => Arc::clone(source),
+                    _ => {
+                        let source = Arc::new(node);
+                        sources.insert(key, Arc::clone(&source));
+                        source
+                    }
+                }
             };
             Ok(Site {
-                source: Some(Arc::new(Source::Node(node))),
+                source: Some(source),
                 ..Default::default()
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    drop(sources);
     for key in map.selection_keys() {
         let id = (key >> 32) as usize;
         let Some(source) = sites.get_mut(id).and_then(|s| s.source.as_mut()) else {
             continue;
         };
-        let Source::Node(site) = Arc::get_mut(source).expect("workers start after selection")
-        else {
+        let Source::Node(site) = Arc::make_mut(source) else {
             unreachable!("document metadata follows selection");
         };
         let style = exact_kernel_style::StyleId::from_bit(key as u32)
@@ -603,13 +707,21 @@ fn style_range(s: &contract::DevelopmentLocation) -> serde_json::Value {
     serde_json::json!({"file":s.path,"start":s.range[0],"end":s.range[1],"line":s.position[0],"col":s.position[1],"end_line":s.position[2],"end_col":s.position[3]})
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct Origins {
     // A binding has several nested ranges. Only the inspector reads them.
     bindings: Box<serde_json::value::RawValue>,
     #[serde(skip_serializing_if = "Json::is_null")]
     omitted: Json,
     tokens: BTreeMap<String, Json>,
+}
+
+impl PartialEq for Origins {
+    fn eq(&self, other: &Self) -> bool {
+        self.bindings.get() == other.bindings.get()
+            && self.omitted == other.omitted
+            && self.tokens == other.tokens
+    }
 }
 
 fn style_origins(

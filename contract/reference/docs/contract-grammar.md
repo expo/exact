@@ -449,8 +449,9 @@ component ExternalLink(page: string):
 
 A child that also owns a data resource or a task has fewer places:
 
-- With a data resource, avoid a `some` or `none`
-  arm. In a row, use one `for` that is not virtualized, and put no `if`,
+- With a data resource, a request under an `if` or any view `match` arm can
+  use the child's own state, without a `key=`. It cannot use a name that the
+  arm binds. In a row, use one `for` that is not virtualized, and put no `if`,
   `match` or second `for` around the loop or around the child in its row.
 - With a task, use the child at a fixed place, under an `if`, in a
   `match` arm other than `some` and `none`, or in a tab panel as described
