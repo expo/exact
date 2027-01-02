@@ -15,6 +15,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
         "closeLinkedHosts",
         HOST,
         &[
+            "closeRouteRows(host)",
             "closeSharedElements(host)",
             "closeDeliveryHost(host)",
             "closeRowRasterHost(host)",
@@ -72,6 +73,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
         "(_ host: SessionView, _ id: UInt32, _ view: UIView, departing: Bool, held: Bool)",
         &[
             "detachPointer(view)",
+            "resetRouteRow(host, view)",
             "discardRevealTravel(view)",
             "retireScrollZoom(view, keepingDisplay: departing || held)",
             "retireModelCanvas(view)",

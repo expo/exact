@@ -12,6 +12,7 @@ routes nav:
     detail "/detail"
     form "/form" modal detents="large":
       options "/form/options" modal detents="50%,large"
+  redirect "/old-detail" -> detail
 component App:
   resource chain = exactNativeChain("nested-probe") as shape Chain
   action open(url: string):
@@ -34,7 +35,7 @@ component App:
                 if !removed:
                   link href="/form" height=56:
                     text "Open form"
-                link href="/detail" height=56:
+                link href="/old-detail" height=56:
                   text "Push detail"
         if e.name == "detail":
           column navigationKey=`${e.id}` position="absolute" inset=0:

@@ -10,12 +10,14 @@ enum SceneTable: UInt32 {
   case covered = 3
   case paint = 4
   case label = 5
+  case entry = 6
 }
 enum SceneKind: UInt32 { case button, field, box, image, text }
 enum SceneFlag { static let disabled: UInt32 = 1 << 1 }
 enum SceneRole: UInt32 {
   case none = 0
   case group = 37
+  case list
 }
 enum ScenePresentation: UInt32 {
   case stack = 0
@@ -178,7 +180,8 @@ final class Snapshot {
   func name(_ id: UInt32) -> String { names[id] ?? "" }
   func text(_ id: UInt32) -> String { "" }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { true }
-  func role(_ id: UInt32) -> SceneRole { .none }
+  var list: UInt32?
+  func role(_ id: UInt32) -> SceneRole { id == list ? .list : .none }
   func place(_ id: UInt32) -> Int? { all.firstIndex(of: id) }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {

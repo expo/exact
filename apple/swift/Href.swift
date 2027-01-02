@@ -6,9 +6,8 @@ extension SessionView {
     if selectingListRow(self, id) { return false }
     let destination = s.hrefValue(id)
     if r.external == 0 {
-      if let target = s.nativeTarget(id) {
-        rememberRouteRow(self, id, destination)
-        nativeInput(target, .navigate, value: destination)
+      if let target = s.nativeTarget(id), postNativeInput(target, .navigate, value: destination) {
+        runPosted(shown: true, completion: rememberRouteRow(self, id, destination))
       }
     } else {
       guard let url = URL(string: destination) else {
@@ -38,7 +37,9 @@ extension Snapshot {
   }
 }
 
-@inline(__always) private func rememberRouteRow(_: some UIView, _: UInt32, _: String) {}
+@inline(__always) private func rememberRouteRow(_: some UIView, _: UInt32, _: String) -> (
+  (Bool) -> Void
+)? { nil }
 
 private func selectingListRow(_: some UIView, _: UInt32) -> Bool { false }
 

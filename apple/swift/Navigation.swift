@@ -6,6 +6,10 @@ import UIKit
   }
 }
 
+@inline(__always) private func returnToRouteRow(
+  _: some UIView, _: UIViewController, _: UIViewControllerTransitionCoordinator?
+) {}
+
 @inline(__always) private func syncRouteRows(_: some UIView) {}
 
 @inline(__always) private func finishSheetSelection(
@@ -627,6 +631,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     installing = true
     defer { installing = false }
     presentModals(desired, animateTransitions: animate)
+    syncRouteRows(self)
     if transitionView == nil && requested && snapshot?.header.whole == 0 && waiting() {
       modals.pendingAnimated = true
     }
@@ -1191,6 +1196,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #endif
     let id = ObjectIdentifier(nav)
     let change = nav.transitionCoordinator
+    returnToRouteRow(self, page, change)
     prepareTabFade(self, nav, page)
     flySharedElements(self, nav)
     #if ROUTED_PAINT
