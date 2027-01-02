@@ -299,7 +299,7 @@ fn seeded_an_element_gets_only_the_edges_that_it_hears() {
         ..Default::default()
     };
     let told = |hears| {
-        let (trail, (tx, rx)) = (Trail::default(), std::sync::mpsc::channel());
+        let (trail, (tx, rx)) = (Trail::default(), mpsc::channel());
         for (edge, x) in [
             (Over, 1.),
             (Down, 5.),

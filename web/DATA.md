@@ -8,7 +8,7 @@ Author app logic on the `Contract -> .ts -> Rust` ladder:
 
 - **Declared HTTP reads and mutations:** write `source` blocks (`url`, `method`, `body json`, `header`) in Contract and call them from `resource` and `mutation` (`send`).
 - **Reads that stay up to date:** add `live` to a `source` to [show other people's changes](../docs/site/pages/contract.md#keep-a-resource-up-to-date). A page asks from the browser, so a source on another origin needs CORS as any read does. A hidden tab stops asking and asks at once when it returns.
-- **Pictures that need a header:** declare a source that [answers an `Image`](../docs/site/pages/contract.md#show-a-picture-that-needs-a-header). The page fetches it and gives `image` a `blob:` address, which it revokes when the resource lets go. If `host.web.csp` names `img-src`, the build adds `blob:` to it for such an app only.
+- **Pictures that need a header:** declare a source that [answers an `Image`](../docs/site/pages/contract.md#show-a-picture-that-needs-a-header). The page fetches it and gives `image` a `blob:` address, which it revokes when the resource lets go. If `host.web.csp` names `img-src`, the build adds `blob:` to it.
 - **Requests that never end:** a browser sets no limit on a request. Add [`timeout`](../docs/site/pages/contract.md#limit-how-long-a-request-may-take) to a `source` or an `api`.
 - **Durable local rows** on hosts with an origin collection port use Contract `collection` and `write`. For static publication, see [Offline data on the web](#offline-data-on-the-web).
 - **TypeScript (`app.ts`)** exports one named function per Contract source. Declare [clock and UUID grants](../docs/site/pages/typescript.md#what-a-function-can-use) in the entry module to use those operations in a function. Share helpers with named relative imports such as `import { label } from "./effects/label"`, which the web resolves to `effects/label.ts` or else `effects/label/index.ts`. Static web checks every imported `.ts` file inside the app, up to 256 KiB per file, and publishes the group as browser ES modules. A relative file reached only through type imports, such as `import type { Name } from "./types"` or `import("./types").Name`, joins the signature check and is not published. Use declared Contract sources for HTTP mutations and authenticated requests. A keyed resource can call the same export for each item. For example, `resource answers = read(id) for id in ids as shape string` calls `read(id)` and returns answers in the order of `ids`.
@@ -210,88 +210,58 @@ The web import supports file uploads and returns a browser `Response`. It sends 
 
 #### Send the parts from Rust
 
-A [Rust data crate](../docs/site/pages/rust-data.md) can answer sources in the same app. Keep `"modules": ["app-sources"]` in `app.json`, name the crate with `"rust": {"module": {"package": "upload-logic"}}` and put it in `logic/`. The sources that `app.ts` exports by name stay in TypeScript, and the crate answers the others. The build refuses `export *` in `app.ts` then, because it hides the names. It compiles the crate to a WebAssembly module. The page loads it at the first call to a Rust source and runs it in a worker, so a slow source leaves the page responsive.
+[`app.rs`](../docs/site/pages/rust.md) can answer `sendPart` in the same app. Remove `sendPart` from `app.ts` and keep `"modules": ["app-sources"]` in `app.json` and grant the page's own origin there, written in full:
 
-`app.ts` keeps `pickFiles`, which needs the browser, and the `grants` for both languages:
+```json app.json
+{
+  "app": {"id": "com.example.upload", "name": "Upload"},
+  "modules": ["app-sources"],
+  "grants": ["net.fetch https://upload.example.com"]
+}
+```
+
+`app.ts` keeps `pickFiles`, which needs the browser. It returns a `blob:` address for each file:
 
 ```ts
-export const grants = "net.fetch self\nfs.read app:/data/clip"
-
-export async function pickFiles(files: File[]) {
-  const path = "app:/data/clip"
-  const [file] = files
-  if (!file) return []
-  await import.meta.storage.fs.writeFile(path, file)
-  return [{path, name: file.name, type: file.type, size: file.size}]
+export function pickFiles(files: File[]) {
+  return files.map(file => ({
+    path: URL.createObjectURL(file), name: file.name, type: file.type, size: file.size
+  }))
 }
 ```
 
-`logic/Cargo.toml` takes two crates from a clone of the Exact repository, here beside the app:
-
-```toml
-[package]
-name = "upload-logic"
-version = "0.1.0"
-edition = "2021"
-
-[lib]
-crate-type = ["cdylib"]
-
-[dependencies]
-exact-data-seam = { path = "../../exact/data/seam" }
-exact-logic-abi = { path = "../../exact/logic/abi" }
-```
-
-`logic/src/lib.rs` returns the request from `answer` and reads the reply in `parse`:
+`app.rs` sends the part and returns the status of the reply:
 
 ```rust
-use exact_data_seam::{Answer, DataError, DataSource, Outcome, Request, Store, Value};
+use exact_app::{http, Error};
 
+exact_app::export!(Upload: sendPart);
+
+#[derive(Default)]
 struct Upload;
 
-impl DataSource for Upload {
-    fn query(&mut self, source: &str, _args: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-
-    fn answer(&mut self, _: &mut Store, source: &str, args: &[Value]) -> Result<Answer, DataError> {
-        let ("sendPart", [path, start, end]) = (source, args) else {
-            return self.query(source, args).map(Answer::Now);
-        };
-        let (Some(path), Some(start), Some(end)) = (path.as_str(), start.as_number(), end.as_number()) else {
-            return Err(DataError::BadArguments("expected a path and two offsets".into()));
-        };
-        let mut request = Request::post_json(&format!("/part?start={start}"), "")
-            .body_from(path)
-            .body_range(start as u64, end as u64);
-        request.method = "PUT".into();
-        request.headers.clear();
-        Ok(Answer::Later(request))
-    }
-
-    fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
-        match outcome {
-            Outcome::Response(reply) => Ok(Answer::Now(Value::Number(reply.status.into()))),
-            Outcome::Failed { message, .. } => Err(DataError::Unavailable(message)),
-            _ => Err(DataError::Unavailable("unexpected reply".into())),
-        }
+impl Upload {
+    async fn send_part(&self, path: String, start: f64, end: f64) -> Result<f64, Error> {
+        let reply = http::put(format!("/part?start={start}"))
+            .body_file_range(path, start as u64, (end - start) as u64)
+            .send()
+            .await?;
+        Ok(reply.status.into())
     }
 }
-
-exact_logic_abi::export!(Upload, Upload);
 ```
 
-Declare it in Contract as you would a TypeScript source: `mutation sent as shape number`, then `send sent = sendPart(path, start, end)`. The checks, the redirects and the retry are those of the TypeScript sender above. A path without a grant or a range past the end of the file reaches `parse` as `Outcome::Failed`. A range that ends before it starts or a path outside `app:/` fails the call before `parse`. Neither sends anything.
+Declare it in Contract as you would a TypeScript source: `mutation sent as shape number`, then `send sent = sendPart(path, start, end)`.
 
-- **Use the compiler of the clone.** Run `cp ../exact/rust-toolchain.toml .` in the app folder. It also names the `wasm32-unknown-unknown` target, which the build needs. The build runs `cargo` in `logic/`. The code can be in that crate, as here, or in one that it depends on, as in [live queries](../docs/site/pages/rust-data.md#live-queries).
-- **A Rust source can answer at once or ask for an ordinary HTTP request.** `Request::get` and a body in memory work too. `CacheMode::OnlyIfCached` finds replies from the page's own origin. A stream, a WebSocket, a long poll, storage, a kept secret, a preload and an upload's progress fail with a message that names them.
-- **Requests go out one at a time** in the order that they were asked. To send parts side by side, set `request.http` to `HttpScheduling::Independent` with the largest reply to accept, from 1 byte to 64 MiB.
-- **A reply holds up to 16 MiB,** less its headers and the source's arguments. A larger one reaches `parse` as `Outcome::Failed`.
-- **Exact calls `activate`, `answer` and `parse`,** one call at a time. It never calls `bind`. It calls `grants` before `answer` and `parse`, but the page takes its permissions from `app.ts`. The source keeps its fields until the page reloads.
-- **A panic ends the module,** and so does an error from `activate` or a call that takes 60 seconds while the page shows. That call and the later ones fail until the page reloads. Return a `DataError` for a problem that the app can recover from.
-- **The crate gets no browser functions** and at most 256 MiB of memory. The build refuses a module that imports anything, so turn off a dependency's `js` feature.
-- **Test it with `exact test web`.** `exact test` runs without a page and needs every source in `app.ts`.
-- **On the web only.** Android, iOS, Linux, macOS and Windows do not make the HTTP requests of a Rust source. Send the part there with [`exactBodyFrom` in `app.ts`](../docs/site/pages/typescript.md#send-an-app-file).
+- **Name the origin in full.** The build refuses `net.fetch self` in the `app.json` of an app with `app.rs`. A page served from an origin that you did not grant, such as a local preview, sends nothing and the call fails.
+- **Check the status.** An HTTP error such as 503 comes back as a reply, so the call itself succeeds.
+- **Keep the range inside the file.** A range past the end fails the call. In this example, an `end` before `start` sends an empty part, so check the offsets first.
+- **Pass the picked file's `blob:` address.** The call fails for an `app:/data/` path, such as one that `app.ts` saved with `import.meta.storage.fs`.
+- **Leave `connect-src` out of [`host.web.csp`](../contract/reference/APP-JSON.md#add-tags-to-every-page).** With that list in this example, the browser blocks the read of the `blob:` address and the call fails. The list cannot name `blob:`.
+- **Release the address after the upload** with `URL.revokeObjectURL(path)` in `app.ts`. A later call with that address fails.
+- **Use this example on the web only.** Other hosts do not call `pickFiles`.
+
+[Send a request](../docs/site/pages/rust.md#send-a-request) covers the other request options.
 
 To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. `exact check web` names a source that is missing from an object literal that `implementation()` returns. It cannot check an object that is built in another way. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles`, `saveFile` and `shareFiles` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
 
@@ -303,7 +273,7 @@ For a file drop, bind `drop=receive` to the target and declare `action receive(e
 
 For pasted files and pictures, bind `paste=pasted` to a `textarea`, a text `input` or an element with `tabindex`, and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their `Picked` records arrive in `e.files`. Use `e.files.map(f => f.path)` for just the paths. An action that reads only `e.text` or `e.html` needs no picker.
 
-While the promise from `pickFiles` is pending, the action has not run. It never runs if its element leaves the page or the login changes first.
+While the promise from `pickFiles` is pending, the action has not run. It never runs if its element leaves the page or the login changes first. Choices on one element reach the action in the order that they were made, so a promise that never settles holds back the later ones.
 
 To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. If `pickFiles` in `app.ts` stored the file with `import.meta.storage.fs`, it can return the `app:` path instead. The page then shows the stored file until it closes or the login changes. A page opened later refuses that path. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
 

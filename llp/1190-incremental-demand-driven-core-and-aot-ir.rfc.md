@@ -1314,6 +1314,13 @@ Build a trap only when a read fails. A numeric
 binary operation can replace its left operand once both reads succeed.
 Check short stacks before operand types, at the operator's wire position.
 
+Inside a list callback, a local load followed by a field read can
+copy just the field. Keep the field instruction for jumps and use its
+wire position for a trap. Stop at the callback boundary so the next
+field reads the result of the map or filter. Outer loads still dispatch
+each step so a marked action observes the field
+(`a_callback_local_reads_its_field_before_the_next_step`).
+
 Record and list instructions move operands directly from the stack into
 shared storage. A size check counts every occurrence against the value
 limit. It caches large nested containers when shared, including contents

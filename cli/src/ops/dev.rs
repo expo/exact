@@ -6,6 +6,7 @@ mod android;
 mod interactive_tests;
 mod ios;
 mod macos;
+mod page;
 mod phone;
 mod preview;
 mod runs;
@@ -67,6 +68,9 @@ fn run_with(
 
     if let Err(why) = phone::check(request) {
         return Outcome::refused(vec![refused(why.to_string(), None)]);
+    }
+    if let Some(refusal) = super::check::refused_jobs(request, false) {
+        return refusal;
     }
     let host = request.host;
     let (ios_share, mac_share) = match Sharing::pair(request) {
@@ -151,6 +155,7 @@ fn run_with(
 
     let start_web = |inputs: &mut InputWatch, open: bool| -> Result<DevServer, String> {
         let mut server = DevServer::bind(app.clone(), port, lan, release)?;
+        server.limit_jobs(super::check::jobs(request));
         // The site of the last run is up while the first build confirms it.
         let warm = server.serves();
         if warm {
@@ -518,14 +523,15 @@ fn run_once(request: &Request) -> Outcome {
     }
 
     let out_dir = dev_cache(app, "dev-web").join(format!("once-{}", run_id()));
-    let request = exact_static_web::Build {
+    let options = exact_static_web::Build {
         app: app.to_path_buf(),
         out: out_dir.clone(),
         development: !request.flag("release"),
         fragment: None,
     };
     let mut session = exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile);
-    let mut envelope = exact_static_web::build_dev(&request, &mut session);
+    session.jobs = super::check::jobs(request);
+    let mut envelope = exact_static_web::build_dev(&options, &mut session);
     let _ = fs::remove_dir_all(&out_dir);
     if envelope.verdict != Verdict::Pass {
         if envelope.findings.is_empty() {

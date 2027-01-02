@@ -42,7 +42,8 @@ function windowRows(node,row){
         if(state.heights?.seen)for(const key of state.heights.seen.keys())if(!state.keys.has(key))state.heights.seen.delete(key);
         /*}else{*//*}row-content*//*}else{*//*}window-kept*//*lazy-scopes{*/for(const s of state.slots.values())if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*recycle{*/state.pool.length=0;/*}else{*//*}recycle*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*fragments{*/windowFragmentLists.delete(state);/*}else{*//*}fragments*/}
     };
-    /*images{*//*either-images{*/if(state.fetches)/*}else{*//*}either-images*/windowImageLifetime(state,signal);
+    /*recycle{*//*either-recycle{*/if(state.recycle)/*}else{*//*}either-recycle*/state.held=windowPresses(rail,signal);
+    /*}else{*//*}recycle*//*images{*//*either-images{*/if(state.fetches)/*}else{*//*}either-images*/windowImageLifetime(state,signal);
     /*}else{*//*}images*/const observer=new ResizeObserver(/*measured{*/entries=>{if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(entries)&&state.rows===state.next)windowBand(node,state,/*landing{*/undefined,/*}else{*//*}landing*/true);queue();}/*}else{*/queue/*}measured*/);
     /*either-extent{*/if(row.windowEstimate)/*}else{*//*}either-extent*//*measured{*/measuredWindowExtent(state,observer,/*direct-width{*//*}else{*//*either-port{*/port===node?port:rail/*}else{*//*document-port{*/rail/*}else{*/port/*}document-port*//*}either-port*/,/*}direct-width*/signal,scrollTarget);/*}else{*//*}measured*/
     /*baked{*//*staged{*/if(node._bakedSlots)delete node._bakedSlots;else /*}else{*//*}staged*/windowAdopt(state,rows);/*}else{*//*}baked*/
@@ -103,17 +104,11 @@ function windowRows(node,row){
   // The browser follows the item it stopped at, so read the offset before that item moves.
   if(state.marks)state.was??=state.port.scrollTop;/*}else{*//*}snaps*/
   const before=state.next||[],changed=[];
-  let keys=state.keys;
+  let keys=state.keys,moved;
   /*discovers{*/if(!(rows._same&&before._same===rows._same)){/*}else{*//*}discovers*//*lazy{*/
   const direct=rows._same?.index,prior=before._same?.index;
   if(direct){
-    // An empty list with no saved layout has no measured positions to move.
-    if(before.length||state.rows?.length||state.reuse||state.indexed?.length||state.heights?.size){
-      const numeric=prior?.head===direct.head;
-      for(let i=0;i<Math.max(rows.length,before.length);i++){
-        if(numeric?prior.idAt(i)!==direct.idAt(i):before[i]?.key!==rows[i]?.key)changed.push(i);
-      }
-    }
+    moved=windowKeysMoved(state,before,rows,changed,direct,prior);
     /*work{*/node.windowRowWork.discovered+=rows.length;/*}else{*//*}work*/
     keys=state.keys=direct;
   }else{
@@ -132,17 +127,24 @@ function windowRows(node,row){
   state.next=rows;
   /*end{*/const len=rows.length;if(!len||keys.get(before.at(-1)?.key)<len-(len<=before.length))state.arm=true;/*}else{*//*}end*//*measured{*/state.markKeys/*either-extent{*/?./*}else{*//*}either-extent*/(changed);/*}else{*//*}measured*//*window-kept{*/if(state.reuse){state.reuse=0;state.revise(rows);}/*}else{*//*}window-kept*/
   state.shorter||=rows.length<before.length;
-  /*either-items{*/if(state.patchItems){/*}else{*//*}either-items*//*patch-items{*//*staged{*/if((!state.rows||changed[0]<before.length)/*}else{*/if(changed[0]<before.length/*}staged*/&&state.slots.size)windowPatchBand(state,rows,keys);
+  moved??=changed[0]<before.length;
+  /*either-items{*/if(state.patchItems){/*}else{*//*}either-items*//*patch-items{*//*staged{*/if((!state.rows||moved)/*}else{*/if(moved/*}staged*/&&state.slots.size)windowPatchBand(state,rows,keys);
   else for(const [i,slot]of state.slots){
-    const next=/*widgets{*/windowPlaced(rows,keys.get(slot.dataset.k.slice(2)),state.widget)/*}else{*/rows[keys.get(slot.dataset.k.slice(2))]/*}widgets*/;
+    const next=/*widgets{*/windowPlaced(rows,keys.get(windowSlotKey(slot)),state.widget)/*}else{*/rows[keys.get(windowSlotKey(slot))]/*}widgets*/;
     if(next)windowPatchItem(slot,next);
     else windowRemoveSlot(state,i,slot);
-  }/*}else{*//*}patch-items*//*either-items{*/}else /*}else{*//*}either-items*//*literal-items{*/if(changed[0]<before.length)for(const [i,slot]of state.slots)
-    if(!keys.has(slot.dataset.k.slice(2)))windowRemoveSlot(state,i,slot);/*}else{*//*}literal-items*/
+  }/*}else{*//*}patch-items*//*either-items{*/}else /*}else{*//*}either-items*//*literal-items{*/if(moved)for(const [i,slot]of state.slots)
+    if(!keys.has(windowSlotKey(slot)))windowRemoveSlot(state,i,slot);/*}else{*//*}literal-items*/
   if(rows.length>=before.length){
     /*either-extent{*/if(state.publish)/*}else{*//*}either-extent*//*measured{*/state.publish(state.offsetAt(rows.length));/*}else{*//*}measured*//*either-extent{*/else /*}else{*//*}either-extent*//*proven{*/state.rail.style.height=(rows.length*pitch)+'px';/*}else{*//*}proven*/
   }
   /*keep{*/if(state.requestPins)windowBand(node,state);/*}else{*//*}keep*/state.queue();/*fragments{*/if(row.windowFragment)windowQueueFragment();/*}else{*//*}fragments*/
+}
+function windowSlotKey(slot){
+  const item=slot.firstElementChild;
+  const key=item?._row?.key??item?.dataset.k??slot.dataset.k?.slice(2);
+  if(key!==undefined&&slot.dataset.k!=='w:'+key)slot.dataset.k='w:'+key;
+  return key;
 }
 function windowRemoveSlot(state,i,slot){
   if(!slot)return;
@@ -154,29 +156,44 @@ function windowRemoveSlot(state,i,slot){
   state.slots.delete(i);
   /*lazy{*/windowClearStub(state.rows?.[i]);/*}else{*//*}lazy*/
 }
-/*patch-items{*/function windowPatchBand(state,rows,keys){
+/*pins{*/// Moving a slot can collapse the selection even when both text nodes survive.
+function windowSelection(rail,selection){
+  if(!selection||selection.isCollapsed)return;
+  const {anchorNode:a,focusNode:b,anchorOffset:x,focusOffset:y}=selection;
+  if(!rail.contains(a)&&!rail.contains(b))return;
+  const valid=(node,i)=>node.isConnected&&i<=(node.nodeType===3?node.length:node.childNodes.length);
+  return ()=>{
+    if((selection.anchorNode!==a||selection.focusNode!==b)&&valid(a,x)&&valid(b,y))
+      selection.setBaseAndExtent(a,x,b,y);
+  };
+}
+/*}else{*//*}pins*//*patch-items{*/function windowPatchBand(state,rows,keys){
   const {rail,slots,first,end,observer}=state;
   /*proven{*/// A fixed-height band can move as a unit. Keep its pixel offsets until
   // the frame moves the scroll port. Measured rows need new edge observations.
   const shift=/*either-extent{*/!observer&&/*}else{*//*}either-extent*/state.offset>0&&keys.get(state.rows?.[state.start]?.key)-state.start;
-  if(shift&&slots.size===end-first&&Array.from(slots).every(([i,slot])=>i>=first&&i<end&&keys.get(slot.dataset.k.slice(2))===i+shift)){
+  if(shift&&slots.size===end-first&&Array.from(slots).every(([i,slot])=>i>=first&&i<end&&keys.get(windowSlotKey(slot))===i+shift)){
     /*held-rows{*/patchSlots/*}else{*/patch/*}held-rows*/(rail,Array.from({length:end-first},(_,i)=>windowSlot(state,first+i+shift,first+i)));
     return;
   }
   /*}else{*//*}proven*/const last=Math.min(rows.length,state.rows?end:slots.size);
   const wanted=Array.from({length:Math.max(0,last-first)},(_,i)=>first+i);
   const pinned=/*keeps-baked{*/!state.rows||/*}else{*//*}keeps-baked*/state.pins?.length;
-  /*pins{*/// The next band pins the focused row by its key, so it stays when its key leaves the band.
-  const focused=/*either-pins{*/state.node._windowPins&&/*}else{*//*}either-pins*/document.activeElement;/*}else{*//*}pins*/
+  /*pins{*/// Keep focus and both selection endpoints until the next band can pin them by key.
+  const focused=/*either-pins{*/state.node._windowPins&&/*}else{*//*}either-pins*/document.activeElement;
+  const selection=focused&&document.getSelection(),restore=windowSelection(rail,selection);
+  /*}else{*//*}pins*/
   for(const [i,slot]of slots){
-    const index=keys.get(slot.dataset.k.slice(2));
+    const index=keys.get(windowSlotKey(slot));
     if(index===undefined)windowRemoveSlot(state,i,slot);
-    else if((index<first||index>=last)&&(pinned&&(i<first||i>=end)/*pins{*/||focused&&slot.contains(focused)/*}else{*//*}pins*/))wanted.push(index);
+    else if((index<first||index>=last)&&(pinned&&(i<first||i>=end)/*pins{*/||focused&&slot.contains(focused)
+      ||restore&&(slot.contains(selection.anchorNode)||slot.contains(selection.focusNode))/*}else{*//*}pins*/))wanted.push(index);
   }
   if(/*pins{*/wanted.length>last-first/*}else{*/pinned/*}pins*/)wanted.sort((a,b)=>a-b);
   const before=observer&&new Set(slots.values());
   /*held-rows{*/patchSlots/*}else{*/patch/*}held-rows*/(rail,wanted.map(i=>windowSlot(state,i)));
-  slots.clear();/*held-rows{*/const placed=[...rail.children].filter(n=>!gone?.has(n));/*}else{*//*}held-rows*/
+  /*pins{*/restore?.();
+  /*}else{*//*}pins*/slots.clear();/*held-rows{*/const placed=[...rail.children].filter(n=>!gone?.has(n));/*}else{*//*}held-rows*/
   wanted.forEach((i,j)=>{
     const slot=/*held-rows{*/placed[j]/*}else{*/rail.children[j]/*}held-rows*/;
     slots.set(i,slot);
@@ -195,7 +212,11 @@ function windowPatchItem(slot,row){
 }
 // The patcher compares style text. CSSOM writes reformat the whole attribute.
 function windowSlotStyle(top,slot){
-  const style='position:absolute;inset-inline:0;top:'+top+'px';
+  // Large CSS lengths can lose the fraction before layout. Keep it in a separate length.
+  const tail=top>=2**17&&Math.fround(top)!==top?top%1024:0;
+  top-=tail;
+  let style='position:absolute;inset-inline:0;top:'+top+'px';
+  if(tail)style+=/*across{*/(state.across?';margin-inline-start:':';margin-top:')/*}else{*/';margin-top:'/*}across*/+tail+'px';
   if(slot&&slot.getAttribute('style')!==style)slot.setAttribute('style',style);
   return style;
 }
@@ -303,11 +324,13 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
   if(!changed&&first===state.first&&end===state.end/*pinned{*/&&pins.join()===state.pins?.join()/*}else{*//*}pinned*//*measured{*/&&/*landing{*/(landing!==undefined||/*}else{*//*}landing*/offset===actual/*landing{*/)/*}else{*//*}landing*//*}else{*//*}measured*/)return;
   const leave=i=>{
     /*pinned{*/if(pins.includes(i))return;/*}else{*//*}pinned*/
-    /*recycle{*/const s=slots.get(i);if(s&&/*held-rows{*/!gone&&/*}else{*//*}held-rows*//*either-recycle{*/state.recycle&&/*}else{*//*}either-recycle*/s.firstElementChild){/*work{*/const work=state.node.windowRowWork;work.positions++;work.removed++;/*}else{*//*}work*//*lazy-scopes{*/if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*measured{*/state.observer?.unobserve(s);/*}else{*//*}measured*/s.remove();slots.delete(i);s._windowItem=null;windowClearStub(state.rows?.[i]);state.pool.push(s);}else windowRemoveSlot(state,i,s);/*}else{*/windowRemoveSlot(state,i,slots.get(i));/*}recycle*/
+    /*recycle{*/const s=slots.get(i);if(s&&/*held-rows{*/!gone&&/*}else{*//*}held-rows*//*either-recycle{*/state.recycle&&/*}else{*//*}either-recycle*/s.firstElementChild&&!state.held(s)){/*work{*/const work=state.node.windowRowWork;work.positions++;work.removed++;/*}else{*//*}work*//*lazy-scopes{*/if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*measured{*/state.observer?.unobserve(s);/*}else{*//*}measured*/s.remove();slots.delete(i);s._windowItem=null;windowClearStub(state.rows?.[i]);state.pool.push(s);}else windowRemoveSlot(state,i,s);/*}else{*/windowRemoveSlot(state,i,slots.get(i));/*}recycle*/
   };
   if(changed){
     const wanted=Array.from({length:end-first},(_,i)=>first+i)/*pinned{*/.concat(pins).sort((a,b)=>a-b)/*}else{*//*}pinned*/;
-    /*held-rows{*/state.kept=false;patchSlots/*}else{*/patch/*}held-rows*/(rail,wanted.map(i=>windowSlot(state,i)));
+    /*pins{*/const restore=windowSelection(rail,selection);
+    /*}else{*//*}pins*//*held-rows{*/state.kept=false;patchSlots/*}else{*/patch/*}held-rows*/(rail,wanted.map(i=>windowSlot(state,i)));
+    /*pins{*/restore?.();/*}else{*//*}pins*/
     /*measured{*/for(const slot of slots.values())if(slot.parentElement!==rail/*held-rows{*/||gone?.has(slot)/*}else{*//*}held-rows*/)state.observer?.unobserve(slot);/*}else{*//*}measured*/
     slots.clear();/*held-rows{*/const placed=[...rail.children].filter(n=>!gone?.has(n));/*}else{*//*}held-rows*/
     wanted.forEach((i,j)=>{

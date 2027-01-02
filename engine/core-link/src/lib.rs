@@ -138,6 +138,17 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     links
 }
 
+fn reset_inputs(plan: &Plan) -> bool {
+    use exact_plan::{bytecode, Opcode, Stdlib};
+    (plan.has_waiting_sends() || !plan.request_drafts().is_empty())
+        && (plan.refusable_tabs()
+            || plan.actions.iter().any(|action| {
+                bytecode::instructions_of(plan.code_at(action.body))
+                    .flatten()
+                    .any(|op| op.op == Opcode::Call && op.args[0] == Stdlib::Reset as u64)
+            }))
+}
+
 fn fenced_sends(plan: &Plan) -> bool {
     !plan.route_guards.is_empty() && !plan.mutations.is_empty()
 }
@@ -191,6 +202,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         action_calls: calls_actions(plan),
         bottom_bar: exact_core_plan::has_bottom_bar(plan),
         fenced_sends: fenced_sends(plan),
+        reset_inputs: reset_inputs(plan),
         inline_flex: layout::inline_flex(plan),
     }
 }
@@ -440,6 +452,13 @@ fn link_product<const EMIT: bool>(
     if any || exact_core_plan::uses_safe_alignment(p) {
         out.push_str(exact_plan::code_links::SAFE_ALIGNMENT);
     }
+    let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
+    if any || buttons {
+        out.push_str(exact_plan::code_links::BUTTON_BOXES);
+    }
+    if any || exact_core_plan::computes_values(p) {
+        out.push_str(exact_plan::code_links::COMPUTED_VALUES);
+    }
     if any || exact_core_plan::LayoutReads::of(used).any {
         out.push_str(exact_plan::code_links::LAYOUT_READS);
     }
@@ -524,6 +543,9 @@ fn link_product<const EMIT: bool>(
     }
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
+    }
+    if reach == Reach::Development || reset_inputs(p) {
+        out.push_str(exact_plan::code_links::RESET_INPUTS);
     }
     if reach == Reach::Development || fenced_sends(p) {
         out.push_str(exact_plan::code_links::FENCED_SENDS);
@@ -632,7 +654,6 @@ fn link_product<const EMIT: bool>(
     let sheet_headers =
         host == AdmissionHost::UIKit && exact_core_plan::native_tables::needs_sheet_headers(p);
     let flex = flex || sheet_headers;
-    let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
     let (layout, layout_mask) = if terminal_surface {
         ("Some(exact_core_layout::driver_terminal)", 0)
     } else {

@@ -220,7 +220,7 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### Back ignores the Cancel button
 
-`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. While the control is disabled, Back does nothing and the page stays open. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
+`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. While the control is disabled, Back leaves the page open. In a browser, this also applies to [Escape on a modal page](navigation.md#let-a-page-ask-for-a-sheet) and attempts to dismiss a [sheet](navigation.md#sheets). Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
 
 ### A box with `role="dialog"` doesn't open as a sheet
 
@@ -800,9 +800,9 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"web_views","ms":795,"views":
 
 `limited_by` names what kept `workers` from being higher:
 
-- `processors`, `maximum` and `jobs`: the processors of the machine, the publisher's limit of eight and your `--jobs`.
+- `processors`, `maximum` and `jobs`: the processors of the machine, the publisher's limit of eight and your `--jobs`. To leave processors to other work, pass for example `--jobs 4` to `exact dev web`, `exact build web`, `exact check web` or `exact --static-web build`. `exact dev web` keeps the limit for every rebuild. The tools that compile `app.ts` and `app.rs` choose their own threads.
 - `pages`: a site with fewer than 16 pages uses one worker, and a larger one at most one for every four pages.
-- `memory`: the plan has more than 16,384 nodes. A release is published by two workers. A check or a development build adds to these two the workers that together need at most a quarter of the free memory. `free_mib` is that memory and `document_mib` what it counts for each worker. A development build measures its first page for it. To use less memory, pass `--jobs` to `exact check web`.
+- `memory`: the plan has more than 16,384 nodes. A release is published by two workers. A check or a development build adds to these two the workers that together need at most a quarter of the free memory. `free_mib` is that memory and `document_mib` what it counts for each worker. A development build measures its first page for it. To use less memory, pass `--jobs`.
 - Any other word names a feature whose pages must be projected one after another, such as `drawings`, `data_regions` or `snapshot`.
 
 Pages with the same script share it. `scripts` counts the scripts that were made and `script_ms` the time to make them. `script_wait_ms` is the time workers waited for a script that another worker was making. In the example, more workers would mostly wait longer. `script_memory_wait_ms` is the time a check held workers back to limit the memory of scripts made at once. Each time is a sum over all workers, so it can exceed `ms`.

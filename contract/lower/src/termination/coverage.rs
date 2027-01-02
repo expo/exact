@@ -79,10 +79,12 @@ pub(super) struct Visited {
 }
 
 impl Visited {
-    pub(super) fn record(&mut self, kind: Kind, id: u64) {
-        if self.bodies.insert((kind, id)) {
+    pub(super) fn record(&mut self, kind: Kind, id: u64) -> bool {
+        let first = self.bodies.insert((kind, id));
+        if first {
             self.counts.0[kind as usize] += 1;
         }
+        first
     }
 
     pub(super) fn finish(self, plan: &Plan) -> Coverage {

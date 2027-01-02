@@ -491,6 +491,45 @@ if(draw(['a',0,'red',0])[0]===old)throw Error('viewport change');
 }
 
 #[test]
+fn a_button_owns_its_caption_only_when_their_inputs_match() {
+    let compiled = contract::compile(
+        r#"type Screen = { width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state busy = false
+  action toggle:
+    busy = !busy
+  view:
+    column:
+      for item in ["x", "y"] key=item:
+        button press=toggle:
+          text item
+        button press=toggle disabled=busy:
+          text item
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.binding_graph.set(true);
+    plan.facts.flat_view.set(true);
+    let mut entries = Vec::new();
+    for (site, node) in plan.view_nodes() {
+        if node.node_type != exact_kernel_style::NodeType::Text as u8 {
+            continue;
+        }
+        let mut scope = Scope::at_arm(&plan, node.arm);
+        scope.flat = true;
+        let parent = node.parent.unwrap().0 as usize;
+        let (row, inner) = enter_row(&plan, parent, false, &scope, false).unwrap();
+        assert!(row.is_some());
+        let (caption, _) = enter_row(&plan, site, false, &inner.unwrap(), false).unwrap();
+        entries.push(caption.is_some());
+    }
+    assert_eq!(entries, [false, true]);
+}
+
+#[test]
 fn a_label_in_a_single_loop_compares_its_row() {
     let compiled = contract::compile(
         r#"component App:
