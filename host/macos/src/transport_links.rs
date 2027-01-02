@@ -50,6 +50,8 @@ func closeAppTransport(_ host: SessionView) {{
         "appTransportProbeMetrics(_ host: SessionView) -> [String: Any]?" =>
             "(host.transportStorage as? MacTransportHost)?.probeMetrics()", "nil";
     }
+    let routed_origin = selected.origin && selected.account.is_none() && selected.protocol_handlers;
+    swift.push_str(optional(routed_origin, "@MainActor "));
     swift.push_str("func openAppSession(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ url: String) -> Bool {\n");
     if selected.origin
         && selected.account.is_none()
@@ -59,8 +61,15 @@ func closeAppTransport(_ host: SessionView) {{
         header.push_str("void exact_origin_view_unnamed(void *);\n");
         swift.push_str("  if !host.isPrimaryWindow { exact_origin_view_unnamed(session) }\n");
     }
-    swift_sources!(swift; selected.transport => ["  if (host.transportStorage as? MacTransportHost)?.open(location: url) == true { return true }\n"]);
-    swift.push_str("  return Array(url.utf8).withUnsafeBufferPointer { exact_session_open(session, $0.baseAddress, $0.count) }\n}\n");
+    swift.push_str("  let opened = ");
+    swift_sources!(swift; selected.transport => [
+        "(host.transportStorage as? MacTransportHost)?.open(location: url) == true || "
+    ]);
+    swift.push_str("Array(url.utf8).withUnsafeBufferPointer { exact_session_open(session, $0.baseAddress, $0.count) }\n");
+    swift_sources!(swift; routed_origin => [
+        "  host.protocolOpens.booted = opened\n"
+    ]);
+    swift.push_str("  return opened\n}\n");
 
     // The language list and regional settings can have different first choices.
     if selected.archive_plan.localized {

@@ -184,10 +184,7 @@ fn chooses(widgets: &[&contract::Widget]) -> bool {
     widgets.iter().any(|widget| widget.configuration.is_some())
 }
 
-/// A Swift string literal. The manifest admits no control character in a label.
-pub(super) fn literal(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-}
+pub use super::tools::literal;
 
 /// A session opens a plan that names no entry. The file has the entry's name.
 fn plan(entry: &Entry) -> Vec<u8> {

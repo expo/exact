@@ -52,14 +52,20 @@ class MacOriginStartup {
     if let start { exact_origin_drop(start) }
   }
 
+  func attachFirst(_ view: SessionView) { hostView = view }
+
   func begin(in hostView: SessionView) {
-    self.hostView = hostView
-    first = hostView.sessionId
+    attachFirst(hostView)
+    begin(first: hostView.sessionId, size: hostView.bounds.size)
+  }
+
+  func begin(first: UInt64, size: NSSize) {
+    self.first = first
     guard let planPath = macOriginPlanPath() else {
       return refuse("Missing Resources/origin.plan. Rebuild the app.")
     }
-    let w = Float(max(1, hostView.bounds.width))
-    let h = Float(max(1, hostView.bounds.height))
+    let w = Float(max(1, size.width))
+    let h = Float(max(1, size.height))
     let font = Float(NSFont.systemFontSize)
     let ctx = Unmanaged.passRetained(wake).toOpaque()
     start = exact_origin_begin(

@@ -1,7 +1,7 @@
 import AppKit
 import CoreSpotlight
 
-/// A row that the collection's writer keeps for Spotlight. A deleted row has no title.
+/// A row that the collection's writer keeps for Spotlight and Shortcuts. A deleted row has no title.
 struct KeptRow: Sendable {
   let id: String
   let title: String?
@@ -34,25 +34,200 @@ final class LiveRows: @unchecked Sendable {
   deinit { exact_rows_drop(raw) }
 }
 
-/// The first call comes when the store opens, the later ones after a write that changes a label.
-/// With `search` off, the only call comes without rows.
+@MainActor func offersRows(_: ExactMacAppDelegate) -> Bool { true }
+
+func readRows(until deadline: ContinuousClock.Instant) async throws -> [KeptRow] {
+  let rows = try await RowSource.request(nil, until: deadline)
+  while ContinuousClock.now < deadline {
+    let (ready, result) = receiveRows { exact_rows_read(rows.raw, $0, $1) }
+    if ready { return result }
+    try await Task.sleep(until: min(deadline, .now + .milliseconds(50)), clock: .continuous)
+  }
+  throw RefusedRowAddress()
+}
+
+enum RowStep {
+  case wait, start, lookup, missing, present, refuse
+
+  enum Store { case closed, opening, ready, failed }
+
+  static func next(
+    expired: Bool = false, queued: Bool = false, retiring: Bool = false,
+    store: Store = .closed, found: Bool? = nil, busy: Bool = false
+  ) -> RowStep {
+    if expired { return .refuse }
+    if queued || retiring { return .wait }
+    switch store {
+    case .failed: return .refuse
+    case .closed: return .start
+    case .opening: return .wait
+    case .ready:
+      guard let found else { return .lookup }
+      if !found { return .missing }
+      return busy ? .wait : .present
+    }
+  }
+}
+
+/// A cold request owns the writer until it either releases it or hands it to the first window.
+@MainActor private final class RowStartup: RowOrigin {
+  var prepared: UnsafeMutableRawPointer?
+  var failed = false
+
+  override func mount(_ raw: UnsafeMutableRawPointer, first: UInt64) { prepared = raw }
+  override func refuse(_ message: String) { failed = true }
+
+  func present(_ app: ExactMacAppDelegate, _ route: String) throws {
+    app.startIfNeeded(at: route, presentation: .restore) { _, view in
+      view.originStartupStorage = self
+      self.attachFirst(view)
+    }
+    guard let raw = prepared, let view = app.sessionView,
+      view.originStartupStorage === self, let window = view.window as? ExactWindow
+    else { throw RefusedRowAddress() }
+    prepared = nil
+    super.mount(raw, first: 1)
+    guard view.protocolOpens.booted else {
+      window.close()
+      throw RefusedRowAddress()
+    }
+    showMacWindow(window)
+  }
+}
+
+@MainActor final class RowSource {
+  private enum Arrival: Equatable {
+    case request(UUID)
+    case link(String)
+  }
+  private var queue: [Arrival] = []
+  fileprivate var live: LiveRows?
+  fileprivate var index: CollectionIndex?
+
+  static func of(_ app: ExactMacAppDelegate) -> RowSource {
+    let key = unsafeBitCast(RowSource.self, to: UnsafeRawPointer.self)
+    if let source = objc_getAssociatedObject(app, key) as? RowSource { return source }
+    let source = RowSource()
+    objc_setAssociatedObject(app, key, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return source
+  }
+
+  fileprivate func receive(_ app: ExactMacAppDelegate, _ route: String) {
+    if queue.isEmpty {
+      deliver(app, route)
+    } else {
+      queue.append(.link(route))
+    }
+  }
+
+  private func deliver(_ app: ExactMacAppDelegate, _ route: String) {
+    if app.sessionView == nil && (app.windowRegistryStorage == nil || appLiveWindowCount(app) == 0)
+    {
+      app.startIfNeeded(at: route, presentation: .restore)
+      app.showPrimaryWindow()
+    } else {
+      _ = receiveMacProtocol(app, route)
+    }
+  }
+
+  static func request(_ id: String?, until deadline: ContinuousClock.Instant) async throws
+    -> LiveRows
+  {
+    guard let app = NSApp?.delegate as? ExactMacAppDelegate else { throw RefusedRowAddress() }
+    return try await of(app).run(app, id, deadline)
+  }
+
+  private func run(_ app: ExactMacAppDelegate, _ id: String?, _ deadline: ContinuousClock.Instant)
+    async throws -> LiveRows
+  {
+    let ticket = Arrival.request(UUID())
+    queue.append(ticket)
+    var cold: RowStartup?
+    defer {
+      if let raw = cold?.prepared { exact_session_free(raw) }
+      cold = nil
+      queue.removeAll { $0 == ticket }
+      while case .link(let route) = queue.first {
+        queue.removeFirst()
+        deliver(app, route)
+      }
+    }
+    while true {
+      try Task.checkCancellation()
+      let views = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }.filter {
+        !$0.retired
+      }
+      let store: RowStep.Store
+      if let cold {
+        store = cold.failed ? .failed : cold.prepared != nil && live != nil ? .ready : .opening
+      } else if views.isEmpty {
+        store = .closed
+      } else {
+        store = live != nil && views.contains { $0.session != nil } ? .ready : .opening
+      }
+      let queued = queue.first != ticket
+      let retiring = !app.retiringSessions.isEmpty
+      let busy = views.contains { $0.firstFrameTime == nil || !$0.protocolOpens.idle }
+      func step(_ found: Bool? = nil) -> RowStep {
+        .next(
+          expired: .now >= deadline, queued: queued, retiring: retiring, store: store,
+          found: found, busy: busy)
+      }
+      var next = step()
+      if next == .lookup, let live {
+        guard let id else { return live }
+        let result = exact_rows_contains(live.raw, id, id.utf8.count)
+        next = result < 0 ? .wait : step(result > 0)
+      }
+      switch next {
+      case .refuse: throw RefusedRowAddress()
+      case .missing: throw MissingCollectionRow()
+      case .start:
+        live = nil
+        app.startIfNeeded(presentation: .auxiliariesOnly)
+        cold = RowStartup()
+        cold?.begin(first: 1, size: ExactWindow.openingRect.size)
+        continue
+      case .present:
+        guard let live, let id, let route = rowRoute(id) else { throw RefusedRowAddress() }
+        if let cold {
+          try cold.present(app, route)
+        } else if !receiveMacProtocol(app, route) {
+          throw RefusedRowAddress()
+        }
+        return live
+      case .wait, .lookup:
+        try await Task.sleep(until: min(deadline, .now + .milliseconds(50)), clock: .continuous)
+      }
+    }
+  }
+}
+
+@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
+  RowSource.of(app).receive(app, route)
+}
+
 func collectionRowsChanged(_ raw: UnsafeRawPointer?) {
-  let rows = raw.map(LiveRows.init)
+  guard let raw else { return }
+  let rows = LiveRows(raw)
   DispatchQueue.main.async {
     guard let app = NSApp.delegate as? ExactMacAppDelegate else { return }
-    let key = unsafeBitCast(CollectionIndex.self, to: UnsafeRawPointer.self)
-    if let rows, let index = objc_getAssociatedObject(app, key) as? CollectionIndex {
+    let source = RowSource.of(app)
+    let first = source.live?.raw != rows.raw
+    source.live = rows
+    if let index = source.index {
       Task { await index.update(rows) }
       return
     }
+    guard first else { return }
     let directory = macOriginDirectory()
     guard directory.own else { return }
-    guard let rows else {
+    guard collectionRowsSearch else {
       Task { await CollectionIndex.leave(directory.path) }
       return
     }
     let index = CollectionIndex(rows)
-    objc_setAssociatedObject(app, key, index, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    source.index = index
     Task { await index.update(rows) }
   }
 }

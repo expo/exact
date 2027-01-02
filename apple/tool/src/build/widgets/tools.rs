@@ -5,7 +5,7 @@ use contract::agent_manifest::{agent_manifest, project_apple_intents};
 use exact_plan::{Opcode, Plan};
 use std::collections::BTreeSet;
 
-fn literal(text: &str) -> String {
+pub fn literal(text: &str) -> String {
     use std::fmt::Write;
     let mut out = String::from("\"");
     for c in text.chars() {

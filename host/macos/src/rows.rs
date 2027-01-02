@@ -1,19 +1,23 @@
-//! The rows of a local collection in Spotlight.
+//! The rows of a local collection in Spotlight and Shortcuts.
 //!
 //! `intents.entities` in app.json names the collection, and its plan gives the fields that
 //! label a row. The collection's writer keeps the identifiers and labels (`apple/origin`, the
 //! `rows` feature), so a row that no list shows is found too. A selected row opens as a link.
 use contract::Manifest;
+use exact_apple_tool::mac_widgets::literal;
 use exact_apple_tool::{build::native_views::ENCODE, reject_if};
 use exact_core_route::Routes;
 use exact_plan::{collection::CollectionPlan, TypeKind};
 use std::fmt::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+pub(crate) const INTENTS: &str = "RowIntents.swift";
 
 /// The one kind of `intents.entities` whose rows are the local collection's.
 #[derive(Clone, Debug)]
 pub struct Rows {
     kind: String,
+    title: String,
     /// The path that opens a row, with `%s` for its identifier.
     url: String,
     pub(crate) search: bool,
@@ -31,7 +35,7 @@ pub(crate) fn refuse(manifest: &Manifest) -> Result<(), String> {
         } else {
             continue;
         };
-        return Err(format!("intents.entities.{kind}.{key} offers the rows of a local collection to Spotlight, and this Mac app keeps none. Remove `url` and `search: true`, or declare the collection with `origin:` and without an account."));
+        return Err(format!("intents.entities.{kind}.{key} offers the rows of a local collection to Shortcuts and Spotlight, and this Mac app keeps none. Remove `url` and `search: true`, or declare the collection with `origin:` and without an account."));
     }
     Ok(())
 }
@@ -81,6 +85,11 @@ pub(crate) fn select(
         };
         offered = Some(Rows {
             kind: kind.clone(),
+            title: entity["title"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| format!("{at}.title needs a name for one row, such as Room."))?
+                .into(),
             url: url.to_owned(),
             search,
             label,
@@ -93,6 +102,8 @@ pub(crate) fn select(
 const HEADER: &str = "
 typedef void (*ExactRow)(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t);
 void exact_origin_links_rows(void *, const char *, const char *, uint32_t, uint32_t, bool, void (*)(const void *));
+bool exact_rows_read(const void *, void *, ExactRow);
+int32_t exact_rows_contains(const void *, const uint8_t *, size_t);
 void exact_rows_drop(const void *);
 void *exact_rows_owed(const void *, bool, bool *, void *, ExactRow);
 bool exact_rows_finish(void *, bool);
@@ -104,37 +115,53 @@ impl Rows {
     pub(crate) fn link(&self, header: &mut String, swift: &mut String) {
         header.push_str(HEADER);
         let detail = self.detail.map_or("UInt32.max".into(), |at| at.to_string());
-        let call = format!(
-            "    exact_origin_links_rows(links, {:?}, {:?}, {}, {detail}, {}, collectionRowsChanged)\n",
-            self.kind, self.url, self.label, self.search
+        let call =
+            format!(
+            "    exact_origin_links_rows(links, {}, {}, {}, {detail}, {}, collectionRowsChanged)\n",
+            literal(&self.kind), literal(&self.url), self.label, self.search
         );
         let end = swift
             .rfind("    return links\n")
             .expect("an origin registry");
         swift.insert_str(end, &call);
+        writeln!(swift, "let collectionRowsSearch = {}", self.search).unwrap();
         if self.search {
-            write!(
-                swift,
-                "
-@MainActor func appSpotlightRoute(_ id: String) -> String {{ rowRoute(id) ?? \"\" }}
-private func rowRoute(_ raw: String) -> String? {{
-  let template = {:?}
-{ENCODE}",
-                self.url
-            )
-            .unwrap();
+            swift.push_str("@MainActor func appSpotlightRoute(_ id: String) -> String { rowRoute(id) ?? \"\" }\n");
         }
+        write!(
+            swift,
+            "func rowRoute(_ raw: String) -> String? {{\n  let template = {}\n{ENCODE}",
+            literal(&self.url)
+        )
+        .unwrap();
+    }
+
+    fn intents(&self) -> String {
+        let (entity, action) = include_str!("../swift/RowIntents.swift")
+            .split_once("\"OPEN\"")
+            .unwrap();
+        format!(
+            "{}{}{}",
+            entity.replace("\"ROW\"", &literal(&self.title)),
+            literal(&format!("Open {}", self.title)),
+            action.replace("\"ROW\"", &literal(&self.title))
+        )
     }
 
     /// A selection takes the path of a provider's `app.spotlight`, which is that of a link.
-    pub(crate) fn sources(&self) -> Vec<PathBuf> {
+    pub(crate) fn sources(&self, work: &Path) -> Result<Vec<PathBuf>, String> {
+        let intents = work.join(INTENTS);
+        std::fs::write(&intents, self.intents()).map_err(|e| e.to_string())?;
         let links =
             ["Spotlight", "MacSpotlight"].map(|name| format!("apple/spotlight/{name}.swift"));
         let links = links.into_iter().filter(|_| self.search);
-        std::iter::once("host/macos/swift/CollectionRows.swift".into())
-            .chain(links)
-            .map(|path: String| exact_apple_tool::root().join(path))
-            .collect()
+        Ok(
+            std::iter::once("host/macos/swift/CollectionRows.swift".into())
+                .chain(links)
+                .map(|path: String| exact_apple_tool::root().join(path))
+                .chain([intents])
+                .collect(),
+        )
     }
 }
 

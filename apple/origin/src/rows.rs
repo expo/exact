@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::{fs, io, ptr};
 
-/// Takes one reference to the live rows, or null when `search` is off.
+/// Takes one reference to the live rows.
 type Changed = extern "C" fn(*const Rows);
 
 #[derive(Clone)]
@@ -153,6 +153,7 @@ struct Current {
 
 pub(crate) struct Rows {
     path: PathBuf,
+    search: bool,
     current: Mutex<Current>,
 }
 
@@ -162,8 +163,8 @@ pub(crate) struct Delivery {
 }
 
 impl Rows {
-    fn open(path: PathBuf, live: Live) -> Self {
-        let read = published(&path);
+    fn open(path: PathBuf, live: Live, search: bool) -> Self {
+        let read = search.then(|| published(&path)).flatten();
         let reset = read.is_none();
         let (mut given, length, whole) = read.unwrap_or_default();
         let mut pending = Changes::new();
@@ -177,6 +178,7 @@ impl Rows {
         }
         Self {
             path,
+            search,
             current: Mutex::new(Current {
                 live,
                 pending,
@@ -191,7 +193,9 @@ impl Rows {
     fn apply(&self, changes: Changes) {
         let mut current = self.current.lock().unwrap();
         for (id, label) in changes {
-            current.pending.insert(id.clone(), label.clone());
+            if self.search {
+                current.pending.insert(id.clone(), label.clone());
+            }
             match label {
                 Some(label) => {
                     current.live.insert(id, label);
@@ -321,7 +325,7 @@ impl Reader {
             .and_then(|path| self.routes.table.matches_pattern_index(&path));
         if destination.is_none() || destination != self.destination {
             if !self.told.replace(true) {
-                eprintln!("intents.entities.{kind}: Spotlight leaves out each row whose address does not open the declared route. Put the key in a query of `url`, as in /{kind}?id=%s.");
+                eprintln!("intents.entities.{kind}: The app leaves out each row whose address does not open the declared route. Put the key in a query of `url`, as in /{kind}?id=%s.");
             }
             return Ok(None);
         }
@@ -382,24 +386,17 @@ impl Tracker {
 }
 
 /// What the writer does for the rows of its collection.
-pub(crate) enum Tracked {
-    /// `search` is off. The app removes what an earlier version gave Spotlight.
-    Off(Changed),
-    On {
-        collection: u32,
-        labels: Labels,
-        routes: Arc<RouteTables>,
-        destination: Option<usize>,
-    },
+pub(crate) struct Tracked {
+    collection: u32,
+    labels: Labels,
+    routes: Arc<RouteTables>,
+    destination: Option<usize>,
 }
 
 impl Tracked {
     pub(crate) fn new(plan: &exact_plan::Plan, name: &str, labels: Labels) -> Result<Self, String> {
-        if !labels.search {
-            return Ok(Self::Off(labels.changed));
-        }
         let routes = Routes::new(plan)?;
-        Ok(Self::On {
+        Ok(Self {
             collection: collection_id(&plan.app_id, name).map_err(|e| format!("{e:?}"))?,
             destination: routes.template_route(&labels.url).ok(),
             labels,
@@ -422,11 +419,7 @@ impl<D: StoreDirectory> Directory<D> {
     fn track(&self, store: D::Handle, dir: &Path) -> Result<Handle<D::Handle>, Refusal> {
         let tracker = match &self.tracked {
             None => None,
-            Some(Tracked::Off(changed)) => {
-                changed(ptr::null());
-                None
-            }
-            Some(Tracked::On {
+            Some(Tracked {
                 collection,
                 labels,
                 routes,
@@ -440,7 +433,7 @@ impl<D: StoreDirectory> Directory<D> {
                     told: Cell::new(false),
                 };
                 let live = reader.read(&store)?;
-                let rows = Arc::new(Rows::open(beside(dir, ".rows.given"), live));
+                let rows = Arc::new(Rows::open(beside(dir, ".rows.given"), live, labels.search));
                 let tracker = Tracker { reader, rows };
                 tracker.notify();
                 Some(tracker)
@@ -541,6 +534,46 @@ unsafe fn emit<'a>(
         let (id, len) = (id.as_ptr(), id.len());
         receive(context, id, len, title, title_len, detail, detail_len);
     }
+}
+
+/// Read a snapshot off the main thread. Only the copy holds the writer's lock.
+///
+/// # Safety
+/// The caller owns a live reference. The receiver borrows the strings for one call.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn exact_rows_read(
+    rows: *const Rows,
+    context: *mut c_void,
+    receive: Emit,
+) -> bool {
+    let Ok(current) = (*rows).current.try_lock() else {
+        return false;
+    };
+    let live = current.live.clone();
+    drop(current);
+    emit(
+        live.iter().map(|(id, label)| (id, Some(label))),
+        context,
+        receive,
+    );
+    true
+}
+
+/// On the main thread, a busy writer means the caller must try again.
+///
+/// # Safety
+/// The caller owns a live reference and lends count bytes of UTF-8.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn exact_rows_contains(
+    rows: *const Rows,
+    id: *const u8,
+    count: usize,
+) -> i32 {
+    let Ok(current) = (*rows).current.try_lock() else {
+        return -1;
+    };
+    let key = std::str::from_utf8_unchecked(std::slice::from_raw_parts(id, count));
+    current.live.contains_key(key) as i32
 }
 
 /// # Safety

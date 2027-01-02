@@ -254,6 +254,14 @@ struct MacPickerFocus {
              bool {prefix}_protocol_window(void *, const uint8_t *, size_t, const ExactWindowCandidate *, size_t, uint64_t *);",
         ).unwrap();
     }
+    if selected.rows.is_some() {
+        let startup = if local {
+            "MacOriginWindows"
+        } else {
+            "MacOriginStartup"
+        };
+        writeln!(swift, "typealias RowOrigin = {startup}").unwrap();
+    }
     if routes {
         if selected.shared_app {
             swift.push_str(include_str!("../swift/ProtocolWindows.swift"));
@@ -271,12 +279,13 @@ let macProtocolWindow = exact_origin_view_protocol_window
 }
 private typealias MacOriginRoutes = [String]
 private extension MacOriginWindows {
-  func open(_ app: ExactMacAppDelegate, _ route: String) {
+  @discardableResult func open(_ app: ExactMacAppDelegate, _ route: String) -> Bool {
     if opening {
       routes.append(route)
-    } else if let session = live.first(where: { $0.session != nil })?.session {
-      routeMacWindow(app, route, session)
+      return true
     }
+    guard let session = live.first(where: { $0.session != nil })?.session else { return false }
+    return routeMacWindow(app, route, session)
   }
 
   func finishRoutes() {
@@ -286,14 +295,21 @@ private extension MacOriginWindows {
     for route in waiting { open(app, route) }
   }
 }
-@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
-  MacOriginWindows.current(app)?.open(app, route)
-}
 "# } else { r#"@MainActor func protocolEpoch(_ view: SessionView) -> UInt64 { 0 }
-@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
-  if let view = app.sessionView { view.protocolOpens.receive(route, view, 0) }
-}
 "# });
+        if !windows {
+            let receive = if selected.rows.is_some() {
+                "receiveMacProtocol"
+            } else {
+                "openMacProtocol"
+            };
+            writeln!(swift, "@discardableResult @MainActor func {receive}(_ app: ExactMacAppDelegate, _ route: String) -> Bool {{").unwrap();
+            swift_sources!(swift; local => ["  MacOriginWindows.current(app)?.open(app, route) ?? false\n"]
+                else r#"  guard let view = app.sessionView else { return false }
+  return view.protocolOpens.receive(route, view, 0)
+"#);
+            swift.push_str("}\n");
+        }
         swift.push_str(include_str!("../swift/ProtocolOpens.swift"));
         swift_sources!(header; selected.worker_engine => [
             "int32_t exact_worker_protocol_open(void *, const uint8_t *, size_t, uint64_t *);\n",

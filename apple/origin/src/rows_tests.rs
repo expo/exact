@@ -2,7 +2,6 @@ use super::*;
 use exact_collection::Engine;
 use exact_collection_api::origin::{Edit, EditDelivery, EditReply, OperationId, OriginPort, Write};
 use exact_collection_api::{Collection, Descriptor, Field, Holding, Projection, Row, Scalar};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
@@ -35,7 +34,9 @@ fn collection() -> Collection<'static> {
 }
 
 extern "C" fn ignore(rows: *const Rows) {
-    unsafe { exact_rows_drop(rows) }
+    if !rows.is_null() {
+        unsafe { exact_rows_drop(rows) }
+    }
 }
 
 fn labels() -> Labels {
@@ -84,77 +85,12 @@ fn remove(id: &str) -> Write {
     Write::Remove(vec![Value::Text(id.into())])
 }
 
-/// A directory whose stores count every read.
-struct Counted<T>(T, Rc<Cell<usize>>);
-
-impl<T> Counted<T> {
-    fn with<U>(&self, inner: U) -> Counted<U> {
-        Counted(inner, self.1.clone())
-    }
-    fn read(&self) -> &T {
-        self.1.set(self.1.get() + 1);
-        &self.0
-    }
-}
-
-impl<D: StoreDirectory> StoreDirectory for Counted<D> {
-    type Handle = Counted<D::Handle>;
-    fn open(&self, dir: &Path, epoch: Epoch) -> Result<Self::Handle, Refusal> {
-        Ok(self.with(self.0.open(dir, epoch)?))
-    }
-    fn open_next(&self, dir: &Path) -> Result<(Self::Handle, Epoch), Refusal> {
-        let (store, epoch) = self.0.open_next(dir)?;
-        Ok((self.with(store), epoch))
-    }
-    fn open_next_when(
-        &self,
-        dir: &Path,
-        admit: &mut Admission<'_>,
-    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
-        let opened = self.0.open_next_when(dir, admit)?;
-        Ok(opened.map(|(store, epoch)| (self.with(store), epoch)))
-    }
-    fn close(&self, store: Self::Handle) -> Result<(), Refusal> {
-        self.0.close(store.0)
-    }
-    fn destroy(&self, dir: &Path) -> Result<(), Refusal> {
-        self.0.destroy(dir)
-    }
-}
-
-impl<S: Store> Store for Counted<S> {
-    fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Refusal> {
-        self.read().get(key)
-    }
-    fn get_many(&self, keys: &[&[u8]]) -> Result<Vec<Option<Vec<u8>>>, Refusal> {
-        self.read().get_many(keys)
-    }
-    fn range(
-        &self,
-        range: Range<'_>,
-        visit: &mut dyn FnMut(&[u8], &[u8]) -> bool,
-    ) -> Result<(), Refusal> {
-        self.read().range(range, visit)
-    }
-    fn commit(&mut self, batch: &Batch, durability: Durability) -> Result<(), Refusal> {
-        self.0.commit(batch, durability)
-    }
-    fn maintain(&mut self) -> Result<bool, Refusal> {
-        self.0.maintain()
-    }
-    fn space(&self) -> Result<Space, Refusal> {
-        self.0.space()
-    }
-}
-
 /// The folder of one collection, and the index that takes its changes through the C entries.
 struct Mac {
     root: TempDir,
     plan: exact_plan::Plan,
     current: Option<Arc<Rows>>,
     index: BTreeMap<String, String>,
-    /// How often the last launch read the store.
-    reads: usize,
 }
 
 /// The identifiers and labels that one call gave, a deleted row without a label.
@@ -190,7 +126,6 @@ impl Mac {
             plan,
             current: None,
             index: BTreeMap::new(),
-            reads: 0,
         }
     }
 
@@ -220,8 +155,7 @@ impl Mac {
             sources: &[],
             collections: &[collection()],
         };
-        let native = Counted(NativeDirectory::new(1, Default::default()), Rc::default());
-        let reads = native.1.clone();
+        let native = NativeDirectory::new(1, Default::default());
         let directory = Directory::new(
             native,
             labels.map(|labels| Tracked::new(&self.plan, NAME, labels).unwrap()),
@@ -246,15 +180,12 @@ impl Mac {
             }
             after(self, counter);
         }
-        self.reads = reads.get();
     }
 
     fn rows(&self) -> Given {
-        let current = self.current().current.lock().unwrap();
         let mut given = Given::new();
         let context = ptr::from_mut(&mut given).cast();
-        let live = current.live.iter().map(|(id, label)| (id, Some(label)));
-        unsafe { emit(live, context, receive) };
+        assert!(unsafe { exact_rows_read(Arc::as_ptr(self.current()), context, receive) });
         given
     }
 
@@ -357,43 +288,25 @@ fn a_write_that_keeps_the_label_offers_nothing() {
 }
 
 #[test]
-fn with_search_off_the_store_is_read_as_without_the_kind() {
-    static CLEARED: AtomicUsize = AtomicUsize::new(0);
-    extern "C" fn cleared(rows: *const Rows) {
-        assert!(rows.is_null(), "rows were kept");
-        CLEARED.fetch_add(1, Ordering::Relaxed);
-    }
-    let off = Labels {
-        changed: cleared,
-        search: false,
-        ..labels()
-    };
-    let rename = [Write::Put(row("a", "Ash", "", ""))];
-    let edits: [&[Write]; 3] = [
-        &[add("a", "Alder"), add("b", "Birch")],
-        &rename,
-        &[remove("b")],
-    ];
-    // The first launch writes the rows, the second finds them.
-    let reads = |kept: Option<Labels>| {
-        let mut mac = Mac::new();
-        [&edits[..], &[]].map(|edits| {
-            mac.launch(kept.clone(), edits);
-            assert_eq!(
-                mac.current.is_some(),
-                kept.as_ref().is_some_and(|l| l.search)
-            );
-            mac.reads
-        })
-    };
-    let without = reads(None);
-    assert_eq!(reads(Some(off)), without);
-    assert_eq!(CLEARED.load(Ordering::Relaxed), 2, "once for each launch");
-    let on = reads(Some(labels()));
-    assert!(
-        on[0] > without[0] && on[1] > without[1],
-        "{on:?} {without:?}"
+fn shortcuts_keep_labels_without_spotlight() {
+    let mut mac = Mac::new();
+    mac.launch(
+        Some(Labels {
+            search: false,
+            ..labels()
+        }),
+        &[&[add("a", "Alder"), add("", "Empty")]],
     );
+    assert_eq!(mac.rows(), given(&[("a", Some("Alder"))]));
+    let rows = Arc::as_ptr(mac.current());
+    let contains = |key: &str| unsafe { exact_rows_contains(rows, key.as_ptr(), key.len()) };
+    assert_eq!(contains("a"), 1);
+    assert_eq!(contains(""), 0);
+    let current = mac.current().current.lock().unwrap();
+    assert!(current.pending.is_empty());
+    assert_eq!(contains("a"), -1);
+    let mut given = Given::new();
+    assert!(!unsafe { exact_rows_read(rows, ptr::from_mut(&mut given).cast(), receive) });
 }
 
 #[test]
@@ -675,7 +588,7 @@ component Home:"#,
     check(&source.replace("Sample", "New sample")).unwrap();
     let dropped = source.replace("/rooms/:id", "/halls/:id");
     let fallback = dropped.replace("\ncomponent App:", "  notfound Home\n\ncomponent App:");
-    update(&dropped, false).unwrap();
+    update(&dropped, false).unwrap_err();
     for changed in [dropped, fallback] {
         let reason = check(&changed).unwrap_err();
         assert!(reason.contains("/rooms/"), "{reason}");

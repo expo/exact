@@ -335,7 +335,7 @@ fn accepts_update(product: Product, installed: &[u8], candidate: &[u8]) -> Resul
     }
     // The layout above holds the collection and the fields that label its rows.
     #[cfg(feature = "rows")]
-    if let Some(rows::Labels { url, .. }) = product.rows.filter(|labels| labels.search) {
+    if let Some(rows::Labels { url, .. }) = product.rows {
         exact_core_route::Routes::new(plan.plan())?
             .template_route(&url)
             .map_err(|why| format!("No page opens the rows at {url} ({why})"))?;

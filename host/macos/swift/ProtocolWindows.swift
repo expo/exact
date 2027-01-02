@@ -1,7 +1,7 @@
-@MainActor func routeMacWindow(
+@discardableResult @MainActor func routeMacWindow(
   _ app: ExactMacAppDelegate, _ route: String, _ handle: UnsafeMutableRawPointer
-) {
-  guard let registry = app.windowRegistryStorage as? MacWindowRegistry else { return }
+) -> Bool {
+  guard let registry = app.windowRegistryStorage as? MacWindowRegistry else { return false }
   let epoch = macProtocolEpoch(handle)
   let views = registry.protocolCandidates(epoch: epoch)
   let openings = views.map { $0.snapshot == nil ? $0.startURL as NSString : nil }
@@ -14,18 +14,21 @@
       macProtocolWindow(handle, $0.baseAddress, $0.count, candidates, candidates.count, &id)
     }
   }
-  guard valid, epoch == macProtocolEpoch(handle) else { return }
+  guard valid, epoch == macProtocolEpoch(handle) else { return false }
   if id != 0 {
-    if let view = views.first(where: { $0.sessionId == id }) {
-      view.protocolOpens.receive(route, view, epoch)
-    }
-    return
+    guard let view = views.first(where: { $0.sessionId == id }) else { return false }
+    return view.protocolOpens.receive(route, view, epoch)
   }
   let window = registry.openAuxiliaryWindow(
     planData: app.planData, url: route, title: macAppName, size: ExactWindow.openingRect.size,
     reuse: false, epoch: epoch, present: false)
-  guard let view = window.sessionView, !view.retired else { return }
+  guard let view = window.sessionView, !view.retired else { return false }
+  if macosUsesOrigin && !view.protocolOpens.booted {
+    window.close()
+    return false
+  }
   view.protocolOpens.epoch = epoch
   view.protocolOpens.accepted = true
   view.protocolOpens.finish(view)
+  return true
 }

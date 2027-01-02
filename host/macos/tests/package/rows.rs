@@ -61,12 +61,13 @@ component About:
 
 component Detail(id: string):
   view:
-    text `Room ${id}` testId=`opened-${id}`
+    scroll display="flex" height=80 flex-direction=`column${id == "z" ? "-reverse" : ""}`:
+      text `Room ${id}` testId=`opened-${id}`
 "#;
 
 #[test]
 #[ignore = "builds and launches a collection app with a Spotlight index double"]
-fn a_collection_gives_its_rows_to_spotlight() {
+fn a_collection_gives_its_rows_to_spotlight_and_shortcuts() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     let launch = app.join("modules/double/apple/launch");
@@ -82,7 +83,7 @@ fn a_collection_gives_its_rows_to_spotlight() {
         "start_url": "/inbox",
         "launch": ["double"],
         "intents": {"entities": {
-            "room": {"title": "Room", "rows": "rooms", "url": "/rooms/%s", "search": true}
+            "room": {"title": "My \"ROW\" \\ 東京", "rows": "rooms", "url": "/rooms/%s", "search": true}
         }}
     });
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
@@ -91,6 +92,20 @@ fn a_collection_gives_its_rows_to_spotlight() {
         &release_in(workspace_root().join("target/macos-rows")),
     )
     .unwrap();
+
+    let metadata = built
+        .bundle
+        .join("Contents/Resources/Metadata.appintents/extract.actionsdata");
+    let metadata: serde_json::Value = serde_json::from_slice(&fs::read(metadata).unwrap()).unwrap();
+    let action = &metadata["actions"]["OpenCollectionRow"];
+    assert_eq!(
+        action["title"]["key"], "Open My \"ROW\" \\ 東京",
+        "{metadata}"
+    );
+    assert!(
+        metadata["entities"]["CollectionRow"].is_object(),
+        "{metadata}"
+    );
 
     let (home, index) = (dir.path().join("home"), dir.path().join("index"));
     fs::create_dir(&home).unwrap();
@@ -102,7 +117,9 @@ fn a_collection_gives_its_rows_to_spotlight() {
         cmd.env("CFFIXED_USER_HOME", &home)
             .env("INDEX", &index)
             .env("STEP", step);
-        cmd.arg("--exact-background");
+        if step != "intent" {
+            cmd.arg("--exact-background");
+        }
         let log = dir.path().join(step);
         cmd.stdout(fs::File::create(&log).unwrap());
         let errors = dir.path().join("errors");
@@ -113,6 +130,9 @@ fn a_collection_gives_its_rows_to_spotlight() {
         if step != "stop" {
             assert!(fs::read_to_string(log).unwrap().contains("done"), "{step}");
         }
+        if step == "intent" {
+            assert!(errors.contains("layout.reverse-scroll"), "{errors}");
+        }
         if step == "bad" {
             assert!(errors.contains("intents.entities.room: "), "{errors}");
         }
@@ -122,7 +142,7 @@ fn a_collection_gives_its_rows_to_spotlight() {
     fs::write(&refuses, "").unwrap();
     launch(&built.executable, "refused");
     fs::remove_file(&refuses).unwrap();
-    for step in ["read", "cold", "gone", "retry", "bad"] {
+    for step in ["read", "cold", "gone", "retry", "bad", "intent"] {
         launch(&built.executable, step);
     }
 
@@ -133,7 +153,7 @@ fn a_collection_gives_its_rows_to_spotlight() {
         &release_in(workspace_root().join("target/macos-rows")),
     )
     .unwrap();
-    for step in ["cold", "policy", "io"] {
+    for step in ["cold", "policy", "several", "io"] {
         launch(&windows.executable, step);
     }
 
@@ -144,6 +164,8 @@ fn a_collection_gives_its_rows_to_spotlight() {
     assert!(mark.is_file());
     assert_eq!(fs::read_to_string(index.join("general")).unwrap(), "Lobby");
     manifest["intents"]["entities"]["room"]["search"] = false.into();
+    manifest["host"] = serde_json::json!({"macos": {"window": {"keepRunning": true}}});
+    fs::write(app.join("app.contract"), ROOMS).unwrap();
     fs::write(app.join("app.json"), manifest.to_string()).unwrap();
     let quiet = build_app(
         &app,
@@ -151,6 +173,7 @@ fn a_collection_gives_its_rows_to_spotlight() {
     )
     .unwrap();
     launch(&quiet.executable, "quiet");
+    launch(&quiet.executable, "hidden");
     fs::write(&mark, &acknowledged).unwrap();
     fs::write(index.join("general"), "Lobby").unwrap();
     launch(&quiet.executable, "blocked");

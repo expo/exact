@@ -68,7 +68,10 @@ fn a_kind_offers_the_rows_of_the_local_collection() {
     ] {
         assert!(swift.contains(text), "{text}\n{swift}");
     }
-    let handler = |rows: &Rows| (rows.sources().iter()).any(|p| p.ends_with("MacSpotlight.swift"));
+    let dir = tempfile::tempdir().unwrap();
+    let handler = |rows: &Rows| {
+        (rows.sources(dir.path()).unwrap().iter()).any(|p| p.ends_with("MacSpotlight.swift"))
+    };
     assert!(handler(&rows));
 
     let quiet = json!({"title": "Room", "rows": "rooms", "url": "/rooms/%s"});

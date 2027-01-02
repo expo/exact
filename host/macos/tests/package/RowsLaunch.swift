@@ -124,8 +124,31 @@ enum DoubleLaunch: ExactLaunchDefaults {
       "unexpected Spotlight answer for \(id)")
   }
 
+  static func transitions() {
+    let cases: [(RowStep, RowStep)] = [
+      (.next(expired: true, queued: true), .refuse),
+      (.next(expired: true, retiring: true), .refuse),
+      (.next(expired: true, busy: true), .refuse),
+      (.next(expired: true, store: .ready), .refuse),
+      (.next(queued: true), .wait),
+      (.next(retiring: true), .wait),
+      (.next(), .start),
+      (.next(store: .opening), .wait),
+      (.next(store: .failed), .refuse),
+      (.next(store: .ready), .lookup),
+      (.next(store: .ready, found: false), .missing),
+      (.next(store: .ready, found: false, busy: true), .missing),
+      (.next(store: .ready, found: true, busy: true), .wait),
+      (.next(store: .ready, found: true), .present),
+    ]
+    for (actual, expected) in cases {
+      check(actual == expected, "\(actual) instead of \(expected)")
+    }
+  }
+
   // Exercise the opening event before the background runner starts a default window.
   static func registrationDefaults() -> [String: Any] {
+    transitions()
     IndexDouble.install()
     if step == "blocked" {
       Task {
@@ -144,11 +167,49 @@ enum DoubleLaunch: ExactLaunchDefaults {
       RunLoop.main.run()
       fatalError()
     }
-    guard ["cold", "gone"].contains(step) else { return [:] }
+    guard ["intent", "cold", "gone"].contains(step) else { return [:] }
     let system = NSApplication.shared
     let app = ExactMacAppDelegate()
     system.delegate = app
     system.setActivationPolicy(.accessory)
+    if step == "intent" {
+      app.applicationWillFinishLaunching(
+        Notification(name: NSApplication.willFinishLaunchingNotification))
+      app.applicationDidFinishLaunching(
+        Notification(
+          name: NSApplication.didFinishLaunchingNotification,
+          userInfo: [NSApplication.launchIsDefaultUserInfoKey: false]))
+      check(!app.started)
+
+      Task { @MainActor in
+        let query = CollectionRowQuery()
+        check(try! await query.entities(matching: "Quiet").map(\.id) == ["a b"])
+        check(try! await query.suggestedEntities().allSatisfy { !$0.id.isEmpty })
+        await expectMissing("old")
+        check(app.sessionView == nil)
+        do {
+          try await open("z")
+          fatalError("accepted a page with invalid layout")
+        } catch is RefusedRowAddress {} catch { fatalError("\(error)") }
+        check(app.sessionView == nil, "kept the failed session")
+        try! await open("general")
+        await until("cold") { app.sessionView?.stepTarget("opened-general").id != nil }
+        let view = app.sessionView!
+        view.protocolOpens.waiting = 1
+        do {
+          _ = try await RowSource.request("a b", until: .now + .milliseconds(100))
+          fatalError("ignored the pending link")
+        } catch is RefusedRowAddress {} catch { fatalError("\(error)") }
+        view.protocolOpens.waiting = 0
+        view.window!.close()
+        try! await open("a b")
+        await until("reopen") { app.sessionView?.stepTarget("opened-a b").id != nil }
+        print("done")
+        exit(0)
+      }
+      withExtendedLifetime(app) { RunLoop.main.run() }
+      fatalError()
+    }
     app.applicationWillFinishLaunching(
       Notification(name: NSApplication.willFinishLaunchingNotification))
     check(!app.started, "the launch did not wait for the selection")
@@ -168,6 +229,21 @@ enum DoubleLaunch: ExactLaunchDefaults {
         await until("first page") { app.sessionView?.stepTarget("opened-\(id)").id != nil }
         check(app.sessionView!.startURL == "/rooms/\(id)")
         check(appLiveWindowCount(app) == 1)
+      case "intent": return
+      case "hidden", "several":
+        await until("home") { app.sessionView?.stepTarget("add").id != nil }
+        if step == "hidden" { check(hideMacWindowIfKept(app.sessionView!.window as! ExactWindow)) }
+        await expectMissing("old")
+        check(app.keptWindow.active == (step == "hidden"))
+        check(try! await CollectionRowQuery().entities(for: ["general"]).first?.title == "Lobby")
+        try! await open("general")
+        await until("opened") {
+          NSApp.windows.contains {
+            ($0 as? ExactWindow)?.sessionView?.stepTarget("opened-general").id != nil
+          }
+        }
+        check(!app.keptWindow.active)
+        check(appLiveWindowCount(app) == (step == "hidden" ? 1 : 2))
       case "policy":
         await until("home") { app.sessionView?.stepTarget("add").id != nil }
         select(app, "general")
@@ -228,6 +304,19 @@ enum DoubleLaunch: ExactLaunchDefaults {
       exit(0)
     }
     return {}
+  }
+
+  @MainActor static func open(_ id: String) async throws {
+    let open = OpenCollectionRow()
+    open.target = CollectionRow(id: id, title: "Row", detail: nil)
+    _ = try await open.perform()
+  }
+
+  @MainActor static func expectMissing(_ id: String) async {
+    do {
+      try await open(id)
+      fatalError("\(id) opened")
+    } catch is MissingCollectionRow {} catch { fatalError("\(error)") }
   }
 
   @MainActor static func until(_ label: String, _ condition: () -> Bool) async {

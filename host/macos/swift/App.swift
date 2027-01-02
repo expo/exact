@@ -223,7 +223,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
     if !waitsForReminder, !waitsForMacRestoration(self), !waitsForLoginItem(self),
-      !waitsForSpotlight(self),
+      !waitsForSpotlight(self), !offersRows(self),
       waits.allSatisfy({ info[$0] == nil })
     {
       startIfNeeded()
@@ -231,12 +231,17 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
     captureLoginItemLaunch(self)
-    finishWindowLaunch()
+    finishWindowLaunch(notification)
   }
 
-  @MainActor func finishWindowLaunch() {
+  @MainActor func finishWindowLaunch(_ launch: Notification? = nil) {
     guard !waitsForFinder(self) else { return }
     finishMacRestoration(self)
+    if offersRows(self),
+      launch?.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool == false
+    {
+      return
+    }
     startIfNeeded()
   }
 
@@ -497,3 +502,5 @@ extension ExactMacAppDelegate {
   if !mountPreview(win, view) { placeMacPage(win, view) }
   (win.sessionView, win.initialFirstResponder) = (view, view)
 }
+
+@inline(__always) private func offersRows(_: some NSObject) -> Bool { false }
