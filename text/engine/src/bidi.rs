@@ -149,6 +149,8 @@ pub(crate) struct VisualOrder {
     paint_positions: bool,
     /// A removed character is painted at the level of the cell after it.
     beside_next: bool,
+    /// The line begins with a closing edge whose space stands on the line before.
+    leading_edge: bool,
     /// Cells from here to the line's end are white space and out-of-flow
     /// places, which do not end the line's trailing white space.
     places: usize,
@@ -203,6 +205,12 @@ impl VisualOrder {
         self
     }
 
+    /// A closing edge that begins the line has the level of the cell after it.
+    pub(crate) fn with_leading_edge(mut self, leads: bool) -> Self {
+        self.leading_edge = leads;
+        self
+    }
+
     /// The line ends in white space and out-of-flow places from this cell on.
     pub(crate) fn with_trailing_places(mut self, from: usize) -> Self {
         self.places = from;
@@ -240,6 +248,9 @@ impl VisualOrder {
                     .hyphen
                     .filter(|&(cell, _)| cell == i)
                     .map_or(paragraph.levels[i], |(_, r)| Some(r));
+                if self.leading_edge && i == self.range.start {
+                    level = None;
+                }
                 if level.is_none() && self.paint_positions {
                     // A character X9 removed (a word joiner holding an empty
                     // box's place, an untaken soft hyphen, an explicit
@@ -449,6 +460,10 @@ fn is_pure_ltr_class(c: C) -> bool {
     matches!(c, L | EN | ES | ET | CS | WS | ON | S | NSM | B)
 }
 
+pub(crate) fn is_pure_ltr(ch: char) -> bool {
+    is_pure_ltr_class(char_bidi_class(ch))
+}
+
 pub(crate) async fn resolve_steps(
     text: &str,
     requested: Option<u8>,
@@ -474,7 +489,7 @@ pub(crate) async fn resolve_steps(
             } else {
                 for ch in text.chars() {
                     charge!(work);
-                    if !is_pure_ltr_class(char_bidi_class(ch)) {
+                    if !is_pure_ltr(ch) {
                         break 'compact;
                     }
                 }
