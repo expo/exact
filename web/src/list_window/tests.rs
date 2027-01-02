@@ -543,6 +543,7 @@ fn each_word_that_a_strip_from_the_right_changes_is_in_a_script() {
         padded: true,
         scroll: true,
         holds_end: true,
+        start: true,
         ..Selection::default()
     };
     let mut scripts = turned(include_str!("../reveal-row.js").into(), true);
