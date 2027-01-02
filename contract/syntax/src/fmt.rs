@@ -720,6 +720,9 @@ impl<'a> Layout<'a> {
                     self.ty(ty);
                 }
             }
+            for kept in &component.persist {
+                self.keys(kept.span);
+            }
             for resource in &component.resources {
                 self.ty(&resource.shape);
                 if let Some(each) = &resource.each {

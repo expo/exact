@@ -1262,6 +1262,28 @@ component Dish(name: string):
 - A mutation of any component can name the store's resource in `refreshes desk.note`.
 - Only the store that owns another store reads it. To show one of its values, write a `derive` in the outer store.
 
+#### Move a saved state into a store
+
+An installed app finds a saved value by the name of its state. In a store that name is `appearance.scheme`, so a state that was `scheme` in the root would start again from its declared value. Give it the old name as its `key`, and people keep their choice:
+
+```contract
+store Appearance:
+  state scheme = "system" persist key="scheme"
+  action choose(value: string):
+    scheme = value
+
+component App:
+  store appearance = Appearance()
+  view:
+    button appearance.scheme press=appearance.choose("dark")
+```
+
+The alias can then change too. If an app was already published with the store and no `key`, write the name that it had there, as in `key="appearance.scheme"`.
+
+- A `key` is saved as it is written, without the alias. So a store that has one can be made once in an app, and two states cannot have the same one (`type-persist-key`). Without a `key`, each instance saves a value of its own.
+- The saved value must still fit the state's type. Otherwise the state starts from its declared value.
+- `app.json` names the state by its `key`, for example in `web_settings.slots`. A test can use the name in the source, as in `expect state appearance.scheme == "dark"`.
+
 A store can stand in a file of its own, which `use NoteDesk from "./note.contract"` names. Its `source` declarations stay in the app's root file. The [reference](contract-grammar.md#store) lists what a store cannot hold. In a [test](testing.md), `expect state basket.note == "no salt"` reads a member of a store in the root.
 
 ### Slots
@@ -1625,7 +1647,7 @@ action open(name: string):
   nav = push(nav, path("recipe"))
 ```
 
-iOS and Android bring the stack of screens back after the system has ended the app in the background, and the web opens the address again on a reload. An ordinary `state` starts from its declared value. `chosen` is then empty under a screen that needs it, so a line such as "Opening recipe…" stays for good. macOS brings the screens back only in an app with [`restore` state](data.md#keep-a-value-with-its-window), and Linux and Windows start at the first screen, so a try on those hosts does not show the fault.
+On iOS (except with an account collection) and Android, the stack of screens comes back after the system has ended the app in the background, and the web opens the address again on a reload. An ordinary `state` starts from its declared value. `chosen` is then empty under a screen that needs it, so a line such as "Opening recipe…" stays for good. When you open a built app again on macOS, Linux or Windows, its screens return only if the app has [`restore` state](data.md#keep-a-value-with-its-window). Without it, reopening the app on those hosts does not show the fault.
 
 With the name in the path, the screen returns with its item, and a link can open it too. Look the item up from `name`, and say so when it no longer exists. For a value that belongs to the window and not to the address, such as an unsaved filter, write `restore` on the state. To test the return, start a [test](testing.md) with `at "/recipes/Ramen"` and expect the name on the screen.
 

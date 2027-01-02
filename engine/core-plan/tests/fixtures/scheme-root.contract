@@ -1,0 +1,9 @@
+component App:
+  state scheme = "system" persist
+  action choose(value: string):
+    scheme = value
+  view:
+    column:
+      text scheme testId="shown"
+      button "Dark" press=choose("dark") testId="dark"
+      button "Light" press=choose("light") testId="light"

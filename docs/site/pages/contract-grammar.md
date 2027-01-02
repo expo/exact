@@ -873,7 +873,7 @@ Set `EXACT_FRAMING_CENSUS=1` when you build to see which calls share a body. Loo
 ### State and derived values
 
 ```text
-state  = "state" NAME [ ":" type-expr [ where ] ] "=" expr [ "persist" | "restore" ] NL ;
+state  = "state" NAME [ ":" type-expr [ where ] ] "=" expr [ "persist" [ "key" "=" STRING ] | "restore" ] NL ;
 derive = "derive" NAME "=" expr NL ;
 query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
          [ "order" "by" expr [ "asc" | "desc" ] ] [ "limit" expr ] NL ;
@@ -884,6 +884,8 @@ query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
 Write the type of a state when its first value does not say it, as in `state items: string[] = []`. Otherwise the compiler infers it from the value and the actions that write it.
 
 `persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, a record of accepted types, or an option or list of those (`type-persist-type`).
+
+`persist key="scheme"` saves the value under that name instead of the state's own, so that [a state can move or be renamed](contract.md#move-a-saved-state-into-a-store) in an installed app. Write the key as a state's name. Dots can join several, as in `key="appearance.scheme"`. No other state, derived value, resource or mutation of the root, nor its route table, can have that name (`type-persist-key`).
 
 `restore` keeps a value [with its window or browser tab](data.md#keep-a-value-with-its-window) instead, as in `state selection = "" restore`, until a `reset` of the router. Only the root's state takes it (`type-persist-child`). A state takes `persist` or `restore`, not both (`syntax-state-storage`).
 
@@ -1197,8 +1199,9 @@ component App:
 - Use `bind=stateName` or `bind=draft.front` to edit a state or one field of a record in that state. On `textarea`, `select` and `input`, the binding supplies the value and update action. Omit `value`, `checked`, `input` and `change`. An `input` can use a literal type of text, search, email, url, tel, password, checkbox, range, date, time or datetime-local.
 - On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a state of the component that holds the list. Give each list its own list of keys, an optional list of keys, or an optional key to select one row at a time. `delete=ask` on that `list` runs the action for the selected rows on macOS: Edit > Delete and the two Delete keys send it.
 - `bind=pending` on a `dialog` with a literal `id` opens the dialog when an action assigns an item to `pending`, and clears `pending` when the dialog closes. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
-  - Declare an optional state that starts as `none` in the same component, such as `state pending: string? = none`, without `persist`. Give each dialog its own state, and put the dialog outside repeated rows.
-  - A `button` in it with `value="remove"`, `commandfor` and `command="close"` gives that value to the dialog's `close` action, as in `action finish(choice: string?)`. Any other close gives `none`.
+  - Declare an optional state that starts as `none` in the same component, such as `state pending: string? = none`, without `persist` or `restore`. Give each dialog its own state, and put the dialog outside repeated rows.
+  - A `button` in it, written in the same component as the dialog, with `value="remove"`, `commandfor` and `command="close"` gives that value to the dialog's `close` action, as in `action finish(choice: string?)`. Any other close that runs the action gives `none`.
+- Without `bind`, a modal `dialog` can name a `close` action with one `string` parameter, as in `action finish(choice: string)`. A `button` inside the dialog with a `value`, `commandfor` and `command="close"` gives that value, and any other close gives `""`. Write the button in the same component as the dialog: the `value` of a button that a child component draws does not reach `finish`. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
 - A `list` accepts `@section` blocks: `@header`, `@sticky`, `@grid(columns=N)` (`1` to `64`, default `2`), `@rows`, `@loading` / `@loading-more`, `@error` / `@error-more`, `@empty` and `@footer` (with optional `when cond` and optional inline `for`). A `virtualized=true` list accepts only `@rows` and `@empty` (`lower-virtualized-list-slot`, `lower-grid-virtualized`).
 - A handler names an action, with or without arguments: `press=save` or `press=remove(item.id)`.
 - `part="title"` names a part from the component's `parts` section.

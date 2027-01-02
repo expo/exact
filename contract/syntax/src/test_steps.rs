@@ -241,6 +241,39 @@ impl Step {
             _ => None,
         }
     }
+
+    /// Visit each path that names a state of the app, also in the steps inside this one.
+    pub fn state_paths_mut(&mut self, visit: &mut impl FnMut(&mut String)) {
+        match self {
+            Step::Stored { name, .. } => visit(name),
+            Step::ExpectState { name, value, .. } => {
+                visit(name);
+                if let Expr::Ident(other, _) = value {
+                    visit(other);
+                }
+            }
+            Step::Clock { arg, .. } => {
+                let path = arg.strip_prefix("until state ");
+                if let Some((path, rest)) = path.and_then(|a| a.split_once(' ')) {
+                    let mut path = path.to_owned();
+                    visit(&mut path);
+                    *arg = format!("until state {path} {rest}");
+                }
+            }
+            Step::On { steps, .. } | Step::Burst { steps, .. } | Step::Perf { steps, .. } => {
+                steps.iter_mut().for_each(|s| s.state_paths_mut(visit));
+            }
+            Step::Drag { during, path, .. } => {
+                let legs = path.iter_mut().flat_map(|leg| &mut leg.during);
+                for op in during.iter_mut().chain(legs) {
+                    if let DuringOp::Expect(step) = op {
+                        step.state_paths_mut(visit);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// `file "<path>" [bytes START END]`: the bytes of a fixture that a request sends.
