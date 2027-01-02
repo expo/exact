@@ -40,7 +40,7 @@ pub(crate) fn check_inputs(app: &Path, pack: bool) -> Result<()> {
             "AndroidManifest.xml"
         } else if !dependencies.is_empty() {
             "code.kotlin dependencies in app.json"
-        } else if app.join("android/AndroidManifest.xml").exists() {
+        } else if app.join("android/AndroidManifest.xml").is_file() {
             "android/AndroidManifest.xml"
         } else {
             let config = crate::hybrid_verify::app_config(app)?;

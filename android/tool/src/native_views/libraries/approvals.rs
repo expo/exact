@@ -103,55 +103,99 @@ impl Approvals {
         !self.removals.is_empty()
     }
 
-    /// Without local modules the fragment declares app entries directly.
-    pub(super) fn select_app_entries(&mut self) -> Result<(), String> {
-        for (key, item) in &self.allowed {
-            let needs_class = match item {
-                AndroidComponent(c) => !matches!(c.element.as_str(), "permission" | "uses-library"),
-                AndroidApplication { attribute, .. } => attribute == "appComponentFactory",
-                _ => false,
-            };
-            if needs_class {
-                return Err(format!("{APP}: {key} needs a local module that supplies its class. For an app library, declare it in AndroidManifest.xml beside app.contract."));
-            }
-            self.selected.insert(item.clone());
-        }
-        Ok(())
+    pub(super) fn keys(self) -> impl Iterator<Item = String> {
+        self.allowed
+            .into_keys()
+            .chain(self.removals.into_keys().map(|(key, _)| key))
     }
 
-    pub(super) fn app_settings(&mut self, config: &serde_json::Value) -> Result<(), String> {
+    pub(super) fn select_app_entries(
+        &mut self,
+        packages: &BTreeSet<String>,
+        errors: &mut Vec<String>,
+    ) {
+        for (key, item) in &self.allowed {
+            if packages.contains(key) {
+                continue;
+            }
+            if matches!(
+                item,
+                AndroidComponent(_)
+                    | AndroidApplication { .. }
+                    | AndroidMetadata {
+                        value: Metadata::File { .. },
+                        ..
+                    }
+            ) {
+                errors.push(format!("{APP}: {key} needs a local module or a package that supplies it. For an app library, declare it in AndroidManifest.xml beside app.contract."));
+            } else {
+                self.selected.insert(item.clone());
+            }
+        }
+    }
+
+    pub(super) fn app_settings(
+        &mut self,
+        config: &serde_json::Value,
+        standalone: bool,
+    ) -> Result<(), String> {
+        fn name<'a>(value: &'a serde_json::Value, field: &str) -> Result<&'a str, String> {
+            value
+                .as_str()
+                .filter(|s| identifier(s) && literal(s))
+                .ok_or_else(|| {
+                    format!("Use a literal dot-separated Android identifier in {field}.")
+                })
+        }
         let android = &config["host"]["android"];
-        let selected = &mut self.selected;
         for permission in config["android"]["permissions"]
             .as_array()
             .into_iter()
             .flatten()
         {
-            if let Some(name) = permission.as_str() {
-                selected.insert(AndroidPermission { name: name.into() });
+            let name = name(permission, "android.permissions")?;
+            if standalone {
+                let item = AndroidPermission { name: name.into() };
+                reject_if!(playback_permission(&item) =>
+                    "android.permissions: {name} needs a local module or the playback service. Remove it from the list and declare the service that needs it.");
+                self.selected.insert(item);
             }
         }
         for feature in android["features"].as_array().into_iter().flatten() {
-            if let Some(name) = feature["name"].as_str() {
-                selected.insert(AndroidFeature {
-                    name: name.into(),
-                    required: feature["required"].as_bool().unwrap_or(false),
+            self.selected.insert(AndroidFeature {
+                name: name(&feature["name"], "host.android.features[].name")?.into(),
+                required: feature["required"].as_bool().unwrap_or(false),
+            });
+        }
+        for query in android["queries"].as_array().into_iter().flatten() {
+            let action = query.get("action");
+            let package = query.get("package");
+            reject_if!(action.is_none() && package.is_none() =>
+                "Give each host.android.queries entry an action or package.");
+            if let Some(value) = action {
+                self.selected.insert(AndroidQueryAction {
+                    name: name(value, "host.android.queries[].action")?.into(),
+                });
+            }
+            if let Some(value) = package {
+                self.selected.insert(AndroidQueryPackage {
+                    name: name(value, "host.android.queries[].package")?.into(),
                 });
             }
         }
-        for query in android["queries"].as_array().into_iter().flatten() {
-            let action = query["action"].as_str();
-            let package = query["package"].as_str();
-            reject_if!(action.is_none() && package.is_none() =>
-                "Give each host.android.queries entry an action or package.");
-            if let Some(name) = action {
-                selected.insert(AndroidQueryAction { name: name.into() });
-            }
-            if let Some(name) = package {
-                selected.insert(AndroidQueryPackage { name: name.into() });
-            }
-        }
         Ok(())
+    }
+
+    /// Only staging can count declarations in a standard package's resolved archives.
+    pub(super) fn defer_package_removals(&mut self, package: &Self) {
+        self.cover_permissions(package);
+        self.removals.retain(|(key, selector), matches| {
+            !matches.is_empty()
+                || !(package.allowed.contains_key(key)
+                    || package
+                        .removals
+                        .contains_key(&(key.clone(), selector.clone())))
+        });
     }
 
     /// The app's libraries have already been read. A matching package marker handles the

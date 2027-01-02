@@ -531,20 +531,26 @@ impl Libraries {
         web: &[super::protocol::Filter],
         car_service: bool,
         wear_service: bool,
-        has_module: bool,
+        standalone: Option<&exact_plan::Plan>,
         config: &serde_json::Value,
     ) -> Result<Self> {
         let mut libs = Self {
             car_service,
             wear_service,
-            natives: if has_module {
+            natives: if standalone.is_none() {
                 native::Natives::for_app(app)?
             } else {
                 Default::default()
             },
             ..Self::default()
         };
-        if let Some(xml) = local::android_manifest(app)? {
+        let fragment = app.join(APP);
+        let manifest_bytes = if fragment.is_dir() {
+            None
+        } else {
+            local::android_manifest(app)?
+        };
+        if let Some(xml) = manifest_bytes {
             libs.approvals.protocols.extend(routes.keys().cloned());
             let hosts = super::protocol::hosts(web);
             libs.approvals.hosts.extend(hosts.cloned());
@@ -564,12 +570,40 @@ impl Libraries {
                 ),
                 Err(error) => libs.refusals.push(error),
             }
-            if !has_module {
-                libs.approvals.select_app_entries()?;
+            if let Some(plan) = standalone {
+                let mut packages = BTreeSet::new();
+                for xml in Self::package_manifests(plan, config)? {
+                    let package = libs.reviewed(xml, &mut Requests::new());
+                    packages.extend(package.keys());
+                }
+                libs.approvals
+                    .select_app_entries(&packages, &mut libs.refusals);
             }
         }
-        libs.approvals.app_settings(config)?;
+        libs.approvals.app_settings(config, standalone.is_some())?;
         Ok(libs)
+    }
+
+    /// Leave entries supplied by a standard package for adopt() when its archives link.
+    fn package_manifests(
+        plan: &exact_plan::Plan,
+        config: &serde_json::Value,
+    ) -> Result<impl Iterator<Item = &'static str>> {
+        use super::{age, language_model, maps, push, vision};
+        use exact_pkg_notifications as notifications;
+        let pushes = push::used(plan);
+        let manifests = [
+            pushes.then_some(notifications::ANDROID_PUSH_MANIFEST),
+            push::waits(plan).then_some(notifications::ANDROID_ALARMS_MANIFEST),
+            (pushes && config.get("notification_actions").is_some())
+                .then_some(notifications::ANDROID_ANSWERS_MANIFEST),
+            push::credential_manager(plan, config)?.map(|provider| provider.manifest()),
+            language_model::provider(plan).map(|_| language_model::MANIFEST),
+            age::provider(plan).map(|_| age::MANIFEST),
+            vision::faces(plan).then_some(vision::MANIFEST),
+            maps::used(plan).then_some(maps::REVIEWED[0].1),
+        ];
+        Ok(manifests.into_iter().flatten())
     }
 
     /// An SDK's app-specific identifier is supplied by the app, never by its published archive.
@@ -703,9 +737,18 @@ impl Libraries {
         approvals
     }
 
-    pub(super) fn check_package_removals(&mut self, xml: &str) {
-        let package = self.reviewed(xml, &mut Requests::new());
-        self.approvals.cover_permissions(&package);
+    pub(super) fn check_package_removals(
+        &mut self,
+        plan: &exact_plan::Plan,
+        config: &serde_json::Value,
+    ) -> Result<()> {
+        if self.approvals.has_removals() {
+            for xml in Self::package_manifests(plan, config)? {
+                let package = self.reviewed(xml, &mut Requests::new());
+                self.approvals.defer_package_removals(&package);
+            }
+        }
+        Ok(())
     }
 
     /// Link the locked project of a standard package. The package approves what its libraries

@@ -373,7 +373,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         &web,
         car.is_some(),
         wear.is_some(),
-        has_module,
+        (!has_module).then_some(plan),
         &config,
     )?;
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
@@ -435,11 +435,8 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     }
     if language_model::provider(plan).is_some() {
         language_model::shared_lock(&root, plan)?;
-        libraries.check_package_removals(language_model::MANIFEST);
     }
-    if vision::faces(plan) {
-        libraries.check_package_removals(vision::MANIFEST);
-    }
+    libraries.check_package_removals(plan, &config)?;
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
 }
 
@@ -537,15 +534,16 @@ pub(crate) fn stage_or_check_with_cleartext(
     let activities = activities::used(plan, &config);
     let share_target = contract::native::android_share_target(plan, &config)?;
     let settings = libraries::settings(app, &config)?;
+    let root = app.canonicalize().map_err(|e| e.to_string())?;
     let requires_staging = libraries::staging_setting(&settings, !icons.is_empty());
     let has_module = packages.values().any(|id| local::app_owned(id));
     let mut libraries = libraries::Libraries::for_app(
-        app,
+        &root,
         &routes,
         &web,
         car.is_some(),
         wear.is_some(),
-        has_module,
+        (!has_module).then_some(plan),
         &config,
     )?;
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
@@ -576,7 +574,6 @@ pub(crate) fn stage_or_check_with_cleartext(
         }
         None => "Android resource linking does not support generated host providers.".into(),
     })?;
-    let root = app.canonicalize().map_err(|e| e.to_string())?;
     let parent = out
         .parent()
         .ok_or("missing staging parent")?

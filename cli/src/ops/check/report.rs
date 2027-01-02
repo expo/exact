@@ -358,7 +358,7 @@ pub(super) fn check_report(
             }
         } else if host == "android"
             && (request.verb == "check" || request.flags.get("plan") == Some(&true))
-            && app_dir.join("android/AndroidManifest.xml").exists()
+            && app_dir.join("android/AndroidManifest.xml").is_file()
         {
             let checked = exact_android_tool::minimum_sdk(&serde_json::Value::Null, false)
                 .and_then(|api| exact_android_tool::check_manifests(&plan, app_dir, api));

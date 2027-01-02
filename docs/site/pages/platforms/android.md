@@ -226,7 +226,9 @@ An app without local modules can supply a partial `android/AndroidManifest.xml`.
 </manifest>
 ```
 
-With local modules, this file [approves their library declarations](../../../@main/modules/AUTHORING.md#approve-android-library-declarations). Put application attributes such as `android:largeHeap` and `android:networkSecurityConfig` in [`AndroidManifest.xml` beside `app.contract`](../kotlin.md). Run `exact check android --strict` before building. A prepared host pack cannot merge these declarations. Build on macOS or Linux without `--host-pack`.
+With local modules, this file [approves their library declarations](../../../@main/modules/AUTHORING.md#approve-android-library-declarations). In that case, `android.permissions` approves requests from the manifests. Listing a permission alone leaves it out of the APK. You can also approve a component supplied by a standard package in the partial manifest.
+
+Components, signature permissions, device libraries and metadata that references an XML resource need a module or package to verify them in the partial manifest. For app-owned declarations, use the root manifest. Put application attributes such as `android:largeHeap` and `android:networkSecurityConfig` in [`AndroidManifest.xml` beside `app.contract`](../kotlin.md). Run `exact check android --strict` before building. A prepared host pack cannot merge these declarations. Build on macOS or Linux without `--host-pack`.
 
 If your app posts [messaging notifications](https://developer.android.com/training/cars/communication/notification-messaging), add this setting to `app.json` to use the [built-in messaging screen](https://developer.android.com/reference/androidx/car/app/messaging/MessagingServiceConstants) in the Android Auto launcher.
 
