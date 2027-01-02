@@ -26,13 +26,17 @@ open class ExactActivity : IconActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
-    private val splashExit = SplashExit(presentations::postDelayed, presentations::removeCallbacks) {
-        if (!activityDestroyed) {
-            window.setBackgroundDrawable(null)
-            canvasView.becomeGround()
-        }
-        releaseShown()
-    }
+    private val splashExit = SplashExit(
+        presentations::postDelayed,
+        presentations::removeCallbacks,
+        clearBackground = {
+            if (!activityDestroyed) {
+                window.setBackgroundDrawable(null)
+                canvasView.becomeGround()
+            }
+        },
+        shown = { releaseShown() },
+    )
 
     private val results = OwnerResults(
         undrawn = { activityResumed && deadlineWake.framed && ::canvasView.isInitialized && canvasView.isDirty },
