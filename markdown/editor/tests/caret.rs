@@ -227,6 +227,20 @@ fn autocorrect_after_a_closing_marker_replaces_its_named_range() {
 }
 
 #[test]
+fn a_paste_without_text_keeps_the_selected_mention() {
+    for mut e in [Editor::plain_atoms(), Editor::new()] {
+        let source = "hi @ada there";
+        e.load(&u(source));
+        e.set_atoms(Atoms::parse(KINDS, ADA));
+        e.set_selection(3, 7);
+        let out = e.before_input(Input::Paste, &[], None, 0.0);
+        assert_eq!(s(e.source()), source);
+        assert_eq!(e.selection(), (3, 7));
+        assert_eq!(out, Outcome::Handled(Change::default()));
+    }
+}
+
+#[test]
 fn an_edit_that_names_its_own_range_edits_that_range() {
     // Input::Text with an explicit non-collapsed range edits that range.
     let mut d = Driver::open("alpha beta gamma", "[]");

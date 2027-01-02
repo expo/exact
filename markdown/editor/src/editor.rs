@@ -532,6 +532,7 @@ impl Editor {
             Input::Italic => return handled(self.command("italic", "", now)),
             Input::Strike => return handled(self.command("strike", "", now)),
             Input::Format => return handled(Change::default()),
+            Input::Paste if data.is_empty() => return handled(Change::default()),
             _ => {}
         }
         let (mut from, mut to) = self.sel;
