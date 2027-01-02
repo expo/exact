@@ -30,16 +30,29 @@ impl Port {
 
     /// The first window of `app`, over its collection.
     #[cfg(feature = "collection-windows")]
-    pub fn over(app: Arc<crate::host::ExactApp>) -> Self {
+    pub fn over(app: Arc<crate::host::ExactApp>, plan: &Plan) -> Self {
         let epoch = app.auth_epoch();
         Self {
-            ticket: Group::over(app).ticket(1, epoch, unbounded().0),
+            ticket: Group::over(app, plan).ticket(1, epoch, unbounded().0),
             ..Self::alone("/")
         }
     }
 
     pub fn asked(&self) -> Arc<Mutex<Option<Address>>> {
         self.asked.clone()
+    }
+
+    /// Window `id`, which opened before the last sign-out of `app`.
+    #[cfg(feature = "collection-windows")]
+    pub fn left_behind(app: Arc<crate::host::ExactApp>, plan: &Plan, id: u64, url: &str) -> Self {
+        let (updates, _) = unbounded();
+        let group = Group::over(app, plan);
+        let ticket = group.ticket(id, group.app.auth_epoch(), updates.clone());
+        group.app.broadcast_fence(id + 1, "/".into());
+        Self {
+            ticket,
+            ..port_at(id, url, updates)
+        }
     }
 }
 

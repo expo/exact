@@ -24,3 +24,15 @@ extension SessionView {
     return true
   }
 }
+
+extension SessionView {
+  func reportMarkedSearch(_ field: UITextField) {
+    let id = UInt32(clamping: field.tag)
+    guard let hints: ExactSceneFieldHints = snapshot?.row(id, .fieldhints),
+      hints.editor_events & (1 << 16) != 0
+    else { return }
+    postEditSelection(field)
+    let capture = FieldCapture.editing(field, allowed: true, marked: true)
+    _ = sendMarkedInput(id, field.textInputText, capture)
+  }
+}

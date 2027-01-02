@@ -29,7 +29,11 @@ pub(in crate::desktop) fn drain<
 }
 
 /// What the user reads of a collection that closed.
-pub(super) fn closed(unsaved: usize, unconfirmed: usize, failed: bool) -> Result<(), String> {
+pub(in crate::desktop) fn closed(
+    unsaved: usize,
+    unconfirmed: usize,
+    failed: bool,
+) -> Result<(), String> {
     if unsaved > 0 || unconfirmed > 0 {
         Err(format!("Some edits may be missing ({unsaved} unsaved, {unconfirmed} unconfirmed). Reopen the app and check your changes."))
     } else if failed {

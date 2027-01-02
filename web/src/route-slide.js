@@ -30,7 +30,11 @@ slideMotion.addEventListener('change',()=>{
     /*}else{*//*}shared*/slideUpdate?.();
   }
 });
-r.addEventListener('click',event=>{
+/*drafts{*/let slideResets=0;
+for(const type of ['input','change','click','compositionstart','compositionend']){
+  r.addEventListener(type,$slideEdit,true);
+}
+/*}else{*//*}drafts*/r.addEventListener('click',event=>{
   if(!slideUpdate)return/*page-fade{*/ slideAnimation?.skipTransition()/*}else{*//*}page-fade*/;
   const source=event.target instanceof Element?event.target:event.target.parentElement;
   slideFlush();
