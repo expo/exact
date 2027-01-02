@@ -589,7 +589,7 @@ component App:
 "#,
     )
     .unwrap();
-    for target in exact_plan::page::PLATFORMS {
+    for &target in contract::MODULE_TARGETS {
         let contract::PortCompiled::Ordinary(plan, _) =
             contract::compile_path_ported_for_target(&path, target).unwrap()
         else {
