@@ -1,6 +1,6 @@
 use super::super::tests::{config, granted};
 use super::*;
-use crate::desktop::close_tests::window_tests::{painted, showing, until};
+use crate::desktop::close_tests::window_tests::{showing, until};
 use crate::desktop::layers::tests::{alone, labelled};
 use exact_auth_test_idp::Call;
 use exact_secrets::OAuthMemoryStore;
@@ -57,8 +57,6 @@ component Notebook:
     openWindow(path("note", "1"), reuse=false)
   action other:
     openWindow(path("note", "2"))
-  action rest:
-    asked = asked
   action leave:
     close()
   view:
@@ -74,7 +72,6 @@ component Notebook:
       button "More" press=more
       button "Note" press=note
       button "Other" press=other
-      button "Rest" press=rest
       button "Leave" press=leave
       if signedIn:
         list virtualized=true height=200 estimated-item-height=24:
@@ -161,18 +158,16 @@ async fn use_windows(service: Receiver<Call>, app: Rc<App>) {
     shows(&[&first, &second, &third], &["/note/2 2"]).await;
     assert_eq!(showing("Leave").len(), 3, "the note has one window");
 
-    // Two windows wait for a reply when the second signs out. The third saves a note just before
-    // that, and after the second heard something else.
+    // Two presses before a frame save two notes. Another window shows a note once it is saved.
+    click(&third, "Add");
+    click(&third, "Add");
+    shows(&[&first], &["/note/2 3", "/note/2 4"]).await;
+
+    // Two windows wait for a reply when the second signs out.
     press(&first, "Ask").await;
     press(&second, "Ask").await;
     let late = requests(&service, 4).await;
-    for window in [&second, &third] {
-        painted(window).await;
-        painted(window).await;
-    }
-    click(&second, "Rest");
-    click(&third, "Add");
-    click(&second, "Sign out");
+    press(&second, "Sign out").await;
     let all = [&first, &second, &third];
     shows(&all, &["Nobody", "Page /"]).await;
     for call in late {
@@ -186,7 +181,7 @@ async fn use_windows(service: Receiver<Call>, app: Rc<App>) {
     press(&third, "Sign in").await;
     shows(&all, &["south"]).await;
     for window in all {
-        for old in ["/ 1", "/note/1 1", "/note/2 3", "Read late", "Sent late"] {
+        for old in ["/ 1", "/note/1 1", "/note/2 4", "Read late", "Sent late"] {
             assert!(!has(window, old), "{old} is still in a window");
         }
     }
@@ -213,7 +208,7 @@ async fn use_windows(service: Receiver<Call>, app: Rc<App>) {
     press(&first, "Sign out").await;
     shows(&[&first], &["Nobody"]).await;
     press(&first, "Sign in").await;
-    let notes = ["/ 1", "/note/1 1", "/note/2 2", "/note/2 3"];
+    let notes = ["/ 1", "/note/1 1", "/note/2 2", "/note/2 3", "/note/2 4"];
     shows(&[&first], &["north"]).await;
     shows(&[&first], &notes).await;
 
@@ -254,6 +249,42 @@ async fn close_early(starts: Receiver<Sender<()>>, app: Rc<App>) {
     shows(&[&second], &["/ 1"]).await;
     assert_eq!(app.launches.get(), 1);
     press(&second, "Leave").await;
+}
+
+/// A window closes while its request writes. Another person signs in before the reply comes.
+async fn close_waiting(service: Receiver<Call>) {
+    let windows = Windows::default();
+    let first = windows.next("Page /").await;
+    press(&first, "Sign in").await;
+    shows(&[&first], &["north"]).await;
+    press(&first, "Add").await;
+    press(&first, "More").await;
+    let second = windows.next("Page /more").await;
+    shows(&[&first, &second], &["north", "/ 1"]).await;
+    press(&second, "Ask").await;
+    let calls = requests(&service, 2).await;
+
+    let gone = || {
+        let old = ["north", "/ 1", "Page /more"];
+        !second.is_visible() && !old.iter().any(|text| has(&second, text))
+    };
+    press(&second, "Leave").await;
+    until("the closing window is empty", gone).await;
+    press(&first, "Sign out").await;
+    shows(&[&first], &["Nobody"]).await;
+    assert!(gone(), "after the sign-out");
+    press(&first, "Sign in").await;
+    shows(&[&first], &["south"]).await;
+    assert!(gone(), "after the next sign-in");
+    let open = || Window::list_toplevels().contains(second.upcast_ref());
+    assert!(open(), "the window waits for its reply");
+
+    for call in calls {
+        call.answer("200 OK", JSON, r#"{"name":"late"}"#);
+    }
+    until("the reply", || !open()).await;
+    shows(&[&first], &["south"]).await;
+    press(&first, "Leave").await;
 }
 
 /// What the hand knows of the app that runs beside it.
@@ -346,5 +377,16 @@ fn an_account_opens_without_the_window_that_signed_in() {
         1,
         move |account| account.opens = gate.clone(),
         |_, app| close_early(starts, app),
+    );
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn a_window_that_closes_waits_for_its_reply_out_of_sight() {
+    launched(
+        "account::several::tests::a_window_that_closes_waits_for_its_reply_out_of_sight",
+        1,
+        |_| {},
+        |service, _| close_waiting(service),
     );
 }

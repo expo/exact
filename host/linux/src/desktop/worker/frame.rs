@@ -105,6 +105,18 @@ pub(in super::super) struct Frame {
     pub aim: Vec<(u32, crate::host::Aimed)>,
 }
 
+#[cfg(feature = "account")]
+impl Frame {
+    /// Takes everything of a login out of its window.
+    pub fn blank() -> Self {
+        Self {
+            size: (1, 1),
+            screen: account::Screen::Waiting,
+            ..Default::default()
+        }
+    }
+}
+
 #[cfg(feature = "app-code")]
 pub(in crate::desktop) fn schedule_stream_frame(window: &Window, input: &Sender<Action>) {
     let tx = input.clone();

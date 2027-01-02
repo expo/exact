@@ -153,6 +153,11 @@ impl Ticket {
         Some(Sender::Joint(Arc::new(move |action| hears(id, action))))
     }
 
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    pub fn shares_account(&self) -> bool {
+        (self.0.as_ref()).is_some_and(|window| window.group.account.is_some())
+    }
+
     pub fn retired(&self) -> bool {
         !self.accepts(self.epoch())
     }

@@ -338,11 +338,9 @@ pub(super) async fn run<const MOTION: bool, B: Backend>(
                         fence.retire(visits.serial);
                     }
                     let blank = Frame {
-                        size: (1, 1),
-                        screen: account::Screen::Waiting,
                         #[cfg(feature = "collection-windows")]
                         left: host.left(),
-                        ..Default::default()
+                        ..Frame::blank()
                     };
                     if frames.unbounded_send(Ok(blank)).is_err() {
                         return Ok(());

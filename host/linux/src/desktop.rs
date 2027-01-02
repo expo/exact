@@ -918,12 +918,25 @@ async fn session(
         task.abort();
     }
     state.receipt.set(Receipt::default());
-    #[cfg(feature = "origin")]
-    state.ground.imp().stop_opening();
     state.mounts.finish_edit();
+    // The other windows go on while this one waits for its writes, and can show another login.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    let leaves = ticket.shares_account();
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    if leaves {
+        window.set_visible(false);
+    }
     let _ = state.input.send(Action::End);
     state.ground.imp().pending.take();
     gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&Widget>);
+    // An error can bring the window back.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    if leaves {
+        let blank = state.present(Frame::blank());
+        result = result.and(blank);
+    }
+    #[cfg(feature = "origin")]
+    state.ground.imp().stop_opening();
     if drain_on_close {
         window.set_sensitive(false);
         // The sender lives until the writer has drained, regardless of display receipts.
@@ -939,7 +952,7 @@ async fn session(
         if let Err(error) = &result {
             if !retired && (!dev || state.ground.imp().first.get()) {
                 window.set_sensitive(true);
-                #[cfg(feature = "tray")]
+                #[cfg(any(feature = "tray", feature = "collection-windows"))]
                 window.set_visible(true);
                 let alert = gtk4::AlertDialog::builder()
                     .message(failure_title)
