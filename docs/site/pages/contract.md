@@ -261,7 +261,7 @@ component App:
       text "Inbox"
 ```
 
-A Linux or Windows build leaves out `lastBackup` and the package calls and secrets that only it uses, such as `setAppBadge()`, which a desktop refuses in `app.ts`. If nothing in `app.ts` is left, the app runs no script, and a Linux app takes [signed updates](platforms/linux.md#signed-updates) as one without `app.ts` does.
+A Linux or Windows build leaves out `lastBackup` and the package calls and secrets that only it uses, such as `setAppBadge()`, which a desktop refuses in `app.ts`. Import these calls by name: if one function that stays reads an `import * as` name, every call through that name counts. If nothing in `app.ts` is left, the app runs no script, and a Linux app takes [signed updates](platforms/linux.md#signed-updates) as one without `app.ts` does.
 
 End a `use` line with `by platform` to give one platform its own version of a component or another declaration:
 

@@ -967,7 +967,7 @@ impl Output {
     }
 
     /// The bundler keeps an import from outside the bundle after the last function that read its
-    /// names has gone. Spaces replace it, so the source map still holds.
+    /// names has gone. Blank lines replace it, so the source map still holds.
     fn drop_unread_secrets(&mut self, stage: &Path) -> Result<(), BuildError> {
         use oxc_ast::ast::{ImportDeclarationSpecifier, Statement};
         if !self.imports.iter().any(|i| i.path == secrets::IMPORT) {
@@ -995,7 +995,8 @@ impl Output {
                 continue;
             }
             let range = import.span.start as usize..import.span.end as usize;
-            source.replace_range(range.clone(), &" ".repeat(range.len()));
+            let blank = source[range.clone()].replace(|c| c != '\n', " ");
+            source.replace_range(range, &blank);
         }
         fs::write(stage.join(BUNDLE_FILENAME), source)?;
         self.imports.retain(|i| read || i.path != secrets::IMPORT);

@@ -6,7 +6,10 @@ use oxc_ast::{
     AstKind,
 };
 use oxc_semantic::SemanticBuilder;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 type Binding = (usize, String);
 
@@ -15,6 +18,8 @@ struct Graph {
     reads: BTreeMap<Binding, Vec<Binding>>,
     /// The bindings of each name that a module outside the app gives.
     packages: BTreeMap<(String, String), Vec<Binding>>,
+    /// The binding whose code makes each call with a host's option, by file and start.
+    calls: BTreeMap<(usize, u32), Binding>,
     roots: Vec<Binding>,
 }
 
@@ -66,6 +71,12 @@ impl Graph {
                                 .then(|| id.name.to_string())
                         })
                         .unwrap_or_default();
+                    let at = semantic.reference_span(r);
+                    for (_, _, call) in &file.script.options {
+                        if call.contains_inclusive(at) {
+                            self.calls.insert((i, call.start), (i, owner.clone()));
+                        }
+                    }
                     self.reads
                         .entry((i, owner))
                         .or_default()
@@ -146,9 +157,14 @@ impl Graph {
     }
 }
 
-/// The names that each module outside the app gives to `files`, and whether only the `omitted`
-/// exports of the first file reach a name.
-type Names = BTreeMap<(String, String), bool>;
+/// Whether only the `omitted` exports of the first file reach each thing.
+#[derive(Default)]
+struct Names {
+    /// The names that each module outside the app gives to `files`.
+    given: BTreeMap<(String, String), bool>,
+    /// The calls with a host's option.
+    calls: BTreeMap<(PathBuf, u32), bool>,
+}
 
 fn names(files: &[Walked], omitted: &[String]) -> Names {
     let mut graph = Graph::default();
@@ -168,13 +184,17 @@ fn names(files: &[Walked], omitted: &[String]) -> Names {
         if imports.any(|(_, names, _)| names.star || names.members.contains(WHOLE))
             || graph.file(i, files).is_none()
         {
-            return Names::new();
+            return Names::default();
         }
     }
     let removed = graph.reached(removed);
     let roots = std::mem::take(&mut graph.roots);
     let kept = graph.reached(roots);
-    graph
+    let only = |name: &Binding| removed.contains(name) && !kept.contains(name);
+    let calls = graph.calls.iter();
+    let calls = calls.map(|((i, at), owner)| ((files[*i].file.clone(), *at), only(owner)));
+    let calls = calls.collect();
+    let given = graph
         .packages
         .into_iter()
         .map(|(key, names)| {
@@ -183,13 +203,15 @@ fn names(files: &[Walked], omitted: &[String]) -> Names {
             let omitted = names.iter().all(|name| left(name) && !kept.contains(name));
             (key, omitted)
         })
-        .collect()
+        .collect();
+    Names { given, calls }
 }
 
 /// Whether this target leaves out every import that gives `operation` of `package`, or
 /// anything of it.
 fn left_out(names: &Names, package: &str, operation: impl Fn(&str) -> bool) -> bool {
     let mut given = names
+        .given
         .iter()
         .filter(|((from, name), _)| from == package && (name == WHOLE || operation(name)))
         .map(|(_, omitted)| *omitted)
@@ -205,6 +227,7 @@ impl Loader<'_, '_> {
         written: &mut Calls,
         run: &Calls,
         refused: &mut Vec<Refused>,
+        client: &[String],
     ) {
         let exports = &files[0].script.exports;
         self.sources.omitted_exports = exports
@@ -221,9 +244,18 @@ impl Loader<'_, '_> {
         let names = names(files, &self.sources.omitted_exports);
         self.sources.omits_secrets = left_out(&names, exact_js_admit::secrets::IMPORT, |_| true);
         refused.retain(|row| {
+            if let Some(call) = &row.call {
+                return !names.calls.get(call).is_some_and(|omitted| *omitted);
+            }
             let refuses = |name: &str| row.operation.as_deref().is_none_or(|op| op == name);
             !left_out(&names, &row.package, refuses)
         });
+        // The client that lets Linux keep a secret can lose all its sources.
+        let omitted = |name| self.sources.omitted_exports.contains(name);
+        let clientless = !client.is_empty() && client.iter().all(omitted);
+        if clientless && !self.sources.omits_secrets {
+            refused.extend(super::without_client(files));
+        }
         let Some((unique, _)) = &self.imports else {
             return;
         };

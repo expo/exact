@@ -766,7 +766,15 @@ impl Loader<'_, '_> {
         self.imports = imports;
         #[cfg(feature = "ts-imports")]
         if let Some(run) = run.as_ref().filter(|_| select_scripts) {
-            self.select_script(&scripts, &compiled, &mut written, run, &mut refused);
+            let client = manifest.data_actor();
+            self.select_script(
+                &scripts,
+                &compiled,
+                &mut written,
+                run,
+                &mut refused,
+                &client,
+            );
         }
         let refused = refused.into_iter().next();
         self.edge_errors

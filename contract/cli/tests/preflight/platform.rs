@@ -1030,6 +1030,72 @@ fn a_desktop_refuses_a_typescript_call_only_where_its_contract_reaches_it() {
 }
 
 #[test]
+fn a_desktop_refuses_an_option_only_in_a_call_that_its_contract_reaches() {
+    let app = scripted("ios", json!(["local/speech-synthesis"]), json!([]));
+    // The app's own library speaks on both desktops.
+    let library = app.0.join("modules/speech-synthesis/rust");
+    std::fs::create_dir_all(&library).unwrap();
+    std::fs::write(library.join("lib.rs"), "").unwrap();
+    app.write(
+        "modules/speech-synthesis/module.contract",
+        "module:\n  async speak(text: string, audioSession: option<string>) -> string\n",
+    );
+    let phone = "import { speak } from 'local/speech-synthesis';
+const say = () => speak({ text: 'a', audioSession: 'ambient' });
+export async function phone() { return say(); }
+";
+    for (answer, expected) in [
+        ("'everywhere'", vec![]),
+        ("speak({ text: 'a' })", vec![]),
+        ("say()", vec![UNSUPPORTED]),
+        (
+            "speak({ text: 'a', audioSession: 'ambient' })",
+            vec![UNSUPPORTED],
+        ),
+    ] {
+        let shared = SHARED_TS.replace("'everywhere'", answer);
+        app.write("app.ts", &format!("{phone}{shared}"));
+        assert_eq!(desktop(&app), expected, "{answer}");
+    }
+}
+
+#[test]
+fn a_client_of_gated_functions_keeps_no_secret_for_linux() {
+    let app = scripted("ios", json!([]), json!([]));
+    let path = app.0.join("app.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let script = |reader: &str| {
+        let body = |name| match name == reader {
+            true => "(await read('login')) ?? ''",
+            false => "'x'",
+        };
+        let [phone, shared] = ["phone", "shared"].map(body);
+        format!("import {{ read }} from 'exact:secrets';\nexport const grants = 'secret.keep login';\nexport async function phone() {{ return {phone}; }}\nexport async function shared() {{ return {shared}; }}\n")
+    };
+    for (sources, reader, refused) in [
+        (json!(["phone"]), "phone", false),
+        (json!(["phone", "shared"]), "shared", false),
+        (json!(["phone"]), "shared", true),
+    ] {
+        manifest["dataActor"] = json!({"scope": "session-reset", "sources": sources});
+        app.manifest(&manifest);
+        app.write("app.ts", &script(reader));
+        let errors = contract::preflight(&app.0, Some("linux")).err();
+        let errors = errors.unwrap_or_default();
+        assert_eq!(!errors.is_empty(), refused, "{sources}: {errors:?}");
+        if refused {
+            assert_eq!(errors[0].code, UNSUPPORTED);
+            let remedy = &errors[0].remedy;
+            assert!(
+                remedy.contains("only in an app with `dataActor`"),
+                "{remedy}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_namespace_keeps_a_package_only_where_code_reads_it() {
     let app = scripted("ios", json!(["@exact/passkeys"]), json!(["passkeys"]));
     let grants = "export const grants = 'passkeys';\n";

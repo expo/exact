@@ -195,6 +195,25 @@ export async function phone(): Promise<number> {
     }
 }
 
+#[test]
+fn a_dropped_import_of_secrets_keeps_every_later_position() {
+    let stage = tempfile::tempdir().unwrap();
+    let path = stage.path().join(BUNDLE_FILENAME);
+    let rest = "function shared() {\n  return 1;\n}\nexport {\n  shared\n};\n";
+    let import = "import {\n  read,\n  write\n} from \"exact:secrets\";\n";
+    fs::write(&path, format!("{import}{rest}")).unwrap();
+    let mut out: Output = serde_json::from_value(serde_json::json!({
+        "imports": [{"path": secrets::IMPORT}], "exports": ["shared"], "inputs": {}
+    }))
+    .unwrap();
+    out.drop_unread_secrets(stage.path()).unwrap();
+    assert!(out.imports.is_empty());
+    let text = fs::read_to_string(&path).unwrap();
+    let (blank, kept) = text.split_at(import.len());
+    assert_eq!(kept, rest);
+    assert_eq!((blank.trim(), blank.lines().count()), ("", 4));
+}
+
 /// A module that keeps a secret has no computed keys, and its host still refuses ESM beside it.
 #[test]
 fn a_confined_actor_comes_as_bytecode_alone() {

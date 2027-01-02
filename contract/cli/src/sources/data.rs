@@ -655,6 +655,8 @@ pub(super) struct Refused {
     pub(super) package: String,
     /// The operation that the target refuses, or the whole package.
     pub(super) operation: Option<String>,
+    /// The file and the start of the one call that the target refuses, for its option.
+    pub(super) call: Option<(PathBuf, u32)>,
     pub(super) error: crate::CompileError,
 }
 
@@ -722,6 +724,7 @@ fn refused_on<'a>(
         found.into_iter().map(|(operation, error)| Refused {
             package: id.clone(),
             operation: Some(operation.to_owned()),
+            call: None,
             error,
         })
     })
@@ -854,13 +857,23 @@ fn secret_refusal(
          stores. Remove the import. Let your server keep the login in an HttpOnly cookie."
             .into()
     } else if host == "linux" && !account {
-        "linux loads `exact:secrets` only in an app with `dataActor`. Remove the import from this \
-         target's entry, or name the sources that use the secret in `dataActor` in app.json."
-            .into()
+        WITHOUT_CLIENT.into()
     } else {
         format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.")
     };
     Some(refuse(UNSUPPORTED, message, site))
+}
+
+/// Linux's refusal of a secret in an app that shares no client, if `walked` imports one.
+#[cfg(feature = "ts-imports")]
+fn without_client(walked: &[Walked]) -> Option<Refused> {
+    let (w, at) = walked.iter().find_map(|w| Some((w, w.script.secrets?)))?;
+    Some(Refused {
+        package: exact_js_admit::secrets::IMPORT.into(),
+        operation: None,
+        call: None,
+        error: target_error(&w.file, &w.script.text, WITHOUT_CLIENT.into(), at),
+    })
 }
 
 /// A diagnostic marks one line, so a range that spans lines ends at the first line's end.
@@ -939,6 +952,7 @@ fn imported(
                 refused.extend(options.map(|(rule, message, at)| Refused {
                     package: rule.package.into(),
                     operation: Some(rule.operation.into()),
+                    call: Some((file.clone(), at.start)),
                     error: target_error(&file, text, message, at),
                 }));
             } else {
@@ -1038,6 +1052,7 @@ fn imported(
             refused.push(Refused {
                 package: exact_js_admit::secrets::IMPORT.into(),
                 operation: None,
+                call: None,
                 error,
             });
         }
@@ -1071,6 +1086,11 @@ fn imported(
 }
 
 const UNSUPPORTED: &str = "contract-module-target-unsupported";
+
+#[cfg(feature = "ts-imports")]
+const WITHOUT_CLIENT: &str =
+    "linux loads `exact:secrets` only in an app with `dataActor`. Remove the import from this \
+     target's entry, or name the sources that use the secret in `dataActor` in app.json.";
 
 #[cfg(feature = "ts-imports")]
 fn target_error(
