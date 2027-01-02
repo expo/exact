@@ -3408,6 +3408,7 @@ name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "cfg-expr",
  "contract-syntax",
  "exact-grants",
  "exact-js-api",
