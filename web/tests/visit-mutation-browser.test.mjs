@@ -642,17 +642,19 @@ test('a constant key scopes the child timer to each preview', async () => {
 }, 30000);
 
 const feed = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/keyed-feed.contract', import.meta.url), 'utf8');
-for (const [form, source] of Object.entries({
-  'its own call': feed,
-  'a child': feed
-    .replace('  resource post = feed(user.name) when current(user)\n', '')
-    .replace('      text `', `      Posts(name=user.name, ready=current(user))
+const posts = feed
+  .replace('  resource post = feed(user.name) when current(user)\n', '')
+  .replace('      text `', `      Posts(name=user.name, ready=current(user))
 
 component Posts(name: string, ready: bool):
   resource post = feed(name) when ready
   view:
     text \``)
-    .replace('${user.name}', '${name}'),
+  .replace('${user.name}', '${name}');
+for (const [form, source] of Object.entries({
+  'its own call': feed,
+  'a child': posts,
+  'a child through a view let': posts.replace('      Posts(name=user.name,', '      let who = user.name\n      Posts(name=who,'),
 })) test(`a keyed request asks with the answer of an earlier one in ${form}`, async () => {
   await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
     await page.addInitScript(() => {

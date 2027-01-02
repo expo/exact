@@ -470,6 +470,12 @@ component Posts(name: string, ready: bool):
     text `"#,
         )
         .replace("${user.name}", "${name}");
+    // A view `let` carries the answer to the child that asks with it.
+    let bound = child.replace(
+        "      Posts(name=user.name, ready=current(user))",
+        "      let who = user.name\n      let known = who != \"\"\n      Posts(name=who, ready=known)",
+    );
+    assert_ne!(bound, child);
     for source in [
         feed.to_string(),
         replace(
@@ -480,6 +486,7 @@ component Posts(name: string, ready: bool):
         replace("when current(user)", "when user.name != \"\""),
         replace("-> User:", "-> User?:").replace("user.name", "(user?.name ?? \"\")"),
         child,
+        bound,
     ] {
         let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
         let mut r = crate::exact_runner::from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
@@ -615,4 +622,48 @@ fn a_constant_key_scopes_the_child_timer_to_each_preview() {
     assert_eq!(text(&r, "status"), "Done");
     press(&mut r, "first").unwrap();
     assert_eq!(text(&r, "status"), "Waiting");
+}
+
+/// The body of `Card` cannot keep a frame. Its key still resets its state and restarts the
+/// task of the call inside it, which has a key of its own.
+#[test]
+fn an_outer_key_resets_an_expanded_child_around_a_keyed_task() {
+    let source = r#"component App:
+  state id = 1
+  state log = ""
+  action next:
+    id = id + 1
+  action note(s: string):
+    log = `${log}${s}`
+  view:
+    column:
+      button "Next" press=next testId="next"
+      text log testId="log"
+      Card(id=id, note=note) key=id
+component Card(id: number, note: action(string)):
+  state n = id * 10
+  action add:
+    n = n + 1
+  view:
+    scroll max-height=400:
+      text `${n}` press=add testId="draft" role="button"
+      Timer(id=id, note=note) key="one"
+component Timer(id: number, note: action(string)):
+  action end:
+    note(`t${id}`)
+  task later mount:
+    after(3000, end)
+  view:
+    text "timer"
+"#;
+    let mut r = boot(source);
+    press(&mut r, "draft").unwrap();
+    assert_eq!(text(&r, "draft"), "11");
+    r.advance(1000.).unwrap();
+    press(&mut r, "next").unwrap();
+    assert_eq!(text(&r, "draft"), "20");
+    r.advance(3999.).unwrap();
+    assert_eq!(text(&r, "log"), "");
+    r.advance(4000.).unwrap();
+    assert_eq!(text(&r, "log"), "t2");
 }

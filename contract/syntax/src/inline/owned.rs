@@ -932,8 +932,8 @@ pub(super) fn lift(
     for r in c.resources.iter().filter(|r| owned.contains_key(&r.name)) {
         let (mut args, mut pages) = super::subst::subst_request(r, &mut renamed);
         for arg in &mut args {
-            *arg = subst_expr(arg, &mut first);
             hold_lets(arg, &ctx.lets);
+            *arg = subst_expr(arg, &mut first);
         }
         if let Some(pages) = &mut pages {
             hold_lets(&mut pages.next, &ctx.lets);
@@ -941,8 +941,8 @@ pub(super) fn lift(
         let own = r
             .gate
             .as_ref()
-            .map(|g| subst_expr(&subst_expr(g, &mut renamed), &mut first))
-            .map(|g| with_lets(g, &ctx.lets));
+            .map(|g| with_lets(subst_expr(g, &mut renamed), &ctx.lets))
+            .map(|g| subst_expr(&g, &mut first));
         let gate = gated(&shown, own, span);
         let mut lifted = ResourceDecl {
             name: owned[&r.name].clone(),
