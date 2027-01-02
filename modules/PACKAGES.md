@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 32 standard packages, named `@exact/<name>`. Their
+Exact includes 33 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -152,6 +152,7 @@ Check each package's entry for browser requirements.
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
 | [`@exact/dictionary`](#exactdictionary) | Look a word up in the system dictionary | Refused |
 | [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
+| [`@exact/ink`](#exactink) | Draw over a guide and save strokes | `ink-canvas` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
@@ -175,7 +176,7 @@ Check each package's entry for browser requirements.
 Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
-view from `@exact/barcode-scanner`, the iOS `pencil-interaction` view from
+view from `@exact/barcode-scanner`, the iOS, macOS and web `ink-canvas` from `@exact/ink`, the iOS `pencil-interaction` view from
 `@exact/pencil`, the `shader` surface from `@exact/shader` on the web, Android,
 iOS and macOS, the
 macOS `Browser` view from `@exact/webview`, the `audioLevel` and
@@ -228,7 +229,7 @@ The other Swift providers depend on interfaces the Watch app cannot use.
 | `@exact/language-model`, `@exact/translation` | SystemLanguageModel and TranslationSession are unavailable. |
 | `@exact/local-server` | The provider binds a BSD listener. [Physical watches do not support BSD sockets](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos). |
 | `@exact/login-item` | Login items require macOS. |
-| `@exact/maps`, `@exact/pencil` | Their native views require MKMapView or pencil interaction. |
+| `@exact/ink`, `@exact/maps`, `@exact/pencil` | Their native views require a drawing surface, MKMapView or pencil interaction. |
 | `@exact/oauth` | The Swift session requires an issuer transport and the package cannot scope its issuer grant. Use `@exact/auth-session` to open the authorization page. |
 | `@exact/sensors` | Its only stream, `hingeChanges`, needs UIHingeInteraction. Compiled code can use Core Motion. |
 
@@ -4979,6 +4980,48 @@ server also accept `android:apk-key-hash:` followed by
 Android needs version 14 or later and a password manager that keeps passkeys.
 Before Android 14, `isSupported` answers false and `create` and `get` answer
 `"unsupported"`. `create` also answers that without a password manager.
+
+### `@exact/ink`
+
+Add `"@exact/ink"` to `packages` in `app.json`. Place `ink-canvas` above a guide
+on iOS, iPadOS, macOS or the web. The background stays transparent. On iOS
+and iPadOS, use a standalone app without collections or Canvas drawers in
+`data/`. See the
+[tracing pad](packages/ink/tests/pad/app.contract) for a complete example.
+
+```contract
+use ink-canvas, InkDrawing, InkStroke from "@exact/ink"
+
+component App:
+  state lines: InkStroke[] = []
+  state undo = 0
+  action save(drawing: InkDrawing):
+    lines = drawing.strokes
+  action removeLast:
+    undo = undo + 1
+  view:
+    column:
+      ink-canvas width=300 height=200 strokes=lines strokeEnded=save edited=save undoVersion=undo
+      button "Undo" press=removeLast
+```
+
+Bind `strokes` to app state so a new view restores the drawing. Each stroke
+stores its `tool` (pen, marker or pencil), `color` (#RRGGBB), `width` in logical
+points or CSS pixels and an array of `points`. Each point has `x` and `y` from
+0 to 1 measured from the top left. Sampling and brush texture vary by device.
+
+Set `inkColor`, `inkWidth` and `tool` for the next stroke. The default is a
+black pen of width 3. Set `drawingPolicy="pencilOnly"` to require a stylus.
+The default is `anyInput`. `strokeBegan` reports the previous count.
+`strokeEnded` returns the whole drawing with its new `count`.
+
+Increment `undoVersion`, `clearVersion` or `recolorVersion` to remove
+the last stroke, erase all strokes or apply `inkColor` to every stroke.
+The view applies changed versions in order (clear, undo, recolor) and sends
+one `edited` event. Save its drawing in app state.
+The view applies edits to the latest drawing even if the app is still
+saving a stroke. It skips strokes without points and uses black for invalid colors.
+A new view takes the current versions without repeating an edit.
 
 ### `@exact/pencil`
 

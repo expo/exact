@@ -2,7 +2,7 @@
 //! around a title, a title and value, or a column of one or two texts.
 
 use super::inputs::column_row;
-use super::{accessory, count, hidden, symbol};
+use super::{accessory, count, hidden, leading_symbol, symbol};
 use contract_syntax::{Expr, Node};
 
 /// A row's shown parts between a leading symbol and its trailing accessories.
@@ -19,7 +19,7 @@ pub(super) fn texts(cx: Option<&crate::cx::LowerCx>, children: &[Node]) -> Vec<N
             other => part(other),
         }
     }
-    let leading = |n: &Node| symbol(cx, n).is_some_and(|s| accessory(s).is_none());
+    let leading = |n: &Node| leading_symbol(cx, n);
     let trailing = |n: &Node| match n {
         Node::Element { tag, children, .. } => match tag.as_str() {
             "image" => symbol(cx, n).is_some_and(|s| accessory(s).is_some()),

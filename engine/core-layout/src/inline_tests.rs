@@ -1349,3 +1349,98 @@ fn grouped_section_fonts_keep_the_host_paragraph_with_an_inline_shaper() {
         }
     }
 }
+
+#[test]
+fn line_feed_certificate_is_specific_to_the_resolved_face() {
+    struct Host {
+        calls: Rc<core::cell::Cell<usize>>,
+        alternate_metrics: Rc<core::cell::Cell<bool>>,
+        face: u32,
+        inner: DeterministicShaper,
+    }
+    impl Shaper for Host {
+        fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
+            let mut run = self.inner.shape(req);
+            if &req.paragraph[req.target.clone()] == "\n" {
+                self.calls.set(self.calls.get() + 1);
+                match req.font.0 {
+                    2 => run.font = FontId(9).at_size(req.font.size()),
+                    3 => run.glyphs[0].advance = f32::NAN,
+                    _ => {}
+                }
+            }
+            run
+        }
+        fn metrics(&mut self, font: FontId) -> FontMetrics {
+            if font.0 == 9 {
+                self.alternate_metrics.set(true);
+            }
+            DeterministicShaper {
+                em: if font.0 == 9 { 32. } else { 16. },
+            }
+            .metrics(font)
+        }
+        fn fallback(
+            &mut self,
+            text: &str,
+            style: &FontStyle,
+            _: Lang,
+        ) -> Vec<(Range<usize>, FontId)> {
+            vec![(0..text.len(), FontId(self.face).at_size(style.size))]
+        }
+        fn word_boundaries(&mut self, _: &str, _: Lang) -> Option<Segmentation> {
+            None
+        }
+        fn capabilities(&self) -> ShaperCapabilities {
+            self.inner.capabilities()
+        }
+    }
+    let layout = |face, width, certified| {
+        let calls = Rc::new(core::cell::Cell::new(0));
+        let alternate_metrics = Rc::new(core::cell::Cell::new(false));
+        let shaper = Rc::new(RefCell::new(Host {
+            calls: calls.clone(),
+            alternate_metrics: alternate_metrics.clone(),
+            face,
+            inner: Default::default(),
+        }));
+        let driver = if certified {
+            driver_all_with_line_feed(shaper, |font| font.0 == 1)
+        } else {
+            driver_all_with_inline(shaper)
+        };
+        let mut session = exact_core::CoreSession::new(1);
+        session.set_layout_driver(Some(driver));
+        let space = Constraints::new(width * 64, 600 * 64);
+        let root = session
+            .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
+            .unwrap();
+        let id = label(
+            &mut session,
+            root,
+            "aa bb cc\r\n\nx\n",
+            [(StylePropId::WHITE_SPACE, StyleValue::Keyword(1))],
+        );
+        let wire = session.glyph_lines(id).unwrap();
+        let reader = session.reader();
+        let height = (0..)
+            .map_while(|at| reader.node_at(at))
+            .find(|n| n.id == id)
+            .unwrap()
+            .layout
+            .unwrap()
+            .rect
+            .height;
+        assert_eq!(alternate_metrics.get(), face == 2);
+        (calls.get(), height, wire)
+    };
+    for width in [48, 240] {
+        for face in [1, 2, 3] {
+            let (calls, height, wire) = layout(face, width, false);
+            assert!(calls > 0);
+            let expected = if face == 1 { 0 } else { calls };
+            assert_eq!(layout(face, width, true), (expected, height, wire));
+        }
+    }
+    assert!(layout(1, 48, true).1 > layout(1, 240, true).1);
+}
