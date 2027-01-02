@@ -58,6 +58,21 @@ pub(super) fn lazy() -> String {
     replace(&root_state(), &[(back, &format!("{parts}{back}"))])
 }
 
+/// Stock opens the field and the product read. If only stock arrives, the launch script
+/// has no request of its own to wake the page.
+pub(super) fn lazy_controls() -> String {
+    replace(
+        &drafts(&lazy(), ""),
+        &[
+            (
+                "product(route.params.id) when open",
+                "product(route.params.id) when open && shelf.left == 3",
+            ),
+            (r#"if item.name != "":"#, "if shelf.left == 3:"),
+        ],
+    )
+}
+
 pub(super) fn parts(indent: &str) -> String {
     let part = |i| {
         format!("{indent}column gap=4:\n{indent}  text \"Part {i}\" font-size={}\n{indent}  text item.name\n", 12 + i % 5)

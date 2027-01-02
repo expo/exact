@@ -9,7 +9,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
-const paused = kind => ['shell-forms', 'controls', 'lazy-controls', 'shared-edits', 'stored', 'waiting', 'waiting-large', 'waiting-rows', 'pending', 'disabled'].includes(kind);
+const paused = kind => ['shell-forms', 'shell-waiting', 'controls', 'lazy-controls', 'shared-edits', 'stored', 'waiting', 'waiting-large', 'waiting-rows', 'pending', 'disabled'].includes(kind);
 let pause, stream, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
@@ -160,6 +160,14 @@ test('a deferred script keeps an edit on a field added by the answer', () => vis
   resume();
   await reads('draft', 'ab/');
 }, {session: 'lazy-controls'}));
+
+test('a deferred page with a draft fetches a missing answer without input', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Draft').waitFor();
+  assert.equal(await page.getByTestId('name').textContent(), '');
+  resume();
+  await reads('name', 'Lamp 7');
+  assert.deepEqual(asked, ['/api/product/7']);
+}, {session: 'lazy-controls', page: 'long'}), 30000);
 
 test('a pending branch keeps an early edit in a sibling field', () => visit(async (page, reads, resume) => {
   const note = page.getByLabel('Note');
@@ -315,6 +323,21 @@ for (const [session, read] of [['waiting', 'a read that is off'], ['waiting-larg
     assert.equal(await page.getByText('Ready').count(), 1);
     assert.equal(await field.inputValue(), 'written');
   }, {session}), 30000);
+
+test('a client shell keeps an early draft when it refuses answers for another address', () => visit(async (page, reads, resume) => {
+  const field = page.getByLabel('Draft');
+  await field.fill('written');
+  resume();
+  await page.getByText('Ready').waitFor();
+  assert.equal(await field.inputValue(), 'written');
+}, {
+  session: 'shell-waiting', address: '/', page: 'fallback',
+  seed: html => {
+    const answered = readFileSync(join(work, 'shell-waiting-answered.html'), 'utf8');
+    const [answers] = answered.match(/<script type="application\/json" data-exact-answers[^]*?<\/script>/);
+    return html.replace('</main>', () => '</main>' + answers);
+  },
+}), 30000);
 
 async function opens(page, reads) {
   assert.deepEqual(asked, [], 'the browser asks for nothing it was sent');

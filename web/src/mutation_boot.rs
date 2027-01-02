@@ -464,3 +464,27 @@ fn waiting_label(plan: &Plan, region: &exact_plan::RegionsRow) -> bool {
                 .is_some_and(|op| op.op == Opcode::PendingResource)
                 && second.node_type == NodeType::Control as u8)
 }
+
+#[test]
+fn a_closed_read_in_each_row_needs_no_pending_mark() {
+    let compiled = contract::compile(
+        r#"source read(id: number) -> number[]:
+  url "https://rows.example/list/{id}"
+component App:
+  view:
+    main:
+      for id in [1, 2] key=id:
+        Result(id=id)
+component Result(id: number):
+  resource items = read(id) when false as shape number[]
+  view:
+    column:
+      if !pending(items):
+        text "Ready"
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    assert_eq!(pending_placement(&plan, true), BTreeSet::from([0]));
+    assert!(pending_reads(&plan, false).is_empty());
+}
