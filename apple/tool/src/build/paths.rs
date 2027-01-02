@@ -62,6 +62,10 @@ const SDK_SOURCES: [(&str, (u32, u32)); 9] = [
     ("tool/tests/navigation/WalkSheet", (27, 0)),
 ];
 
+pub(super) fn tab_group_header(sdk: &str) -> PathBuf {
+    Path::new(sdk).join("System/Library/Frameworks/UIKit.framework/Headers/UITabGroup.h")
+}
+
 pub(super) fn sdk_readers(
     hooks: &mut swift_hooks::SwiftHooks,
     sources: &mut Vec<PathBuf>,
@@ -74,8 +78,7 @@ pub(super) fn sdk_readers(
             .iter()
             .any(|p| p.ends_with("tabs/SidebarSections.swift"))
     {
-        let header =
-            Path::new(sdk).join("System/Library/Frameworks/UIKit.framework/Headers/UITabGroup.h");
+        let header = tab_group_header(sdk);
         let declarations = fs::read_to_string(&header)
             .map_err(|e| Failure::Environment(format!("{}: {e}", header.display())))?;
         sources.swift(
