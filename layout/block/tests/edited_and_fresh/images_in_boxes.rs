@@ -140,3 +140,119 @@ fn a_grid_of_photos_costs_what_one_of_plain_boxes_does() {
     });
     assert_eq!([&work[1], &work[2]], [&work[0]; 2]);
 }
+
+/// A square tile that is a flex container around an image. Padding above or below counts for its
+/// content width through the ratio, whichever path answers after an edit.
+#[test]
+fn padding_that_the_ratio_of_a_tile_takes_in_counts_for_its_width() {
+    let photo = |mut s: BoxStyle, width, height| {
+        s.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        Node(s, loaded(width, height), vec![])
+    };
+    let all = LengthValue::Percent(1.);
+    for (above, left) in [
+        (LengthValue::Percent(0.3), px(6.)),
+        (px(18.), px(6.)),
+        (px(6.), px(18.)),
+    ] {
+        let mut tile = flex(FlexDirection::Row);
+        tile.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        tile.box_sizing = BoxSizing::BorderBox;
+        (tile.padding[0], tile.padding[3]) = (above, left);
+        let plain = photo(style(Display::Block), 6, 2);
+        let tiles = vec![
+            node(flex(FlexDirection::Row), vec![plain]),
+            node(tile, vec![photo(sized(all, all), 4, 2)]),
+        ];
+        let mut photos = style(Display::Grid);
+        photos.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Start);
+        let mut square = photos.clone();
+        square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        let root = block(vec![node(
+            style(Display::Grid),
+            vec![node(photos.clone(), tiles)],
+        )]);
+        let square = || Edit::Style(2, square.clone());
+        for edits in [
+            vec![square(), Edit::Window(150)],
+            vec![Edit::Window(150), square()],
+            vec![Edit::AtOnce(vec![square(), Edit::Window(150)])],
+            vec![square(), Edit::Style(2, photos.clone()), Edit::Window(150)],
+        ] {
+            assert_fresh(root.clone(), &edits);
+        }
+    }
+}
+
+/// Padding and a border cost a square tile nothing, in its first layout and in edits of its content.
+#[test]
+fn a_tile_with_padding_costs_what_one_without_does() {
+    let content = |height| sized(px(20.), px(height));
+    for tile in [style(Display::Block), flex(FlexDirection::Column)] {
+        let work = [
+            None,
+            Some(BoxSizing::BorderBox),
+            Some(BoxSizing::ContentBox),
+        ]
+        .map(|edges| {
+            let mut tile = tile.clone();
+            tile.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            if let Some(sizing) = edges {
+                (tile.box_sizing, tile.padding) = (sizing, [px(8.); 4]);
+                tile.border.top = units(1);
+                tile.border.left = units(1);
+            }
+            let mut photos = style(Display::Grid);
+            photos.grid.columns = vec![GridTrackSize::Fr(1.); 3];
+            let tiles = (0..24).map(|_| node(tile.clone(), vec![node(content(20.), vec![])]));
+            let root = block(vec![node(photos, tiles.collect())]);
+            let edits = [30., 12.].map(|height| Edit::Style(3, content(height)));
+            let [work, _] = assert_fresh(root, &edits);
+            work
+        });
+        assert_eq!([&work[1], &work[2]], [&work[0]; 2]);
+    }
+}
+
+/// In columns that take no size from them, tiles with percentages in them cost what boxes of a given
+/// height do, also where one is higher, or where the rows are higher than their grid.
+#[test]
+fn a_higher_tile_costs_little_in_columns_that_take_no_size_from_it() {
+    let zero = GridTrackSize::Length(px(0.));
+    let share = GridTrackSize::MinMax(Box::new((zero, GridTrackSize::Fr(1.))));
+    let content = |height| sized(px(20.), px(height));
+    let half = || sized(LengthValue::Percent(0.5), LengthValue::Percent(0.5));
+    for tile in [style(Display::Block), flex(FlexDirection::Row)] {
+        for (ratio, first, height) in [
+            (2., 20., LengthValue::Auto),
+            (2., 130., LengthValue::Auto),
+            (1., 130., LengthValue::Auto),
+            (2., 20., px(200.)),
+        ] {
+            let work = |given: bool| {
+                let mut tile = tile.clone();
+                if given {
+                    tile.size[1] = px(100. / ratio);
+                } else {
+                    tile.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+                }
+                let mut photos = sized(LengthValue::Auto, height);
+                photos.display = Display::Grid;
+                photos.grid.columns = vec![share.clone(); 3];
+                let tiles = (0..24).map(|i| {
+                    let height = if i == 0 { first } else { 20. };
+                    let kids = vec![node(half(), vec![]), node(content(height), vec![])];
+                    node(tile.clone(), kids)
+                });
+                let root = block(vec![node(photos, tiles.collect())]);
+                let [work, _] = assert_fresh(root, &[Edit::Style(4, content(150.))]);
+                work
+            };
+            let (tiles, boxes) = (work(false), work(true));
+            assert!(tiles[0] <= boxes[0] + 24, "{tiles:?} beside {boxes:?}");
+            assert!(tiles[1] <= tiles[0], "{tiles:?}");
+        }
+    }
+}

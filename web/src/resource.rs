@@ -390,7 +390,9 @@ impl<'a> NodeContext<'a> {
         let demand = &ink_reach[id];
         let has_color = mode::style(plan, &node, StyleId::TextColor)
             .is_some_and(|b| crate::projection::nodes::keep_style(tag, b.id, b.written));
-        let implied = demand.reads && !has_color;
+        // The page's sheet colors a header action that has no color of its own.
+        let reads = demand.reads && (has_color || !props::bar_action(plan, id));
+        let implied = reads && !has_color;
         let inherits = crate::projection::nodes::inherits_ink(plan, id, &node, tag);
         let fallback = if pressable || inherits {
             "unset"
@@ -407,7 +409,7 @@ impl<'a> NodeContext<'a> {
                 &reset
             });
         }
-        if demand.pin {
+        if reads && demand.pin {
             attrs.push(format!("'data-exact-ink':{}", quote(fallback)));
             base.push_str(&mode::boundary_ink(plan, &tuples, ink, fallback, census));
         } else if implied {
@@ -441,6 +443,14 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if tag == "dialog"
+            && crate::projection::styles::alert_inherits_scheme(plan, node_site) == Some(true)
+        {
+            attrs.push("'data-exact-inherit':''".into());
+        }
+        if tag == "button" && crate::press_keys::alert_default(plan, node_site) {
+            attrs.push("'data-exact-default':''".into());
+        }
         if plan.marked_scroller(node_site) {
             attrs.push("'data-exact-scroll':''".into());
         }
@@ -763,6 +773,9 @@ impl<'a> NodeContext<'a> {
         let control = crate::control::row_kind(plan, id, &node);
         if crate::control::readonly(plan, id, &node) {
             attrs.push("readonly:''".into());
+        }
+        if props::switches(plan, id) {
+            attrs.push("switch:''".into());
         }
         let crate::bindings::styles::Parts {
             static_css: styles,
@@ -1091,8 +1104,8 @@ impl<'a> NodeContext<'a> {
                         children
                     };
                     // The port can read state that none of its rows read. A supplied loop
-                    // already keeps its rows at the call.
-                    let own_rows = window.is_some_and(|w| w.measured)
+                    // already keeps its rows at the call. A role that changes needs a new array.
+                    let own_rows = window.is_some_and(|w| w.measured && !w.project_sections)
                         && plan.slots_at(Some(node_id), node.arm).next().is_none()
                         && crate::plan::bindings(plan, &node)
                             .any(|b| active::depends(plan, b.expr));

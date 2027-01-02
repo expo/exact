@@ -31,10 +31,12 @@ pub(crate) struct Window {
     /// The keys of a listbox reach options outside the window.
     options: bool,
     pub pitch: f64,
+    height_field: Option<u32>,
     pub section_spacing: Option<(f64, f64)>,
     /// Set where a section label chooses the margin next to it.
     pub section_gap: Option<SectionGap>,
-    project_sections: bool,
+    /// Its changing role is projected into the rows that the array yields.
+    pub project_sections: bool,
     pub port: Option<f64>,
     pub document: bool,
     /// The rows follow each other from left to right.
@@ -131,6 +133,9 @@ impl Window {
         };
         if let Some(local) = crate::local_collection::row(plan, self.row_root) {
             fields.push_str(&local);
+        }
+        if let Some(field) = self.height_field {
+            fields.push_str(&format!(",windowHeightField:{field}"));
         }
         match self.widget {
             Some(Widget::Set) => fields.push_str(",windowWidget:'set'"),
@@ -555,6 +560,17 @@ fn admit(
     let fragments = fragment_children || row_id(&row, 0);
     patch_items |= !regions.is_empty();
     let (lazy, item_only_key) = lazy::classify(plan, arm, &row, root, region, fragments);
+    let height_field = (variable
+        && lazy
+        && item_only_key
+        && !sectioned
+        && !across
+        && !snaps
+        && estimate.is_none()
+        && (!any_style(&row, &edges) || one_of(&row, BoxSizing, &["border-box"]))
+        && crate::derive::page_view(plan, region.subject).is_none())
+    .then(|| lazy::height_field(plan, &row))
+    .flatten();
     // A browser follows the element it stopped at, so that element keeps its item.
     let recycle = lazy && patch_items && !special && snap.is_none();
     let image = |node: &NodesRow, _| lazy::image(plan, node);
@@ -623,6 +639,7 @@ fn admit(
         widget,
         options,
         pitch,
+        height_field,
         section_spacing,
         section_gap,
         project_sections: lazy
@@ -1393,6 +1410,7 @@ window_flags! {
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
     row_content => window.row_content(),
+    height_field => window.height_field.is_some(),
     glides => window.glides,
     goals => window.goals,
     fragment_children => window.fragment_children,
