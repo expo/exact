@@ -53,10 +53,18 @@ fn a_refusal_names_the_place_that_is_wrong() {
         let refused = refusal(APP, expression);
         assert!(refused.starts_with(place), "{expression:?}: {refused}");
     }
-    for expression in ["none", "[]", "none == none", "[] == []"] {
+    for expression in ["none", "[]"] {
         let message = refusal(APP, expression);
         assert!(
             message.contains(expression) && !message.contains("sessionWaitObservation"),
+            "{message}"
+        );
+    }
+    for expression in ["none == none", "[] == []"] {
+        let message = refusal(APP, expression);
+        assert!(
+            message.contains(&format!("left operand of `{expression}`"))
+                && !message.contains("sessionWaitObservation"),
             "{message}"
         );
     }

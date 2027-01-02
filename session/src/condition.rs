@@ -112,8 +112,17 @@ fn compile_checked(
         if let Some(part) = part {
             error.span = part.in_expression(expression, error.span);
             error.file = Some(Path::new(ARGUMENT).into());
-            for name in &names {
-                error.message = error.message.replace(name, expression);
+            for (name, role) in
+                names
+                    .iter()
+                    .zip(["", "the left operand of ", "the right operand of "])
+            {
+                if error.message.contains(name) {
+                    error.message = error
+                        .message
+                        .replace(&format!("`{name}`"), &format!("{role}`{expression}`"))
+                        .replace(name, expression);
+                }
             }
             return error.to_string();
         }
