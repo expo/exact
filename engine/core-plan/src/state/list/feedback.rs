@@ -75,7 +75,7 @@ impl<'a> From<&'a str> for ListName<'a> {
 }
 
 impl<'a> WindowReader<'a> {
-    pub(super) fn new(state: Option<&'a State>) -> Option<Self> {
+    pub(in crate::state) fn new(state: Option<&'a State>) -> Option<Self> {
         let region = state?.region.as_ref()?;
         if let Some(windows) = region.windows() {
             return Some(Self::Forest(windows));
@@ -174,9 +174,35 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// A list's scroll port as its window reads it: the rows follow each other along `height`,
     /// so a horizontal list has its sides turned.
     pub(super) fn list_port(&self, id: SlotId) -> Option<exact_core::layout_seam::ScrollPort> {
-        let port = self.core.scroll_port(id)?;
+        self.port_with_marks(id).map(|(port, _)| port)
+    }
+
+    fn port_with_marks(
+        &self,
+        id: SlotId,
+    ) -> Option<(exact_core::layout_seam::ScrollPort, [f32; 2])> {
+        let mut port = self.core.scroll_port(id)?;
+        let mut marks = [0.; 2];
         if !self.lists_across(id) {
-            return Some(port);
+            // Layout already counts both views in the scroll extent. The row
+            // index sees their frames as additional space outside the rows.
+            if let Some(list) = exact_core_regions::template::LIST_MARKS
+                .then(|| self.list(id))
+                .flatten()
+                .filter(|list| list.marks != [false; 2])
+            {
+                let order = self.reader().child_order(id);
+                let height = |i| self.core.reader_frame(order.get(i)?).map(|f| f[3]);
+                if list.marks[0] {
+                    marks[0] = height(0)?;
+                    port.padding[0] += marks[0];
+                }
+                if list.marks[1] {
+                    marks[1] = height(order.len().checked_sub(1)?)?;
+                    port.padding[2] += marks[1];
+                }
+            }
+            return Some((port, marks));
         }
         let [top, right, bottom, left] = port.padding;
         let (leading, trailing) = if self.strip_leftward(id) {
@@ -184,15 +210,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             (left, right)
         };
-        Some(exact_core::layout_seam::ScrollPort {
-            left: port.top,
-            top: port.left,
-            width: port.height,
-            height: port.width,
-            horizontal_maximum: port.maximum,
-            maximum: port.horizontal_maximum,
-            padding: [leading, bottom, trailing, top],
-        })
+        Some((
+            exact_core::layout_seam::ScrollPort {
+                left: port.top,
+                top: port.left,
+                width: port.height,
+                height: port.width,
+                horizontal_maximum: port.maximum,
+                maximum: port.horizontal_maximum,
+                padding: [leading, bottom, trailing, top],
+            },
+            marks,
+        ))
     }
 
     /// Whether the first item is at the right edge of a horizontal window.
@@ -337,9 +366,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.list(id).map(|list| list.anchor_shift)
     }
 
-    /// Seek a virtualized list window named by `id="list_id"` to the logical row matching `key`.
-    /// When multiple sibling or nested windows share `list_id`, resolves `(list_id, key)` together
-    /// before moving any window so an unrelated sibling is never scrolled or misrouted.
+    /// Place the window at the indexed start of the row, including its ordinary margin.
+    /// Resolve `(list_id, key)` together so windows that share the id keep their position
+    /// when the key belongs to a different window.
     pub fn seek_window_by_id(&mut self, list_id: &str, key: &Value) -> Result<bool, ActionError> {
         Ok(self
             .seek_row(
@@ -347,7 +376,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 key,
                 ["start"; 2],
                 None,
-                None,
+                Some(0.),
                 Seek::Prepared,
             )?
             .is_some())
@@ -392,7 +421,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         key: &Value,
         outer: Option<&Value>,
     ) -> Option<(SlotId, [f64; 2], [f64; 2])> {
-        let (slot, list, pos, inside) = self.locate_row(name, key, outer)?;
+        let (slot, _, pos, inside) = self.locate_row(name, key, outer)?;
+        self.edges_at(slot, pos, inside)
+    }
+
+    /// The same for the row that holds an item of a listbox or a tree.
+    pub fn choice_edges(&self, item: SlotId) -> Option<(SlotId, [f64; 2], [f64; 2])> {
+        let (slot, pos) = self.choice_row(item)?;
+        self.edges_at(slot, pos, None)
+    }
+
+    fn edges_at(
+        &self,
+        slot: SlotId,
+        pos: usize,
+        inside: Option<(section::Place, section::Section)>,
+    ) -> Option<(SlotId, [f64; 2], [f64; 2])> {
+        let list = self.list(slot)?;
         let index = list.index.borrow();
         let place = inside.as_ref().map(|(at, _)| *at);
         let within = inside.as_ref().map(|(at, section)| (*at, section));
@@ -548,9 +593,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let Some(list) = self.list(slot) else {
             return Ok(None);
         };
-        // Whoever moves the window without a host aligns the row at its start.
-        let raw = force && !matches!(block, "center" | "end" | "nearest");
-        let offset = offset.or(raw.then_some(0.));
         let nearest = !force && offset.is_none() && block == "nearest";
         let start = self.clip_start(list);
         let mounted = |session: &Self| session.row_slot(slot, pos, inside);
@@ -916,8 +958,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .ok_or_else(|| fault(CoreFault::StaleSlot))?;
         let handles_start = self.handler(id, EventKind::Reachstart).is_some();
         let handles_end = self.handler(id, EventKind::Reachend).is_some();
-        let port = self
-            .list_port(id)
+        let (port, marks) = self
+            .port_with_marks(id)
             .ok_or_else(|| fault(CoreFault::InvalidPlan))?;
         let (height, width) = (f64::from(port.height), row_width(&port));
         let leading = f64::from(port.padding[0]);
@@ -1299,7 +1341,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     };
                     let stands = report && confirmed && step == 0. && list.stands_as(old);
                     let handles = (handles_start, handles_end);
-                    let feedback = list.feedback(height, before, stands, bands, handles)?;
+                    let feedback = list.feedback(height, before, stands, bands, handles, marks)?;
                     let mut journal = core::mem::take(&mut image.turn.journal);
                     if let Some(columns) = state.columns::<SELECT>() {
                         (columns.store.lines)(turn, &mut journal);

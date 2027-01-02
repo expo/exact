@@ -12,7 +12,7 @@ pub const SOCKETS: &str = "+sockets";
 
 pub const SOCKETS_REPAIR: &str = "This presenter was built without WebSocket streams. Install it again with the `socket-streams` Cargo feature.";
 
-const REFUSAL: &str = "This Linux window reads no stream. An app reads none with sample rows, a collection without an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. Leave one of them out on Linux, or remove event_streams.";
+const REFUSAL: &str = "This Linux window reads no stream. An app reads none with sample rows, a collection without an account, Rust packages or queries, live activities, build facts, signed updates without `dataActor` or compiled app code, server regions or a game. Leave one of them out on Linux, or remove event_streams.";
 
 /// The declared resources, one on each line. A resource that reads a WebSocket has ` socket` after
 /// its name, as in the rows that the build puts in place of these.
@@ -96,7 +96,7 @@ pub fn declared_url(streams: &str, plan: &Plan, request: &FetchesRow) -> bool {
     let socket = source.is_some_and(|source| opens(streams, plan, plan.str(source.name)));
     match socket {
         true => super::socket_url(url),
-        false => super::read_url(url),
+        false => super::request_url(plan, request),
     }
 }
 

@@ -46,6 +46,32 @@ fn measured<const GRID: bool>(flex: Option<SolverFactory>) -> CoreLayoutDriver {
     CoreLayoutDriver::new(registry::<false, GRID>(flex))
 }
 
+/// An inline flex box participates in a line even when the host measures all text.
+pub fn driver_inline_flex<const COLUMNS: bool, const GRID: bool>() -> Box<dyn LayoutDriver> {
+    Box::new(inspectable_inline_driver::<COLUMNS, GRID>())
+}
+
+/// `driver_inline_flex` as its concrete type for inspecting driver tables.
+pub fn inspectable_inline_driver<const COLUMNS: bool, const GRID: bool>() -> CoreLayoutDriver {
+    let flex = if COLUMNS {
+        FlexMode::Full
+    } else {
+        FlexMode::Rows
+    };
+    let mut reg = registry::<true, GRID>(flex.factory(true));
+    reg.block = |_, kind| {
+        Ok(Box::new(
+            exact_layout_block::BlockFrame::new(kind).with_block_alignment(),
+        ))
+    };
+    // Only the line strut needs metrics here. The host measures the words inside each box.
+    let mut driver = CoreLayoutDriver::new(reg);
+    driver
+        .job
+        .set_shaper(Some(Box::new(DeterministicShaper::default())));
+    driver
+}
+
 /// Resolve the solver's margins after viewport units, host insets and CSS math have settled.
 pub fn root_margins(
     driver: &dyn LayoutDriver,
@@ -76,6 +102,39 @@ pub fn refresh_fonts(driver: &mut dyn LayoutDriver) -> Result<(), CoreFault> {
         .ok_or(CoreFault::InvalidPlan)?;
     layout.refresh_text_leaves::<true>();
     layout.restyle_lines();
+    Ok(())
+}
+
+/// Invalidate only the offers that depended on a changed platform trait.
+#[cfg(exact_native_measure)]
+pub fn refresh_native_views(driver: &mut dyn LayoutDriver) -> Result<(), CoreFault> {
+    let layout = (driver as &mut dyn core::any::Any)
+        .downcast_mut::<CoreLayoutDriver>()
+        .ok_or(CoreFault::InvalidPlan)?;
+    let dirty: alloc::vec::Vec<_> = {
+        let source = layout.measurer.borrow();
+        let measure = source
+            .native_measure
+            .as_ref()
+            .ok_or(CoreFault::InvalidPlan)?;
+        let destination = measure.destination.borrow();
+        let host = destination.as_ref().ok_or(CoreFault::InvalidPlan)?;
+        layout
+            .nodes
+            .iter()
+            .filter_map(|(_, meta)| {
+                if meta.kind != LayoutKind::NativeView {
+                    return None;
+                }
+                let key = meta.key?;
+                let id = *layout.key_to_slot.find(&key)?;
+                host.changed(id).then_some((id, key))
+            })
+            .collect()
+    };
+    for (id, key) in dirty {
+        layout.refresh_leaf(id, key);
+    }
     Ok(())
 }
 

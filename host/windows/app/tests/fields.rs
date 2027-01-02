@@ -10,6 +10,8 @@ use exact_windows_editor::{AfterReplacement, Document};
 
 #[path = "fields/hearing.rs"]
 mod hearing;
+#[path = "fields/hints.rs"]
+mod hints;
 #[path = "fields/locking.rs"]
 mod locking;
 #[path = "fields/pasting.rs"]
@@ -188,38 +190,6 @@ fn seeded_each_field_keeps_its_own_text_while_the_focus_moves() {
     assert_eq!(window.text("b"), "literal?");
     assert_eq!(window.text("c"), "狐");
     assert_eq!(window.display.host.text("left").unwrap(), "1");
-}
-
-#[test]
-fn the_editor_gets_the_size_of_the_hint_beside_its_own() {
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("app.contract");
-    for (tag, several, height) in [
-        ("input", false, None),
-        ("textarea", true, None),
-        // The hint keeps the line height of a Markdown field.
-        ("textarea markup=\"markdown\"", true, Some(2.1 * 22.)),
-    ] {
-        let source = THREE.replace(
-            r#"input testId="c" aria-label="C" placeholder="Hint" width=200 height=32"#,
-            &format!("{tag} testId=\"c\" aria-label=\"C\" placeholder=\"Hint\" font-size=22 width=200 height=32:\n        ::placeholder:\n          font-size=16"),
-        );
-        std::fs::write(&path, source).unwrap();
-        let compiled = contract::compile_path_ported_for_target(&path, "windows");
-        let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
-            panic!("{tag} does not compile for Windows");
-        };
-        exact_windows_api::admit(&plan, &Default::default()).unwrap();
-        let display = Display::with_calls(plan, Page, (300, 200), 96, || {}).unwrap();
-        let mut window = Window::of(display);
-        window.click("c");
-        let active = window.active();
-        assert_eq!(active.face.placeholder.unwrap().size, Some(16));
-        assert_eq!((active.style.size, active.face.multiline), (22., several));
-        assert_eq!(active.style.line_height, height, "{tag}");
-        window.click("a");
-        assert_eq!(window.active().style.size, 16.);
-    }
 }
 
 #[test]
@@ -1406,4 +1376,46 @@ fn markdown_commands_use_the_same_source_ranges_as_linux() {
             "{name} on {before}"
         );
     }
+}
+
+/// The window repeats a press in the editor that it opens for it, and no other press.
+#[test]
+fn a_field_knows_the_press_that_was_on_it() {
+    let mut window = Window::open(
+        r#"component App:
+  state low = false
+  action ask:
+    focus("name")
+  action drop(key: string):
+    low = !low
+  action back(key: string):
+    focus("name")
+  view:
+    column width=300:
+      box height=(low ? 32 : 0)
+      input id="name" testId="name" keydown=drop aria-label="Name" width=200 height=32
+      button "Ask" testId="ask" press=ask height=32
+      input testId="other" keydown=back aria-label="Other" width=200 height=32
+"#,
+    );
+    let at = window.place("name");
+    window.click("name");
+    assert_eq!(window.active().pressed, Some(at));
+    // The button gives the field the focus, and the field then moves to where the button was.
+    let at = window.place("ask");
+    window.click("ask");
+    assert_eq!(window.active().pressed, None);
+    window.key("ArrowDown");
+    window.send(Input::Expose);
+    assert!(window.active().outer.contains(at.0, at.1));
+    assert_eq!(window.active().pressed, None);
+    // The editor has a press of its own there already, which it must not repeat.
+    window.send(Input::FieldDown(at.0, at.1, Held::default()));
+    assert_eq!(window.active().pressed, None);
+    // The other field had the press. Its key gives this one the focus.
+    window.click("other");
+    assert!(window.active().pressed.is_some());
+    window.key("ArrowDown");
+    assert_eq!(window.active().face.field.node, window.node("name"));
+    assert_eq!(window.active().pressed, None);
 }

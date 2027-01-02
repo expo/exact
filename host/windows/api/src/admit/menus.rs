@@ -1,7 +1,8 @@
 //! The menus that buttons open (LLP 1271.005 D7 and D13).
 use super::{literal, Report};
 use exact_core_plan::{
-    native_tables::is_popover_show_action, node_bindings, AdmissionSite, BindingKey,
+    native_tables::{is_popover_hide_action, is_popover_show_action},
+    node_bindings, AdmissionSite, BindingKey,
 };
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_plan_analysis::arguments::popover_commands;
@@ -32,10 +33,12 @@ pub(super) struct Menus<'a> {
     page: BTreeSet<&'a str>,
     /// A menu row names this submenu.
     submenus: BTreeSet<&'a str>,
-    /// An opener in the page or an action computes the name, as each row of a list does.
+    /// An opener in the page computes the name, as each row of a list does.
     computed: bool,
     /// The menus and panels that buttons on the page and actions can open.
     roots: BTreeSet<NodesId>,
+    /// Whether an action opens a popover by a computed name.
+    commanded: bool,
 }
 
 fn bound(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
@@ -43,7 +46,7 @@ fn bound(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
 }
 
 fn hides(plan: &Plan, node: &NodesRow) -> bool {
-    literal(plan, node, PropId::Popovertargetaction) == Some("hide")
+    literal(plan, node, PropId::Popovertargetaction).is_some_and(is_popover_hide_action)
 }
 
 fn button(plan: &Plan, node: &NodesRow) -> bool {
@@ -105,7 +108,7 @@ impl<'a> Menus<'a> {
         for command in popover_commands(plan).iter().filter(|c| !c.hides) {
             match command.target {
                 Some(id) => drop(menus.page.insert(id)),
-                None => menus.computed = true,
+                None => menus.commanded = true,
             }
         }
         for (index, node) in plan.nodes.iter().enumerate() {
@@ -130,8 +133,13 @@ impl<'a> Menus<'a> {
         self.roots.contains(&root)
     }
 
-    /// Whether a button opens the menu of this element.
+    /// Whether a button or an action opens the popover of this element.
     fn opens(&self, plan: &Plan, node: &NodesRow) -> bool {
+        self.names(plan, node) || self.commanded && bound(plan, node, PropId::Id)
+    }
+
+    /// The same without the computed names in actions, which open no hint.
+    fn names(&self, plan: &Plan, node: &NodesRow) -> bool {
         match literal(plan, node, PropId::Id) {
             Some(id) => {
                 self.icons.contains(id)
@@ -212,8 +220,41 @@ impl Report<'_> {
                 self.refuse(TARGET.into(), None);
             } else if command.source.is_some_and(|id| !has(id)) {
                 self.refuse(SOURCE.into(), None);
+            } else if command.range && !self.plain_fields(command.source) {
+                self.refuse(RANGE_OF_SOURCE.into(), None);
             }
         }
+    }
+
+    /// Whether each element with this `id` is a field whose text a popover can point at. An
+    /// element whose `id` is computed can have it too. The window opens nothing at one that is no
+    /// field, but it cannot tell a search field from a plain one.
+    fn plain_fields(&self, source: Option<&str>) -> bool {
+        let plan = self.plan;
+        let plain = |node: &NodesRow| {
+            // A `color` input is a button here.
+            exact_core_plan::hears_paste(plan, node)
+                && !exact_core_plan::color_input(plan, node)
+                && !bound(plan, node, PropId::Atoms)
+                && matches!(
+                    (
+                        bound(plan, node, PropId::Markup),
+                        literal(plan, node, PropId::Markup)
+                    ),
+                    (false, _) | (_, Some("none"))
+                )
+        };
+        let own = |node: &NodesRow| literal(plan, node, PropId::Id);
+        let mut found = false;
+        plan.nodes.iter().all(|node| {
+            let named = own(&node).is_some();
+            if !bound(plan, &node, PropId::Id) || named && own(&node) != source {
+                return true;
+            }
+            let plain = plain(&node);
+            found |= plain;
+            plain || !named && node.node_type != NodeType::TextInput as u8
+        }) && found
     }
 
     /// Check one of [`MENU`].
@@ -245,7 +286,7 @@ impl Report<'_> {
             let opens = menus.opens(plan, node)
                 || text(PropId::SemanticTag) == Some("dialog") && bound(plan, node, PropId::Id);
             match () {
-                _ if tip && !menus.opens(plan, node) => None,
+                _ if tip && !menus.names(plan, node) => None,
                 _ if shared(id) => Some(SHARED),
                 _ if nested && !submenu => Some(NESTED),
                 _ if system && opens => None,
@@ -278,9 +319,14 @@ impl Report<'_> {
             let target = text(PropId::Popovertarget);
             let closes = hides(plan, node);
             let submenu = !closes && around(plan, node).any(|n| menu(plan, &n));
-            let show = text(PropId::Popovertargetaction).is_some_and(is_popover_show_action);
+            let opens = text(PropId::Popovertargetaction).is_some_and(|action| {
+                is_popover_show_action(action) || action.eq_ignore_ascii_case("toggle")
+            });
             let known = bound(plan, node, PropId::Popovertarget)
-                && menus.named(plan, target, submenu || show);
+                && match opens {
+                    true => menus.on_page(plan, target, false),
+                    false => menus.named(plan, target, submenu),
+                };
             let action = bound(plan, node, PropId::Popovertargetaction);
             if submenu
                 && !action
@@ -291,7 +337,7 @@ impl Report<'_> {
                 let works = if closes {
                     !icon
                 } else if action {
-                    show && !icon && !submenu && button(plan, node)
+                    opens && !icon && !submenu && button(plan, node)
                 } else {
                     icon || button(plan, node)
                 };
@@ -331,8 +377,8 @@ const TARGET: &str =
 const SOURCE: &str =
     "No element has the `id` that `source` names. Give the element beside which the popover opens that `id`.";
 
-pub(super) const RANGE_OF_SOURCE: &str =
-    "Windows does not open a popover at a range of a field's text. Remove `selectionStart` and `selectionEnd`, or pass `sourceRect` with a rectangle in the field.";
+const RANGE_OF_SOURCE: &str =
+    "On Windows, `selectionStart` and `selectionEnd` need the `id` of a plain text `input` or `textarea` as `source`. Remove them for a password or a search field, a field with `markup` or `atoms` and any other element, or pass `sourceRect` with a rectangle in it. If another such field has a computed `id`, give that field a constant one.";
 
 pub(super) const TOGGLE: &str =
     "Windows delivers `toggle` from a panel or a menu that the page opens. Remove it from a hint and the menu of a status icon.";

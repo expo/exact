@@ -39,9 +39,9 @@ pub(crate) use eligibility::{
 use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
-    beside_documents, every_page_lists, has_live_view, one_page, own_view, route_candidates,
-    route_selections, route_views, selection, skip_undrawn, unmatched_name_guard, LiveViews,
-    NameGuards,
+    beside_documents, document_selections, every_page_lists, has_live_view, may_present, one_page,
+    own_view, route_candidates, route_selections, route_views, selection, skip_undrawn,
+    unmatched_name_guard, LiveViews, NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -566,8 +566,10 @@ pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, 
     Ok(guarded_page(plan, runner)
         || !stack_views.is_empty()
         || needs_router(&selected, &timers, &stack_views)
-        || !scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?
-            .is_some_and(|js| js.is_empty()))
+        || !matches!(
+            scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?,
+            scalar::Activation::Static
+        ))
 }
 
 pub(crate) fn top(runner: &DevStyleSnapshot) -> Result<Value, String> {
@@ -974,6 +976,31 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
             }
         }
     }
+    codes
+}
+
+/// The code that decides what the page of `runner` shows. `navigationKey` shows nothing itself.
+pub(crate) fn shown_codes(plan: &Plan, runner: &DevStyleSnapshot) -> Vec<Code> {
+    let mut page = plan.selection();
+    page.facts.route_arms = Some(selection(plan, runner)).into();
+    let key = exact_kernel_style::PropId::NavigationKey as u16;
+    let nodes = page.nodes.iter().filter(|n| emitted_node(&page, n));
+    let mut codes: Vec<_> = nodes
+        .flat_map(|n| crate::plan::bindings(plan, &n))
+        .filter(|b| b.kind != exact_plan::BindingKind::Prop || b.id != key)
+        .map(|b| b.expr)
+        .collect();
+    let regions = plan.regions.iter();
+    codes.extend(
+        regions
+            .filter(|r| included(&page, r.parent, r.arm))
+            .flat_map(|r| [r.subject, r.key]),
+    );
+    let uses = plan.component_uses.iter();
+    codes.extend(
+        uses.filter(|u| included(&page, u.parent, u.arm))
+            .flat_map(|u| u.args.iter().map(|a| plan.arg(a).expr)),
+    );
     codes
 }
 

@@ -1,4 +1,7 @@
-use super::{link_product, Admission, AdmissionHost, Reach, StyleColumn, DYNAMIC_LITERAL_COLOURS};
+use super::{
+    link_product, Admission, AdmissionHost, Reach, StyleColumn, StyleReader,
+    DYNAMIC_LITERAL_COLOURS,
+};
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingsId, BindingsRow, NodesId, Plan};
@@ -279,7 +282,7 @@ pub fn linked_styles(p: &Plan) -> Option<String> {
         super::DYNAMIC,
         AdmissionHost::CURRENT,
         &mut Vec::new(),
-        |_, _, _| Some(()),
+        |_, _, _, _| Some(()),
     )
     .map(|(styles, _, _)| styles)
 }
@@ -302,26 +305,32 @@ fn reads_apple_length(plan: &Plan, binding: &BindingsRow, host: AdmissionHost) -
         .is_some_and(|d| update_literal(host)(plan, binding, &v) == Some(d))
 }
 
-pub fn each_uikit_style(p: &Plan, visit: &mut dyn FnMut(BindingsId, &str)) -> Result<(), String> {
+pub fn each_uikit_style(
+    p: &Plan,
+    visit: &mut dyn FnMut(BindingsId, &str, Option<StyleReader>),
+) -> Result<(), String> {
     each_apple_style(p, AdmissionHost::UIKit, visit)
 }
 
-/// An AppKit update only needs generated cases for values that the
-/// installed length reader cannot lower to the same declaration.
+/// A release with the full expression evaluator also links guard calls
+/// and the reader for literal lengths.
 pub fn each_appkit_style(
     p: &Plan,
-    lengths: bool,
+    any_expression: bool,
     visit: &mut dyn FnMut(BindingsId, &str),
 ) -> Result<(), String> {
     let mut last = None;
     let mut covered = false;
-    each_apple_style(p, AdmissionHost::AppKit, &mut |id, key| {
+    each_apple_style(p, AdmissionHost::AppKit, &mut |id, key, reader| {
         if last != Some(id) {
             last = Some(id);
-            covered = lengths && reads_apple_length(p, &p.binding(id), AdmissionHost::AppKit);
+            covered =
+                any_expression && reads_apple_length(p, &p.binding(id), AdmissionHost::AppKit);
         }
-        if !covered {
-            visit(id, key);
+        match reader {
+            None if covered => {}
+            Some(StyleReader::GuardCalls) if any_expression => {}
+            _ => visit(id, key),
         }
     })
 }
@@ -332,7 +341,7 @@ pub fn each_appkit_style(
 fn each_apple_style(
     p: &Plan,
     host: AdmissionHost,
-    visit: &mut dyn FnMut(BindingsId, &str),
+    visit: &mut dyn FnMut(BindingsId, &str, Option<StyleReader>),
 ) -> Result<(), String> {
     use super::{style::math, style_entries};
     let mut gaps = Vec::new();
@@ -352,7 +361,7 @@ fn each_apple_style(
         links,
         host,
         &mut gaps,
-        |index, case, math| {
+        |index, case, math, reader| {
             let id = BindingsId(index as u32);
             if let Some(source) = math {
                 let b = p.binding(id);
@@ -362,9 +371,9 @@ fn each_apple_style(
                 for op in ops {
                     key.push_str(&math::format_op(op));
                 }
-                visit(id, &key);
+                visit(id, &key, reader);
             } else {
-                visit(id, case);
+                visit(id, case, reader);
             }
             Some(())
         },
@@ -394,6 +403,7 @@ pub fn enable_plan_updates(links: &mut String) {
         FAMILY_HEADINGS,
         SWIPE_GROUPS,
         BOTTOM_BAR,
+        FENCED_SENDS,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
@@ -440,23 +450,16 @@ pub fn enable_plan_updates(links: &mut String) {
             links.insert_str(header(true).len(), marker);
         }
     }
-    // A replacement can introduce a table even without any style bindings.
-    use exact_core_layout::{solver_link, FlexMode};
+    if !links.contains(WITH_SERVERS) {
+        for link in ["REFUSAL_FIELDS", "FAILURE_RECORDS", "FETCHES"] {
+            let link = format!("exact_core_fetch::{link}");
+            *links = links.replace(&link, &format!("{WITH_SERVERS}({link})"));
+        }
+    }
     if links.contains(crate::layout::TEXT_DRIVER) {
         enable_text_updates(links);
     }
-    for flex in [FlexMode::Off, FlexMode::Rows, FlexMode::Full] {
-        for buttons in [false, true] {
-            for tier2 in [false, true] {
-                let old = solver_link(flex, false, buttons, tier2);
-                if links.contains(old) {
-                    *links = links
-                        .replace(old, solver_link(flex, true, buttons, tier2))
-                        .replace("grid: false", "grid: true");
-                }
-            }
-        }
-    }
+    crate::layout::enable_updates(links);
     shrink_text(links);
 }
 
@@ -1005,7 +1008,7 @@ impl ProductGaps {
     }
 }
 
-pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
+pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light"). Where the condition calls a function, give the condition a name in a `derive` and choose by that name."#;
 pub const ANDROID_FILTER_REPAIR: &str = "Android supports `filter` only on an `image`, as one `blur()` from 0px to 64px, written out or chosen between written values. An image of a symbol takes no filter. Move the blur to an image or omit `filter`.";
 pub const UIKIT_FILTER_REPAIR: &str = r#"UIKit supports one drop-shadow() or one blur() between 0px and 64px. To combine them or stack shadows, put the shadow on an element around it. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
 
@@ -1279,7 +1282,8 @@ pub fn paint_refusal(p: &Plan, gaps: &[PaintGap]) -> (String, &'static str) {
 #[path = "android_admission.rs"]
 mod android;
 pub use android::{
-    android_presenter_refusals, check_android_commands, check_android_source_plan, PresenterRefusal,
+    android_image_literals, android_presenter_refusals, check_android_commands,
+    check_android_source_plan, PresenterRefusal,
 };
 
 /// For a host that plays a transition and cannot skip it for one update.

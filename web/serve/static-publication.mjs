@@ -258,14 +258,15 @@ export function staticPublication(dist, {previewOrigin} = {}) {
   // The build records the policies of pages with server-driven views in a file of the site.
   const views = files.has('sdui-csp.json') ? viewPolicies(checked('sdui-csp.json')) : undefined;
   const policies = new Map(Object.entries(views ?? result.regions?.policies ?? reader ?? {}));
-  // The documents themselves run the module of gestures, the app's own Rust code and the sound mixer of a game.
-  const wasm = [...files.keys()].some(file => /^(?:motion\.[0-9a-f]{12}|assets\/app\.[0-9a-f]{12}|worlds\/[0-9a-f]{64}\/mixer)\.wasm$/.test(file));
+  // The documents themselves run the module of gestures, the app's compiled code and the sound mixer of a game.
+  const wasm = [...files.keys()].some(file => /^(?:motion\.[0-9a-f]{12}|assets\/app(?:-(?:rust|c|cpp|zig|laser|blood|swift|kotlin))?\.[0-9a-f]{12}|worlds\/[0-9a-f]{64}\/mixer)\.wasm$/.test(file));
   // The marker of a game whose build is not finished holds null. Its mixer can still be missing here.
   const unfinished = [...files.keys()].some(file => /^worlds\/ready\/[0-9a-f]{64}\.json$/.test(file) && JSON.parse(checked(file)) === null);
-  // A worker runs the module of a provider or of the app's sources, written in Rust.
-  const rust = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust)\.wasm$/.test(file));
+  // A worker started from text runs the module of a provider, of the app's sources or of a drawing.
+  const blobWasm = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust|drawers\/[A-Za-z0-9_-]{22}[0-9]+)\.wasm$/.test(file));
   const stateless = [...files.keys()].some(file => /^assets\/call\.[0-9a-f]{12}\.mjs$/.test(file));
-  const shape = policyShape(!!result.head_policies, !!views);
+  const head = !!(result.head_policies || result.web_previews);
+  const shape = policyShape(head, !!views);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {
     if (policies.has(file)) throw Error('Duplicate recorded policy for ' + file);
@@ -275,8 +276,16 @@ export function staticPublication(dist, {previewOrigin} = {}) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !shape.test(policy)
         || /; worker-src 'self'[ ;]/.test(policy) !== (!!worker && !plain.has(file) || localWorkers || stateless || ['exact-offline.js', 'exact-oauth-worker.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
         || (worker && loadsBlobs(policy))
-        || /; worker-src [^;]*blob:;/.test(policy) !== (rust || stateless)
-        || !(unfinished && !wasm) && policy.includes(" 'wasm-unsafe-eval'") !== (rust || wasm || readerWasm && !plain.has(file))) {
+        || /; worker-src [^;]*blob:;/.test(policy) !== (blobWasm || stateless)
+        || !(unfinished && !wasm) && policy.includes(" 'wasm-unsafe-eval'") !== (blobWasm || wasm || readerWasm && !plain.has(file))) {
+      if (blobWasm && typeof policy === 'string' &&
+          (!policy.includes(" 'wasm-unsafe-eval'") || !/; worker-src [^;]*blob:;/.test(policy)) &&
+          [...files.keys()].some(file => /^drawers\/[A-Za-z0-9_-]{22}[0-9]+\.wasm$/.test(file))) {
+        const rebuild = result.request_server
+          ? 'Repeat exact build web --release with --request-server and the original --public-source flags. Deploy both private files with the site and update the trusted SHA-256 pin.'
+          : 'Rebuild from the app directory with exact build web --release --out dist --json > dist.json';
+        throw Error('The recorded policy for ' + file + ' blocks web_drawers. ' + rebuild);
+      }
       throw Error('Invalid recorded policy for ' + file);
     }
   }
@@ -374,7 +383,7 @@ export function staticPublication(dist, {previewOrigin} = {}) {
       maps.pop();
     }
     const sharedBoot = scripts.some(({regionBoot}) => regionBoot);
-    if (!policy && (sharedBoot || maps.length || reader && all.length || result.head_policies && all.some(s => s.inHead))) {
+    if (!policy && (sharedBoot || maps.length || reader && all.length || head && all.some(s => s.inHead))) {
       throw Error('Missing recorded policy for ' + file);
     }
     if (policy) {
@@ -405,7 +414,7 @@ export function staticPublication(dist, {previewOrigin} = {}) {
         }
         inventoried(app.slice(1), source);
       }
-      if (prefix !== '/regions/' || (maps[0].inHead && result.head_policies
+      if (prefix !== '/regions/' || (maps[0].inHead && head
           ? !validSiteMap({...other, imports: site})
           : Object.keys(other).length || Object.keys(site).length)) {
         throw Error(source + ' has unsupported entries');

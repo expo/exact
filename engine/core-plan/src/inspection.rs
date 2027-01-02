@@ -45,7 +45,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             exact_core_dynamic,
             exact_mac_file_drops
         )),
-        _ => false,
+        AdmissionHost::Portable => links.windows_forms(),
+        #[cfg(any(not(exact_core_product), exact_android_placement))]
+        AdmissionHost::AndroidHybrid => false,
     };
     let controls = || SELECT & links.property_mask & CONTROLS != 0;
     let styled = SELECT & STYLE_MASK != 0;
@@ -117,7 +119,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         support(&mut a, false);
         return Ok(a);
     }
-    let parent = plan_checks::nodes_and_regions::<SELECT>(p, links, host, record);
+    let parent = plan_checks::nodes_and_regions::<SELECT>(p, links, host, &mut site, record);
     let rule_key = |kind: BindingKind, id: u16| (u128::from(kind as u8) << 16) | u128::from(id);
     let mut rules = KeyTable::<(String, Option<Lower>, usize, [u16; 4])>::new();
     use selected::{BindingPage, CheckedBinding};
@@ -1267,9 +1269,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 let display = b.id == StyleId::Display as u16;
                 let filter = SELECT & GUARD_CALLS != 0 && b.id == StyleId::Filter as u16;
                 // The block reader checks its own narrower set of root guards and theme names
-                // for a panel. A text takes any guard that its frame can read.
+                // for a panel. Other boxes must read the guard in their own frame.
                 if (display || filter)
-                    && (checked.block_choice.is_none() || n.node_type == NodeType::Text as u8)
+                    && (checked.block_choice.is_none() || n.node_type != NodeType::View as u8)
                     && ((checked.themed_display && in_region(n))
                         || !display_scope.is_some_and(|check| {
                             let key = (u128::from(filter) << 96)

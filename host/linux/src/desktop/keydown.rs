@@ -1,17 +1,9 @@
 //! A key waits for the app's decision off the GTK call stack.
 use super::*;
+pub(super) use crate::downs::{Down, Downs, Stroke};
 use futures_channel::oneshot;
 use glib::Propagation::{Proceed, Stop};
-use std::collections::{HashSet, VecDeque};
-
-#[derive(Clone)]
-pub(super) struct Stroke {
-    pub code: u32,
-    pub name: String,
-    pub held: crate::Held,
-    pub repeat: bool,
-    pub locks: u8,
-}
+use std::collections::HashSet;
 
 enum Heard {
     Press(gdk::Event, Owner, Stroke),
@@ -20,69 +12,6 @@ enum Heard {
 
 /// The visit, the node with the focus and a count of the moves of the focus.
 type Owner = (u64, Option<(u32, u32)>, u64);
-
-/// A key that is down, with the element that heard its press.
-pub(super) struct Down {
-    pub focus: Option<(u32, u32)>,
-    pub dialog: Option<(u32, u32)>,
-    pub stroke: Stroke,
-}
-
-/// The keys that the app heard and that are still down, in the order of their presses.
-#[derive(Default)]
-pub(super) struct Downs {
-    keys: VecDeque<Down>,
-}
-
-impl Downs {
-    /// A new page must not inherit releases from the previous visit.
-    pub fn clear(&mut self) {
-        self.keys.clear();
-    }
-
-    /// Only an admitted repeat can take the key from another element.
-    pub fn press(
-        &mut self,
-        focus: Option<(u32, u32)>,
-        dialog: Option<(u32, u32)>,
-        stroke: &Stroke,
-    ) -> Option<Action> {
-        if let Some(key) = self.keys.iter().find(|key| key.stroke.code == stroke.code) {
-            if key.focus != focus || key.dialog != dialog {
-                return self.release(stroke.clone());
-            }
-        } else {
-            self.keys.push_back(Down {
-                focus,
-                dialog,
-                stroke: stroke.clone(),
-            });
-        }
-        None
-    }
-
-    pub fn release(&mut self, mut stroke: Stroke) -> Option<Action> {
-        let at = self
-            .keys
-            .iter()
-            .position(|key| key.stroke.code == stroke.code)?;
-        let key = self.keys.remove(at)?;
-        if stroke.name.is_empty() {
-            stroke.name = key.stroke.name;
-        }
-        // The other key of a pair can still be down.
-        let still = self.keys.iter().any(|key| key.stroke.name == stroke.name);
-        stroke.turn(still);
-        Some(Action::Release(Down { stroke, ..key }))
-    }
-
-    pub fn leave(&mut self, locks: u8) -> Option<Action> {
-        let mut key = self.keys.pop_front()?;
-        key.stroke.held = crate::Held::default();
-        key.stroke.locks = locks;
-        Some(Action::Release(key))
-    }
-}
 
 impl Stroke {
     /// A key that types nothing by itself has no name.
@@ -102,17 +31,6 @@ impl Stroke {
             held: native::aim::held(key.modifier_state()),
             repeat: false,
             locks: native::aim::locks(key.seat()),
-        }
-    }
-
-    /// GDK gives the modifiers from before the event. Count the key itself when it is one.
-    fn turn(&mut self, down: bool) {
-        match self.name.as_str() {
-            "Shift" => self.held.shift = down,
-            "Control" => self.held.control = down,
-            "Alt" => self.held.alt = down,
-            "Meta" => self.held.meta = down,
-            _ => {}
         }
     }
 }
@@ -293,39 +211,41 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     if !stroke.repeat {
                         replayed.remove(&code);
                     }
-                    // An action around a toolbar or a grid hears its keys after the focus has moved.
                     let repeat = stroke.repeat;
-                    let moves = |presses| {
-                        let key = event.downcast_ref::<gdk::KeyEvent>()?;
-                        let window = weak.upgrade()?;
-                        let same = target().is_some_and(|(visit, ..)| visit == owner.0);
-                        Some(
-                            same && inside.press(
-                                &window,
-                                key.keyval(),
-                                event.modifier_state(),
-                                groups::By { presses, repeat },
-                            ),
-                        )
-                    };
-                    let moved = moves(false) == Some(true);
-                    let Some((visit, node, _)) = target().filter(|at| moved || *at == owner) else {
+                    let Some(key) = event.downcast_ref::<gdk::KeyEvent>() else {
                         continue;
                     };
-                    let (answer, prevented) = oneshot::channel();
-                    if input
-                        .send(Action::Key(visit, node, stroke, answer))
-                        .is_err()
-                    {
+                    // A group has the focus when the turn of its key comes, which can be after an
+                    // earlier key moved it.
+                    let takes = |visit| {
+                        let window = weak.upgrade()?;
+                        let takes = inside.takes(&window, key.keyval());
+                        target().filter(|at| takes && at.0 == visit)
+                    };
+                    let grouped = takes(owner.0);
+                    let Some(at) = grouped.or_else(|| target().filter(|at| *at == owner)) else {
+                        continue;
+                    };
+                    let (reply, answer) = oneshot::channel();
+                    if input.send(Action::Key(at.0, at.1, stroke, reply)).is_err() {
                         break;
                     }
                     // The worker drops a press that no element can hear any more.
-                    let Ok(prevented) = prevented.await else {
+                    let Ok(answer) = answer.await else {
                         continue;
                     };
-                    // A radio move presses a button, and an arrow can press a branch of a tree.
-                    // Give the app a chance to cancel it.
-                    if moved || prevented || target() != Some(owner) || moves(true) == Some(true) {
+                    // As on the web, a group leaves the focus where the action moved it.
+                    let stays = target() == Some(at);
+                    let drops = match answer {
+                        Answer::Goes => false,
+                        Answer::Prevented => true,
+                        Answer::Moved => grouped.is_some(),
+                    };
+                    let Some(window) = weak.upgrade().filter(|_| stays && !drops) else {
+                        continue;
+                    };
+                    if inside.press(&window, key.keyval(), event.modifier_state(), repeat) {
+                        inside.landed().await;
                         continue;
                     }
                     (code, event)
@@ -350,6 +270,15 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
         visit,
         groups,
     }
+}
+
+/// What the actions of the app made of a key.
+#[derive(Debug, PartialEq)]
+pub(super) enum Answer {
+    Goes,
+    Prevented,
+    /// They gave the focus to another element.
+    Moved,
 }
 
 pub(super) fn secure(widget: &Widget) -> bool {
@@ -673,29 +602,18 @@ component App:
             start().await;
             let elsewhere = Window::builder().title("Elsewhere").build();
             elsewhere.present();
-            xdotool(&["search", "--sync", "--onlyvisible", "--name", "Elsewhere"]).await;
-            hand.run(&["windowfocus", "--sync", "%1"]).await;
-            hand.eventually(|window| window.is_active()).await;
+            hand.take_focus().await;
             assert!(field.grab_focus());
             xdotool(&["keydown", "alt"]).await;
             let held = "Log in:Alt field:Alt+alt page:Alt+alt";
             hand.shows(held).await;
             xdotool(&["key", "Caps_Lock"]).await;
             hand.shows("Locked").await;
-            let away = [
-                "search",
-                "--name",
-                "Elsewhere",
-                "windowfocus",
-                "--sync",
-                "%1",
-            ];
-            xdotool(&away).await;
+            focus::give(&elsewhere).await.unwrap();
             hand.shows(&format!("{held} FIELD:Alt+caps PAGE:Alt+caps"))
                 .await;
             xdotool(&["key", "Caps_Lock"]).await;
-            hand.run(&["windowfocus", "--sync", "%1"]).await;
-            hand.eventually(|window| window.is_active()).await;
+            hand.take_focus().await;
             xdotool(&["keyup", "alt"]).await;
             hand.key("d").await;
             hand.shows(&format!(

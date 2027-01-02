@@ -383,6 +383,13 @@ fn has_pins(host: AdmissionHost, links: &crate::Links) -> bool {
 /// Whether this build can window a horizontal list.
 pub const ACROSS: bool = exact_list_index::GAPS;
 
+/// Fixed views are the only direct elements in a windowed list. Its rows belong to an arm.
+pub fn uses_marks(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|node| node.parent.is_some_and(|id| enabled(p, id)))
+}
+
 pub fn uses_strip(p: &Plan) -> bool {
     (0..p.nodes.len() as u32)
         .map(NodesId)
@@ -1271,7 +1278,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux, macOS and Windows report a failed import to the app."),
         #[cfg(not(exact_core_product))]
-        ("handlers.drop-error", "Remove `error` from this drop target. On Android, Linux and macOS, use `error` with a file filter such as `dropAccept=\"text/csv,.csv\"`."),
+        ("handlers.drop-error", "Remove `error` from this drop target. On Android, Linux, macOS and Windows, use `error` with a file filter such as `dropAccept=\"text/csv,.csv\"`."),
         #[cfg(not(exact_core_product))]
         ("prop.keyboardContext", "Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."),
         #[cfg(not(exact_core_product))]
@@ -1332,7 +1339,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS, Linux and Windows or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
-        ("list.estimate", "Give the row estimate a positive number. A vertical list also accepts a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state or use `fit(3)` for three equal cards on native hosts"),
+        ("list.estimate", "Give the row estimate a positive number. Set `estimated-item-height` to a literal such as `40` or a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state or use `fit(3)` for three equal cards on native hosts"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
         ("list.initial-count", "Use a literal initial row count from 1 through 64"),
         ("list.reach-margin", "Use one or two nonnegative px or percent lengths"),

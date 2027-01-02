@@ -4,7 +4,7 @@ use super::{err, infer, ComponentTypes, Scope, Shapes, Sink, Ty, TypeError};
 use contract_syntax::{Component, Expr, MutationDecl, MutationMode, Stmt};
 
 /// Check mutation `m` of `c`.
-pub(crate) fn check(c: &Component, m: &MutationDecl, sink: &mut Sink) {
+pub(crate) fn check(c: &Component, m: &MutationDecl, child: bool, sink: &mut Sink) {
     if let Some(keep) = &m.keep {
         if keep.ms <= 0.0 || keep.ms > 30.0 * 86_400_000.0 {
             sink.push(TypeError::new(
@@ -44,7 +44,10 @@ pub(crate) fn check(c: &Component, m: &MutationDecl, sink: &mut Sink) {
     }
     // @ref LLP 1054.000.000 D1 — what a send to this mutation refreshes.
     for (i, (name, span)) in m.refreshes.iter().enumerate() {
-        if !c.resources.iter().any(|r| &r.name == name) {
+        // Expansion resolves child inputs at each use. The expanded root
+        // must name only resources, including after two aliases resolve.
+        let input = child && c.props.iter().chain(&c.injects).any(|p| &p.name == name);
+        if !input && !c.resources.iter().any(|r| &r.name == name) {
             sink.push(TypeError::new(
                 "type-refreshes-not-resource",
                 format!("`{name}` is not a resource of this component. To refresh a root resource, declare the mutation in the root and pass the save action to the child."),
@@ -316,7 +319,11 @@ pub(super) fn check_file(file: &contract_syntax::File, shapes: &Shapes) -> Resul
             }
         }
     }
-    for c in &file.components {
+    let root = file.authored_root().span;
+    let components = file.components.iter().map(|c| (c, c.span == root));
+    // The root can own a store, so what only the root may hold can stand in one.
+    let unowned = file.unowned_stores().map(|(_, store)| (store, true));
+    for (c, in_root) in components.chain(unowned) {
         for m in &c.mutations {
             let Some(keep) = &m.keep else {
                 if let Some(close) = &m.closes {
@@ -328,8 +335,16 @@ pub(super) fn check_file(file: &contract_syntax::File, shapes: &Shapes) -> Resul
                 }
                 continue;
             };
-            if c.span != file.authored_root().span {
-                return Err(bad("type-keep-root", "Move this kept mutation to the root component and pass its action to the child.", keep.span));
+            if !in_root {
+                let message = match m.name.contains('.') {
+                    true => format!("`{}` is kept, which only a mutation of the root component can be.", m.name),
+                    false => "Move this kept mutation to the root component and pass its action to the child.".into(),
+                };
+                return Err(bad(
+                    "type-keep-root",
+                    &file.misplaced(c, &m.name, message, ""),
+                    keep.span,
+                ));
             }
             if let Some(close) = &m.closes {
                 let s = file.sources.iter().find(|s| s.name == close.source);

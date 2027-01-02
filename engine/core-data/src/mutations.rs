@@ -35,6 +35,29 @@ impl Send {
     }
 }
 
+/// A send belongs to this window's mutation row from acceptance through
+/// delivery. Unmounting detaches its observer but cannot change its login.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SendId {
+    seq: u64,
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub accepted: u64,
+    #[cfg(any(exact_data_actor, not(exact_core_product)))]
+    pub dispatched: bool,
+}
+
+impl SendId {
+    fn new(seq: u64) -> Self {
+        Self {
+            seq,
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            accepted: seq,
+            #[cfg(any(exact_data_actor, not(exact_core_product)))]
+            dispatched: false,
+        }
+    }
+}
+
 /// A send waiting or starting: its fetch row, its request (none when it cannot be
 /// assembled) and its number among all sends.
 #[derive(Clone)]
@@ -43,7 +66,7 @@ pub(crate) struct Pending {
     source: exact_plan::StrId,
     fetch: Option<usize>,
     work: Result<Work, Failure>,
-    seq: u64,
+    id: SendId,
 }
 
 /// Committed work due at the same clock runs by kind, then by index.
@@ -123,7 +146,7 @@ impl<const F: usize> Default for Completions<F> {
 #[derive(Clone, Default)]
 #[cfg_attr(debug_assertions, derive(Debug))]
 pub(crate) struct Mutation<const F: usize> {
-    pub(crate) active: Vec<(Capability, u64)>,
+    pub(crate) active: Vec<(Capability, SendId)>,
     pub(crate) waiting: VecDeque<Rc<Pending>>,
     pub(crate) follow: bool,
     // A parameterless then has no Completion. An older parallel reply can
@@ -151,18 +174,18 @@ impl<const F: usize> Mutation<F> {
         let replies = self.completions.0.iter().flatten().map(|reply| reply.seq);
         self.active
             .iter()
-            .map(|&(_, seq)| seq)
-            .chain(self.waiting.iter().map(|send| send.seq))
+            .map(|&(_, id)| id.seq)
+            .chain(self.waiting.iter().map(|send| send.id.seq))
             .chain(replies)
             .chain((self.follow && self.front().is_none()).then_some(self.follow_seq))
     }
 
     pub(super) fn detach(&mut self) {
-        for (_, seq) in &mut self.active {
-            *seq = DETACHED;
+        for (_, id) in &mut self.active {
+            id.seq = DETACHED;
         }
         for pending in &mut self.waiting {
-            Rc::make_mut(pending).seq = DETACHED;
+            Rc::make_mut(pending).id.seq = DETACHED;
         }
         #[cfg(exact_send_keys)]
         {
@@ -178,7 +201,7 @@ impl<const F: usize> Mutation<F> {
     fn observed<const OWNERS: usize>(&self) -> bool {
         self.active
             .last()
-            .is_some_and(|(_, seq)| OWNERS == 0 || *seq != DETACHED)
+            .is_some_and(|(_, id)| OWNERS == 0 || id.seq != DETACHED)
     }
 
     fn pending<const OWNERS: usize>(&self) -> bool {
@@ -186,7 +209,7 @@ impl<const F: usize> Mutation<F> {
             || self
                 .waiting
                 .back()
-                .is_some_and(|p| OWNERS == 0 || p.seq != DETACHED)
+                .is_some_and(|p| OWNERS == 0 || p.id.seq != DETACHED)
     }
 
     // A visible failure still needs its status cell reset on unmount.
@@ -238,7 +261,7 @@ impl<const F: usize> Mutation<F> {
 
     pub(crate) fn take_sequence(&mut self, cap: Capability) -> Option<u64> {
         let index = self.active.iter().position(|(live, _)| *live == cap)?;
-        Some(self.active.remove(index).1)
+        Some(self.active.remove(index).1.seq)
     }
 
     // Each accepted failure, and each reply that `then` takes, gets its own action. In
@@ -298,9 +321,9 @@ impl<const F: usize> Mutation<F> {
         out: &mut Vec<u8>,
     ) {
         out.extend_from_slice(&(self.active.len() as u64).to_le_bytes());
-        for (cap, seq) in &self.active {
+        for (cap, id) in &self.active {
             if OWNERS != 0 {
-                out.push(u8::from(*seq == DETACHED));
+                out.push(u8::from(id.seq == DETACHED));
             }
             push_ticket(ticket_map, cap.ticket(), out);
         }
@@ -308,7 +331,7 @@ impl<const F: usize> Mutation<F> {
         for pending in &self.waiting {
             out.extend_from_slice(&pending.source.0.to_le_bytes());
             if OWNERS != 0 {
-                out.push(u8::from(pending.seq == DETACHED));
+                out.push(u8::from(pending.id.seq == DETACHED));
             }
             out.push(u8::from(pending.work.is_ok()));
         }
@@ -579,6 +602,84 @@ impl<
         self.mutations[index] = row;
     }
 
+    /// Remove every old writer before settlement can release a queue head. The normal
+    /// failure path publishes status, keys and refreshes together on the next turn.
+    #[cfg(exact_fenced_sends)]
+    pub(super) fn withdraw_sends(
+        &mut self,
+        plan: &Plan,
+        door: &mut exact_core::door::CompletionDoor,
+    ) -> Vec<usize> {
+        let mut handlers = Vec::new();
+        let mut sends = Vec::new();
+        for (index, row) in self.mutations.iter_mut().enumerate() {
+            if row.follow {
+                let count = row.completions.0.first().map_or(0, VecDeque::len);
+                handlers.extend(core::iter::repeat_n(index, count.max(1)));
+            }
+            if row.active.is_empty() && row.waiting.is_empty() {
+                continue;
+            }
+            for (cap, id) in row.active.drain(..) {
+                let (_, target) = self.live.remove(&cap.ticket).expect("active send");
+                let _ = door.cancel(cap.record);
+                self.retired.insert(cap.ticket);
+                self.cancelled.push(cap.ticket);
+                self.events.cancelled.push(cap.ticket);
+                let sent = !self.http.iter().any(|work| work.capability == cap);
+                sends.push((id.seq, target, sent));
+            }
+            for pending in row.waiting.drain(..) {
+                let target = Target::Mutation {
+                    index,
+                    source: pending.source,
+                    fetch: pending.fetch,
+                };
+                sends.push((pending.id.seq, target, false));
+            }
+            if matches!(row.armed, Some((_, Due::Queue(_)))) {
+                row.armed = None;
+                self.due.set(index, None);
+            }
+            row.deferred = false;
+        }
+        self.http
+            .retain(|w| self.live.contains_key(&w.capability.ticket));
+        self.issued
+            .retain(|w| self.live.contains_key(&w.capability.ticket));
+        if sends.is_empty() {
+            // Nothing can overtake the armed handlers. They keep their own turns.
+            return Vec::new();
+        }
+        sends.sort_unstable_by_key(|s| s.0);
+        for (seq, target, sent) in sends {
+            let Target::Mutation {
+                index,
+                source,
+                fetch,
+            } = target
+            else {
+                unreachable!()
+            };
+            let failure = if plan.str(source) == exact_plan::SHARE_SEND {
+                Failure::retired()
+            } else {
+                if seq != DETACHED && plan.failure_action(self.declaration(index)).is_some() {
+                    handlers.push(index);
+                }
+                let code = match fetch {
+                    None => "error",
+                    Some(i) if plan.str(plan.fetches[i].method) == "socket" => "error",
+                    Some(_) if sent => "unknown",
+                    Some(_) => "offline",
+                };
+                Failure::new(code, "Login changed", "")
+            };
+            self.pending_failures.push((target, seq, failure));
+        }
+        handlers
+    }
+
     pub fn mutations(
         &self,
         plan: &Plan,
@@ -628,7 +729,8 @@ impl<
                 .waiting
                 .pop_front()
                 .ok_or(CoreFault::InvalidPlan)?;
-            result.start(self, plan, index, candidate, Rc::unwrap_or_clone(next))?;
+            let pending = Rc::unwrap_or_clone(next);
+            result.start(self, plan, index, candidate, pending, false)?;
         }
         for Send {
             index,
@@ -714,7 +816,7 @@ impl<
                 source,
                 fetch,
                 work,
-                seq: result.sent,
+                id: SendId::new(result.sent),
             };
             let mut delta = 1;
             match row.mode {
@@ -749,7 +851,7 @@ impl<
                 _ => {}
             }
             result.adjust_refreshes(self, plan, index, delta, None)?;
-            result.start(self, plan, index, candidate, pending)?;
+            result.start(self, plan, index, candidate, pending, synthetic)?;
         }
         // The server may have taken a send that was in flight before this turn, so its
         // cancellation refreshes. A send of this turn never left and only stops counting.
@@ -822,8 +924,8 @@ impl<
             }
             let capability = prepared.issue(turn)?;
             // Assigning a newest slot withdraws its pending opens.
-            if (OWNERS != 0 && pending.seq == DETACHED) || changes.opening.contains_key(&index) {
-                candidate.active.push((capability, pending.seq));
+            if (OWNERS != 0 && pending.id.seq == DETACHED) || changes.opening.contains_key(&index) {
+                candidate.active.push((capability, pending.id));
             } else {
                 prepared.retire(turn, capability)?;
             }
@@ -859,12 +961,16 @@ impl<const F: usize> MutationChanges<F> {
         index: usize,
         candidate: &mut Mutation<F>,
         pending: Pending,
+        kept_reply: bool,
     ) -> Result<(), CoreFault> {
         let cause = match &pending.work {
             Ok(_) => {
-                // A send that starts clears the failure an earlier one left.
-                if OWNERS == 0 || pending.seq != DETACHED {
-                    candidate.failure = None;
+                if OWNERS == 0 || pending.id.seq != DETACHED {
+                    // A kept send cleared its failure when it created the operation.
+                    // Reserving its reply can come after a different write was refused.
+                    if !kept_reply {
+                        candidate.failure = None;
+                    }
                     *self.opening.entry(index).or_default() += 1;
                 }
                 self.opens.push((index, pending));
@@ -872,7 +978,7 @@ impl<const F: usize> MutationChanges<F> {
             }
             Err(cause) => cause.clone(),
         };
-        candidate.conclude::<OWNERS>(plan, data.declaration(index), pending.seq, Err(cause));
+        candidate.conclude::<OWNERS>(plan, data.declaration(index), pending.id.seq, Err(cause));
         self.adjust_refreshes(data, plan, index, -1, Some(false))
     }
 }

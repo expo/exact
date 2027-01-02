@@ -360,8 +360,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 crate::border::paint::<false>
             };
-            let text_like =
-                crate::carried::draws_text(kind) || (cfg!(exact_native) && kind == Kind::Button);
+            let text_like = crate::carried::draws_text(kind)
+                || (cfg!(exact_native) && kind == Kind::Button)
+                || typeset::decorates_inside(kind, style);
             #[cfg(exact_platform_paint)]
             helpers::platform_paint(&self.plan, sides, node, style, text_like, paint.as_ref());
             let border = extended.map_or_else(Default::default, |e| e.border);
@@ -1033,6 +1034,20 @@ impl<const SELECT: u32> Sites<SELECT> {
                 side(sides, exact_scene::BoxEdges::new(node, extend));
             }
         }
+        // The Apple image companion supplies the image later. Its font belongs
+        // to the core snapshot that the bar and the button both read.
+        #[cfg(not(exact_canvas_images))]
+        if SELECT & exact_core_plan::IMAGES != 0 && site.node_type == NodeType::Image as u8 {
+            if let Some(layout) = row.layout.filter(|l| l.text.font()) {
+                if row
+                    .properties
+                    .string(StringProperty::ImageSource)
+                    .is_some_and(|s| s.starts_with("symbol:"))
+                {
+                    side(sides, Font::new(node, layout.text.size(layout.font_size)));
+                }
+            }
+        }
         #[cfg(exact_canvas_images)]
         if kind == Kind::Image {
             let resolve = if self.portable_symbols {
@@ -1134,6 +1149,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if matches!(kind, Kind::Svg | Kind::SvgPart) {
             crate::border::project_vector_paint(
                 &self.plan,
+                #[cfg(exact_drawing_limits)]
+                |element, limit| self.report_outline_limit(node, &row.properties, element, limit),
                 self.uikit,
                 sides,
                 node,
@@ -1234,6 +1251,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                 row.layout
                     .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl),
             );
+            // A scroll box can also have authored listitem children. Only a
+            // window backed by a list index can seek beyond its mounted rows.
+            if SELECT & exact_core_plan::WINDOWS != 0
+                && kind == Kind::Scroll
+                && core.list_total_count(row.id).is_some()
+            {
+                state.1 |= 2;
+            }
             if role == exact_scene::Role::Listbox as u32
                 && carried_ref
                     .and_then(|s| carried::column_text(s, PropId::AccessibilityOrientation))
@@ -1266,7 +1291,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             {
                 use exact_core::style_ir::{Display, FlexDirection};
                 if computed_style.as_ref().is_some_and(|style| {
-                    style.display == Display::Flex && style.flex_direction == FlexDirection::Row
+                    style.display.blockified() == Display::Flex
+                        && style.flex_direction == FlexDirection::Row
                 }) {
                     state.0 |= exact_scene::state::HORIZONTALGROUP;
                     if carried_ref

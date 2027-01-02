@@ -174,7 +174,7 @@ final class MacDialogHost {
   var pointedPopover: (root: NSView, screen: NSPoint)?
   private var toggles: [(opening: MacDialogOpening, old: String, new: String)] = []
   private var openPopovers: [UInt32: Popover] = [:], pendingClose: [UInt32: UInt64] = [:]
-  private var lastDismissal: (popover: Popover, time: TimeInterval)?
+  private var lastDismissal: (popover: Popover, time: TimeInterval, mouseDown: Int?)?
   private(set) var stack: [MacDialogOpening] = []
   private var requestSeq: UInt64 = 0
   private(set) var presentedCount = 0
@@ -447,7 +447,7 @@ final class MacDialogHost {
 
   /// Return nil for ordinary buttons so only those fall through to a press.
   @MainActor func handleInvokerOrPart(
-    _ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String
+    _ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String, _ mouse: NSEvent?
   ) -> Bool? {
     rememberPickerMenu(host, buttonId) { popoverButton(buttonId, snapshot) }
     let row: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
@@ -489,7 +489,20 @@ final class MacDialogHost {
     else { return true }
     // Resolve toggle-popover against the stack left by the action.
     if handlePageMenu(host, current, buttonId, tgt, cmd) { return true }
-    if cmd == 6 { cmd = isOpenDialog(tgt) ? 5 : 4 }
+    if cmd == 6 {
+      // AppKit can dismiss on mouse-down before the button receives the matching mouse-up.
+      if let lastDismissal, lastDismissal.popover.dialog == tgt,
+        lastDismissal.popover.generation == targetGeneration
+      {
+        self.lastDismissal = nil
+        if let mouse, mouse.type == .leftMouseUp || mouse.type == .leftMouseDown,
+          lastDismissal.mouseDown == mouse.eventNumber
+        {
+          return true
+        }
+      }
+      cmd = isOpenDialog(tgt) ? 5 : 4
+    }
     runCommand(cmd, tgt, buttonId, explicit: false)
     return true
   }
@@ -666,7 +679,7 @@ final class MacDialogHost {
         let x = floor(max(8, min(surface.bounds.width - w - 8, point.x)))
         let y = floor(max(8, min(surface.bounds.height - h - 8, point.y)))
         let frame = NSRect(x: x, y: y, width: w, height: h)
-        let overlay = backgroundCard(content, cardFrame: frame, popover: true)
+        let overlay = backgroundCard(content, cardFrame: frame, popoverOn: surface)
         surface.addSubview(overlay)
         openBackgroundOverlays[dialogId] = overlay
       } else {
@@ -678,8 +691,8 @@ final class MacDialogHost {
           edge: macPopoverEdge(snapshot, dialogId, placer, anchor.view) ?? .maxY,
           transient: spec.closedBy == 2
         ) {
-          [weak self] id in
-          self?.popoverClosedByPlatform(id)
+          [weak self] id, mouseDown in
+          self?.popoverClosedByPlatform(id, mouseDown: mouseDown)
         }
         guard shown else { return dismissDialog(dialogId, notifyClose: false) }
         MainActor.assumeIsolated { trackPopover(page, opening) }
@@ -780,12 +793,13 @@ final class MacDialogHost {
   }
 
   func allowStatusReopen(_ id: UInt32) {
-    if lastDismissal?.popover.dialog == id { lastDismissal = nil }
+    // Waive the delay but keep the click for a status button that toggles the panel.
+    if lastDismissal?.popover.dialog == id { lastDismissal?.time = -.infinity }
   }
 
-  func popoverClosedByPlatform(_ dialogId: UInt32) {
+  func popoverClosedByPlatform(_ dialogId: UInt32, mouseDown: Int? = nil) {
     guard let popover = openPopovers[dialogId] else { return }
-    lastDismissal = (popover, ProcessInfo.processInfo.systemUptime)
+    lastDismissal = (popover, ProcessInfo.processInfo.systemUptime, mouseDown)
     dismissDialog(dialogId, notifyClose: true)
   }
 
@@ -857,8 +871,10 @@ final class MacDialogHost {
     } else if alert == nil, let host, let content = host.views[dialogId] {
       content.removeFromSuperview()
       content.isHidden = true
-      let parent = host.snapshot.map { host.placement(dialogId, in: $0).parent } ?? host
-      parent.addSubview(content)
+      if host.snapshot?.role(dialogId) != .menu {
+        let parent = host.snapshot.map { host.placement(dialogId, in: $0).parent } ?? host
+        parent.addSubview(content)
+      }
       if let scene = host.snapshot { host.resnapDescendants(dialogId, in: scene) }
     }
     openBackgroundOverlays.removeValue(forKey: dialogId)?.removeFromSuperview()
@@ -926,14 +942,19 @@ private func sheetShadow(_ bounds: NSRect, radius: CGFloat = 12) -> CGPath {
   CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
 }
 
-private func backgroundCard(_ content: NSView, cardFrame: NSRect, popover: Bool = false) -> NSView {
+private func backgroundCard(_ content: NSView, cardFrame: NSRect, popoverOn surface: NSView? = nil)
+  -> NSView
+{
   let shadowHost = NSView(frame: cardFrame)
+  let popover = surface != nil
   let radius: CGFloat = popover ? 10 : 12
   shadowHost.wantsLayer = true
   if let layer = shadowHost.layer {
     if popover { layer.zPosition = 9_998 }
-    // A window of its own would paint this behind the content.
-    content.effectiveAppearance.performAsCurrentDrawingAppearance {
+    // A window of its own would paint this behind the content. A closed menu is in no window and
+    // has no appearance of the page yet.
+    let shown = content.window == nil ? surface ?? content : content
+    shown.effectiveAppearance.performAsCurrentDrawingAppearance {
       layer.backgroundColor = NSColor.windowBackgroundColor.cgColor
     }
     layer.cornerRadius = radius

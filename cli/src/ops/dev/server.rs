@@ -7,7 +7,7 @@ use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     collections::BTreeSet,
     fs::{self, OpenOptions},
-    io::{self, BufRead, BufReader, Cursor, ErrorKind, Read, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, Cursor, ErrorKind, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{
@@ -272,7 +272,7 @@ impl DevServer {
                 };
                 let next = self.bound.port().saturating_add(1);
                 let listener = bind_range(address, next, next.saturating_add(99))
-                    .or_else(|_| TcpListener::bind((address, 0)))
+                    .or_else(|_| bind_port(address, 0))
                     .map_err(|e| format!("cannot serve previews on {address}: {e}"))?;
                 let port = listener
                     .local_addr()
@@ -376,26 +376,28 @@ impl DevServer {
                 !self.release
                     && active.error_html.is_none()
                     && self.last_unpublished_error.is_none()
-                    && self.warnings.is_empty()
             })
             .and_then(|path| {
-                self.session
-                    .publish_translation(active.retained.last()?, &out, path)
+                let old = active.retained.last()?;
+                let (tags, paths) = self.session.publish_translation_files(old, &out, path)?;
+                let (translation, summary) = if tags.is_empty() {
+                    // Keep the previous notification for a page that has yet to take it.
+                    revision.clone_from(&active.revision);
+                    (active.translation.clone(), "Updated provenance.json".into())
+                } else {
+                    let change = Some(Box::new((active.revision.clone(), tags.join(","))));
+                    let file = format!("exact-texts/{}.json", path.file_stem()?.to_str()?);
+                    (change, format!("Updated {file}"))
+                };
+                Some((paths, translation, summary))
             });
-        let (translation, source_paths, passed, keep_page, mut warnings, mut summary) =
-            if let Some((tag, paths)) = edit {
-                let summary = format!("Updated exact-texts/{tag}.json");
+        let (translation, source_paths, mut passed, mut keep_page, mut warnings, mut summary) =
+            if let Some((paths, translation, summary)) = edit {
                 // A page that has shown the new words can still take a view that is saved later.
                 policies = active.policies.clone();
                 views = active.views.as_ref().map(|views| views.at(&revision));
-                (
-                    Some(Box::new((active.revision.clone(), tag))),
-                    paths,
-                    true,
-                    false,
-                    Vec::new(),
-                    summary,
-                )
+                let warnings = self.warnings.clone();
+                (translation, paths, true, false, warnings, summary)
             } else {
                 let (mut envelope, source_paths) =
                     self.session.build_observed(&exact_static_web::Build {
@@ -418,6 +420,10 @@ impl DevServer {
                 }
                 let mut warnings: Vec<_> =
                     envelope.findings.iter().map(exact_diag::render).collect();
+                // Wording edits keep the compiler's warnings. Other findings need a fresh build.
+                if !warnings.is_empty() {
+                    self.session.forget_translation();
+                }
                 let compiler = envelope.result["layout_warnings"].as_array();
                 let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
                 warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
@@ -460,31 +466,26 @@ impl DevServer {
             ios_revisions: active.ios_revisions.clone(),
             ..ActiveState::default()
         };
-        let same = if passed {
-            let shown = active.retained.last();
-            !force
-                && active.error_html.is_none()
-                && active.policies == next.policies
-                && shown.is_some_and(|shown| same_tree(shown, &out).unwrap_or(false))
-        } else {
+        let same_site = passed
+            && !force
+            && active.error_html.is_none()
+            && active.policies == next.policies
+            && active
+                .retained
+                .last()
+                .is_some_and(|shown| same_tree(shown, &out).unwrap_or(false));
+        if !passed {
             let _ = fs::remove_dir_all(&out);
             if !warnings.is_empty() {
                 summary = warnings.join("\n\n");
                 warnings.clear();
             }
-            next.error_html = Some(render_error_page(&summary));
-            !force && next.error_html == active.error_html
-        };
-        // Keep the current site on a compiler budget or app code refusal (LLP 1199 D4)
-        // or when we cannot replace the placeholder origin in the new pages.
-        let mut keep_site = keep_page && !active.retained.is_empty() && active.error_html.is_none();
-        let publish_web = !same;
-        if !publish_web {
+        } else if same_site {
             next.previews.clone_from(&active.previews);
             // The site of the last run came without its views.
             let known = active.views.clone();
             next.views = known.or_else(|| Some(views.as_ref()?.at(&active.revision)));
-        } else if passed {
+        } else {
             match self.serve_previews(&out) {
                 Ok(previews) => next.previews = previews,
                 Err(why) => {
@@ -492,11 +493,13 @@ impl DevServer {
                     self.keep_unshown(Some(out.clone()));
                     summary = why;
                     warnings.clear();
-                    keep_site = true;
+                    passed = false;
+                    keep_page = true;
                 }
             }
         }
-        if keep_site {
+        // A refusal can keep a working page, but must replace an older error.
+        if keep_page && !active.retained.is_empty() && active.error_html.is_none() {
             let repeated =
                 !force && self.last_unpublished_error.as_deref() == Some(summary.as_str());
             self.last_unpublished_error = Some(summary.clone());
@@ -510,8 +513,15 @@ impl DevServer {
                 superseded: false,
             };
         }
-        self.last_unpublished_error = None;
-        let repeated = !publish_web && warnings == self.warnings;
+        let publish_web = if passed {
+            !same_site
+        } else {
+            next.error_html = Some(render_error_page(&summary));
+            force || next.error_html != active.error_html
+        };
+        let repeated = self.last_unpublished_error.take().is_none()
+            && !publish_web
+            && warnings == self.warnings;
         self.warnings.clone_from(&warnings);
         // A refused build leaves the assets of the last good one in use.
         if passed {
@@ -531,7 +541,11 @@ impl DevServer {
                 let shown = active.retained.last().filter(|_| !force);
                 if let (Some(shown), Some(before), Some(views)) = (shown, &active.views, &mut views)
                 {
-                    views.follow(before, shown, &out);
+                    if active.policies == policies
+                        || !views.only_sites() && same_split_policy(&active.policies, &policies)
+                    {
+                        views.follow(before, shown, &out);
+                    }
                 }
                 next.views = views;
                 next.retained.push(out);
@@ -590,27 +604,30 @@ impl Drop for DevServer {
     }
 }
 
-fn bind_port(address: Ipv4Addr, port: u16) -> io::Result<TcpListener> {
-    // On macOS a wildcard bind can succeed while another listener receives
-    // the requests for localhost on that port.
-    if address.is_unspecified() && port != 0 {
-        TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+/// A view edit changes the digest of the import map. Views::follow compares the
+/// scripts themselves. A change to the allowed origins still needs a new header.
+fn same_split_policy(before: &runs::Policies, after: &runs::Policies) -> bool {
+    let (Some(before), Some(after)) = (before, after) else {
+        return false;
+    };
+    fn script(policy: &str) -> Option<(&str, &str)> {
+        policy.strip_prefix("script-src ")?.split_once(';')
     }
-    TcpListener::bind((address, port))
-}
-
-fn bind_range(address: Ipv4Addr, from: u16, to: u16) -> Result<TcpListener, String> {
-    let mut last = None;
-    for port in from..=to {
-        match bind_port(address, port) {
-            Ok(listener) => return Ok(listener),
-            Err(err) => last = Some(err),
-        }
+    fn sources(script: &str) -> impl Iterator<Item = &str> {
+        script
+            .split_ascii_whitespace()
+            .filter(|word| !word.starts_with("'sha256-"))
     }
-    Err(format!(
-        "no free port on {address} in {from}..={to}: {}",
-        last.map_or_else(|| "unavailable".into(), |e| e.to_string())
-    ))
+    before.len() == after.len()
+        && before.iter().all(|(file, old)| {
+            let Some(new) = after.get(file) else {
+                return false;
+            };
+            match (script(old), script(new)) {
+                (Some((a, rest)), Some((b, other))) => rest == other && sources(a).eq(sources(b)),
+                _ => old == new,
+            }
+        })
 }
 
 /// Whether two folders hold the same files with the same bytes.
@@ -780,12 +797,13 @@ fn strip_http_crlf(line: &str) -> Result<&str, (u16, &'static str)> {
     Ok(trimmed)
 }
 
-fn read_bounded_line(
+fn read_bounded_line<'a>(
     reader: &mut BufReader<&TcpStream>,
+    buf: &'a mut Vec<u8>,
     max_bytes: usize,
     deadline: Instant,
-) -> Result<String, (u16, &'static str)> {
-    let mut buf = Vec::new();
+) -> Result<&'a str, (u16, &'static str)> {
+    buf.clear();
     let limit = max_bytes.saturating_add(1);
     loop {
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -812,7 +830,7 @@ fn read_bounded_line(
             }
             buf.extend_from_slice(&avail[..take]);
             reader.consume(take);
-            return String::from_utf8(buf).map_err(|_| (400, "request header must be UTF-8"));
+            return std::str::from_utf8(buf).map_err(|_| (400, "request header must be UTF-8"));
         }
         let take = avail.len().min(limit.saturating_sub(buf.len()));
         buf.extend_from_slice(&avail[..take]);
@@ -829,18 +847,18 @@ struct Request {
     target: String,
     head: bool,
     range: Option<String>,
+    if_none_match: Option<String>,
 }
 
 fn parse_request(
-    stream: &TcpStream,
+    mut reader: BufReader<&TcpStream>,
+    line: &str,
     bound: SocketAddr,
     previews: bool,
     deadline: Instant,
 ) -> Result<Request, (u16, &'static str)> {
-    let mut reader = BufReader::new(stream);
-    let line = read_bounded_line(&mut reader, MAX_HEADER_LINE, deadline)?;
     let mut total_headers = line.len();
-    let req_line = strip_http_crlf(&line)?;
+    let req_line = strip_http_crlf(line)?;
     if req_line.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err((400, "control character in request line"));
     }
@@ -866,13 +884,20 @@ fn parse_request(
     let mut fetch_site: Option<String> = None;
     let mut framed = false;
     let mut range = None;
+    let mut if_none_match = None;
     let mut allow_range = method == "GET";
     let mut headers = 0usize;
+    let mut buf = Vec::new();
     loop {
         let remaining = MAX_HEADER_BYTES.saturating_sub(total_headers);
-        let header = read_bounded_line(&mut reader, remaining.min(MAX_HEADER_LINE), deadline)?;
+        let header = read_bounded_line(
+            &mut reader,
+            &mut buf,
+            remaining.min(MAX_HEADER_LINE),
+            deadline,
+        )?;
         total_headers += header.len();
-        let trimmed = strip_http_crlf(&header)?;
+        let trimmed = strip_http_crlf(header)?;
         if trimmed.is_empty() {
             break;
         }
@@ -910,8 +935,13 @@ fn parse_request(
         } else if k.eq_ignore_ascii_case("range") {
             allow_range &= range.is_none();
             range = Some(val.to_owned());
+        } else if k.eq_ignore_ascii_case("if-none-match") {
+            let tags = if_none_match.get_or_insert_with(String::new);
+            if !tags.is_empty() {
+                tags.push(',');
+            }
+            tags.push_str(val);
         } else if k.eq_ignore_ascii_case("if-range") {
-            // Development responses carry no validators.
             allow_range = false;
         }
     }
@@ -944,6 +974,7 @@ fn parse_request(
         target: target.to_owned(),
         head: method == "HEAD",
         range: range.filter(|_| allow_range),
+        if_none_match,
     })
 }
 
@@ -957,9 +988,16 @@ fn handle_connection(
     let deadline = Instant::now() + IO_TIMEOUT;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    let request = match parse_request(&stream, bound, previews, deadline) {
+    let mut reader = BufReader::new(&stream);
+    // Even an oversized request line can identify HEAD.
+    let mut line = Vec::new();
+    let request = read_bounded_line(&mut reader, &mut line, MAX_HEADER_LINE, deadline)
+        .and_then(|line| parse_request(reader, line, bound, previews, deadline));
+    let request = match request {
         Ok(parsed) => parsed,
-        Err((status, msg)) => return write_text(&mut stream, status, msg, false),
+        Err((status, msg)) => {
+            return write_text(&mut stream, status, msg, line.starts_with(b"HEAD "))
+        }
     };
     let head = request.head;
     let raw_target = request.target.as_str();
@@ -1003,10 +1041,8 @@ fn handle_connection(
         return write_text(&mut stream, 200, state.version(ios), head);
     }
     if path == "/__exact_dev/views" {
-        return match state.views.as_ref().and_then(|v| v.answer(previous)) {
-            Some(answer) => write_text(&mut stream, 200, &answer, head),
-            None => write_text(&mut stream, 404, "Not Found", head),
-        };
+        let update = state.views.as_ref().and_then(|v| v.answer(previous));
+        return write_text(&mut stream, 200, update.as_deref().unwrap_or("null"), head);
     }
     let mut resolved = resolve_request(&state, raw_target);
     let mut policy = match &mut resolved {
@@ -1113,10 +1149,14 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
         return resolve_ios_revision(&state.ios_revisions, raw_path)
             .unwrap_or_else(|| Resolved::Inline(404, TEXT, b"Not Found".to_vec()));
     }
-    // A document can reach its development scripts after a rebuild. Only immutable
-    // scripts named by their own digest can come from a previous publication.
-    let retained_script = |dirs: &[PathBuf]| {
-        let hash = raw_path.strip_prefix("/regions/")?.strip_suffix(".js")?;
+    // A document can reach its scripts and inspector table after a rebuild.
+    // Only files named by their own digest can come from a previous publication.
+    let retained_asset = |dirs: &[PathBuf]| {
+        let name = raw_path.strip_prefix("/regions/")?;
+        let hash = name
+            .strip_suffix(".js")
+            .or_else(|| name.strip_suffix(".sites.json"))?;
+        let kind = content_type_for(Path::new(name));
         if hash.len() != 43
             || !hash
                 .bytes()
@@ -1126,18 +1166,18 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
         }
         dirs.iter().rev().find_map(|dir| {
             let (file, size) = open_confined_file(dir, &raw_path[1..])?;
-            // Only a retained script needs a verified snapshot before sending.
+            // Only a retained asset needs a verified snapshot before sending.
             if size > MAX_RETAINED_SCRIPT_BYTES {
                 return None;
             }
             let mut body = Vec::new();
             file.take(size).read_to_end(&mut body).ok()?;
             (exact_static_web::chunk_api::digest(&body) == hash)
-                .then_some(Resolved::Inline(200, JAVASCRIPT, body))
+                .then_some(Resolved::Inline(200, kind, body))
         })
     };
     if let Some(html) = &state.error_html {
-        return retained_script(&state.retained)
+        return retained_asset(&state.retained)
             .unwrap_or_else(|| Resolved::Inline(500, HTML, html.as_bytes().to_vec()));
     }
     let Some((dir, previous)) = state.retained.split_last() else {
@@ -1170,7 +1210,7 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     let rel = if path.is_empty() { "index.html" } else { &path };
     let ext = Path::new(rel).extension().unwrap_or_default();
     let html = ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm");
-    let direct = || file(rel, 200).or_else(|| retained_script(previous));
+    let direct = || file(rel, 200).or_else(|| retained_asset(previous));
     let pattern = || match_pattern(routes, raw_path).and_then(serve);
     // As in static publication, an escaped slash belongs to the parameter.
     if html || raw_path.contains("%2F") || raw_path.contains("%2f") {
@@ -1370,120 +1410,12 @@ fn write_headers(
     stream.write_all(header.as_bytes())
 }
 
-// Ignore malformed and multipart ranges. An empty span is unsatisfiable.
-fn byte_range(value: &str, size: u64) -> Option<std::ops::Range<u64>> {
-    let (unit, bounds) = value.split_once('=')?;
-    let (first, last) = bounds.split_once('-')?;
-    if !unit.eq_ignore_ascii_case("bytes") {
-        return None;
-    }
-    // A decimal beyond u64 is past the end of any file.
-    let number = |s: &str| {
-        s.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| s.parse::<u64>().unwrap_or(u64::MAX))
-    };
-    Some(match (first, last) {
-        ("", "") => return None,
-        ("", suffix) => size.saturating_sub(number(suffix)?)..size,
-        (start, "") => number(start)?..size,
-        (start, end) => number(start)?..size.min(number(end)?.saturating_add(1)),
-    })
-}
-
-impl Request {
-    fn send(
-        &self,
-        stream: &mut TcpStream,
-        (revision, policy): (&str, Option<&str>),
-        status: u16,
-        kind: &str,
-        mut body: impl Read + Seek,
-        size: u64,
-    ) -> io::Result<()> {
-        if kind == HTML {
-            let script = reload_script(revision);
-            let mut headers = String::new();
-            if let Some(policy) = policy {
-                let body = script
-                    .strip_prefix("<script>")
-                    .unwrap()
-                    .strip_suffix("</script>")
-                    .unwrap();
-                let hash = exact_static_web::chunk_api::inline_digest(body.as_bytes());
-                let policy =
-                    policy.replacen("script-src ", &format!("script-src 'sha256-{hash}' "), 1);
-                if policy.contains(['\r', '\n']) {
-                    return Err(io::Error::other("Invalid document policy"));
-                }
-                headers = format!("Content-Security-Policy: {policy}\r\n");
-            }
-            write_headers(stream, status, kind, size + script.len() as u64, &headers)?;
-            if !self.head {
-                inject_reload(stream, body, size, &script)?;
-            }
-            return Ok(());
-        }
-        let range = self
-            .range
-            .as_deref()
-            .filter(|_| status == 200)
-            .and_then(|v| byte_range(v, size));
-        let accept = if status == 200 {
-            "Accept-Ranges: bytes\r\n"
-        } else {
-            ""
-        };
-        let len = if let Some(span) = range {
-            if span.is_empty() {
-                let headers = format!("{accept}Content-Range: bytes */{size}\r\n");
-                return write_headers(stream, 416, kind, 0, &headers);
-            }
-            let len = span.end - span.start;
-            let headers = format!(
-                "{accept}Content-Range: bytes {}-{}/{size}\r\n",
-                span.start,
-                span.end - 1
-            );
-            body.seek(SeekFrom::Start(span.start))?;
-            write_headers(stream, 206, kind, len, &headers)?;
-            len
-        } else {
-            write_headers(stream, status, kind, size, accept)?;
-            size
-        };
-        if !self.head {
-            io::copy(&mut body.take(len), stream)?;
-        }
-        Ok(())
-    }
-}
-
-fn inject_reload(
-    stream: &mut TcpStream,
-    mut body: impl Read,
-    size: u64,
-    script: &str,
-) -> io::Result<()> {
-    // Generated pages end in </body></html>. Only the final buffer needs editing.
-    let mut tail = [0; 8192];
-    let prefix = size.saturating_sub(tail.len() as u64);
-    io::copy(&mut body.by_ref().take(prefix), stream)?;
-    let tail = &mut tail[..(size - prefix) as usize];
-    body.read_exact(tail)?;
-    let tag = b"</body>";
-    let at = tail
-        .windows(tag.len())
-        .rposition(|w| w == tag)
-        .unwrap_or(tail.len());
-    stream.write_all(&tail[..at])?;
-    stream.write_all(script.as_bytes())?;
-    stream.write_all(&tail[at..])
-}
+#[path = "server_response.rs"]
+mod response;
 
 #[path = "origins.rs"]
 mod origins;
-use origins::{address_variable, preview_origin_for, public_url_for};
+use origins::{address_variable, bind_port, bind_range, preview_origin_for, public_url_for};
 
 #[cfg(test)]
 #[path = "server_tests.rs"]

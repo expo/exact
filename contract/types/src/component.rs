@@ -61,7 +61,10 @@ impl<'a> Expansion<'a> {
             Vec::new()
         };
         Self {
-            repeats: Node::repeated_lists(&expanded.root.view, expanded.repeats),
+            repeats: Node::repeated_lists(
+                &expanded.root.view,
+                expanded.repeats || expanded.settled_layouts,
+            ),
             owners: Some(&expanded.owners),
             file: Some(file),
             expanded: Some(expanded),
@@ -202,7 +205,7 @@ pub(crate) fn check_component_expanded(
         // A mutation holds `option<T>` of its answer (LLP 1090 D2).
         sink.keep_unit(shapes.bounded(&Ty::Option(Box::new(t.clone())), m.shape.span()));
         ct.mutations.push(t);
-        super::mutations::check(c, m, sink);
+        super::mutations::check(c, m, owners.is_none(), sink);
     }
     // Slots from initializers (may hold `?` inside an option).
     if !c.states.is_empty() {

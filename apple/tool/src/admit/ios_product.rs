@@ -87,15 +87,6 @@ pub fn check_ios_bundles(
             None,
         ));
     }
-    if manifest.json["renderer"] == "uniform" {
-        if let Some(message) = uniform_stroke_refusal(plan) {
-            refusals.push(app_error(
-                Some("style.text_stroke".into()),
-                message.into(),
-                None,
-            ));
-        }
-    }
     if let Err(message) = fresh_entry(plan, &manifest.json) {
         refusals.push(app_error(
             Some("start_url".into()),
@@ -183,7 +174,7 @@ pub fn check_ios_bundles(
     if let Err(message) = build::share_target::check(&manifest.json, plan, shares) {
         refusals.push(app_error(Some("share_target".into()), message, None));
     }
-    if let Err(message) = manifest.admit_data_actor(shares, !release) {
+    if let Err(message) = manifest.admit_data_actor(shares, true) {
         refusals.push(app_error(Some("dataActor".into()), message, None));
     }
     let stream =
@@ -248,6 +239,9 @@ pub fn check_ios_bundles(
             Ok(true) => check(Some(("grants", "A module with `requires notifications.push` needs a standalone iOS app. Remove the requirement or build without collections, Canvas or a world."))),
             Err(message) => check(Some(("packages", &message))),
             Ok(false) => {}
+        }
+        if manifest.handles_background_url_sessions() {
+            check(Some(("grants", "app.background-url-session needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
         }
         if manifest.maps_spotlight() {
             check(Some(("grants", "app.spotlight needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
@@ -485,7 +479,8 @@ pub fn check_ios_bundles(
         || !requests.uses.is_empty()
         || manifest.json.get("protocol_handlers").is_some()
         || manifest.json["share_target"]["claim"] == "acknowledged"
-        || (is_origin && links_incoming_calls(plan))
+        || (is_origin
+            && (links_incoming_calls(plan) || !account && local::calls(plan).any(|row| row.live)))
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)

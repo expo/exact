@@ -116,8 +116,8 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
         out
     };
     let digest = format!("{:x}", Sha256::digest(&manifest));
-    let sign = |folder: &str, seq: u32| {
-        format!("sign {folder}/manifest.json --keys private/release --bootstrap shipped.json --sha256 {digest} --sequence {seq} --commit r{seq}")
+    let sign = |folder: &str| {
+        format!("sign {folder}/manifest.json --keys private/release --bootstrap shipped.json --sha256 {digest} --commit r")
     };
     pass("keys config.json --out private");
     std::fs::copy(
@@ -125,8 +125,10 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
         dir.0.join("shipped.json"),
     )
     .unwrap();
-    pass(&sign("prior", 1));
-    pass("keys renew shipped.json --keys private --new-root-key");
+    let first = pass(&sign("prior"));
+    assert_eq!(first.result["sequence"], 1);
+    let kept = pass("keys renew shipped.json --keys private --new-root-key");
+    assert!(kept.result["next_sequence"].is_null(), "{}", kept.result);
     let renewed =
         pass("keys renew private/delivery.json --keys private --new-release-keys --signed-head");
     assert_eq!(renewed.result["root_version"], 3);
@@ -134,7 +136,34 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
         renewed.result["release_files"],
         serde_json::json!(["release/roots.json", "release/targets.3.pk8"])
     );
-    pass(&sign("next", 2));
+    // Root 3 has new release keys, so it starts its own range.
+    let next = 3u64 << 40;
+    assert_eq!(renewed.result["next_sequence"], next);
+    assert!(
+        renewed.text.contains(&format!("takes sequence {next}")),
+        "{}",
+        renewed.text
+    );
+    let low = run(&format!("{} --sequence 2", sign("next")));
+    assert!(
+        low.findings[0]
+            .message
+            .contains(&format!("Root 3 now opens {next} to")),
+        "{}",
+        low.findings[0].message
+    );
+    let signed = run(&sign("next"));
+    assert_eq!(signed.verdict, Verdict::Pass, "{:?}", signed.findings);
+    assert_eq!(signed.result["sequence"], next);
+    let [warning] = &signed.findings[..] else {
+        panic!("{:?}", signed.findings)
+    };
+    assert_eq!(warning.severity, exact_diag::Severity::Warning);
+    assert!(
+        warning.message.contains("no app falls back"),
+        "{}",
+        warning.message
+    );
     let pair = "--bootstrap shipped.json --recovery prior/update.json --candidate next";
     let check = pass(&format!("push --check {pair}/manifest.json"));
     let expect = check.result["comparison"].as_str().unwrap();
@@ -183,7 +212,7 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
     let day = head.issued_at + 2 * 86_400;
     assert_eq!(
         host.stage_metadata_json(&update, day).unwrap().0.sequence,
-        2
+        next
     );
 
     // Without the renewal's record the release would strand this install.
@@ -193,7 +222,7 @@ fn a_release_after_two_renewals_passes_push_and_reaches_the_first_install() {
     roots.remove(1);
     let record = dir.0.join("private/release/roots.json");
     std::fs::write(record, serde_json::to_vec(&roots).unwrap()).unwrap();
-    let refused = run(&sign("next", 3));
+    let refused = run(&sign("next"));
     assert_eq!(refused.findings[0].id, "sign.refused");
     assert!(refused.findings[0]
         .message
@@ -291,7 +320,7 @@ fn a_release_signed_before_a_renewal_still_warns() {
     }
 }
 
-/// A signed Android release for each of the steps that a test asks for.
+/// A release stream for checking, signing and staging updates.
 struct Feed {
     dir: Scratch,
     digest: String,
@@ -357,6 +386,83 @@ impl Feed {
         let expect = check.result["comparison"].as_str().unwrap();
         self.run(&format!("push --stage --bootstrap shipped.json --recovery {recovery}/update.json --candidate {candidate}/update.json --expect {expect} --out stage"))
     }
+}
+
+/// What the refusal tells the operator of a stream that is above the range of its root.
+#[test]
+fn a_stream_above_its_range_goes_on_once_the_binary_names_its_last_release() {
+    let feed = Feed::new();
+    let date = 20_270_101_120_000u64;
+    let floor = |floor: u64| {
+        let path = feed.dir.0.join("shipped.json");
+        let mut app: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        app["targets_seq_floor"] = floor.into();
+        std::fs::write(path, app.to_string()).unwrap();
+    };
+    let sign = |folder: &str| {
+        let digest = &feed.digest;
+        feed.run(&format!("sign {folder}/manifest.json --keys private/release --bootstrap shipped.json --sha256 {digest} --commit r"))
+    };
+    let take = |folder: &str| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        exact_delivery::host::HostSession::launch_bootstrap_assets_json(
+            &std::fs::read(feed.dir.0.join("shipped.json")).unwrap(),
+            feed.dir.0.join("store"),
+            feed.dir.0.clone(),
+            b"{}",
+            exact_delivery::PriorTermination::Unknown,
+        )
+        .unwrap()
+        .stage_metadata_json(
+            &std::fs::read(feed.dir.0.join(folder).join("update.json")).unwrap(),
+            now.unwrap().as_secs(),
+        )
+        .unwrap()
+        .0
+        .sequence
+    };
+    floor(date - 1);
+    assert_eq!(sign("one").result["sequence"], date);
+    assert_eq!(take("one"), date);
+    floor(0);
+    let refused = sign("two");
+    assert!(
+        refused.findings[0]
+            .message
+            .contains(&format!("\"targets_seq_floor\": {date}")),
+        "{:?}",
+        refused.findings
+    );
+
+    floor(date);
+    assert_eq!(sign("two").result["sequence"], date + 1);
+    let staged = feed.stage("one", "two");
+    assert_eq!(staged.verdict, Verdict::Pass, "{:?}", staged.findings);
+    assert_eq!(take("two"), date + 1);
+
+    // An app that was built without the floor takes neither.
+    floor(0);
+    let refused = feed.stage("one", "two");
+    let message = &refused.findings[0].message;
+    assert_ne!(refused.verdict, Verdict::Pass, "{message}");
+    assert!(
+        message.contains(&format!("has sequence {}", date + 1))
+            && message.contains("takes none from 2199023255552"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_renewal_beside_no_signed_release_leaves_the_next_number_to_the_signer() {
+    let feed = Feed::new();
+    let out = feed.pass("keys renew private/delivery.json --keys private --new-release-keys");
+    assert!(out.result["next_sequence"].is_null(), "{}", out.result);
+    assert!(
+        out.text.contains("chooses the next sequence") && !out.text.contains("takes sequence"),
+        "{}",
+        out.text
+    );
 }
 
 #[test]
@@ -570,7 +676,7 @@ fn missed_transfer(option: &str) {
         let folder = format!("out{seq}");
         std::fs::create_dir(dir.0.join(&folder)).unwrap();
         copy("next/manifest.json", &format!("{folder}/manifest.json"));
-        run(&format!("sign {folder}/manifest.json --keys signer --bootstrap shipped.json --sha256 {digest} --sequence {seq} --commit r{seq}"))
+        run(&format!("sign {folder}/manifest.json --keys signer --bootstrap shipped.json --sha256 {digest} --commit r{seq}"))
     };
     for seq in 1..=2 {
         let renewal = run(&format!(
@@ -589,7 +695,7 @@ fn missed_transfer(option: &str) {
                 && message.contains("roots.json")
                 && message.contains("--keys")
                 && message.contains("private release keys")
-                && message.contains("higher sequence")
+                && message.contains("without --sequence")
                 && message.contains("new output folder"),
             "{message}"
         );
@@ -605,7 +711,17 @@ fn missed_transfer(option: &str) {
             }
         }
     }
-    assert!(sign(3).findings.is_empty());
+    // New release keys start a range, which has a warning of its own.
+    let out = sign(3);
+    let warnings: Vec<_> = out.findings.iter().map(|f| &f.message).collect();
+    match warnings[..] {
+        [] => assert_eq!(option, ""),
+        [warning] => assert!(
+            !option.is_empty() && warning.contains("starts a new range"),
+            "{warning}"
+        ),
+        _ => panic!("{warnings:?}"),
+    }
 }
 
 #[test]
@@ -649,4 +765,161 @@ fn a_refused_renewal_names_a_help_command_that_runs_as_typed() {
         "{fix}"
     );
     assert_eq!(run(help, &[]).0.verdict, Verdict::Pass);
+}
+
+#[test]
+fn an_old_tab_bar_takes_text_without_a_new_reader() {
+    tab_update(false, true);
+    tab_update(false, false);
+}
+
+#[test]
+fn an_old_tab_bar_refuses_a_replacement_icon_by_name() {
+    tab_update(true, true);
+}
+
+fn tab_update(replace: bool, page_reader: bool) {
+    use exact_delivery::{
+        encode_hex,
+        prepare::{IOS_PICTURES, IOS_RELEASE_ICONS},
+    };
+    use mobile::common::blob;
+    use std::fs;
+
+    let source = r#"routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    row role="tablist":
+      button role="tab" press=pick("home"):
+        image "assets/mark.png" alt=""
+        text "Home"
+      button role="tab" press=pick("saved"):
+        image "symbol:star" alt=""
+        text "Saved"
+"#;
+    let old = contract::compile(source).unwrap().encode();
+    let new = contract::compile(&source.replace("Saved", "Bookmarks")).unwrap();
+    let built = exact_apple_tool::build::delivery::ios_needs(&new);
+    let new = new.encode();
+    let mut shipped = built.clone();
+    assert!(shipped.remove(IOS_RELEASE_ICONS));
+    if !page_reader {
+        assert!(shipped.remove(IOS_PICTURES));
+    }
+    let config = serde_json::json!({
+        "domain":"example.app", "channel":"stable", "origin":"https://updates.example/live/ios.json",
+        "target":"ios-arm64", "runtime_abi":1, "plan_format":7, "schema_version":1,
+        "linked_capabilities": shipped
+    }).to_string();
+    let feed = Feed {
+        dir: Scratch::new(&[
+            ("config.json", config.as_bytes()),
+            ("fleet.json", br#"[{"route":"ios","bootstrap":"shipped.json","recovery":"prior/update.json"}]"#),
+            ("set.json", br#"{"fleet":"fleet.json","changes":[{"route":"ios","candidate":"next/update.json"}],"exclude":[]}"#)
+        ]),
+        digest: String::new(),
+    };
+    feed.pass("keys config.json --out private");
+    feed.copy("private/delivery.json", "shipped.json");
+    let root = &feed.dir.0;
+    let state = br#"{"collections":{},"byte_store":{"min_reader_version":1,"written_version":1},"game_save":null}"#;
+    let prepare = |folder: &str,
+                   plan: &[u8],
+                   caps: &std::collections::BTreeSet<String>,
+                   icon: bool| {
+        let dir = root.join(folder);
+        fs::create_dir_all(dir.join("blobs")).unwrap();
+        let mut assets = serde_json::json!({});
+        let mut put = |name: &str, bytes: &[u8]| {
+            let file = blob(bytes);
+            fs::write(dir.join("blobs").join(encode_hex(file.sha256)), bytes).unwrap();
+            assets[name] = serde_json::json!(file);
+        };
+        put("evolution.json", state);
+        put("hello.plan", plan);
+        if icon {
+            put("assets/mark.png", b"blue");
+        }
+        let manifest = serde_json::json!({
+            "target":"ios-arm64","runtime_abi":1,"plan_format":7,"grants":[],
+            "linked_capabilities":caps,"schema":{"min_read":1,"max_read":1,"writes":1},"assets":assets
+        }).to_string();
+        fs::write(dir.join("manifest.json"), &manifest).unwrap();
+        format!("{:x}", Sha256::digest(&manifest))
+    };
+    let sign = |folder: &str, build: &str, digest: &str| {
+        feed.pass(&format!("sign {folder}/manifest.json --keys private/release --bootstrap {build}.json --sha256 {digest} --commit r"));
+    };
+    sign("prior", "shipped", &prepare("prior", &old, &shipped, false));
+    let pair = "--bootstrap shipped.json --recovery prior/update.json --candidate next";
+    #[cfg(unix)]
+    let set = "push --set set.json --out origin";
+    let digest = prepare("next", &new, &built, replace);
+    if replace {
+        let mut boot: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("shipped.json")).unwrap()).unwrap();
+        boot["linked_capabilities"] = serde_json::json!(built);
+        fs::write(root.join("new.json"), boot.to_string()).unwrap();
+        sign("next", "new", &digest);
+        for command in [
+            format!("push --check {pair}/manifest.json"),
+            format!("push --stage {pair}/update.json --expect {digest} --out stage"),
+            #[cfg(unix)]
+            format!("{set} --check"),
+            #[cfg(unix)]
+            format!("{set} --publish --expect {digest}"),
+        ] {
+            let out = feed.run(&command);
+            assert_eq!(out.verdict, Verdict::Findings, "{command}");
+            let message = &out.findings[0].message;
+            assert!(
+                message.contains("assets/mark.png") && message.contains(IOS_RELEASE_ICONS),
+                "{command}: {message}"
+            );
+        }
+        return;
+    }
+    // Checking and signing again helps only if the picture reader is all that is missing.
+    for (other, advised) in [(None, true), (Some("host.ios.v1.other"), false)] {
+        let mut listed = built.clone();
+        listed.extend(other.map(String::from));
+        let digest = prepare("next", &new, &listed, false);
+        let mut boot: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("shipped.json")).unwrap()).unwrap();
+        boot["linked_capabilities"] = serde_json::json!(listed);
+        fs::write(root.join("new.json"), boot.to_string()).unwrap();
+        sign("next", "new", &digest);
+        let out = feed.run(&format!(
+            "push --stage {pair}/update.json --expect {digest} --out stage"
+        ));
+        fs::remove_file(root.join("next/update.json")).unwrap();
+        assert_eq!(out.verdict, Verdict::Findings);
+        let message = &out.findings[0].message;
+        assert_eq!(message.contains("exact push --check"), advised, "{message}");
+        assert!(
+            message.contains(other.unwrap_or("host.ios.v1.")),
+            "{message}"
+        );
+    }
+    prepare("next", &new, &built, false);
+    let receipt = feed.check("prior", "next");
+    sign(
+        "next",
+        "shipped",
+        receipt.result["manifest_sha256"].as_str().unwrap(),
+    );
+    let expect = receipt.result["comparison"].as_str().unwrap();
+    feed.pass(&format!(
+        "push --stage {pair}/update.json --expect {expect} --out stage"
+    ));
+    #[cfg(unix)]
+    {
+        let receipt = feed.pass(&format!("{set} --check"));
+        let expected = receipt.result["comparison"].as_str().unwrap();
+        feed.pass(&format!("{set} --publish --expect {expected}"));
+    }
 }

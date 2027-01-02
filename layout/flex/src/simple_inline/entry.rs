@@ -92,6 +92,10 @@ pub(super) fn solve_simple_flex(
         cold.mark_transient_decline();
         return None;
     }
+    if s.uses_ratio() && space.fixed.contains(&None) && line::takes_size_by_ratio(node, space, ctx)
+    {
+        return None;
+    }
     let a = usize::from(s.flex_direction.is_column());
     let b = 1 - a;
 
@@ -142,10 +146,6 @@ pub(super) fn solve_simple_flex(
             cold.truncate_obs(obs_mark);
         }
         return res;
-    }
-    // With both sizes given, the ratio says nothing more.
-    if s.uses_ratio() && space.fixed.contains(&None) {
-        return None;
     }
 
     let calc = tree.calc_table();

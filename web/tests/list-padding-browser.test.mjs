@@ -1,8 +1,8 @@
 // A keyed `scrollIntoView` keeps the `scroll-padding` of a vertical virtualized list clear.
-import {expect} from 'bun:test';
+import {expect, test} from 'bun:test';
 import {publishedPages} from './support/published-pages.mjs';
 
-const {published} = publishedPages(process.env.EXACT_WINDOW_BROWSER ?? 'chromium');
+const {published, publish, newPage} = publishedPages(process.env.EXACT_WINDOW_BROWSER ?? 'chromium');
 
 // The place of a row of 40 px in a port of 200 px that keeps 30 px clear above and 10 px below.
 const cases = [['start', 30], ['end', 150], ['center', 90], ['nearest', 150]];
@@ -47,8 +47,7 @@ published('a fragment checks arrival against the host scroll padding', 'fragment
     expect(await page.getByTestId('result').textContent()).toBe('arrived');
   }, ['--fragment', 'mount']);
 
-published('a keyed reveal reads the document padding from the site stylesheet', 'document-padding',
-  `component App:
+const documentList = padding => `component App:
   state result = ""
   action done(status: string):
     result = status
@@ -58,10 +57,70 @@ published('a keyed reveal reads the document padding from the site stylesheet', 
     column width=320:
       button "Jump" press=jump
       text result testId="result"
-      list id="rows" virtualized=true display="block" max-height="none" estimated-item-height=40 scroll-padding-top="10%":
+      list id="rows" virtualized=true display="block" max-height="none" estimated-item-height=40${padding}:
         for i in range(100) key=i:
           view height=40 testId=\`row-\${i}\`
+`;
+
+published('a keyed reveal reads padding added after publication', 'late-padding',
+  documentList(''), '/', async page => {
+    await page.setViewportSize({width: 800, height: 700});
+    await page.evaluate(() => { document.documentElement.style.scrollPaddingTop = '10%'; });
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+    expect(await page.getByTestId('row-70').evaluate(row => row.getBoundingClientRect().top)).toBe(70);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+  });
+
+published('a zero divisor omits percentage scroll padding', 'zero-padding',
+  `component App:
+  state divisor = 2
+  action clear:
+    divisor = 0
+  view:
+    column:
+      button "Clear" press=clear
+      scroll height=200 testId="box" scroll-padding-top=\`calc(100% / \${divisor})\`:
+        view height=400
 `, '/', async page => {
+    const padding = () => page.getByTestId('box').evaluate(box => getComputedStyle(box).scrollPaddingTop);
+    expect(await padding()).toBe('50%');
+    await page.getByRole('button', {name: 'Clear'}).click();
+    expect(await padding()).toBe('auto');
+  });
+
+test('a reveal in a shadow root reports movement of the outer page', async () => {
+  const {site} = publish('shadow-reveal', `component App:
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("mark", block="start", behavior="instant", then=done)
+  view:
+    column:
+      button "Jump" press=jump
+      text result testId="result"
+      view height=900 flex-shrink=0
+      view id="mark" height=800 flex-shrink=0
+`, '--embed');
+  const page = await newPage();
+  try {
+    await page.setContent('<!doctype html><div id="host"></div>');
+    await page.evaluate(async code => {
+      const {mount} = await import(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
+      mount(document.getElementById('host'), {shadow: true});
+    }, await Bun.file(site + '/index.js').text());
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await page.waitForFunction(() => document.querySelector('#host').shadowRoot.querySelector('[data-testid=result]').textContent);
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(800);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
+published('a keyed reveal reads the document padding from the site stylesheet', 'document-padding',
+  documentList(' scroll-padding-top="10%"'), '/', async page => {
     await page.setViewportSize({width: 800, height: 600});
     await page.getByRole('button', {name: 'Jump'}).click();
     await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
@@ -333,3 +392,190 @@ component App:
     await run('toggle', 'insert', 'toggle');
     await checkRow(page, 'a', 0);
   });
+
+published('an offset restores the row when a computed height and a margin keep every row mounted', 'restore-all',
+  `component App:
+  state h = 100
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("rows", 40, block="start")
+  action zero:
+    scrollIntoView("rows", 40, offset=0, behavior="smooth", then=done)
+  action again:
+    scrollIntoView("rows", 40, offset=0, behavior="instant")
+  action within:
+    scrollIntoView("rows", 40, offset=7)
+  view:
+    column width=390:
+      list id="rows" testId="rows" virtualized=true height=300 estimated-item-height=106 scroll-padding-top=20:
+        for i in range(80) key=i:
+          view height=h margin-top=6 scroll-margin-top=5 testId=\`row-\${i}\`
+      button "Jump" press=jump
+      button "Zero" press=zero
+      button "Again" press=again
+      button "Within" press=within
+      text result testId="result"
+`, '/', async page => {
+    expect(await page.getByTestId('row-40').count()).toBe(1);
+    await page.getByRole('button', {name: 'Zero'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+    expect(await place(page, 40)).toBe(6);
+    const events = await page.getByRole('button', {name: 'Again'}).evaluate(async button => {
+      let count = 0;
+      const list = document.querySelector('#rows');
+      list.addEventListener('scroll', () => count++, {once: true});
+      button.click();
+      // The browser delivers scroll events before the next animation frame.
+      await new Promise(requestAnimationFrame);
+      return count;
+    });
+    expect(events).toBe(0);
+    for (const [name, top] of [['Jump', 25], ['Within', -1]]) {
+      await page.getByRole('button', {name}).click();
+      expect(await place(page, 40), name).toBe(top);
+    }
+  });
+
+published('a saved strip position waits for the page and keeps its vertical offset', 'strip-page',
+  `component App:
+  state result = ""
+  action done(status: string):
+    result = status
+  action slide:
+    scrollIntoView("shelf", 1, inline="start", offset=0, then=done)
+  action within:
+    result = ""
+    scrollIntoView("shelf", 40, block="nearest", offset=7, behavior="instant", then=done)
+  view:
+    column width=390:
+      button "Slide" press=slide
+      button "Within" press=within
+      text result testId="result" height=24
+      view height=1500
+      list id="shelf" testId="shelf" virtualized=true display="flex" height=100 gap=14 estimated-item-width=100 scroll-padding-left=20 overflow-x="scroll" overflow-y="hidden":
+        for i in range(1000) key=i:
+          view width=100 height=200 flex-shrink=0 testId=\`card-\${i}\`
+      view height=1000
+`, '/', async page => {
+    // Only the page animates. The strip itself can arrive in the first frame.
+    await page.addStyleTag({content: 'html{scroll-behavior:smooth}'});
+    expect(await page.getByTestId('card-40').count()).toBe(0);
+    const restore = async name => {
+      await page.getByRole('button', {name}).evaluate(button => button.click());
+      const at = await page.waitForFunction(() => {
+        const result = document.querySelector('[data-testid=result]').textContent;
+        const list = document.querySelector('#shelf');
+        return result && [result, list.scrollLeft, list.scrollTop, list.getBoundingClientRect().top];
+      });
+      return at.jsonValue();
+    };
+    expect(await restore('Slide')).toEqual(['arrived', 114, 0, 0]);
+    await page.getByTestId('shelf').evaluate(node => { node.scrollTop = 36; });
+    expect(await restore('Within')).toEqual(['arrived', 4567, 36, 0]);
+  });
+
+for (const height of [0, 300]) {
+  published(`saved offsets with every row mounted, height ${height || 'auto'}`, `saved-${height}`,
+    `component App:
+  state h = 100
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    result = ""
+    scrollIntoView("rows", 40, behavior="instant", then=done)
+  action glide:
+    result = ""
+    scrollIntoView("rows", 60, offset=0, behavior="smooth", then=done)
+  action restore(key: number, by: number):
+    result = ""
+    scrollIntoView("rows", key, offset=by, behavior="instant", then=done)
+  view:
+    column width=390:
+      button "Jump" press=jump
+      button "Glide" press=glide
+      button "Zero" press=restore(40, 0)
+      button "Within" press=restore(40, 7)
+      button "Beyond" press=restore(40, 300)
+      button "End" press=restore(79, 0)
+      text result height=24 testId="result"
+      list id="rows" testId="rows" virtualized=true ${height ? 'height=300' : 'display="block" max-height="none"'} estimated-item-height=106 scroll-padding-top=20:
+        for i in range(80) key=i:
+          view height=h margin-top=6 scroll-margin-top=5 testId=\`row-\${i}\`
+`, '/', async page => {
+      for (const visit of ['open', 'reload', 'back']) {
+        if (visit === 'reload') await page.reload();
+        if (visit === 'back') {
+          await page.goto('about:blank');
+          await page.goBack();
+        }
+        if (!height) await page.evaluate(visit => {
+          document.documentElement.style.scrollPaddingTop = '20px';
+          // Body overflow applies to the viewport.
+          if (visit === 'reload') document.body.style.cssText = 'height:300px;overflow:hidden';
+          if (visit === 'back') {
+            // A static wrapper cannot scroll an absolutely positioned list.
+            const style = document.head.appendChild(document.createElement('style'));
+            style.textContent = `
+              :has(> #rows) { position: static !important; display: block !important; height: 40px; overflow: auto }
+              #rows { position: absolute !important; top: 200px }`;
+          }
+        }, visit);
+        expect(await page.locator('[data-testid^="row-"]').count()).toBe(80);
+        await page.getByRole('button', {name: 'Jump'}).evaluate(button => button.click());
+        await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+        expect(height ? await place(page, 40) : await page.getByTestId('row-40').evaluate(row =>
+          row.getBoundingClientRect().top)).toBe(25);
+        for (const [name, offset] of [['Zero', 0], ['Within', 7], ['Beyond', 300], ['End', null]]) {
+          await page.getByRole('button', {name}).evaluate(button => button.click());
+          await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+          const [position, edge, limit] = await page.evaluate(height => {
+            const list = document.querySelector('#rows');
+            const port = height ? list : document.scrollingElement;
+            const top = list.getBoundingClientRect().top;
+            const row = document.querySelector('[data-testid=row-40]');
+            return [height ? list.scrollTop : -top, row.getBoundingClientRect().top - (height ? top : 0),
+              port.scrollHeight - port.clientHeight - port.scrollTop];
+          }, height);
+          if (offset === null) expect(limit, visit).toBe(0);
+          else expect([position, edge], visit + name).toEqual([40 * 106 + offset, 6 - offset]);
+          expect(await page.getByTestId('result').textContent()).toBe('arrived');
+        }
+      }
+      if (!height) {
+        for (const nested of [true, false]) {
+          await page.reload();
+          await page.evaluate(nested => {
+            if (nested) {
+              // Visible overflow adds to scrollHeight but only the enclosing box can move the row.
+              const style = document.head.appendChild(document.createElement('style'));
+              style.textContent = `
+                button { height: 24px }
+                #rows { height: 300px !important; overflow: visible !important }
+                :has(> #rows) { display: block !important; height: 300px; overflow: auto; border: 5px solid; margin-top: 80px }`;
+            } else {
+              document.documentElement.style.overflow = 'clip visible';
+              document.body.style.cssText = 'height:300px;overflow:auto';
+            }
+          }, nested);
+          await page.getByRole('button', {name: 'Within'}).evaluate(button => button.click());
+          await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+          expect(await page.getByTestId('row-40').evaluate((row, nested) => {
+            const port = nested ? document.querySelector('#rows').parentElement : document.body;
+            return row.getBoundingClientRect().top - port.getBoundingClientRect().top - port.clientTop;
+          }, nested)).toBe(-1);
+          expect(await page.getByTestId('result').textContent()).toBe('arrived');
+        }
+        await page.reload();
+        await page.getByRole('button', {name: 'Glide'}).evaluate(button => {
+          button.click();
+          document.querySelector('[data-testid=row-60]').remove();
+        });
+        await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+        expect(await page.getByTestId('result').textContent()).toBe('removed');
+      }
+    });
+}

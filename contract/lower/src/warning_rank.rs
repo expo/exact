@@ -26,6 +26,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-screen-by-state"
         | "lower-nested-button"
         | "lower-idle-button"
+        | "lower-decoration-unseen"
         | "lower-round-button-label"
         | "lower-dialog-role"
         | "lower-level-without-heading"
@@ -42,6 +43,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-transform-drag-ineligible"
         | "lower-row-delete-button"
         | "lower-delete-row"
+        | "lower-row-inset"
         | "lower-row-motion"
         | "lower-byte-bound"
         | "lower-fixed-height"
@@ -96,7 +98,8 @@ const MORE: &str = "lower-more-warnings";
 /// The first [`crate::MAX_WARNINGS`] causes in `out` by rank, source order kept within one, then
 /// one that counts the other warnings by id, at the first of them. A cause is an id and a message.
 /// Its places follow one another and count once, so one repeated cause does not hide the others.
-pub(crate) fn keep_first(out: &mut Vec<LowerError>) {
+/// Returns those that `out` no longer has.
+pub(crate) fn keep_first(out: &mut Vec<LowerError>) -> Vec<LowerError> {
     let mut all = crate::error::distinct_errors(std::mem::take(out));
     all.sort_by_key(|w| rank(w.id, &w.message));
     let mut causes = HashMap::new();
@@ -110,14 +113,16 @@ pub(crate) fn keep_first(out: &mut Vec<LowerError>) {
     let kept = numbered.partition_point(|&(cause, _)| cause < crate::MAX_WARNINGS);
     let left = numbered.split_off(kept);
     out.extend(numbered.into_iter().map(|(_, w)| w));
-    let Some((_, first)) = left.first() else {
-        return;
+    let left: Vec<_> = left.into_iter().map(|(_, w)| w).collect();
+    let Some(first) = left.first() else {
+        return left;
     };
     out.push(LowerError {
         id: MORE,
-        message: not_listed("warning", left.iter().map(|(_, w)| (w.id, 1))),
+        message: not_listed("warning", left.iter().map(|w| (w.id, 1))),
         span: first.span,
     });
+    left
 }
 
 /// How many of `what` a report leaves out: `left` has the id and the number of each.

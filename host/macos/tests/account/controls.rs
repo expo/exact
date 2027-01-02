@@ -340,21 +340,86 @@ fn an_account_actor_accepts_separate_compiled_sources_and_refuses_direct_calls()
     assert!(account.is_some());
     let check = || crate::admit::check_build_plan(&plan, dir, &map, true, true, true);
     check().unwrap();
-    fs::write(
-        script,
-        "import { best } from 'exact:app';\nexport function score(): number { return best() }",
-    )
-    .unwrap();
-    let error = check().unwrap_err();
-    let reason = &error[0].message;
-    assert!(
-        reason.contains("exact:app") && reason.contains("Contract"),
-        "{reason}"
-    );
+    for (module, binding, expression) in [
+        ("exact:app", "best", "best()"),
+        ("exact:table", "table", "table.Note([]).length"),
+    ] {
+        fs::write(
+            &script,
+            format!("import {{ {binding} }} from '{module}';\nexport function score(): number {{ return {expression} }}"),
+        ).unwrap();
+        let error = check().unwrap_err();
+        let reason = &error[0].message;
+        assert!(
+            reason.contains(module) && reason.contains("Contract"),
+            "{reason}"
+        );
+    }
 }
 
 #[test]
-fn a_collection_refuses_the_update_manifest_before_linking() {
+fn an_account_library_with_a_stream_has_no_window_worker() {
+    let app = account_app("controls");
+    let dir = app.path();
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry)
+        .unwrap()
+        .replace(
+            "  resource wall",
+            "  resource label = title() as shape string\n  resource wall",
+        )
+        .replace(r#"text "Alerts""#, "text label");
+    fs::write(&entry, &source).unwrap();
+    fs::write(
+        dir.join("app.cpp"),
+        r#"#include "exact_types.hpp"
+struct Rooms {
+    exact::Task<std::string> title() { co_return "Room"; }
+    exact::Task<void> ticks(exact::EveryStream<double> out) { co_await out.send(1.0); }
+};
+EXACT_EXPORT(Rooms, title, ticks);
+"#,
+    )
+    .unwrap();
+    let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
+    crate::admit::admit_collection(&compiled).unwrap();
+    let presented = compile_presented_app(dir, None, true).unwrap();
+    let mut config = MacosAppConfig::load(dir).unwrap();
+    let manifest = contract::Manifest::read(dir).unwrap();
+    let selected = select_session(&presented, &mut config, true, dir, &manifest.json).unwrap();
+    assert!(!selected.archive_plan.app_services.streams);
+    assert!(selected.account.is_some() && selected.archive_plan.app_code);
+    assert!(!emit_links(&selected).0.contains("calls_pump_frame("));
+    let sources = host_sources(&selected, dir, false);
+    assert!(!sources
+        .iter()
+        .any(|p| p.ends_with("StreamFramePacer.swift")));
+    assert!(!sources.iter().any(|p| p.ends_with("LibraryServices.swift")));
+
+    fs::write(
+        &entry,
+        source
+            .replace("title() as shape string", "ticks() as shape number")
+            .replace("text label", "text `${label}`"),
+    )
+    .unwrap();
+    let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
+    crate::admit::admit_collection(&compiled).unwrap();
+    let presented = compile_presented_app(dir, None, true).unwrap();
+    let selected = select_session(&presented, &mut config, true, dir, &manifest.json).unwrap();
+    assert!(selected.archive_plan.app_services.streams);
+    let sources = host_sources(&selected, dir, false);
+    assert!(sources
+        .iter()
+        .any(|p| p.ends_with("StreamFramePacer.swift")));
+    assert!(!sources.iter().any(|p| p.ends_with("AppWorker.swift")));
+    assert!(emit_links(&selected)
+        .0
+        .contains("exact_account_view_calls_pump_frame("));
+}
+
+#[test]
+fn a_collection_refuses_a_malformed_update_manifest_before_linking() {
     let app = login_notes();
     let dir = app.path();
     fs::write(dir.join("delivery.json"), "{}").unwrap();
@@ -363,7 +428,113 @@ fn a_collection_refuses_the_update_manifest_before_linking() {
     let error = crate::admit::check_macos_product(&plan, dir, Some(&map), true, false, true, true)
         .unwrap_err();
     let message = &error[0].message;
-    assert!(message.contains("Remove delivery.json"), "{message}");
+    assert!(
+        message.contains("fix the signed root or delivery.json fields"),
+        "{message}"
+    );
     let build = compile_presented_app(dir, None, true).err().unwrap();
     assert!(build.to_string().contains(message), "{build}");
+}
+
+#[test]
+fn only_the_local_actor_reads_its_own_bearer() {
+    for (app, account, anchor) in [
+        (login_notes(), false, "  resource login"),
+        (account_app("controls"), true, "  resource wall"),
+    ] {
+        let dir = app.path();
+        let manifest = dir.join("app.json");
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        json["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["statusCode"]});
+        if !account {
+            let notes = fs::read(root().join("apps/notes/release/app.json")).unwrap();
+            json["auth"] =
+                serde_json::from_slice::<serde_json::Value>(&notes).unwrap()["auth"].clone();
+        }
+        fs::write(manifest, json.to_string()).unwrap();
+        let entry = dir.join("app.contract");
+        let source = fs::read_to_string(&entry).unwrap();
+        fs::write(
+            entry,
+            source.replace(
+                anchor,
+                &format!("  resource code = statusCode() as shape number\n{anchor}"),
+            ),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("app.ts"),
+            r#"import { read } from "exact:secrets"
+import { fetch } from "exact:http"
+export const grants = "secret.keep chat.session\nnet.fetch https://chat.example.com"
+export async function statusCode(): Promise<number> {
+  const token = await read("chat.session")
+  if (!token) return 401
+  const response = await fetch("https://chat.example.com/me", {
+    headers: { Authorization: "Bearer " + token }
+  })
+  return response.status
+}
+"#,
+        )
+        .unwrap();
+        let (plan, map, _, selected) = compile_mapped_app(None, dir, None).unwrap();
+        assert_eq!(selected.is_some(), account);
+        let result = crate::admit::check_build_plan(&plan, dir, &map, true, account, true);
+        if account {
+            let errors = result.unwrap_err();
+            assert!(
+                errors[0].message.contains("account dataActor"),
+                "{errors:?}"
+            );
+        } else {
+            result.unwrap();
+            let manifest = contract::Manifest::read(dir).unwrap();
+            let refusal = admit_manifest(manifest, &plan, false, false, true, true)
+                .err()
+                .unwrap();
+            assert!(refusal.contains("Omit host packs"), "{refusal}");
+        }
+    }
+}
+
+#[test]
+fn a_served_collection_refuses_a_session_actor() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(dir.join("app.json"), r#"{"app":{"id":"org.example.products","name":"Products"},"dataActor":{"scope":"session-reset","sources":["count"]}}"#).unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        "export function count(): number { return 1 }",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"type Product = { id: number }
+source products() -> Product[]:
+  url "https://products.example/items"
+collection items: Product key id from products():
+  order (id)
+component Products:
+  resource n = count() as shape number
+  view:
+    column:
+      text n
+      list virtualized=true height=240 estimated-item-height=48:
+        for item in items:
+          row height=48:
+            text item.id
+"#,
+    )
+    .unwrap();
+    let failure = compile_presented_app(dir, None, false)
+        .err()
+        .expect("served actor admitted");
+    assert!(
+        failure
+            .to_string()
+            .contains("On macOS use an origin collection"),
+        "{failure}"
+    );
 }

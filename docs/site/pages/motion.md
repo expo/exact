@@ -65,8 +65,7 @@ component Card:
 - On Android, the last entry for each property wins. On a panel with its own `visibility`, `all 600ms` times `opacity`, `rotate`, `scale`, `translate` and `visibility`. To hide immediately while other changes animate, append `visibility 0s`. For a box with a `transform` list, name the properties explicitly. A timed `transform` shares a clock with `rotate`, so it cannot follow `all` on that box.
 - Android also refuses `opacity` transitions on a box with a `gesture`. On a photo moved by `transformDragFor`, it refuses `opacity` and `rotate` transitions, and `translate` transitions that use percentages. For a `translate` transition beside `transform-origin`, the box needs a [`transform` list](#play-a-sequence-with-keyframes) at rest or in every choice of `animation`.
 - Linux draws a moving box where it is, and a press lands on it there. A `transform` list that leaves the box no area, such as `scaleX(0)`, hides it. `exact check linux` refuses `scale` in a `:hover`, `:active` or `:focus-visible` block of a box with a `transform` list, keyframes of `transform` or a `transform-origin`: put them on a box around that one. `exact check linux` refuses a transition of any other property by name, and a `rotate` about another axis than z. A `color` moves on the `text` itself, in a `transition` or in `keyframes`: a text that only inherits a changing color changes at once. A text inside it with a `color` of its own keeps that color. The check also refuses motion on a popover, except [its `visibility`](#hide-a-panel-after-it-has-closed), and on a sticky box, a row that a drag reorders, an `svg` and its shapes, text inside a paragraph and a box with a `gesture`: put it on a box inside or around that one. A `dialog` itself plays only `opacity`, from a `transition` or from the keyframes of its `animation`, which start each time it opens. It blocks the page from the first frame of the fade. Put other motion on a box inside the dialog.
-- On Linux, an app with a device-local collection can move rows and other boxes unless it also uses `app.ts`. For an app with live Rust queries, [install its presenter with `query-motion`](rust-data.md#live-queries). An app with an [account partition](sign-in.md#requests-of-a-linux-app-with-sign-in) can play transitions and animations and use `visibility`, also beside `app.ts`, but not beside `copyText`, native packages or compiled code such as `app.rs`.
-- On Linux, combining a device-local collection with `app.ts` rules out both motion and `visibility`. So do drag and drop, Rust packages, live activities, build facts, signed updates, server regions and games. The same applies to an app that calls `copyText` or uses a package such as `@exact/notifications` or `@exact/clipboard`, and to one whose translated text, `exactTime()` or `time` element makes the check report build facts. To hide an element in such an app, put it under an `if`. `exact check linux` names the part that prevents it. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), an app without a collection has both beside `copyText`, Rust and standard packages, live activities, build facts and server regions. The window of a collection takes no gesture.
+- On Linux, an app with a device-local collection can move rows and other boxes unless it also uses `app.ts`. For an app with live Rust queries, [install its presenter with `query-motion`](rust-data.md#live-queries). An app that calls `copyText`, has native modules or uses a package such as `@exact/notifications` or `@exact/clipboard` can move them too, also beside a collection, an account or `app.ts`, because `exact build linux` compiles its window. Without such a package, combining a collection with `app.ts` rules out both motion and `visibility`. So do drag and drop, an account with [compiled app code](compiled-app-code.md), live activities, build facts, signed updates, server regions and games. The same applies to an app whose translated text, `exactTime()` or `time` element makes the check report build facts. To hide an element in such an app, put it under an `if`. `exact check linux` names the part that prevents it. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), an app without a collection has both beside live activities, build facts and server regions. The window of a collection takes no gesture.
 
 This awning hangs from its top edge. Halfway through the change, the box has a shear of −1.5° and a vertical scale of 1.03. Press Swing again at that point and the awning returns to rest in 150 ms.
 
@@ -123,7 +122,7 @@ component Drawer:
 ```
 
 - The list for `open` names no `visibility`, so an opening panel shows at once. Opening it again during the delay keeps it on screen.
-- With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. On the web, Linux and Windows, `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
+- With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. On the web, iOS, macOS, Android, Linux and Windows, `keyframes` take `visibility` too. With continuous easing, they show the box between a `"visible"` and a `"hidden"` step. On iOS, macOS and Android, such keyframes can set only `visibility` and `opacity`. The fade examples later in this section show which combinations each of these hosts takes.
 - On iOS and macOS, set `visibility` on the same element as its transition. Choose between `"visible"` and `"hidden"`. Use `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out`. Keep the same timing for the slide in both lists. Settings takes a press until the delay ends. Removing the drawer cancels the delay. Reduce Motion and `motion(transition="none")` make the change immediate.
 - On iOS and macOS, `motion("drawer", then=advance)` cannot wait for a visibility change. Omit the wait or animate a separate layer and name that layer by its literal `id` in the wait.
 - On Windows, the whole panel hides together. Put a child that should stay visible or hide later beside the panel. Keep text fields, native views, dialogs, popovers, menus and boxes with `position="fixed"` outside it. Hide a whole paragraph or put a text run under an `if`. Use the standard renderer.
@@ -292,6 +291,37 @@ The web, Android, Linux, Windows and standalone iOS and macOS apps run it. `exac
 - `then=` can give the action values, as in `then=advance(card.id)`. They are the values at the time of the call.
 - An action cannot name itself. To repeat a motion, use `keyframes` with `infinite`.
 
+When a name occurs twice, Exact pairs entries from the end of the list. Press Start, then Add while the pulse is running. The last pulse keeps its clock. Only the new 200 ms pulse delays `done`. Pressing Add again without changing the list runs `done` right away.
+
+On a fresh run, press Start and wait 3 seconds before pressing Extend. The pulse resumes about three quarters of the way through its new 4 seconds. Extending it starts no new wait, so the count goes up on the next turn. With `-exact-animation-start-time`, time counts even before the first visible frame.
+
+```contract
+keyframes pulse:
+  from opacity=0
+  to opacity=1
+component App:
+  state pulses = "none"
+  state count = 0
+  action start:
+    pulses = "pulse 2s linear"
+  action extend:
+    pulses = "pulse 4s linear"
+    motion("card", then=done)
+  action add:
+    pulses = "pulse 200ms linear, pulse 2s linear"
+    motion("card", then=done)
+  action done:
+    count = count + 1
+  view:
+    column:
+      box id="card" width=80 height=40 background-color="AccentColor"
+        animation=pulses
+      button "Start" testId="start" press=start
+      button "Add" testId="add" press=add
+      button "Extend" press=extend
+      text `Finished ${count}`
+```
+
 ### Animate a drawing
 
 A `transition` on an SVG element animates the values that the same element binds. This ring for iOS and Android follows `done`, and a change during the 400 ms goes on from what the ring shows.
@@ -400,7 +430,7 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-You can also choose between blocks, in a `derive` or in the argument of a function. Each name in the choice needs its own `keyframes`, or is `none`. You can choose the duration separately or read it from state, even when you use the result in a template.
+You can also choose between blocks, in a `derive` or in the argument of a function. Each name in the choice needs its own `keyframes`, or is `none`. You can choose the duration separately or read it from state, even when you use the result in a template. `exact check` follows nested template helpers and checks both arms even when the condition is constant. The first time is a nonnegative duration. A second time is a delay and can be negative.
 
 ```contract
 keyframes breathe:
@@ -427,7 +457,7 @@ component Status:
 
 `exact check` refuses such a choice when it contains a name without `keyframes` (`lower-animation-name`). A name from state or data is read while the app runs, and one without `keyframes` plays nothing. In a longhand, write each choice as CSS does: `animation-direction=(back ? "reverse" : "normal")`, and a time with its unit.
 
-To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS, animate the fill with `background-color`. Keep `color` on the text itself. If a stop sets `color`, `exact check macos` points to each `animation` or `-exact-exit-animation` that can play it. Choose text that contrasts with the fill in both appearances throughout the animation.
+To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS, animate the fill with `background-color`. Keep `color` on the text itself. If a stop sets `color`, `exact check macos` and `exact build macos --plan` point to each `animation` or `-exact-exit-animation` that can play it, even inside an `if`. Choose text that contrasts with the fill in both appearances throughout the animation.
 
 ```contract
 keyframes settle:
@@ -671,7 +701,7 @@ On Android a header stays at the top until the bottom of its parent pushes it aw
 
 ### Follow a drag
 
-On iOS, Android, macOS, Linux and the web, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As this card moves right, "Good" fades in with it, half visible at 32 points and fully visible at 64:
+On iOS, Android, macOS, Linux and the web, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As the card moves right, "Good" fades in. It reaches full opacity when the card has moved a quarter of its width.
 
 ```contract
 keyframes fade:
@@ -690,23 +720,23 @@ component App:
     result = "Again"
   view:
     column:
-      box width="100%" height=160 gesture="swipe(both, knee=64)" swiperight=good swipeleft=again -exact-drag-timeline="--grade x":
-        text "Good" class=Mark animation-range="0px 64px"
-        text "Again" class=Mark animation-range="0px -64px"
+      box width="100%" height=160 gesture="swipe(both, knee=25%)" swiperight=good swipeleft=again -exact-drag-timeline="--grade x":
+        text "Good" class=Mark animation-range="knee 0% knee 100%"
+        text "Again" class=Mark animation-range="knee 0% knee -100%"
       text result
 ```
 
 - The value is a name and an axis, `x` or `y`. Without an axis it is `y`. The timeline reads how far the element has moved on screen, during the drag and while it springs back. No action runs until the swipe commits.
-- For a fixed distance, write `animation-range` as two lengths. A drag to the left or up is negative, so its range descends.
-- To follow a swipe from rest to its commit distance, use `animation-range="knee 0% knee 100%"` for the right or `animation-range="knee 0% knee -100%"` for the left. Use `knee 0% knee 20%` to finish in the first fifth. Moving the card with a `translate` transition while it is at rest leaves the swipe at 0%.
-- Write the whole range as a literal or choose between literals. Every value of `animation-timeline` for a `knee` range must name a swipe. The check refuses a choice between a swipe and `auto` or `none`. It cannot check for `knee` in a string assembled at runtime on another timeline. A drag has no total length, so the check refuses bare percentages.
-- With `knee=25%` on a 400-point card, the right mark reaches half opacity at 50 points and full opacity at 100. If the card narrows to 300 points while held at 80, the mark stays at 80% and releasing there commits nothing. The next swipe reaches full opacity and commits at 75 points.
-- Put the style on the element that moves along the named axis. On iOS, if a separate handle uses `transformDragFor="photo"`, put the timeline on the ancestor with `id="photo"`. Otherwise give the element its own `gesture`. A `swipe` moves along `x`, `detents(translate, ...)` along `y` and `photo-transform` along both. The check refuses the style on any other element, such as one that only takes a `tap` or `long-press`, on a drag handle for another element and beside `scroll-timeline`.
+- For a fixed distance, use two lengths, as in `animation-range="0px 64px"`. A drag to the left or up is negative, so its range descends.
+- The `knee` percentages measure distance from rest to the point where the swipe commits. Use `knee 0% knee 20%` to finish in the first fifth. Moving the card with a `translate` transition while it is at rest leaves the swipe at 0%.
+- For a drag, write the whole range as a literal or choose between literals. Every value of `animation-timeline` for a `knee` range must name a swipe. The check refuses a choice between a swipe and `auto` or `none`. It also refuses `knee` on a scroll or view timeline even when you interpolate the offset. A drag has no total length, so the check refuses bare percentages.
+- With `knee=25%` on a 400-point card, the right mark reaches half opacity at 50 points and full opacity at 100. The swipe uses the width at pointer down. If the card narrows to 300 points before the first movement, dragging 80 points still gives 80% opacity and releasing there commits nothing. The next swipe reaches full opacity and commits at 75 points.
+- Put the style on the element that moves along the named axis. On iOS, if a separate handle uses `transformDragFor="photo"`, put the timeline on the ancestor with `id="photo"`. Otherwise give the element its own `gesture`. A `swipe` drives a timeline along `x` even with `follow=both`, `detents(translate, ...)` along `y` and `photo-transform` along both. The check refuses the style on any other element, such as one that only takes a `tap` or `long-press`, on a drag handle for another element and beside `scroll-timeline`.
 - Animate an element inside or outside the dragged one, not the dragged one itself, because its gesture already sets its `translate`, `scale`, `rotate` and `opacity`. To fade the whole card, put its look and the animation on a `box` inside it.
 - Give a drag timeline a different name from any `scroll-timeline` or `view-timeline`. The check refuses a shared name anywhere in the app.
 - An element outside the card can use the name if a parent of both has `timeline-scope="--grade"`.
 - With Reduce Motion on, the animation still follows the finger, as the card does.
-- On Linux, a swiped card returns to its place at once when the finger lifts, and the animation returns with it.
+- On Linux, a swiped card returns to its place at once when the finger lifts, and the animation returns with it. With `follow=both` both spring back together.
 - On macOS the timeline follows a horizontal swipe. Give the name an explicit `x` axis, as in `--grade x`. If the app changes the knee or `cancel-press` while the card returns, the next mouse down picks it up where it is and uses the new settings.
 - Windows refuses `-exact-drag-timeline`.
 
@@ -748,7 +778,7 @@ component Banner:
 
 - On iOS and macOS, put `-exact-layout-transition="600ms ease"` on the outer `row` of a [`list virtualized=true`](interactions.md#long-and-grouped-lists). Rows of one loop that stay mounted slide when they trade places, also into or out of the visible part. To move a word between sections, put headings and words in that loop, `for item in entries key=item.id:`. Give each heading its own key and keep the word’s ID when its section changes. Scrolling, corrections to estimated heights and rows that the list keeps in place on screen do not trigger a slide. On the web and Android, rows move immediately. `exact check` reports this difference as `lower-row-motion`.
 - On the web, a box also plays a size that its content gives it, such as a `textarea` with `field-sizing="content"` that gains a line. Put the style on each box that should move, including the ones below or beside the box that grows. A box moves at once when the window changes size, when an image inside it loads, with reduced motion on, and when it is a row of a virtualized list. For a `dialog` or a popover, put the style on a box inside it. On the element itself, `exact check web` warns with `web.motion-ignored`.
-- macOS supports the same tracks on entry and exit. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
+- macOS supports the same tracks on entry and exit, except `visibility`. `exact check` refuses `visibility` in an exit animation on iOS and macOS, so fade `opacity` there instead. iOS skips an exit animation under Reduce Motion, when the view is not in a window, and when the element is in a screen that is closing or under an alert.
 - On Windows, the [departing element](./platforms/windows.md#move-an-awning) paints over its siblings until its animation ends. The picture disappears if a container around it leaves, switches to `display="none"` or `visibility="hidden"`, or closes, or if you turn off Animation effects. If the element returns during the exit, the new copy takes input immediately. Keep native controls outside the departing box. Inside a popover, animate a child that leaves while the popover stays open.
 - On Linux, the departing box stays in its container, over its siblings, until the animation ends. It plays the keyframe properties that `animation` plays there, and `exact check linux` refuses the others by name. The box leaves at once with GTK animations off, when its page changes, when a box around it leaves, and when it is scrolled out of view.
 - On Android, the departing element stays as it looked, in its container and over its siblings and the text fields before it, until the animation ends. It plays `opacity`, `translate`, `scale` and `rotate`. It keeps its background, and `exact check android` warns at a `background-color` in its keyframes and refuses a [`transform` list](#play-a-sequence-with-keyframes) that Exact cannot split into individual properties (`host.android.exit-animation.transform`). A video or a native view inside it disappears at once, and the exit of a `dialog` or a popover itself does not play. The element leaves at once with Remove animations on, when its page changes, when a box around it leaves, and when it is scrolled out of view.
@@ -1229,7 +1259,7 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 
 | Clause, with its defaults (times in seconds) | Handler | The action receives |
 | --- | --- | --- |
-| `swipe(right\|left\|both, knee=64, resistance=0.2, commit=…, cancel-press=…, haptic=…, scroll=directional)` | `swiperight`, `swipeleft` | Nothing |
+| `swipe(right\|left\|both, knee=64, follow=x, resistance=0.2, commit=…, cancel-press=…, haptic=…, scroll=directional)` | `swiperight`, `swipeleft` | Nothing |
 | `detents(translate, d0, d1, ..., resistance=0.2, scroll=directional)` | `detentrelease` | Target, velocity |
 | `detents(height, d0, d1, ...)`, `height-drag(min=0, max=600, detents=a b c, scroll=block)` | `heightrelease` | Height, velocity |
 | `photo-transform(min-scale=1, max-scale=4, cx=0, cy=0, scroll=block)` | `transformrelease` | x, y, scale, and their three velocities |
@@ -1239,15 +1269,19 @@ To keep the tapped point under the finger when zooming from 1× to 2.6×, add 1.
 | `pinch(min-delta=0.05)` | `pinch`, `pinchrelease` on [the web, Android, iOS and macOS](#pinch-a-grid-or-a-map) | Scale, x, y |
 | `rotate(min-deg=5)` | None yet | |
 
+A pinch with `photo-transform` keeps the point between the fingers where it is. Its `x` and `y` are the distance from the element's own place, and the element scales around its centre. Pinching a 300 by 120 photo to twice its size with the fingers 40 pixels left of its centre and 20 above it therefore reports 40, 20, wherever the photo is on the page. `cx` and `cy` measure from another point, given as its distance from the centre. Leave them at 0 for an element that scales around its centre.
+
 On iOS and the web, a `long-press` on a button, or on an element inside one, takes the hold: `longpress` runs and the button's `press` does not. A shorter touch still presses the button. The button can also be inside an element with a `swipe` or a `pan`: a hold runs `longpress`, and a drag moves the element.
 
 On Linux, put a sequence such as `gesture="long-press(duration=0.3); pan; sequence(0, 1)"` and the `longpress` handler on a container inside the button, such as a `column`. A hold there runs `longpress` without pressing the button, and a tap still presses it. Linux refuses a `gesture` on the button itself, and a `long-press` without the `pan` and `sequence(0, 1)`.
 
 With `swipe(both, knee=64)`, the matching handler runs if you release the element at least 64 logical pixels to either side of its original position. That is the position its `translate` gives it: a card with `translate="40px 0px"` starts at 40 and returns to 40. On iOS, macOS, Android and the web, add `commit=110` to leave the element 110 logical pixels from that position in the direction of the swipe. For two directions write one `swipe(both)`. The check refuses `swipe(left); swipe(right)`, because only the first would run.
 
+By default a swipe moves only horizontally. With `gesture="swipe(both, knee=90, follow=both)"`, a vertical start still lets the parent scroll. Once a horizontal drag wins, the card follows the finger up and down too, even across its starting point. Only horizontal travel counts toward the knee, feedback and drag timeline. Drag 60 points right and 120 down and release to return without an action. At 95 right and 120 down, only `swiperight` runs. Cancellation restores both coordinates without an action.
+
 To let the distance follow the width of the element, write it as a percentage: with `swipe(both, knee=25%)`, it is 80 on a card 320 wide and 150 on a card 600 wide. The share is over 0% and at most 100% of the element's laid-out width with its padding and border, before any `scale`. The width at the start of the drag counts for the whole drag. `commit` stays a number. Write the percentage in the app's source: a gesture whose text arrives with data takes a number.
 
-Omit `commit` to return to the starting position. On iOS, macOS, Android and the web, the element follows your finger or the mouse. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. Linux restores the starting position on release regardless of `commit`.
+Omit `commit` to return to the starting position. On iOS, macOS, Android and the web, the element follows your finger or the mouse. With reduced motion on, it jumps directly to its target on release or cancellation. Turning on reduced motion during a return finishes it immediately. The threshold stays the same. A 40-point swipe calls neither handler and a 90-point swipe calls one. When the system cancels the drag, a card with `follow=both` springs back on both axes, and a card that moves only horizontally jumps back unless it has a `translate` transition. Linux restores the starting position on release regardless of `commit`. With `follow=both` and animations on, the card springs back there.
 
 On iOS, macOS, Android, Linux and the web, a released `pan(...)` returns the element to its `translate`. To leave it where the finger or mouse let go, add the `dx` and `dy` of the [`PanEvent`](#tell-one-pan-from-another) to that position in `panrelease`.
 

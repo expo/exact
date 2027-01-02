@@ -89,6 +89,8 @@ enum Phase {
     ObserveBox {
         cell: usize,
         index: usize,
+        /// Whether the cell is a break that stands beside a box's closing edge.
+        closes: bool,
     },
     Attach,
     Emit,
@@ -400,6 +402,7 @@ impl PaintJob {
                         p.itemization.context(i).is_some()
                             && p.itemization.context(i) == p.itemization.context(i - 1)
                             && p.flow.style(i - 1) == p.flow.style(i)
+                            && !cell.begins_text()
                             && !separate(before)
                             && !separate(cell)
                     })
@@ -470,20 +473,31 @@ impl PaintJob {
                 if let Some(cell) = self.order_at(self.visual_cursor) {
                     self.visual_cursor += 1;
                     if let Some(index) = p.itemization.context(cell) {
-                        self.phase = Phase::ObserveBox { cell, index };
+                        self.phase = Phase::ObserveBox {
+                            cell,
+                            index,
+                            closes: false,
+                        };
                     }
                 } else {
                     self.visual_cursor = 0;
                     self.phase = Phase::Attach;
                 }
             }
-            Phase::ObserveBox { cell, index } => {
+            Phase::ObserveBox {
+                cell,
+                index,
+                closes,
+            } => {
                 let bx = &p.itemization.boxes[*index];
                 let c = p.flow.cells[*cell];
                 let has_content = if c.is_forced_break() {
-                    *cell + 1 == bx.cells.end && bx.edges[1].advance() != 0.
+                    // A box holds the closing edge of a box inside it.
+                    *closes |= *cell + 1 == bx.cells.end && bx.edges[1].advance() != 0.;
+                    *closes
                 } else {
                     c.is_place()
+                        || c.is_empty_inline()
                         || (self.first..self.ink_end).contains(cell) && !c.is_bidi_control()
                 };
                 if !bx.culled && bx.cells.start.max(self.start) == *cell {
@@ -562,7 +576,12 @@ impl PaintJob {
                 });
                 self.pieces
                     .place(*index, *cell..*cell + 1, piece_baseline, interval);
-                if !bx.culled && !trimmed && !(c.is_bidi_control() || c.is_forced_break()) {
+                let held = if c.is_forced_break() {
+                    self.pieces.ends_with(*index, *cell)
+                } else {
+                    !c.is_bidi_control() && (!trimmed || c.is_empty_inline() || c.is_place())
+                };
+                if !bx.culled && held {
                     let i = *cell - self.start;
                     // The opener travels beside the next cell. Its level
                     // puts it on that cell's visual left or right.
@@ -574,6 +593,8 @@ impl PaintJob {
                     let boundary = [opening && !rtl, opening && rtl];
                     self.pieces
                         .fragment(*index, *cell, *visual, boundary, *interval);
+                } else if !bx.culled && !c.is_bidi_control() {
+                    self.pieces.skip(*index, *visual);
                 }
                 if bx.culled && !empty {
                     let style = p.flow.style(*cell);
@@ -1035,6 +1056,7 @@ impl PaintJob {
             )
             .with_paint_positions(p.settings.applies(PlaceRule::RemovedBesideNext))
             .with_kept_spaces(keep_spaces)
+            .with_leading_edge(p.flow.cells[self.start].is_closing_edge())
             // White space the line keeps before or among the places
             // that end it is the line's trailing white space (UAX #9
             // L1). Where the line removed it, a place stays beside the

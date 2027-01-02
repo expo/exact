@@ -5,6 +5,16 @@ use crate::folder::Folder;
 use std::path::Path;
 use std::process::Command;
 
+fn cli(dir: &Path) -> impl Fn(&[&str]) -> std::process::Output + '_ {
+    move |args| {
+        Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    }
+}
+
 const CONTRACT: &str = r#"
 type Item = {
   id: string,
@@ -77,13 +87,7 @@ fn compress_image_is_declared_as_the_docs_give_it() {
 fn the_cli_emits_types_and_refuses_bad_inputs_without_touching_last_good_output() {
     let fixture = Folder::new();
     fixture.write("app.contract", CONTRACT);
-    let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_contract"))
-            .args(args)
-            .current_dir(&fixture)
-            .output()
-            .unwrap()
-    };
+    let invoke = cli(&fixture);
     let stdout = invoke(&["types", "app.contract"]);
     assert!(stdout.status.success());
     let written = invoke(&["types", "app.contract", "-o", "app.d.ts"]);
@@ -291,16 +295,88 @@ fn unknown_handlers_continue_through_siblings_children_and_timer_targets() {
 }
 
 #[test]
+fn declarations_cover_every_platform_arm_across_targeted_builds() {
+    let app = r#"type Host = { platform: string }
+type Item = { name: string }
+style Tiles:
+  display="grid"
+  grid-template-columns="repeat(auto-fill, minmax(calc(120px + 10%), 1fr))"
+
+component App:
+  resource host = exactPage() as shape Host
+  view:
+    column:
+      if host.platform == "web":
+        WebTiles()
+      if host.platform == "ios":
+        Panel()
+      text "All"
+
+component WebTiles:
+  resource item = load() as shape Item
+  state quote = ""
+  action pick(s: Selection):
+    quote = s.text
+  view:
+    view class=Tiles:
+      column data-markdown-source=item.name selectionchange=pick:
+        text item.name
+      iframe "/guest" title="Guest"
+
+component Panel:
+  mutation outcome as shape Item
+  action save:
+    send outcome = save("item")
+  view:
+    view backgroundMaterial="glass":
+      button "Save" press=save
+"#;
+    let fixture = Folder::new();
+    fixture.write(
+        "app.json",
+        r#"{"app":{"id":"org.example.tiles","name":"Tiles"},"data":["markdown-source"]}"#,
+    );
+    fixture.write("app.contract", app);
+    let run = cli(&fixture);
+    let types = || run(&["types", "app.contract", "-o", "app.contract.d.ts"]);
+    let generated = types();
+    assert!(generated.status.success(), "{generated:?}");
+    let read = || std::fs::read_to_string(fixture.join("app.contract.d.ts")).unwrap();
+    let all = read();
+    assert!(all.contains("export type Item = "));
+    assert!(all.contains(r#"export type ResourceSource = "load";"#));
+    assert!(all.contains(r#"export type MutationSource = "save";"#));
+
+    let build = |host| run(&["build", "app.contract", "--dev", "--target", host]);
+    for host in ["web", "ios", "macos", "android"] {
+        fixture.write("app.contract.d.ts", "stale");
+        let built = build(host);
+        assert!(built.status.success(), "{host}: {built:?}");
+        assert!(read() == all, "{host} changed the app's declarations");
+    }
+
+    fixture.write("app.contract", &app.replace(r#"== "web""#, r#"== "ios""#));
+    let refused = build("ios");
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let error = String::from_utf8(refused.stderr).unwrap();
+    assert!(
+        error.contains("Native grid tracks") && error.contains("selectionchange"),
+        "{error}"
+    );
+    assert!(read() == all);
+
+    fixture.write("app.contract", &app.replace("item.name", "item.price"));
+    let bad = types();
+    assert_eq!(bad.status.code(), Some(1), "{bad:?}");
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("[type-unknown-field]"));
+    assert!(read() == all);
+}
+
+#[test]
 fn types_check_is_read_only_and_build_reports_only_changed_declarations() {
     let fixture = Folder::new();
     fixture.write("app.contract", CONTRACT);
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_contract"))
-            .args(args)
-            .current_dir(&fixture)
-            .output()
-            .unwrap()
-    };
+    let run = cli(&fixture);
     let check = || run(&["types", "--check", "app.contract"]);
     assert_eq!(check().status.code(), Some(1));
     assert!(!fixture.join("app.contract.d.ts").exists());
@@ -457,4 +533,103 @@ fn field_defaults_type_nullable_tool_inputs() {
     assert!(declared.contains(
         "readonly [infer T, 'null'] } ? SchemaInput<Omit<S, 'type'> & { type: T }, D> | null"
     ));
+}
+
+#[test]
+fn prerender_checks_the_actor_sources_of_each_route() {
+    let app = Folder::new();
+    app.write("app.json", r#"{"app":{"id":"dev.exact.feed","name":"Feed"},"modules":["app-sources"],"dataActor":{"scope":"session-reset","sources":["loadFeed"]}}"#);
+    let feed = "export async function loadFeed() { return 'ok' }";
+    app.write("app.ts", feed);
+    let source = r#"routes nav:
+  tab home "/" render=build Landing
+  tab feed "/feed" render=client Feed
+
+component App():
+  view:
+    main:
+      outlet
+
+component Landing():
+  view:
+    text "Landing"
+
+component Feed():
+  view:
+    Items()
+
+component Items():
+  resource items = loadFeed() as shape string
+  view:
+    text items
+"#;
+    let compile = |text: &str| {
+        app.write("app.contract", text);
+        contract::compile_path(&app.join("app.contract"))
+    };
+    compile(source).unwrap();
+    let local = source.replace(
+        "  view:\n    main:",
+        "  derive target = localId(\"root\")\n  view:\n    main id=target:",
+    );
+    compile(&local).unwrap();
+    let refuse = |text: String, route: &str| {
+        let error = compile(&text)
+            .err()
+            .expect("actor reached during prerender");
+        assert_eq!(error.id, "app-manifest", "{error:?}");
+        for word in [route, "loadFeed", "render=client"] {
+            assert!(error.message.contains(word), "{error:?}");
+        }
+    };
+    for (route, page) in [
+        ("home", "  home \"/home\""),
+        ("about", "about \"/about\""),
+        ("notfound", "notfound"),
+    ] {
+        refuse(
+            source.replace(
+                "  tab home \"/\" render=build Landing\n  tab feed \"/feed\" render=client Feed",
+                &format!("  tab feed \"/\" render=client Feed\n  {page} render=build Landing"),
+            ),
+            route,
+        );
+    }
+    refuse(local.replace("render=client", "render=build"), "feed");
+    refuse(source.replace("render=client", "render=build"), "feed");
+    refuse(source.replace("text \"Landing\"", "Items()"), "home");
+    app.write(
+        "app.ts",
+        &format!("{feed}\nexport async function indirect() {{ return loadFeed() }}"),
+    );
+    refuse(
+        source
+            .replace(
+                "component Landing():",
+                "component Landing():\n  resource label = indirect() as shape string",
+            )
+            .replace("text \"Landing\"", "text label"),
+        "home",
+    );
+    let provided = source
+        .replace(
+            "component App():",
+            "component App():\n  resource label = indirect() as shape string else loadFeed()\n  provide:\n    title = label",
+        )
+        .replace("component Landing():", "component Landing():\n  inject:\n    title: string")
+        .replace("text \"Landing\"", "text title");
+    refuse(provided, "Route `home` reaches session source `loadFeed`");
+    app.write("app.ts", feed);
+    let shell = source.replace("routes nav:", "routes nav shell=Frame:");
+    refuse(format!("{shell}\ncomponent Frame():\n  slot\n  view:\n    column:\n      Items()\n      children\n"), "home");
+    app.write("app.rs", "exact_app::export!(App: publicTitle);");
+    refuse(
+        source
+            .replace(
+                "component Landing():",
+                "component Landing():\n  resource title = publicTitle() as shape string",
+            )
+            .replace("text \"Landing\"", "text title"),
+        "Route `home` reaches `publicTitle` in app.rs",
+    );
 }

@@ -2,6 +2,23 @@
 function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTarget,/*}direct-width*/signal,scrollTarget){
   /*resize-pitch{*/let/*}else{*/const/*}resize-pitch*/ {rail,pitch,queue,port,node}=state;
   let rows=[],width,invalid=false,anchor;
+  /*height-field{*/
+  // Only inspect materialized data. A new key index means a new immutable input.
+  let source,tops;
+  function offsets(next){
+    if(!next._same||!next.length||next.length>65536)return;
+    const data=next[0]._w.src,starts=new Float64Array(next.length+1);
+    for(let i=0;i<next.length;i++){
+      const h=data[i]/*indexed{*/[0]/*}else{*//*}indexed*/?.[state.heightField];
+      if(!Number.isSafeInteger(h)||h<=0)return;
+      const y=starts[i]+h;
+      if(!Number.isSafeInteger(y))return;
+      starts[i+1]=y;
+    }
+    return starts;
+  }
+  const estimate=i=>tops?tops[i+1]-tops[i]:pitch;
+  /*}else{*//*}height-field*/
   /*window-kept{*/let visit,heights;
   /*presented{*/// The page below a modal is not the top visit.
   const owner=()=>(node.closest('[data-route-presenter]')?.inert&&nav.stack.at(-2)||routeTop())[0];
@@ -163,17 +180,23 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   // Cache the height without the inset so a key can move through the first position.
   /*}else{*//*}sections*//*across{*/
   // The gap follows every item but one that is not displayed, whose size is null.
-  /*}else{*//*}across*//*sized{*/const size=(i,h)=>h===undefined?pitch:/*across{*/h===null?0:state.gap+(/*}else{*//*}across*//*sections{*/i===0?h+state.sectionInset:/*}else{*//*}sections*/h/*across{*/)/*}else{*//*}across*/;
-  /*}else{*//*}sized*/function adjust(i,from,to){
+  /*}else{*//*}across*//*sized{*/const size=(i,h)=>h===undefined?/*height-field{*/estimate(i)/*}else{*/pitch/*}height-field*/:/*across{*/h===null?0:state.gap+(/*}else{*//*}across*//*sections{*/i===0?h+state.sectionInset:/*}else{*//*}sections*/h/*across{*/)/*}else{*//*}across*/;
+  /*}else{*//*}sized*//*variable-estimate{*/
+  // A changing estimate needs two prefix sums, the measured heights and their count.
+  // A row measured at the old estimate counts too.
+  const counts=new Map();
+  /*}else{*//*}variable-estimate*/function adjust(i,from,to){
     const delta=/*sized{*/size(i,to)-size(i,from)/*}else{*/(to??pitch)-(from??pitch)/*}sized*/;
-    if(!delta)return false;
+    /*variable-estimate{*/const count=(to!==undefined)-(from!==undefined);
+    if(!delta&&!count)return false;/*}else{*/if(!delta)return false;/*}variable-estimate*/
     for(i++;i<=state.next.length;i+=i&-i){
       /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
-      tree.set(i,(tree.get(i)||0)+delta);
+      /*variable-estimate{*/if(count)counts.set(i,(counts.get(i)||0)+count);
+      /*}else{*//*}variable-estimate*/tree.set(i,(tree.get(i)||0)+delta/*variable-estimate{*/+count*pitch/*}else{*//*}variable-estimate*/);
     }
-    return true;
+    return !!delta;
   }
-  function deviationAt(i){
+  function prefix(tree,i){
     let y=0;
     for(;i>0;i-=i&-i){
       /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
@@ -181,19 +204,39 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }
     return y;
   }
-  state.offsetAt=i=>i*pitch+deviationAt(Math.min(i,rows.length))/*section-gaps{*/+edge(i)/*}else{*//*}section-gaps*/;
+  function resize(tree,before,after){
+    for(let i=after+1;i<=before;i++)tree.delete(i);
+    let inherited;
+    for(let i=before+1;i<=after;i++){
+      const left=i-(i&-i);
+      if(left>=before)continue;
+      inherited??=prefix(tree,before);
+      const value=inherited-prefix(tree,left);
+      if(value)tree.set(i,value);
+    }
+  }
+  state.offsetAt=i=>/*height-field{*/(tops?.[i]??i*pitch)/*}else{*/i*pitch/*}height-field*/+prefix(tree,Math.min(i,rows.length))/*variable-estimate{*/-prefix(counts,Math.min(i,rows.length))*pitch/*}else{*//*}variable-estimate*//*section-gaps{*/+edge(i)/*}else{*//*}section-gaps*/;
   state.rowAt=y=>{
     /*section-headers{*/if(state.sectionHeader>=0)y-=opening;/*}else{*//*}section-headers*/
     let i=0;
     for(let step=2**Math.floor(Math.log2(rows.length||1));step>=1;step/=2){
       /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
-      const j=i+step,cost=(tree.get(j)||0)+step*pitch;
+      const j=i+step,cost=(tree.get(j)||0)+/*height-field{*/(tops?tops[j]-tops[i]-step*pitch:0)+/*}else{*//*}height-field*//*variable-estimate{*/(step-(counts.get(j)||0))/*}else{*/step/*}variable-estimate*/*pitch;
       if(j<=rows.length&&cost<=y){y-=cost;i=j;}
     }
     return i;
   };
   state.revise=(next,key,d,actual)=>{
-    /*resize-pitch{*/if(state.nextPitch&&pitch!==state.nextPitch){pitch=state.pitch=state.nextPitch;invalid=true;}/*}else{*//*}resize-pitch*//*row-content{*/
+    /*resize-pitch{*//*across{*/const gap=state.across?parseFloat(getComputedStyle(node).columnGap)||0:0;
+    const spaced=!invalid&&gap!==state.gap/*variable-estimate{*/&&!state.exact/*}else{*/&&pitch===state.nextPitch+state.gap/*}variable-estimate*/;
+    if(gap!==state.gap){state.gap=gap;invalid=true;}
+    /*}else{*//*}across*/const nextPitch=state.nextPitch/*across{*/+gap/*}else{*//*}across*/;
+    const resized=nextPitch&&pitch!==nextPitch;
+    if(resized){
+      pitch=state.pitch=nextPitch;
+      /*variable-estimate{*//*exact{*/if(state.exact)invalid=true;/*}else{*//*}exact*//*}else{*/invalid=true;/*}variable-estimate*/
+    }
+    /*}else{*//*}resize-pitch*//*row-content{*/
     const rendered=rows!==next;/*}else{*//*}row-content*//*window-kept{*/
     let reuse;
     if(rows!==next&&visit!==/*presented{*/owner()/*}else{*/routeTop()[0]/*}presented*/){
@@ -202,32 +245,38 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }/*}else{*//*}window-kept*/
     /*window-element{*/
     /*end-keys{*//*glides{*/if(state.glide)travel=null;/*}else{*//*}glides*/if(travel){
-      if(rows!==next||invalid||anchor||state.pressed||travel.event.defaultPrevented||performance.now()>travel.late)travel=null;
-      else{
-        if(node.scrollTop!==travel.from)travel.late=1/0;
-        travel.y=actual;
-      }
+      if(moved()||invalid||anchor||state.pressed||travel.event.defaultPrevented||performance.now()>travel.late)travel=null;
+      else if(node.scrollTop!==travel.from)travel.late=1/0;
     }
     /*}else{*//*}end-keys*/
-    // Preserve a jump to the old end only for the tail's first measurement.
-    // A change of rows, geometry or scroll position cancels the landing.
-    if(state.jump||pending.size){
-      const atEnd=actual>0&&Math.abs(state.total+foot()-actual-state.height)<1;
-      // A browser that snaps has moved to an item by the time the tail is measured.
-      if(/*end-keys{*/travel||/*}else{*//*}end-keys*/port!==node||rows!==next||invalid||anchor||state.pressed||!atEnd/*loose{*/&&!(state.jump&&state.marks)/*}else{*//*}loose*/)state.jump=0;
-      else{
-        const last=rows.at(-1)?.key;
-        if(pending.has(last)&&!state.measured(last))state.jump=actual;
+    // Measuring the tail of a list at its estimated end shows a jump. Rows can arrive before that
+    // measurement, so compare with the rail of the rows before this band.
+    if(/*end-keys{*/!travel&&/*}else{*//*}end-keys*/!state.jump&&actual>0&&(pending.size||rows!==next)){
+      const last=rows.at(-1)?.key,total=rows===next?state.total:state.offsetAt(rows.length);
+      // A last row that stays mounted keeps its measurement, so its neighbours show the jump.
+      if((state.measured(last)?[...pending.keys()].some(key=>!state.measured(key)):rows!==next||pending.has(last))&&
+        Math.abs(total+foot()-state.height-actual)<1){
+        aim(rows,rows.length-1);
+        state.jump=actual;
       }
     }
+    // A browser that snaps has moved to an item by the time the tail is measured.
+    if(state.jump&&(/*end-keys{*/travel||/*}else{*//*}end-keys*/port!==node||invalid||anchor||state.pressed||moved()||
+      Math.abs(state.jump-actual)>=1/*loose{*/&&!state.marks/*}else{*//*}loose*/))state.jump=0;
     /*}else{*//*}window-element*/
-    const y=(anchor||invalid)&&port.scrollTop;
+    /*height-field{*/if(state.heightField!==undefined&&source!==next._same){
+      source=next._same;
+      const starts=offsets(next);
+      if(tops||starts)invalid=true;
+      tops=starts;
+    }
+    /*}else{*//*}height-field*/const y=(anchor||invalid)&&port.scrollTop;
     if(anchor&&(anchor.k!==key||anchor.y!==y||!state.keys.has(key)))anchor=undefined;
-    let changed=invalid;
+    let changed=invalid/*variable-estimate{*/||resized/*}else{*//*}variable-estimate*/;
     if(invalid){
       if(/*exact{*/!state.exact&&/*}else{*//*}exact*/actual>=0&&y>0&&state.keys.has(key))anchor??={k:key,d,y};
       invalid=false;
-      tree.clear();/*fresh{*/fresh.clear();/*}else{*//*}fresh*//*across{*/
+      tree.clear();/*variable-estimate{*/counts.clear();/*}else{*//*}variable-estimate*//*fresh{*/fresh.clear();/*}else{*//*}fresh*//*across{*/
       heights.gap=state.gap;/*}else{*//*}across*//*window-kept{*/
       heights.width=width;/*}else{*//*}window-kept*//*reuses{*/
       // Equal row keys can have different heights in another visit of the same list.
@@ -235,20 +284,15 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
         const i=state.keys.get(k);
         if(i!==undefined)adjust(i,undefined,h);/*across{*/
         else if(spaced)heights.delete(k);/*}else{*//*}across*/
-      }else /*}else{*//*}reuses*//*row-content{*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();/*row-content{*/}/*}else{*//*}row-content*//*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
+      }else /*}else{*//*}reuses*//*row-content{*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();/*row-content{*/}/*}else{*//*}row-content*//*measured-end{*/const n=/*height-field{*/tops?.[next.length]??/*}else{*//*}height-field*/next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
       state.slots.forEach(measure);/*across{*/
       // The tree now holds the new rows.
       if(spaced){rows=next;dirty.clear();}/*}else{*//*}across*/
     }
     const before=rows.length,after=next.length;
-    for(let i=after+1;i<=before;i++)tree.delete(i);
-    let inherited;
-    for(let i=before+1;i<=after;i++){
-      const left=i-(i&-i);
-      if(left>=before)continue;
-      inherited??=deviationAt(before);
-      const value=inherited-deviationAt(left);
-      if(value)tree.set(i,value);
+    if(before!==after){
+      resize(tree,before,after);/*variable-estimate{*/
+      resize(counts,before,after);/*}else{*//*}variable-estimate*/
     }
     for(const i of dirty){
       /*work{*/node.windowRowWork.reindexed++;/*}else{*//*}work*/
@@ -293,23 +337,35 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     }/*}else{*//*}section-headers*/
     return changed;
   };
-  state.restore=(offset,d,placing)=>{
+  /*window-element{*/let target,chosen;
+  const aim=(rows,i)=>{target=i;chosen=rows[i]?.key;};
+  const moved=()=>state.keys.get(chosen)!==target;
+  const bottom=()=>Math.max(0,Math.ceil(state.offsetAt(target+1)+foot()-state.height));
+  /*}else{*//*}window-element*/state.restore=(offset,d,placing/*window-element{*/,actual/*}else{*//*}window-element*/)=>{
     /*work{*/node.windowRowWork.resetChecks=(node.windowRowWork.resetChecks??0)+1;/*}else{*//*}work*/
-    /*window-element{*/
+    /*holds-end{*//*end-keys{*/if(travel?.done&&travel.event.key==='End'&&state.hold&2)aim(rows,rows.length-1);
+    /*}else{*//*}end-keys*//*}else{*//*}holds-end*//*window-element{*/
     /*end-keys{*/if(travel){
       // A correction during the browser's animation can stop it mid-list.
-      if(placing||!travel.done)return travel.y;
+      if(placing||!travel.done)return actual;
       const end=travel.event.key==='End';
       travel=null;
-      return end?/*loose{*/state.jump=/*}else{*//*}loose*/Math.max(0,Math.ceil(state.offsetAt(rows.length)+foot()-state.height)):/*padded{*/-(state.inset??0)/*}else{*/0/*}padded*/;
+      if(!end)return /*padded{*/-(state.inset??0)/*}else{*/0/*}padded*/;
+      // Rows on screen can still wait for their measurement.
+      queue();
+      return state.jump=bottom();
     }
     /*}else{*//*}end-keys*/
     if(state.jump){
-      // Placement moves the slots. Only the frame can extend the rail.
-      const y=state.jump,end=state.offsetAt(rows.length)+foot()-state.height;
-      if(!placing/*loose{*/&&!(state.marks&&windowTail(state,y,end))/*}else{*//*}loose*/)state.jump=0;
-      // Round toward the end. The scroller clamps to its actual limit.
-      if(end>y)return placing?y:Math.ceil(end);
+      // Only the frame can extend the rail.
+      if(placing)return actual;
+      const y=bottom();
+      // The rail can shrink before a late image extends it again. Track both changes.
+      if(y!==state.jump)return state.jump=y;
+      if([...state.slots.keys()].every(i=>state.measured(rows[i]?.key)))state.jump=0;
+      /*loose{*/// A shift of the content still has to reach the scroller. Otherwise keep its snap position.
+      if(state.slip)return y;
+      /*}else{*//*}loose*/return actual;
     }
     /*}else{*//*}window-element*/
     if(!anchor)return offset;
@@ -334,11 +390,11 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*scroll-keys{*/// A key that would scroll the list does something else in these.
   const fields='input:not([type=checkbox]),select,textarea,audio,video,[contenteditable]:not([contenteditable=false])';
   /*}else{*//*}scroll-keys*//*window-element{*/
-  const foot=()=>parseFloat(getComputedStyle(node).paddingBottom)||0;
+  const foot=()=>/*marks{*/(state.after?parseFloat(getComputedStyle(state.after).height)||0:0)+(/*}else{*//*}marks*/parseFloat(getComputedStyle(node).paddingBottom)||0/*marks{*/)/*}else{*//*}marks*/;
   /*}else{*//*}window-element*//*end-keys{*/
   let travel,pressed=[];
   if(port===node&&'onscrollend' in node){
-    const cancel=()=>{travel=null;/*loose{*/if(state.marks)state.jump=0;/*}else{*//*}loose*/};
+    const cancel=()=>{travel=null;state.jump=0;};
     const early={...options,capture:true};
     // After a press in a row that takes no focus, the key goes to the page, and the browser still
     // moves this list.
@@ -348,20 +404,29 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       cancel();
       let path=event.composedPath();
       const {key}=event,from=node.scrollTop;
-      if(event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||path[0].closest(fields))return;
+      if(event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return;
       if(path[0]===document.body)path=pressed;
       const at=path.indexOf(node);
       // A scroller in the row takes the key.
       if(at<0||path.slice(0,at).some(e=>e.scrollHeight>e.clientHeight&&/auto|scroll/.test(getComputedStyle(e).overflowY)))return;
       // A list that has not moved by then does not have the key, and its next scroll has another cause.
-      if(key==='End'?from+node.clientHeight+1<node.scrollHeight:key==='Home'&&from>0)travel={event,from,late:event.timeStamp+500};
+      if(key==='End'?from+node.clientHeight+1<node.scrollHeight:key==='Home'&&from>0){
+        aim(state.next,key==='End'?state.next.length-1:0);
+        // A field can keep the key or let the browser scroll the list. In the former
+        // case a later, unrelated scroll must not finish the trip.
+        const limit=path[0]?.closest?.(fields)?(key==='End'?node.scrollHeight-node.clientHeight:0):null;
+        travel={event,from,late:event.timeStamp+500,limit};
+      }
     },early);
     for(const name of ['blur','wheel','touchstart'])node.addEventListener(name,cancel,options);
   }
   /*}else{*//*}end-keys*/
   scrollTarget.addEventListener('scrollend',()=>{
     /*end-keys{*/// The end of an earlier scroll can come after the key.
-    if(travel&&node.scrollTop!==travel.from)travel.done=true;/*}else{*//*}end-keys*/
+    if(travel&&node.scrollTop!==travel.from){
+      if(travel.limit!==null&&Math.abs(node.scrollTop-travel.limit)>1)travel=null;
+      else travel.done=true;
+    }/*}else{*//*}end-keys*/
     state.scrolling=false;/*loose{*/
     if(state.marks&&!state.exact)windowSettle(state);/*}else{*//*}loose*/
     queue();

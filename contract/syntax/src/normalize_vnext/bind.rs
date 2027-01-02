@@ -9,6 +9,40 @@ const LIST_PRESS: &str = "@__list_press";
 /// Each component's value prop, setter prop and payload type.
 pub(super) type ComponentPairs = BTreeMap<String, (String, String, TypeExpr)>;
 
+/// A timer calls an action without arguments. Give it the same local call
+/// that binds an input's captured arguments in a shared or inlined component.
+pub(super) fn task_callbacks(file: &mut crate::File) {
+    for c in file.components.iter_mut().skip(1) {
+        for task in &mut c.tasks {
+            let (_, target, span) = &mut task.timer;
+            let input = c.props.iter().chain(&c.injects).any(|p| {
+                p.name == *target
+                    && p.ty
+                        .as_ref()
+                        .is_some_and(|ty| crate::inline::is_callback(ty, &file.shapes))
+            });
+            if !input {
+                continue;
+            }
+            let name = format!("@timer:{target}");
+            let action = std::mem::replace(target, name.clone());
+            if !c.actions.iter().any(|a| a.name == name) {
+                c.actions.push(crate::Action {
+                    name,
+                    params: Vec::new(),
+                    requires: Vec::new(),
+                    body: vec![Stmt::Command {
+                        name: action,
+                        args: Vec::new(),
+                        span: *span,
+                    }],
+                    span: *span,
+                });
+            }
+        }
+    }
+}
+
 /// The declared type, if any, and the position of each parameter of the actions that a component
 /// can name: its own, its props and its injects. A bare `action` prop declares no parameters
 /// and is absent.
@@ -488,15 +522,10 @@ impl Bindings<'_> {
         let replace = |value, from, to| call("replaceAll", vec![value, from, to]);
         let point = replace(format(1.1, 1.), format(1., 0.), string(""));
         let choose = |a, b, yes, no| {
-            Expr::Ternary(
-                Box::new(Expr::Binary(
-                    crate::BinOp::Eq,
-                    Box::new(a),
-                    Box::new(b),
-                    span,
-                )),
-                Box::new(yes),
-                Box::new(no),
+            Expr::choice(
+                Expr::Binary(crate::BinOp::Eq, Box::new(a), Box::new(b), span),
+                yes,
+                no,
                 span,
             )
         };
@@ -523,10 +552,10 @@ impl Bindings<'_> {
             "includes",
             vec![call("toString", vec![parsed.clone()]), string("e")],
         );
-        let keep = Expr::Ternary(
-            Box::new(exponential),
-            Box::new(some(localize(ident("@decimal")))),
-            Box::new(Expr::None(span)),
+        let keep = Expr::choice(
+            exponential,
+            some(localize(ident("@decimal"))),
+            Expr::None(span),
             span,
         );
         self.generated.push(crate::Action {
@@ -574,10 +603,10 @@ impl Bindings<'_> {
         let text = call("toString", vec![bind.value.clone()]);
         bind.name = "value".into();
         bind.value = Expr::Match {
-            subject: Box::new(current(&draft)),
+            subject: crate::Part::new(current(&draft)),
             var: "@text".into(),
-            some: Box::new(ident("@text")),
-            none: Box::new(localize(text)),
+            some: crate::Part::new(ident("@text")),
+            none: crate::Part::new(localize(text)),
             span,
         };
         for (event, handler) in [("input", &edit), ("blur", &commit), ("submit", &commit)] {

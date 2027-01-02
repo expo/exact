@@ -17,8 +17,10 @@ mod plant;
 mod preview;
 mod slot;
 #[cfg(feature = "plant")]
+#[path = "../../../surface/linux/src/sound.rs"]
 mod sound;
 #[cfg(feature = "system-text")]
+#[path = "../../../surface/linux/src/game_text.rs"]
 mod text;
 
 use exact_game_host::{Format, Frame, FrameClock, HostTime, Input, Refusal, ViewFacts, World};

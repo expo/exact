@@ -81,6 +81,7 @@ pub use sink::TypeError;
 pub(crate) use sink::{err, err_dependent, err_for_type, Sink};
 mod slots;
 mod static_data;
+mod styles;
 mod surface_arguments;
 use surface_arguments::SurfaceArguments;
 mod tagged_enums;
@@ -94,10 +95,11 @@ pub use payload::{
 };
 pub use selection::{
     alternate_event_record, defaults_to_empty, event_hands, event_record, optional_field,
-    OPTIONAL_EVENT_FIELDS,
+    takes_image_load_size, OPTIONAL_EVENT_FIELDS,
 };
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).
+pub mod stores;
 pub mod strings;
 /// Cross-host URL-scheme admission table (LLP 1191 D2.4).
 pub mod url;
@@ -290,8 +292,9 @@ pub struct Shapes {
     shadows_array: bool,
     collections: Option<Box<collections::Collections>>,
     /// Declarations refused without stopping the check: each field of an origin
-    /// collection's row the origin cannot hold. A full check reports them with its own;
-    /// a reader of the declarations alone reports them as its refusals.
+    /// collection's row the origin cannot hold, and what a style gets wrong. A full check
+    /// reports them with its own; a reader of the declarations alone reports them as its
+    /// refusals.
     pub refused: Vec<TypeError>,
 }
 
@@ -646,6 +649,10 @@ pub struct Types {
     pub shapes: Shapes,
     /// Per component, in file order.
     pub components: Vec<ComponentTypes>,
+    /// Per store, in the order of [`File::stores`].
+    pub stores: Vec<ComponentTypes>,
+    /// The stores themselves as they were checked, each call of an own action expanded.
+    pub called_stores: Vec<Component>,
 }
 
 impl Types {
@@ -1006,6 +1013,8 @@ pub fn check_declarations(
         }
     }
     checks::check_function_cycles(file)?;
+    let refused = styles::check(file, &shapes);
+    shapes.refused.extend(refused);
     Ok(shapes)
 }
 
@@ -1040,10 +1049,19 @@ pub fn check_all_expanded(
     check_with_sites(file, (mapped, true, Copies::All), style_attr, strings).0
 }
 
+/// Check every written arm for the structural comparison with the Lean expander.
+pub fn check_written(
+    file: &File,
+    style_attr: fn(&str) -> bool,
+    strings: Option<Arc<strings::Strings>>,
+) -> Result<Checked<'_>, Vec<TypeError>> {
+    check_with_sites(file, (false, true, Copies::Written), style_attr, strings).0
+}
+
 /// [`check_all`] for a compile. Places that draw the same fill can share its nodes, and so can
 /// equal calls, which lowering expands again where it needs each place
 /// ([`contract_syntax::Expanded::repeats`]). A finding on the result that
-/// [stands for others](contract_syntax::inline::Shared::stands_in) needs another check.
+/// [stands for others](contract_syntax::inline::Shared::standing) needs these calls apart.
 /// Also returns the typed [`HoleInfo`] map collected directly by the hole pass so callers
 /// (`contract check`, `exact check`) never re-parse diagnostic prose.
 pub fn check_all_with_holes(
@@ -1070,7 +1088,9 @@ pub fn check_all_for_verification(
 /// Which copies the checked expansion leaves out.
 #[derive(Clone, Copy, PartialEq)]
 enum Copies {
-    /// None: each call and each place has its own nodes.
+    /// Keep every arm, even when a slot wrapper has a known choice.
+    Written,
+    /// Give each call and each surviving place its own nodes.
     All,
     /// Those of closed components ([`closed::select_unexpanded`]).
     Calls,
@@ -1088,14 +1108,19 @@ fn check_with_sites(
     BTreeMap<Span, HoleInfo>,
 ) {
     if file.components.is_empty() {
-        return (
-            Err(vec![TypeError::new(
-                "analyze-no-component",
-                "a file needs a component".into(),
-                Span::point(1, 1),
-            )]),
-            BTreeMap::new(),
-        );
+        let mut errors = vec![TypeError::new(
+            "analyze-no-component",
+            "a file needs a component".into(),
+            Span::point(1, 1),
+        )];
+        if let Some(shown) = stores::beside_a_root(file) {
+            errors.extend(
+                check_all(&shown, false, style_attr, strings)
+                    .err()
+                    .unwrap_or_default(),
+            );
+        }
+        return (Err(errors), BTreeMap::new());
     }
     let mut shapes = match check_declarations(file, strings) {
         Ok(s) => s,
@@ -1115,6 +1140,8 @@ fn check_with_sites(
     let mut types = Types {
         shapes,
         components: Vec::new(),
+        stores: Vec::new(),
+        called_stores: Vec::new(),
     };
     let root = &file.components[0];
     // The root's entry stands in until the root itself is checked.
@@ -1161,6 +1188,11 @@ fn check_with_sites(
     for refusal in std::mem::take(&mut types.shapes.refused) {
         sink.push(refusal);
     }
+    // Each owner has a copy of a store's members, which would repeat its errors.
+    let Some(stores) = stores::check(file, &mut types, &mut sink) else {
+        return (Err(sink.errors), sink.holes);
+    };
+    (types.called_stores, types.stores) = stores.into_iter().unzip();
     for a in &ambiguous {
         sink.push(TypeError::new(
             contract_syntax::inline::calls::Ambiguous::ID,
@@ -1190,7 +1222,8 @@ fn check_with_sites(
     // Classify strictly closed-interface components that can stay unexpanded during frontend
     // checking (`LLP 1243.002` D4 / Wave 4), preventing O(2^D) slot blowup and O(U * |C|)
     // expansion cost before lowering.
-    let unexpanded = if copies != Copies::All && sink.errors.is_empty() {
+    let selective = matches!(copies, Copies::Calls | Copies::Places);
+    let unexpanded = if selective && sink.errors.is_empty() {
         closed::select_unexpanded(&called, &types)
     } else {
         std::collections::BTreeSet::new()
@@ -1210,7 +1243,9 @@ fn check_with_sites(
             ),
         ]
     });
-    let (mut expanded, refused) = if copies != Copies::All {
+    let (mut expanded, refused) = if copies == Copies::Written {
+        contract_syntax::inline::expand_written(&called)
+    } else if selective {
         // A collection tells apart the places that read it.
         let repeats = copies == Copies::Places && types.shapes.collections.is_none();
         contract_syntax::inline::expand_checked_selective(
@@ -1228,6 +1263,22 @@ fn check_with_sites(
         return (Err(Vec::new()), sink.holes);
     }
     for e in refused {
+        // Only the expanded view knows this is a row. Its refusal explains how
+        // to use a second source, so drop the earlier placeholder diagnosis.
+        if e.id == "syntax-child-request-place" {
+            sink.errors.retain(|error| {
+                error.id != "type-placeholder-reads"
+                    || !called
+                        .components
+                        .iter()
+                        .flat_map(|c| &c.resources)
+                        .filter(|r| r.span == e.span)
+                        .filter_map(|r| r.placeholder.as_ref())
+                        .flat_map(|p| &p.args)
+                        .flat_map(Expr::walk)
+                        .any(|arg| arg.span() == error.span)
+            });
+        }
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
     // The checks would visit every copy.
@@ -1242,7 +1293,7 @@ fn check_with_sites(
         }
     }
     sink.surfaces = capture_sites.then(BTreeMap::new);
-    for e in tasks::starts_from_request(&called.components, &expanded) {
+    for e in tasks::starts_from_request(&called, &expanded) {
         sink.push(e);
     }
     // A comparison in the expanded root is judged where it was written.
@@ -1260,10 +1311,12 @@ fn check_with_sites(
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
     phase.end(|| expanded.counts());
-    let shared = expanded.shared_calls();
-    if (sink.errors.iter()).any(|e| shared.stands_in(e.span, &e.message)) {
+    expanded.own_layouts();
+    let found = sink.errors.iter().map(|e| (e.span, &*e.message));
+    let at = (expanded.shared_calls()).apart(found, !sink.errors.is_empty());
+    if !at.is_empty() {
         let mut apart = file.clone();
-        apart.names.vnext_mut().expand_all_calls = true;
+        contract_syntax::inline::keep_calls_apart(&mut apart, at);
         let kind = (capture_sites, capture_callers, copies);
         let strings = types.shapes.strings.clone();
         if let (Err(errors), holes) = check_with_sites(&apart, kind, style_attr, strings) {
@@ -1284,6 +1337,7 @@ fn check_with_sites(
         )
     } else {
         let mut errors = uses::prefer_call_sites(sink.errors, independent, file, &types, &expanded);
+        stores::caused_by_arguments(file, file.components.iter(), &mut errors);
         for e in &mut errors {
             records::nominal(e, &types.shapes, file);
         }

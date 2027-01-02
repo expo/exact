@@ -55,7 +55,7 @@ const PLACED: &str = r#"column width="50%" position="relative" testId="half":
   text "one""#;
 
 /// The boxes, texts and text colours of the page from the top, without the numbers of its nodes.
-fn shown(scene: &Snapshot) -> Vec<String> {
+pub(super) fn shown(scene: &Snapshot) -> Vec<String> {
     let mut nodes = scene.tables().roots;
     nodes.reverse();
     let mut shown = Vec::new();
@@ -77,7 +77,7 @@ fn shown(scene: &Snapshot) -> Vec<String> {
 
 /// Compare every scene row except the numbers assigned to nodes and plan declarations.
 /// Two copies of a row have distinct sites where two mounts share one.
-fn rows(scene: &Snapshot) -> Vec<String> {
+pub(super) fn rows(scene: &Snapshot) -> Vec<String> {
     let numbers = |line: &str| {
         let line = line.trim_end_matches([',', '(', ' ', ':']);
         line.parse::<u32>().is_ok()
@@ -100,7 +100,7 @@ fn inset(scene: &Snapshot, engine: &mut exact_core_engine::CoreEngine, id: &str)
 }
 
 /// The page with one body for the calls, and with a copy at each.
-fn both_forms(source: &str) -> [Plan; 2] {
+pub(super) fn both_forms(source: &str) -> [Plan; 2] {
     [
         contract::ComponentTier::Frames,
         contract::ComponentTier::Inline,
@@ -109,7 +109,7 @@ fn both_forms(source: &str) -> [Plan; 2] {
 }
 
 /// What each host refuses in a page.
-fn missing(plan: &Plan) -> Vec<BTreeSet<String>> {
+pub(super) fn missing(plan: &Plan) -> Vec<BTreeSet<String>> {
     let hosts = [
         (StyleColumn::Ios, AdmissionHost::UIKit),
         (StyleColumn::Web, AdmissionHost::AppKit),
@@ -556,6 +556,13 @@ component Feed(id: string, title: string):
         children
 "#;
     scrolls_apart(source);
+    for body in [
+        "view height=17\n        children",
+        "children\n        view height=23",
+        "view height=17\n        children\n        view height=23",
+    ] {
+        scrolls_apart(&source.replace("        children", &format!("        {body}")));
+    }
     let filling = source.replace(
         "    column:\n      button press=open",
         "    column height=120:\n      button press=open",
@@ -563,6 +570,48 @@ component Feed(id: string, title: string):
     let filling = filling.replace("testId=id height=90", "testId=id flex=1 min-height=0");
     assert_ne!(filling, source);
     scrolls_apart(&filling);
+}
+
+#[test]
+fn shared_slot_rows_change_with_the_enclosing_region() {
+    let source = r#"component App:
+  state open = true
+  action flip:
+    open = !open
+  view:
+    column width=340 height=900:
+      if true:
+        column:
+          button (open ? "On" : "Off") press=flip testId="flip"
+          Feed(title="A"):
+            for d in range(3) key=d:
+              text `A ${d}`
+          Feed(title="B"):
+            for d in range(3) key=d:
+              text (open ? "Yes" : "No")
+component Feed(title: string):
+  slot
+  view:
+    column:
+      list height=144 listStyle="none" virtualized=true estimated-item-height=60:
+        children
+"#;
+    let open = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        assert_eq!(plan.component_uses.len(), 2);
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        (engine, scene)
+    };
+    let (mut engine, mut scene) = open(source);
+    let node = find(&mut engine, "flip").unwrap();
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    let (_, expected) = open(&source.replace("open = true", "open = false"));
+    assert_eq!(scene.tables(), expected.tables());
 }
 
 #[test]
@@ -946,5 +995,141 @@ fn differing_window_eligibility_preserves_the_mounted_rows() {
         });
         assert_eq!(ours.len(), theirs.len(), "{option}");
         assert_eq!(ours, theirs, "{option}");
+    }
+}
+
+#[test]
+fn fixed_views_keep_their_places_across_first_row_edits() {
+    for (head, foot) in [(true, false), (false, true), (true, true)] {
+        let source = format!(
+            r#"component App:
+  state items = ["a", "b"]
+  state step = 0
+  action edit:
+    items = step == 0 ? ["c", "a", "b"] : step == 1 ? ["a", "c", "b"] : ["c", "b"]
+    step = step + 1
+  view:
+    list height=180 listStyle="none" virtualized=true estimated-item-height=30 testId="list":
+      {}
+      for item in items key=item:
+        button item height=30 testId=item press=edit appearance="none"
+      {}
+"#,
+            if head {
+                r#"view height=17 testId="head""#
+            } else {
+                ""
+            },
+            if foot {
+                r#"view height=23 testId="foot""#
+            } else {
+                ""
+            }
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(plan.regions.len(), 1);
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for (step, keys) in ["ab", "cab", "acb", "cb"].iter().enumerate() {
+            if step != 0 {
+                let node = find(&mut engine, "b").unwrap();
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            present(&mut engine, &mut scene);
+            let port = find(&mut engine, "list").unwrap();
+            let mut expected = Vec::new();
+            if head {
+                expected.push(find(&mut engine, "head").unwrap());
+            }
+            for key in keys.split("").filter(|k| !k.is_empty()) {
+                let row = find(&mut engine, key).unwrap();
+                expected.push(scene.parent(row).unwrap());
+            }
+            if foot {
+                expected.push(find(&mut engine, "foot").unwrap());
+            }
+            assert_eq!(scene.item(port).unwrap().children.as_slice(), expected);
+        }
+    }
+}
+
+#[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+#[test]
+fn a_shared_popover_uses_the_pressed_controls_source() {
+    use exact_engine_api::{DialogAction, DialogCommands};
+    let source = r##"component App:
+  view:
+    column:
+      Wrapper(value="one")
+      Wrapper(value="two")
+      column id="menu-one" popover="manual" testId="one":
+        text "First"
+      column id="menu-two" popover="manual" testId="two":
+        text "Second"
+component Wrapper(value: string):
+  view:
+    row:
+      Item(name=value)
+component Item(name: string):
+  state count = 0
+  derive panel = `menu-${name}`
+  action open:
+    count = count + 1
+    showPopover(panel, source=`source-${name}`)
+  action close:
+    hidePopover(panel)
+  view:
+    column gap=8:
+      text `${name} ${count}` color="#123456"
+      button "Open" id=`source-${name}` testId=`open-${name}` press=open appearance="none"
+      button "Close" testId=`close-${name}` press=close appearance="none"
+"##;
+    let (calls, rest) = source.split_once("      column id=").unwrap();
+    let (_, body) = rest.split_once("component Wrapper").unwrap();
+    let inside = format!("{calls}component Wrapper{body}      column id=`menu-${{name}}` popover=\"manual\" testId=name:\n        text name\n");
+    for source in [source, &inside] {
+        let [shared, copied] = both_forms(source);
+        assert_eq!(shared.component_defs.len(), 2);
+        assert!(copied.component_defs.is_empty());
+        let [one, many] = [shared, copied].map(|plan| {
+            let host = host(VIEWPORT);
+            let links = exact_core_link::dynamic(host.column);
+            let mut engine = exact_core_engine::CoreEngine::selected(plan, 1, host, links).unwrap();
+            assert!(engine.select_dialog_commands().unwrap());
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            present(&mut engine, &mut scene);
+            let mut states = vec![shown(&scene)];
+            let mut open = Vec::new();
+            for (button, name) in [
+                ("open", "two"),
+                ("open", "one"),
+                ("close", "two"),
+                ("close", "one"),
+            ] {
+                let node = find(&mut engine, &format!("{button}-{name}")).unwrap();
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                let frame = received(&mut engine, &mut scene);
+                states.push(shown(&scene));
+                let commands = engine.acknowledge_dialogs(frame).unwrap();
+                assert_eq!(commands.len(), 1);
+                let target = find(&mut engine, name).unwrap();
+                assert_eq!(commands[0].target, target);
+                if button == "open" {
+                    assert_eq!(commands[0].action, DialogAction::Show);
+                    assert_eq!(commands[0].popover.unwrap().source.unwrap().0, node);
+                    open.push(target);
+                } else {
+                    assert_eq!(commands[0].action, DialogAction::Hide);
+                    open.retain(|&id| id != target);
+                }
+                engine.set_presented_dialogs(&open);
+            }
+            states
+        });
+        assert_eq!(one, many);
     }
 }

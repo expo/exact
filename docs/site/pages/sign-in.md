@@ -131,7 +131,7 @@ test "Bo never sees Ann's orders":
 
 ### Drop the answer to a write at sign-out
 
-A person can save something and sign out before the server answers. `reset` ends the screens, but a mutation of the root goes on. Its `then` action would run after the sign-out and write the last person's answer into states that the next person sees. Here `saved = none` prevents that:
+In one window, a person can save something and sign out before the server answers. `reset` ends the screens, but a mutation of the root goes on. Its `then` action would run after the sign-out and write the last person's answer into states that the next person sees. Here `saved = none` prevents that:
 
 ```contract
 type Saved = { text: string }
@@ -202,6 +202,36 @@ component Note:
 - A `parallel` mutation can also stay in the root. Send it with `key=token`, and let `action landed(reply: Saved, by: string)` write only `if by == token`.
 - Text that waits in a `persist` state is no request yet. Clear it in the sign-out too, or [keep it with the person's name](forms.md#keep-a-form-after-the-app-closes). Otherwise it is sent with the next person's token.
 - To check this in a test, [hold the answer](testing.md#deliver-an-old-reply-late) with `defer fetch`, sign out, and release it.
+
+**When another native window signs out**, a reset in an app with route guards also ends ordinary sends in this window. Each ordinary call or HTTP write still waiting for an answer or a turn in the queue fails once. A pending native `share()` ends without running either handler. A root mutation can count those failures. Press Save twice before the first reply, then press Sign out in another window. The first window shows 2. Its next save starts a new request. A failure here cannot tell you whether the server made the first write.
+
+```contract
+source save() -> number:
+  method POST
+  url "https://notes.example/save"
+
+routes nav:
+  home "/"
+  detail "/detail":
+    when signedIn else redirect home
+
+component App:
+  state signedIn = true
+  state failures = 0
+  mutation saved as shape number queue
+    on failed(e):
+      failures = failures + 1
+  action saveOne:
+    send saved = save()
+  action signOut:
+    signedIn = false
+    nav = reset(nav, "/")
+  view:
+    column:
+      text failures.toString()
+      button "Save" press=saveOne
+      button "Sign out" press=signOut
+```
 
 ### Guard on an answer that needs a token
 
@@ -468,7 +498,31 @@ On Linux and Windows, it blocks input and reports the covered controls as disabl
 
 ## Send the token with a request
 
-With a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
+With a device-local Mac collection, a declared HTTP source can send an app-managed token without an account partition. Set `app.id`, [sign for Keychain access](platforms/macos.md#keep-a-secret-on-the-mac) and declare the grant in `app.ts`.
+
+```ts
+export const grants = "secret.keep chat.session"
+```
+
+Use a name your native sign-in provider already stores in the data protection Keychain as a generic password under service `<bundle identifier>/exact.secrets` and account `chat.session`. A header reserves the name, so `exact:secrets` cannot read or write it. Choose a different name from `auth.secret`.
+
+```text
+source profile() -> string:
+  url "https://chat.example.com/me"
+  header "Authorization" "Bearer {secret:chat.session}"
+```
+
+In the component, use `resource name = profile() as shape string else empty()`. A mutation can call a source with the same header.
+
+If the component’s action sends a kept mutation to that source, or the mutation names it in `closes`, declare the owner with `keep 5m for some(userId)`, where `userId` is the signed-in user’s stable string ID. If the ID can be absent, use `keep 5m for currentUserId` with an optional string.
+
+If the token is missing, unavailable or not usable in a header, nothing is sent and the write stays queued. Each retry waits for the same owner and reads the token again, until the time after `keep` has passed.
+
+To catch accidental echoes from the server, the host rejects replies, including errors, that repeat the token in a header, the raw body or a decoded JSON string.
+
+Use a fixed HTTPS origin and a non-streaming source. The carrier refuses redirects. Requests with these headers bypass the HTTP response cache. Ship a new Mac executable to add a secret name or change its permitted origin. Local iOS collections have no HTTP carrier.
+
+With an account partition and a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
 
 ```text
 type Profile = {
@@ -663,7 +717,7 @@ offline data in the account collection. Use the declared request header
 for credentials. TypeScript receives only the arguments you pass it.
 Include both `origin.plan` and `app.ibc` when signing a release.
 
-In a macOS build or an iOS development build, a [data actor](typescript.md#share-typescript-state-across-calls) can keep a client per window for one login. Try this in `apps/notes/release` with the local provider running. Add this member to `app.json`.
+In a macOS or iOS build, a [data actor](typescript.md#share-typescript-state-across-calls) can keep a client per window for one login. Try this in `apps/notes/release` with the local provider running. Add this member to `app.json`.
 
 ```json
 { "dataActor": { "scope": "session-reset", "sources": ["visit"] } }
@@ -697,7 +751,7 @@ Sources in the same actor can await one shared request. If several requests get 
 
 To [follow a conversation](typescript.md#share-typescript-state-across-calls), return an async iterator from a resource source in `dataActor.sources`. The actor can wait for a timer or a WebSocket message between values. Grant the socket origin with `net.websocket` in `app.ts`. The host adds the bearer at the issuer origin and disconnects if a message echoes the token. Sign-out and account switches stop the timers, close the sockets and discard late messages. A token refresh keeps the subscriptions.
 
-Use `exact:http` for complete HTTP responses and [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives) for a chat reply that grows as it arrives. Account actors cannot call `local/storage` or import `exact:secrets`. If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
+Use `exact:http` for complete HTTP responses and [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives) for a chat reply that grows as it arrives. Account actors cannot call `local/storage` or import `exact:secrets`. With or without an actor, `app.ts` in an account app cannot import `exact:app` or `exact:table`, so [call compiled sources from Contract](compiled-app-code.md#call-compiled-code-from-contract-and-typescript). If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
 
 Run `exact test` without a target to try an async iterator in an account collection’s `dataActor`. A simulated sign-out or a change of subject discards the actor’s shared state. For a [stream from a module](typescript.md#wait-for-a-promise), supply frames with `answer events`. Apple targets still refuse that import alongside a collection.
 
@@ -818,7 +872,7 @@ Run `exact check macos` in the app directory. Use one `input` handler per text f
 
 Try the [settings example](../../@main/host/macos/tests/account/controls.contract) in a copy of `apps/notes/release`. Replace `app.contract` with the example and keep `app.json`. The example shares your existing notes. Sign in, turn on Alerts, choose Date, select Archive and press Save. This adds a note with your choices. Reopen the app to see it alongside your other notes. Signing in with a different account opens that account’s rows.
 
-To [open another window](windows.md#share-an-account-between-windows) over the same account, use `openWindow` in a button action or an internal link with `target="_blank"`. The checker refuses document windows and features the account archive cannot serve, including gestures and dialogs. Leave out native stores and `delivery.json`. Use `app.ts` with an [account actor](#keep-records-per-account) in macOS builds or iOS development builds.
+To [open another window](windows.md#share-an-account-between-windows) over the same account, use `openWindow` in a button action or an internal link with `target="_blank"`. The checker refuses document windows and features the account archive cannot serve, including gestures and dialogs. Leave out native stores and `delivery.json`. Use `app.ts` with an [account actor](#keep-records-per-account) in macOS or iOS builds.
 
 Run one copy of the app. A second process launched with `open -n` shares the login and the account directory. Each account has a single writer. If the first copy has the collection open, the second cannot open it. Quit the first copy before reopening the app.
 

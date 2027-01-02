@@ -111,7 +111,7 @@ Every host accepts all nine fields of `exactTime()`.
 |---|---|---|
 | `epochAtZero` | `number` | Unix time in milliseconds when `performanceNow()` was 0 |
 | `utcOffset` | `number` | Minutes east of UTC |
-| `locale` | `string` | Language, such as `"en-US"` |
+| `locale` | `string` | Device or browser language, such as `"en-US"`, even if the app has no strings table for that language |
 | `formatLocale` | `string` | Locale for dates and numbers |
 | `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `direction` | `string` | `"ltr"` or `"rtl"`: the direction in which the page is laid out. It follows the strings table that `t` reads, and is `"ltr"` without a table |
@@ -579,7 +579,7 @@ component UpdateStatus:
 | `""` | No update was refused since one was last selected |
 | `"network"` | The update service did not answer, or a file was missing there |
 | `"signature"` | The app cannot trust the metadata: it is damaged, expired or signed with another key |
-| `"sequence"` | The update is not newer than what the device already has |
+| `"sequence"` | The update is not newer than what the device already has, or the trust root does not allow its number yet |
 | `"incompatible"` | The update needs a part that the installed app lacks |
 | `"content"` | A file does not match its signed digest |
 | `"storage"` | The device could not keep a file |
@@ -944,10 +944,8 @@ Without an account, its `app.ts` can send requests of its own if the app uses
 `collection` it can have no `local/*` modules.
 
 `exact check linux` refuses `copyText` beside live activities, signed updates
-and games, and `exactPage()` and `openWindow` in an app with a `collection`. It
-also refuses `openWindow` in an app with reminders. Motion and `visibility`
-beside `copyText` need an app without a `collection` that uses the
-[uniform renderer](../contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer).
+and games, and `exactPage()` and `openWindow` in an app with an account
+`collection`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
@@ -1974,8 +1972,10 @@ export async function pressed(activity: string, name: string, value: string): Pr
 - The source takes the id of the activity, the `name` and the `value`, and returns
   `unit`, `bool` or `string`. It has 30 seconds. Presses run one after another.
 - It runs like [a background task](PACKAGES.md#exactbackground): in the bytecode of
-  the app, without a page. An `app.ts` that imports `exact:http` cannot have one, and
-  neither can an app with signed updates (`delivery.json`).
+  the app, without a page. An `app.ts` that imports `exact:http`, `exact:app` or
+  `exact:table` cannot handle a press, and neither can an `app.ts` in an app with
+  signed updates (`delivery.json`). Export the press source from compiled app code
+  instead when the app uses those imports or signed updates.
 - It cannot call `updateActivity`. The activity changes when that Swift module updates
   it, with the next push, or when the page next runs.
 - `exact check` refuses a button in the compact and the minimal places, where iOS runs

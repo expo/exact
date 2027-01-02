@@ -121,6 +121,7 @@ extension SessionView {
       }
     #endif
     defer { refreshTextSelection(self) }
+    defer { cullAfterApply(self) }
     let header = revision.header
     let whole = header.whole != 0
     #if ACCESSIBILITY_HIDDEN
@@ -382,7 +383,7 @@ extension SessionView {
         entries: navChanged ? Array(entryNodes) : [],
         inert: inertRoots ?? [])
     #endif
-    #if APPEARANCE && SCROLL && VIEWPORT && NAV_CHROME
+    #if APPEARANCE && SCROLL && NAV_CHROME
       if !whole { addTitleFrames(revision, &geometry) }
     #endif
     if !whole { addTextBoxFrames(self, revision, &geometry) }
@@ -491,6 +492,7 @@ extension SessionView {
     where r.table != SceneTable.node.rawValue && r.table != SceneTable.entry.rawValue {
       touched.insert(UInt32(truncatingIfNeeded: r.key))
     }
+    if !whole { includeUnderlinedText(&touched, snapshot) }
     #if SCROLL || NOTES || CAPTURED_CLOCK
       let stableTree = !navChanged && !rootsChanged && movedChildren.isEmpty
       translated.subtract(touched)
@@ -743,8 +745,9 @@ extension SessionView {
           if let scroll = scrollPort(previousParent) { scrolls.insert(UInt32(scroll.tag)) }
         #endif
         #if NAVIGATION && NATIVE_HINTS
-          if !whole && (orderSet.contains(id) || tailSet.contains(id)),
-            let outlet = navigation[id]?.view, let parent = outlet.superview
+          if !whole, case let at = entryByNode[id]?.outlet ?? id,
+            orderSet.contains(at) || tailSet.contains(at),
+            let outlet = navigation[at]?.view, let parent = outlet.superview, parent !== views[at]
           {
             worked("ordered", id)
             parent.bringSubviewToFront(outlet)
@@ -1030,6 +1033,7 @@ private func settleLinkedHosts(
 func applyTextAreaGate(_: some UIView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 @inline(__always) private func holdLeavingField<T>(_: T, _: Bool, _: [UInt32], _: [UInt32]) {}
 func nativeViewType(_: some UIView) -> UIView.Type? { nil }
+@MainActor func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}
 private func nativeViewAnimations(_: some UIView, _: Bool) {}
 func hatchBindingLost(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func affectsNativeRootScroll(_: some UIView, _: UIView) -> Bool { false }
@@ -1099,6 +1103,7 @@ private func applyFoldLayout<T: UIView>(
   _: T, enabled: Bool, frames: [UInt32], replaced: Set<UInt32>, layout: () -> Void
 ) { layout() }
 
+private func cullAfterApply(_: some UIView) {}
 @inline(__always) private func joinsFieldResize(_: some UIView) -> Bool { false }
 private func publishesLayout(_: some UIView) -> Bool { false }
 private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}
@@ -1130,6 +1135,7 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 ) {}
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+@inline(__always) private func includeUnderlinedText<T>(_: inout T, _: Snapshot) {}
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func withPlatformPaint<T>(_ nodes: T, _: some SceneRevision) -> T {
   nodes

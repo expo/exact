@@ -513,6 +513,13 @@ fn a_reveal_in_a_wide_card_counts_from_the_start_of_the_card() {
     }
 }
 
+fn boot_reveal(source: &str) -> Session {
+    let (plan, mut links) = admit(source);
+    links.native = Some(&crate::native_tables::NativeTables::APPKIT_TEST);
+    let space = Constraints::new(390 * 64, 800 * 64);
+    crate::boot_selected(&plan, 1, space, "/", 0., links).unwrap()
+}
+
 #[test]
 fn keyed_reveals_match_the_item_border_box() {
     for case in include_str!("reveal.csv").lines().skip(1) {
@@ -527,6 +534,8 @@ fn keyed_reveals_match_the_item_border_box() {
         };
         let source = format!(
             r#"component App:
+  action jump:
+    scrollIntoView("feed", 700, block="start", inline="start")
   view:
     column width=300:
       list id="feed" testId="feed" direction="{dir}" virtualized=true listStyle="none" {flow} width=300 height=300 estimated-item-{size}=108 scroll-padding="{padding}":
@@ -534,12 +543,14 @@ fn keyed_reveals_match_the_item_border_box() {
           view width=100 height=100 margin-{near}={m} margin-{far}={n} scroll-margin-{near}={a} scroll-margin-{far}={b}
 "#
         );
-        let (plan, mut links) = admit(&source);
-        links.native = Some(&crate::native_tables::NativeTables::APPKIT_TEST);
-        let space = Constraints::new(390 * 64, 800 * 64);
-        let mut s = crate::boot_selected(&plan, 1, space, "/", 0., links).unwrap();
+        let mut s = boot_reveal(&source);
         let id = s.target("feed").unwrap();
         let key = Value::Number(700.);
+        // Reaching the row before the first scroll report must give the same
+        // position as the host that measures and reveals it below.
+        s.action(exact_plan::ActionsId(0), &[]).unwrap();
+        s.place_authored_lists().unwrap();
+        let opening = s.window_position(id).unwrap().0;
         let mut seen = Vec::new();
         for edge in ["nearest", "start", "center", "end"] {
             settle(&mut s, id, 0.);
@@ -548,6 +559,9 @@ fn keyed_reveals_match_the_item_border_box() {
                 .unwrap()
                 .unwrap();
             let at = s.window_position(id).unwrap().0;
+            if edge == "start" {
+                assert_eq!(opening, at, "{case}");
+            }
             let outer = s.core.reader_frame(row).unwrap();
             let inner = s
                 .core
@@ -560,7 +574,73 @@ fn keyed_reveals_match_the_item_border_box() {
                 at
             };
             seen.push((x - offset).to_string());
+            if edge == "start" {
+                settle(&mut s, id, 0.);
+                s.action(exact_plan::ActionsId(0), &[]).unwrap();
+                assert!(s.place_authored_lists().unwrap());
+                assert_eq!(s.window_position(id).unwrap().0, at, "{case}");
+            }
         }
         assert_eq!(seen, expected, "{case}");
+    }
+}
+
+#[test]
+fn a_strip_distinguishes_a_start_reveal_from_a_saved_position() {
+    let mut s = boot_reveal(include_str!("reveal.contract"));
+    let id = s.target("shelf").unwrap();
+    assert!(s.seek_window_by_id("shelf", &Value::Number(40.)).unwrap());
+    assert_eq!(s.window_position(id).unwrap().0, 40. * 120.);
+    let mut run = |action, args: &[Value]| {
+        s.action(exact_plan::ActionsId(action), args).unwrap();
+        s.place_authored_lists().unwrap();
+        s.window_position(id).unwrap().0
+    };
+    for pitch in [120., 170.] {
+        if pitch == 170. {
+            run(2, &[]);
+        }
+        let start = 40. * pitch;
+        assert_eq!(run(0, &[]), start + 6. - 25.);
+        assert_eq!(run(1, &[Value::Number(0.)]), start);
+        assert_eq!(run(1, &[Value::Number(7.)]), start + 7.);
+    }
+}
+
+#[test]
+fn vertical_saved_offsets_count_from_the_row_margin() {
+    for (height, range) in [
+        (r#"display="block" max-height="none""#, 0.),
+        ("height=300", 80. * 106. - 300.),
+    ] {
+        let mut s = boot_reveal(&format!(
+            r#"component App:
+  state h = 100
+  action restore(key: number, by: number):
+    scrollIntoView("rows", key, offset=by, behavior="instant")
+  view:
+    column width=390:
+      list id="rows" testId="rows" virtualized=true {height} estimated-item-height=106 scroll-padding-top=20:
+        for i in range(80) key=i:
+          view height=h margin-top=6 scroll-margin-top=5
+"#
+        ));
+        let id = s.target("rows").unwrap();
+        for (key, by) in [(40., 0.), (40., 7.), (40., 300.), (79., 0.)] {
+            s.action(
+                exact_plan::ActionsId(0),
+                &[Value::Number(key), Value::Number(by)],
+            )
+            .unwrap();
+            s.place_authored_lists().unwrap();
+            let (at, limit) = s.window_position(id).unwrap();
+            // Only the web page scrolls an unbounded list. The engine still
+            // maps the saved key to its full position before the host clamps it.
+            let (saved, within) = s.reading_row(id, key * 106.).unwrap();
+            assert_eq!(within, 0.);
+            let raw = s.reading_offset(id, &(saved, by)).unwrap();
+            assert_eq!(raw, key * 106. + by);
+            assert_eq!((at, limit), (raw.min(range), range), "{height} {key} {by}");
+        }
     }
 }

@@ -31,19 +31,61 @@ pub(crate) struct Presses {
 }
 
 pub(crate) fn presses<'a>(plan: &'a Plan) -> &'a Presses {
-    plan.facts.early_presses.get_or_init(|| sort(plan))
+    // Selected arms change both the buttons and the arguments passed to them.
+    // A subset of timers can change which state is safe to read.
+    if plan.facts.route_arms.is_none() && plan.timers.is_whole() {
+        plan.facts.view.whole_presses.get_or_init(|| sort(plan))
+    } else {
+        plan.facts.early_presses.get_or_init(|| sort(plan))
+    }
+}
+
+/// What the presses of every page depend on, whatever its route shows.
+pub(crate) struct Surroundings {
+    /// The slots set by an action that is no press or submit.
+    around: BTreeSet<u32>,
+    /// Those of them that no edit sets either.
+    moving: BTreeSet<u32>,
+    commands: bool,
+    contains_control: Vec<bool>,
+}
+
+impl Surroundings {
+    fn new(plan: &Plan) -> Self {
+        use EventKind::{Change, Input, Press, Submit};
+        Self {
+            // The browser can put a value into a field that the start then delivers as an edit.
+            around: stores(plan, &[Press, Submit]),
+            moving: stores(plan, &[Press, Submit, Input, Change]),
+            commands: intrudes(plan),
+            contains_control: control_ancestors(plan),
+        }
+    }
 }
 
 fn sort(plan: &Plan) -> Presses {
-    use EventKind::{Change, Input, Press, Submit};
-    // The browser can put a value into a field that the start then delivers as an edit.
-    let around = stores(plan, &[Press, Submit]);
-    let commands = intrudes(plan);
+    #[cfg(test)]
+    if plan.facts.route_arms.is_none() && plan.timers.is_whole() {
+        crate::census::record_visit(&plan.facts.publication_work.press_sorts);
+    }
+    use EventKind::Press;
+    let own;
+    let Surroundings {
+        around,
+        moving,
+        commands,
+        contains_control,
+    } = if plan.timers.is_whole() {
+        let shared = &plan.facts.view.press_surroundings;
+        shared.get_or_init(|| Surroundings::new(plan))
+    } else {
+        // A selection of timers can set fewer slots.
+        own = Surroundings::new(plan);
+        &own
+    };
     let placement: Vec<_> = active::placement(plan).collect();
     let trip = routes(plan, placement.clone());
-    let settles = settled(plan, placement, &around);
-    let moving = stores(plan, &[Press, Submit, Input, Change]);
-    let contains_control = std::cell::LazyCell::new(|| control_ancestors(plan));
+    let settles = settled(plan, placement, around);
     let mut presses = Presses {
         still: settles && !trip,
         ..Presses::default()
@@ -61,12 +103,12 @@ fn sort(plan: &Plan) -> Presses {
             "it has another event handler"
         } else if contains_control[site] {
             "a control in it has an action of its own"
-        } else if commands {
+        } else if *commands {
             "another action of the app can run a command, which can open a dialog or change a field, before this press"
         } else {
             let codes = codes(plan, handler);
             let held = held(plan, &node);
-            if !settled(plan, codes.clone(), &moving) {
+            if !settled(plan, codes.clone(), moving) {
                 "its action needs more than the state that the page shows"
             } else if !settles && held {
                 "it is in a loop, a condition or a component, and a loop or condition of the app needs more than the state that the page shows"
@@ -192,6 +234,7 @@ pub(crate) fn picks(plan: &Plan, node: &NodesRow, request: bool) -> Option<super
 fn control_ancestors(plan: &Plan) -> Vec<bool> {
     let mut marked = vec![false; plan.nodes.len()];
     for node in plan.nodes.iter() {
+        plan.count_shared_visits(1);
         if node.node_type == NodeType::Pressable as u8
             || !authored(plan, &node).any(|h| h.event == EventKind::Press)
             || crate::press_keys::widget(plan, &node)
@@ -389,6 +432,42 @@ fn places(sites: &BTreeSet<usize>) -> String {
     sites.join("|")
 }
 
+/// The places of `chosen`, or as an error those of `all` that are not chosen, if these take less
+/// space or at most a quarter more. Buttons written out row by row then add no entry for each
+/// row. A button left out after the rows is named by its place, whose digits grow with them.
+fn brief(chosen: &BTreeSet<usize>, all: impl IntoIterator<Item = usize>) -> Result<String, String> {
+    let rest = all.into_iter().filter(|site| !chosen.contains(site));
+    let (chosen, rest) = (places(chosen), places(&rest.collect()));
+    if 4 * rest.len() <= 5 * chosen.len() {
+        Err(rest)
+    } else {
+        Ok(chosen)
+    }
+}
+
+/// A test of a kept press for being one of `chosen`: what to write if each one is, before a
+/// pattern of the chosen places, and before a pattern of the others.
+fn among(presses: &Presses, chosen: &BTreeSet<usize>, [every, of, except]: [&str; 3]) -> String {
+    match brief(chosen, presses.kept.iter().copied()) {
+        Ok(places) => format!("{of}/^({places})$/.test(at))"),
+        Err(rest) if rest.is_empty() => every.into(),
+        Err(rest) => format!("{except}/^({rest})$/.test(at))"),
+    }
+}
+
+/// The places whose element the recorder can take for a button.
+fn buttons<'a>(plan: &'a Plan) -> &'a [usize] {
+    plan.facts.view.recorded_buttons.get_or_init(|| {
+        let button = |(site, node): (usize, _)| {
+            plan.count_shared_visits(1);
+            let tag = crate::projection::nodes::plan_element(plan, &node).map(|(tag, _)| tag);
+            tag.is_ok_and(|tag| tag == "button" || tag == "label")
+                .then_some(site)
+        };
+        plan.nodes.iter().enumerate().filter_map(button).collect()
+    })
+}
+
 /// Takes the edits and choices since the last press, which the next press then finds. A text that
 /// the browser put back came with no event, so each field is read. A draft that Exact stores is
 /// left to its own state, unless a person changed it.
@@ -427,17 +506,29 @@ pub(crate) fn forget(cold: ColdControls) -> &'static str {
 pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     let media = cold.logged("if(e.call){e(refused);continue;}");
     let presses = presses(plan);
-    let kept = places(&presses.kept);
+    let kept = match brief(&presses.kept, buttons(plan).iter().copied()) {
+        Ok(kept) => format!("({kept})"),
+        Err(rest) if rest.is_empty() => "(\\d+)".into(),
+        Err(rest) => format!("(?!(?:{rest})(?!\\d))(\\d+)"),
+    };
     let held = !presses.held.is_empty();
     let first = optional(held, || {
-        format!("&&!(ran&&/^({})$/.test(at))", places(&presses.held))
+        among(
+            &presses,
+            &presses.held,
+            ["&&!ran", "&&!(ran&&", "&&(!ran||"],
+        )
     });
     let (here, visit) = if presses.routed.is_empty() {
         ("", String::new())
     } else {
         (
             ",here=log.at===location.pathname+location.search+location.hash",
-            format!("&&(here||!/^({})$/.test(at))", places(&presses.routed)),
+            among(
+                &presses,
+                &presses.routed,
+                ["&&here", "&&(here||!", "&&(here||"],
+            ),
         )
     };
     let (aim, run) = pick(
@@ -475,7 +566,7 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
         "if(rest.sent){controlRelease(rest.sent);rest.sent=null;}",
     );
     format!(
-        "function drain(refused){{const log=r._log||[]{rest},site=k=>/^n?({kept})(?!\\d)/.exec(k)?.[1]{here}{aim};{declared}r._log=r.onclick=null;for(const [n,e,k{batch}] of log){{{settle}{media}{deliver}if(refused)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}{visit}){{{ran}{release}{run}}}}}{done}{last}}}"
+        "function drain(refused){{const log=r._log||[]{rest},site=k=>/^n?{kept}(?!\\d)/.exec(k)?.[1]{here}{aim};{declared}r._log=r.onclick=null;for(const [n,e,k{batch}] of log){{{settle}{media}{deliver}if(refused)continue;const at=site(n._k??n.dataset.k??n.dataset.x);if(at{same}&&{open}&&n.onclick{first}{visit}){{{ran}{release}{run}}}}}{done}{last}}}"
     )
 }
 
@@ -484,8 +575,14 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
 /// starts a new draft without replacing the commit.
 pub(crate) fn recorder(plan: &Plan, cold: ColdControls) -> String {
     let mut choices = BTreeSet::new();
-    // Choices in a changing branch need the same answer at activation.
-    // Unconditional choices still work when the browser rejects the answer.
+    // The route name is known even on the published fallback. Every enclosing
+    // arm must be a route guard for the choice to be independent of the answer.
+    let route_only = std::cell::LazyCell::new(|| {
+        let guards: BTreeSet<_> = crate::regions::route_guard_regions(plan)
+            .into_iter()
+            .collect();
+        plan.arms_where(|_, region| guards.contains(&region.0))
+    });
     let mut conditional = BTreeSet::new();
     let mut fields = BTreeSet::new();
     for (site, node) in plan.nodes.iter().enumerate() {
@@ -501,7 +598,9 @@ pub(crate) fn recorder(plan: &Plan, cold: ColdControls) -> String {
                     choices.insert(site);
                 } else if cold.picked.is_some_and(|p| p.request) {
                     choices.insert(site);
-                    conditional.insert(site);
+                    if !node.arm.is_some_and(|arm| route_only[arm.0 as usize]) {
+                        conditional.insert(site);
+                    }
                 }
             }
             2 if cold.mounted_reader => {
@@ -836,6 +935,58 @@ component Put:
         );
     }
 
+    /// The places that the drain names, and whether they are the kept ones or the others.
+    fn kept(html: &str) -> (bool, Vec<&str>) {
+        let pattern = html.split_once("site=k=>/^n?(").unwrap().1;
+        let (kept, pattern) = match pattern.strip_prefix("?!(?:") {
+            Some(others) => (false, others),
+            None => (true, pattern),
+        };
+        let sites = pattern.split_once(')').unwrap().0;
+        (kept, sites.split('|').collect())
+    }
+
+    #[test]
+    fn rows_written_out_add_nothing_to_the_script_that_runs_early_presses() {
+        let drain = |rows: usize| {
+            let mut source = String::from(
+                r#"routes nav:
+  tab home "/"
+  notfound
+
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+  action home:
+    nav = select(nav, "home")
+  view:
+    column:
+      button "Add" press=add
+      button "Home" press=home
+      button "Plain"
+      text `${n}`
+      if top(nav).name == "home":
+        column:
+"#,
+            );
+            for row in 0..rows {
+                source += &format!("          button \"Row {row}\" press=add\n");
+            }
+            let html = publish(&(source + &text(600)))
+                .0
+                .remove("index.html")
+                .unwrap();
+            let (_, drain) = html.split_once("function drain(").unwrap();
+            drain.split_once("}function ").unwrap().0.to_owned()
+        };
+        let long = drain(64);
+        assert_eq!(drain(8), long);
+        assert!(long.contains("site=k=>/^n?(?!(?:"), "{long}");
+        // A short list stays as it is.
+        assert!(drain(1).contains("site=k=>/^n?("));
+    }
+
     #[test]
     fn the_page_skips_the_buttons_that_the_report_names() {
         // On a page with routes, the publisher turns the field's own handler into a press.
@@ -848,11 +999,10 @@ component Put:
             let report = &built.result["control_needs"]["index.html"]["early_presses"];
             let waiting = report["waiting"].as_array().unwrap();
             assert!(!waiting.is_empty());
-            let kept = files["index.html"].split_once("/^n?(").unwrap().1;
-            let kept: Vec<_> = kept.split_once(')').unwrap().0.split('|').collect();
+            let (kept, sites) = kept(&files["index.html"]);
             for button in waiting {
                 let site = button["site"].to_string();
-                assert!(!kept.contains(&site.as_str()), "{site} {kept:?}");
+                assert_ne!(sites.contains(&site.as_str()), kept, "{site} {sites:?}");
             }
             // No page outside admission repairs the controls that nobody reads.
             assert!(!files["index.html"].contains("const unread="));
@@ -1210,11 +1360,11 @@ component App:
         assert_eq!(lines(report), [line(&source, "press=leave")]);
         let html = &files["index.html"];
         assert!(html.contains(".next===1&&\"/\";"));
-        let sites = |at: &str| {
-            let (_, sites) = html.split_once(at).unwrap();
-            sites.split_once(')').unwrap().0.split('|').count()
-        };
-        assert_eq!((sites("/^n?("), sites("(here||!/^(")), (4, 3));
+        // Each list names the one kept button that it leaves out.
+        let leave = report["waiting"][0]["site"].to_string();
+        assert_eq!(kept(html), (false, vec![leave.as_str()]));
+        let (_, free) = html.split_once("(here||/^(").unwrap();
+        assert!(!free.split_once(')').unwrap().0.contains('|'));
         // A page without such a button names no visit.
         let plain = source.replace("nav = select(nav, \"home\")", "n = 0");
         let plain = plain.replace("tabs = nav.tabs.length", "tabs = 1");

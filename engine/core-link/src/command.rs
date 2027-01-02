@@ -32,6 +32,7 @@ const FLAGS: &[(&str, Predicate)] = &[
             .any(|b| b.is_style(StyleId::CaretColor))
     }),
     ("--has-catalogs", |plan| plan.locale.is_some()),
+    ("--has-choice-keys", link::plan_uses_choice_keys),
     ("--has-clock", |plan| {
         // A sound has a time on the session's clock.
         !features::never_wakes(plan) || features::sounds_required(plan)
@@ -109,6 +110,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     }),
     ("--has-line-room", features::line_room),
     ("--has-link-role", link::plan_uses_link_role),
+    ("--has-list-marks", features::lists::uses_marks),
     ("--has-list-pins", features::lists::uses_pins),
     ("--has-list-placement", features::lists::places),
     ("--has-list-reveals", link::plan_uses_element_scroll),
@@ -158,6 +160,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-popover-anchor", |plan| {
         // A context menu opens at a point, as another menu opens at its anchor or its button.
         native_tables::popover_anchor(plan)
+            || native_tables::names_popover_source(plan)
             || plan
                 .bindings
                 .iter()
@@ -299,6 +302,7 @@ fn queries() -> String {
     let mut names: Vec<_> = FLAGS.iter().map(|&(name, _)| name).collect();
     names.extend(VALUES.iter().map(|&(name, _)| name));
     names.extend([
+        "--has-android-picture-cache=<app.json>",
         "--has-background-playback=<app.json>",
         "--has-clipboard-writer=<app.json>",
         "--has-sounds=<app.json>",

@@ -351,6 +351,8 @@ impl<
 
     /// What a press on `node` does, apart from opening a menu.
     pub(super) fn run(&mut self, node: u32, event: Event) -> Result<(), String> {
+        let control =
+            matches!(&event, Event::MousePress { release, .. } if release.modifiers & 2 != 0);
         let meta = self.companion.nodes.get(&node);
         if meta.is_some_and(|m| !m.has_press && m.href.is_some()) {
             if self.engine.bubbles_presses() {
@@ -360,7 +362,7 @@ impl<
                     return Ok(());
                 }
             }
-            return self.follow_link(node);
+            return self.follow_link(node, control);
         }
         let command = meta.and_then(|m| m.dialog_command.clone());
         self.prevented = false;
@@ -391,11 +393,22 @@ impl<
         Ok(())
     }
 
-    fn follow_link(&mut self, node: u32) -> Result<(), String> {
+    /// `_control` says that the person held Control, which asks for a new window.
+    fn follow_link(&mut self, node: u32, _control: bool) -> Result<(), String> {
         let Some(path) = self.companion.node(node).and_then(|m| m.href.as_deref()) else {
             return Ok(());
         };
         if path.starts_with('/') && !path.starts_with("//") {
+            #[cfg(any(
+                feature = "app-windows",
+                all(target_os = "linux", feature = "commands")
+            ))]
+            if _control && super::siblings::opens(self.engine.plan()) {
+                self.engine.open_new_window(path);
+                return self.settle();
+            } else if self.engine.open_link_window(node, path) {
+                return self.settle();
+            }
             let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
             if self.engine.open(path).is_ok() {
                 self.finish_link(fragment)?;
@@ -416,6 +429,20 @@ impl<
 
     /// `at` times the down for the click count.
     pub fn pointer_down_at(&mut self, x: f32, y: f32, at: Instant) -> Result<(), String> {
+        self.press_down(x, y, at, self.menus.serial)
+    }
+
+    /// `popovers` is [`Menus::serial`] before the listeners of this press ran. The press closes no
+    /// popover that they opened.
+    ///
+    /// [`Menus::serial`]: exact_core_engine::terminal_menus::Menus::serial
+    pub(super) fn press_down(
+        &mut self,
+        x: f32,
+        y: f32,
+        at: Instant,
+        #[cfg_attr(not(feature = "status-item"), allow(unused_variables))] popovers: u64,
+    ) -> Result<(), String> {
         self.pointer_leave();
         #[cfg(feature = "pointing")]
         if self.grip_bar(x, y) {
@@ -433,7 +460,7 @@ impl<
         let before = self.focus;
         self.aim(self.pressed);
         #[cfg(feature = "status-item")]
-        self.dismiss_outside_panel(x, y, before);
+        self.dismiss_outside_panel(x, y, before, popovers);
         #[cfg(feature = "dialogs")]
         self.press_outside(x, y);
         #[cfg(feature = "slider")]
@@ -745,6 +772,12 @@ impl<
         self.start_tab_at(None);
         self.ring = false;
         self.stale |= before != self.painted_focus();
+    }
+
+    /// Move the focus as a press on this button does, without pressing it.
+    #[cfg(feature = "status-item")]
+    pub fn focus_by_press(&mut self, button: u32) {
+        self.aim(Some(button));
     }
 
     /// Press `node` as a click or a tap does. A field is not pressed: with no keyboard to

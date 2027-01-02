@@ -13,6 +13,7 @@ mod surface;
 mod tests;
 mod updates;
 use super::{dev::watch::InputWatch, stage};
+use exact_core_plan::AdmissionSite;
 use exact_diag::{ids, Diagnostic};
 use exact_engine_carrier::others_of;
 use exact_js_ts_build::{calls, PublicEnv};
@@ -24,7 +25,7 @@ use images::compact_pngs;
 use images::refilter_png;
 #[cfg(test)]
 use package::recommends;
-use package::{debian, debian_dependencies};
+use package::{canvas_dependency, debian, debian_dependencies};
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -95,9 +96,19 @@ fn presenter(
     if signed {
         let runner = api::Provider::Live.runner();
         let protocol = api::delivery::package::protocol();
-        let needs = player(plan).into_iter().chain(ranges(app, plan));
-        let needs = needs.chain(pulls(plan));
-        return (runner, protocol, needs.collect());
+        let client = app.provider(plan) == api::Provider::ScriptActor;
+        let needs = match client {
+            // The client first, because its feature brings others.
+            true => std::iter::once((api::CLIENT, api::CLIENT_REPAIR))
+                .chain(parts(app, plan))
+                .collect(),
+            false => player(plan)
+                .into_iter()
+                .chain(ranges(app, plan))
+                .chain(pulls(plan))
+                .collect(),
+        };
+        return (runner, protocol, needs);
     }
     let provider = app.provider(plan);
     (provider.runner(), provider.protocol(), parts(app, plan))
@@ -111,6 +122,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let turns = turns.then_some((api::ORIENTATION, api::ORIENTATION_REPAIR));
     let surface = app.surfaces.is_some();
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
+    let models = api::surfaces::models(app);
+    let models = models.then_some((api::surfaces::MODELS, api::surfaces::MODELS_REPAIR));
     let streams = !app.streams.is_empty();
     let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
     let sockets = api::sockets(&app.streams);
@@ -126,12 +139,21 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let files = files.then_some((api::live::FILES, api::live::FILES_REPAIR));
     let kept = api::keeps_pictures(app);
     let kept = kept.then_some((api::PICTURES, api::PICTURES_REPAIR));
+    let windows = api::shares_collection(app, plan);
+    let windows = windows.then_some((api::COLLECTION_WINDOWS, api::COLLECTION_WINDOWS_REPAIR));
     let sidebar = api::sidebar(app, plan).then_some((api::SIDEBAR, api::SIDEBAR_REPAIR));
+    let drags = app.provider(plan) == api::Provider::ScriptActor
+        && exact_core_plan::native_tables::plan_uses_transfers(plan);
+    let drags = drags.then_some((api::TRANSFERS, api::TRANSFERS_REPAIR));
+    let documents = app.provider(plan).base() == api::Provider::Documents;
+    let client = documents && !app.data_actor.is_empty();
+    let client = client.then_some((api::CLIENT, api::CLIENT_REPAIR));
     // The first missing part is named, and the feature of `popovers` brings `context` too.
-    let parts = tray.into_iter().chain(reader).chain(surface);
+    let parts = tray.into_iter().chain(reader).chain(surface).chain(models);
     parts
         .chain(popovers)
         .chain(context)
+        .chain(windows)
         .chain(sidebar)
         .chain(links)
         .chain(turns)
@@ -146,6 +168,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(kept)
         .chain(ranges(app, plan))
         .chain(api::live::window_parts(app, plan))
+        .chain(drags)
+        .chain(client)
         .collect()
 }
 
@@ -196,7 +220,7 @@ fn collection(
     let root = map.compiled_app_root();
     models::check(root, plan.plan())?;
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
-    let actor = actor::sources(root, plan.plan())?;
+    let actor = actor::sources(map, plan.plan())?;
     let used_code = app_code.as_ref().filter(|c| c.used);
     let manifest = contract::Manifest::read(root)?;
     let streams = match plan.account_partition() {
@@ -225,7 +249,7 @@ fn collection(
     }
     let script = match used_code {
         Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
-        None => root.join("app.ts").exists(),
+        None => has_script(map, plan.plan()),
     };
     if script
         && (root.join("app.ibc").exists()
@@ -239,15 +263,17 @@ fn collection(
     }
     if !account {
         if let Some(code) = used_code {
-            if script && actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+            if script && actor.is_empty() && !kept_secrets(map, plan.plan()).is_empty() {
                 return Err(KEPT_REFUSAL.into());
             }
-            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+            let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                .with_services(code.service_names());
             let module = match (actor.is_empty(), script) {
                 (false, _) => Some(actor::compile(
                     map,
                     plan.plan(),
                     &actor,
+                    None,
                     Some(code),
                     release,
                 )?),
@@ -262,10 +288,10 @@ fn collection(
             return api::origin::describe(root, bytes, dev);
         }
         if !actor.is_empty() {
-            let module = actor::compile(map, plan.plan(), &actor, None, release)?;
+            let module = actor::compile(map, plan.plan(), &actor, None, None, release)?;
             return api::origin::describe_script(root, bytes, dev, module);
         }
-        if !contract::kept_secret_names(root).is_empty() {
+        if !kept_secrets(map, plan.plan()).is_empty() {
             return Err(KEPT_REFUSAL.into());
         }
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
@@ -274,7 +300,7 @@ fn collection(
     let auth = manifest.auth()?.ok_or(
         "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
     )?;
-    let kept = contract::kept_secret_names(root);
+    let kept = kept_secrets(map, plan.plan());
     if auth.user_info_endpoint.is_some()
         || root.join("app.ibc").exists()
         || kept.iter().any(|s| *s != auth.secret)
@@ -335,7 +361,31 @@ fn draws(root: &Path, app: &api::App) -> Result<(), String> {
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
-    map.select_scroll_views(plan, |p| check(map, p).err().map(String::from));
+    map.select_scroll_views(plan, |p, site| refusals(map, p, site));
+}
+
+/// Why Linux refuses this plan, with each place.
+fn refusals(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    site: &mut dyn FnMut(AdmissionSite, &str),
+) -> Option<String> {
+    let refusals = check(map, plan).err()?;
+    for refusal in refusals.list() {
+        let sites = refusal.sites.iter();
+        sites.for_each(|&id| site(id, &refusal.message));
+    }
+    if refusals
+        .list()
+        .iter()
+        .all(|refusal| refusal.sites.is_empty())
+    {
+        let missing = super::check_admit::linux_missing(plan, &refusals);
+        for (key, sites) in missing.iter().flat_map(|(_, sites)| sites) {
+            sites.iter().for_each(|&id| site(id, key));
+        }
+    }
+    Some(refusals.into())
 }
 
 pub(super) fn check(
@@ -365,13 +415,23 @@ fn ordinary(
     dev: bool,
     release: Option<api::delivery::Release<'_>>,
 ) -> Result<(api::App, Option<exact_plan::Plan>), api::Refusals> {
-    let manifest = contract::Manifest::read(map.compiled_app_root())?;
-    let streams = manifest.native_streams(plan, true, dev)?;
     let (mut app, folded) = described(map, plan, dev, release)?;
-    app.streams = streams;
-    app.drag_reads = drag_reads(map, plan, &app)?;
+    declare(map, plan, dev, &mut app)?;
     live::pin(map.compiled_app_root(), &mut app)?;
     Ok((app, folded))
+}
+
+/// Gives `app` the streams that app.json declares and the files that its links drag.
+fn declare(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    dev: bool,
+    app: &mut api::App,
+) -> Result<(), String> {
+    let manifest = contract::Manifest::read(map.compiled_app_root())?;
+    app.streams = manifest.native_streams(plan, true, dev)?;
+    app.drag_reads = drag_reads(map, plan, app)?;
+    Ok(())
 }
 
 /// The `fs.read` lines that open the app files a link drags, or why a path in the source has none.
@@ -389,7 +449,7 @@ fn drag_reads(
     {
         return Ok(String::new());
     }
-    let saves = app.provider(plan) == api::Provider::DataTransfer(api::DataWindow::ScriptHttp);
+    let saves = app.provider(plan).drags_app_files();
     let lines = if saves {
         let source = super::check_admit::read_entry(map.compiled_app_root());
         let source = source.map_err(|e| format!("app.ts: {e}"))?;
@@ -406,7 +466,7 @@ fn drag_reads(
         }
         if !saves {
             return Err(format!(
-                "Linux drags `{name}` only in an app whose app.ts uses `exact:http`, which can save a reply there."
+                "Linux drags `{name}` only in an app whose app.ts uses `exact:http` or has a `dataActor`, which can save a reply there."
             ));
         }
         let granted = match path.whole {
@@ -443,7 +503,7 @@ fn described(
     let root = map.compiled_app_root();
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
     let used_code = app_code.as_ref().filter(|c| c.used);
-    let actor = actor::sources(root, plan)?;
+    let actor = actor::sources(map, plan)?;
     let drawing = drawing::setting(root)?;
     if api::providers::reminders(plan) {
         providers::check_settings(plan, drawing.is_some())?;
@@ -500,20 +560,29 @@ fn described(
         return Ok((app, None));
     }
     if !actor.is_empty() {
-        let bytes = actor::compile(map, plan, &actor, used_code, release.is_some())?;
+        let store = api::documents::read(root, plan)?;
+        let release = release.is_some();
+        let bytes = actor::compile(map, plan, &actor, store.as_ref(), used_code, release)?;
         let app = match used_code {
             Some(code) => {
-                let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
-                api::app_code::describe_script(root, plan, dev, meta, bytes)?
+                let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                    .with_services(code.service_names());
+                match store {
+                    Some(store) => {
+                        api::app_code::describe_documents(root, plan, dev, meta, store, bytes)?
+                    }
+                    None => api::app_code::describe_script(root, plan, dev, meta, bytes)?,
+                }
             }
-            None => api::script::prepared(root, plan, dev, bytes, None)?,
+            None => api::script::prepared(root, plan, dev, bytes, store)?,
         };
         return Ok((app, None));
     }
     if let Some(code) = used_code {
         let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
             .with_services(code.service_names());
-        if let Some(package) = package.as_deref().filter(|_| root.join("logic").exists()) {
+        let queries = !code.script_sources.is_empty() && root.join("logic").exists();
+        if let Some(package) = package.as_deref().filter(|_| queries) {
             live::selection(root, package)?;
             return Ok((
                 api::live::product_with_app_code(root, plan, dev, package, meta, release)?,
@@ -583,13 +652,25 @@ fn described(
             Some(folded),
         ));
     }
-    if !root.join("app.ts").is_file() {
+    if !has_script(map, plan) {
         return Ok((api::delivery::product(root, plan, dev, release)?, None));
     }
     let store = api::documents::read(root, plan)?;
     let native = store.as_ref().map_or(&[][..], |s| s.sources.as_slice());
     let bytes = compile_script(calls::compile, map, plan, native, release.is_some())?;
     Ok((api::script::prepared(root, plan, dev, bytes, store)?, None))
+}
+
+pub(super) fn has_script(map: &contract::SourceMap, plan: &exact_plan::Plan) -> bool {
+    map.compiled_app_root().join("app.ts").is_file() && !map.omits_script(plan)
+}
+
+/// The secrets that the app.ts of this build keeps.
+fn kept_secrets(map: &contract::SourceMap, plan: &exact_plan::Plan) -> Vec<String> {
+    if map.omits_script(plan) || map.omits_secrets() {
+        return Vec::new();
+    }
+    contract::kept_secret_names(map.compiled_app_root())
 }
 
 pub(super) fn compile_script(
@@ -630,7 +711,8 @@ pub(super) fn compile_script_with_direct(
     }
     let mut declarations = contract::typescript_exporting(plan, None, native)?;
     map.declare_stream_reads(plan, &mut declarations, false);
-    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned())
+        .with_omitted_exports(map.omitted_exports());
     compile(
         map.compiled_app_root(),
         &declarations,
@@ -750,6 +832,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
         || api::names_client(plan)
         || api::asks_by_post(plan)
         || api::opens_browser(plan)
+        || api::links_windows(plan)
         || api::videos::used(plan)
         || api::sounds::used(plan)
         || api::reads_with_headers(plan)
@@ -759,11 +842,13 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
 }
 
 /// Whether the running copy holds what the next one opens.
-fn keeps(app: &api::App, plan: &exact_plan::Plan) -> bool {
+fn keeps(app: &api::App, plan: &exact_plan::Plan, surfaces: Option<&surface::Library>) -> bool {
     // The store of its submissions.
     let submits =
         app.provider(plan).query_window() && api::transport(app, plan) == api::Transport::Sends;
     submits
+        // The save of each game.
+        || surfaces.is_some_and(surface::Library::plays)
         || api::keeps_pictures(app)
         || plan.root_settings_required()
         || plan.has_kept_mutations()
@@ -916,7 +1001,7 @@ fn stamp(
     copy_media(root, plan, dir.path())?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
-    let keeps = keeps(app, plan);
+    let keeps = keeps(app, plan, surfaces.as_ref());
     if signed
         || keeps
         || app.images.photos()
@@ -943,7 +1028,8 @@ fn stamp(
     };
     let mut library = String::new();
     let queries = api::live::receipt(app).is_some() && !api::live::keeps_secrets(app);
-    if queries && links(api::live::SECRETS) {
+    let client = app.data_actor.is_empty() && links(api::CLIENT);
+    if client || queries && links(api::live::SECRETS) {
         library.push_str(", libsecret-1-0");
     }
     let plays = api::videos::used(plan) || api::sounds::used(plan);
@@ -952,6 +1038,9 @@ fn stamp(
     }
     let package = release
         .map(|(version, depends)| {
+            if let Some(needed) = canvas_dependency(dir.path())? {
+                library.push_str(&format!(", {needed}"));
+            }
             let depends = format!("{depends}{library}");
             Ok((debian(dir.path(), app, version, &depends, plan)?, depends))
         })

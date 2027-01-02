@@ -314,7 +314,10 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
     // Both collection products enter the viewport through this SessionView method.
     let session = include_str!("../swift/SessionView.swift");
     let start = session.find("  func mountPreparedOriginSession(").unwrap();
-    let mount = session[start..].split_once("\n  }").unwrap().0;
+    let mount = session[start..]
+        .split_once("  private func sessionOpened(")
+        .unwrap()
+        .0;
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),
         include_str!("../swift/SystemScheme.swift"),
@@ -322,7 +325,7 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
         include_str!("../swift/ScreenOrientation.swift"),
         "extension SessionView {",
         mount,
-        "  }\n}",
+        "}",
         include_str!("SystemScheme.swift"),
     ]);
 }
@@ -1087,6 +1090,34 @@ fn macos_only_patterned_borders_link_the_stroke_painter() {
         assert_eq!(
             swift.contains(include_str!("../../../apple/border/BorderPatterns.swift")),
             style != "solid"
+        );
+    }
+}
+
+#[test]
+#[ignore = "presses popover buttons in an offscreen AppKit window"]
+fn popover_buttons() {
+    let app = tempfile::tempdir().unwrap();
+    let source = include_str!("../../linux/tests/popover-buttons/app.contract");
+    let cases = include_str!("../../linux/tests/popover-buttons/cases.tsv");
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Buttons","id":"org.example.buttons"},"host":{"macos":{"workerEngine":false}}}"#,
+    ).unwrap();
+    for kind in ["auto", "manual"] {
+        std::fs::write(
+            app.path().join("app.contract"),
+            source.replace("\"auto\"", &format!("\"{kind}\"")),
+        )
+        .unwrap();
+        exercise_window(
+            app.path(),
+            &workspace_root().join("target/macos-buttons"),
+            "Buttons",
+            &include_str!("menus/PopoverButtons.swift")
+                .replace("CASES", &serde_json::to_string(cases).unwrap())
+                .replace("IS_AUTO", if kind == "auto" { "true" } else { "false" }),
+            false,
         );
     }
 }

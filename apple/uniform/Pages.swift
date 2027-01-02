@@ -46,6 +46,10 @@ typealias UniformFont =
   private var carried: [UInt32: (PlatformView, NSObjectProtocol?)] = [:]
   /// The elements that a state scales, and until when each has a drawing of its own for that state.
   private var lifted: [UInt32: [UniformState: CFTimeInterval]] = [:]
+  /// The elements whose views the host holds by itself, by the number of each [`UniformLift`].
+  private var (held, lifts) = ([Int: Set<UInt32>](), 0)
+  /// The parts that the scene has no more and the host still shows, such as a page on its way out.
+  private var leaving: [Part] = []
   /// The views that move and are too far from the screen to have a drawing, and where scrollers were when
   /// that was last looked at.
   private var far: Set<UInt32> = []
@@ -65,6 +69,8 @@ typealias UniformFont =
   /// Whether memory is to be given back soon.
   private var tidies = false
   private var given: [String: CGImage] = [:]
+  /// Whether one of them came after the pages last let go of some.
+  private var hasNew = false
   /// The renderer's own fonts that text views took, by the face and the bits of the size.
   private var fonts: [UInt64: CTFont] = [:]
   /// The session whose engine's thread has this view too.
@@ -190,7 +196,7 @@ typealias UniformFont =
   /// Gives a picture to the images that name `source`. One that stands in for it takes no other's place.
   func give(_ source: String, _ image: CGImage, standsIn: Bool = false) {
     guard given[source] !== image, !standsIn || given[source] == nil else { return }
-    given[source] = image
+    (given[source], hasNew) = (image, true)
     var source = source
     source.withUTF8 {
       exact_uniform_picture(
@@ -216,7 +222,14 @@ typealias UniformFont =
     alone(waits: true) {
       readPlatformPaint(self)
       settle()
+      if hasNew { forget() }
     }
+  }
+
+  /// Looks for a sheet that the platform is about to put up, which changes nothing in the scene.
+  func expectSheet() {
+    left = Self.patience
+    link?.isPaused = false
   }
 
   /// Does what refreshes the pages while no other thread uses the renderer. If one does, and this does not
@@ -276,9 +289,10 @@ typealias UniformFont =
     let now = CACurrentMediaTime()
     lifted = lifted.compactMapValues { $0.contains { $1 > now } ? $0 : nil }
       .filter { host.views[$0.key] != nil }
-    for node in lifted.keys.sorted() + nodes where shown[node] == nil {
+    let taken = held.values.reduce(into: Set(lifted.keys)) { $0.formUnion($1) }
+    for node in taken.sorted() + nodes where shown[node] == nil {
       guard let view = host.views[node], inner.count < Self.mostInner else { continue }
-      if count > Self.fewInner, lifted[node] == nil, !isNear(view) {
+      if count > Self.fewInner, !taken.contains(node), !isNear(view) {
         far.insert(node)
       } else {
         shown[node] = view
@@ -293,9 +307,10 @@ typealias UniformFont =
     where shown[top] !== part.view || inner.contains(top) != part.isInner
       || part.view.map({ beyond(top, $0) }) != part.beyond
     {
-      part.root.removeFromSuperlayer()
-      exact_uniform_part(view, top, nil, nil, far.contains(top))
+      if shown[top] == nil { leaving.append(part) } else { part.root.removeFromSuperlayer() }
       parts[top] = nil
+      endLeft(host)
+      exact_uniform_part(view, top, nil, nil, far.contains(top))
     }
     for node in self.far.symmetricDifference(far) where shown[node] == nil {
       exact_uniform_part(view, node, nil, nil, far.contains(node))
@@ -327,6 +342,16 @@ typealias UniformFont =
     }
     carry(host)
     refresh()
+  }
+
+  /// Takes away what was drawn in views that left the window or that show another element now.
+  private func endLeft(_ host: SessionView) {
+    leaving.removeAll { part in
+      let isShown = part.view?.window != nil
+      if isShown, !host.views.values.contains(where: { $0 === part.view }) { return false }
+      part.root.removeFromSuperlayer()
+      return true
+    }
   }
 
   /// Whether a view that moves can come to the screen before its place is looked at again.
@@ -363,7 +388,7 @@ typealias UniformFont =
     }
   }
 
-  /// The renderer paints the colours of the state. The host scales the view.
+  /// The renderer paints the colours of the state. The host scales or dims the view.
   func state(_ state: UniformState, _ node: UInt32, _ on: Bool, scales: Bool) {
     let changes = exact_uniform_state(view, state.rawValue, node, on, !uniformIsStill)
     let isLifted = lifted[node]?[state] == .infinity
@@ -378,6 +403,18 @@ typealias UniformFont =
     }
     guard !applying else { return }
     if lifts { settleSoon() } else if changes { alone { refresh() } }
+  }
+
+  fileprivate func lift(_ nodes: Set<UInt32>, now: Bool) -> Int {
+    lifts += 1
+    held[lifts] = nodes
+    if now { finish() } else if !applying { settleSoon() }
+    return lifts
+  }
+
+  fileprivate func land(_ lift: Int) {
+    held[lift] = nil
+    if !applying { settleSoon() }
   }
 
   /// Settles now, or at the link's next step.
@@ -457,13 +494,15 @@ typealias UniformFont =
     return more
   }
 
-  /// Places the drawing of a part. A scroll view moves what is in it by its bounds.
+  /// Places the drawing of a part. A scroll view moves what is in it by its bounds. The host may scale the
+  /// layer, which its frame would include.
   private func place(_ part: Part, _ view: PlatformView) {
     let area = view.bounds.insetBy(dx: -part.beyond, dy: -part.beyond)
-    guard part.root.frame != area else { return }
+    let bounds = CGRect(origin: .zero, size: area.size)
+    guard part.root.position != area.origin || part.root.bounds != bounds else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    part.root.frame = area
+    (part.root.position, part.root.bounds) = (area.origin, bounds)
     CATransaction.commit()
   }
 
@@ -473,9 +512,23 @@ typealias UniformFont =
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
       guard let self else { return }
       tidies = false
+      if let host { endLeft(host) }
       var isLeft = true
       alone { isLeft = exact_uniform_tidy(self.view) }
       if isLeft { tidy() }
+    }
+  }
+
+  /// Lets go of the pictures that the scene no longer names.
+  private func forget() {
+    hasNew = false
+    let pages = Unmanaged.passUnretained(self).toOpaque()
+    exact_uniform_forget(view, pages) { pages, source, count in
+      let source = String(decoding: UnsafeBufferPointer(start: source, count: count), as: UTF8.self)
+      MainActor.assumeIsolated {
+        let pages = Unmanaged<UniformPages>.fromOpaque(pages!).takeUnretainedValue()
+        pages.given[source] = nil
+      }
     }
   }
 }
@@ -507,6 +560,27 @@ enum UniformState: UInt32 {
   case keyed = 1
   case held = 2
   case off = 3
+}
+
+/// Gives the views of these elements drawings of their own for as long as it lives, because the host moves or
+/// hides the views, or has them shown elsewhere. With `now` they are there when this returns.
+final class UniformLift {
+  private weak var pages: UniformPages?
+  private let number: Int
+
+  @MainActor init(_ host: SessionView, _ nodes: Set<UInt32>, now: Bool = false) {
+    pages = UniformPages.of(host)
+    number = pages?.lift(nodes, now: now) ?? 0
+  }
+
+  deinit {
+    // The views are back in their places then.
+    DispatchQueue.main.async { [weak pages, number] in pages?.land(number) }
+  }
+}
+
+@MainActor func liftViews(_ host: SessionView, _ nodes: Set<UInt32>) -> AnyObject? {
+  nodes.isEmpty ? nil : UniformLift(host, nodes)
 }
 
 /// How the view that holds a drawing shows it. `ground` is the colour behind it, or 0 where that is

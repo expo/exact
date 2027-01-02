@@ -189,8 +189,27 @@ impl<'a> NodeRanges<'a> {
     }
 
     pub(crate) fn range(&mut self, node: usize, app: &Path) -> Result<Range, String> {
-        use std::collections::btree_map::Entry;
         let (file, at) = node_span(self.map, node)?;
+        self.at(file, at, app)
+    }
+
+    pub(crate) fn binding(
+        &mut self,
+        node: usize,
+        binding: &exact_plan::BindingsRow,
+        app: &Path,
+    ) -> Option<Range> {
+        let (file, span) = self.map.binding_source(node, binding.kind, binding.id)?;
+        self.at(file, coordinates((span, span)), app).ok()
+    }
+
+    pub(crate) fn resource(&mut self, id: exact_plan::ResourcesId, app: &Path) -> Option<Range> {
+        let (file, span) = self.map.resource_source(id)?;
+        self.at(file, coordinates((span, span)), app).ok()
+    }
+
+    fn at(&mut self, file: &'a Path, at: [u32; 4], app: &Path) -> Result<Range, String> {
+        use std::collections::btree_map::Entry;
         let lines = match self.files.entry(file) {
             Entry::Occupied(e) => e.into_mut(),
             Entry::Vacant(e) => e.insert(Lines::new(source(self.map, file)?)),
@@ -245,7 +264,8 @@ pub(crate) struct Selections {
     // the app module, which changes whether the program needs turns.
     module: crate::app_data::esm::AppModule,
     transactional: std::cell::OnceCell<bool>,
-    reached: std::cell::OnceCell<std::sync::Arc<crate::active::Reached>>,
+    reached: crate::plan::ReachCache,
+    analysis: Arc<crate::plan::Analysis>,
     rows: std::sync::Arc<BTreeMap<usize, serde_json::Map<String, serde_json::Value>>>,
 }
 
@@ -254,22 +274,20 @@ impl Selections {
         let program = self.program.clone();
         let module = self.module.clone();
         let transactional = self.transactional.get().copied();
-        let reached = self.reached.get().cloned();
+        let reached = self.reached.clone();
+        let analysis = self.analysis.clone();
         let rows = std::sync::Arc::clone(&self.rows);
         move || {
             let t = std::cell::OnceCell::new();
             if let Some(v) = transactional {
                 let _ = t.set(v);
             }
-            let r = std::cell::OnceCell::new();
-            if let Some(v) = &reached {
-                let _ = r.set(std::sync::Arc::clone(v));
-            }
             Self {
                 program: program.clone(),
                 module: module.clone(),
                 transactional: t,
-                reached: r,
+                reached: reached.clone(),
+                analysis: analysis.clone(),
                 rows: std::sync::Arc::clone(&rows),
             }
         }
@@ -289,7 +307,9 @@ pub(crate) fn site_css(id: exact_kernel_style::StyleId) -> bool {
 #[derive(Clone, Default)]
 pub(crate) struct Site {
     source: Option<Arc<Source>>,
-    pub patch: Patch,
+    /// What the emission chose for a site of the inspector. Each worker has a copy of the whole
+    /// table, and most of them leave this empty.
+    patch: Option<Box<Patch>>,
 }
 
 enum Source {
@@ -313,6 +333,20 @@ pub(crate) struct Patch {
 }
 
 impl Site {
+    pub fn patch(&mut self) -> &mut Patch {
+        self.patch.get_or_insert_default()
+    }
+
+    pub fn take_patch(&mut self) -> Patch {
+        self.patch
+            .take()
+            .map_or_else(Patch::default, |patch| *patch)
+    }
+
+    pub fn tuple(&self) -> Option<&str> {
+        self.patch.as_ref()?.tuple.as_deref()
+    }
+
     fn node(&self) -> Option<&Node> {
         match self.source.as_deref()? {
             Source::Node(node) => Some(node),
@@ -338,15 +372,18 @@ impl Serialize for Site {
             return document.serialize(serializer);
         }
         let node = self.node();
-        if node.is_none() && self.patch.tokens.is_none() {
+        let (button_layout, tokens) = match &self.patch {
+            Some(patch) => (patch.button_layout, patch.tokens.as_deref()),
+            None => (None, None),
+        };
+        if node.is_none() && tokens.is_none() {
             return serializer.serialize_none();
         }
         let mut row = serializer.serialize_map(None)?;
-        if let Some(layout) = self.patch.button_layout {
+        if let Some(layout) = button_layout {
             row.serialize_entry("button_layout", &layout)?;
         }
-        let mut site =
-            serde_json::json!({"tokens":self.patch.tokens.as_deref().unwrap_or_default()});
+        let mut site = serde_json::json!({"tokens":tokens.unwrap_or_default()});
         if let Some(node) = node {
             row.serialize_entry("file", &node.at.path)?;
             row.serialize_entry("origins", &node.origins)?;
@@ -364,7 +401,7 @@ impl Serialize for Site {
         if let Some(node) = node.filter(|n| !n.style_css.is_null()) {
             row.serialize_entry("style_css", &node.style_css)?;
         }
-        if let Some(tuple) = &self.patch.tuple {
+        if let Some(tuple) = self.tuple() {
             row.serialize_entry("tuple", tuple)?;
         }
         row.end()
@@ -626,7 +663,7 @@ pub(crate) fn selection_expression(
         .program
         .as_deref()
         .ok_or("missing selection program")?;
-    let mut projected = crate::plan::Plan::new(plan);
+    let mut projected = crate::plan::Plan::with_facts(plan, selections.analysis.isolated());
     if selections.module == page.facts.app_module {
         projected.facts.app_module = std::mem::take(&mut selections.module);
         projected.facts.transactional = std::mem::take(&mut selections.transactional);

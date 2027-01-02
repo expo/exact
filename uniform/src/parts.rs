@@ -109,7 +109,8 @@ fn rows<'a>(
     let rounds =
         std::iter::successors(Some(placed[group].round), |round| Some(placed[*round].next));
     rounds.take_while(|round| *round != 0).map(|round| {
-        let ([left, top, right, bottom], y) = (placed[round].edges, groups[round].corners.y);
+        let [left, top, right, bottom] = placed[round].edges;
+        let y = groups[round].corners.reaches().y;
         [left, top + y[0].max(y[1]), right, bottom - y[2].max(y[3])]
     })
 }
@@ -166,7 +167,7 @@ impl Cross {
                 _ => limit[i].min(rows[i]),
             })
         });
-        let Corners { x: rx, y: ry } = shape.corners;
+        let Corners { x: rx, y: ry } = shape.corners.reaches();
         let axis = |axis: usize, corners: [f32; 2]| {
             let [from, to] = [axis, axis + 2].map(|i| shape.edges[i] + offset[axis]);
             let start = from
@@ -234,17 +235,29 @@ pub(crate) struct Making {
 }
 
 fn push(draws: &mut Draws, texels: Texels, part: Part, instances: Range<u32>, hull: Edges) {
+    use Part::{Whole, WholeOpaque};
+    use Texels::{Any, Atlas};
+
     if let Some((last, of, range, touched)) = draws.last_mut()
-        && *of == part
         && range.end == instances.start
-        && (*last == texels || [*last, texels].contains(&Texels::Any))
+        && (*last == texels || [*last, texels].contains(&Any))
+        && (*of == part
+            || matches!(
+                (*last, *of, texels, part),
+                (Any, WholeOpaque, Atlas(_), Whole) | (Atlas(_), Whole, Any, WholeOpaque)
+            ))
     {
+        // A fully opaque box replaces the destination even with blending on.
+        // Keep the mask and box in order on the same atlas texture.
+        if *of != part {
+            *of = Whole;
+        }
         range.end = instances.end;
         *touched = std::array::from_fn(|i| match i {
             0 | 1 => touched[i].min(hull[i]),
             _ => touched[i].max(hull[i]),
         });
-        if *last == Texels::Any {
+        if *last == Any {
             *last = texels;
         }
         return;

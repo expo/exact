@@ -21,6 +21,7 @@ pub(super) enum ItemNat {
         overflow: LayoutRect,
         baselines: Baselines,
         probe_fixed_x: Option<(LayoutUnit, Definite)>,
+        fit: Option<Fit>,
     },
 }
 
@@ -302,6 +303,32 @@ pub(super) enum Took {
 /// none. `None` if a record cannot hold them.
 pub(super) type WidthsRead = Option<(Option<MinMaxSizes>, Took)>;
 
+/// The content widths of an item that fits its content in a room, and the room.
+pub(super) type Fit = (MinMaxSizes, LayoutUnit);
+
+/// `widths_read` of an item that fits its content. `most` is as in `PlacedGridItem`.
+pub(super) fn fit_read(
+    (sizes, room): Fit,
+    most: Option<LayoutUnit>,
+    style: &BoxStyle,
+    calc: &CalcTable,
+) -> WidthsRead {
+    let most = match most {
+        Some(most) if own_minimum(style, calc)?.is_none() => most - signed_h_margin(style, calc)?,
+        _ => LayoutUnit::MAX,
+    };
+    if sizes.min_content > room {
+        return Some((Some(sizes), Took::Both));
+    }
+    // As wide as its room, the item has content that only allows that.
+    let (read, took) = if sizes.max_content <= room {
+        (MinMaxSizes::fixed(sizes.max_content), Took::Wider)
+    } else {
+        (MinMaxSizes::fixed(room), Took::Limits)
+    };
+    (read.max_content <= most).then_some((Some(read), took))
+}
+
 /// `widths_read` of an item that leaves its flexible column as wide as the others do.
 pub(super) fn limits_read(most: LayoutUnit, style: &BoxStyle, calc: &CalcTable) -> WidthsRead {
     if own_minimum(style, calc)?.is_some() {
@@ -538,7 +565,7 @@ pub(super) fn least_height(
     let least = resolve_minimum(style.min_size[1], None, calc).ok()?;
     let most = resolve_length(style.max_size[1], None, calc).ok()?;
     let height = resolve_length(style.size[1], None, calc).ok()?;
-    let least = least.map_or(edges, border);
+    let least = least.map_or_else(|| edges - style.gutter_extent(1), border);
     let height = height.map_or(least, |v| {
         border(v).min(most.map_or(LayoutUnit::MAX, border))
     });
@@ -636,7 +663,7 @@ pub(super) fn record_grid_child_obs(
     cols: &[crate::tracks::Track],
     (c0, c1, reads_content): (usize, usize, bool),
     (cid, child_run): (FragmentId, u64),
-    (fitted, kept): (bool, bool),
+    (fitted, fit, kept): (bool, Option<Fit>, bool),
     widths: WidthsRead,
 ) {
     use crate::tracks::Breadth;
@@ -648,6 +675,12 @@ pub(super) fn record_grid_child_obs(
     let flexible = |c: &crate::tracks::Track| matches!(c.max, Breadth::Flex(_));
     let col_auto = (spanned.iter()).any(|c| c.min == Breadth::Auto || c.max == Breadth::Auto)
         && !(spanned.len() > 1 && spanned.iter().any(flexible));
+    let widths = match fit {
+        Some(fit) if widths.is_none() && !col_auto => {
+            fit_read(fit, None, style, ctx.tree.calc_table())
+        }
+        _ => widths,
+    };
     // An automatic track took its size from the item's content, which a layout that reads
     // the track's size does not show. The height is recorded beside it.
     let [reads_width, reads_height] = ctx.arena.with_space(cid, |_, space| {
@@ -702,7 +735,7 @@ fn keep_content_layout(
     obs: &ColdObs,
 ) -> Option<bool> {
     let (arena, calc) = (ctx.arena, ctx.tree.calc_table());
-    let mut space = obs.content_space(arena);
+    let mut space = obs.content_space(arena, info.style);
     let solved = if info.has_leaf {
         let memos = &mut *cold.leaf_memos;
         solve_leaf_grid_item(ctx.tree, (ch, info), &mut space, false, memos, calc)
@@ -841,6 +874,7 @@ fn simple_stretch_fixed(
     {
         return Some(available_size.max(edges));
     }
+    let edges = edges + cs.gutter_extent(axis);
     let [min, max] = space.border_limits(cs, axis, edges, calc).ok()?;
     Some(available_size.min(max).max(min))
 }
@@ -907,12 +941,14 @@ pub(super) fn simple_item_geometry(
 }
 
 /// Whether an item is a square as wide as its column, with nothing around it. Content can make it
-/// higher.
+/// higher. An image does not stretch to its row, and so takes no width from it.
 #[cold]
 pub(super) fn is_square_tile(style: &BoxStyle) -> bool {
     matches!(style.display, Display::Block | Display::Flex)
         && style.aspect_ratio == Some(AspectRatio::new(1., 1.))
-        && style.size == [LengthValue::Percent(1.), LengthValue::Auto]
+        && !style.leaf_sizing.is_replaced()
+        && (style.size[0] == LengthValue::Percent(1.) || style.size[0].is_auto())
+        && style.size[1].is_auto()
         && [style.min_size, style.max_size] == [[LengthValue::Auto; 2]; 2]
         && style.border == LayoutSides::default()
         && !style.has_gutter()
@@ -1031,7 +1067,8 @@ pub(super) fn can_reuse_prebuilt(
     final_sp: &ConstraintSpace,
     (nat_h, proof): (LayoutUnit, HeightProof),
 ) -> bool {
-    let independent = row_basis_independent(info.deps);
+    // Percentages in a tile are of the height that its ratio gives.
+    let independent = row_basis_independent(info.deps) || is_square_tile(info.style);
     probe_fixed_x == final_sp.fixed[0]
         && match final_sp.fixed[1] {
             None => independent,
@@ -1114,7 +1151,7 @@ pub(super) fn intrinsic_inline_bounds(
     let border = |v| style.specified_border_size(v, 0, edges);
     let min = resolve_minimum(style.min_size[0], None, calc)
         .ok()?
-        .map_or(edges, border);
+        .map_or_else(|| edges - style.gutter_extent(0), border);
     let max = resolve_length(style.max_size[0], None, calc)
         .ok()?
         .map_or(LayoutUnit::MAX, border);
@@ -1158,29 +1195,6 @@ pub(super) fn knows_image_widths(
 /// min-content contribution is its least width (CSS Sizing 3 §5.2.2).
 fn limit_lets_shrink(style: &BoxStyle) -> bool {
     style.max_size[0].is_percentage() && style.leaf_sizing.is_replaced()
-}
-
-/// The content width of an image whose own width is a percentage without a basis: its natural
-/// width, or the width that its height gives.
-#[cold]
-#[inline(never)]
-fn natural_image_width(
-    tree: &dyn LayoutTree,
-    node: NodeKey,
-    style: &BoxStyle,
-) -> Option<LayoutUnit> {
-    let calc = tree.calc_table();
-    let src = tree.leaf_source(node).flatten()?;
-    // A limit to the height would limit the width by the ratio.
-    if !is_image_of_given_width(style, src.as_ref())
-        || [style.min_size[1], style.max_size[1]] != [LengthValue::Auto; 2]
-    {
-        return None;
-    }
-    let edges = box_edges(style, None, calc).ok()?[1];
-    let height = resolve_length(style.size[1], None, calc).ok()?;
-    let height = height.map(|v| style.specified_border_size(v, 1, edges) - edges);
-    Some(measure_image(style, src.as_ref(), [None, height])?[0])
 }
 
 #[inline]
@@ -1260,7 +1274,8 @@ pub(super) fn item_widths(
             sizes
         });
     } else if s.leaf_sizing.is_replaced() {
-        let width = natural_image_width(tree, node, s)? + edges;
+        let src = tree.leaf_source(node).flatten()?;
+        let width = natural_image_width(s, src.as_ref(), calc)? + edges;
         MinMaxSizes {
             min_content: min,
             max_content: width,
@@ -1285,6 +1300,33 @@ pub(super) fn item_widths(
         min_content: content.min_content.min(max).max(min),
         max_content: content.max_content.min(max).max(min),
     })
+}
+
+/// Gives an item with children the width that fits its content in its columns, where its alignment
+/// does not stretch it.
+#[cold]
+#[inline(never)]
+pub(super) fn fit_width(
+    ctx: &StepContext<'_>,
+    (node, style): (NodeKey, &BoxStyle),
+    geometry: &mut ItemGeometry,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<Fit> {
+    let Available::Definite(offer) = geometry.space.available[0] else {
+        return None;
+    };
+    let calc = ctx.tree.calc_table();
+    // `item_widths` has no basis for these, but the item has one here.
+    let edges = style.padding.iter().chain([&style.min_size[0]]);
+    if edges.copied().any(|v| v.reads_basis(calc)) {
+        return None;
+    }
+    let sizes = item_widths(ctx, node, geometry.space.env, offer, cold, budget)?;
+    geometry
+        .resolve_inline_fit(style, Writing::default(), Some(sizes), calc)
+        .ok()?;
+    Some((sizes, offer))
 }
 
 /// A grid item's minimum contribution to its columns, with its margins. For `enough`, see

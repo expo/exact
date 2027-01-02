@@ -107,8 +107,13 @@ pub(crate) fn node_styles(
         let key = format!("style {site}:{}", id.name());
         census.want(key.clone());
         let binding = || crate::mode::style(plan, &plan.node(exact_plan::NodesId(site)), id);
-        let hint = || binding().is_some_and(|b| changing_hint(plan, &b));
-        if part(id).is_some() && !hint()
+        let custom = || {
+            let arm = plan.node(exact_plan::NodesId(site)).arm;
+            binding().is_some_and(|b| {
+                changing_hint(plan, &b) || crate::bindings::styles::open_press_number(plan, &b, arm)
+            })
+        };
+        if part(id).is_some() && !custom()
             || census.pointer.supplies_default(site, id)
             || (svg_region(node.node_type) && region_length(id))
         {
@@ -436,7 +441,7 @@ pub(crate) fn paired_shadow(style: &StyleProps) -> bool {
 /// What the colours of a page say about its scheme. A page follows the system when a colour has a
 /// `pair`, or when it takes `system` colours and none is `fixed`. A fixed colour was chosen for a
 /// light page.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Sides {
     pub pair: bool,
     pub system: bool,
@@ -680,6 +685,8 @@ pub(crate) const fn css_name(id: StyleId) -> &'static str {
         StyleId::PressHaptic => return "--exact-press-haptic",
         StyleId::DragTimeline => return "--exact-drag",
         StyleId::PlaceholderColor => return "--exact-placeholder",
+        StyleId::PressOpacityTo => return "--exact-press-opacity",
+        StyleId::PressScale => return "--exact-press-scale",
         StyleId::TouchCallout => return "-webkit-touch-callout",
         StyleId::FontSmoothing => return "-webkit-font-smoothing",
         StyleId::TintColor => return "color",
@@ -804,11 +811,17 @@ pub(crate) fn own_declaration(
         if id == StyleId::TranslateZ && (style.translate_z == 0.0 || plan.facts.motion.enabled()) {
             return Ok(String::new());
         }
-        if id == StyleId::PlaceholderColor {
+        // A custom property, which a rule of the element reads.
+        let printer = match id {
+            StyleId::PlaceholderColor => Some(Printer::Color),
+            StyleId::PressOpacityTo | StyleId::PressScale => Some(Printer::Number),
+            _ => None,
+        };
+        if let Some(printer) = printer {
             if !style.mask.has(id) {
                 return Ok(String::new());
             }
-            let text = value(style, id, Printer::Color, plan)?;
+            let text = value(style, id, printer, plan)?;
             return Ok(format!("{}:{text};", css_name(id)));
         }
         return Err(unsupported(id));
@@ -833,6 +846,11 @@ pub(crate) fn own_declaration(
         return Ok(format!("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:{text};"));
     }
     let mut css = format!("{}:{text};", css_name(id));
+    // A sticky box stays in view at many offsets. Restoring its child as a scroll
+    // anchor on Back can take the window to the box's original place in the page.
+    if id == StyleId::PositionType && text == "sticky" && crate::page_scroll::selected(plan) {
+        css.push_str("overflow-anchor:none;");
+    }
     crate::motion::drags::declare(plan, style, id, &mut css);
     if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
         css.push_str(&format!("--exact-area:{text};"));

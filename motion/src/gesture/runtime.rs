@@ -72,6 +72,8 @@ enum RegisteredProgram {
         pinch_id: GestureId,
         rotate_id: Option<GestureId>,
         program: TransformProgram,
+        /// The authored `cx` and `cy`, from the centre of the element.
+        offset: [f64; 2],
         active: Option<ActiveTransform>,
     },
     Recognizer {
@@ -382,6 +384,7 @@ impl GestureRuntime {
                         pan_id,
                         pinch_id,
                         rotate_id,
+                        offset: p.center,
                         program: p,
                         active: None,
                     },
@@ -669,6 +672,7 @@ impl GestureRuntime {
                 rotate_id,
                 program,
                 active,
+                ..
             } => apply_transform_event(
                 *id,
                 *pan_id,
@@ -758,7 +762,12 @@ fn apply_single_event(
     engine: &mut Engine,
     out: &mut Vec<GestureProgramEvent>,
 ) -> Result<(), GestureError> {
-    let raw_input = extract_channel_input(program.channel, program.property, ev.payload);
+    let presentation_channel = if program.follow_y {
+        InputChannel::PanXY
+    } else {
+        program.channel
+    };
+    let raw_input = extract_channel_input(presentation_channel, program.property, ev.payload);
     match ev.kind {
         GestureEventKind::Began => {
             if engine.value(program.node, program.property).is_none() {
@@ -824,7 +833,7 @@ fn apply_single_event(
             };
             let dx = (raw_input[0] - a.began_input[0]) * program.input_scale;
             let dy = (raw_input[1] - a.began_input[1]) * program.input_scale;
-            let next_val = if program.channel == InputChannel::PanXY {
+            let mut next_val = if program.channel == InputChannel::PanXY {
                 Value::four(
                     a.caught_value.x + dx,
                     a.caught_value.y + dy,
@@ -856,6 +865,9 @@ fn apply_single_event(
                     *place.origin + presented,
                 )
             };
+            if program.follow_y {
+                next_val.y += dy;
+            }
             let _ = engine.update_hold(a.token, now_s, next_val)?;
             out.push(GestureProgramEvent::Lifecycle {
                 program_id: pid,
@@ -882,7 +894,7 @@ fn apply_single_event(
             };
             // Measure post-transfer presented velocity directly from Engine's hold tracker!
             let held_v = engine.hold_velocity(a.token, now_s).unwrap_or(Value::ZERO);
-            let vel_value = mask_and_clamp_velocity(program.property, program.channel, held_v);
+            let vel_value = mask_and_clamp_velocity(program.property, presentation_channel, held_v);
             let scalar_v = read_bound_scalar(program.property, program.channel, vel_value);
 
             let (new_scalar_target, committed, commit_kind) = match &program.release {
@@ -1033,7 +1045,12 @@ fn apply_single_event(
             let Some(a) = active.take() else {
                 return Ok(());
             };
-            let _ = engine.end_hold(a.token, now_s, HoldEnd::Cancel)?;
+            let fallback = if program.follow_y {
+                program.spring
+            } else {
+                None
+            };
+            let _ = engine.end_hold_with_fallback(a.token, now_s, HoldEnd::Cancel, fallback)?;
             out.push(GestureProgramEvent::Lifecycle {
                 program_id: pid,
                 node: program.node,

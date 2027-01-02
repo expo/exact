@@ -102,6 +102,7 @@ pub(super) fn run_lines(
                 break;
             }
             table.active_step = step.span();
+            table.calling_tool = matches!(step, Step::CallTool { .. });
             if table.arm(step) {
                 drop(table);
                 // A socket that is open hears the new schedule from now on.
@@ -258,6 +259,16 @@ pub(super) fn run_lines(
                 if has_request_assertions {
                     take_requests(client, Some(faults))?;
                 }
+                if matches!(step, Step::Drag { to: Some(_), .. }) {
+                    match drag::onto(client, step, node, &known_ids)? {
+                        None => continue,
+                        Some(Unmeasured::Absent(why)) => fail(why),
+                        Some(Unmeasured::Unknown(why)) => {
+                            result.unknown = Some((*span, format!("line {}: {why}", span.line)));
+                        }
+                    }
+                    break;
+                }
                 let op = match step {
                     Step::Scroll { .. } => Op::Input(Event::Reveal {
                         node,
@@ -273,6 +284,7 @@ pub(super) fn run_lines(
                     Answer::TestScrollPort { horizontal, by } => {
                         drag::scroll(client, step, node, horizontal, by)?
                     }
+                    Answer::TestPans => drag::pan(client, step, node)?,
                     answer => answer,
                 };
                 let refusal = match answer {
@@ -299,7 +311,7 @@ pub(super) fn run_lines(
                             (
                                 Answer::TestScrollBlocked { node, role },
                                 Step::Drag { from: None, .. },
-                            ) => format!("a host because {role} node {node} receives the touch at the center of the scroll box"),
+                            ) => format!("a host because {role} node {node} receives the touch at the center of {target:?}"),
                             _ => "a host, explicit pointer handlers or a local view drag in views.test.json".into(),
                         };
                         let reason = format!("line {}: drag on {target:?} needs {need}", span.line);
@@ -308,6 +320,10 @@ pub(super) fn run_lines(
                     }
                     Answer::Verdict(Verdict::Dropped) => {
                         Some(format!("{kind} target {target:?} is unavailable"))
+                    }
+                    Answer::Verdict(Verdict::CommitRefused) => {
+                        let refused = format!("the Contract test's {kind} was refused");
+                        return Err(input::with_cause(client, refused)?);
                     }
                     _ => return Err(format!("the Contract test's {kind} was refused")),
                 };
@@ -399,7 +415,7 @@ pub(super) fn run_lines(
                 }
             }
             Step::ExpectState { .. } | Step::ExpectSent { .. } => {
-                let (label, request) = crate::test_value::request(step)?;
+                let (label, request) = crate::test_value::request(step, faults)?;
                 let Answer::TestMatches(result) = call(client, request)? else {
                     return Err("the session did not return a state assertion".into());
                 };

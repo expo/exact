@@ -222,3 +222,159 @@ theme
     assert_eq!([dark, still], [0x010203ff; 2]);
     assert_eq!(lines(&mut app, "within"), after);
 }
+
+#[test]
+fn a_text_says_that_its_underline_lies_over_that_of_a_box_around_it() {
+    let plan = contract::compile(
+        r##"component App:
+  state lined = true
+  action toggle:
+    lined = !lined
+  view:
+    column text-decoration=(lined ? "underline" : "none"):
+      button "Toggle" press=toggle testId="toggle"
+      text "plain" testId="plain"
+      text testId="outer" text-decoration="underline":
+        text "inner" testId="inner" text-decoration="underline"
+        text "struck" testId="struck" text-decoration="line-through"
+      text "apart" testId="apart" position="absolute" text-decoration="underline"
+"##,
+    )
+    .unwrap();
+    let mut app = Shown::open(&plan);
+    let again = |app: &mut Shown, id: &str| {
+        let node = app.node(id);
+        let row = app.scene.row::<TextLineInk>(node);
+        row.is_some_and(|(row, _)| row.lines & 8 != 0)
+    };
+    let lines =
+        |app: &mut Shown| ["plain", "outer", "inner", "struck", "apart"].map(|id| again(app, id));
+    assert_eq!(lines(&mut app), [false, true, true, false, false]);
+    assert!(app.press("toggle"));
+    assert_eq!(lines(&mut app), [false, false, true, false, false]);
+    assert!(app.press("toggle"));
+    assert_eq!(lines(&mut app), [false, true, true, false, false]);
+}
+
+#[test]
+fn a_box_out_of_the_flow_of_an_underlined_one_says_that_it_shows_its_own_line_alone() {
+    let plan = contract::compile(
+        r##"component App:
+  state off = true
+  action toggle:
+    off = !off
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      column position="relative" text-decoration="underline":
+        text "a" testId="absolute" position=(off ? "absolute" : "relative") text-decoration="underline"
+        text testId="outer" position="absolute" text-decoration="underline":
+          text "b" testId="inside"
+          text "c" testId="again" text-decoration="underline"
+        text "d" testId="bare" position="absolute"
+      text "e" testId="alone" position="absolute" text-decoration="underline"
+"##,
+    )
+    .unwrap();
+    let mut app = Shown::open(&plan);
+    let start = |app: &mut Shown| {
+        ["absolute", "outer", "inside", "again", "bare", "alone"].map(|id| {
+            let node = app.node(id);
+            let row = app.scene.row::<TextLineInk>(node);
+            row.map_or(0, |(row, _)| row.lines)
+        })
+    };
+    assert_eq!(start(&mut app), [16, 16, 0, 8, 0, 0]);
+    assert!(app.press("toggle"));
+    assert_eq!(start(&mut app), [8, 16, 0, 8, 0, 0]);
+    assert!(app.press("toggle"));
+    assert_eq!(start(&mut app), [16, 16, 0, 8, 0, 0]);
+}
+
+#[test]
+#[cfg(any(exact_text_line_ink, not(exact_native)))]
+fn boxes_keep_the_underline_owner_across_wrappers_and_out_of_flow_children() {
+    use exact_scene::{Font, TextColour};
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    column testId="box" font-size=48 font-family="serif" font-style="italic" font-weight=700 color="#00ff00" text-decoration="underline" text-underline-offset=4:
+      column testId="wrap" position="relative":
+        text "Small" testId="small" font-size=20 color="#000000" text-decoration="underline #0000ff" text-underline-offset=10
+        text "Apart" testId="apart" position="absolute"
+      button testId="button" text-decoration="underline #ff0000" text-underline-offset=6:
+        text "Caption" text-decoration="underline"
+"##,
+    )
+    .unwrap();
+    let mut app = Shown::open(&plan);
+    let [owner, wrapper, inner, apart, button] =
+        ["box", "wrap", "small", "apart", "button"].map(|id| app.node(id));
+    let scene = &app.scene;
+    assert_eq!(scene.row::<Font>(owner).unwrap().0.size, 48.);
+    assert_eq!(scene.row::<TextColour>(owner).unwrap().0.light, 0x00ff00ff);
+    let line = |id| {
+        scene
+            .row::<TextLineInk>(id)
+            .map(|(row, _)| (row.lines, row.underline_offset))
+    };
+    assert_eq!(line(owner), Some((4, 4.)));
+    assert_eq!(line(inner), Some((13, 10.)));
+    assert_eq!(line(button), Some((13, 6.)));
+    assert_eq!(line(apart), None);
+    assert_eq!(line(wrapper), Some((4, 4.)));
+    #[cfg(exact_typography)]
+    {
+        let face = |id| {
+            let (row, _) = scene.row::<exact_scene::TextStyle>(id).unwrap();
+            (row.family, row.weight, row.slant)
+        };
+        let (family, weight, slant) = face(inner);
+        assert_ne!(family, 0);
+        assert_eq!((weight, slant), (700, 1));
+        assert_eq!(face(owner), face(inner));
+        let underlined = |id| {
+            scene
+                .row::<exact_scene::TextStyle>(id)
+                .is_some_and(|(row, _)| row.decoration & 1 != 0)
+        };
+        assert!(underlined(owner) && underlined(wrapper) && underlined(button));
+        assert!(!underlined(apart));
+    }
+}
+
+#[test]
+fn strike_and_underline_owners_are_independent() {
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    column testId="owner" font-size=48 color="#00ff00" text-decoration="line-through":
+      text testId="under" text-decoration="underline":
+        text "first" testId="first" text-decoration="line-through"
+        text "second" testId="second" text-decoration="underline"
+      text "apart" testId="apart" position="absolute" text-decoration="line-through"
+"##,
+    )
+    .unwrap();
+    let mut app = Shown::open(&plan);
+    let owner = app.node("owner");
+    let starts = ["under", "first", "second", "apart"].map(|id| {
+        let node = app.node(id);
+        app.scene
+            .row::<TextLineInk>(node)
+            .map_or(0, |(row, _)| row.lines)
+    });
+    assert_eq!(starts, [0, 32, 8, 64]);
+    assert_eq!(
+        app.scene.row::<exact_scene::Font>(owner).unwrap().0.size,
+        48.
+    );
+    assert_eq!(
+        app.scene
+            .row::<exact_scene::TextColour>(owner)
+            .unwrap()
+            .0
+            .light,
+        0x00ff00ff
+    );
+}

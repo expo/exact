@@ -18,17 +18,19 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Deref,
     rc::Rc,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 mod handlers;
 mod routing;
 mod timers;
 mod tree;
+mod view;
 pub(crate) use handlers::{omit_inert, visit_actions};
 pub(crate) use routing::{RouteArms, RouterCache};
 pub(crate) use timers::Timers;
 pub(crate) use tree::Place;
+pub(crate) use view::{Analysis, ViewIndex};
 
 /// Hash a declared type independently of its plan table indices.
 pub(crate) fn type_key<T: serde::Serialize>(
@@ -218,53 +220,15 @@ struct Places {
     /// The arms that no loop repeats.
     single_arms: OnceLock<Vec<bool>>,
     keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
+    addresses: Mutex<HashMap<String, Result<String, String>>>,
 }
 
-impl ViewIndex {
-    /// The index of a page's own plan (`page_data`).
-    pub(crate) fn of_page(&self) -> Arc<Self> {
-        Arc::new(Self {
-            places: self.places.clone(),
-            ..Self::default()
-        })
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct ViewIndex {
-    pub(crate) asset_sources: OnceLock<crate::assets::SourceIndex>,
-    pub(crate) url_prelude: [OnceLock<String>; 2],
-    pub(crate) has_navigate_handler: OnceLock<bool>,
-    pub(crate) has_href: OnceLock<bool>,
-    pub(crate) split_ranges_only: OnceLock<bool>,
-    pub(crate) opens_unmatched: OnceLock<bool>,
-    pub(crate) route_hash: OnceLock<String>,
-    pub(crate) unowned_scope: OnceLock<String>,
-    pub(crate) native_route: OnceLock<crate::native_route::Invariants>,
-    places: Arc<Places>,
-    pub(crate) failures: OnceLock<crate::resource::sources::Failures>,
-    pub(crate) changing_regions: OnceLock<bool>,
-    pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
-    pub(crate) fns: OnceLock<crate::expr::fns::Bodies>,
-    pub(crate) every_page_lists: OnceLock<bool>,
-    /// What each page reaches when none has a validator of its own.
-    pub(crate) reached: OnceLock<Arc<crate::active::Reached>>,
-    session_fieldset: OnceLock<bool>,
-    /// Whether the window scrolls a page of the app, and whether one has a header.
-    pub(crate) page_scroll: OnceLock<(bool, bool)>,
-    scroll_sites: OnceLock<ScrollSites>,
-    pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
-    baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
-    pub(crate) row_labels:
-        OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
-}
-
-pub(crate) type NumberChecks = OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>;
+pub(crate) type ReachCache = Arc<OnceLock<Arc<crate::active::Reached>>>;
+pub(crate) type NumberChecks = OnceLock<Option<HashSet<crate::visit_writes::finite_writes::Site>>>;
 
 #[derive(Default)]
 pub(crate) struct Facts {
     pub(crate) anchor_rows: OnceCell<Option<BTreeSet<ArmsId>>>,
-    pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
     pub(crate) early_input: OnceCell<Arc<crate::control::admission::Admission>>,
     pub(crate) early_presses: OnceCell<crate::control::large_presses::Presses>,
@@ -282,16 +246,16 @@ pub(crate) struct Facts {
     pub(crate) web_tools: OnceCell<Result<crate::webmcp::Offered, String>>,
     pub(crate) development: bool,
     pub(crate) test_hooks: bool,
-    pub(crate) id_declarations: OnceCell<crate::projection::props::idref::Declarations>,
+    pub(crate) id_declarations: Rc<OnceCell<crate::projection::props::idref::Declarations>>,
+    pub(crate) id_lookups: crate::projection::props::idref::Lookups,
     pub(crate) svg_definitions: OnceCell<crate::svg_refs::Definitions>,
     pub(crate) grouped_parts: OnceCell<BTreeMap<usize, crate::grouped::Part>>,
-    argument_proofs: Cell<Option<Box<Facts>>>,
+    pub(crate) argument_proofs: Cell<Option<Box<Facts>>>,
     pub(crate) dialog_copies: OnceCell<Arc<crate::projection::props::idref::ComponentCopies>>,
     pub(crate) part_rules: RefCell<BTreeSet<String>>,
     pub(crate) custom_properties: OnceCell<bool>,
     pub(crate) split_custom_writer: OnceCell<bool>,
     pub(crate) slider_css: OnceCell<String>,
-    pub(crate) dims_alike: OnceCell<bool>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
@@ -299,7 +263,7 @@ pub(crate) struct Facts {
     pub(crate) unscoped_dialog: Cell<bool>,
     pub(crate) tab_keys: crate::tab_keys::Selection,
     pub(crate) action_clock: OnceCell<bool>,
-    focus_paths: OnceCell<BTreeSet<HandlersId>>,
+    pub(crate) focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
     pub(crate) option_lines: OnceCell<BTreeSet<usize>>,
     pub(crate) formats: OnceCell<BTreeSet<crate::formats::Form>>,
@@ -316,6 +280,8 @@ pub(crate) struct Facts {
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
     pub(crate) list_maximum: Cell<bool>,
+    /// The records that one reader of the script reads for every answer, and the checks they require.
+    pub(crate) shared_readers: RefCell<BTreeMap<u32, crate::resource::sources::Reader>>,
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
@@ -339,7 +305,7 @@ pub(crate) struct Facts {
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
     pub(crate) range_selection: Cell<bool>,
-    pub(crate) fixed_text_range: Cell<bool>,
+    pub(crate) mapped_range: Cell<bool>,
     // Whether a fixed button range reads state, absent without such ranges.
     pub(crate) fixed_buttons: Cell<Option<bool>>,
     pub(crate) range_prior: Cell<bool>,
@@ -373,6 +339,7 @@ pub(crate) struct Facts {
     /// The constant lists that a page prints once and names, each at its place.
     pub(crate) shared_lists: OnceCell<Vec<crate::expr::fns::ConstantList>>,
     pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
+    pub(crate) component_derives: crate::expr::component_derives::Facts,
     pub(crate) action_functions: RefCell<BTreeMap<u32, String>>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
@@ -400,9 +367,9 @@ pub(crate) struct Facts {
     pub(crate) route_encode: Cell<bool>,
     pub(crate) embed_non_doc: Cell<bool>,
     pub(crate) href_writes: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
-    pub(crate) reached: OnceCell<Arc<crate::active::Reached>>,
-    local_slots: OnceCell<HashMap<exact_plan::ArmsId, Vec<(usize, u32)>>>,
-    conditional_mutations: OnceCell<BTreeMap<u32, usize>>,
+    pub(crate) reached: ReachCache,
+    pub(crate) local_slots: OnceCell<HashMap<exact_plan::ArmsId, Vec<(usize, u32)>>>,
+    pub(crate) conditional_mutations: OnceCell<BTreeMap<u32, usize>>,
     /// Slots a handler's action writes (`active::writable`).
     pub(crate) writable: OnceCell<BTreeSet<u32>>,
     pub(crate) changing_slots: OnceCell<BTreeSet<u32>>,
@@ -419,7 +386,7 @@ pub(crate) struct Facts {
     pub(crate) guarded: Rc<OnceCell<bool>>,
     /// The same for the whole plan, whatever this page selects. The probes of image sources share it.
     pub(crate) artwork_guarded: Rc<OnceCell<bool>>,
-    pub(crate) finite_writes: NumberChecks,
+    pub(crate) finite_writes: Arc<NumberChecks>,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
     /// The `host.web.pictureCache` of the app.
@@ -429,8 +396,8 @@ pub(crate) struct Facts {
     pub(crate) direct_form: OnceCell<bool>,
     pub(crate) login_forms: OnceCell<crate::control::submit::Logins>,
     pub(crate) scalar_fallback: OnceCell<bool>,
-    mouse_record: OnceCell<bool>,
-    mouse_offsets: OnceCell<bool>,
+    pub(crate) mouse_record: OnceCell<bool>,
+    pub(crate) mouse_offsets: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
     pub(crate) dynamic_setter: Cell<bool>,
     pub(crate) changing_mode: OnceCell<bool>,
@@ -446,14 +413,14 @@ pub(crate) struct Facts {
     pub(crate) live_length: bool,
     pub(crate) dead_length_arms: Rc<OnceCell<BTreeSet<exact_plan::ArmsId>>>,
     pub(crate) height_drag: OnceCell<crate::height_drag::Checked>,
-    disabled_fieldsets: OnceCell<BTreeSet<u32>>,
+    pub(crate) disabled_fieldsets: OnceCell<BTreeSet<u32>>,
     pub(crate) has_press_haptic: OnceCell<bool>,
     pub(crate) emitted_press_haptic: Cell<bool>,
     pub(crate) transition_css: Cell<bool>,
     pub(crate) local_insets: Cell<u32>,
     pub(crate) container_units: Cell<bool>,
-    action_bodies: OnceCell<HashSet<exact_plan::Code>>,
-    multiple_handlers: OnceCell<bool>,
+    pub(crate) action_bodies: OnceCell<HashSet<exact_plan::Code>>,
+    pub(crate) multiple_handlers: OnceCell<bool>,
     pub(crate) transactional: OnceCell<bool>,
     pub(crate) keyed_resources: OnceCell<bool>,
     pub(crate) input_gates: OnceCell<bool>,
@@ -470,7 +437,7 @@ pub(crate) struct Facts {
     pub(crate) scroll_retention: OnceCell<bool>,
     pub(crate) indexed: Rc<OnceCell<bool>>,
     pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
-    viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Declared>>,
+    pub(crate) viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Declared>>,
     pub(crate) route_options: crate::routes::codec::Options,
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
@@ -694,7 +661,7 @@ view_worker_delta! {
         expr_finite, list_maximum, view_each, covered_regions, member_collection, member_version,
         visit_resource_inputs, route_href, fragment_href, route_encode, dynamic_setter,
         transition_css, container_units, emitted_press_haptic, scoped_dialog, unscoped_dialog,
-        range_selection, fixed_text_range, range_prior, filtered_text, filtered_rows, route_blur,
+        range_selection, mapped_range, range_prior, filtered_text, filtered_rows, route_blur,
         cache_journal, command_key, scalar_decoder, array_decoder, kept_site;
     maps:
         compared_rows: BTreeMap<usize, Vec<usize>>,
@@ -725,35 +692,6 @@ pub(crate) struct ScrollSites {
 }
 
 impl<'p> Plan<'p> {
-    /// Projection and the live patch use the same sites as route capture.
-    pub(crate) fn scroll_sites(&self) -> &ScrollSites {
-        self.facts.view.scroll_sites.get_or_init(|| {
-            let mut sites = ScrollSites::default();
-            for (site, node) in self.view_nodes() {
-                if crate::route_scroll::is_scroller(self, site, &node) {
-                    match crate::projection::props::direct(self, site, PropId::ScrollRestoration) {
-                        Some("manual") => sites.manual.push(site),
-                        _ => sites.automatic.push(site),
-                    }
-                }
-            }
-            sites
-        })
-    }
-
-    /// Whether a route session reads marks on the scroll boxes. A long selector tests each
-    /// mounted element against the sites of every page.
-    pub(crate) fn needs_scroll_marks(&self, development: bool) -> bool {
-        crate::routes::activated(self, development)
-            && !crate::routes::standalone(self)
-            && self.scroll_sites().automatic.len() >= 8
-    }
-
-    pub(crate) fn marked_scroller(&self, site: usize) -> bool {
-        self.facts.route_options.mark_scrollers
-            && self.scroll_sites().automatic.binary_search(&site).is_ok()
-    }
-
     pub(crate) fn route_entry_type(&self) -> Option<TypesId> {
         self.types
             .iter()
@@ -835,7 +773,7 @@ impl<'p> Plan<'p> {
                 guarded: self.facts.artwork_guarded.clone(),
                 #[cfg(test)]
                 publication_work: self.facts.publication_work.clone(),
-                ..Facts::default()
+                ..self.facts.view.analysis.isolated()
             })
         });
         let proof = Plan::with_facts(self.plan, *facts);
@@ -845,9 +783,36 @@ impl<'p> Plan<'p> {
         result
     }
 
+    fn row_places(&self) -> &Places {
+        &self.facts.view.analysis.places
+    }
+
+    /// Style proofs see all rows and timers, even on a page that selects a subset.
+    pub(crate) fn style_probe(&self) -> Plan<'p> {
+        let mut probe = self.unselected();
+        probe.facts.styles.clone_from(&self.facts.styles);
+        probe
+            .facts
+            .reached
+            .clone_from(&self.facts.view.analysis.style_reached);
+        if !self.route_results.is_empty() {
+            // Style probes see every timer and no page replies.
+            let writes = &self.facts.view.analysis.style_writes;
+            probe.facts.finite_writes = writes.get_or_init(Default::default).clone();
+        }
+        probe.facts.derive_cache.set(self.facts.derive_cache.get());
+        probe.facts.guarded.clone_from(&self.facts.artwork_guarded);
+        #[cfg(test)]
+        probe
+            .facts
+            .publication_work
+            .clone_from(&self.facts.publication_work);
+        probe
+    }
+
     /// Index reads depend on the underlying bytecode, even in an isolated ID proof.
     pub(crate) fn unselected(&self) -> Plan<'p> {
-        let mut plan = Plan::new(self.plan);
+        let mut plan = Plan::with_facts(self.plan, self.facts.view.analysis.isolated());
         plan.facts.effects.clone_from(&self.facts.effects);
         plan.facts.indexed.clone_from(&self.facts.indexed);
         plan.facts.url_input.clone_from(&self.facts.url_input);
@@ -987,6 +952,9 @@ impl<'p> Plan<'p> {
         // These read the plan alone, never what a route selects from it or publishes without.
         out.facts.effects.clone_from(&source.facts.effects);
         out.facts.indexed.clone_from(&source.facts.indexed);
+        out.facts
+            .id_declarations
+            .clone_from(&source.facts.id_declarations);
         out.facts
             .artwork_guarded
             .clone_from(&source.facts.artwork_guarded);

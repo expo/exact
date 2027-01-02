@@ -80,6 +80,9 @@ impl Handlers<'_> {
             #[cfg(feature = "desktop-audio")]
             media,
         } = self;
+        // The window that paints itself on Windows also takes text and links.
+        let windows_drops =
+            cfg!(not(exact_core_product)) && host == AdmissionHost::Portable && file_targets;
         let &Heard {
             id: node_id,
             node: n,
@@ -182,6 +185,7 @@ impl Handlers<'_> {
                     Some(b) => (!b.direct_text(p).is_some_and(|t| {
                         t.starts_with("x-exact/") && !t.contains([',', ' '])
                             || file_targets && file_drop_filter(t)
+                            || windows_drops && outside_drop_filter(t)
                     }))
                     .then_some("value.prop.dropAccept"),
                 },
@@ -216,22 +220,22 @@ impl Handlers<'_> {
                 {
                     Some("handlers.selectionchange-target")
                 }
-                // Native alerts and UIKit pull-down menus bypass the panel presenter.
+                // The iOS build refuses a menu whose close UIKit does not tell.
                 E::Toggle
                     if (uikit || host == AndroidCanvas)
                         && node_bindings(p, n).any(|b| b.is_prop(PropId::Popover)) =>
                 {
-                    let panel = node_bindings(p, n).all(|b| {
-                        !b.is_prop(PropId::AccessibilityRole)
-                            || crate::code::word_domain::<true>(p, &b, |role| {
-                                if uikit {
-                                    native_tables::uikit_panel_role(role)
-                                } else {
-                                    !native_tables::is_alertdialog_role(role)
-                                }
-                            })
-                    });
-                    (!panel).then_some("handlers.toggle-target")
+                    let presented = |role: &str| {
+                        native_tables::uikit_panel_role(role)
+                            || native_tables::is_alertdialog_role(role)
+                            || role == "menu"
+                    };
+                    let hears = !uikit
+                        || node_bindings(p, n).all(|b| {
+                            !b.is_prop(PropId::AccessibilityRole)
+                                || crate::code::word_domain::<true>(p, &b, presented)
+                        });
+                    (!hears).then_some("handlers.toggle-target")
                 }
                 #[cfg(not(exact_core_no_std))]
                 E::Toggle if host == AndroidCanvas && !presentation::has_swipe(p, n) => {
@@ -268,7 +272,7 @@ impl Handlers<'_> {
                     let files = matches!(host, AppKit | AndroidCanvas | AdmissionHost::Gtk)
                         && file_targets
                         && literal_text(p, n, PropId::DropAccept).is_some_and(file_drop_filter);
-                    (!files && !preview).then_some("handlers.drop-error")
+                    (!files && !preview && !windows_drops).then_some("handlers.drop-error")
                 }
                 #[cfg(feature = "desktop-audio")]
                 E::Error

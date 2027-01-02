@@ -455,10 +455,9 @@ A child that also owns a data resource or a task has fewer places:
 - With a task, use the child at a fixed place, under an `if`, in a
   `match` arm other than `some` and `none`, or in a tab panel as described
   below.
-- On a page that an `outlet` shows, the route's own component can own a task if
-  it declares a `state` and the task has no scheduling option, such as `wait=`.
+- On a page that an `outlet` shows, the route's own component can own a task.
   Outside a tab panel, a child on that page can do the same if it has its own
-  state and no mutation or data resource.
+  state, no mutation or data resource and no scheduling option, such as `wait=`.
 - The web and tvOS refuse a task on a page. There, keep the task and its state
   in the root, share the state with `provide` and read it on the page with
   `inject`.
@@ -1038,10 +1037,11 @@ A property states what should hold across runs. Write it at the top level of
 | `only writes NAME…`, `writes none` | Limits the root states and mutations the step may write. Requires `after`. | `only writes count total` |
 | `command NAME [VALUE]…` | Checks that the step issued this host command. Requires `after`. | `command focus "draft"` |
 
-`contract verify` checks all property forms in `app.test.contract`. In that file,
-`exact verify` selects a property if it has at least one line and every line is
-`only writes`, `writes none` or `expect EXPRESSION`. It skips the entire property if
-even one line uses `expect state` or `command`. It also skips `never refuses`.
+`contract verify` checks all property forms in `app.test.contract`. `exact verify` checks
+the lines `only writes`, `writes none` and `expect EXPRESSION`. It does not check
+`never refuses`, `expect state` or `command`. A property that uses one of them is
+`not proven`, which does not make the command fail, unless one of its other lines is false
+or `unknown`. Run `contract verify` to check these forms.
 
 You can also write a property inside a component. Names in its `expect EXPRESSION` lines
 then refer to that component. With these lines, `after "<action>"` follows the
@@ -1066,8 +1066,9 @@ or move the state, actions and property to a component that is used once.
 them inside another component. Write these properties in the root component or in
 `app.test.contract`.
 
-Only `exact verify` considers properties inside a component. All forms of
-`exact test` skip properties.
+Only `exact verify` considers properties inside a component. There, `never refuses`,
+`expect state` and `command` make a property `unknown`, because no command checks them.
+Write them in `app.test.contract`. All forms of `exact test` skip properties.
 
 `exact verify` reports `unknown` when it cannot establish a claim. In either place, a
 comparison with a written enum case, such as `expect mode != Mode.Dark`, can be

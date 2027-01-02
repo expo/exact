@@ -3,10 +3,11 @@
 use super::observe_val;
 use exact_motion::gesture::{
     rubber_band, rubber_band_inv, scale_rubber_band, scale_rubber_band_inv, swipe_displacement,
-    CommitDirection, CompanionBinding, CrossingDirection, EdgeDistances, GestureError,
-    GestureEventKind, GestureProgram, GestureProgramEvent, GestureRuntime, GestureScript,
-    HapticKind, HapticThreshold, InputChannel, PointerPhase, PointerSample, RangeMap, ReleaseRule,
-    ScriptAction, ScrollPolicy, SingleProgram, TransferBounds, SWIPE_KNEE, SWIPE_RESISTANCE,
+    CommitDirection, CompanionBinding, CrossingDirection, EdgeDistances, GestureCommitKind,
+    GestureError, GestureEventKind, GestureProgram, GestureProgramEvent, GestureRuntime,
+    GestureScript, HapticKind, HapticThreshold, InputChannel, PointerPhase, PointerSample,
+    RangeMap, ReleaseRule, ScriptAction, ScrollPolicy, SingleProgram, TransferBounds, SWIPE_KNEE,
+    SWIPE_RESISTANCE,
 };
 use exact_motion::{
     Change, Engine, Property, SpringConfig, TimingFunction, Transition, TransitionProperty,
@@ -166,6 +167,7 @@ fn seeded_program_transfer_catch_and_refusals() {
             scroll: ScrollPolicy::BlockScroll,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
             haptics: Vec::new(),
             companions: Vec::new(),
             initial_value: None,
@@ -229,6 +231,7 @@ fn seeded_program_transfer_catch_and_refusals() {
             scroll: ScrollPolicy::BlockScroll,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
             haptics: Vec::new(),
             companions: Vec::new(),
             initial_value: None,
@@ -278,6 +281,7 @@ fn seeded_program_transfer_catch_and_refusals() {
             scroll: ScrollPolicy::BlockScroll,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
             haptics: Vec::new(),
             companions: Vec::new(),
             initial_value: None,
@@ -300,6 +304,7 @@ fn seeded_program_transfer_catch_and_refusals() {
             scroll: ScrollPolicy::BlockScroll,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
             haptics: Vec::new(),
             companions: Vec::new(),
             initial_value: None,
@@ -319,6 +324,7 @@ fn seeded_program_transfer_catch_and_refusals() {
             scroll: ScrollPolicy::BlockScroll,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
             haptics: Vec::new(),
             companions: Vec::new(),
             initial_value: None,
@@ -335,6 +341,7 @@ fn seeded_program_transfer_catch_and_refusals() {
             scroll: ScrollPolicy::BlockScroll,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
             haptics: Vec::new(),
             companions: Vec::new(),
             initial_value: None,
@@ -351,6 +358,23 @@ fn seeded_program_transfer_catch_and_refusals() {
             scroll: ScrollPolicy::BlockScroll,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
+            haptics: Vec::new(),
+            companions: Vec::new(),
+            initial_value: None,
+        }),
+        GestureProgram::Single(SingleProgram {
+            node: 1,
+            property: Property::Translate,
+            channel: InputChannel::PanY,
+            input_scale: 1.0,
+            bounds: TransferBounds::Unbounded,
+            release: ReleaseRule::ReturnToRest,
+            spring: None,
+            scroll: ScrollPolicy::BlockScroll,
+            knee_percent: None,
+            press_ends_at_knee: false,
+            follow_y: true,
             haptics: Vec::new(),
             companions: Vec::new(),
             initial_value: None,
@@ -367,6 +391,7 @@ fn seeded_program_transfer_catch_and_refusals() {
             scroll: ScrollPolicy::BlockScroll,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
             haptics: Vec::new(),
             companions: vec![CompanionBinding {
                 node: 2,
@@ -635,6 +660,7 @@ fn seeded_detent_velocity_projection_spring_and_haptics() {
             scroll: ScrollPolicy::BlockScroll,
             knee_percent: None,
             press_ends_at_knee: false,
+            follow_y: false,
             haptics: vec![HapticThreshold {
                 value: 50.0,
                 kind: HapticKind::Selection,
@@ -1156,6 +1182,63 @@ fn photo_transform_rotates_and_pans_without_double_counting() {
         after_pan_x > 30.0 && after_pan_x < 60.0,
         "2-finger pan+pinch must move ~50px (not double-counted ~100px), got {after_pan_x}"
     );
+}
+
+#[test]
+fn seeded_a_photo_scales_around_the_centre_of_its_element() {
+    use PointerPhase::{Down, Move, Up};
+    for (place, offset, expected) in [
+        ([0.0, 0.0], "", [40.0, 20.0]),
+        // The place of the element in the window changes nothing.
+        ([150.0, 60.0], "", [40.0, 20.0]),
+        ([150.0, 60.0], "(cx=100, cy=30)", [140.0, 50.0]),
+    ] {
+        let mut engine = Engine::new();
+        observe_val(&mut engine, 42, Property::Translate, Value::ZERO, 0.0);
+        observe_val(&mut engine, 42, Property::Scale, Value::scalar(1.0), 0.0);
+        let mut gestures = GestureRuntime::new();
+        gestures
+            .register_dsl(42, &format!("photo-transform{offset}"))
+            .unwrap();
+        // The second pinch gives a centre that the first one did not.
+        for at in [[900.0, 900.0], place] {
+            gestures.center(42, at);
+        }
+        let mut time = 0.0;
+        let mut step = |gestures: &mut GestureRuntime, id, phase, apart: f64| {
+            time += 1.0 / 60.0;
+            let [x, y] = [place[0] - 40.0 + apart, place[1] - 20.0];
+            let sample = PointerSample::new(id, phase, x, y, time);
+            if phase == Down {
+                gestures.step_down(sample, &[42], &mut engine)
+            } else {
+                gestures.step(sample, &mut engine)
+            }
+            .unwrap()
+        };
+        step(&mut gestures, 1, Down, -20.0);
+        step(&mut gestures, 2, Down, 20.0);
+        for apart in [25.0, 30.0, 40.0] {
+            step(&mut gestures, 1, Move, -apart);
+            step(&mut gestures, 2, Move, apart);
+            // A centre that comes during the pinch waits for the next one.
+            gestures.center(42, [0.0, 0.0]);
+        }
+        step(&mut gestures, 1, Up, -40.0);
+        let events = step(&mut gestures, 2, Up, 40.0);
+        let values = events.iter().find_map(|event| match event {
+            GestureProgramEvent::Commit(commit) => Some(commit.clone()),
+            _ => None,
+        });
+        let GestureCommitKind::TransformRelease { x, y, scale, .. } = values.unwrap().kind else {
+            panic!("a photo reports its place");
+        };
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        assert!(
+            near(x, expected[0]) && near(y, expected[1]) && near(scale, 2.0),
+            "{x}, {y} at {scale}"
+        );
+    }
 }
 
 #[test]

@@ -333,13 +333,25 @@ fn detached_writes_still_use_the_declarations_budget() {
 }
 
 #[test]
-fn a_keyed_editor_cannot_silently_drop_a_frame_timer() {
+fn a_keyed_editor_keeps_its_timer_and_detaches_its_save() {
     let source = ROWS
         .replace("      for id in (both ? [\"one\", \"two\"] : [\"one\"]) key=id:\n        Editor(id=id)", "      Editor(id=\"one\") key=both")
-        .replace("  state note", "  task bell mount:\n    after(100, done)\n  state note");
-    let err = contract::compile(&source).unwrap_err();
-    assert_eq!(err.id, "syntax-child-request-place", "{err}");
-    assert!(err.message.contains("bell"));
+        .replace("component App:", "source load(id: string) -> string:\n  url \"https://notes.example/{id}\"\ncomponent App:")
+        .replace("  state note", "  resource preview = load(id)\n  task bell mount:\n    after(100, done)\n  state note");
+    let mut r = boot(&source);
+    let preview = r.take_requests()[0].ticket;
+    press(&mut r, "one").unwrap();
+    let save = r.take_requests()[0].ticket;
+    r.advance(50.).unwrap();
+    r.act("toggle", vec![]).unwrap();
+    assert!(!r.holds(preview));
+    assert_eq!(r.take_requests().len(), 1);
+    assert!(r.holds(save));
+    respond(&mut r, save, 500, "");
+    r.advance(100.).unwrap();
+    assert_eq!(text(&r, "status-one"), "false|false||");
+    r.advance(150.).unwrap();
+    assert_eq!(text(&r, "status-one"), "false|false||one");
 }
 
 const QUEUED: &str = include_str!("queued-editor.contract");
@@ -825,5 +837,91 @@ fn mounted_reports_follow_the_arm_even_when_a_task_keeps_state() {
         assert!(blocked(&mut r));
         r.act("report", vec![]).unwrap();
         assert!(!blocked(&mut r));
+    }
+}
+
+const PARENT: &str = include_str!("parent-editor.contract");
+
+#[test]
+fn each_screen_save_refreshes_the_injected_list_once() {
+    let slot = PARENT
+        .replace("component App:", "component App:\n  view:\n    main:\n      Collection():\n        outlet\ncomponent Collection:")
+        .replace("  provide:", "  slot:")
+        .replace("    main:\n      text", "    column:\n      text")
+        .replace("      outlet\ncomponent Editor:", "      children\ncomponent Editor:");
+    let dir = crate::folder::Folder::new();
+    let app = dir.join("app.contract");
+    let provide = "  provide:\n    entries = notes";
+    std::fs::write(
+        dir.join("notes.contract"),
+        format!("members App:\n{provide}\n"),
+    )
+    .unwrap();
+    let split = PARENT.replace(provide, "  members \"./notes.contract\"")
+        .replace("      text notes.slice(0, 100).join(\", \") testId=\"list\"\n", "")
+        .replace("    button \"Save\"", "    column:\n      text entries.slice(0, 100).join(\", \") testId=\"list\"\n      button \"Save\"");
+    std::fs::write(&app, split).unwrap();
+    let split = boot_plan(contract::compile_path(&app).unwrap());
+    for mut r in [boot(PARENT), boot(&slot), split] {
+        for n in 0..=2 {
+            let reads = r.take_requests();
+            assert_eq!(reads.len(), 1);
+            assert!(reads[0].request.url.ends_with("/notes"));
+            let value = format!("note {n}");
+            let answer = Outcome::Response(Response {
+                status: 200,
+                headers: vec![],
+                body: format!(r#"["{value}"]"#).into_bytes(),
+            });
+            r.fulfill(reads[0].ticket, answer).unwrap();
+            assert_eq!(text(&r, "list"), value);
+            assert!(r.take_requests().is_empty());
+            if n < 2 {
+                press(&mut r, "save").unwrap();
+                let writes = r.take_requests();
+                assert_eq!(writes.len(), 1);
+                assert!(writes[0].request.url.ends_with("/save"));
+                respond(&mut r, writes[0].ticket, 200, "ok");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_refresh_follows_a_forwarded_resource_but_refuses_a_copy_or_two_aliases() {
+    let source = PARENT
+        .replace(
+            "  mutation saved",
+            "  view:\n    Save(items=entries)\ncomponent Save(items: string[]):\n  mutation saved",
+        )
+        .replace("refreshes entries", "refreshes items");
+    contract::compile(&source).unwrap();
+    let copy = source.replace("entries = notes", "entries = notes.slice(0)");
+    let error = contract::compile(&copy).unwrap_err();
+    assert_eq!(error.id, "type-refreshes-not-resource");
+    assert!(error.message.contains("Pass a resource name"), "{error}");
+    let aliases = source
+        .replace("items=entries", "items=entries, other=entries")
+        .replace("items: string[]", "items: string[], other: string[]")
+        .replace("refreshes items", "refreshes items, other");
+    assert_eq!(
+        contract::compile(&aliases).unwrap_err().id,
+        "type-refreshes-duplicate"
+    );
+}
+
+#[test]
+fn a_child_cannot_refresh_other_rows_through_an_input() {
+    for binding in [
+        "  view:\n    Save(id=id, latest=latest)\ncomponent Save(id: string, latest: string):",
+        "  provide:\n    latest = latest\n  view:\n    Save(id=id)\ncomponent Save(id: string):\n  inject:\n    latest: string",
+    ] {
+        let source = QUEUED.replace("  mutation saved", &format!("{binding}\n  mutation saved"));
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "syntax-child-request-place", "{error}");
+        assert!(error.message.contains("list resource in the root"), "{error}");
+        let (app, rows) = source.split_once("      for id in").unwrap();
+        let (_, visits) = rows.split_once("      outlet").unwrap();
+        contract::compile(&format!("{app}      outlet{visits}")).unwrap();
     }
 }

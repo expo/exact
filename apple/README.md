@@ -169,21 +169,33 @@ cargo test -p exact-apple-tool --test simulator -- --ignored walking_skeleton
 cargo test -p exact-apple-tool --test ratchets -- --ignored
 ```
 
+To check a UIKit callback that arrives just after the next frame appears,
+run the same controls with and without images in development and release builds.
+A retained control can still receive the callback. A replacement in the same
+slot must reject it and preserve any earlier error. The simulator check also
+fills the input queue before dismissing an alert and verifies that activation
+precedes dismissal.
+
+```sh
+cargo test -p exact-apple-tool --test native_callbacks -- --ignored --nocapture --test-threads=1
+```
+
 `cargo run -p exact-apple-tool -- build device core` builds Hello on the incremental core
 (LLP 1190 C8) as a second product beside the default one, which stays on the current
 engine: the session archive by the catalogue's recipe with `--cfg exact_core_product` and
 the links generated for the plan, in the product's own directory, and no link registry.
 `core-seed` is that build with the current engine in the core's place, the pair the core's
 bytes and launch are read against. Hello selects the base session archive for this release build.
-Product sessions omit development inspection even when a test dependency enables
-the development feature.
+Cargo applies the product flags to every dependency of a test. Run the release
+session checks in `exact-apple-product-tests` so the Apple and Mac build tools
+that need development inspection stay out of the build.
 
 ```sh
 cargo test -p exact-apple-tool --test product_paths hello_on_the_core -- --ignored
 cargo test -p exact-apple-tool --test simulator core_hello:: -- --ignored
 env RUSTFLAGS='--cfg exact_core_product --cfg exact_android_placement' \
   EXACT_CORE_LINKS="$PWD/target/skelios/device-hello-core-release/core-links.rs" \
-  cargo test -p exact-apple-session --test core_product --target-dir target/core-product
+  cargo test -p exact-apple-product-tests --test core_product --target-dir target/core-product
 ```
 
 The first is one test: it builds each of the two for a device once and reads that build's
@@ -206,7 +218,7 @@ need `AndroidHybrid`. Keep `exact_android_placement` local to those commands.
 ```sh
 RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement
   --cfg exact_key_routes --cfg exact_app_library' \
-  cargo test --locked -p exact-apple-session --features ibex-carrier --test core_product
+  cargo test --locked -p exact-apple-product-tests --features ibex-carrier --test core_product
 ```
 
 The notes test builds its plan from `apps/notes/app.contract`, selects steps
@@ -366,6 +378,28 @@ component App:
     column:
       image "assets/sample.png" alt="" width=80 height=40 load=loaded
       text size text-transform="uppercase"
+```
+
+To put a symbol on a button face, nest it inside the button. A sibling
+image uses its own image view. A fixed iOS build includes the button
+symbol reader for any image that can appear inside a button, regardless
+of image source or button appearance. This includes conditional images
+and a button’s `progress` spinner. Embedded and reloadable hosts keep
+the reader for later buttons.
+
+Before adding the first such image or spinner in an update, ship a binary
+with the reader. For older builds that did not record the reader, the
+publisher checks whether the recovery plan already used it.
+
+```contract
+component App:
+  state shown = true
+  view:
+    column:
+      button:
+        text "Play"
+        if shown:
+          image "symbol:play-fill" -exact-symbol-effect="replace"
 ```
 
 The `bytes::feature_bytes_follow_the_image_plan` test in `exact-apple-tool`

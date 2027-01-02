@@ -110,6 +110,7 @@ final class SceneScroll: SceneScrollBase {
   override func layoutSubviews() {
     super.layoutSubviews()
     if hasClipMask { host?.clip(UInt32(tag), self) }
+    cullRows(self)
   }
   #if FIELD
     // UIKit can move an edge effect and then remove it in one keyboard animation. Core Animation
@@ -217,6 +218,11 @@ class SceneBox: UIView {
     return bare ? nil : super.focusItemContainer
   }
 }
+@inline(__always) private func cullRows(_: some UIScrollView) {}
+@inline(__always) private func skipHiddenLayer(_: some UIView) -> Bool { false }
+@MainActor @inline(__always) private func hiddenForHit(_ view: some UIView) -> Bool {
+  view.isHidden
+}
 #if !VISUAL_STYLE
   @MainActor private func cssCanTraverse(_ view: UIView) -> Bool {
     view.isUserInteractionEnabled && !view.isHidden && view.alpha > 0.01
@@ -275,7 +281,7 @@ private let sceneScrollHitTest = class_getMethodImplementation(SceneScroll.self,
       if hit != sceneBoxHitTest && hit != sceneScrollHitTest { return true }
     }
   }
-  if view.isHidden { return false }
+  if hiddenForHit(view) { return false }
   if view.point(inside: point, with: event) { return true }
   if view.clipsToBounds { return false }
   if inScrollMargin(view, point) { return false }
@@ -308,6 +314,8 @@ func sceneHitOrder(_ count: Int, depth: (Int) -> CGFloat) -> [Int]? {
 
 @MainActor
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
+  // Focus also uses cssCanTraverse and sees the row even when painting is suspended.
+  if skipHiddenLayer(view) { return nil }
   guard cssCanTraverse(view) || titleHit(view, point, event) else {
     // Keep a disabled boundary in the touch path without enabling its controls or children.
     return (disabledPanHit(view, event) || disabledCaptureHit(view, event))
@@ -406,7 +414,7 @@ extension SessionView {
     return bounds
   }
 
-  #if NAV_CHROME && VIEWPORT && SCROLL
+  #if NAV_CHROME && SCROLL
     // Compare scene coordinates before pixel snapping. Style can run before
     // placement, and a change in title height can leave native bounds unchanged.
     private func fullListClip(_ id: UInt32, _ clip: ExactSceneClipRect) -> Bool {
@@ -438,7 +446,7 @@ extension SessionView {
         fullListClip(id, clip)
       else { return original }
       let sheet = (parent.next as? UIViewController)?.inPresentedSheet == true
-      guard sheet || !viewportCover else { return original }
+      guard sheet || !chromeCoversWindow else { return original }
       let wrapped = node == route || box != nil
       if sheet && snapshot?.role(id) != .list { return original }
       // A route painting its own ground sits between the list and UIKit.
@@ -458,7 +466,12 @@ extension SessionView {
       // At 3x, adding the snapped origin and height can round differently
       // from subtracting the safe inset, even at the same physical pixel.
       let safeBottom = bottom - parent.safeAreaInsets.bottom
-      let edge = abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
+      // The safe top can advance before the shorter scene arrives. Hold an
+      // extended list at the controller bottom, but preserve an authored gap.
+      let expanding =
+        rect.maxY > safeBottom && snapshot?.node(route)?.height == clip.height
+        && views[id]?.bounds.height == bottom
+      let edge = expanding || abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
       return CGRect(x: original.minX, y: 0, width: original.width, height: edge)
     }
 
@@ -537,7 +550,7 @@ extension SessionView {
     let painted: ExactScenePaint? = snapshot?.row(id, .paint)
     let radii = painted.map(paintRadii) ?? []
     let rounded = radii.contains(where: isRounded)
-    #if NAV_CHROME && VIEWPORT && SCROLL
+    #if NAV_CHROME && SCROLL
       if !rounded, let parent = scroll?.superview,
         parent is SceneContent
           || (parent.superview is SceneContent && parent.tag == parent.superview?.tag),
@@ -1120,6 +1133,10 @@ func insetRadii(_ r: Radii, _ p: ExactScenePaint, _ scale: CGFloat) -> Radii {
 func roundedBoxPath(
   _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: Radii, inset: Bool = false
 ) -> CGPath {
+  // Intersecting an empty path would discard the clip's origin and remaining extent.
+  if w == 0 || h == 0 {
+    return CGPath(rect: CGRect(x: x, y: y, width: w, height: h), transform: nil)
+  }
   let fit = radiusScale(r, w, h)
   let factor = inset ? 1 : fit
   let b = UIBezierPath()

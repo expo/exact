@@ -36,7 +36,9 @@ struct LiveDevRevision {
   let sites: Data
   let ibc: Data?
 
-  var matchesBundle: Bool {
+  /// Whether this revision has the bytes of `shown`, or of the bundle before the first revision.
+  func repeats(_ shown: LiveDevRevision?) -> Bool {
+    if let shown { return plan == shown.plan && sites == shown.sites && ibc == shown.ibc }
     func bundled(_ file: String) -> Data? {
       try? Data(
         contentsOf: Bundle.main.bundleURL.appendingPathComponent(file), options: .mappedIfSafe)
@@ -58,6 +60,29 @@ final class LiveDevReloader {
   private var pollTask: Task<Void, Never>?
   private var active: LiveDevRevision?
   private let session: URLSession
+
+  #if LINKED_LIVE
+    private struct Report: Encodable, Equatable {
+      let pid = ProcessInfo.processInfo.processIdentifier
+      let applied: String?
+      let refused: String?
+      let reason: String?
+    }
+
+    private var lastReport: Report?
+
+    private func report(refused: String? = nil, reason: String? = nil) {
+      let reply = Report(applied: active?.id, refused: refused, reason: reason)
+      guard reply != lastReport, let path = argument("--live-revision") else { return }
+      do {
+        let file = URL(fileURLWithPath: path).appendingPathExtension("status")
+        try JSONEncoder().encode(reply).write(to: file, options: .atomic)
+        lastReport = reply
+      } catch {
+        NSLog("Exact cannot report the live revision: %@", error.localizedDescription)
+      }
+    }
+  #endif
 
   static func attached(to screen: ScreenController) -> LiveDevReloader? {
     objc_getAssociatedObject(screen, key) as? LiveDevReloader
@@ -120,6 +145,10 @@ final class LiveDevReloader {
   func startIfConfigured(bundle: Bundle = .main) {
     guard pollTask == nil, let base = Self.serverBaseURL(from: bundle) else { return }
     NSLog("Exact live dev: listening to %@", base.absoluteString)
+    #if LINKED_LIVE
+      // A save can need this process before it has a revision to report.
+      report()
+    #endif
     pollTask = Task { @MainActor [weak self] in
       await self?.pollLoop(base: base)
     }
@@ -150,12 +179,14 @@ final class LiveDevReloader {
     return data
   }
 
+  private static func validID(_ id: String) -> Bool {
+    !id.isEmpty && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+  }
+
   /// Fetch one complete revision (manifest, plan, and any required bytecode).
   /// Returns nil without mutating `active` if any required artifact is missing, mismatched, or invalid.
   func fetchCompleteRevision(base: URL, expectedRevision: String) async -> LiveDevRevision? {
-    guard !expectedRevision.isEmpty,
-      expectedRevision.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
-    else { return nil }
+    guard Self.validID(expectedRevision) else { return nil }
     let prefix = "/__exact_dev/ios/\(expectedRevision)/"
     func artifact(_ name: String, magic: [UInt8]? = nil) async -> Data? {
       guard let url = URL(string: base.absoluteString + prefix + name) else { return nil }
@@ -178,7 +209,7 @@ final class LiveDevReloader {
     return LiveDevRevision(id: manifest.revision, plan: plan, sites: sites, ibc: ibc)
   }
 
-  /// The initial revision can acknowledge the running bundle without replacing the session.
+  /// A revision with the bytes of the running page is acknowledged without replacing the session.
   @discardableResult
   func pollOnce(
     base: URL,
@@ -193,27 +224,51 @@ final class LiveDevReloader {
     else { return false }
 
     guard let candidate = await fetchCompleteRevision(base: base, expectedRevision: rev) else {
+      #if LINKED_LIVE
+        if !Task.isCancelled, Self.validID(rev) {
+          report(refused: rev, reason: "incomplete or invalid download")
+        }
+      #endif
       return false
     }
     #if LINKED_LIVE
       guard LinkedRevision.read()?.accepts(candidate) == true else { return false }
     #endif
+    let shown = commit(candidate, reload: onCommit)
+    #if LINKED_LIVE
+      if shown {
+        report()
+      } else if !Task.isCancelled {
+        report(refused: rev, reason: "could not open the current page")
+      }
+    #endif
+    return shown
+  }
+
+  /// Show a revision that differs from the page. A refused one leaves the previous revision.
+  func commit(
+    _ candidate: LiveDevRevision, reload: @MainActor (LiveDevRevision) -> Bool
+  ) -> Bool {
     let previous = active
     active = candidate
-    if previous == nil && candidate.matchesBundle { return true }
-    if !onCommit(candidate) {
-      active = previous
-      return false
+    if candidate.repeats(previous) || reload(candidate) { return true }
+    active = previous
+    return false
+  }
+
+  /// Open `revision`, or the bundled one, in place of a page that failed after it was shown.
+  func reopen(_ revision: LiveDevRevision?) {
+    active = revision
+    if let refusal = screen?.reloadLiveDevSessions() {
+      NSLog("Exact cannot open the last revision again: %@", refusal)
     }
-    return true
   }
 
   private func pollLoop(base: URL) async {
     while !Task.isCancelled && screen != nil {
       _ = await pollOnce(base: base) { [weak self] revision in
-        guard !Task.isCancelled, let screen = self?.screen, screen.reloadLiveDevSessions() else {
-          return false
-        }
+        guard !Task.isCancelled, let screen = self?.screen, screen.reloadLiveDevSessions() == nil
+        else { return false }
         NSLog(
           "Exact live dev: loaded revision %@ (plan=%ld bytes, ibc=%ld bytes)",
           revision.id, revision.plan.count, revision.ibc?.count ?? 0)
@@ -222,16 +277,6 @@ final class LiveDevReloader {
       try? await Task.sleep(nanoseconds: 400_000_000)
     }
   }
-}
-
-@MainActor func startLiveDevReloader(_ screen: ScreenController) {
-  guard argument("--host-socket") == nil, LiveDevReloader.serverBaseURL() != nil else { return }
-  LiveDevReloader.attach(to: screen).startIfConfigured()
-}
-
-@MainActor func stopLiveDevReloader(_ screen: ScreenController?) {
-  guard let screen else { return }
-  LiveDevReloader.detach(from: screen)
 }
 
 @MainActor private func liveRevision(_ controller: UIViewController?) -> LiveDevRevision? {
@@ -248,8 +293,9 @@ final class LiveDevReloader {
 }
 
 extension ScreenController {
-  @MainActor func reloadLiveDevSessions() -> Bool {
-    guard !sessions.isEmpty, !view.bounds.isEmpty else { return false }
+  /// Open the active revision at the current URL of each session, or answer why the page stays.
+  @MainActor func reloadLiveDevSessions() -> String? {
+    guard !sessions.isEmpty, !view.bounds.isEmpty else { return "The app shows no page yet." }
     let previous = sessions
     sessions.removeAll()
     // A layout with no sessions would run launch handlers and deliver shared text again.
@@ -272,15 +318,20 @@ extension ScreenController {
         #endif
       }
       if next.session == nil || next.failure != nil {
+        let refusal = next.failure?.text ?? "The app could not open this revision."
         retire(sessions)
         sessions = previous
-        return false
+        return refusal
       }
     }
+    let positions = zip(previous, sessions).map { $0.scrollPositions(for: $1) }
     retire(previous)
     // didMoveToWindow attaches the navigation stacks and presents waiting sheets.
-    for session in sessions { view.addSubview(session) }
-    return true
+    for (session, saved) in zip(sessions, positions) {
+      view.addSubview(session)
+      session.restoreScrollPositions(saved)
+    }
+    return nil
   }
 
   private func retire(_ views: [SessionView]) {
@@ -288,5 +339,83 @@ extension ScreenController {
       session.dispose()
       session.removeFromSuperview()
     }
+  }
+}
+
+extension SessionView {
+  // UIKit owns the live offsets, including movement the engine has not heard about yet.
+  fileprivate func scrollPositions(for next: SessionView) -> [UInt32: CGPoint] {
+    guard let session, let replacement = next.session else { return [:] }
+    typealias Pairs = [(UInt32, UInt32)]
+    var pairs = Pairs()
+    withUnsafeMutablePointer(to: &pairs) { buffer in
+      exact_live_scroll_pairs(session, replacement, buffer) { context, from, to in
+        context!.assumingMemoryBound(to: Pairs.self).pointee.append((from, to))
+      }
+    }
+    var saved = [UInt32: CGPoint]()
+    for (from, to) in pairs {
+      guard let scroll = views[from] as? UIScrollView else { continue }
+      let range = scroll.liveRange
+      let at = scroll.contentOffset
+      let x = scrollsLeft(self, from) ? range.maxX - at.x : at.x - range.minX
+      saved[to] = CGPoint(
+        x: min(range.width, max(0, x)), y: min(range.height, max(0, at.y - range.minY)))
+    }
+    return saved
+  }
+
+  fileprivate func restoreScrollPositions(_ saved: [UInt32: CGPoint]) {
+    guard !saved.isEmpty else { return }
+    (window ?? self).layoutIfNeeded()
+    for (id, position) in saved {
+      guard let scroll = views[id] as? UIScrollView else { continue }
+      // A sheet can still have the full window's height until UIKit presents it.
+      if window != nil && scroll.window == nil {
+        let pending = LiveScrollAttachment()
+        pending.restore = { [weak self, weak scroll] in
+          guard let self, let scroll, self.views[id] === scroll, scroll.window != nil else {
+            return
+          }
+          self.restoreScrollPositions([id: position])
+        }
+        scroll.addSubview(pending)
+        continue
+      }
+      let range = scroll.liveRange
+      let x = min(position.x, range.width)
+      let target = CGPoint(
+        x: scrollsLeft(self, id) ? range.maxX - x : range.minX + x,
+        y: range.minY + min(position.y, range.height))
+      if target != scroll.contentOffset { scroll.setContentOffset(target, animated: false) }
+    }
+    #if REPORTS
+      // Materialize the rows at the new offset before committing the frame.
+      flushReports()
+    #endif
+  }
+}
+
+private final class LiveScrollAttachment: UIView {
+  var restore: (() -> Void)?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    guard window != nil, let restore else { return }
+    self.restore = nil
+    DispatchQueue.main.async {
+      self.removeFromSuperview()
+      restore()
+    }
+  }
+}
+
+extension UIScrollView {
+  fileprivate var liveRange: CGRect {
+    let inset = adjustedContentInset
+    return CGRect(
+      x: -inset.left, y: -inset.top,
+      width: max(0, contentSize.width - bounds.width + inset.left + inset.right),
+      height: max(0, contentSize.height - bounds.height + inset.top + inset.bottom))
   }
 }

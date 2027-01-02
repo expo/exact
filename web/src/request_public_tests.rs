@@ -185,7 +185,15 @@ fn a_read_of_the_host_counts_against_every_limit() {
         ),
         (Limits { waves: 0, ..LIMITS }, 502),
     ] {
-        assert_eq!(ask(&server, limits, answer).status, status);
+        let page = ask(&server, limits, answer);
+        assert_eq!(page.status, status);
+        if status == 502 {
+            let line = page.log.unwrap();
+            assert!(
+                line.contains("resource item") && line.contains("app.contract:"),
+                "{line}"
+            );
+        }
     }
     let long = ask(&server, LIMITS, |_| {
         Ok(json!({"title": "x".repeat(600_000)}))
@@ -281,6 +289,37 @@ fn a_source_that_the_host_does_not_name_stays_with_the_browser() {
     .unwrap();
     assert_eq!((page.status, page.left_out.len()), (200, 0), "{page:?}");
     assert!(page.html.contains(">40.5 3<"), "{page:?}");
+}
+
+#[test]
+fn a_chain_of_fixed_sources_stays_on_the_server() {
+    let mut source = String::from("source item(id: string) -> string:\n  url \"https://shop.example/{id}\"\ncomponent App:\n  state v0 = \"start\"\n");
+    for i in 1..=40 {
+        source.push_str(&format!(
+            "  resource v{i} = item(v{}) else empty()\n",
+            i - 1
+        ));
+    }
+    source.push_str("  view:\n    text v40\n");
+    let raw = contract::compile(&source).unwrap();
+    let plan = Plan::new(&raw);
+    assert!(!needs_browser(&plan, &plan.resources[39], &BTreeSet::new()));
+}
+
+/// A visitor must not choose the address that the server asks.
+#[test]
+fn a_source_whose_server_is_an_argument_stays_with_the_browser() {
+    let source = edit(&[
+        ("component App:", "type Stock = {\n  left: number,\n}\nsource stock(server: string) -> Stock:\n  url \"{server}/stock\"\nsource price(left: number) -> Stock:\n  url \"https://shop.example/price/{left}\"\ncomponent App:"),
+        ("  action again", "  resource shelf = stock(`https://${route.params.id}.example`) when open as shape Stock else empty()\n  resource asked = price(shelf.left) when open as shape Stock else empty()\n  resource later = price(asked.left) when open as shape Stock else empty()\n  action again"),
+        ("        SaveButton()", "        text `${shelf.left} ${asked.left} ${later.left}`\n        SaveButton()"),
+    ]);
+    let page = ask(&server(&source), LIMITS, |_| Ok(json!({"title": "Lamp"})));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    assert_eq!(
+        page.left_out,
+        ["shelf", "asked", "later"].map(str::to_owned).into()
+    );
 }
 
 #[test]
@@ -601,16 +640,48 @@ fn documents_and_fragments_both_check_source_arguments() {
 }
 
 #[test]
+fn preparation_refusal_keeps_the_reason_in_the_server_log() {
+    let answer = |log: &mut dyn io::Write| {
+        let mut page = Answer::refused("private/file");
+        Places::default().explain(&mut page, "/details/:id", true, None, 0);
+        let page = page.logged(log);
+        assert_eq!(page.status, 500);
+        assert!(page.html.contains("This route cannot be served"));
+        assert!(!page.html.contains("private/file"));
+    };
+    let mut log = Vec::new();
+    answer(&mut log);
+    assert_eq!(
+        log,
+        b"Cannot serve /details/:id: web.static-required: private/file\n"
+    );
+
+    let (reader, mut writer) = io::pipe().unwrap();
+    drop(reader);
+    answer(&mut writer);
+}
+
+#[test]
 fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
     for (manifest, source, file) in [
         (MANIFEST, FIXTURE.to_owned(), ("app.rs", RUST)),
         (OWNED, live(), ("modules/web/index.mjs", MODULE)),
     ] {
-        let server = prepared_with(manifest, &source, &[file], &[]).unwrap();
-        let page = render_interactive(&server, "/details/7", LIMITS, no_get).unwrap();
+        let manifest = manifest.replacen('{', r#"{"lang":"fr-CA","#, 1);
+        let server = prepared_with(&manifest, &source, &[file], &[]).unwrap();
+        let target = Target {
+            url: "/details/7",
+            languages: &["ja"],
+        };
+        let page = render_interactive(&server, target, LIMITS, no_get).unwrap();
         assert_eq!(page.status, 500, "{page:?}");
+        assert!(page.html.contains("<title>500</title>"));
+        assert!(page.html.contains("Page indisponible"));
+        assert!(!page.html.contains("lookup"));
         let why = page.refusal.unwrap();
         assert_eq!(why, "Serve the published shell for lookup()");
+        let refused: Vec<_> = server.refusals().collect();
+        assert_eq!(refused, [("/details/:id", why.as_str())]);
     }
 }
 
@@ -679,8 +750,16 @@ fn app_source_active_package_names_the_read_and_route() {
     let refused = |server: &Server, url: &str, route: &str| {
         let page =
             render_public(server, url, LIMITS, no_get, |_| panic!("unexpected call")).unwrap();
-        assert!(page.html.is_empty());
+        assert_eq!(page.status, 500);
+        assert!(page.html.contains("This route cannot be served"));
+        assert!(!page.html.contains("notificationStatus"));
         let why = page.refusal.unwrap();
+        // Only the build's reason is known to hold nothing of the request.
+        let prepared = server.refusals().next().is_some();
+        let log = page.log.unwrap();
+        let place = log.split_once("app.contract:").expect("a place").1;
+        assert!(place.contains(": web.static-required"), "{log}");
+        assert_eq!(log.contains(&why), prepared, "{log}");
         let needs = format!("{route} needs notificationStatus()");
         assert!(why.starts_with(&needs) && why.contains("package"), "{why}");
     };
@@ -700,6 +779,10 @@ fn app_source_active_package_names_the_read_and_route() {
         refused(&server, url, route);
         if others {
             seven(&server);
+            // The other gate depends on the address, which only a request has.
+            let refusals: Vec<_> = server.refusals().map(|(path, _)| path).collect();
+            let expected = (route == "settings").then_some("/settings");
+            assert_eq!(refusals, Vec::from_iter(expected));
         }
     }
     let server = prepared_with(PACKAGES, PACKAGE, &[], &[]).unwrap();
@@ -713,7 +796,19 @@ fn app_source_reply_opens_a_package_read() {
     let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Eight" })));
     assert_eq!((page.status, page.refusal), (200, None));
     let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Seven" })));
-    assert!(page.html.is_empty());
+    assert!(page.html.contains("This route cannot be served"));
+    let log = page.log.unwrap();
+    let line = source.lines().position(|l| l.contains("resource status"));
+    let place = format!("app.contract:{}:", line.unwrap() + 1);
+    assert!(log.starts_with("Cannot serve /details/:id: "), "{log}");
+    assert!(
+        log.contains(&place) && log.ends_with(": web.static-required"),
+        "{log}"
+    );
+    assert!(
+        !log.contains("Seven") && !log.contains("/details/7"),
+        "{log}"
+    );
     let why = page.refusal.unwrap();
     assert!(
         why.starts_with("/details/7 needs notificationStatus()"),
@@ -817,3 +912,108 @@ fn a_scalar_route_checks_arguments_in_one_place() {
     assert!(text.contains("function routeGates("));
     assert!(!text.contains("function gates("));
 }
+
+fn release_at(app: &Path, out: std::path::PathBuf) -> crate::Build {
+    crate::Build {
+        app: app.into(),
+        out,
+        development: false,
+        fragment: None,
+    }
+}
+
+#[test]
+fn a_private_server_belongs_to_one_publication_and_can_only_narrow_its_sources() {
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    let source = edit(&[("render=build", "render=cached")]);
+    let app = app_of(MANIFEST, &source, &[("app.ts", APP)]);
+    let temp = tempfile::tempdir().unwrap();
+    let build = |out: &str| release_at(app.path(), temp.path().join(out));
+    let site = build("dist");
+    let ordinary = crate::build_unmeasured(&build("ordinary"));
+    let built = build_public(&site, None, &["lookup"]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert_eq!(ordinary.result["files"], built.result["files"]);
+    for file in &built.artifacts {
+        let path = Path::new(&file.path);
+        let relative = path.strip_prefix(&site.out).unwrap();
+        assert_eq!(
+            fs::read(path).unwrap(),
+            fs::read(build("ordinary").out.join(relative)).unwrap()
+        );
+    }
+    let archive = &built.result["request_server"];
+    let file = Path::new(archive["path"].as_str().unwrap());
+    let pin = archive["sha256"].as_str().unwrap();
+    let load = |names: &[&str]| load_public(&site.out, file, pin, names);
+    let server = load(&["lookup"]).unwrap();
+    seven(&server);
+    assert!(render_public(&server, "/", LIMITS, no_get, |_| panic!()).is_none());
+    let private = ask(&load(&[]).unwrap(), LIMITS, |_| {
+        panic!("lookup was withdrawn")
+    });
+    assert!(private.left_out.contains("item"));
+    assert!(load(&["lookup", "price"])
+        .err()
+        .unwrap()
+        .contains("did not allow price"));
+
+    let original = fs::read(file).unwrap();
+    let mut edited: Json = serde_json::from_slice(&original).unwrap();
+    edited["public"] = json!(["lookup", "price"]);
+    fs::write(file, edited.to_string()).unwrap();
+    assert!(load(&["lookup", "price"])
+        .err()
+        .unwrap()
+        .contains("changed"));
+    // Even an independently pinned file must pass the same eligibility checks as preparation.
+    let edited_pin = format!("{:x}", Sha256::digest(edited.to_string()));
+    let why = load_public(&site.out, file, &edited_pin, &["price"])
+        .err()
+        .unwrap();
+    assert!(why.contains("No resource reads"), "{why}");
+    edited["version"] = json!("other");
+    let bytes = edited.to_string();
+    fs::write(file, &bytes).unwrap();
+    let other = format!("{:x}", Sha256::digest(&bytes));
+    let version = load_public(&site.out, file, &other, &[]).err().unwrap();
+    assert!(version.contains("version"), "{version}");
+    fs::write(file, original).unwrap();
+
+    fs::write(
+        app.path().join("app.contract"),
+        source.replace("All details", "All items"),
+    )
+    .unwrap();
+    let other = build("other");
+    assert_eq!(crate::build_unmeasured(&other).exit_code, 0);
+    assert!(load_public(&other.out, file, pin, &[])
+        .err()
+        .unwrap()
+        .contains("publication"));
+    let extra = site.out.join("extra");
+    fs::write(&extra, "unexpected").unwrap();
+    assert!(load(&[]).err().unwrap().contains("Unexpected file extra"));
+    fs::rename(extra, temp.path().join("extra")).unwrap();
+    let module = built
+        .artifacts
+        .iter()
+        .find(|a| a.path.ends_with(".mjs"))
+        .unwrap();
+    let bytes = fs::read(&module.path).unwrap();
+    fs::write(&module.path, "changed").unwrap();
+    assert!(load(&[]).err().unwrap().contains(".mjs changed"));
+    fs::write(&module.path, bytes).unwrap();
+    let path = site.out.join("routes/1.html");
+    fs::write(&path, "changed").unwrap();
+    assert!(load(&[]).err().unwrap().contains("routes/1.html"));
+    fs::rename(path, temp.path().join("removed")).unwrap();
+    assert!(load(&[]).err().unwrap().contains("missing"));
+}
+
+#[path = "request_export_tests.rs"]
+mod export;
+
+#[path = "request_properties_tests.rs"]
+mod properties;

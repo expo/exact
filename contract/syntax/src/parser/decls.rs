@@ -83,7 +83,8 @@ impl Parser<'_> {
         if self.clause_ahead("refreshes", &mut continued) {
             self.bump();
             loop {
-                refreshes.push(self.ident()?);
+                let refreshed = self.ident()?;
+                refreshes.push(self.refreshed_resource(refreshed)?);
                 if !self.eat_punct(",") {
                     break;
                 }
@@ -437,7 +438,6 @@ impl Parser<'_> {
             transient,
             keep,
             gate,
-            tests_idle: false,
             span,
         })
     }
@@ -531,7 +531,7 @@ impl Parser<'_> {
         let no = self.expr()?;
         let span = condition.span();
         self.built(depth.max(self.last), span)?;
-        let mut next = Expr::Ternary(Box::new(condition), Box::new(yes), Box::new(no), span);
+        let mut next = Expr::choice(condition, yes, no, span);
         self.record_expression(start, &mut next);
         self.finish(mark, crate::cst::SyntaxKind::TernaryExpr);
         self.newline()?;

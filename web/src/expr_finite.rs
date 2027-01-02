@@ -4,23 +4,32 @@
 //! emit `dN(...)` calls without recursively unfolding the derive's entire DAG,
 //! while value-position derives unfold on demand to prove finite literal alternatives.
 
-use super::{capture_thunk, entry, known, lower_checked, Checked, Entry, Scope};
+use super::{alternatives, capture_thunk, entry, known, lower_checked, Checked, Entry, Scope};
 use crate::plan::Plan;
 use crate::projection::styles::{disposition, Disposition, Printer};
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Default)]
 pub(crate) struct StyleFacts {
     const_derives: OnceCell<Vec<Cell<Option<bool>>>>,
-    subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
-    /// The strings that the calls of a shared component pass for each prop.
+    const_values: RefCell<BTreeMap<u32, Value>>,
+    subjects: RefCell<HashMap<exact_plan::RegionsId, Subject>>,
+    /// The values that calls of a shared component pass for each prop.
     passed: RefCell<HashMap<u32, Option<Value>>>,
-    reached: Cell<OnceCell<std::sync::Arc<crate::active::Reached>>>,
-    writes: Cell<crate::plan::NumberChecks>,
+    /// The strings that an unwritten state can start with.
+    started: RefCell<HashMap<u32, Option<Value>>>,
+    /// The states whose strings a style, a role or a material can read.
+    styled: OnceCell<BTreeSet<u32>>,
+}
+
+#[derive(Clone, Default)]
+struct Subject {
+    ty: Option<StyleType>,
+    rows: Option<Value>,
 }
 
 /// A colour that can read a string from a row or state.
@@ -37,11 +46,15 @@ pub(crate) struct Swatch {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StyleType {
     Record(TypesId),
+    Enum(TypesId),
     Text,
     Number,
     // A selection from a proven empty list has no possible payload.
     Absent,
 }
+
+/// What the derives of one probe hold, by derive and the depth of its owner.
+pub(super) type Unfolded = RefCell<HashMap<(u32, u32), Entry>>;
 
 fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
     while let Some(inner) = plan.type_(ty).elem {
@@ -49,6 +62,7 @@ fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
     }
     match plan.type_(ty).kind {
         TypeKind::Record => Some(StyleType::Record(ty)),
+        TypeKind::String if !plan.type_(ty).fields.is_empty() => Some(StyleType::Enum(ty)),
         TypeKind::String => Some(StyleType::Text),
         TypeKind::Number => Some(StyleType::Number),
         _ => None,
@@ -56,11 +70,16 @@ fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
 }
 
 impl Scope {
-    pub(crate) fn checking_colors(mut self) -> Self {
+    pub(crate) fn typed_choices(mut self) -> Self {
         self.string_choices = true;
         self.optional_style = true;
-        self.validate_only = true;
         self
+    }
+
+    pub(crate) fn checking_colors(self) -> Self {
+        let mut scope = self.typed_choices();
+        scope.validate_only = true;
+        scope
     }
 }
 
@@ -70,10 +89,53 @@ impl Entry {
     }
 
     pub(super) fn join_type(&self, other: &Self) -> Option<StyleType> {
-        match self.style_type {
-            Some(StyleType::Absent) => other.style_type.or(self.style_type),
-            ty => ty.or(other.style_type),
+        Self::common_type([self, other])
+    }
+
+    pub(super) fn common_type<'a>(items: impl IntoIterator<Item = &'a Self>) -> Option<StyleType> {
+        use StyleType::{Absent, Enum, Text};
+        // Only one shared enum proves membership for every possible item.
+        let mut types = items
+            .into_iter()
+            .filter(|v| !v.empty && v.option_tag != Some(false))
+            .map(|v| v.style_type);
+        let first = types.next()?;
+        types.fold(first, |a, b| match (a, b) {
+            (Some(Absent), _) => b,
+            (_, Some(Absent)) => a,
+            (Some(Enum(_)), _) | (_, Some(Enum(_))) if a != b => Some(Text),
+            _ => a.or(b),
+        })
+    }
+
+    /// Recover the joined enum of a list literal only when every item has a closed domain.
+    pub(super) fn list_type(plan: &Plan, items: &[Self]) -> Option<StyleType> {
+        let common = Self::common_type(items);
+        if common != Some(StyleType::Text)
+            || !matches!(items.first()?.style_type, Some(StyleType::Enum(_)))
+        {
+            return common;
         }
+        let mut members = std::collections::BTreeSet::new();
+        for item in items {
+            let Some(StyleType::Enum(ty)) = item.style_type else {
+                return common;
+            };
+            members.extend(plan.type_(ty).fields.iter().map(|id| plan.field(id).name));
+        }
+        plan.types
+            .iter()
+            .enumerate()
+            .find_map(|(i, ty)| {
+                (ty.kind == TypeKind::String
+                    && ty.fields.len as usize == members.len()
+                    && ty
+                        .fields
+                        .iter()
+                        .all(|id| members.contains(&plan.field(id).name)))
+                .then_some(StyleType::Enum(TypesId(i as u32)))
+            })
+            .or(common)
     }
 
     // Compare repeated conditions on the path to a possibly empty list.
@@ -84,26 +146,44 @@ impl Entry {
         }
     }
 
-    pub(super) fn project(self, plan: &Plan, id: u32) -> Self {
+    pub(super) fn project(self, plan: &Plan, scope: &Scope, id: u32) -> Checked<Self> {
         let js = [self.js.as_str(), "[", &id.to_string(), "]"].concat();
         let mut field = entry(js, false);
         field.projection = Some((self.js, id));
         field.style_type = match self.style_type {
-            Some(StyleType::Record(ty)) => plan
-                .field_type(ty, id as usize)
-                .and_then(|t| payload(plan, t)),
+            Some(StyleType::Record(ty)) => plan.field_type(ty, id as usize).and_then(|t| {
+                field.option = plan.type_(t).kind == TypeKind::Option;
+                payload(plan, t)
+            }),
             Some(StyleType::Absent) => Some(StyleType::Absent),
             _ => None,
         };
-        field
+        // A projection is closed only if every row supplies that field.
+        if self.closed
+            && matches!(
+                field.style_type,
+                Some(StyleType::Text | StyleType::Record(_))
+            )
+        {
+            if let Some(Value::List(rows)) = self.among {
+                scope.spend(rows.len() * std::mem::size_of::<Value>())?;
+                field.among = rows
+                    .iter()
+                    .map(|row| match row {
+                        Value::Record(fields) => fields.get(id as usize).cloned(),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .map(Value::list);
+                field.closed = field.among.is_some();
+            }
+        }
+        Ok(field)
     }
 
     pub(super) fn style_input(&mut self, plan: &Plan, scope: &Scope, op: &Instruction) {
         use Opcode as O;
-        if scope.numeric_style.is_none()
-            && scope.svg_length.is_none()
-            && !(scope.optional_style && scope.component_def.is_some() && op.op == O::LoadDerive)
-        {
+        if scope.numeric_style.is_none() && scope.svg_length.is_none() && !scope.optional_style {
             return;
         }
         let id = op.args[0] as usize;
@@ -112,7 +192,16 @@ impl Entry {
             O::LoadSlot => payload(plan, plan.slots[id].ty),
             O::LoadDerive => payload(plan, plan.derives[id].ty),
             O::Record => Some(StyleType::Record(TypesId(id as u32))),
-            O::LoadItem | O::LoadBound => subject_type(plan, scope, op.args[0]),
+            O::LoadItem | O::LoadBound => {
+                let subject = subject(plan, scope, op.args[0]);
+                if op.op == O::LoadItem
+                    && matches!(subject.ty, Some(StyleType::Text | StyleType::Record(_)))
+                {
+                    self.among = subject.rows;
+                    self.closed = self.among.is_some();
+                }
+                subject.ty
+            }
             O::Number
             | O::LoadIndex
             | O::CallFn
@@ -130,81 +219,153 @@ impl Entry {
             _ => return,
         };
         // An inlined alias already carries the choices of the prop it reads.
-        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) && !self.from_prop {
-            self.among = passed(plan, id as u32);
-            self.from_prop = self.among.is_some();
+        let text = self.style_type == Some(StyleType::Text);
+        let record = matches!(self.style_type, Some(StyleType::Record(_)));
+        if !self.closed {
+            self.among = match op.op {
+                O::LoadDerive if text || record => passed(plan, id as u32),
+                O::LoadSlot if text => started(plan, id as u32),
+                _ => return,
+            };
+            self.closed = self.among.is_some();
         }
     }
 }
 
-/// The strings that the calls of a shared component pass for the prop `id`, where the build knows
-/// them all. A prop that a caller passes on has the strings of the caller's own calls.
+/// Adds the values that `code` can give to `found`. Returns false if the build cannot name them all.
+fn collect_literals(probe: &Plan, code: Code, scope: Scope, found: &mut Vec<Value>) -> bool {
+    let mut scope = scope.typed_choices();
+    scope.validate_only = true;
+    let mut add = |value: &Value| {
+        if !found.contains(value) {
+            found.push(value.clone());
+        }
+        Ok(String::new())
+    };
+    finite_lower(probe, code, &scope, &mut add, None).is_ok()
+}
+
+/// The values that the calls of a shared component pass for the prop `id`, where the build knows
+/// them all. A prop that a caller passes on has the values of the caller's own calls.
 fn passed(plan: &Plan, id: u32) -> Option<Value> {
     let (def, prop) = plan.component_prop(id)?;
     if let Some(known) = plan.facts.styles.passed.borrow().get(&id) {
         return known.clone();
     }
-    let mut probe = plan.unselected();
-    probe.facts.styles.clone_from(&plan.facts.styles);
+    let probe = plan.style_probe();
     let mut found = Vec::new();
     let mut calls = plan.component_uses.iter().filter(|call| call.def == def);
     let closed = calls.all(|call| {
-        let mut scope = Scope::at_use(&probe, call);
-        scope.string_choices = true;
-        scope.validate_only = true;
-        // Any style makes lowering keep the types of the values.
-        scope.numeric_style = Some(exact_kernel_style::StyleId::Height);
         let arg = plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr;
-        finite_lower(
-            &probe,
-            arg,
-            &scope,
-            &mut |value| {
-                if !found.contains(value) {
-                    found.push(value.clone());
-                }
-                Ok(String::new())
-            },
-            None,
-        )
-        .is_ok()
+        collect_literals(&probe, arg, Scope::at_use(&probe, call), &mut found)
     });
     let known = closed.then(|| Value::list(found));
     (plan.facts.styles.passed.borrow_mut()).insert(id, known.clone());
     known
 }
 
-fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
-    let region = scope.frame_region(depth)?;
-    let cache = &plan.facts.styles.subjects;
-    if let Some(ty) = cache.borrow().get(&region) {
-        return *ty;
+/// The strings that a state can start with, where nothing writes it later and the build knows
+/// them all. What the start value reads can change afterwards without changing the state.
+fn started(plan: &Plan, id: u32) -> Option<Value> {
+    if !crate::bindings::only_starts(plan, id) {
+        return None;
     }
-    // Read the subject in its outer scope. Its helpers belong only to the
-    // real emission, and repeated reads of an outer row share this probe.
-    let mut probe = plan.unselected();
-    // Every unselected probe sees the same slots and writes. A nested
-    // subject can scan separately. Keep route-specific page checks apart.
-    probe.facts.reached = plan.facts.styles.reached.take();
-    probe.facts.finite_writes = plan.facts.styles.writes.take();
-    probe.facts.styles.clone_from(&plan.facts.styles);
-    #[cfg(test)]
-    probe
-        .facts
-        .publication_work
-        .clone_from(&plan.facts.publication_work);
-    probe.facts.derive_cache.set(plan.facts.derive_cache.get());
-    let mut outer = scope.clone().probe();
+    if let Some(known) = plan.facts.styles.started.borrow().get(&id) {
+        return known.clone();
+    }
+    let probe = plan.style_probe();
+    let slot = &plan.slots[id as usize];
+    let scope = Scope::at_arm(&probe, slot.owner);
+    let mut found = Vec::new();
+    let known = collect_literals(&probe, slot.init, scope, &mut found).then(|| Value::list(found));
+    (plan.facts.styles.started.borrow_mut()).insert(id, known.clone());
+    known
+}
+
+/// Every state whose value can reach a style, a role or a material. Only these print the strings
+/// that a state can have.
+fn styled(plan: &Plan) -> BTreeSet<u32> {
+    use exact_kernel_style::PropId::{AccessibilityRole, BackgroundMaterial};
+    let closed_props = [AccessibilityRole, BackgroundMaterial].map(|id| id as u16);
+    let closed = |b: &exact_plan::BindingsRow| {
+        b.kind == exact_plan::BindingKind::Style || closed_props.contains(&b.id)
+    };
+    // A row or a match can carry the value to what stands in its arm.
+    let around = |arm| {
+        plan.arm_path(arm)
+            .map(|(_, region)| plan.region(region).subject)
+    };
+    let mut pending = Vec::new();
+    for node in plan.nodes.iter() {
+        let before = pending.len();
+        pending.extend(
+            crate::plan::bindings(plan, &node)
+                .filter(closed)
+                .map(|b| b.expr),
+        );
+        if pending.len() > before {
+            pending.extend(around(node.arm));
+        }
+    }
+    let mut found = BTreeSet::new();
+    let mut props = BTreeSet::new();
+    crate::active::visit(plan, pending, |ops, pending| {
+        for op in ops {
+            let id = op.args[0] as u32;
+            if op.op == Opcode::LoadSlot && found.insert(id) {
+                let slot = &plan.slots[id as usize];
+                pending.push(slot.init);
+                pending.extend(around(slot.owner));
+            }
+            let prop = (op.op == Opcode::LoadDerive).then(|| plan.component_prop(id));
+            let Some((def, prop)) = prop.flatten().filter(|_| props.insert(id)) else {
+                continue;
+            };
+            for call in plan.component_uses.iter().filter(|call| call.def == def) {
+                pending.push(plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr);
+                pending.extend(around(plan.caller_arm(call)));
+            }
+        }
+    });
+    found
+}
+
+/// The strings that a style knows for a state that nothing writes, as a script array.
+pub(crate) fn start_strings(plan: &Plan, id: u32) -> Option<String> {
+    let styles = &plan.facts.styles;
+    if !styles.styled.get_or_init(|| styled(plan)).contains(&id) {
+        return None;
+    }
+    let Some(Value::List(items)) = started(plan, id) else {
+        return None;
+    };
+    let items: Option<Vec<_>> = items.iter().map(super::literal).collect();
+    Some(format!("[{}]", items?.join(",")))
+}
+
+fn subject(plan: &Plan, scope: &Scope, depth: u64) -> Subject {
+    let Some(region) = scope.frame_region(depth) else {
+        return Subject::default();
+    };
+    let cache = &plan.facts.styles.subjects;
+    if let Some(subject) = cache.borrow().get(&region) {
+        return subject.clone();
+    }
+    // Probe the outer scope without selecting helpers for the page. Cache the rows
+    // even when the first reader asks only for the type.
+    let probe = plan.style_probe();
+    let mut outer = scope.clone().probe().unprinted().typed_choices();
     outer.shift += depth as u32 + 1;
     outer.range_reads = None;
     let code = plan.region(region).subject;
-    let ty = lower_checked(&probe, code, &outer, None, &mut false, None)
-        .ok()
-        .and_then(|v| v.selected_type());
-    plan.facts.styles.reached.set(probe.facts.reached);
-    plan.facts.styles.writes.set(probe.facts.finite_writes);
-    cache.borrow_mut().insert(region, ty);
-    ty
+    let subject = lower_checked(&probe, code, &outer, None, &mut false, None)
+        .map(|v| Subject {
+            ty: v.selected_type(),
+            rows: v.value.filter(|v| matches!(v, Value::List(_))),
+        })
+        .unwrap_or_default();
+    cache.borrow_mut().insert(region, subject.clone());
+    subject
 }
 
 pub(super) fn concat_choices(left: &Entry, right: &Entry, scope: &Scope) -> Checked<Option<Entry>> {
@@ -273,7 +434,7 @@ impl Template {
     pub(super) fn slot(arg: Entry) -> Entry {
         let mut value = entry(format!("String({})", arg.js), true);
         value.style_type = Some(StyleType::Text);
-        if arg.style_type != Some(StyleType::Text) {
+        if !matches!(arg.style_type, Some(StyleType::Text | StyleType::Enum(_))) {
             value.template = Some(Box::new(Self {
                 shape: "#".into(),
                 slots: vec![arg.js],
@@ -282,6 +443,9 @@ impl Template {
         }
         value
     }
+
+    /// No length has more slots than this. A chain of derives can double them at each link.
+    const SLOTS: usize = 1024;
 
     pub(super) fn join(left: &Entry, right: &Entry) -> Option<Box<Self>> {
         let part = |e: &Entry| {
@@ -302,7 +466,7 @@ impl Template {
         result.shape.push_str(&next.shape);
         result.slots.extend(next.slots);
         result.untyped |= next.untyped;
-        Some(result)
+        (result.slots.len() <= Self::SLOTS).then_some(result)
     }
 
     fn percent_share(&self) -> Option<(u32, &str)> {
@@ -368,6 +532,21 @@ fn numeric_css(
     let prop = crate::projection::styles::css_name(id);
     // A page that shares its literals marks each one. This printer writes only parts of them.
     let map = &mut |value: &Value| map(value).map(|css| css.replace('\0', ""));
+    if matches!(id, GridColumn | GridRow) {
+        let number = match value.template.as_deref() {
+            None => &value.js,
+            Some(t) if t.shape == "#" => &t.slots[0],
+            _ => {
+                return Err(format!(
+                    "{prop} needs a nonzero integer or a literal placement"
+                ))
+            }
+        };
+        let limit = exact_kernel_style::style::MAX_GRID_TRACKS;
+        let domain = format!("||!Number.isInteger(v)||!v||Math.abs(v)>{limit}");
+        let line = checked_in(plan, value, number, prop, &domain);
+        return Ok(format!("('{prop}:'+{line}+';')"));
+    }
     if id == LineClamp {
         // Native hosts admit the same counts: a u32, where zero sets no limit.
         let count = checked_in(plan, value, &value.js, "line-clamp", "||v!==v>>>0");
@@ -392,8 +571,9 @@ fn numeric_css(
     if let Some((n, slot)) = length_template.and_then(Template::percent_share) {
         map(&Value::str("1%"))?;
         let divisor = checked(slot, false);
-        let percent = checked(&format!("{n}/({divisor})"), false);
-        return Ok(format!("({css}+{percent}+'%{end}')"));
+        return Ok(format!(
+            "((v)=>Number.isFinite(v)?{css}+v+'%{end}':'')({n}/({divisor}))"
+        ));
     }
     let math = length_template.is_some_and(|t| {
         ["min(", "max(", "clamp(", "calc("]
@@ -496,6 +676,8 @@ fn numeric_css(
         let mut takes = |n: f64| map(&Value::Number(n)).is_ok();
         let whole = bare && takes(1.0) && !takes(0.5);
         let below_zero = whole && takes(-1.0);
+        // A pressed scale is above zero.
+        let above_zero = id == Scale && !takes(0.0);
         // The compiler refuses a literal zero for a count and for a weight.
         let positive = matches!(id, Orphans | Widows | ColumnCount);
         let checked = |js: &str, signed| {
@@ -506,6 +688,7 @@ fn numeric_css(
                 (true, false) if positive => "||!v||v!==(v&65535)",
                 (true, false) if id == FontWeight => "||!v||v>1000||v!==(v&65535)",
                 (true, false) => "||v!==(v&65535)",
+                (false, _) if above_zero => "||v<=0",
                 (false, true) => "",
                 (false, false) => "||v<0",
             };
@@ -646,6 +829,106 @@ fn is_const_derive(plan: &Plan, id: usize) -> bool {
     is_const
 }
 
+fn derive_name(plan: &Plan, id: u32) -> String {
+    // The compiler adds `#n` to the name in a copy of a component.
+    let name = plan.str(plan.derives[id as usize].name);
+    let name = name.split('#').next().unwrap();
+    let name = name.strip_prefix("@argument:").unwrap_or(name);
+    format!("`{name}`")
+}
+
+fn reads<'a>(plan: &'a Plan<'_>, code: Code) -> impl Iterator<Item = u32> + 'a {
+    instructions(plan.code(code))
+        .flatten()
+        .filter(|op| op.op == Opcode::LoadDerive)
+        .map(|op| op.args[0] as u32)
+}
+
+/// Find a shortest chain of reads, visiting a shared body at most once.
+pub(crate) fn alternative_path(plan: &Plan, code: Code, message: &str) -> Option<String> {
+    let suffix = alternatives::EXHAUSTED.strip_prefix("this expression")?;
+    let target = message.strip_suffix(suffix)?;
+    // Only name_reads combines names, and all of them are direct reads.
+    if target.contains(" with ") {
+        return Some(target.to_owned());
+    }
+    let mut parents = HashMap::new();
+    let mut queue = std::collections::VecDeque::from([(code, None)]);
+    while let Some((body, parent)) = queue.pop_front() {
+        for id in reads(plan, body) {
+            if parents.contains_key(&id) {
+                continue;
+            }
+            parents.insert(id, parent);
+            if derive_name(plan, id) == target {
+                let mut path = vec![target.to_owned()];
+                let mut next = parent;
+                while let Some(from) = next {
+                    path.push(derive_name(plan, from));
+                    next = parents[&from];
+                }
+                path.reverse();
+                if path.len() > 3 {
+                    path.truncate(2);
+                    path.push(format!("… → {target}"));
+                }
+                return Some(path.join(" → "));
+            }
+            queue.push_back((plan.derives[id as usize].body, Some(id)));
+        }
+    }
+    None
+}
+
+pub(super) fn name_derives(plan: &Plan, ids: impl IntoIterator<Item = u32>, why: String) -> String {
+    if why != alternatives::EXHAUSTED {
+        return why;
+    }
+    let mut names = Vec::new();
+    for id in ids {
+        let name = derive_name(plan, id);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        return why;
+    }
+    why.replacen("this expression", &names.join(" with "), 1)
+}
+
+fn name_reads(plan: &Plan, code: Code, why: String) -> String {
+    name_derives(plan, reads(plan, code), why)
+}
+
+/// The scalar that a constant derive always has. Its body can repeat a long chain of others.
+fn constant_scalar(plan: &Plan, id: u32) -> Option<Entry> {
+    fn evaluate(plan: &Plan, id: u32, values: &mut BTreeMap<u32, Value>) -> Option<()> {
+        let body = plan.derives[id as usize].body;
+        for op in instructions(plan.code(body)).flatten() {
+            let read = op.args[0] as u32;
+            if op.op == Opcode::LoadDerive && !values.contains_key(&read) {
+                evaluate(plan, read, values)?;
+            }
+        }
+        let value = crate::bindings::constant_among(plan, body, values)?;
+        values.insert(id, value);
+        Some(())
+    }
+    use TypeKind::{Bool, Number, String};
+    if !matches!(
+        plan.type_(plan.derives[id as usize].ty).kind,
+        Bool | Number | String
+    ) {
+        return None;
+    }
+    let values = &mut *plan.facts.styles.const_values.borrow_mut();
+    if !values.contains_key(&id) {
+        evaluate(plan, id, values)?;
+    }
+    known(values.get(&id)?.clone())
+}
+
 /// Read a derive's evidence without inlining its JavaScript.
 pub(super) fn unfold(
     plan: &Plan,
@@ -654,9 +937,7 @@ pub(super) fn unfold(
     traps: &mut bool,
 ) -> Checked<()> {
     if let Some((id, owner)) = value.lazy_derive {
-        let scope = scope.owner(plan, owner)?;
-        let body = plan.derives[id as usize].body;
-        let mut expanded = lower_checked(plan, body, &scope, None, traps, None)?;
+        let mut expanded = evidence(plan, id, owner, scope, traps)?;
         expanded.js = std::mem::take(&mut value.js);
         expanded.const_literal = value.const_literal;
         expanded
@@ -666,6 +947,72 @@ pub(super) fn unfold(
         *value = expanded;
     }
     Ok(())
+}
+
+/// The lowered body of a derive that this probe has read as a call. Every reader shares it.
+fn evidence(
+    plan: &Plan,
+    id: u32,
+    owner: Option<exact_plan::ArmsId>,
+    scope: &Scope,
+    traps: &mut bool,
+) -> Checked<Entry> {
+    let mut scope = scope.owner(plan, owner)?;
+    let Some(cache) = &scope.unfolded else {
+        return lower_checked(
+            plan,
+            plan.derives[id as usize].body,
+            &scope,
+            None,
+            traps,
+            None,
+        )
+        .map_err(|why| name_derives(plan, [id], why));
+    };
+    let root = (id, scope.shift());
+    if let Some(value) = cache.borrow().get(&root) {
+        return Ok(value.clone());
+    }
+    // Unwrap asks for the alternatives of its operand during lowering.
+    // Resolve those reads first, leaving ordinary condition reads lazy.
+    let mut pending = vec![(root, false)];
+    while let Some((key @ (id, shift), ready)) = pending.pop() {
+        if cache.borrow().contains_key(&key) {
+            continue;
+        }
+        scope.shift = shift;
+        let body = plan.derives[id as usize].body;
+        if !ready && scope.component_def.is_none() && scope.string_choices {
+            let start = pending.len();
+            let ops = crate::plan::decode(plan, body).map_err(|e| format!("{e:?}"))?;
+            for window in ops.windows(3) {
+                if window[0].op != Opcode::LoadDerive
+                    || window[1].op != Opcode::JumpIfNone
+                    || window[2].op != Opcode::Unwrap
+                {
+                    continue;
+                }
+                let next = window[0].args[0] as u32;
+                let d = &plan.derives[next as usize];
+                if !capture_thunk(plan, d) && !is_const_derive(plan, next as usize) {
+                    let child = (next, shift + scope.owner_offset(plan, d.owner)?);
+                    if !cache.borrow().contains_key(&child) {
+                        pending.push((child, false));
+                    }
+                }
+            }
+            if pending.len() != start {
+                pending.push((key, true));
+                pending[start..].reverse();
+                continue;
+            }
+        }
+        let value = lower_checked(plan, body, &scope, None, traps, None)
+            .map_err(|why| name_derives(plan, [id], why))?;
+        cache.borrow_mut().insert(key, value);
+    }
+    let result = cache.borrow()[&root].clone();
+    Ok(result)
 }
 
 /// A style can share the outer test, but each arm still supplies its own CSS.
@@ -695,7 +1042,6 @@ pub(crate) fn finite_lower(
         scope: &'a Scope,
         traps: &'a mut bool,
         choice: Option<&'a mut Option<Box<StyleChoice>>>,
-        unfolded_cache: HashMap<(u32, u32), Entry>,
     }
 
     // Literal sharing marks are removed before publication.
@@ -710,59 +1056,134 @@ pub(crate) fn finite_lower(
         cx: &mut VisitCx<'_, '_>,
         map: &mut impl FnMut(&Value) -> Checked<String>,
     ) -> Checked<String> {
-        let numeric = value.style_type != Some(StyleType::Text) || value.template.is_some();
-        if let Some((condition, yes, no)) = value.choice.as_deref() {
-            // Only the first choice can enclose the whole declaration.
-            let outer = cx.choice.take();
-            let cond_key = condition.key();
-            if let Some(taken) = condition.taken {
-                let chosen = visit(if taken { yes } else { no }, dimension, path, cx, map)?;
-                cx.scope
-                    .spend(condition.printed_len() + printed_len(&chosen))?;
-                return Ok(condition.select(&chosen, &chosen));
-            }
-            if dimension {
-                if let Some(&test) = path.get(cond_key) {
-                    return visit(if test { yes } else { no }, dimension, path, cx, map);
+        // A value arm can be another derive. Keep pending joins off the
+        // call stack, including the path facts that apply to each arm.
+        let mut joins = Vec::new();
+        let mut outer = None;
+        let mut current = Cow::Borrowed(value);
+        'descend: loop {
+            if let Some(pair) = current.choice.clone() {
+                let (condition, yes, no) = &*pair;
+                if joins.is_empty() {
+                    outer = cx.choice.take();
                 }
-                path.insert(cond_key.into(), true);
+                if let Some(taken) = condition.taken {
+                    current = Cow::Owned(if taken { yes } else { no }.clone());
+                } else {
+                    if dimension {
+                        if let Some(&taken) = path.get(condition.key()) {
+                            current = Cow::Owned(if taken { yes } else { no }.clone());
+                            continue;
+                        }
+                        path.insert(condition.key().into(), true);
+                    }
+                    current = Cow::Owned(yes.clone());
+                }
+                joins.push((pair, None::<String>));
+                continue;
             }
-            let yes = visit(yes, dimension, path, cx, map)?;
-            if dimension {
-                path.insert(cond_key.into(), false);
+            if let Some((id, owner)) = current.lazy_derive.filter(|_| {
+                current.value.is_none() && !matches!(current.style_type, Some(StyleType::Enum(_)))
+            }) {
+                let mut body = evidence(cx.plan, id, owner, cx.scope, cx.traps)?;
+                body.option = current.option;
+                current = Cow::Owned(body);
+                continue;
             }
-            let no = visit(no, dimension, path, cx, map)?;
-            if dimension {
-                path.remove(cond_key);
+            let mut result = leaf(&current, dimension, path, cx, map)?;
+            while let Some((pair, first)) = joins.pop() {
+                let (condition, _, no) = &*pair;
+                if condition.taken.is_some() {
+                    cx.scope
+                        .spend(condition.printed_len() + printed_len(&result))?;
+                    result = condition.select(&result, &result);
+                    continue;
+                }
+                let Some(yes) = first else {
+                    if dimension {
+                        path.insert(condition.key().into(), false);
+                    }
+                    current = Cow::Owned(no.clone());
+                    joins.push((pair, Some(result)));
+                    continue 'descend;
+                };
+                if dimension {
+                    path.remove(condition.key());
+                }
+                let no = result;
+                cx.scope
+                    .spend(condition.printed_len() + printed_len(&yes) + printed_len(&no))?;
+                result = condition.select(&yes, &no);
+                if joins.is_empty() && condition.subject.is_none() {
+                    if let Some(slot) = outer.take() {
+                        *slot = Some(Box::new(StyleChoice {
+                            test: condition.js.clone(),
+                            yes,
+                            no,
+                        }));
+                    }
+                }
             }
-            // A cached derive can still double the result at each join.
-            cx.scope
-                .spend(condition.printed_len() + printed_len(&yes) + printed_len(&no))?;
-            let js = condition.select(&yes, &no);
-            if let Some(outer) = outer.filter(|_| condition.subject.is_none()) {
-                *outer = Some(Box::new(StyleChoice {
-                    test: condition.js.clone(),
-                    yes,
-                    no,
-                }));
-            }
-            Ok(js)
-        } else if let Some(value) = &value.value {
+            return Ok(result);
+        }
+    }
+
+    fn leaf(
+        value: &Entry,
+        dimension: bool,
+        path: &mut BTreeMap<String, bool>,
+        cx: &mut VisitCx<'_, '_>,
+        map: &mut impl FnMut(&Value) -> Checked<String>,
+    ) -> Checked<String> {
+        let numeric = value.style_type != Some(StyleType::Text) || value.template.is_some();
+        if let Some(value) = &value.value {
             map(value)
-        } else if let Some((id, owner)) = value.lazy_derive {
-            let owner_scope = cx.scope.owner(cx.plan, owner)?;
-            let cache_key = (id, owner_scope.shift());
-            let unfolded = if let Some(cached) = cx.unfolded_cache.get(&cache_key) {
-                cached.clone()
+        } else if let Some(StyleType::Enum(ty)) = value.style_type {
+            // The type keeps every member, even those that only an external answer can supply.
+            let mut cases = Vec::new();
+            for id in cx.plan.type_(ty).fields.iter() {
+                let name = cx.plan.str(cx.plan.field(id).name);
+                let css = map(&Value::str(name)).map_err(|why| {
+                    if why.starts_with("Style(") {
+                        format!("Invalid enum member {name:?}")
+                    } else {
+                        format!("Invalid enum member {name:?}. {why}")
+                    }
+                })?;
+                cx.scope.spend(name.len() + css.len())?;
+                if !cx.scope.validate_only {
+                    cases.push((name.to_owned(), css));
+                }
+            }
+            let absent = if value.option {
+                format!("if(v===null)return {};", map(&Value::NONE)?)
             } else {
-                let d = &cx.plan.derives[id as usize];
-                let mut u = lower_checked(cx.plan, d.body, &owner_scope, None, cx.traps, None)?;
-                u.option = value.option;
-                cx.unfolded_cache.insert(cache_key, u.clone());
-                u
+                String::new()
             };
-            visit(&unfolded, dimension, path, cx, map)
-        } else if let Some(slot) = value.slot.filter(|_| cx.scope.validate_only) {
+            if cx.scope.validate_only {
+                return Ok(String::new());
+            }
+            // A caller choosing literal members can select the CSS directly.
+            // Keep checking the entire enum above, including unused members.
+            if value.lazy_derive.is_some() {
+                let mut body = value.clone();
+                unfold(cx.plan, &mut body, cx.scope, cx.traps)?;
+                if let Some((_, yes, no)) = body.choice.as_deref() {
+                    if yes.value.is_some() && no.value.is_some() {
+                        return visit(&body, dimension, path, cx, map);
+                    }
+                }
+            }
+            *cx.traps = true;
+            let arms = style_cases(&mut cases);
+            Ok(format!(
+                "(v=>{{{absent}{arms}throw Error('expected an enum member')}})({})",
+                value.js
+            ))
+        } else if let Some(slot) = value
+            .slot
+            .filter(|_| cx.scope.validate_only && (value.option || !value.closed))
+        {
             // No CSS is emitted, so a mutable slot needs only a check of its possible strings.
             let names = crate::option_color::literals(cx.plan, slot)
                 .ok_or("choose between literal strings for this style")?;
@@ -791,7 +1212,7 @@ pub(crate) fn finite_lower(
             .scope
             .swatch
             .as_ref()
-            .filter(|_| !value.from_prop || value.option)
+            .filter(|_| !value.closed || value.option)
         {
             *cx.traps = true;
             let name = crate::projection::styles::css_name(*id);
@@ -815,31 +1236,32 @@ pub(crate) fn finite_lower(
                 })?;
                 colours.push((text, css));
             }
-            // JavaScript compares strings by UTF-16 code unit.
-            if colours.len() > PALETTE_GROUP {
-                colours.sort_unstable_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-            }
-            let arms = colour_cases(&colours);
+            let arms = style_cases(&mut colours);
             Ok(format!(
                 "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {row}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
             ))
         } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
-            if cx.scope.validate_only && value.from_prop {
+            if cx.scope.validate_only && value.closed {
                 for item in items.iter() {
                     map(item)?;
                 }
                 return Ok(String::new());
             }
-            if value.from_prop && items.len() == 1 && !*cx.traps {
+            if value.closed && items.len() == 1 && !*cx.traps {
                 return map(&items[0]);
             }
             let mut arms = String::new();
+            let mut seen = BTreeSet::new();
             for item in items.iter() {
+                if item.as_str().is_some_and(|text| !seen.insert(text)) {
+                    continue;
+                }
                 let key = super::literal(item).ok_or("choose between literal values")?;
-                arms.push_str(&format!("if(v==={key})return {};", map(item)?));
+                let css = map(item)?;
+                cx.scope.spend(key.len() + css.len() + 16)?;
+                arms.push_str(&format!("if(v==={key})return {css};"));
             }
-            cx.scope.spend(arms.len())?;
             Ok(format!("(v=>{{{arms}}})({})", value.js))
         } else {
             Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
@@ -854,16 +1276,16 @@ pub(crate) fn finite_lower(
     scope.lazy_conditions = use_lazy;
     scope.pending_derives = (use_lazy && plan.facts.derive_cache.get()).then(Default::default);
     let mut traps = false;
-    let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
+    let value = lower_checked(plan, code, &scope, None, &mut traps, None)
+        .map_err(|why| name_reads(plan, code, why))?;
     let mut cx = VisitCx {
         plan,
         code,
         scope: &scope,
         traps: &mut traps,
         choice,
-        unfolded_cache: HashMap::new(),
     };
-    let js = if scope.string_choices {
+    let printed = if scope.string_choices {
         let mut checked = BTreeMap::<String, String>::new();
         visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
             let Some(text) = value.as_str() else {
@@ -875,10 +1297,11 @@ pub(crate) fn finite_lower(
             let css = map(value)?;
             checked.insert(text.into(), css.clone());
             Ok(css)
-        })?
+        })
     } else {
-        visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?
+        visit(&value, false, &mut BTreeMap::new(), &mut cx, map)
     };
+    let js = printed.map_err(|why| name_reads(plan, code, why))?;
     if let Some(pending) = scope.pending_derives {
         crate::derive::flush_pending_in_js(plan, &pending, &js)?;
     }
@@ -887,8 +1310,16 @@ pub(crate) fn finite_lower(
 
 const PALETTE_GROUP: usize = 16;
 
-// Search one short group of literal keys. A miss falls through to the hex check.
-fn colour_cases(colours: &[(String, String)]) -> String {
+fn style_cases(cases: &mut [(String, String)]) -> String {
+    // JavaScript compares strings by UTF-16 code unit.
+    if cases.len() > PALETTE_GROUP {
+        cases.sort_unstable_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+    }
+    case_group(cases)
+}
+
+// A miss falls through to the caller's check.
+fn case_group(colours: &[(String, String)]) -> String {
     use crate::resource::{comma, quote};
     if colours.len() < 4 {
         return colours
@@ -903,8 +1334,8 @@ fn colour_cases(colours: &[(String, String)]) -> String {
     }
     let (left, right) = colours.split_at(colours.len() / 2);
     let pivot = quote(&right[0].0);
-    let left = colour_cases(left);
-    let right = colour_cases(right);
+    let left = case_group(left);
+    let right = case_group(right);
     format!("if(typeof v==='string'&&v<{pivot}){{{left}}}else{{{right}}}")
 }
 
@@ -919,14 +1350,19 @@ pub(super) fn lazy_derive_entry(
     option: bool,
 ) -> Checked<Option<Entry>> {
     if !scope.lazy_conditions
-        || !plan.facts.derive_cache.get()
-        || scope.component_def.is_some()
+        || scope.component_def.is_none() && !plan.facts.derive_cache.get()
         || capture_thunk(plan, &plan.derives[id as usize])
     {
         return Ok(None);
     }
     if (scope.string_choices || scope.finite_items) && is_const_derive(plan, id as usize) {
-        return Ok(None);
+        let value = constant_scalar(plan, id);
+        let kind = plan.type_(plan.derives[id as usize].ty).kind;
+        // A number, string or boolean without a value traps, so its reader calls it.
+        if value.is_some() || !matches!(kind, TypeKind::Bool | TypeKind::Number | TypeKind::String)
+        {
+            return Ok(value);
+        }
     }
     let d = &plan.derives[id as usize];
     // A direct Boolean alias retains the condition identity of its source.
@@ -939,6 +1375,23 @@ pub(super) fn lazy_derive_entry(
         )
     {
         return Ok(None);
+    }
+    if scope.component_def.is_some() {
+        let Some(mut call) = super::component_derives::call(plan, id, scope, traps)? else {
+            return Ok(None);
+        };
+        if scope.string_choices {
+            // The call is the same condition as its body written out.
+            let body = evidence(plan, id, d.owner, scope, traps)?;
+            call.condition_key = Some(body.condition_identity().to_owned());
+            call.condition_taken = body.condition_taken.or_else(|| body.literal_bool());
+            call.negates = body.negates.map(|mut positive| {
+                positive.js = format!("!{}", call.js);
+                positive
+            });
+        }
+        call.lazy_derive = Some((id, d.owner));
+        return Ok(Some(call));
     }
     let js = crate::derive::call(plan, id, scope)?;
     *traps |= crate::derive::read_may_refuse(plan, id)

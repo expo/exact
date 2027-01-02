@@ -3,6 +3,7 @@
 //! child placement.
 use super::abs::abs_child_is_simple;
 use super::images::image_child_is_simple;
+use super::line::rises_over_ratio;
 use crate::alignment::cross_offset;
 use crate::distribution::{factor, PhaseShares};
 use crate::geometry::*;
@@ -329,7 +330,7 @@ pub(super) fn leaf_widths(
             return Some((min_w.unwrap_or(ZERO), max_w, h, b));
         }
     }
-    measure_item_leaf(tree, it.node, src, env, [None, known_b], memos)
+    measure_item_leaf(tree, it.node, src, env, [None, known_b], it.edges, memos)
 }
 
 /// [`measure_leaf_cached`] for an item, which can be an image with an automatic size.
@@ -340,10 +341,11 @@ pub(super) fn measure_item_leaf(
     src: &dyn MeasureLeaf,
     env: EnvRevision,
     known: [Option<U>; 2],
+    edges: [U; 2],
     memos: &mut Pages<LeafMemo>,
 ) -> Option<(U, U, U, Option<U>)> {
     measure_leaf_cached(tree, node, src, env, known, memos)
-        .or_else(|| measure_open_image(tree.style(node), src, known))
+        .or_else(|| measure_open_image(tree.style(node), src, known, edges))
 }
 
 /// The content-based minimum of an item whose min-content border box is `border`, without
@@ -362,7 +364,8 @@ pub(super) fn fill_minimum(
     memos: &mut Pages<LeafMemo>,
 ) -> Option<U> {
     let src = tree.leaf_source(it.node).flatten()?;
-    let (min_w, _, _, _) = measure_item_leaf(tree, it.node, src.as_ref(), env, [None; 2], memos)?;
+    let (min_w, _, _, _) =
+        measure_item_leaf(tree, it.node, src.as_ref(), env, [None; 2], it.edges, memos)?;
     it.set_min_deferred(false);
     it.nat_min_w = min_w;
     Some(min_w)
@@ -1005,7 +1008,7 @@ pub(super) fn height_sets_width(
     cold: &ColdContext<'_>,
     item: NodeKey,
 ) -> bool {
-    (m.c_definite[1] || m.c_max[1].is_some())
+    (m.c_inner[1].is_some() || m.c_max[1].is_some())
         && holds_wrapping_column(ctx.tree, ctx.arena, item)
         && (!keeps_content_height(m, ctx, cold)
             || breaks_at_content_height(ctx.tree, ctx.arena, item))
@@ -1140,8 +1143,11 @@ fn child_is_simple<const TEXT: bool>(
             && cs.max_size[1].is_auto()
             && block_has_only_abs_children(tree, cinfo);
         if cinfo.has_leaf
-            || (cs.uses_ratio() && !abs_ratio_ok && !sized_by_ratio(cs))
-            || !(if matches!(cs.display, Display::Flex | Display::Block) {
+            || (cs.uses_ratio()
+                && !abs_ratio_ok
+                && !sized_by_ratio(cs)
+                && !(a == 1 && rises_over_ratio(cs)))
+            || !(if matches!(cs.display, Display::Flex | Display::Block | Display::Grid) {
                 cs.has_no_gutter()
             } else {
                 non_scrolling_overflow(cs)

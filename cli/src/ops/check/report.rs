@@ -3,6 +3,18 @@
 use super::*;
 use crate::ops::{dev, linux, platform_arms, release, windows};
 
+fn android_uses_pack(request: &Request) -> bool {
+    request.args.get("host-pack").is_some_and(Option::is_some)
+        || request.flags.get("export-host-pack") == Some(&true)
+        || (cfg!(windows) && request.verb == "build")
+        || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some_and(|root| {
+            let root = std::path::PathBuf::from(root);
+            !root.join("app-library/sdk/Cargo.toml").is_file()
+                && !exact_toolchain::manifest(&root)
+                    .is_ok_and(|core| core.parts.contains_key("android-builder"))
+        })
+}
+
 pub(super) fn check_report(
     request: &Request,
     target: &str,
@@ -145,7 +157,7 @@ pub(super) fn check_report(
                         coll.map.compiled_app_root(),
                         coll.plan.plan(),
                         true,
-                        false,
+                        android_uses_pack(request),
                     )
                     .and_then(|()| contract::check_android_collection(&coll.plan))
                     .map_err(Into::into),
@@ -343,6 +355,17 @@ pub(super) fn check_report(
                     });
                     findings.push(finding);
                 }
+            }
+        } else if host == "ios" && request.verb == "check" && !release && !is_origin {
+            if let Some((mut warning, bytes)) = map.admitted_manifest().and_then(|(m, bytes)| {
+                fixed_answers(app_dir, &plan, m).map(|warning| (warning, bytes))
+            }) {
+                manifest_file = app_dir.join("app.json");
+                warning.range = contract::Manifest::span_of(bytes, "/rust/module/package")
+                    .and_then(|span| {
+                        locate(&manifest_file, std::str::from_utf8(bytes).ok()?, span)
+                    });
+                findings.push(warning);
             }
         }
         let mut bundles = None;
@@ -770,29 +793,30 @@ pub(super) fn check_report(
             }
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
             let has_app_code = exact_android_tool::app_code::present(app_dir);
-            if has_app_code {
-                let installed_missing_sdk =
-                    std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some_and(|root| {
-                        let root = std::path::PathBuf::from(root);
-                        !root.join("app-library/sdk/Cargo.toml").is_file()
-                            && !exact_toolchain::manifest(&root)
-                                .is_ok_and(|core| core.parts.contains_key("android-builder"))
-                    });
-                let has_pack = pack
-                    || request.flags.get("export-host-pack") == Some(&true)
-                    || installed_missing_sdk
-                    || (cfg!(windows) && request.verb == "build");
+            let root_manifest = app_dir.join("AndroidManifest.xml").is_file();
+            if has_app_code
+                || root_manifest
+                || map
+                    .admitted_manifest()
+                    .is_some_and(|(m, _)| m.json.pointer("/code/kotlin").is_some())
+            {
                 if let Err(message) = exact_android_tool::app_code::check_android(
                     app_dir,
                     &plan,
                     map.collection_source().is_some(),
-                    has_pack,
+                    android_uses_pack(request),
                 ) {
-                    let key = exact_android_tool::app_code::detect_all(app_dir)
-                        .ok()
-                        .and_then(|v| v.into_iter().next())
-                        .map(|(lang, _)| lang.file_name().to_owned())
-                        .unwrap_or_else(|| "app.rs".into());
+                    let key = if message.contains("AndroidManifest.xml") {
+                        "AndroidManifest.xml".into()
+                    } else if !has_app_code {
+                        "app.json".into()
+                    } else {
+                        exact_android_tool::app_code::detect_all(app_dir)
+                            .ok()
+                            .and_then(|v| v.into_iter().next())
+                            .map(|(lang, _)| lang.file_name().to_owned())
+                            .unwrap_or_else(|| "app.rs".into())
+                    };
                     refuse(message, Some(key), None, Default::default());
                 }
             }
@@ -1200,4 +1224,23 @@ fn check_rust_target(host: Option<&str>, has_rust: bool) -> String {
     } else {
         native
     }
+}
+
+fn fixed_answers(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    manifest: &contract::Manifest,
+) -> Option<Diagnostic> {
+    let package = manifest.json.pointer("/rust/module/package")?.as_str()?;
+    if !exact_core_plan::has_app_sources(plan)
+        || !app.join("rust").is_dir()
+        || app.join("app.ts").is_file()
+        || app.join("app.ibc").is_file()
+        || exact_apple_tool::build::app_code::file(app).is_some()
+    {
+        return None;
+    }
+    let calls = exact_core_plan::app_sources(plan).join(", ");
+    let message = format!("iOS ignores the fixed answers for `{package}` in `rust/answers.json`. Use live Rust queries or export {calls} from `app.ts` beside `app.contract`.");
+    Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("rust.module.package"))
 }

@@ -30,6 +30,7 @@ pub(super) struct Origin {
     pub(super) account_images: bool,
     pub(super) account_sources: bool,
     pub(super) account_actor: Vec<String>,
+    pub(super) actor_http: bool,
     pub(super) account_secrets: bool,
     pub(super) account_gestures: bool,
     pub(super) account_modal_panels: bool,
@@ -215,6 +216,12 @@ pub(super) fn select_collection(
         return Err(refusal(source, origin.range, format!("{why} {remedy}")));
     }
     if let Some(account) = account {
+        if let Some(row) = super::native_views::local::calls(&plan.0).find(|row| row.live) {
+            return Err(refusal(source, origin.range, format!(
+                "An iOS account collection cannot read the stream `{}` from `{}`. Use a device collection or remove the stream.",
+                plan.0.str(row.declared), plan.0.str(row.package)
+            )));
+        }
         origin.account = Some(account.record);
         if !incoming && super::native_views::local::has_calls(&plan.0) {
             check_files(&plan.0, plan.1.compiled_app_root())
@@ -382,6 +389,7 @@ impl Origin {
                             account_images: false,
                             account_sources: false,
                             account_actor: Vec::new(),
+                            actor_http: false,
                             account_secrets: false,
                             account_files: false,
                             account_windows: false,

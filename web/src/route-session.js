@@ -26,7 +26,7 @@ function routeOpener(node,event){
   }
   return node;
 }
-/*}else{*//*}shell-travel*//*opened{*/const routeOpened=new WeakSet();/*}else{*//*}opened*/const routeTop=()=>nav.stack.at(-1);/*split-push{*/let routeSplitPush=false;/*}else{*//*}split-push*//*id-queries{*/const routeQ=(u,k)=>{const q=u.indexOf('?');if(q<0)return null;for(const p of u.slice(q+1).split('&')){const i=p.indexOf('=');if(i>=0&&decodeURIComponent(p.slice(0,i))===k)return decodeURIComponent(p.slice(i+1));}return null;};/*}else{*//*}id-queries*/
+/*}else{*//*}shell-travel*//*opened{*/const routeOpened=new WeakSet();/*}else{*//*}opened*//*tabs{*//*reset{*/const routeResets=new WeakSet();/*}else{*//*}reset*//*}else{*//*}tabs*/const routeTop=()=>nav.stack.at(-1);/*split-push{*/let routeSplitPush=false;/*}else{*//*}split-push*//*id-queries{*/const routeQ=(u,k)=>{const q=u.indexOf('?');if(q<0)return null;for(const p of u.slice(q+1).split('&')){const i=p.indexOf('=');if(i>=0&&decodeURIComponent(p.slice(0,i))===k)return decodeURIComponent(p.slice(i+1));}return null;};/*}else{*//*}id-queries*/
 function routeMove(op,live,raw,d,arrival){
   /*project-router{*/return routeNext(op,live,raw,d,arrival,true);
 }
@@ -36,17 +36,39 @@ function routeMove(op,live,raw,d,arrival){
 }/*}else{*//*}router-store*/
 function routeNext(op,live,raw,d,arrival,capture){
   /*}else{*//*}project-router*/
-/*shell-travel{*/  if(op==='go'&&traversing===true&&live===nav&&current().scope===routeScope&&raw===routeDestination()){
+/*shell-travel{*/  if(/*link-moves{*/['go','push','open'].includes(op)/*}else{*/op==='go'/*}link-moves*/&&traversing===true&&live===nav&&current().scope===routeScope&&raw===routeDestination()){
+    /*link-moves{*/if(op==='push')op='go';/*}else{*//*}link-moves*/
     arrival=current().router;
     d??=routeURL(raw);
     raw=d.url;
   }
 /*}else{*//*}shell-travel*//*cover{*/  let cover;
   if(op==='replaceCovered'){
-    [cover,raw]=raw;op='replace';
-    if(!live.stack.slice(0,-1).some(e=>e[0]===cover)){d??=routeURL(raw);return live;}
+    const [visit,url]=raw;
+    /* Commit checks only the top. Check the covered address even for a stale visit. */
+    try{d=routeURL(url);}catch(error){
+      if(!error.reason)throw error;
+      console.error(error);
+      return live;
+    }
+    cover=live.stack.slice(0,-1).findIndex(e=>e[0]===visit);
+    if(cover<0)return live;
+    op='replace';
   }
-  /* The screen on top stays, so nothing leaves it. */
+/*}else{*//*}cover*//*replace{*/  const old=op==='replace'&&live.stack.at(/*cover{*/cover??/*}else{*//*}cover*/-1);
+  if(old&&/*cover{*/!(cover??live.stack.length-1)/*}else{*/live.stack.length===1/*}cover*/){
+    /*root-match{*/const url=d?null:new URL('http://x/'+raw.replace(/^\//,''));
+    if(url)raw=url.pathname+url.search+url.hash;
+    const name=(d||routeURL(url.pathname,false,true)).row.name;
+    /*}else{*/const name=(d??=routeURL(raw)).row.name;
+    /*}root-match*/if(old[1]!==name/*peers{*/
+      &&![old[1],name].every(n=>n===live.tab||routeRows.some(row=>row.name===n&&row.peer&&routeRows[row.parent].name===live.tab))/*}else{*//*}peers*/){
+      console.error('replace cannot change the root route. Use push.');
+      return live;
+    }
+  }
+  /*root-match{*/if(old)d??=routeURL(raw);
+  /*}else{*//*}root-match*//*}else{*//*}replace*//*cover{*/  /* The screen on top stays, so nothing leaves it. */
   if(cover===undefined){
 /*}else{*//*}cover*/  /*guard-reset{*/if(op!=='preview'){/*}else{*//*}guard-reset*/
   /*sheets{*/if(published)sheetShown.add(published.stack.at(-1)[0]);
@@ -67,10 +89,31 @@ function routeNext(op,live,raw,d,arrival,capture){
     /*}else{*//*}cover*/if(index>=0&&stack[index][2]===raw){out.stack=stack.slice(0,index+1);
       /*shell-travel{*/if(d&&d.fragment!==stack[index][5])out.stack[index]=[...stack[index].slice(0,5),d.fragment||''];
       /*}else{*//*}shell-travel*/return out;}
-    if(id!=null&&index<0&&saved.length===stack.length+1&&current().scope===routeScope&&top[2]===raw
+    /*tab-jump{*/const jump=out.tab!==live.tab&&saved.length>stack.length+1;
+    redo: /*}else{*//*}tab-jump*/if(id!=null&&index<0&&/*tab-jump{*/(jump||saved.length===stack.length+1)/*}else{*/saved.length===stack.length+1/*}tab-jump*/&&current().scope===routeScope&&top[2]===raw
       &&stack.every((e,i)=>{const v=saved[i];return v?.[0]===e[0]&&v?.[2]===e[2]/*cover{*/||routeTook(live,v,e)/*}else{*//*}cover*/;})
       /*other-tabs{*/&&!out.tabs.some(([,rows])=>rows.some(visit=>visit[0]===id))/*}else{*//*}other-tabs*/)
-      {d??=routeURL(raw);out.stack=[...stack,mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,d.fragment||'',id)];out.next=Math.max(out.next,id+1);/*owner-kept{*/keptLoad(id);/*}else{*//*}owner-kept*/return out;}
+    {
+      /*tab-jump{*/if(jump){
+        if(!Number.isSafeInteger(arrival.next)||arrival.next>=2**53-1)break redo;
+        const next=Math.max(out.next,arrival.next),ids=new Set([id]),missing=[];
+        for(const [,rows] of out.tabs)for(const [key] of rows)ids.add(key);
+        for(let i=stack.length;i<saved.length-1;i++){
+          const e=/*cover{*/routeSuccessor(live,saved[i])||/*}else{*//*}cover*/saved[i];
+          if(!Array.isArray(e)||typeof e[1]!=='string'||typeof e[2]!=='string'||e[3]!==out.tab
+            ||!Number.isSafeInteger(e[0])||e[0]<0||e[0]>=next||ids.has(e[0]))break redo;
+          ids.add(e[0]);
+          missing.push(e);
+        }
+        out.next=next;
+        /*owner-kept{*/for(const [key] of missing)keptLoad(key);
+        /*}else{*//*}owner-kept*/out.stack=stack.concat(missing);
+      }
+      /*}else{*//*}tab-jump*/d??=routeURL(raw);
+      out.stack=[.../*tab-jump{*/out./*}else{*//*}tab-jump*/stack,mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,d.fragment||'',id)];
+      out.next=Math.max(out.next,id+1);
+      /*owner-kept{*/keptLoad(id);/*}else{*//*}owner-kept*/return out;
+    }
     /*split-push{*/if(id!=null&&index<0&&saved.length===stack.length&&stack.length>1&&current().scope===routeScope&&top[2]===raw
       &&stack.slice(0,-1).every((e,i)=>{const v=saved[i];return v?.[0]===e[0]&&v?.[2]===e[2]/*cover{*/||routeTook(live,v,e)/*}else{*//*}cover*/;})
       /*other-tabs{*/&&!out.tabs.some(([,rows])=>rows.some(visit=>visit[0]===id))/*}else{*//*}other-tabs*/)
@@ -99,16 +142,13 @@ function routeNext(op,live,raw,d,arrival,capture){
     /*tabs{*/chain.reverse();if(op==='open'/*reset{*/||op==='reset'/*}else{*//*}reset*/)out.tab=chain[0].row.name;/*peers{*/if(!d.ctx&&chain[1]?.row.peer)chain.shift();/*}else{*//*}peers*/const previous=out.stack;/*}else{*//*}tabs*/
     out.stack=chain/*tabs{*//*}else{*/.reverse()/*}tabs*/.map(({row,/*visit-params{*/params,/*}else{*//*}visit-params*/url,fragment},i)=>
       /*tabs{*/previous/*}else{*/stack/*}tabs*/[i]?.[2]===url?/*tabs{*/previous/*}else{*/stack/*}tabs*/[i]:mint(row,url/*visit-params{*/,params/*}else{*//*}visit-params*//*tabs{*/,out.tab/*}else{*//*}tabs*/,fragment||''));
-    /*opened{*/if(op==='open')routeOpened.add(out.stack);/*}else{*//*}opened*//*split-push{*/if(op==='open'&&out.stack.length>1&&out.stack.length===/*tabs{*/previous/*}else{*/stack/*}tabs*/.length&&/*tabs{*/previous/*}else{*/stack/*}tabs*/.at(-1)?.[0]!==out.stack.at(-1)?.[0])routeSplitPush=true;/*}else{*//*}split-push*/
+    /*tabs{*//*reset{*/if(op==='reset')routeResets.add(out.stack);/*}else{*//*}reset*//*}else{*//*}tabs*//*opened{*/if(op==='open')routeOpened.add(out.stack);/*}else{*//*}opened*//*split-push{*/if(op==='open'&&out.stack.length>1&&out.stack.length===/*tabs{*/previous/*}else{*/stack/*}tabs*/.length&&/*tabs{*/previous/*}else{*/stack/*}tabs*/.at(-1)?.[0]!==out.stack.at(-1)?.[0])routeSplitPush=true;/*}else{*//*}split-push*/
   }
-  /*replace{*/else if(op==='replace'){
-    const last=/*cover{*/cover!==undefined?stack.slice(0,-1).findIndex(e=>e[0]===cover):/*}else{*//*}cover*/stack.length-1,old=stack[last];
-    /*peers{*/const belongs=row=>row.name===out.tab||row.peer&&routeRows[row.parent].name===out.tab;
-    /*}else{*//*}peers*/if(last===0&&old[1]!==d.row.name/*peers{*/&&!(belongs(d.row)&&belongs(routeRows.find(row=>row.name===old[1])))/*}else{*//*}peers*/)throw Error('replace cannot change the root route');
+  /*replace{*/else if(old){
     const next=mint(d.row,d.url/*visit-params{*/,d.params/*}else{*//*}visit-params*//*tabs{*/,old[3]/*}else{*//*}tabs*/,d.fragment||'',old[0]);
     if(old[1]!==next[1]/*path-params{*/||next[4].some((v,i)=>v!==old[4][i])/*}else{*//*}path-params*//*id-queries{*/||d.row.idQ?.some(([k,def])=>(routeQ(old[2],k)??def)!==(routeQ(d.url,k)??def))/*}else{*//*}id-queries*/)next[0]=out.next++;
 /*cover{*/    if(cover!==undefined&&next[2]===old[2]&&next[5]===old[5])return live;
-/*}else{*//*}cover*/    out.stack=stack.slice();out.stack[last]=next;
+/*}else{*//*}cover*/    out.stack=stack.with(/*cover{*/cover??/*}else{*//*}cover*/-1,next);
 /*cover{*/    if(cover!==undefined){
       const was=out.was||[],ids=new Set((out.tabs?out.tabs.flatMap(t=>t[1]):out.stack).map(e=>e[0]));
       out.was=was.filter(w=>!routeWas(w,old)&&!routeWas(w,next)&&(w[2][0]===old[0]||ids.has(w[2][0])))

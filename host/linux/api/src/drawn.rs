@@ -9,6 +9,8 @@ const EFFECTS: &[StyleId] = &[
     StyleId::BoxShadow,
     StyleId::Filter,
     StyleId::TextShadow,
+    StyleId::TextStrokeWidth,
+    StyleId::TextStrokeColor,
 ];
 const BORDERS: &[StyleId] = &[
     StyleId::BorderStyleTop,
@@ -33,6 +35,6 @@ pub(super) fn draws(p: &Plan, kind: NodeType, control: Option<&str>, b: &Binding
 pub(super) fn refusal(style: StyleId, name: &str) -> Option<String> {
     let is_effect = EFFECTS.contains(&style);
     is_effect.then(|| {
-        format!("Linux does not draw `{name}` on this control. Put it on a box around the control.")
+        format!("Linux does not draw {name} on this control. Put it on a box around the control.")
     })
 }

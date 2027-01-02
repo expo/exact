@@ -49,6 +49,23 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - The symbol inside the button is hidden, because the button already has a name.
 - The status text is always on the page and starts empty. [Announce a result](#announce-a-result) explains why.
 
+When a short list has no visible heading, give the list a name. On iOS, VoiceOver reads “Files” before “First” and “Second”. Leave the rows unnamed so each button speaks once.
+
+```contract
+component App:
+  state selected = ""
+  action choose(name: string):
+    selected = name
+  view:
+    main:
+      column role="list" aria-label="Files":
+        row role="listitem":
+          button "First" press=choose("First")
+        row role="listitem":
+          button "Second" press=choose("Second")
+      text selected role="status"
+```
+
 ## Names, images and headings
 
 - Give an image an `alt`. Use `alt=""` for a decorative one. An image with `aria-hidden=true` or inside a box with `aria-hidden=true` needs neither. Nor does an image inside a named control, such as `button aria-label="Add"`, unless it sets its own `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`).
@@ -177,7 +194,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | `aria-expanded` | Yes | iOS 18 and later | On a button, tree item or combobox | Android 16 and later | Yes | On pressable controls |
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
-| `aria-disabled` | Yes | Yes | No | No | Refused | Refused |
+| `aria-disabled` | Yes | Yes | No | No | Yes | Yes |
 | `aria-current`, `aria-required` | Yes | No | No | No | Refused | Refused |
 | `aria-multiselectable` | Yes | No | No | Yes | Yes | Refused |
 | `aria-readonly` | Yes | No | No | No | Yes | Refused |
@@ -194,9 +211,9 @@ See [State-bound attributes on the web](controls.md#state-bound-attributes-on-th
 
 ### `aria-disabled` does not stop a press
 
-`disabled` stops the press of a button on every host, and a screen reader says that the button is off. `aria-disabled` does not stop a press. On the web, a screen reader says that the button is unavailable, but a click, a tap, Enter or Space still runs the action. On iOS, VoiceOver gets the unavailable state too. On macOS and Android it does nothing to a button. Linux and Windows refuse it.
+`disabled` stops the press of a button on every host, and a screen reader says that the button is off. `aria-disabled` does not stop a press. On the web, a screen reader says that the button is unavailable, but a click, a tap, Enter or Space still runs the action. On iOS, Linux and Windows a screen reader gets the unavailable state too. On macOS and Android it does nothing to a button. On Linux and Windows the state also holds for the controls inside an element that has it.
 
-On the web, Tab still stops at such a button, so a person can hear why it is unavailable. In a group with arrow keys, such as a `tablist` or a `toolbar`, the keys skip it. Check the state in the action, as `book` does here:
+On the web, Linux and Windows, Tab still stops at such a button, so a person can hear why it is unavailable. In a group with arrow keys, such as a `toolbar` or a [`listbox`](controls.md#tabs-and-segmented-choices), the keys skip it. Check the state in the action, as `book` does here:
 
 ```contract
 component App:
@@ -246,6 +263,8 @@ On Android, TalkBack says the place of an item, such as "3 of 60". TalkBack 16 s
 - Android has no way to say that an element is read-only, so `aria-readonly` is silent.
 
 On Linux, an `option` or a `treeitem` without a position also has the number of its row in a virtualized list. In a GTK window, the screen reader gets `aria-multiselectable` and `aria-readonly`. GTK 4.20 and earlier do not pass on the position, the size and the role description. [A window that the app draws itself](platforms/linux.md#run-and-build-the-app) on Wayland passes on all three, and the size only when all the items in one element have the same one.
+
+On Windows, a screen reader gets the level of each `treeitem` and its place among the items of its branch. A `role="group"` starts a level.
 
 Windows refuses the nine attributes. `exact check` warns about each one that a host never passes on: all nine on iOS, the unsupported states and numbers in the table above on macOS, `aria-readonly` on Android, and the row and column numbers on Linux. Put what people need to know there in the `aria-label` of the item, such as "Apple, 3 of 200".
 
@@ -353,16 +372,16 @@ The first answer after launch sets the state without a message, because it holds
 - a `canvas` (on iOS, only one that the app's Rust data crate, `data/Cargo.toml`, draws)
 - a box (on iOS, only one without `press` or `role="separator"`)
 
-On iOS, and on Android in an app with a toolbar, grid or tab list, `focus("id")` also reaches a button, link, checkbox or switch in the active window or sheet. It takes precedence over [automatic keyboard focus recovery](controls.md#toolbars-and-grids). On both hosts, `focus` cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
+On iOS, and on Android in an app with a toolbar, grid, tab list, listbox or tree, `focus("id")` also reaches a button, link, checkbox or switch in the active window or sheet. It takes precedence over [automatic keyboard focus recovery](controls.md#toolbars-and-grids). On both hosts, `focus` cannot send VoiceOver or TalkBack to a heading or a button. To choose where VoiceOver starts in a new window, see [below](#suggest-where-voiceover-starts-in-a-new-window).
 
 The hosts move the screen reader themselves when a screen changes:
 
 - **iOS:** opening a sheet moves VoiceOver into it. When the sheet closes, VoiceOver returns to the opener if it is still available and scrolls its row into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. If folding the phone hides a pane, VoiceOver can still reach any dialog or banner that stays on screen. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
 - **Android:** TalkBack goes to the first item of a new sheet. Each screen remembers where TalkBack was and returns there when you come back.
-- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it. If that control is gone, hidden, disabled or `inert`, Tab goes on from where it was. In a toolbar or grid, its neighbour gets the focus instead.
+- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it. If that control is gone, hidden, disabled or `inert`, Tab goes on from where it was. If it was in a toolbar or grid, or was a radio button in a `radiogroup`, an `option` in a `listbox` or a `treeitem` in a `tree`, an available neighbour gets the focus instead when Exact supplies the group's keys.
 - **Web:** the browser handles dialogs and popovers.
 
-`tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts `tabindex` without effect.
+`tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. Linux and Windows require it on a spinbutton with `aria-valuenow`, `aria-valuemin`, `aria-valuemax` or `aria-valuetext`. On other elements, Android accepts `tabindex` without effect.
 
 On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
 
@@ -390,11 +409,19 @@ component App:
       button "Help"
 ```
 
-Tab goes to "Name", "Address", "Card", "Expiry date", "Send" and "Help". "Send" hides itself and loses the focus, and the next Tab goes to "Help". The same happens when the focused control leaves the page or is turned off. In a toolbar or grid, its neighbour gets the focus instead. An `iframe` takes its place in this order too: Tab goes through the links and fields of its page, and then to the control after it.
+Tab goes to "Name", "Address", "Card", "Expiry date", "Send" and "Help". "Send" hides itself and loses the focus, and the next Tab goes to "Help". The same happens when the focused control leaves the page or is turned off. If that control is in a toolbar or grid, or is a radio button in a `radiogroup`, an `option` in a `listbox` or a `treeitem` in a `tree`, an available neighbour gets the focus instead. An `iframe` takes its place in this order too: Tab goes through the links and fields of its page, and then to the control after it.
 
 On Windows, `tabindex` lets an element take focus from a click, `focus("id")` or a screen reader. Tab visits positive values first, from lowest to highest. It then visits elements with `tabindex=0` and controls without `tabindex` together in page order. Tab skips negative values. Give a `scroll` or a list `tabindex=0` to scroll it with the arrow keys while it has focus.
 
-On Windows, the members of a [toolbar or grid](controls.md#toolbars-and-grids) and the radio buttons in a [`radiogroup`](controls.md#tabs-and-segmented-choices) share one Tab stop per group. The members’ own `tabindex` values apply only if you handle `keydown` on the group or on an element inside it other than a text field.
+On Windows, the members of each of these groups share one Tab stop:
+
+- the members of a [toolbar or grid](controls.md#toolbars-and-grids)
+- the radio buttons in a [`radiogroup`](controls.md#tabs-and-segmented-choices)
+- the buttons, links, checkboxes, switches and pressable elements with `role="option"` in a [`listbox`](controls.md#tabs-and-segmented-choices), or with `role="treeitem"` in a `tree`
+
+In all of these groups, the members’ own `tabindex` values apply if you handle `keydown` or `keycapture` on the group or on an element inside it. An action on a text field does not count, and neither does one in a nested toolbar, grid, listbox, tree, tab list, radio group, menu or dialog.
+
+In a `listbox` or `tree`, the members’ own values also apply if the group has `aria-activedescendant`, if another element names the group in `aria-controls`, or if every one of those items has a negative `tabindex`. Whenever the members’ own values apply, your app supplies the arrow keys.
 
 `exact check windows` refuses `tabindex` on a hint opened by `interestfor` or anything inside it. It also refuses it on a box, text or picture inside a button, link or element with `press`. An `option` cannot take it either: put it on the `select` or `input`. A `text` inside another `text` needs a `press` or a nonempty `href` to take focus.
 
@@ -415,7 +442,7 @@ A link inside a paragraph is a stop too, and the focus ring follows the link's w
 
 On Android, Tab reaches text fields, buttons, links and other controls, and each `canvas` or `view` that takes keys, in reading order. It passes by a link inside a paragraph.
 
-On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids) is one stop for the pressable controls in the toolbar, in the cells of the grid's rows, or with `role="tab"` in the tab list. The arrow keys move between them. A `keydown`, `keycapture` or `keyup` action on the group turns this off: each control keeps its own stop, and your action supplies the arrow keys. So does one on another element inside the group, except a text field or an element in a nested group.
+On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids), listbox and tree is one stop for the pressable controls in the toolbar, in the cells of the grid's rows, or with the role `tab`, `option` or `treeitem` in the others. The arrow keys move between them. A `keydown`, `keycapture` or `keyup` action on the group turns this off: each control keeps its own stop, and your action supplies the arrow keys. So does one on another element inside the group, except a text field or an element in a nested group.
 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`, and in [a `listbox` of `option` elements or a `tree` of `treeitem` elements](controls.md#tabs-and-segmented-choices). It leaves the focus to you in the groups whose keys that section asks you to write, and in a listbox or tree where the group or an element inside it has a `keydown`, `keycapture` or `keyup` action. Such an action on a text field or in a nested group does not count.
 
@@ -831,7 +858,7 @@ This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows
 
 - VoiceOver and TalkBack read "Boxes, 2 boxes". Swiping up or down on iOS and Android, and increasing or decreasing the value on macOS, sends `ArrowUp` or `ArrowDown` to the `keydown` action. A keyboard sends the same keys once the count has focus. On Android, a tap on the count gives it the focus.
 - On Linux and Windows a screen reader gets the value, its limits and its text, and is told when `aria-valuenow` changes. When assistive technology sets another value, the host sends `ArrowUp` or `ArrowDown` until `aria-valuenow` reaches or passes it. It stops early when a key does not bring the value closer, when the action disables, hides or covers the element, or after 100 keys. Change `aria-valuenow` in the `keydown` action itself, not after a request.
-- Every host but the web needs `tabindex` and `keydown` on the element, and no `press`. iOS and macOS refuse any other spinbutton. Linux and Windows refuse `aria-valuenow`, `aria-valuemin`, `aria-valuemax` and `aria-valuetext` on any other element. Without `aria-valuetext`, they read `aria-valuenow`.
+- Give the element `tabindex` and `keydown`, and no `press`. iOS and macOS refuse any other spinbutton, and TalkBack cannot adjust one. Linux and Windows refuse `aria-valuenow`, `aria-valuemin`, `aria-valuemax` and `aria-valuetext` on any other element. Without `aria-valuetext`, they read `aria-valuenow`.
 - With both `aria-valuemin` and `aria-valuemax`, TalkBack sends no key past either end. Leave one of them out if your value starts again at the other end.
 - VoiceOver and TalkBack do not enter a spinbutton. Put its buttons beside it, not inside.
 - For a slider, use `input type="range"`. iOS and macOS refuse `role="slider"` on an element of your own.

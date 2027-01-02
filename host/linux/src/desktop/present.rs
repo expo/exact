@@ -37,6 +37,9 @@ impl WindowState {
             }
             None => (),
         }
+        let ink = frame.palette.canvas_text();
+        self.page_ink
+            .apply(&self.fixed, format!("color: #{ink:08x};"));
         if frame.watch_focus {
             native::hover::follow_focus(self.window.upcast_ref());
         }
@@ -75,7 +78,8 @@ impl WindowState {
             } else {
                 card.remove_css_class("alert")
             }
-            let css = modal.material.map_or_else(String::new, |colour| format!(
+            let plain = || modal.palette.surface().unwrap_or_default();
+            let css = modal.material.map_or_else(plain, |colour| format!(
                 "background: linear-gradient(#{colour:08x}, #ffffff44), #fafafaf9; border-radius: {}px; box-shadow: 0 12px 36px #13192738;",
                 modal.radius
             ));
@@ -158,6 +162,10 @@ impl WindowState {
         let replacements = focused
             .filter(|_| recover && !modal_changed)
             .and_then(|t| recovery::replacements(&old, t, &controls));
+        let on = frame.aim.iter().find_map(|(node, aim)| match aim {
+            crate::host::Aimed::TabOn(back) => Some((*node, *back)),
+            _ => None,
+        });
         let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
@@ -503,11 +511,19 @@ impl WindowState {
         // A new dialog gives the focus to its first control that can take it, or takes it itself.
         let first = stops.filter(|_| focus.is_none()).map(|stops| {
             let mut stops = stops.iter().filter_map(|target| {
-                let widget = &self.widgets.get(target)?.widget;
+                let own = self.widgets.get(target).map(|n| n.widget.clone());
+                let (at, shown, widget) = match own {
+                    Some(widget) => (*target, widget.clone(), widget),
+                    None => {
+                        let word = native::aim::shown_word(&self.widgets, *target)?;
+                        let text = word.parent()?;
+                        (native::target(&text)?, text, word)
+                    }
+                };
                 // `can-focus` does not tell of a label that is hidden.
                 let motion = self.motion.as_ref();
-                let hides = motion.is_some_and(|m| m.hides(*target, widget));
-                native::stop(widget).filter(|_| !hides)
+                let hides = motion.is_some_and(|m| m.hides(at, &shown));
+                native::stop(&widget).filter(|_| !hides)
             });
             stops.next()
         });
@@ -559,6 +575,9 @@ impl WindowState {
         self.groups
             .groups
             .settle_places(&self.window, left, closed, recover);
+        if let Some((group, back)) = on {
+            self.groups.groups.tab_on(&self.window, group, back);
+        }
         #[cfg(feature = "reader")]
         for (node, ask) in frame.asks {
             let mut shown = self.widgets.iter_mut();
@@ -606,6 +625,8 @@ impl WindowState {
         #[cfg(feature = "custom-sidebar")]
         if let Some(sidebar) = &self.sidebar {
             sidebar.scroll.set_visible(frame.has_sidebar);
+            let face = frame.palette.surface().unwrap_or_default();
+            sidebar.face.borrow_mut().apply(&sidebar.scroll, face);
             sidebar
                 .ground
                 .set_size_request(sidebar::MIN_WIDTH, sidebar_height);

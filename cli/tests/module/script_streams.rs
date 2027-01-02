@@ -471,6 +471,7 @@ export async function* single() {
     }
     fs::write(dir.path().join("app.contract"), with_notes(page)).unwrap();
     passes(dir.path(), suite);
+    passes_on(dir.path(), suite, Some("macos"));
 }
 
 fn with_notes(page: &str) -> String {
@@ -497,7 +498,9 @@ fn block(text: &str, language: &str) -> String {
 fn the_workspace_example_runs_with_test_events_and_no_native_provider() {
     let guide = include_str!("../../../docs/site/pages/typescript.md");
     let section = guide.split_once("## Wait for a promise\n").unwrap().1;
-    let example = section.split("\n## ").next().unwrap();
+    let section = section.split("\n## ").next().unwrap();
+    // The example starts at its `app.json`, below a shorter one about presses.
+    let example = &section[section.find("```json\n").unwrap()..];
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::create_dir_all(app.join("modules/workspace")).unwrap();
@@ -563,14 +566,24 @@ fn the_guides_examples_pass() {
     let collection = with_notes(&page);
     let collected = app(&collection, &script, &module);
     passes(collected.path(), &suite);
+    for target in ["ios", "macos"] {
+        passes_on(collected.path(), &suite, Some(target));
+    }
 
     let rows = section("Follow a stream in each row");
     let keyed = app(&block(rows, "contract"), &script, &module);
     passes(keyed.path(), &block(rows, "contract-test"));
 
     let pages = rows.split_once("**Keep each page live.**").unwrap().1;
-    let paged = app(&block(pages, "contract"), &block(pages, "ts"), &module);
-    passes(paged.path(), &block(pages, "contract-test"));
+    let snapshot = pages
+        .split_once("**Save a snapshot in a device collection.**")
+        .unwrap()
+        .1;
+    let script = block(pages, "ts");
+    for example in [pages, snapshot] {
+        let paged = app(&block(example, "contract"), &script, &module);
+        passes(paged.path(), &block(example, "contract-test"));
+    }
 }
 
 #[test]
@@ -878,4 +891,45 @@ export async function* received(room: string) {
         failed[0][0].contains("Only a resource can show each value"),
         "{failed:?}"
     );
+}
+
+#[test]
+fn every_function_beside_a_stream_reads_the_date_of_the_test() {
+    let page = r#"component App:
+  resource seen = dated() as shape string else empty()
+  mutation plain as shape string
+  action look:
+    send plain = stamp()
+  view:
+    column:
+      text seen testId="seen"
+      text (plain ?? "") testId="plain"
+      button "Look" press=look testId="look"
+"#;
+    let script = r#"import { packets } from "local/link";
+
+export const grants = `clock`;
+
+export function stamp(): string {
+  return `${Date.now()} ${new Date().getHours()}`;
+}
+
+export async function* dated() {
+  for await (const _ of packets({ room: "birds" })) yield stamp();
+}
+"#;
+    let dir = app(page, script, MODULE);
+    let suite = r#"test "The date at each packet":
+  epoch "2026-03-08T06:59:59Z"
+  time-zone "America/New_York"
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 1000 {"room":"birds","body":"AQ=="}]
+  tap "look"
+  expect text "plain" == "1772953199000 1"
+  expect text "seen" == "1772953199000 1"
+  clock +1500
+  expect text "seen" == "1772953200000 3"
+  tap "look"
+  expect text "plain" == "1772953200500 3"
+"#;
+    passes(dir.path(), suite);
 }

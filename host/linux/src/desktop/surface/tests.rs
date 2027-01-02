@@ -5,6 +5,9 @@ use super::super::{appearance, Background};
 use super::*;
 use crate::desktop::wait_tests::wait;
 
+#[cfg(feature = "surface-models")]
+mod models;
+
 const DIALS: &str = r#"type Note = { id: string, title: string }
 type Seen = { level: number }
 collection notes: Note key id origin:
@@ -89,7 +92,7 @@ impl Window<'_> {
     }
     fn says(&self, (key, name): &(Key, String), said: Said) {
         let name = name.as_str().into();
-        let event = Box::new(Event {
+        let event = Box::new(Event::Said {
             key: *key,
             name,
             said,
@@ -118,6 +121,8 @@ impl Window<'_> {
             Pass::Close(key) => format!("close {key:?}"),
             Pass::Args(key, _) => format!("args {key:?}"),
             Pass::Text(name, text) => format!("{name} {text}"),
+            #[cfg(feature = "surface-models")]
+            Pass::Model(key, _) => format!("model {key:?}"),
         });
         words.collect()
     }
@@ -204,6 +209,35 @@ fn seeded_canvases_beside_a_collection_live_apart_from_its_rows() {
         assert_eq!(window.heard(), ["left again"]);
         assert_ne!(window.canvases()[0].0, left.0);
     });
+}
+
+/// Two windows of a launch share the save of a game.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_canvas_waits_for_the_one_that_left_another_window() {
+    let closing = Closing::default();
+    let [first, second] = [(); 2].map(|()| {
+        let mut app = App::default();
+        app.closing = closing.clone();
+        app
+    });
+    let packet = Packet {
+        name: "arena".into(),
+        args: Vec::new(),
+        pans: 0,
+        holds: false,
+        clips: false,
+    };
+    let (_ends, ended) = channel();
+    let key = Key::default();
+    let live = first.open(key, &packet, &channel().0, false);
+    live.ended.replace(Some(ended));
+    first.live.borrow_mut().push(live);
+    first.pass(vec![Pass::Close(key)]);
+    assert_eq!(second.before("attic").len(), 0);
+    assert_eq!(second.before("arena").len(), 1);
+    // Nothing waits twice, and the list does not grow with each canvas that comes and goes.
+    assert!(closing.borrow().is_empty());
 }
 
 const CUES: &str = r#"type Note = { id: string }
@@ -634,5 +668,39 @@ fn seeded_a_canvas_hears_a_state_and_its_scheme_together() {
             panic!("the surface heard {:?}", window.heard())
         };
         assert_eq!((*key, colour(args)), (left.0, 0x1e2f41ff));
+    });
+}
+
+#[test]
+fn a_game_beside_a_collection_hears_that_there_is_no_sensor() {
+    let root = tempfile::tempdir().unwrap();
+    let app = r#"{"app":{"id":"com.exact.shaken","name":"Shaken"},"worlds":{"arena":"my-game"}}"#;
+    std::fs::write(root.path().join("app.json"), app).unwrap();
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  mutation answer as shape string
+  action ask:
+    send answer = requestPermission("accelerometer", "arena")
+  view:
+    column:
+      canvas surface=arena() width=100 height=40
+      button "Shake" press=ask
+      text `Sensor ${answer ?? "unasked"}`
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          text note.id height=48
+"#;
+    device(root.path(), source, Default::default(), |input, pages| {
+        let mut window = Window {
+            input,
+            pages,
+            page: Frame::default(),
+            passed: Vec::new(),
+        };
+        window.shows("Sensor unasked");
+        window.press("Shake");
+        window.shows("Sensor unavailable");
     });
 }

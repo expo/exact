@@ -30,7 +30,7 @@ use fixtures::{IMPORTED, SINGLE, STACK};
 #[test]
 fn the_activation_range_must_include_both_script_boundaries() {
     let html = format!("{}'é'{}", crate::expr::SCRIPT_START, super::SCRIPT_END);
-    let read = |range| super::activation_body(html.as_bytes(), range, "index.html");
+    let read = |range| super::activation_body(html.as_bytes(), range, None, "index.html");
     assert_eq!(read(0..html.len()).unwrap(), "'é'");
     for range in [1..html.len(), 0..html.len() - 1, 0..html.len() + 1] {
         assert!(read(range).unwrap_err().contains("index.html"));
@@ -362,22 +362,29 @@ fn site(temp: &tempfile::TempDir) -> PathBuf {
 
 #[test]
 fn boot_samples_only_opening_field_types() {
-    let boot = |markup| {
-        let drawings = super::Pressed::default();
-        super::boot(
+    let recorder = |markup, click| {
+        let mut cold = super::ColdControls::default();
+        cold.module_controls.click = click;
+        let (recorder, boot) = super::boot(
             "runtime",
             &[("home", "home")],
             Default::default(),
-            drawings,
             Default::default(),
+            cold,
             markup,
             false,
             None,
-        )
+        );
+        assert!(!boot.contains("addEventListener('click'"));
+        recorder
     };
-    assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
-    assert!(boot(b"<input><input>").contains("querySelectorAll('input:not([type=file])')"));
-    assert!(boot(b"<textarea></textarea><select>").contains("querySelectorAll('select,textarea')"));
+    assert!(recorder(b"<input>", false).is_empty());
+    assert!(!recorder(b"<p>text</p>", true).contains("querySelectorAll"));
+    assert!(
+        recorder(b"<input><input>", true).contains("querySelectorAll('input:not([type=file])')")
+    );
+    assert!(recorder(b"<textarea></textarea><select>", true)
+        .contains("querySelectorAll('select,textarea')"));
 }
 
 /// Each app's documents share authenticated modules, and each route whose view is worth a
@@ -414,8 +421,10 @@ fn routed_data_apps_share_authenticated_modules() {
             }
             for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
                 let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
-                let boot = inline_scripts(&html).last().unwrap().1;
-                assert_eq!(boot.contains("querySelectorAll"), fields, "{file}");
+                let samples = inline_scripts(&html).iter().any(|(_, body)| {
+                    body.contains("d.values=") && body.contains("querySelectorAll")
+                });
+                assert_eq!(samples, fields, "{file}");
             }
         }
         assert!(
@@ -689,6 +698,27 @@ fn local_routes(shell: bool, rows: usize) -> tempfile::TempDir {
 }
 
 #[test]
+fn documents_sort_the_same_presses_and_wrap_the_same_script_once() {
+    let app = local_routes(false, 20);
+    let options = crate::tests::options(app.path(), &app.path().join("site"));
+    let mut census = Census::default();
+    std::rc::Rc::get_mut(&mut census.publication_work)
+        .unwrap()
+        .available_threads = Some(1);
+    let prepared = crate::prepare_recorded(&options, &mut census).unwrap();
+    let work = &census.publication_work;
+    assert_eq!(
+        prepared
+            .files
+            .keys()
+            .filter(|file| file.ends_with(".html") && *file != "404.html")
+            .count(),
+        8
+    );
+    assert_eq!((work.press_sorts.get(), work.route_modules.get()), (1, 1));
+}
+
+#[test]
 fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
     let app = local_routes(false, 20);
     let (cold, modules) = cold_home(app.path().to_str().unwrap(), Default::default());
@@ -705,7 +735,7 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
 #[test]
 fn shared_calls_keep_their_receiver_and_live_writes() {
     let start = "export default function(r){let n=0;function read(){return [this,n,r]}n++;return {read,value:read()}}";
-    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
     let (library, routes) = super::super::data_library::share(&modules, &[], true, None)
         .unwrap()
         .unwrap();
@@ -716,7 +746,7 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
 #[test]
 fn a_table_moves_after_the_constants_it_names() {
     let start = "export default function(r){const read=v=>v;const key=Symbol(),rows=[{decode:read,at:[read]}];return rows}";
-    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
     let (library, routes) = super::super::data_library::share(&modules, &[], true, None)
         .unwrap()
         .unwrap();
@@ -752,7 +782,7 @@ fn a_table_moves_after_the_constants_it_names() {
 #[test]
 fn moved_functions_leave_no_empty_lines() {
     let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
-    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
     let (_, routes) = super::super::data_library::share(&modules, &[], true, None)
         .unwrap()
         .unwrap();

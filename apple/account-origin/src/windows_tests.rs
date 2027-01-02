@@ -1008,3 +1008,194 @@ fn window_records_after_an_unavailable_keychain() {
     assert_ne!(app.views[&A], outside, "replace the waiting view");
     assert!(!app.waiting_for_login());
 }
+
+#[cfg(exact_app_library)]
+fn wait_for_library(app: &mut App, mut ready: impl FnMut(&mut App) -> bool) {
+    let deadline = Instant::now() + BOUND;
+    loop {
+        let seen = app.signal.count();
+        app.turn();
+        if ready(app) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the library did not answer");
+        app.signal.after(seen, deadline);
+    }
+}
+
+#[cfg(exact_app_library)]
+#[test]
+fn compiled_replies_follow_their_window_and_login() {
+    use exact_app::__private::{Answer, Answering, App as Library, RawTable, Value};
+    use exact_app::abi;
+
+    #[derive(Default)]
+    struct Echo;
+    impl Library for Echo {
+        fn call(
+            self: std::rc::Rc<Self>,
+            _: &str,
+            mut args: Vec<Value>,
+            _: Vec<RawTable>,
+        ) -> Answering {
+            Box::pin(async move {
+                let value = args.pop().unwrap();
+                Ok(Answer::Value(if value == Value::Text("wrong".into()) {
+                    Value::Number(3.)
+                } else {
+                    value
+                }))
+            })
+        }
+    }
+
+    extern "C" fn echo(_: *const abi::Platform) -> *const abi::Library {
+        Box::leak(Box::new(exact_app::__private::library::<Echo>(
+            exact_app::__private::exports(&["echo"]),
+            &[],
+        )))
+    }
+
+    let world = World::local().with(true, &[
+        ("  action typeDraft", r#"  resource caption = echo(draftText) when draftText != "" as shape string else empty()
+"#),
+        ("        button \"Sign out\"", "        text caption\n"),
+    ]);
+    let mut app = App::launch(&world);
+    let libraries = crate::app_code::AppLibraries::linked(&[echo], "");
+    unsafe { app.origin.libraries.install(&libraries).unwrap() };
+    let mut late = Vec::new();
+    for account in support::ACCOUNTS {
+        app.carrier.pick(account);
+        app.press(A, "sign-in");
+        let captions = [A, B].map(|id| format!("{account}-{id}"));
+        for (id, caption) in [A, B].into_iter().zip(&captions) {
+            post(app.engine(id), "draft", Some(caption));
+        }
+        app.turn();
+        let mut replies = Vec::new();
+        let deadline = Instant::now() + BOUND;
+        while replies.len() < 2 {
+            let seen = app.signal.count();
+            replies.extend(app.origin.libraries.answers());
+            if replies.len() < 2 {
+                assert!(Instant::now() < deadline, "only {} replies", replies.len());
+                app.signal.after(seen, deadline);
+            }
+        }
+        assert_eq!(replies.len(), 2);
+        if account == support::ACCOUNTS[0] {
+            late = replies;
+            app.press(B, "sign-out");
+            continue;
+        }
+        let door = app.origin.door.as_mut().unwrap();
+        for (cap, reply) in late.drain(..) {
+            assert_eq!(door.deliver(&cap, reply), Verdict::StaleGeneration);
+        }
+        for (cap, reply) in replies.into_iter().rev() {
+            assert_eq!(door.deliver(&cap, reply), Verdict::Accepted);
+        }
+        for (id, caption) in [A, B].into_iter().zip(&captions) {
+            assert_eq!(
+                app.engine(id).resource("caption").unwrap().as_str(),
+                Some(caption.as_str())
+            );
+        }
+    }
+    let stale = app.origin.stale();
+    post(app.engine(A), "draft", Some("wrong"));
+    wait_for_library(&mut app, |app| app.origin.libraries.active() == 0);
+    assert!(app
+        .engine(A)
+        .failed_resources()
+        .iter()
+        .any(|(name, _)| name == "caption"));
+    assert_eq!(app.origin.stale(), stale);
+}
+
+#[cfg(all(exact_app_library, exact_app_streams))]
+#[path = "stream_tests.rs"]
+mod streams;
+
+#[cfg(exact_app_library)]
+#[test]
+fn compiled_calls_retire_with_their_window_or_ticket() {
+    use exact_app::__private::{Answer, Answering, App as Library, RawTable, Value};
+    use exact_app::abi;
+
+    #[derive(Default)]
+    struct Held {
+        started: std::cell::Cell<u32>,
+        pending: std::rc::Rc<()>,
+    }
+    impl Library for Held {
+        fn call(self: std::rc::Rc<Self>, _: &str, args: Vec<Value>, _: Vec<RawTable>) -> Answering {
+            self.started.set(self.started.get() + 1);
+            Box::pin(async move {
+                if matches!(&args[0], Value::Text(s) if s == "wait") {
+                    let _held = self.pending.clone();
+                    return std::future::pending().await;
+                }
+                let pending = std::rc::Rc::strong_count(&self.pending) - 1;
+                let counts = format!("{} started, {pending} pending", self.started.get());
+                Ok(Answer::Value(Value::Text(counts)))
+            })
+        }
+    }
+    extern "C" fn held(_: *const abi::Platform) -> *const abi::Library {
+        Box::leak(Box::new(exact_app::__private::library::<Held>(
+            exact_app::__private::exports(&["caption"]),
+            &[],
+        )))
+    }
+
+    let world = World::local().with(true, &[
+        ("  action typeDraft", r#"  resource preview = caption(draftText) when draftText != "" as shape string else empty()
+"#),
+        ("        button \"Sign out\"", "        text preview\n"),
+    ]);
+    let mut app = App::launch(&world);
+    let ready = Arc::new(Signal::default());
+    let signal = ready.clone();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || signal.ring());
+    app.origin.libraries = crate::app_code::Libraries::new(wake.clone());
+    let libraries = crate::app_code::AppLibraries::linked(&[held], "");
+    unsafe { app.origin.libraries.install(&libraries).unwrap() };
+    app.carrier.pick("acct-a");
+    app.press(A, "sign-in");
+    post(app.engine(A), "draft", Some("wait"));
+    post(app.engine(A), "draft", Some(""));
+    app.turn();
+    assert_eq!(app.origin.libraries.active(), 0);
+
+    for id in [A, B] {
+        post(app.engine(id), "draft", Some("wait"));
+    }
+    app.turn();
+    assert_eq!(app.origin.libraries.active(), 2);
+    app.close(A);
+    assert_eq!(app.origin.libraries.active(), 1);
+    post(app.engine(B), "draft", Some(""));
+    app.turn();
+    assert_eq!(app.origin.libraries.active(), 0);
+
+    let reply = |app: &mut App, draft| {
+        let seen = ready.count();
+        post(app.engine(B), "draft", Some(draft));
+        app.turn();
+        ready.after(seen, Instant::now() + Duration::from_secs(10));
+        assert!(ready.count() > seen);
+    };
+    reply(&mut app, "probe");
+    app.turn();
+    assert_eq!(
+        app.engine(B).resource("preview").unwrap().as_str(),
+        Some("3 started, 0 pending")
+    );
+
+    reply(&mut app, "answer");
+    let stale = app.origin.stale();
+    app.close(B);
+    assert_eq!(app.origin.stale(), stale + 1);
+}

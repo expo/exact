@@ -26,7 +26,7 @@ pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` doe
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. Remove `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
 
 /// Whether an app hears a pointer event, or takes its record on `hover`.
 pub(super) fn takes_pointers(plan: &Plan) -> bool {
@@ -47,7 +47,7 @@ pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     })
 }
 
-pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates, server regions or a game. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
+pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";
 
 /// Whether an action hears what is selected in a paragraph, or clears it.
 pub(super) fn text_selection(plan: &Plan) -> bool {
@@ -63,7 +63,7 @@ pub const DECORATIONS: &str = "+decorations";
 
 pub const DECORATIONS_REPAIR: &str = "This presenter was built without `decorations`. Install it again with the `field-decorations` Cargo feature.";
 
-pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
 
 /// Ends the protocol of a presenter that links status items.
 pub const TRAY: &str = "+tray";
@@ -71,6 +71,8 @@ pub const TRAY: &str = "+tray";
 pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
 
 pub const OPEN_REPAIR: &str = "This Linux window cannot run `openURL`. Where it takes links, put the address in `href`, which opens in the browser.";
+
+pub const OPEN_REPLY_REPAIR: &str = "Linux cannot report the result of `openURL(url, id)`. Use `openURL(url)` to open the address without a reply.";
 
 /// Ends the protocol of a presenter that runs `openURL`.
 pub const LINKS: &str = "+links";
@@ -106,10 +108,37 @@ pub const CONTEXT: &str = "+context";
 
 pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus and popover panels. Install it again with the `context-menus` Cargo feature.";
 
+/// Ends the protocol of a presenter that keeps the client of `dataActor` beside signed updates or
+/// a document store.
+pub const CLIENT: &str = "+client";
+
+pub const CLIENT_REPAIR: &str = "This presenter was built without the client of `dataActor`. Install it again with the `script-actor` Cargo feature.";
+
+impl App {
+    /// An error if `dataActor` needs a client and the presenter has none `_linked`.
+    pub fn check_client(&self, _linked: bool) -> Result<(), String> {
+        #[cfg(feature = "data-actor")]
+        if !_linked && !self.data_actor.is_empty() {
+            return Err(CLIENT_REPAIR.into());
+        }
+        Ok(())
+    }
+}
+
+/// Ends the protocol of a presenter that drags beside live queries or the client of `dataActor`.
+pub const TRANSFERS: &str = "+transfers";
+
+pub const TRANSFERS_REPAIR: &str = "This presenter was built without drag and drop. Install it again with the `transfers` Cargo feature.";
+
 /// Ends the protocol of a presenter that opens and closes popovers from actions.
 pub const POPOVERS: &str = "+popovers";
 
 pub const POPOVERS_REPAIR: &str = "This presenter was built without `showPopover`, `hidePopover`, `togglePopover`, `toggle` and a `popovertargetaction` other than `\"hide\"`. Install it again with the `popover-commands` Cargo feature.";
+
+/// Ends the protocol of a presenter whose windows share a collection.
+pub const COLLECTION_WINDOWS: &str = "+windows";
+
+pub const COLLECTION_WINDOWS_REPAIR: &str = "This presenter was built without support for multiple windows over a collection. Install it again with the `collection-windows` Cargo feature.";
 
 /// Ends the protocol of a presenter that links the pane of an `aside`.
 pub const SIDEBAR: &str = "+sidebar";
@@ -229,6 +258,7 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
         "command.openURL" => Some(OPEN_REPAIR),
+        "command.openURL.reply" => Some(OPEN_REPLY_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         super::videos::CONTROLS => Some(super::videos::CONTROLS_REPAIR),
         _ => None,
@@ -237,12 +267,6 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
         advice.push_str(hint.trim_end_matches('.'));
     }
     format!("{advice}.")
-}
-
-#[derive(Default)]
-pub(super) struct Commands {
-    pub editor: bool,
-    pub open_window: bool,
 }
 
 pub(super) fn shows_picker(plan: &Plan) -> bool {
@@ -257,17 +281,12 @@ pub(super) fn editor_answers(plan: &Plan) -> bool {
         })
 }
 
-pub(super) fn commands(plan: &Plan) -> Commands {
-    let mut found = Commands {
-        editor: exact_core_plan::uses_range_frame(plan),
-        ..Default::default()
-    };
-    exact_core_plan::any_command(plan, |name, _| {
-        found.editor |= exact_core_plan::text_method(name).is_some();
-        found.open_window |= name == "openWindow";
-        found.editor && found.open_window
-    });
-    found
+/// Whether an action commands an editor of the window.
+pub(super) fn editor_commands(plan: &Plan) -> bool {
+    exact_core_plan::uses_range_frame(plan)
+        || exact_core_plan::any_command(plan, |name, _| {
+            exact_core_plan::text_method(name).is_some()
+        })
 }
 
 pub(super) fn check_geometry(plan: &Plan) -> Result<(), String> {
@@ -289,12 +308,12 @@ pub(super) fn list_geometry(plan: &Plan) -> bool {
         })
 }
 
-/// Whether the window itself supplies each source. A surface's record is one of them where
-/// `surfaces` draw its canvases.
+/// Whether the window itself supplies each source, with those of its canvases where `surfaces` draw
+/// them.
 pub(super) fn viewport_only(plan: &Plan, surfaces: bool) -> bool {
     let mut names = plan.sources.iter().map(|s| plan.str(s.name));
     plan.fetches.is_empty()
-        && names.all(|name| name == "exactViewport" || name == "exactSurface" && surfaces)
+        && names.all(|name| name == "exactViewport" || surfaces && super::surfaces::answers(name))
 }
 
 pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
@@ -303,7 +322,7 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if provider.collection() && super::origin::field_actions(plan) {
         protocol.push_str("-fields");
     }
-    if provider != Provider::Plain && commands(plan).editor {
+    if provider != Provider::Plain && editor_commands(plan) {
         protocol.push_str("-editor");
     }
     if editor_answers(plan) {
@@ -314,6 +333,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if opens_browser(plan) {
         protocol.push_str("-links");
+    }
+    if links_windows(plan) {
+        protocol.push_str("-windows");
     }
     if super::remote::asks_by_post(plan) {
         protocol.push_str("-posts");
@@ -395,9 +417,48 @@ pub(super) fn window_commands(plan: &Plan) -> bool {
         || sources.any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry"))
 }
 
-/// Whether an action opens another window.
+/// Whether an action or a link opens another window.
 pub fn opens_windows(plan: &Plan) -> bool {
-    commands(plan).open_window
+    exact_core_link::plan_opens_windows(plan, &["https://"])
+}
+
+/// Whether a link opens another window.
+pub fn links_windows(plan: &Plan) -> bool {
+    exact_core_link::plan_links_windows(plan, &["https://"])
+}
+
+/// Whether several windows of the app share its collection. Only the presenter of such an app
+/// links the code for it.
+pub fn shares_collection(app: &App, plan: &Plan) -> bool {
+    let provider = app.provider(plan);
+    #[cfg(feature = "providers")]
+    let linked =
+        matches!(&app.payload, Some(Payload::Providers(data)) if data.collection.is_some());
+    #[cfg(not(feature = "providers"))]
+    let linked = false;
+    (linked || provider.collection()) && opens_windows(plan)
+}
+
+/// Refuse an app with a collection or an account that opens windows and cannot have several.
+pub(super) fn opens_beside_records(app: &App, plan: &Plan) -> Result<(), String> {
+    #[cfg(feature = "account")]
+    let signs_in = matches!(app.payload, Some(Payload::Account(_)));
+    #[cfg(not(feature = "account"))]
+    let signs_in = {
+        let _ = app;
+        false
+    };
+    let one = match signs_in {
+        true => "an account",
+        false if plan.route_guards.is_empty() => {
+            return match cfg!(feature = "collection-windows") {
+                true => Ok(()),
+                false => Err(COLLECTION_WINDOWS_REPAIR.into()),
+            }
+        }
+        false => "a collection and a route guard",
+    };
+    Err(format!("An app with {one} has one window on Linux, because a sign-out reaches only the window that asks for it. Remove `openWindow` and the `window` and `target` attributes on links to its pages from its Linux entry."))
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.
@@ -641,6 +702,7 @@ impl Provider {
             return true;
         }
         matches!(self, Self::ScriptActor | Self::OriginScriptActor)
+            || self.base() == Self::Documents
     }
 
     /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.
@@ -799,7 +861,7 @@ impl Provider {
 
     /// Whether this presenter puts status items in a panel. Each such presenter also opens
     /// context menus.
-    pub(super) fn status_items(self) -> bool {
+    pub fn status_items(self) -> bool {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => return true,
@@ -1152,7 +1214,7 @@ impl App {
                 exact_plan::FRAMES => window = true,
                 "exactGeometry" if list_geometry(plan) => window = true,
                 "exactPage" => {}
-                "exactSurface" if self.surfaces.is_some() => {}
+                name if self.surfaces.is_some() && super::surfaces::answers(name) => {}
                 _ => self_contained = false,
             }
         }

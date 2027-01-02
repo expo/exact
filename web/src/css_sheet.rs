@@ -12,8 +12,9 @@ use std::sync::{
 };
 
 pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
-    plan.facts.fixed_ancestors.get_or_init(|| {
+    plan.facts.view.fixed_ancestors.get_or_init(|| {
         plan.ancestors_of(plan.view_nodes().filter_map(|(_, node)| {
+            plan.count_shared_visits(1);
             crate::plan::bindings(plan, &node)
                 .any(|b| exact_core_plan::fixed_position(plan, &b))
                 .then_some((node.parent, node.arm))
@@ -322,6 +323,7 @@ struct Entry {
     uses: usize,
     docs: BTreeSet<usize>,
     class_name: Option<String>,
+    live_range: bool,
 }
 
 /// The name and the declarations of a shared class.
@@ -343,6 +345,15 @@ pub(crate) struct Sheet {
     workers: Arc<AtomicUsize>,
     base: u128,
     aliases: BTreeMap<u128, usize>,
+}
+
+/// Pages can choose different classes for the same script. Only the classes
+/// the script itself uses distinguish its resolved copies.
+#[derive(Default)]
+struct ScriptStyles {
+    counts: BTreeMap<usize, usize>,
+    live: BTreeSet<usize>,
+    variants: BTreeMap<BTreeSet<usize>, Arc<String>>,
 }
 
 impl Sheet {
@@ -396,11 +407,15 @@ impl Sheet {
         }
     }
 
+    pub(crate) fn classes(&self) -> impl Iterator<Item = Class> + '_ {
+        self.entries
+            .iter()
+            .filter_map(|e| Some((e.class_name.clone()?, e.css.clone())))
+    }
+
     /// The classes that a published document declares.
     pub(crate) fn classes_in(&self, head: &str) -> Vec<Class> {
-        let class = |e: &Entry| Some((e.class_name.clone()?, e.css.clone()));
-        let classes = self.entries.iter().filter_map(class);
-        classes
+        self.classes()
             .filter(|(name, _)| head.contains(&format!(".{name}{{")))
             .collect()
     }
@@ -446,6 +461,7 @@ impl Sheet {
         for (local, entry) in other.entries.into_iter().enumerate() {
             let docs = entry.docs.into_iter().map(|doc| doc_offset + doc);
             let id = self.record(&entry.css, entry.uses, docs);
+            self.entries[id].live_range |= entry.live_range;
             self.aliases.insert(other.base + local as u128, id);
         }
         for (token, local_id) in other.aliases {
@@ -485,6 +501,7 @@ impl Sheet {
             uses,
             docs: docs.into_iter().collect(),
             class_name: None,
+            live_range: false,
         });
         id
     }
@@ -590,7 +607,17 @@ impl Sheet {
                         attrs.push(attr(b'J'));
                         return;
                     }
-                    (true, Hoist::Prefix, false) => attribute = attr(b'Q'),
+                    (true, Hoist::Prefix, false) => {
+                        attribute = attr(b'Q');
+                        // One template can rewrite this inline style on every item every turn.
+                        if plan.node(NodesId(id as u32)).arm.is_some()
+                            && crate::resource::range_rows::passive_views(plan, 0)
+                        {
+                            if let Some(&entry) = census.css_sheet.index.get(normalized.as_str()) {
+                                census.css_sheet.entries[entry].live_range = true;
+                            }
+                        }
+                    }
                     // A split template or a shared row can live outside the view's declarations.
                     _ if plan.facts.release_single_session
                         && !plan.facts.tx_split
@@ -602,6 +629,19 @@ impl Sheet {
                     }
                     _ => pending = Some(normalized),
                 }
+            }
+        }
+        if !census.development
+            && styles.is_empty()
+            && pending.is_none()
+            && !live_styles.is_empty()
+            && plan.node(NodesId(id as u32)).arm.is_some()
+        {
+            if let Some(values) =
+                crate::resource::range_rows::position_values(plan, &live_styles, census)
+            {
+                attrs.push(attribute + &values);
+                return;
             }
         }
         styles.extend(live_styles);
@@ -626,7 +666,7 @@ impl Sheet {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.uses > e.docs.len())
+            .filter(|(_, e)| e.live_range || e.uses > e.docs.len())
             .filter(|(_, e)| {
                 !self.inline_direction
                     || !(e.css.starts_with("direction:") || e.css.contains(";direction:"))
@@ -645,7 +685,7 @@ impl Sheet {
             let docs = e.docs.len().max(1);
             let inline_cost = e.uses * (e.css.len() + 9);
             let hoisted_cost = docs * (e.css.len() + 4 + name.len()) + e.uses * (9 + name.len());
-            if hoisted_cost < inline_cost {
+            if e.live_range || hoisted_cost < inline_cost {
                 self.entries[id].class_name = Some(name);
                 rank += 1;
             }
@@ -708,21 +748,35 @@ impl Sheet {
                     uses: *count,
                     docs,
                     class_name: None,
+                    live_range: false,
                 });
                 self.index.insert(css.clone(), id);
             }
         }
     }
 
-    fn doc_allowed(&self, html: &str) -> BTreeSet<usize> {
-        let mut allowed = BTreeSet::new();
-        if !self.enabled {
-            return allowed;
-        }
-        let mut counts = BTreeMap::new();
-        for (_, _, id) in self.tokens(html) {
+    fn count_styles(
+        &self,
+        text: &str,
+        counts: &mut BTreeMap<usize, usize>,
+        live: &mut BTreeSet<usize>,
+    ) {
+        for (_, kind, id) in self.tokens(text) {
+            if kind == b'Q' && self.entries.get(id).is_some_and(|e| e.live_range) {
+                live.insert(id);
+            }
             *counts.entry(id).or_insert(0usize) += 1;
         }
+    }
+
+    fn doc_allowed(&self, html: &str, script: Option<&ScriptStyles>) -> BTreeSet<usize> {
+        if !self.enabled {
+            return BTreeSet::new();
+        }
+        let (mut counts, mut allowed) = script
+            .map(|s| (s.counts.clone(), s.live.clone()))
+            .unwrap_or_default();
+        self.count_styles(html, &mut counts, &mut allowed);
         let mut saved = 0;
         for (id, uses) in counts {
             if uses < 2 {
@@ -743,7 +797,7 @@ impl Sheet {
         }
         // Brotli can copy the repeated style attribute. A lone class on a static
         // page adds a selector and a new attribute even when it saves raw bytes.
-        if allowed.len() == 1 && saved < 128 && !html.contains("<script") {
+        if allowed.len() == 1 && saved < 128 && script.is_none() && !html.contains("<script") {
             allowed.clear();
         }
         allowed
@@ -836,6 +890,7 @@ impl Sheet {
         region_scripts: &mut BTreeMap<String, crate::regions::Document>,
         activations: &mut BTreeMap<String, std::ops::Range<usize>>,
         boots: &mut BTreeMap<String, crate::tx_lazy::Boot>,
+        mut detached: Option<&mut crate::route_documents::Modules>,
     ) {
         fn offset(map: &[(usize, usize)], old: usize) -> usize {
             let i = map.partition_point(|&(end, _)| end <= old);
@@ -847,14 +902,49 @@ impl Sheet {
         let Some(control) = self.mark.as_bytes().last() else {
             return;
         };
+        let mut scripts = BTreeMap::new();
         for file in documents {
             let bytes = files.get_mut(file).expect("a published document exists");
-            if !bytes.contains(control) {
+            let script = detached
+                .as_deref_mut()
+                .and_then(|modules| modules.get_mut(file));
+            let script = script.map(|script| {
+                let styles = scripts.entry(Arc::as_ptr(script)).or_insert_with(|| {
+                    let mut styles = ScriptStyles::default();
+                    self.count_styles(script, &mut styles.counts, &mut styles.live);
+                    styles
+                });
+                (script, styles)
+            });
+            let marked = bytes.contains(control);
+            if !marked
+                && script
+                    .as_ref()
+                    .is_none_or(|(_, styles)| styles.counts.is_empty())
+            {
                 continue;
             }
             let html = std::str::from_utf8(bytes).expect("generated document");
-            let allowed = self.doc_allowed(html);
             let mut used = BTreeSet::new();
+            let allowed = self.doc_allowed(html, script.as_ref().map(|(_, styles)| &**styles));
+            if let Some((script, styles)) = script {
+                if !styles.counts.is_empty() {
+                    let classes: BTreeSet<_> = allowed
+                        .iter()
+                        .copied()
+                        .filter(|id| styles.counts.contains_key(id))
+                        .collect();
+                    used.extend(&classes);
+                    let resolved = styles
+                        .variants
+                        .entry(classes)
+                        .or_insert_with(|| Arc::new(self.resolve(script, &allowed, &mut used)));
+                    *script = resolved.clone();
+                }
+            }
+            if !marked {
+                continue;
+            }
             let resolved = if let Some(doc) = region_scripts.get_mut(file) {
                 let act_start = doc.activation.start.min(html.len());
                 let act_end = doc.activation.end.min(html.len());

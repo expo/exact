@@ -84,13 +84,23 @@ fn notes(source: &[u8]) -> Scratch {
 /// Each host reads the same app in the two environments that the builds inherit.
 #[test]
 fn a_variant_is_another_app_on_every_host() {
+    const CHILD: &str = "EXACT_TEST_VARIANT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        identities::linux_data_and_compiled_plans();
+        identities::windows_data();
+        identities::apple_keychain_and_extensions();
+        identities::android_package();
+        return;
+    }
     for variant in ["", "dev"] {
         let status = Command::new(std::env::current_exe().unwrap())
-            .args(["variants::identities::", "--ignored"])
+            .args(["--exact", "--nocapture"])
+            .arg("variants::a_variant_is_another_app_on_every_host")
+            .env(CHILD, "1")
             .env("EXACT_VARIANT", variant)
             .status()
             .unwrap();
-        assert!(status.success());
+        assert!(status.success(), "EXACT_VARIANT={variant}");
     }
 }
 
@@ -104,9 +114,7 @@ mod identities {
         }
     }
 
-    #[test]
-    #[ignore = "run in both build environments"]
-    fn linux_data_and_compiled_plans() {
+    pub fn linux_data_and_compiled_plans() {
         let (app, suffix, name) = build();
         let id = format!("org.example.notes{suffix}");
         let source = app.0.join("app.contract");
@@ -128,18 +136,14 @@ mod identities {
         }
     }
 
-    #[test]
-    #[ignore = "run in both build environments"]
-    fn windows_data() {
+    pub fn windows_data() {
         let (app, suffix, _) = build();
         let windows = exact_windows_api::describe(&app.0, false).unwrap();
         let data = app.0.join(format!("Exact/apps/org.example.notes{suffix}"));
         assert_eq!(windows.data_dir(&app.0), data);
     }
 
-    #[test]
-    #[ignore = "run in both build environments"]
-    fn apple_keychain_and_extensions() {
+    pub fn apple_keychain_and_extensions() {
         use exact_apple_stamp::{
             plist::{declared_bundle_id, Entitlements},
             SdkTarget,
@@ -168,9 +172,7 @@ mod identities {
         );
     }
 
-    #[test]
-    #[ignore = "run in both build environments"]
-    fn android_package() {
+    pub fn android_package() {
         let (app, suffix, name) = build();
         let settings = || exact_android_tool::hybrid_settings(&app.0, false);
         let android = settings().unwrap();
@@ -442,6 +444,34 @@ fn signed_updates_require_distinct_domains_and_keys() {
     }
 }
 
+/// Signed updates cannot replace the Rust code of live queries. A variant has its own file.
+#[cfg(target_os = "macos")]
+#[test]
+fn live_rust_queries_refuse_the_delivery_file_of_their_own_variant() {
+    let source = b"component App:\n  resource count = articles(1) as shape number\n  view:\n    text count.toString()\n";
+    let manifest = json!({
+        "app": { "id": "org.example.live", "name": "Live" },
+        "rust": { "module": { "package": "sample-logic" } },
+        "variants": { "dev": { "idSuffix": ".dev", "name": "Live Dev" } }
+    })
+    .to_string();
+    for (variant, file, id, refused) in [
+        ("", "delivery.json", "org.example.live", true),
+        ("dev", "delivery.dev.json", "org.example.live.dev", true),
+        ("", "delivery.dev.json", "org.example.live.dev", false),
+        ("dev", "delivery.json", "org.example.live", false),
+    ] {
+        let updates = stream(id, 8, "ios-arm64");
+        let mut files = super::authored::live_files(source, manifest.as_bytes());
+        files.push((file, updates.as_bytes()));
+        let dir = Scratch::new(&files);
+        let (passed, out) = exact_with(variant, &dir.0, &["check", "ios"]);
+        assert_eq!(passed, !refused, "{variant} {file}: {out}");
+        let why = format!("needs a build without {file}");
+        assert_eq!(out.to_string().contains(&why), refused, "{variant}: {out}");
+    }
+}
+
 /// An update for a shipped Mac app carries the build that `EXACT_VARIANT` chooses.
 #[test]
 fn a_mac_update_goes_only_to_the_build_it_was_made_from() {
@@ -560,4 +590,154 @@ fn policy_warning_renews_the_selected_variant() {
             && !warning.to_string().contains("delivery.json"),
         "{out}"
     );
+}
+
+fn ios_stream_app() -> Scratch {
+    let app = json!({
+        "app": {"id": "org.example.notes", "name": "Notes"},
+        "packages": ["local/recorder"],
+        "variants": {"dev": {"idSuffix": ".dev", "name": "Notes Dev"}}
+    });
+    Scratch::new(&[
+        ("app.json", app.to_string().as_bytes()),
+        (
+            "app.contract",
+            br#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource title = heading() as shape string else empty()
+  view:
+    column:
+      text title
+      list virtualized=true height=180 estimated-item-height=40:
+        for note in notes:
+          row height=40:
+            text note.id
+"#,
+        ),
+        (
+            "modules/recorder/module.contract",
+            b"module:\n  stream titles: string lossless(2)\n",
+        ),
+        ("modules/recorder/ios/Recorder.swift", b""),
+        (
+            "app.ts",
+            br#"import { titles } from "local/recorder"
+export async function* heading() {
+  for await (const title of titles()) yield title
+}
+"#,
+        ),
+    ])
+}
+
+#[test]
+fn ios_collection_streams_check_only_the_selected_delivery_file() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let dir = ios_stream_app();
+    let selected = dir.0.join("delivery.dev.json");
+    std::fs::write(&selected, stream("org.example.notes.dev", 7, "ios")).unwrap();
+    let check = || exact_with("dev", &dir.0, &["check", "ios"]);
+    let plan = || {
+        exact_with(
+            "dev",
+            &dir.0,
+            &["build", "ios", "--plan", "--sdk", "simulator"],
+        )
+    };
+    let refused = [check(), plan()];
+    std::fs::remove_file(selected).unwrap();
+    std::fs::write(
+        dir.0.join("delivery.json"),
+        stream("org.example.notes", 8, "ios"),
+    )
+    .unwrap();
+    let accepted = [check(), plan()];
+    for (ok, out) in refused {
+        assert!(
+            !ok && out.to_string().contains("delivery.dev.json"),
+            "{out}"
+        );
+    }
+    for (ok, out) in accepted {
+        assert!(ok, "{out}");
+    }
+}
+
+fn ios_check_and_plan(dir: &Scratch, refusal: Option<&str>) {
+    for args in [
+        &["check", "ios"][..],
+        &["build", "ios", "--plan", "--sdk", "simulator"],
+    ] {
+        let (ok, out) = exact_with("", &dir.0, args);
+        assert_eq!(ok, refusal.is_none(), "{args:?} {refusal:?}: {out}");
+        if let Some(name) = refusal {
+            assert!(out.to_string().contains(name), "{args:?} {name}: {out}");
+        } else {
+            let bundle = &out["result"]["bundle_requirements"]["org.example.notes"];
+            assert_eq!(bundle["grants"], json!([]), "{out}");
+        }
+    }
+}
+
+#[test]
+fn ios_account_refuses_a_direct_module_stream_by_name() {
+    let dir = ios_stream_app();
+    let page = dir.0.join("app.contract");
+    let source = std::fs::read_to_string(&page).unwrap()
+        .replace("type Note", "use titles from \"local/recorder\"\ntype Account = { state: string, subject: string, error: string }\ntype Note")
+        .replace("component App:", "  partition account keep-sealed\ncomponent App:\n  resource account = exactAccount() as shape Account")
+        .replace("heading()", "titles()");
+    std::fs::write(page, source).unwrap();
+    std::fs::remove_file(dir.0.join("app.ts")).unwrap();
+    let manifest = dir.0.join("app.json");
+    let mut app: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    app["auth"] = json!({
+        "kind":"oauth2-pkce", "issuer":"http://127.0.0.1:8787",
+        "authorizationEndpoint":"http://127.0.0.1:8787/oauth/authorize",
+        "tokenEndpoint":"http://127.0.0.1:8787/oauth/token", "clientId":"notes",
+        "scopes":["openid","profile"], "callback":"org.example.notes:/oauth", "secret":"auth.access_token"
+    });
+    std::fs::write(manifest, app.to_string()).unwrap();
+    ios_check_and_plan(&dir, Some("titles"));
+}
+
+#[test]
+fn ios_collection_checks_only_bundled_stream_scripts() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    for (feature, imports, call) in [
+        ("exact:secrets", "import { read } from \"exact:secrets\"\nexport const grants = \"secret.keep notes.data\"", "await read(\"notes.data\")"),
+        ("net.fetch", "import { fetch } from \"exact:http\"\nexport const grants = \"net.fetch https://api.example.test\"", "await fetch(\"https://api.example.test\")"),
+        ("exact:app", "import { twice } from \"exact:app\"", "twice(2)"),
+        ("delivery.json", "", ""),
+    ] {
+        let dir = ios_stream_app();
+        let ts = dir.0.join("app.ts");
+        let script = std::fs::read_to_string(&ts).unwrap().replace("  for await", &format!("  {call}\n  for await"));
+        std::fs::write(ts, format!("{imports}\n{script}")).unwrap();
+        if feature == "delivery.json" {
+            std::fs::write(dir.0.join(feature), stream("org.example.notes", 8, "ios")).unwrap();
+        }
+        ios_check_and_plan(&dir, Some(feature));
+        let rust = dir.0.join("app.rs");
+        let code = r#"#[derive(Default)]
+struct Notes;
+exact_app::export!(Notes: caption; twice);
+fn twice(x: f64) -> f64 { x * 2.0 }
+impl Notes {
+    async fn caption(&self) -> Result<String, exact_app::Error> { Ok(String::new()) }
+}"#;
+        let page = dir.0.join("app.contract");
+        let source = std::fs::read_to_string(&page).unwrap();
+        std::fs::write(&page, source.replace("  view:", "  resource label = caption() as shape string else empty()\n  view:").replace("text title", "text title\n      text label")).unwrap();
+        std::fs::write(&rust, code).unwrap();
+        ios_check_and_plan(&dir, Some(feature));
+        std::fs::write(page, source.replace("heading()", "caption()")).unwrap();
+        ios_check_and_plan(&dir, None);
+    }
 }

@@ -334,7 +334,15 @@ fn admit(source: &str) -> Result<String, String> {
         .build(&parsed.program)
         .semantic;
     let link = |_: &str, _: Vec<String>| Ok("./m1.mjs".to_owned());
-    transpile_and_admit(&semantic, Default::default(), false, link, None).map(|m| m.0)
+    transpile_and_admit(
+        &semantic,
+        &Default::default(),
+        Default::default(),
+        false,
+        link,
+        None,
+    )
+    .map(|m| m.0)
 }
 
 #[test]
@@ -433,6 +441,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
         .map(|_| ())
         .map_err(|refused| match refused {
             Refused::App(why) => why,
+            Refused::Located(refusal) => refusal.message,
             Refused::Tools(error) => error.to_string(),
         })
     };

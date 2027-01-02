@@ -159,6 +159,7 @@ struct DialogRoot {
     #[cfg(exact_popover_side)]
     side: u32,
     popover: bool,
+    reports_toggle: bool,
 }
 
 #[cfg(exact_popover_anchor)]
@@ -261,7 +262,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// The area of a popover with a `position-area` or a `position-anchor`, as [`anchors::area`]
     /// writes it.
     #[cfg(all(exact_android_canvas, exact_popover_anchor))]
-    pub fn popover_area(&self, popover: u32) -> Option<u32> {
+    pub fn popover_area(&self, popover: u32, from_action: bool) -> Option<u32> {
         use exact_core_plan::{node_bindings, BindingKey as _};
         let session = self.session.as_ref()?;
         let (core, reader) = (session.core(), session.reader());
@@ -273,7 +274,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .find(|b| b.is_style(exact_schema::StyleId::PositionArea));
         let area = area.and_then(|b| b.direct_text(&self.plan));
         let area = area.filter(|&words| words != "none");
-        if area.is_none() {
+        if area.is_none() && !from_action {
             columns.get(PropId::PositionAnchor as u16)?;
         }
         let root = core::iter::successors(Some(slot), |&s| core.layout_output(s)?.parent).last()?;
@@ -379,6 +380,13 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                     0
                 },
                 popover: has_popover,
+                reports_toggle: !HOST_POPOVERS
+                    && has_popover
+                    && exact_core_plan::handles(
+                        &self.plan,
+                        &self.plan.node(exact_plan::NodesId(site.declaration)),
+                        EventKind::Toggle,
+                    ),
             });
         }
         if links.is_some_and(|l| l.dialog_part.is_some())
@@ -992,7 +1000,11 @@ impl Dialogs {
             let dialog = Dialog::new(
                 node,
                 root.kind,
-                u32::from(root.accepts_modal || root.popover),
+                if root.reports_toggle {
+                    2
+                } else {
+                    u32::from(root.accepts_modal || root.popover)
+                },
                 root.closes,
                 u32::from(has_detents),
                 root.grabber,

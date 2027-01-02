@@ -148,16 +148,43 @@ fn seeded_member_target_hooks_refuse_absent_and_duplicate_anchors() {
 fn large_inspector_tables_preserve_inline_text_and_source_locations() {
     let site = serde_json::json!({"file":"it's\\quoted</script>\u{2028}漢.contract","line": 19});
     let sites = vec![site; 4096];
-    let raw = crate::sanitize::escape_inline_script(&serde_json::to_string(&sites).unwrap());
-    assert_eq!(inspector_sites("[]".into()), "[]");
-    let script = inspector_sites(raw);
-    assert!(script.starts_with("JSON.parse("));
+    assert!(site_chunks(&sites).count() > 1);
+    let inline = |rows: &[serde_json::Value]| Inspector::tables(rows, &BTreeMap::new(), 1);
+    assert_eq!(
+        inline(&[]).declarations,
+        "let hostSites=[];const hostStyles={};"
+    );
+    let mut census = Census::default();
+    census.inspector_documents = 1;
+    census.inspector = Some(inline(&sites));
+    let mut script = String::from("{console.log(JSON.stringify(hostSites))}");
+    install_inspector(&mut census, &mut script, 1, true);
+    assert!(census.inspector.is_none());
+    assert!(script.starts_with("{let hostSites=JSON.parse("));
     assert!(!script.contains("</script>"));
-    let output = crate::tests::run_js(&format!("console.log(JSON.stringify({script}))"));
+    let output = crate::tests::run_js(&script);
     assert_eq!(
         serde_json::from_slice::<Vec<serde_json::Value>>(&output).unwrap(),
         sites
     );
+}
+
+#[test]
+fn workers_share_the_published_inspector_table() {
+    let mut site = crate::provenance::Site::default();
+    site.patch().tokens = Some(vec![("color", "a".repeat(1024))]);
+    let inspector = Inspector::new(&vec![site; 256], &Default::default(), 2, false, false);
+    let worker = inspector.clone();
+    let script = |i: &Inspector| match i.asset.as_deref().unwrap() {
+        InspectorAsset::Script(js) => js.as_ptr(),
+        InspectorAsset::Positions { .. } => panic!("expected the shared script"),
+    };
+    let shared = script(&inspector);
+    assert_eq!(shared, script(&worker));
+    drop(worker);
+    let mut files = Default::default();
+    inspector.publish(&mut files, Default::default());
+    assert_eq!(shared, files.values().next().unwrap().as_ptr());
 }
 
 #[test]
@@ -618,4 +645,25 @@ if(turn(()=>{write(0,-1);write(1,4)})!=='CommitRefused'||String(slots)!=='3,2')t
 if(turn(()=>{})!=='Accepted'||installs!==3)throw Error('empty turn');
 "#;
     crate::tests::run_js(&format!("{runtime}{helper}{check}"));
+}
+
+#[test]
+fn inspector_positions_cover_state_outside_the_first_document() {
+    let source = r#"routes nav:
+  home "/" render=build
+  orders "/orders" render=build
+component App:
+  state count = 0
+  view:
+    column:
+      if top(nav).name == "orders":
+        text count.toString()
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let mut census = Census::default();
+    census.dev_site = Some(Default::default());
+    census.inspector_documents = 2;
+    stages::host_session(&plan, &mut census, &mut String::new(), &[], (true, false)).unwrap();
+    assert!(census.inspector.unwrap().positions().is_some());
 }

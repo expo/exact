@@ -25,19 +25,16 @@ pub(super) enum Aim {
     #[cfg(feature = "range-text")]
     Replace(String, Box<crate::TextReplacement>),
     #[cfg(feature = "list-seek")]
-    Row(Vec<Value>, Option<Correction>),
+    Row(Vec<Value>, Option<reveal::Correction>),
     /// A mounted row for the window's own scroller.
     #[cfg(feature = "list-seek")]
     NativeRow(Vec<Value>),
+    /// An item that a key reached, its list, and whether it has the focus and waits for a correction.
+    #[cfg(feature = "focus-groups")]
+    Item((u32, u32), u32, bool),
     /// Its number in `Told`, `showPopover`, `hidePopover` or `togglePopover`, and its arguments.
     #[cfg(feature = "popover-actions")]
     Popover(usize, String, Vec<Value>),
-}
-
-#[cfg(feature = "list-seek")]
-pub(super) struct Correction {
-    pub(super) list: (u32, u32),
-    focus_from: Option<(Option<u32>, bool)>,
 }
 
 impl<
@@ -413,6 +410,7 @@ impl<
 
     /// Take the dialogs that are open now.
     pub(super) fn show_dialogs(&mut self) {
+        self.engine.forget_removed_modals();
         let open = self.engine.open_modals();
         if self.companion.open_modals != open {
             self.companion.open_modals = open;
@@ -463,7 +461,7 @@ impl<
         #[cfg(feature = "status-item")]
         self.place_buttons();
         #[cfg(feature = "app-code")]
-        if let Some(dir) = self.calls.dev_nav_dir() {
+        if let Some(dir) = Self::saved_place(&self.engine, &self.calls) {
             if let Some(bytes) = self.engine.export_nav_snapshot() {
                 crate::app_code::write_dev_nav(dir, &bytes);
             }
@@ -740,6 +738,8 @@ impl<
                         }
                     }
                     if self.focused_field() == Some(node) {
+                        #[cfg(feature = "field-ranges")]
+                        self.field_commanded(node, &command);
                         let generation = self.snapshot.item(node).unwrap().node.generation;
                         self.aimed.push(Aim::Focused(node, generation, command));
                     }
@@ -770,6 +770,11 @@ impl<
                 #[cfg(feature = "list-seek")]
                 Aim::Row(args, measured) => {
                     self.seek_row(args, measured);
+                    continue;
+                }
+                #[cfg(feature = "focus-groups")]
+                Aim::Item(item, list, focused) => {
+                    self.reach(item, list, focused);
                     continue;
                 }
                 #[cfg(feature = "popover-actions")]
@@ -846,6 +851,8 @@ impl<
                 // `open_pickers` hands it to GTK.
                 #[cfg(feature = "commands")]
                 Aimed::Picker => {}
+                #[cfg(all(target_os = "linux", feature = "desktop"))]
+                Aimed::TabOn(_) => {}
                 #[cfg(feature = "list-seek")]
                 Aimed::ScrollWithin(_) => {}
             }
@@ -930,7 +937,7 @@ impl<
     }
 
     #[cfg(feature = "list-seek")]
-    fn seek_row(&mut self, args: Vec<Value>, measured: Option<Correction>) {
+    fn seek_row(&mut self, args: Vec<Value>, measured: Option<reveal::Correction>) {
         let Some((node, aim)) = reveal::row_aim(&self.engine, &args) else {
             return;
         };
@@ -958,7 +965,7 @@ impl<
         // A distant row and the end of its list can both be estimates.
         // Apply the same alignment once after measuring that window.
         if measured.is_none() && posted {
-            let check = Correction {
+            let check = reveal::Correction {
                 list,
                 focus_from: None,
             };
@@ -1086,61 +1093,6 @@ impl<
     #[cfg(feature = "web-links")]
     pub fn on_launch(&mut self, browse: impl Fn(Launch<'_>) + 'static) {
         self.browse = Some(Box::new(browse));
-    }
-
-    #[cfg(feature = "web-links")]
-    pub(super) fn browse(&self, address: &str) {
-        if let Some(browse) = self.browse.as_ref().filter(|_| crate::web_address(address)) {
-            browse(Launch::Web(address));
-        }
-    }
-
-    #[cfg(feature = "web-links")]
-    pub(super) fn open_url(&mut self, commands: &[(String, Vec<Value>)]) {
-        let asked = commands.iter().find(|(name, _)| name == "openURL");
-        if let Some(address) = asked.and_then(|(_, args)| args.first()?.as_str()) {
-            #[cfg(all(feature = "desktop", feature = "web-links"))]
-            if crate::web_address(address) {
-                self.links.push(address.into());
-            }
-            self.browse(address);
-        }
-    }
-
-    #[cfg(feature = "web-links")]
-    pub(super) fn preview_file(&self, commands: &[(String, Vec<Value>)]) {
-        let Some(launch) = &self.browse else { return };
-        let Some((_, args)) = commands.iter().find(|(name, _)| name == "showFile") else {
-            return;
-        };
-        if let [path, title] = args.as_slice() {
-            if let Some(path) = path.as_str() {
-                launch(Launch::File {
-                    path,
-                    title: title.as_str().unwrap_or_default(),
-                });
-            }
-        }
-    }
-
-    /// Receive the first text save of a committed press. The embedding
-    /// checks the grant, foreground window and chosen destination.
-    #[cfg(feature = "text-export")]
-    pub fn on_text_export(&mut self, export: impl Fn(&str, &str) + 'static) {
-        self.export = Some(Box::new(export));
-    }
-
-    #[cfg(feature = "text-export")]
-    pub(super) fn export_text(&self, commands: &[(String, Vec<Value>)]) {
-        let Some(export) = &self.export else { return };
-        let Some((_, args)) = commands.iter().find(|(name, _)| name == "saveFile") else {
-            return;
-        };
-        if let [id, Value::Option(None), name, text] = args.as_slice() {
-            if let (Some(_), Some(name), Some(text)) = (id.as_str(), name.as_str(), text.as_str()) {
-                export(name, text);
-            }
-        }
     }
 
     pub(super) fn painted_focus(&self) -> (Option<u32>, Option<u32>) {

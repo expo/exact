@@ -151,10 +151,11 @@ type Start = fn(
 ) -> Result<Starting<Boot>, StartRefused>;
 
 #[cfg(not(feature = "startup-probe"))]
-fn started_with(
+pub(crate) fn started_with(
     start: Start,
     envelope: &[u8],
     registry: fn() -> OriginRegistry,
+    ready: impl FnOnce(exact_origin_start::Started<Boot>),
 ) -> (Option<StartRefused>, bool) {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("notebook");
@@ -183,7 +184,7 @@ fn started_with(
         match starting.pump() {
             Progress::Waiting(next) => starting = next,
             Progress::Ready(live) => {
-                drop(live);
+                ready(live);
                 return (None, path.exists());
             }
             Progress::Refused(why) => panic!("{}", why.message()),
@@ -195,7 +196,7 @@ fn started_with(
 /// Start `envelope` in a fresh directory with `start`, returning the refusal or pumping the
 /// start to ready; the directory exists afterwards only when the writer took its lease.
 fn started(start: Start, envelope: &[u8]) -> (Option<StartRefused>, bool) {
-    started_with(start, envelope, listing)
+    started_with(start, envelope, listing, drop)
 }
 
 #[cfg(not(feature = "startup-probe"))]
@@ -258,7 +259,7 @@ fn a_selection_that_disagrees_with_the_plan_is_refused_by_name_before_linking() 
         (projected, &eligible, lists_only as fn() -> OriginRegistry),
         (stamped, &ineligible, listing as fn() -> OriginRegistry),
     ] {
-        let (refused, leased) = started_with(start, &app.envelope, registry);
+        let (refused, leased) = started_with(start, &app.envelope, registry, drop);
         let refused = refused.expect("mismatched stamp links were accepted");
         assert_eq!(refused.name, "notes");
         assert!(
@@ -551,6 +552,32 @@ component App:
             text n.id
 "#;
 
+#[test]
+fn a_second_window_reopens_the_same_cursor_resources_as_the_first() {
+    for projected in [false, true] {
+        let mut source = CLOCK_FIXTURE.replace(
+            "resource wall = exactTime() as shape Clock",
+            "resource rows = read(c) pages c: string next p => some(p) limit 2 as shape string",
+        );
+        if !projected {
+            source = source.replace("order (updatedAt desc)", "order (id)");
+        }
+        let app = clock_fixture(&source);
+        let mut product = Product::flat(listing(), ClockEntries::for_plan(&app.plan), false);
+        if projected {
+            product.select_projected(CollectionLinks::FLAT.with_projected_order());
+        }
+        let first = (product.read)(&app.envelope, Admission::Open).unwrap();
+        let second = product
+            .product_links
+            .collection
+            .decode(&app.envelope, Admission::Open)
+            .unwrap();
+        assert_eq!(first.plan().resource_pages.len(), 1);
+        assert_eq!(first.plan(), second.plan());
+    }
+}
+
 pub(crate) fn clock_fixture(source: &str) -> contract::CompiledCollection {
     let dir = clock_app(source);
     contract::compile_path_collection_mapped(&dir.path().join("app.contract")).unwrap()
@@ -567,7 +594,7 @@ fn clock_app(source: &str) -> tempfile::TempDir {
     dir
 }
 
-fn clock_engine(app: &contract::CompiledCollection) -> Collecting {
+pub(crate) fn clock_engine(app: &contract::CompiledCollection) -> Collecting {
     struct Measure;
     impl exact_engine_api::Platform for Measure {
         fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
@@ -939,6 +966,13 @@ fn wall_correction_reaches_the_next_tick_without_moving_its_deadline() {
     );
 }
 
+#[cfg(all(
+    exact_native_measure,
+    not(any(feature = "windows", feature = "startup-probe"))
+))]
+#[path = "../tests/support/destination.rs"]
+mod destination;
+
 #[cfg(all(exact_native_measure, not(feature = "windows")))]
 #[test]
 fn a_local_collection_measures_native_views() {
@@ -989,4 +1023,126 @@ fn a_local_collection_measures_native_views() {
         .find(|n| n.kind == exact_scene::Kind::NativeView as u32)
         .unwrap();
     assert_eq!((field.width, field.height), (45., 90.));
+
+    #[cfg(not(feature = "startup-probe"))]
+    {
+        use crate::presentation::*;
+        let projected: Start = |e, p, s, pl, v, si, w, r| {
+            collection::projected(collection::PROJECTED, e, p, s, pl, v, si, w, r)
+        };
+        let (refused, _) = started_with(projected, &app.envelope, listing, |live| unsafe {
+            let raw = Presentation::new(live);
+            let host = destination::sizing_destination();
+            assert!(!exact_origin_view_native_destination(raw, &host));
+            assert!(exact_origin_view_open(raw, b"/".as_ptr(), 1));
+            let frame = exact_origin_view_take(raw).cast::<exact_scene::Revision>();
+            assert!(!frame.is_null());
+            let frame = Box::from_raw(frame);
+            exact_origin_view_free(raw);
+            let field = frame
+                .nodes
+                .iter()
+                .find(|n| n.kind == exact_scene::Kind::NativeView as u32)
+                .unwrap();
+            assert_eq!((field.width, field.height), (45., 22.5));
+        });
+        assert!(refused.is_none());
+    }
+}
+
+#[test]
+fn a_mac_update_must_open_the_installed_collection_before_it_can_run() {
+    let source = CLOCK_FIXTURE.replace("  order (updatedAt desc)", "  order (id)");
+    let installed = clock_fixture(&source);
+    let check = |candidate: &[u8]| {
+        let mut links = OriginRegistry::core();
+        links.select_lists();
+        accepts_update(
+            Product::for_plan(&installed.plan, links),
+            &installed.envelope,
+            candidate,
+        )
+    };
+    let update = clock_fixture(&source.replace("Sample", "New sample"));
+    check(&update.envelope).unwrap();
+    for (added, missing) in [
+        (
+            r#"input type="checkbox" aria-label="Done""#,
+            "prop.accessibilityLabel",
+        ),
+        (r#"view margin-top="-33.333%""#, "margin-top"),
+    ] {
+        let line = format!("      {added}\n      button");
+        let candidate = clock_fixture(&source.replace("      button", &line));
+        let reason = check(&candidate.envelope).unwrap_err();
+        assert!(reason.contains(missing), "{reason}");
+    }
+    assert!(check(&update.plan.plan().encode()).is_err());
+    // The installed app links the clipboard writer only if its own plan copies.
+    let copies = |source: &str| {
+        source
+            .replace(
+                "  view:",
+                "  action copy:\n    copyText(\"Copied\")\n  view:",
+            )
+            .replace(
+                "      button",
+                "      button \"Copy\" press=copy\n      button",
+            )
+    };
+    let copying = clock_fixture(&copies(&source));
+    assert!(check(&copying.envelope).is_err());
+    let next = clock_fixture(&copies(&source.replace("Sample", "New sample")));
+    let mut links = OriginRegistry::core();
+    links.select_lists();
+    let product = Product::for_plan(&copying.plan, links);
+    accepts_update(product, &copying.envelope, &next.envelope).unwrap();
+    let changed = clock_fixture(&source.replace("updatedAt", "createdAt"));
+    assert!(check(&changed.envelope).unwrap_err().contains("layout"));
+    let reordered = clock_fixture(CLOCK_FIXTURE);
+    assert!(check(&reordered.envelope).is_err());
+}
+
+#[test]
+fn public_requests_cannot_gain_a_secret_header_in_an_update() {
+    for usage in [
+        r#"  method "POST"
+component App:
+  mutation sent as shape string
+  action submit:
+    send sent = profile()"#,
+        "component App:\n  resource me = profile() as shape string else empty()",
+    ] {
+        let source = CLOCK_FIXTURE
+            .replace("  resource wall = exactTime() as shape Clock\n", "")
+            .replace("order (updatedAt desc)", "order (id)")
+            .replace(
+                "component App:",
+                &format!(
+                    r#"source profile() -> string:
+  url "https://chat.example.com/me"
+  header "X-Token" "Public"
+{usage}"#
+                ),
+            );
+        let installed = clock_fixture(&source);
+        assert_eq!(
+            installed.plan.plan().resources.is_empty(),
+            usage.contains("mutation")
+        );
+        let candidate = clock_fixture(&source.replace("Public", "Bearer {secret:chat.session}"));
+        let mut links = OriginRegistry::core();
+        links.select_lists();
+        links.select_requests();
+        let check = |bytes| {
+            accepts_update(
+                Product::for_plan(&installed.plan, links),
+                &installed.envelope,
+                bytes,
+            )
+        };
+        check(&installed.envelope).unwrap();
+        let reason = check(&candidate.envelope).unwrap_err();
+        assert!(reason.contains("new secret header"), "{reason}");
+    }
 }

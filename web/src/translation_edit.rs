@@ -1,9 +1,6 @@
 //! A save that changes only words in an existing table (LLP 1243.001 D5).
 use crate::{assets, provenance::Provenance};
-use exact_plan::{
-    i18n::{compile_message, Message},
-    Plan,
-};
+use exact_plan::Plan;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -82,7 +79,7 @@ impl Edit {
         out: &Path,
         path: &Path,
         assets: &assets::Cache,
-    ) -> Option<String> {
+    ) -> Option<Vec<String>> {
         if path.parent()? != self.root
             || path.extension()? != "json"
             || !path.symlink_metadata().ok()?.is_file()
@@ -94,10 +91,9 @@ impl Edit {
             .plan
             .locales
             .iter()
-            .skip(1)
             .find(|row| self.plan.str(row.name) == tag)?;
         let source = format!("strings/{tag}.json");
-        let file = format!("exact-texts/{tag}.json");
+
         let bytes = fs::read(path).ok()?;
         let read = |bytes: &[u8]| serde_json::from_slice::<BTreeMap<String, String>>(bytes).ok();
         let before = read(self.inputs.get(&source)?)?;
@@ -106,32 +102,23 @@ impl Edit {
             return None;
         }
         let rows = &self.plan.texts[locale.texts.start as usize..][..locale.texts.len as usize];
-        let mut table: BTreeMap<String, serde_json::Value> =
-            serde_json::from_slice(&fs::read(old.join(&file)).ok()?).ok()?;
-        let mut replacements = Vec::new();
+        let mut replacements = BTreeMap::new();
         let mut used: BTreeSet<_> = self.plan.strings.iter().collect();
         for (key, text) in &after {
             let prev = &before[key];
             if prev == text {
                 continue;
             }
-            // The previous build checked these names against the base. A selector, a new
-            // placeholder or a different escape helper needs the compiler again.
-            let (Message::Simple(_), Message::Simple(_)) =
-                (compile_message(prev).ok()?, compile_message(text).ok()?)
-            else {
-                return None;
-            };
-            let names = |s: &str| {
-                exact_plan::strings::placeholders(s)
-                    .map(str::to_owned)
-                    .collect::<BTreeSet<_>>()
-            };
-            if names(prev) != names(text) || prev.contains('\\') != text.contains('\\') {
-                return None;
-            }
-            if let Ok(i) = rows.binary_search_by_key(&key.as_str(), |row| self.plan.str(row.key)) {
-                if scanned(prev)
+            for (key, prev, text) in contract_lower::message_edits(key, tag, prev, text)? {
+                let Ok(i) = rows.binary_search_by_key(&key.as_str(), |row| self.plan.str(row.key))
+                else {
+                    continue;
+                };
+                // A selector can also appear in an arm as the first substitution in the app.
+                let substitutes = |s: &str| exact_plan::strings::placeholders(s).next().is_some();
+                if substitutes(prev) != substitutes(text)
+                    || prev.contains('\\') != text.contains('\\')
+                    || scanned(prev)
                     || scanned(text)
                     || self.shared.contains(prev)
                     || !used.insert(text)
@@ -139,12 +126,44 @@ impl Edit {
                 {
                     return None;
                 }
-                replacements.push((rows[i].text.0 as usize, text));
-                *table.get_mut(key)? = text.clone().into();
+                replacements.insert(key, (rows[i].text.0 as usize, text));
             }
         }
         // The caller drops this cache on any failure, including a failed link.
-        for (id, text) in replacements {
+        let mut changed = BTreeMap::new();
+        let mut tags = Vec::new();
+        // Only a base edit can also change another file. Search its sorted
+        // keys before reading a file that may have all its own translations.
+        let base = locale.name == self.plan.locales[0].name;
+        for row in self
+            .plan
+            .locales
+            .iter()
+            .filter(|r| base || r.name == locale.name)
+        {
+            let own = &self.plan.texts[row.texts.start as usize..][..row.texts.len as usize];
+            let mut edits = replacements
+                .iter()
+                .filter(|(key, _)| {
+                    row.name == locale.name
+                        || own
+                            .binary_search_by_key(&key.as_str(), |t| self.plan.str(t.key))
+                            .is_err()
+                })
+                .peekable();
+            if edits.peek().is_none() {
+                continue;
+            }
+            let file = PathBuf::from(format!("exact-texts/{}.json", self.plan.str(row.name)));
+            let mut table: BTreeMap<String, serde_json::Value> =
+                serde_json::from_slice(&fs::read(old.join(&file)).ok()?).ok()?;
+            for (key, (_, text)) in edits {
+                *table.get_mut(key)? = (*text).into();
+            }
+            changed.insert(file, serde_json::to_vec(&table).ok()?);
+            tags.push(self.plan.str(row.name).to_owned());
+        }
+        for (id, text) in replacements.into_values() {
             self.plan.strings.set(id, text);
         }
         self.inputs.insert(source, bytes);
@@ -155,8 +174,10 @@ impl Edit {
             serde_json::from_slice(&fs::read(old.join("provenance.json")).ok()?).ok()?;
         provenance.inputs_sha256 = format!("{:x}", hash.finalize());
         let mut stage = tempfile::tempdir_in(out.parent()?).ok()?;
-        link(old, stage.path(), Path::new(""), Path::new(&file)).ok()?;
-        fs::write(stage.path().join(file), serde_json::to_vec(&table).ok()?).ok()?;
+        link(old, stage.path(), Path::new(""), &changed).ok()?;
+        for (file, bytes) in changed {
+            fs::write(stage.path().join(file), bytes).ok()?;
+        }
         fs::write(
             stage.path().join("provenance.json"),
             serde_json::to_vec(&provenance).ok()?,
@@ -164,18 +185,23 @@ impl Edit {
         .ok()?;
         fs::rename(stage.path(), out).ok()?;
         stage.disable_cleanup(true);
-        Some(tag.into())
+        Some(tags)
     }
 }
 
-fn link(old: &Path, out: &Path, dir: &Path, edited: &Path) -> std::io::Result<()> {
+fn link(
+    old: &Path,
+    out: &Path,
+    dir: &Path,
+    edited: &BTreeMap<PathBuf, Vec<u8>>,
+) -> std::io::Result<()> {
     for entry in fs::read_dir(old.join(dir))? {
         let entry = entry?;
         let name = dir.join(entry.file_name());
         if entry.file_type()?.is_dir() {
             fs::create_dir(out.join(&name))?;
             link(old, out, &name, edited)?;
-        } else if name != edited && name != Path::new("provenance.json") {
+        } else if !edited.contains_key(&name) && name != Path::new("provenance.json") {
             fs::hard_link(entry.path(), out.join(name))?;
         }
     }

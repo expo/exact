@@ -1735,12 +1735,16 @@ name = "exact-game-starter-2d"
 version = "0.1.0"
 dependencies = [
  "exact-game-2d",
+ "exact-game-bake",
  "exact-game-core",
+ "exact-game-hosted",
  "exact-game-input",
  "exact-game-native",
  "exact-game-render-core",
  "exact-game-scenario",
+ "exact-game-session",
  "exact-game-web",
+ "exact-gpu-device",
 ]
 
 [[package]]
@@ -2089,19 +2093,40 @@ dependencies = [
 name = "exact-linux-surface"
 version = "0.1.0"
 dependencies = [
+ "chronobounce",
+ "cpal",
+ "exact-game-animated-preview",
+ "exact-game-asset-bake",
+ "exact-game-bake",
+ "exact-game-core",
+ "exact-game-glb",
  "exact-game-host",
+ "exact-game-hosted",
+ "exact-game-input",
+ "exact-game-os-text",
+ "exact-game-session",
+ "exact-game-starter-2d",
  "exact-game-surface",
+ "exact-game-web",
  "exact-gpu-bake",
  "exact-gpu-cells",
  "exact-gpu-device",
  "exact-gpu-manifest",
+ "exact-gpu-painter",
  "exact-gpu-surface",
  "exact-gpu-vulkan",
  "meter-view",
  "pangocairo",
+ "tempfile",
  "windows",
  "windows-numerics",
 ]
+
+[[package]]
+name = "fastrand"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "find-msvc-tools"
@@ -3709,6 +3734,19 @@ name = "target-lexicon"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom",
+ "once_cell",
+ "rustix 1.1.6",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "termcolor"

@@ -1175,7 +1175,8 @@ fn a_strip_from_the_right_mirrors_one_from_the_left() {
     assert_eq!(left[..5], [0., 104., 0., -42., 48.]);
     assert_eq!(left[6], 96. + 20. + 5.);
     assert_eq!(left[7..9], [0., 96. + 20. + 5.]);
-    assert_eq!(left[10..], [-10., -10., -10., 0.]);
+    // The turned strip starts at the edge with the padding and the item's margin.
+    assert_eq!(left[10..], [-10., -10., -10., 20. + 5.]);
     assert_eq!(places("rtl"), left);
 }
 
@@ -1242,6 +1243,81 @@ fn interactive_save_repaints_conditional_text_without_changing_the_program() {
     check(&mut engine, "Top rated", "3 ratings");
     press(&mut engine, "one");
     check(&mut engine, "Top rated", "1 rating");
+}
+
+#[test]
+fn interactive_save_evaluates_each_label_in_its_component() {
+    let source = r#"routes nav:
+  home "/" Home
+
+component App:
+  view:
+    main navigationKey=top(nav).id.toString():
+      outlet
+
+component Home:
+  state draft = ""
+  state rows = [1, 2]
+  action next:
+    rows = [2, 3]
+  view:
+    column:
+      for x in rows key=x:
+        Badge(x=x)
+      text draft
+      input bind=draft aria-label="Draft" testId="draft"
+      button "Next" press=next testId="next"
+
+component Badge(x: number):
+  view:
+    text (x == 2 ? "Two" : "Other")
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let draft = node(&mut engine, "draft");
+    run(
+        &mut engine,
+        Event::Text {
+            node: draft,
+            text: "Unsaved".into(),
+        },
+    );
+    let saved = source.replace("Two", "Second").replace("Other", "Rest");
+    let plan = contract::compile(&saved).unwrap().encode();
+    engine.replace_presentation(&plan).unwrap();
+    assert_eq!(
+        &engine.screen().unwrap()[..3],
+        ["Rest", "Second", "Unsaved"]
+    );
+    press(&mut engine, "next");
+    assert_eq!(
+        &engine.screen().unwrap()[..3],
+        ["Second", "Rest", "Unsaved"]
+    );
+    assert_eq!(node(&mut engine, "draft"), draft);
+}
+
+#[test]
+fn interactive_save_reads_the_mounted_window_and_its_sibling() {
+    let source = r#"component App:
+  view:
+    column:
+      list height=120 virtualized=true testId="list" estimated-item-height=40:
+        for i in range(100) key=i:
+          text (i == 99 ? "Last" : "Row") height=40
+      for i in [1, 2] key=i:
+        text (i == 2 ? "Second" : "First")
+"#;
+    let (_dir, mut engine) = open(source, true);
+    scroll(&mut engine, "list", ScrollMotion::End);
+    let offset = travelled(&mut engine, "list");
+    assert!(offset[1] > 0.);
+    let saved = source.replace("Last", "End").replace("Second", "Two");
+    let plan = contract::compile(&saved).unwrap().encode();
+    engine.replace_presentation(&plan).unwrap();
+    let screen = engine.screen().unwrap();
+    assert!(screen.iter().any(|s| s == "End"));
+    assert!(screen.iter().any(|s| s == "Two"));
+    assert_eq!(travelled(&mut engine, "list"), offset);
 }
 
 /// The programs are the same after this save, but the progress value has moved to the
@@ -1319,182 +1395,85 @@ fn report_axis_keeps_authored_offsets_on_resize() {
     assert_eq!(travelled(&mut engine, "strip"), [40., 0.]);
 }
 
-#[test]
-fn bottom_content_insets_extend_travel_and_keep_the_reader_at_the_end() {
-    let source = r##"component App:
-  state step = 0
-  action next:
-    step = step + 1
-  view:
-    column:
-      button "Change" testId="next" press=next
-      column height=300 position="relative":
-        scroll id="books" testId="books" height=300 scrollTop=0 -exact-scroll-content-inset="0 0 80px" -exact-scroll-vertical-indicator-insets="0 0 90px":
-          column height=500 flex-shrink=0
-        if step < 2:
-          column position="absolute" bottom=0 height=(step == 0 ? 40 : 60) -exact-scroll-content-inset="bottom #books 8px"
-"##;
-    let (_dir, mut engine) = open(source, true);
-    assert_eq!(scroll(&mut engine, "books", ScrollMotion::By(600.)), 328.);
-    assert_eq!(travelled(&mut engine, "books"), [0., 328.]);
-    press(&mut engine, "next");
-    assert_eq!(travelled(&mut engine, "books"), [0., 348.]);
-    press(&mut engine, "next");
-    assert_eq!(travelled(&mut engine, "books"), [0., 280.]);
-}
+#[path = "authored_scroll_inset_tests.rs"]
+mod insets;
 
 #[test]
-fn indicator_insets_leave_the_document_end_alone() {
-    let source = r#"component App:
+fn live_scroll_pairs_follow_ids_keys_and_unnamed_places() {
+    let page = r#"component App:
   view:
-    column height=300:
-      scroll testId="books" height=300 -exact-scroll-vertical-indicator-insets="0 0 80px":
-        column height=500 flex-shrink=0
+    column:
+      scroll width=200 height=60 testId="plain":
+        text "Old" height=300
+      column:
+        scroll width=200 height=60 id="article" testId="long":
+          scroll width=200 height=40 id="aside" testId="inner":
+            text "Nested" height=200
+        list height=100 virtualized=true id="results" testId="list" estimated-item-height=40:
+          for i in range(40) key=i:
+            text `Row ${i}` height=40
+      for key in ["a", "b"] key=key:
+        scroll height=40 testId=key:
+          text key height=100
 "#;
-    let (_dir, mut engine) = open(source, true);
-    assert_eq!(scroll(&mut engine, "books", ScrollMotion::End), 200.);
+    let edited = page
+        .replace("Old", "New")
+        .replace("      column:", "      text \"Above\"\n      view:")
+        .replace("[\"a\", \"b\"]", "[\"b\", \"c\", \"a\"]")
+        .replace("id=\"aside\"", "id=\"new\"");
+    let (_before, mut old) = open(page, false);
+    let (_after, mut new) = open(&edited, false);
+    let mut expected: Vec<_> = ["plain", "long", "list", "a", "b"]
+        .map(|name| (node(&mut old, name), node(&mut new, name)))
+        .into();
+    expected.sort_unstable();
+    let mut pairs = old.live_scroll_pairs(&new);
+    pairs.sort_unstable();
+    assert_eq!(pairs, expected);
 }
 
 #[test]
-fn a_changed_bottom_margin_preserves_an_interior_offset_and_clamps_a_request() {
-    let source = r#"component App:
-  state inset = false
-  action toggle:
-    inset = !inset
+fn live_scroll_pairs_require_unique_places_and_the_same_kind() {
+    let page = |results: &str| {
+        open(
+            &format!(
+                r#"component App:
   view:
     column:
-      button "Change" testId="toggle" press=toggle
-      scroll testId="books" height=300 scrollTop=500 -exact-scroll-content-inset=(inset ? "0 0 -20px" : "0 0 80px"):
-        column height=500 flex-shrink=0
-"#;
-    let (_dir, mut engine) = open(source, true);
-    assert_eq!(travelled(&mut engine, "books"), [0., 280.]);
-    scroll(&mut engine, "books", ScrollMotion::Offset(120.));
-    press(&mut engine, "toggle");
-    assert_eq!(travelled(&mut engine, "books"), [0., 120.]);
-    assert_eq!(scroll(&mut engine, "books", ScrollMotion::End), 180.);
-}
-
-#[test]
-fn bottom_inset_uses_free_space_before_adding_travel() {
-    let (_dir, mut engine) = open(
-        r#"component App:
-  view:
-    column:
-      scroll testId="fits" height=300 scrollTop=500 -exact-scroll-content-inset="0 0 80px":
-        column height=220 flex-shrink=0
-      scroll testId="over" height=300 -exact-scroll-content-inset="0 0 100px":
-        column height=220 flex-shrink=0
-"#,
-        true,
-    );
-    assert_eq!(travelled(&mut engine, "fits"), [0., 0.]);
-    assert_eq!(scroll(&mut engine, "over", ScrollMotion::End), 20.);
-}
-
-#[test]
-fn bottom_inset_cannot_enable_a_clipped_axis() {
-    for overflow in ["hidden", "clip"] {
-        let source = format!(
-            r#"component App:
-  view:
-    column:
-      scroll testId="books" height=300 overflow="{overflow}" scrollTop=500 -exact-scroll-content-inset="0 0 80px":
-        column height=300 flex-shrink=0
+      scroll id="duplicate" height=40
+      {results}
+      column id="section":
+        scroll testId="reader" height=40
 "#
-        );
-        let (_dir, mut engine) = open(&source, true);
-        assert_eq!(travelled(&mut engine, "books"), [0., 0.]);
-    }
-}
-
-#[test]
-fn bottom_inset_metrics_match_the_settled_offset() {
-    let source = r#"component App:
-  state seen = ""
-  action read:
-    seen = (match scrollMetrics("books") { case some(m) => `${m.scrollTop} ${m.clientHeight} ${m.scrollHeight}`, case none => "none" })
-  view:
-    column:
-      button "Read" testId="read" press=read
-      text seen testId="log"
-      scroll id="books" testId="books" height=300 -exact-scroll-content-inset="0 0 80px":
-        column height=500 flex-shrink=0"#;
-    let check = |app: &str, expected: &str| {
-        let (_dir, mut engine) = open(app, true);
-        scroll(&mut engine, "books", ScrollMotion::End);
-        press(&mut engine, "read");
-        assert_eq!(log(&mut engine), expected);
-    };
-    check(source, "280 220 500");
-    let negative = source.replace("80px", "-20px");
-    check(&negative, "180 320 500");
-    check(&negative.replace("500", "220"), "0 320 320");
-    let bar = format!(
-        "{source}\n      column height=40 -exact-scroll-content-inset=\"bottom #books 8px\"\n"
-    );
-    check(&bar, "328 172 500");
-    let list = source
-        .replace(
-            "scroll id",
-            "list virtualized=true estimated-item-height=50 listStyle=\"none\" id",
+            ),
+            false,
         )
-        .replace(
-            "column height=500 flex-shrink=0",
-            "for i in range(10) key=i:\n          view height=50",
-        );
-    check(&list, "200 300 500");
+    };
+    let (_before, mut old) = page(
+        r#"scroll id="duplicate" height=40
+      scroll id="results" height=40"#,
+    );
+    let (_after, mut new) = page(
+        r#"list id="results" height=40:
+        for i in range(4) key=i:
+          text `Row ${i}`"#,
+    );
+    let from = node(&mut old, "reader");
+    let to = node(&mut new, "reader");
+    assert_eq!(old.live_scroll_pairs(&new), [(from, to)]);
+    assert_eq!(new.live_scroll_pairs(&old), [(to, from)]);
 }
 
 #[test]
-fn bottom_inset_can_supply_the_second_axis() {
-    let (_dir, mut engine) = open(
-        r#"component App:
-  state step = 0
-  action resize:
-    step = step + 1
+fn live_scroll_pairs_treat_empty_ids_as_unnamed() {
+    let page = r#"component App:
   view:
     column:
-      button "Resize" testId="resize" press=resize
-      scroll testId="books" width=200 height=300 overflow="auto" scrollLeft=60 scrollTop=500 -exact-scroll-content-inset=(step == 0 ? "0 0 80px" : step == 2 ? "0px" : "0 0 100px"):
-        column width=400 height=300 flex-shrink=0
-"#,
-        true,
-    );
-    assert_eq!(travelled(&mut engine, "books"), [60., 80.]);
-    press(&mut engine, "resize");
-    assert_eq!(travelled(&mut engine, "books"), [60., 100.]);
-    for _ in 0..2 {
-        press(&mut engine, "resize");
-        assert_eq!(travelled(&mut engine, "books"), [60., 0.]);
-    }
-    let books = node(&mut engine, "books");
-    assert_eq!(engine.test_scroll_horizontal(books), Some(true));
-    run(
-        &mut engine,
-        Event::Pan {
-            node: books,
-            by: [-30., -80.],
-        },
-    );
-    assert_eq!(travelled(&mut engine, "books"), [90., 80.]);
-}
-
-#[test]
-fn bottom_inset_does_not_follow_an_append() {
-    let source = r#"component App:
-  state grew = false
-  action next:
-    grew = true
-  view:
-    column:
-      button "Change" testId="next" press=next
-      scroll testId="books" height=300 -exact-scroll-content-inset="0 0 100px":
-        column height=(grew ? 250 : 220) flex-shrink=0
+      scroll id="" testId="first" height=40
+      scroll id="" testId="second" height=40
 "#;
-    let (_dir, mut engine) = open(source, true);
-    assert_eq!(scroll(&mut engine, "books", ScrollMotion::End), 20.);
-    press(&mut engine, "next");
-    assert_eq!(travelled(&mut engine, "books"), [0., 20.]);
-    assert_eq!(scroll(&mut engine, "books", ScrollMotion::End), 50.);
+    let (_before, mut old) = open(page, false);
+    let (_after, mut new) = open(&page.replace(" id=\"\"", ""), false);
+    let expected = ["first", "second"].map(|id| (node(&mut old, id), node(&mut new, id)));
+    assert_eq!(old.live_scroll_pairs(&new), expected);
 }

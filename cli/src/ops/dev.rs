@@ -132,7 +132,9 @@ fn run_with(
     }
 
     if once {
-        return run_once(request);
+        let mut out = run_once(request);
+        super::check::declaration_notice(&app, request.flag("strict"), &mut out);
+        return out;
     }
 
     let mut ios = IosRunner::new(app.clone());
@@ -253,6 +255,7 @@ fn run_with(
                 .min(Duration::from_millis(200))
         };
         let (input, now) = tick(&wait, delay);
+        ios.report_live();
         let due = input.scan_due(last_poll, interval);
         if input == Input::Timeout && !due {
             continue;
@@ -916,6 +919,8 @@ impl IosRunner {
         } else {
             bundle_digest(&bundle)
         };
+        // The app can have been started again from the Home Screen during the build.
+        self.report_live();
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
         // A test can have started the app again itself. A save that changes nothing leaves it alone.
         if candidate.is_none()
@@ -1054,7 +1059,13 @@ impl IosRunner {
             (launch?, false)
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
-            let url = restart_url.unwrap_or(default_url);
+            let url = restart_url
+                .or_else(|| {
+                    self.listener
+                        .as_ref()
+                        .and_then(|dir| ios::saved_url(dir.path()))
+                })
+                .unwrap_or(default_url);
             let pid =
                 interactive::launch_with_edits(&sim, &bundle, &identifier, &url, edits.as_deref())?;
             (pid, accepts_edits)

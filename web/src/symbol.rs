@@ -287,7 +287,7 @@ impl SymbolControl {
         };
         let mut tests = Vec::new();
         for (id, code) in roles {
-            let mut owner = scope.owner(plan, plan.node(id).arm)?;
+            let mut owner = scope.owner(plan, plan.node(id).arm)?.typed_choices();
             owner.finite_items = true;
             let (mut widget_role, mut other) = (false, false);
             let (test, _) = expr::finite(plan, code, &owner, &mut |value| {
@@ -307,7 +307,7 @@ impl SymbolControl {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Symbol {
     view_box: String,
     pub content: String,
@@ -315,7 +315,9 @@ pub(crate) struct Symbol {
 }
 
 /// A template needs both the mask and the original image retried.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub(crate) enum Retry {
     Mask,
     Template,

@@ -35,14 +35,29 @@ pub(super) fn engine<C: crate::Sources>(
     let shared = app.calls.preview_files();
     #[cfg(feature = "sounds")]
     let sounds = app.calls.sounds().cloned();
+    #[cfg(feature = "drops")]
+    let mut dropped = targets
+        .tree
+        .drops
+        .is_some()
+        .then(Box::<crate::drops::Drops>::default);
     #[cfg(feature = "controls")]
-    let mut files = exact_core_plan::needs_file_picker(app.program.app.plan())
-        .then(Box::<crate::files::Files>::default);
+    let files = exact_core_plan::needs_file_picker(app.program.app.plan());
+    #[cfg(feature = "drops")]
+    let files = files || dropped.is_some();
+    #[cfg(feature = "controls")]
+    let mut files = files.then(Box::<crate::files::Files>::default);
     let window = targets.clone();
     let wake = {
         let sender = sender.clone();
         move || tick(&window, &sender)
     };
+    #[cfg(feature = "drops")]
+    let ended = wake.clone();
+    #[cfg(all(feature = "authored-tests", feature = "shell"))]
+    let framed = app.framed();
+    #[cfg(all(feature = "authored-tests", not(feature = "shell")))]
+    let framed = true;
     let mut display = Display::start(
         &app.program,
         app.calls,
@@ -280,6 +295,10 @@ pub(super) fn engine<C: crate::Sources>(
             None => ("Exact".to_owned(), None),
         };
         loop {
+            #[cfg(feature = "app-windows")]
+            if let Some(seat) = &app.seat {
+                seat.follow(&mut display.host);
+            }
             #[cfg(feature = "authored-tests")]
             if let Some(request) = input.request.take() {
                 match request {
@@ -358,8 +377,18 @@ pub(super) fn engine<C: crate::Sources>(
                 display.host.press_placed(node, generation)?;
             }
             #[cfg(feature = "tray")]
-            if let Some(closed) = input.popover.take() {
-                display.host.close_menu(closed.serial, closed.picked)?;
+            if let Some(event) = input.popover.take() {
+                match event {
+                    popover::Event::Show { serial, button } => {
+                        display.host.press_menu_show(serial, button)?;
+                    }
+                    popover::Event::Close(closed) => {
+                        if let Some(button) = closed.button {
+                            display.host.focus_by_press(button);
+                        }
+                        display.host.close_menu(closed.serial, closed.picked)?;
+                    }
+                }
             }
             #[cfg(feature = "shortcut-menu")]
             let request = shortcut::receive(&mut display, &mut input)?;
@@ -391,6 +420,14 @@ pub(super) fn engine<C: crate::Sources>(
                     show(frame, Vec::new(), pixels, TextLayer::default()).map(|(f, _)| f)
                 })?
             };
+            #[cfg(feature = "app-windows")]
+            match &app.seat {
+                Some(seat) if !seat.report(&mut display.host) => break,
+                None if display.host.opens_window() => {
+                    return Err("The page opened another window, and a test drives one.".into());
+                }
+                _ => {}
+            }
             #[cfg(feature = "shell")]
             {
                 shell::point(handle, &targets, display.host.cursor());
@@ -404,7 +441,10 @@ pub(super) fn engine<C: crate::Sources>(
                     }
                 }
                 if let Some(opened) = opened.take() {
-                    opened(shell::Window::new(handle));
+                    let window = shell::Window::new(handle);
+                    #[cfg(feature = "app-windows")]
+                    let window = window.among(app.seat.as_ref().map(|s| s.windows().clone()));
+                    opened(window);
                 }
             }
             #[cfg(feature = "text-drag")]
@@ -434,6 +474,18 @@ pub(super) fn engine<C: crate::Sources>(
                 }
                 break;
             }
+            #[cfg(feature = "drops")]
+            if let Some((dropped, files)) = dropped.as_mut().zip(files.as_mut()) {
+                if let Some(why) = display.follow_drag(dropped, files, &ended)? {
+                    targets.drop_failed(why);
+                    if unsafe { PostMessageW(handle as HWND, drops::FAILED, 0, 0) } == 0 {
+                        return Err(error("posting a failed drop"));
+                    }
+                }
+                if display.host.stale() {
+                    pending.get_or_insert_with(|| targets.capture(Input::Tick));
+                }
+            }
             // The window hides only once an icon can bring it back.
             #[cfg(feature = "tray")]
             {
@@ -441,7 +493,9 @@ pub(super) fn engine<C: crate::Sources>(
                 if std::mem::take(&mut needs_icon) && display.host.statuses().is_empty() {
                     resident::ask(handle, true);
                 }
-                icons.publish(&display.host, &targets.tray);
+                if app.program.tray.is_some() {
+                    icons.publish(&display.host, &targets.tray);
+                }
                 bar::publish(&display.host, &targets.bar, &mut commands, handle);
             }
             #[cfg(feature = "resident")]
@@ -537,7 +591,14 @@ pub(super) fn engine<C: crate::Sources>(
             }
             // The window has its messages about fields and documents by now.
             #[cfg(feature = "authored-tests")]
-            if observations::publish(&display, handle, &delivered, !elsewhere, hold, &changes)? {
+            if observations::publish(
+                &display,
+                handle,
+                &delivered,
+                framed && !elsewhere,
+                hold,
+                &changes,
+            )? {
                 observations::keep_still(hold.take())?;
             }
             let clock = start.elapsed();

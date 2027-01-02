@@ -21,6 +21,19 @@ fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
     assert_eq!(admit(&accepted, &app).unwrap(), Runner::Standard);
     // A second start has to find the hidden window.
     assert!(keeps(&app, &accepted));
+    let (icon, _) = PAGE.split_once("      column id=").unwrap();
+    for action in ["show", "toggle"] {
+        let button =
+            format!(r#"button "Page" popovertarget="tools" popovertargetaction="{action}""#);
+        for (source, reason) in [(icon, "give a panel an `id`"), (PAGE, "of its own")] {
+            let message = refused(&plan(&format!("{source}      {button}\n")));
+            assert!(message.contains(reason), "{action}: {message}");
+        }
+    }
+    // As in HTML, the letter case of the action does not count.
+    let hide = PAGE.replace("action=\"hide\"", "action=\"Hide\"");
+    assert_ne!(hide, PAGE);
+    assert_eq!(admit(&plan(&hide), &app).unwrap(), Runner::Standard);
     for (from, to, reason) in [
         ("\"status\" aria", "\"file\" aria", "only for a button with"),
         ("-exact-menu=\"status\" ", "", "only for a button with"),
@@ -61,25 +74,25 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         button "Pin" role="menuitemcheckbox" press=save aria-checked=low disabled=low
       text result
 "#;
-    assert_eq!(
-        admit(&plan(PAGE), &App::default()).unwrap(),
-        Runner::Standard
-    );
     let show = PAGE.replace(
         r#"button "Actions""#,
         r#"button "Actions" popovertargetaction="show""#,
     );
-    assert_eq!(
-        admit(&plan(&show), &App::default()).unwrap(),
-        Runner::Standard
-    );
-    let panel = show.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
-    assert!(refused(&plan(&panel)).contains("give a panel an `id`"));
-    let panel = PAGE.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
-    for mode in ["auto", "manual"] {
-        let panel = plan(&panel.replace("auto", mode));
-        assert_eq!(admit(&panel, &App::default()).unwrap(), Runner::Standard);
+    let toggle = show.replace("\"show\"", "\"ToGgLe\"");
+    for page in [PAGE, &show, &toggle] {
+        assert_eq!(
+            admit(&plan(page), &App::default()).unwrap(),
+            Runner::Standard
+        );
+        let panel = page.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
+        for mode in ["auto", "manual"] {
+            let panel = plan(&panel.replace("auto", mode));
+            assert_eq!(admit(&panel, &App::default()).unwrap(), Runner::Standard);
+        }
     }
+    let missing = show.replace("popovertarget=\"actions\"\n", "popovertarget=\"other\"\n");
+    assert_ne!(missing, show);
+    assert!(refused(&plan(&missing)).contains("give a panel an `id`"));
     let row = "button \"Save\" press=save";
     for (from, to, reason) in [
         (
@@ -345,7 +358,7 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
         (
             "source=\"anchor\"",
             "source=\"anchor\", selectionStart=1, selectionEnd=3",
-            "`selectionStart`",
+            "need the `id` of a plain text `input`",
         ),
         (
             "text \"Report\"",
@@ -382,6 +395,78 @@ fn seeded_an_action_opens_a_popover_of_the_page() {
     let page = page.replace("hidePopover(\"info\")", "hidePopover(\"tools\")");
     let message = refused(&plan(&page));
     assert!(message.contains("the menu of an icon"), "{message}");
+}
+
+/// Offsets count in the text of a field that shows it as it is.
+#[test]
+fn seeded_a_range_needs_a_plain_field() {
+    const PAGE: &str = r#"atom person prefix="@"
+
+component App:
+  state draft = "the tide"
+  state name = "note"
+  action point:
+    showPopover("info", source="note", selectionStart=4, selectionEnd=8)
+  view:
+    column:
+      input id="note" aria-label="Note" bind=draft
+      button "Point" press=point id="other"
+      column id="info" popover="manual":
+        text "Tide"
+"#;
+    for (from, to, admitted) in [
+        ("", "", true),
+        ("input id", "textarea id", true),
+        ("id=\"note\"", "id=name", true),
+        (
+            "input id=\"note\"",
+            "input type=\"password\" id=\"note\"",
+            false,
+        ),
+        (
+            "input id=\"note\"",
+            "input type=\"search\" id=\"note\"",
+            false,
+        ),
+        (
+            "input id=\"note\"",
+            "textarea markup=\"markdown\" id=\"note\"",
+            false,
+        ),
+        (
+            "input id=\"note\" aria-label=\"Note\" bind=draft",
+            "input type=\"color\" id=\"note\" aria-label=\"Note\" value=\"#102030\"",
+            false,
+        ),
+        (
+            "input id=\"note\"",
+            "textarea atoms=\"person\" atomFaces=[] id=\"note\"",
+            false,
+        ),
+        // A search field whose name is computed can be the source too.
+        (
+            "input id=\"note\"",
+            "input type=\"search\" id=name aria-label=\"Find\" bind=draft\n      input id=\"note\"",
+            false,
+        ),
+        ("source=\"note\"", "source=\"other\"", false),
+        // A computed name does not excuse a page that has no such field.
+        (
+            "input id=\"note\" aria-label=\"Note\" bind=draft",
+            "text draft id=name",
+            false,
+        ),
+    ] {
+        let page = plan(&PAGE.replacen(from, to, 1));
+        let result = admit(&page, &App::default());
+        match admitted {
+            true => assert_eq!(result.unwrap(), Runner::Standard, "{to}"),
+            false => assert!(
+                refused(&page).contains("need the `id` of a plain text"),
+                "{to}"
+            ),
+        }
+    }
 }
 
 #[test]

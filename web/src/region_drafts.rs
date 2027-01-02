@@ -1,5 +1,6 @@
 //! Build the route templates and install their cold documents.
 use super::press::{press_rows, PressRows};
+use super::scalar::Activation;
 use super::{
     chunk, codes_for, cold, cold_timers, continuation, included, literal, loader,
     native_navigation, needs_router, quote_rows, refusable, route_name, scalar, selection,
@@ -281,7 +282,7 @@ pub(super) fn split_drafts(
             }
         };
         let cold = if dynamic_url {
-            None
+            Activation::Dynamic
         } else {
             scalar::script(
                 &selected_plan,
@@ -292,27 +293,30 @@ pub(super) fn split_drafts(
                 document.cold.press,
             )?
         };
-        if cold.is_none() && !stack_views.is_empty() {
-            kept()?;
-            continue;
-        }
-        if literal_build && cold.as_ref().is_some_and(String::is_empty) {
-            return Err(format!(
-                "A cold activation must keep the navigation door on route {name}"
-            ));
-        }
-        let script = match cold {
-            Some(js) if js.is_empty() && (stack_views.is_empty() || !press) => None,
-            Some(js) => {
-                let mut script =
-                    super::scalar_cold_script(&selected_plan, timers, document, press, &js);
-                let keys = "regionState.publishedKeys=true;";
-                script.code.push_if(document.stamp_keys, keys);
-                published_keys |= document.stamp_keys;
-                Some(script)
-            }
-            None => Some(emit_dynamic(dynamic_url)?),
+        let mut activate = |js: &str| {
+            let mut script = super::scalar_cold_script(&selected_plan, timers, document, press, js);
+            script
+                .code
+                .push_if(document.stamp_keys, "regionState.publishedKeys=true;");
+            published_keys |= document.stamp_keys;
+            Some(script)
         };
+        let script = match cold {
+            Activation::Dynamic if !stack_views.is_empty() => {
+                kept()?;
+                continue;
+            }
+            Activation::Dynamic => Some(emit_dynamic(dynamic_url)?),
+            Activation::Scalar(js) => activate(&js),
+            Activation::Static if literal_build => {
+                return Err(format!(
+                    "A cold activation must keep the navigation door on route {name}"
+                ))
+            }
+            Activation::Static if !stack_views.is_empty() && press => activate(""),
+            Activation::Static => None,
+        };
+        let escape = crate::routes::split::cold_escape(&selected_plan);
         if !literal_build
             && script.is_none()
             && !url.contains('?')
@@ -322,6 +326,7 @@ pub(super) fn split_drafts(
             let shell = format!("routes/{index}.html");
             let mut code = emit_dynamic(true)?;
             cold::attach_stack(plan, index, runner.as_ref(), &mut code, true, false)?;
+            code.code.push_str(&escape);
             carries_timers |= !timers.is_empty();
             outcome.shells.push((file.clone(), shell.clone()));
             let copy = files[file].clone();
@@ -346,6 +351,7 @@ pub(super) fn split_drafts(
                 dynamic_url,
                 literal_build,
             )?;
+            code.code.push_str(&escape);
             carries_timers |= !timers.is_empty();
             // A dynamic URL prelude or split paint sheet already installs pane visibility rules.
             let needs_cover = joined

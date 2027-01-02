@@ -1,6 +1,7 @@
 //! What a host reads of one node beside the scene, and how it is read from the row.
 use super::*;
 use exact_core::scene_delta::columns::Set;
+use exact_core_plan::native_tables::placeholder_choices;
 
 pub(super) type Columns<'a> = Option<&'a dyn Set>;
 
@@ -31,6 +32,9 @@ pub struct FieldPreferences {
     pub read_only: bool,
     pub invalid: Option<String>,
     pub placeholder_colour: Option<[u32; 2]>,
+    /// The hints to choose from, one on each line, for a system control with a font and a box of its
+    /// own. The field's `placeholder` is the choice for those of the layout.
+    pub hints: Option<String>,
     /// The painted ranges of the text. Later ones win.
     #[cfg(feature = "field-decorations")]
     pub decorations: Option<Box<[FieldDecoration]>>,
@@ -66,6 +70,7 @@ pub(super) fn preferences(
     columns: Columns<'_>,
     control: Option<&str>,
     colour: Option<[u32; 2]>,
+    placeholder: Option<String>,
 ) -> Option<Box<FieldPreferences>> {
     let flag = |prop: PropId| match columns?.get(prop as u16)? {
         Column::Bool(value) => Some(*value),
@@ -96,6 +101,9 @@ pub(super) fn preferences(
         read_only: flag(PropId::Editable) == Some(false),
         invalid: text(columns, PropId::AccessibilityInvalid),
         placeholder_colour: colour,
+        hints: text(columns, PropId::Dataset)
+            .filter(|data| placeholder_choices(data))
+            .and(placeholder),
         #[cfg(feature = "field-decorations")]
         decorations: None,
     };
@@ -234,11 +242,13 @@ pub(super) fn presentation<const SPARSE: bool>(
         .is_some_and(|l| l.sticky() && l.sticky_top_edge());
     meta.pointer_ignored = style.interactive() == Some(false);
     meta.font_slant = style.text.face.slant;
-    meta.text_decoration_line = style.text_decoration_line();
+    meta.text_decoration_line = style.effective_decoration();
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
     // A field needs the type for its placeholder and editor. An empty run can give its
-    // paragraph the line height, and a paragraph of runs its wrapping.
+    // paragraph the line height, and a paragraph of runs its wrapping. A box that underlines
+    // the text inside it places that line.
+    let typed = typed || style.text_decoration_line() & 1 != 0;
     if let Some(layout) = row
         .layout
         .filter(|l| !SPARSE || typed || row.text != "" || l.parent.is_none() && l.text.directed())
@@ -335,6 +345,7 @@ pub struct TerminalNodeMeta {
     pub opacity_varies: bool,
     /// The author drew the disabled state, so a host does not fade it.
     pub disabled_styled: bool,
+    /// The lines of the node and of the boxes around it.
     pub text_decoration_line: u8,
     pub font_slant: u8,
     pub white_space: u8,
@@ -786,8 +797,10 @@ pub(super) fn popover(
     let menu = root && row.properties.has_role_token("menu");
     // Other hosts with panels link them with context menus.
     let panels = windows || cfg!(feature = "shortcut-menu");
-    let panels = panels && root && !menu && !row.properties.has_role_token("tooltip");
-    let kind = text(columns, PropId::Popover).filter(|_| panels);
+    let tooltip = root && row.properties.has_role_token("tooltip");
+    let panels = panels && root && !menu && !tooltip;
+    let kind = text(columns, PropId::Popover).filter(|_| root);
+    let hint = tooltip || kind.as_deref() == Some("hint");
     let area = plan
         .node(exact_plan::NodesId(site))
         .bindings
@@ -799,36 +812,29 @@ pub(super) fn popover(
             }
             exact_schema::PositionArea::from_name(binding.direct_text(plan)?.trim())
         });
-    #[cfg(feature = "popover-show")]
-    let [show, toggle] = shows_or_toggles(columns);
     Some(Box::new(terminal_menus::Popover {
         system_menu: windows && menu,
         anchored: root
             && (windows || panels)
             && columns.is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
-        panel: (panels && (windows || kind.as_deref() != Some("hint"))).then(|| {
-            terminal_menus::Panel {
-                manual: kind.as_deref() == Some("manual"),
-                default_surface: carried_bool(columns, PropId::DefaultSurface),
-            }
+        panel: (panels && (windows || !hint)).then(|| terminal_menus::Panel {
+            manual: kind.as_deref() == Some("manual"),
+            default_surface: carried_bool(columns, PropId::DefaultSurface),
         }),
         site,
         target,
         hide,
-        #[cfg(feature = "popover-show")]
-        show,
-        #[cfg(feature = "popover-show")]
-        toggle,
+        show: shows(columns),
+        hint,
         anchor: None,
         area: area.unwrap_or_default(),
     }))
 }
 
-/// Whether the button's `popovertargetaction` is `show`, and whether it is `toggle`.
-#[cfg(feature = "popover-show")]
-pub(super) fn shows_or_toggles(columns: Columns<'_>) -> [bool; 2] {
-    let action = text(columns, PropId::Popovertargetaction);
-    ["show", "toggle"].map(|word| action.as_deref() == Some(word))
+/// Whether the button's `popovertargetaction` is `show`.
+pub(super) fn shows(columns: Columns<'_>) -> bool {
+    text(columns, PropId::Popovertargetaction)
+        .is_some_and(|a| exact_core_plan::native_tables::is_popover_show_action(&a))
 }
 
 pub(super) fn menu_action(columns: Columns<'_>) -> Option<(Option<String>, bool)> {
@@ -838,7 +844,8 @@ pub(super) fn menu_action(columns: Columns<'_>) -> Option<(Option<String>, bool)
     if target.is_none() {
         text(PropId::Popover)?;
     }
-    let hide = text(PropId::Popovertargetaction).is_some_and(|s| s.with_str(|a| a == "hide"));
+    let hide = text(PropId::Popovertargetaction)
+        .is_some_and(|s| s.with_str(exact_core_plan::native_tables::is_popover_hide_action));
     Some((target, hide))
 }
 

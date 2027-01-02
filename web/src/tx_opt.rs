@@ -62,12 +62,14 @@ pub(crate) fn fast_scopes(plan: &Plan) -> bool {
 }
 
 /// True when a release single-session plan has zero resources and only `newest`-mode mutations,
-/// enabling generator-fact pruning of dead resource/queue/parallel machinery.
+/// enabling generator-fact pruning of dead resource/queue/parallel machinery. A send whose argument
+/// names the server can fail before its request exists, which that machinery reports.
 pub(crate) fn newest_only_no_resources(plan: &Plan, development: bool) -> bool {
     no_resources(plan, development)
         && !plan.mutations.is_empty()
         && plan.mutation_failures.is_empty()
         && plan.conditional_mutations().is_empty()
+        && plan.fetches.iter().all(|f| plan.fetch_server(f).is_none())
         && plan
             .mutations
             .iter()
@@ -94,10 +96,9 @@ pub(crate) fn no_delivery_routed(plan: &Plan, development: bool, cold: bool) -> 
         && !crate::window_mode::repaints(plan)
 }
 
-/// True when the cold view of `plan` (under `plan.facts.route_arms`) carries at least one
-/// non-navigation interactive handler (press, input, change, submit, etc.).
-pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
+/// The first node in the selected cold view with a handler other than navigation.
+pub(crate) fn cold_interactive_handler(plan: &Plan) -> Option<usize> {
+    plan.nodes.iter().position(|node| {
         plan.events(&node)
             .any(|event| event != exact_plan::EventKind::Navigate)
             && crate::regions::included(plan, node.parent, node.arm)
@@ -755,6 +756,8 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     let full = crate::routes::session(
         plan,
         crate::routes::Session {
+            // The first link can commit before the page stamps its own entry.
+            cold_opener: crate::routes::split::modal_session(plan),
             deferred_local: no_delivery_routed(plan, false, false),
             ..Default::default()
         },
@@ -1193,9 +1196,7 @@ fn reply_callbacks(
     Ok(callbacks)
 }
 
-/// Emit `const sources=[...],resources=[...],mutations=[...` tables, applying
-/// sibling-mutation hoisting on eligible cold `tx_split` documents.
-/// Returns `true` if any resource uses reply sources.
+/// Emit the request tables and report whether a resource uses reply sources.
 pub(crate) fn emit_source_tables(
     plan: &Plan,
     development: bool,
@@ -1206,6 +1207,8 @@ pub(crate) fn emit_source_tables(
     direct: bool,
 ) -> Result<bool, String> {
     let route = hoist_mutations_eligible(plan, development).then(|| route_requests(plan));
+    let selected = route.as_ref().map(|r| &r.mutations);
+    js.push_str(&crate::resource::sources::readers(plan, selected));
     let mut reply_source = false;
     let mut sources_js = String::from("const sources=[");
     for (index, f) in plan.fetches.iter().enumerate() {
@@ -1269,10 +1272,7 @@ pub(crate) fn emit_source_tables(
             let slot = reached
                 .binary_search(&row.slot.0)
                 .map_err(|_| "mutation slot")?;
-            if route
-                .as_ref()
-                .is_some_and(|r| !r.mutations.contains(&mutation_id))
-            {
+            if selected.is_some_and(|ids| !ids.contains(&mutation_id)) {
                 mutation_rows.push(format!(
                     "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},pending:false,failure:null,active:[],then:null,due:Infinity}}"
                 ));

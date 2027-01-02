@@ -11,7 +11,8 @@ use exact_core::{
     CoreFault, SlotId, Turn,
 };
 use exact_core_data::Members;
-use exact_core_eval::{routes::Routes, Scope, Step, Trap};
+pub use exact_core_eval::routes::Routes;
+use exact_core_eval::{Scope, Step, Trap};
 use exact_core_regions::template;
 use exact_plan::{Plan, Value};
 
@@ -364,6 +365,7 @@ pub type RegionShape = fn(
         Option<crate::StyleColumn>,
     )>,
     Option<&'static crate::ColumnLink>,
+    &mut dyn FnMut(exact_plan::BindingsId, &'static str),
 ) -> Result<(), &'static str>;
 
 /// The entries that keep a keyed region's rows one occurrence at a time.

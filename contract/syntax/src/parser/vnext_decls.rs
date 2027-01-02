@@ -325,12 +325,7 @@ impl Parser<'_> {
                 span,
             });
         };
-        Ok(Expr::Ternary(
-            Box::new(cond),
-            Box::new(then_expr),
-            Box::new(else_expr),
-            span,
-        ))
+        Ok(Expr::choice(cond, then_expr, else_expr, span))
     }
 
     /// Parse literal, inherited and parameterized styles.
@@ -376,6 +371,9 @@ impl Parser<'_> {
             let mut params = Vec::new();
             while !self.at_punct(")") && !matches!(self.peek_kind(), TokenKind::Eof) {
                 let (pname, pspan) = self.ident()?;
+                if let Some(first) = params.iter().find(|p: &&Param| p.name == pname) {
+                    return super::duplicate("style parameter", &pname, pspan, first.span);
+                }
                 self.expect_punct(":")?;
                 let ty = self.type_expr()?;
                 params.push(Param {
@@ -702,12 +700,7 @@ impl Parser<'_> {
             let viewport = Expr::Ident(crate::EXACT_RM_RESOURCE.into(), span);
             let read = Expr::Member(Box::new(viewport), field.into(), span);
             let condition = Expr::Binary(op, Box::new(read), Box::new(bound), span);
-            row.value = Expr::Ternary(
-                Box::new(condition),
-                Box::new(row.value),
-                Box::new(Expr::None(row.span)),
-                row.span,
-            );
+            row.value = Expr::choice(condition, row.value, Expr::None(row.span), row.span);
             out.push(row);
         }
         Ok(())
@@ -1112,7 +1105,10 @@ impl Parser<'_> {
         let steps = self.block_or_brace(|p| {
             if p.at_ident("do") {
                 let dspan = p.next().span;
-                let (action, _) = p.ident()?;
+                let (mut action, _) = p.ident()?;
+                if p.eat_punct(".") {
+                    action = format!("{action}.{}", p.ident()?.0);
+                }
                 let args = if p.eat_punct("(") {
                     let mut list = Vec::new();
                     while !p.at_punct(")") && !matches!(p.peek_kind(), TokenKind::Eof) {

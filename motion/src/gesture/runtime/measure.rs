@@ -28,11 +28,35 @@ impl GestureRuntime {
             return Ok(());
         };
         if program.is_swipe() {
-            hold.began_input[0] -= self.arena.initial_swipe_dx(event.gesture_id);
+            let [dx, dy] = self.arena.initial_swipe_travel(event.gesture_id);
+            hold.began_input[0] -= dx;
+            hold.began_input[1] -= dy;
             event.kind = GestureEventKind::Changed;
             self.apply_arena_event(event, engine, out)?;
         }
         Ok(())
+    }
+
+    /// Whether the horizontal swipe also moves the element vertically.
+    pub fn swipe_follows_y(&self, node: u64) -> bool {
+        super::programs_on(&self.by_gesture, node).any(|pid| {
+            matches!(&self.programs[pid], RegisteredProgram::Single { program, .. } if program.follow_y)
+        })
+    }
+
+    /// Return a released swipe to its authored place whatever its `commit` offset, for a host
+    /// that leaves no element open.
+    pub fn return_swipes(&mut self, node: u64) {
+        for pid in super::programs_on(&self.by_gesture, node) {
+            if let Some(RegisteredProgram::Single { program, .. }) = self.programs.get_mut(pid) {
+                if let ReleaseRule::CommitThreshold {
+                    committed_target, ..
+                } = &mut program.release
+                {
+                    *committed_target = None;
+                }
+            }
+        }
     }
 
     /// Signed distance from the authored rest, in percent of the release threshold.
@@ -61,6 +85,22 @@ impl GestureRuntime {
             }
         }
         None
+    }
+
+    /// Give the centre of `node` without its translation, in the space of the contacts, before a
+    /// contact begins on it. A photo that is being moved keeps the one it began with.
+    pub fn center(&mut self, node: u64, at: [f64; 2]) {
+        for pid in super::programs_on(&self.by_gesture, node) {
+            if let Some(RegisteredProgram::TransformPair {
+                program,
+                offset,
+                active: None,
+                ..
+            }) = self.programs.get_mut(pid)
+            {
+                program.center = [offset[0] + at[0], offset[1] + at[1]];
+            }
+        }
     }
 
     /// Give the layout width of `node`, before a contact begins on it. A knee in percent keeps

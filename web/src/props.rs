@@ -242,7 +242,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
         P::NavigationFullSizeContent => Inert("the browser has no status bar over a sheet"),
-        P::NavigationBack => Inert("browser history owns Back; the native bar hint emits no element"),
+        P::NavigationBack => Inert("browser history owns Back; the native bar hint emits no element, and Escape on a modal page reads its name"),
         P::FocusGuide => Inert("browser focus and activation own the web path; the native focus guide emits no element"),
         P::FontShorthand => Elsewhere("the compiler expands font shorthand into its style rows"),
         P::HeadCanonical | P::HeadDescription | P::HeadEdited | P::HeadImage | P::HeadRobots |
@@ -477,8 +477,7 @@ pub(crate) fn fixed_markup(
     inert_binding(binding)
         || dataset(binding)
         || crate::bindings::fixed_style(plan, binding)
-        || state_attribute(node, binding)
-            && !crate::active::reads_changing_state(plan, binding.expr)
+        || state_attribute(node, binding) && !crate::active::outgrows_markup(plan, binding.expr)
 }
 
 pub(crate) fn live(plan: &Plan) -> bool {
@@ -493,7 +492,7 @@ pub(crate) fn live(plan: &Plan) -> bool {
                         )
                         && crate::active::reads_state(plan, b.expr))
                         || state_attribute(&node, &b)
-                            && crate::active::reads_changing_state(plan, b.expr)
+                            && crate::active::outgrows_markup(plan, b.expr)
                         || (dataset(&b) && crate::active::depends(plan, b.expr))
                 })
         })
@@ -1303,7 +1302,7 @@ pub(crate) fn attribute_at(
     let shared = !plan.component_defs.is_empty() && !plan.facts.mounted_refs;
     let mut reference = |target, name: &str| -> Result<String, String> {
         let resolved = target_id(target, name)?;
-        if shared {
+        if shared || !plan.facts.mounted_refs && resolved != name {
             ids.references.push((resolved.clone(), source, id));
         }
         Ok(idref::field::published(plan, target, &resolved))
@@ -1371,7 +1370,7 @@ pub(crate) fn attribute_at(
             }
         };
         let attr = html_attribute("id", &idref::field::published(plan, site, &name));
-        ids.declare(plan, name, source, id);
+        ids.declare(plan, name, node.id, id);
         return Ok(attr);
     }
     if id == PropId::AccessibilityLabel

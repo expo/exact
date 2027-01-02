@@ -198,6 +198,9 @@ pub(crate) fn specialize(
                 ));
             }
         }
+        if let Some(missing) = lacking(app, &names) {
+            return Err(missing);
+        }
         esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
         return Ok(Some(Input::Owned(esm::AppModule::owned(names, client))));
     }
@@ -266,6 +269,19 @@ pub(crate) fn specialize(
     Ok(Some(Input::TypeScript(inputs, module)))
 }
 
+/// The refusal of a source in `names` that the app's own web module does not answer. A module
+/// whose text does not tell what it answers has none.
+fn lacking(app: &Path, names: &[String]) -> Option<Box<Diagnostic>> {
+    let text = std::fs::read_to_string(app.join("modules/web/index.mjs")).ok()?;
+    let answered = exact_js_ts_build::check::returned_names(&text, "implementation")?;
+    let name = names.iter().find(|name| !answered.contains(name))?;
+    Some(Box::new(diagnostic::refusal(
+        diagnostic::STATIC,
+        format!("App source {name} is missing from the object that implementation() returns in modules/web/index.mjs."),
+        "Add it there. The web build does not use app.ts while modules/web exists",
+    )))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn specialize_app_code(
     compiled: &mut exact_plan::Plan,
@@ -304,13 +320,16 @@ fn specialize_app_code(
             )
         },
     )?;
-    let offered_by_lang = exact_library_build::check_all_sources(app, names).map_err(|why| {
-        refuse(
-            diagnostic::APP_CODE,
-            why,
-            "Check exported sources in compiled app code and app.ts",
-        )
-    })?;
+    let offered_by_lang =
+        exact_library_build::check_all_sources_for(app, names, "wasm32-unknown-unknown").map_err(
+            |why| {
+                refuse(
+                    diagnostic::APP_CODE,
+                    why,
+                    "Check exported sources in compiled app code and app.ts",
+                )
+            },
+        )?;
     if let Some((owner, overlap)) = manifest["dataActor"]["sources"]
         .as_array()
         .into_iter()
@@ -381,6 +400,9 @@ fn specialize_app_code(
                     "Export the source from compiled app code, app.ts, or modules/web/index.mjs",
                 ));
             }
+        }
+        if let Some(missing) = lacking(app, &owned_sources) {
+            return Err(missing);
         }
     } else if has_ts {
         let ts_path = resolve(&app.join(MODULE)).map_err(|_| {
@@ -478,8 +500,6 @@ fn specialize_app_code(
         &source_owners,
         &ts_sources,
         ts_uses_direct,
-        has_direct,
-        &grants,
         resolve,
     )?;
     for (_, used, _) in &mut lang_sources {

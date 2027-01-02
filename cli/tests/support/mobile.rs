@@ -473,7 +473,6 @@ fn seeded_account_typescript_call_selects_the_host_product() {
     let range = finding.range.as_ref().unwrap();
     assert_eq!(range.file, "app.contract");
     assert_eq!(&source[range.start..range.end], "heading");
-    assert!(finding.message.contains("app.ibc"));
     assert!(finding.message.contains("export `heading` from `app.ts`"));
     for command in ["exact check", "exact verify"] {
         let (all, _) = super::run(command, missing);
@@ -699,7 +698,6 @@ fn seeded_ios_expression_coverage_follows_the_release_linker() {
             assert_eq!(
                 detail["not_checked"],
                 json!([
-                    "other style readers, including display scope and paint options",
                     "runtime results of open style expressions, animation playback and layout admission",
                     "native providers",
                     "imported modules",

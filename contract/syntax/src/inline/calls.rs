@@ -254,7 +254,7 @@ pub fn field_choice(stmt: &Stmt, is_slot: impl Fn(&str) -> bool) -> Option<Stmt>
     if target != other || key != field {
         return None;
     }
-    let choice = Expr::Ternary(Box::new(cond.clone()), yes, no, *span);
+    let choice = Expr::choice(cond.clone(), yes, no, *span);
     Some(Stmt::Assign {
         target,
         expr: Expr::RecordUpdate {
@@ -369,7 +369,7 @@ pub fn ambiguous(file: &File) -> Vec<Ambiguous> {
         }
     }
     let mut out = Vec::new();
-    for c in &file.components {
+    for c in file.components.iter().chain(file.stores()) {
         for a in &c.actions {
             walk(&a.body, c, &file.shapes, &mut out);
         }

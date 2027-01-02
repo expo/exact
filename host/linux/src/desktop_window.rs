@@ -1,11 +1,11 @@
 /// Whether a program linked for an app plays motion, whatever kind of program it is.
 #[allow(dead_code)]
-const LINKED_MOTION: bool = cfg!(feature = "uniform");
+const LINKED_MOTION: bool = cfg!(any(feature = "uniform", feature = "package-motion"));
 
 #[derive(Default)]
 struct Options {
     #[cfg(feature = "notifications")]
-    reminders: Option<reminders::Receiver>,
+    reminders: Option<reminders::Clicks>,
     /// The numbers of `setAppBadge`, for the status item.
     #[cfg(all(feature = "notifications", feature = "tray"))]
     badges: Option<futures_channel::mpsc::UnboundedReceiver<u32>>,
@@ -56,6 +56,7 @@ struct Options {
     #[cfg(feature = "surfaces")]
     surfaces: surface::App,
     dev: bool,
+    theme: Rc<appearance::Theme>,
     /// The app's hover and focus delays for `interestfor`, in milliseconds.
     hint_delays: [Option<u16>; 2],
     gesture: Option<gesture::Attach>,

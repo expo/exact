@@ -99,10 +99,8 @@ impl<
         engine.set_native_button_sizing(true);
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
         #[cfg(feature = "app-code")]
-        if let Some(bytes) = backends
-            .0
-            .dev_nav_dir()
-            .and_then(crate::app_code::read_dev_nav)
+        if let Some(bytes) =
+            Self::saved_place(&engine, &backends.0).and_then(crate::app_code::read_dev_nav)
         {
             let _ = engine.restore_nav_snapshot(&bytes);
         }
@@ -113,6 +111,15 @@ impl<
             start: url.into(),
             ..Self::mounted(engine, backends, size)
         })
+    }
+
+    /// Where a development window keeps its place. The other windows open at their URL.
+    #[cfg(feature = "app-code")]
+    pub(super) fn saved_place<'a>(
+        engine: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+        calls: &'a C,
+    ) -> Option<&'a std::path::Path> {
+        calls.dev_nav_dir().filter(|_| engine.session() == 1)
     }
 
     pub(crate) fn mounted(
@@ -130,7 +137,14 @@ impl<
             );
             calls
         };
-        let clicks = engine.plan().reads_mouse_record().then(Box::default);
+        let clicks = engine.plan().reads_mouse_record();
+        // A link asks whether Control was held.
+        #[cfg(feature = "app-windows")]
+        let clicks = clicks || super::siblings::opens(engine.plan());
+        let clicks = clicks.then(Box::default);
+        #[cfg(feature = "field-ranges")]
+        let ranges =
+            exact_core_plan::native_tables::popover_range(engine.plan()).then(Box::default);
         Self {
             #[cfg(feature = "status-item")]
             placed: status::uses(engine.plan()).then(Default::default),
@@ -138,6 +152,8 @@ impl<
             cuts: exact_core_engine::Cuts::of(engine.plan()),
             #[cfg(feature = "box-sizes")]
             sizes: exact_core_engine::Sizes::of(engine.plan()),
+            #[cfg(feature = "key-releases")]
+            releases: releases::Releases::of(engine.plan()),
             #[cfg(feature = "scroll-rests")]
             rests: rests::Rests::of(engine.plan()),
             #[cfg(feature = "pull-refresh")]
@@ -193,6 +209,8 @@ impl<
             menus: Default::default(),
             #[cfg(feature = "popover-actions")]
             told: Default::default(),
+            #[cfg(feature = "field-ranges")]
+            ranges,
             #[cfg(feature = "shortcut-menu")]
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]

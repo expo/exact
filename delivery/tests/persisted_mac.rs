@@ -52,7 +52,7 @@ fn only(app: &DeliveryBootstrap) -> RootList {
 }
 
 const NEEDS: PlanNeeds = PlanNeeds {
-    installed: |_, _, _, _, _| Ok(()),
+    installed: |_, _, _, _, _, _| Ok(true),
     persisted: reads,
 };
 
@@ -111,7 +111,6 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
             &resources,
             &boot,
             b"shipped",
-            seq,
             &manifest,
             NEEDS,
             &only(&boot),
@@ -136,7 +135,6 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
         &resources,
         &boot,
         b"shipped",
-        5,
         &manifest,
         NEEDS,
         &only(&boot),
@@ -145,6 +143,45 @@ fn a_mac_publish_compares_only_the_shipped_build_and_newest_release() {
     .unwrap_err();
     assert!(error.to_string().contains("cart.rating"));
     assert_eq!(fs::read(origin.join("update.json")).unwrap(), head);
+}
+
+#[test]
+fn a_mac_build_can_name_the_published_sequence_as_its_floor() {
+    let (f, mut boot) = setup();
+    let last = 20_270_101_120_000;
+    boot.targets_seq_floor = last;
+    let resources = f.dir.path().join("resources");
+    let origin = f.dir.path().join("origin");
+    fs::create_dir(&resources).unwrap();
+    fs::create_dir_all(origin.join("blobs")).unwrap();
+    let assets = [("plan.bin", b"short".as_slice()), (VECTORS, b"".as_slice())];
+    let mut manifest = f.manifest(&assets);
+    let files = FEATURE_HOSTS[0].plan_files(&manifest.assets);
+    manifest.linked_capabilities.extend(files);
+    for (name, bytes) in assets {
+        fs::write(resources.join(name), bytes).unwrap();
+        let hash = exact_trust::sha256_hex(bytes);
+        fs::write(origin.join("blobs").join(hash), bytes).unwrap();
+    }
+    fs::write(origin.join("update.json"), signed(&f, last, &manifest)).unwrap();
+    let candidate = (&manifest, &b"short"[..]);
+    let checked = mac_saved_states(&origin, &boot, b"shipped", candidate, NEEDS, &only(&boot));
+    let compared = "shipped build and newest release".to_owned();
+    assert_eq!(checked.unwrap(), (compared.clone(), Some(last)));
+    let published = publish_mac(
+        &origin,
+        &resources,
+        &boot,
+        b"shipped",
+        &manifest,
+        NEEDS,
+        &only(&boot),
+        |before| {
+            assert_eq!(before.unwrap().0, last);
+            Ok(signed(&f, last + 1, &manifest))
+        },
+    );
+    assert_eq!(published.unwrap(), compared);
 }
 
 #[test]
@@ -264,29 +301,30 @@ fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
     let first = only(&installed);
     let mut roots = only(&installed);
     roots.push(renewed.clone()).unwrap();
-    let built = mac_manifest(&installed, &resources, &roots).unwrap();
+    let built = mac_manifest(&installed, f.dir.path(), &resources, &roots).unwrap();
     assert_eq!(built.assets, manifest.assets);
     // Another root 1 is not a renewal.
     let mut other = Fixture::new();
     other.root.issued_at += 1;
     fs::write(resources.join("delivery.json"), boot(1, &root(&other))).unwrap();
-    let error = mac_manifest(&installed, &resources, &roots).unwrap_err();
+    let error = mac_manifest(&installed, f.dir.path(), &resources, &roots).unwrap_err();
     assert!(error.to_string().contains("same delivery.json"), "{error}");
 
     // A later version number alone is no renewal, whatever signed it.
     fs::write(resources.join("delivery.json"), boot(2, &renewed)).unwrap();
-    assert!(mac_manifest(&installed, &resources, &first).is_err());
+    assert!(mac_manifest(&installed, f.dir.path(), &resources, &first).is_err());
     let mut forged = f.root.clone();
     forged.issued_at -= 1;
     let forged = String::from_utf8(f.sign(&exact_trust::serialize_root(&forged))).unwrap();
     fs::write(resources.join("delivery.json"), boot(2, &forged)).unwrap();
-    let error = mac_manifest(&installed, &resources, &roots).unwrap_err();
+    let error = mac_manifest(&installed, f.dir.path(), &resources, &roots).unwrap_err();
     assert!(error.to_string().contains("same delivery.json"), "{error}");
 
     // A source with an earlier root than the shipped build is not a renewal either.
     fs::write(&path, boot(2, &renewed)).unwrap();
     fs::write(resources.join("delivery.json"), boot(1, &shipped)).unwrap();
-    let error = mac_manifest(&mac_build(&path).unwrap(), &resources, &roots).unwrap_err();
+    let error =
+        mac_manifest(&mac_build(&path).unwrap(), f.dir.path(), &resources, &roots).unwrap_err();
     assert!(error.to_string().contains("same delivery.json"), "{error}");
 
     let signatures = std::cell::Cell::new(0);
@@ -299,7 +337,6 @@ fn a_mac_build_whose_root_ran_out_takes_releases_under_a_renewed_root() {
             &resources,
             &installed,
             b"shipped",
-            sequence,
             &manifest,
             NEEDS,
             roots,
@@ -390,6 +427,65 @@ fn a_new_mac_build_verifies_a_release_under_an_earlier_root() {
 }
 
 #[test]
+fn a_published_sequence_that_no_root_opens_counts_for_nothing() {
+    let (mut f, boot) = setup();
+    let resources = f.dir.path().join("resources");
+    fs::create_dir(&resources).unwrap();
+    let assets = [("plan.bin", b"short".as_slice()), (VECTORS, b"".as_slice())];
+    let mut manifest = f.manifest(&assets);
+    let files = FEATURE_HOSTS[0].plan_files(&manifest.assets);
+    manifest.linked_capabilities.extend(files);
+    for (name, bytes) in assets {
+        fs::write(resources.join(name), bytes).unwrap();
+    }
+    // Root 2 is dated after the release, by more than the clock skew.
+    f.root.issued_at += 460;
+    for (sequence, new_targets, counted) in [
+        ((2 << 40) - 1, true, (2 << 40) - 1),
+        (2 << 40, true, 0),
+        (3 << 40, true, 0),
+        // An app under root 2 still trusts a key that the renewal kept.
+        (2 << 40, false, 2 << 40),
+        (3 << 40, false, 0),
+    ] {
+        let case = format!("origin-{sequence}-{new_targets}");
+        let origin = f.dir.path().join(case);
+        fs::create_dir_all(origin.join("blobs")).unwrap();
+        for (name, bytes) in assets {
+            let hash = encode_hex(manifest.assets[name].sha256);
+            fs::write(origin.join("blobs").join(hash), bytes).unwrap();
+        }
+        let head = signed(&f, sequence, &manifest);
+        fs::write(origin.join("update.json"), head).unwrap();
+        let mut roots = only(&boot);
+        roots.push(later(&f, 2, new_targets)).unwrap();
+        let publish = |needs: PlanNeeds, shipped: &[u8]| {
+            publish_mac(
+                &origin,
+                &resources,
+                &boot,
+                shipped,
+                &manifest,
+                needs,
+                &roots,
+                |before| {
+                    assert_eq!(before, Some((counted, boot.root_text.as_str())));
+                    Ok(signed(&f, 2 << 40, &manifest))
+                },
+            )
+        };
+        // Its plan is still compared.
+        let refuse = PlanNeeds {
+            persisted: |_, _, newest| newest.map_or(Ok(true), |_| Err("compared".into())),
+            ..NEEDS
+        };
+        let error = publish(refuse, b"shipped").unwrap_err().to_string();
+        assert!(error.contains("compared"), "{error}");
+        publish(NEEDS, b"shipped").unwrap();
+    }
+}
+
+#[test]
 fn a_mac_release_leads_on_from_the_newest_root_of_the_one_before() {
     let (f, shipped) = setup();
     let resources = f.dir.path().join("resources");
@@ -428,13 +524,12 @@ fn a_mac_release_leads_on_from_the_newest_root_of_the_one_before() {
             &resources,
             &boot,
             b"shipped",
-            2,
             &manifest,
             NEEDS,
             &roots,
             |held| {
                 // The signer checks its own list against the same root.
-                assert_eq!(held, prior.root_chain.last().map(String::as_str));
+                assert_eq!(held, Some((1, prior.root_chain[0].as_str())));
                 signatures.set(1);
                 Ok(signed(&f, 2, &manifest))
             },
@@ -487,7 +582,6 @@ fn a_release_that_several_roots_verify_counts_for_the_oldest() {
                 &resources,
                 &boot,
                 b"shipped",
-                2,
                 &manifest,
                 NEEDS,
                 roots,
@@ -559,7 +653,6 @@ fn a_check_refuses_a_chain_that_starts_too_late_as_the_publication_does() {
             &resources,
             &boot,
             b"shipped",
-            2,
             &manifest,
             NEEDS,
             &roots,
@@ -576,4 +669,39 @@ fn a_check_refuses_a_chain_that_starts_too_late_as_the_publication_does() {
             assert!(error.contains("Ship a new binary"), "{error}");
         }
     }
+}
+
+#[test]
+fn a_mac_publisher_cannot_skip_an_extensionless_picture() {
+    let (f, boot) = setup();
+    let resources = f.dir.path().join("resources");
+    let origin = f.dir.path().join("origin");
+    fs::create_dir_all(resources.join("assets")).unwrap();
+    fs::create_dir(&origin).unwrap();
+    let png = b"\x89PNG\r\n\x1a\n";
+    let files = [("plan.bin", b"new".as_slice()), ("assets/mark", png)];
+    let manifest = f.manifest(&files);
+    for (name, bytes) in files {
+        fs::write(resources.join(name), bytes).unwrap();
+    }
+    let roots = only(&boot);
+    let check = mac_saved_states(&origin, &boot, b"old", (&manifest, b"new"), NEEDS, &roots);
+    let publish = publish_mac(
+        &origin,
+        &resources,
+        &boot,
+        b"old",
+        &manifest,
+        NEEDS,
+        &roots,
+        |_| Ok(signed(&f, 1, &manifest)),
+    );
+    for result in [check.map(drop), publish.map(drop)] {
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("assets/mark") && error.contains(MAC_PICTURES),
+            "{error}"
+        );
+    }
+    assert!(!origin.join("update.json").exists());
 }

@@ -635,14 +635,15 @@ impl Packages {
             .any(|op| op.module == "ExactClipboard" && op.name == local::clipboard::WRITE_IMAGE)
     }
 
-    pub(in crate::build) fn only_call_providers(&self, plan: &Plan) -> bool {
-        self.call_transport.as_deref().is_some_and(|transport| {
-            !has_views(plan)
-                && calls(plan).all(|row| {
-                    let id = local::provider_interface(plan.str(row.package));
-                    id == local::calls::PACKAGE_ID || id == transport
-                })
-        })
+    pub(in crate::build) fn collection_providers(&self, plan: &Plan) -> bool {
+        !has_views(plan)
+            && calls(plan).all(|row| {
+                row.live
+                    || self.call_transport.as_deref().is_some_and(|transport| {
+                        let id = local::provider_interface(plan.str(row.package));
+                        id == local::calls::PACKAGE_ID || id == transport
+                    })
+            })
     }
 
     pub(in crate::build) fn has_module(&self, name: &str) -> bool {
@@ -657,10 +658,11 @@ impl Packages {
     }
 
     /// The inputs of the link, by a name that a person can look for, or why each build links.
-    pub(in crate::build) fn simulator_inputs(
+    pub(in crate::build) fn link_inputs(
         &mut self,
         app: &Path,
         work: &Path,
+        sdk: &str,
     ) -> crate::Result<Result<Vec<(String, String)>, String>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
         let named = |path: &Path| path.strip_prefix(app).unwrap_or(path).display().to_string();
@@ -692,13 +694,6 @@ impl Packages {
                 return Ok(Err(format!(
                     "{} uses C headers outside the Swift snapshot",
                     provider.package
-                )));
-            }
-            let frameworks = provider.directory.join("Frameworks");
-            if frameworks.is_symlink() || frameworks.try_exists()? {
-                return Ok(Err(format!(
-                    "{} has frameworks",
-                    named(&provider.directory)
                 )));
             }
         }
@@ -739,6 +734,9 @@ impl Packages {
             }
         }
         for provider in &mut self.providers {
+            super::sdk::stage_frameworks(&provider.directory, sdk, &mut |path| {
+                stage(path, &mut inputs).map(drop)
+            })?;
             let declaration = provider.directory.with_file_name("module.contract");
             if declaration.is_file() {
                 stage(&declaration, &mut inputs)?;

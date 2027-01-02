@@ -67,6 +67,7 @@ final class SessionView: SessionViewBase {
   var press = MacPress()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
+  let restingCursor = MacRestingCursor()
   let pointerInput = AppPointerInput()
   var scrollReportsStorage, fieldStorage, transportStorage, callsStorage: AnyObject?
   private(set) var retired = false
@@ -394,15 +395,7 @@ final class SessionView: SessionViewBase {
         }
       }
     guard let raw else { return presentRefusal("exact_session_create returned null") }
-    session = raw
-    attachRangeReader(self, raw)
-    updateWindowTextScale()
-    enableAppListPlacement(self, raw)
-    guard startMacCalls(self, planData) else { return }
-    prepareMacDevelopment(self, raw)
-    guard installAppInputs(raw) else { return presentRefusal(sessionError()) }
-    viewport.start(self, raw)
-    if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
+    mountSession(raw, origin: false)
   }
 
   func finishBoot(_ raw: UnsafeMutableRawPointer) {
@@ -419,11 +412,18 @@ final class SessionView: SessionViewBase {
   }
 
   func mountPreparedOriginSession(_ raw: UnsafeMutableRawPointer) {
+    mountSession(raw, origin: true)
+  }
+
+  private func mountSession(_ raw: UnsafeMutableRawPointer, origin: Bool) {
     session = raw
+    attachNativeDestination(self, raw)
     attachRangeReader(self, raw)
+    if !origin { updateWindowTextScale() }
     enableAppListPlacement(self, raw)
     guard startMacCalls(self, planData) else { return }
     prepareMacDevelopment(self, raw)
+    if !origin && !installAppInputs(raw) { return presentRefusal(sessionError()) }
     viewport.start(self, raw)
     if viewport.opening { resizeViewport(raw) } else { finishBoot(raw) }
   }
@@ -439,10 +439,7 @@ final class SessionView: SessionViewBase {
 
   override func layout() {
     super.layout()
-    guard let session else {
-      bootIfNeeded()
-      return
-    }
+    guard let session else { return bootIfNeeded() }
     resizeViewport(session)
     showMacUniform(self)
   }
@@ -454,6 +451,7 @@ final class SessionView: SessionViewBase {
       viewportLayout = .pending
       return
     }
+    refreshNativeDestination(self)
     let result = viewport.resize(self, session)
     if result < 0 { presentRefusal(sessionError()) }
     if result > 0 { take() }
@@ -462,6 +460,7 @@ final class SessionView: SessionViewBase {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     refreshAllAppearances()
+    if measuresNativeViews { needsLayout = true }
     showMacUniform(self)
   }
 
@@ -714,6 +713,7 @@ final class SessionView: SessionViewBase {
       } else {
         focusMacNodeById(arg, notifyEngine: true)
       }
+    case 136: focusMacChoice(self, arg)
     case 66: clearMacDocumentSelection(self)
     case 80...85: videoSeek.apply(self, kind, arg)
     case 103 where macOpenEditorFind(self, arg): return
@@ -1267,7 +1267,7 @@ final class SessionView: SessionViewBase {
             return timed { scriptAppScroll(self, id, offset) }
           case "scroll-settle": return scriptAppScrollSettle(self, id)
           case "contextmenu":
-            guard let view = views[id] else { return false }
+            guard let view = mountedMacView(self, id) else { return false }
             let mid = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
             return triggerContextMenu(for: id, at: view.convert(mid, to: self))
           default: return false

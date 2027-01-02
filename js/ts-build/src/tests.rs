@@ -325,6 +325,7 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         uses_intl,
         defined_env: vec![],
         runtime_keys: Default::default(),
+        actor_modules: None,
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
             bundler: ToolDigest {
@@ -1046,11 +1047,18 @@ fn stage_cache_reuses_unchanged_modules_and_digests_match_disk() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::write(app.join("package.json"), r#"{"name":"stage-cache-test"}"#).unwrap();
-    fs::write(
-        app.join("app.ts"),
-        "import '@exact/clipboard';\nimport { add } from './math';\nimport data from './data.json';\nexport const run = () => add(data.a, 2);\n",
-    )
-    .unwrap();
+    let write_entry = |n| {
+        let source = format!(
+            r#"import {{ Result }} from './app.contract.d.ts';
+import '@exact/clipboard';
+import {{ add }} from './math';
+import data from './data.json';
+export const run = (): Result<'run'> => add(data.a, {n});
+"#
+        );
+        fs::write(app.join("app.ts"), source).unwrap();
+    };
+    write_entry(2);
     fs::write(
         app.join("math.ts"),
         "export const add = (a: number, b: number) => a + b;\n//# sourceMappingURL=math.js.map\n",
@@ -1063,13 +1071,11 @@ fn stage_cache_reuses_unchanged_modules_and_digests_match_disk() {
     assert_eq!(cache.stats(), (0, 2));
     assert!(crate::local::enabled(first.path()));
     assert_eq!(first.digests, hash_tree(first.path()));
+    let entry = fs::read_to_string(first.path().join("app.ts")).unwrap();
+    assert!(entry.contains("app.contract") && !entry.contains(".d.ts"));
 
     // Editing only app.ts hits the scan cache for unchanged math.ts and updates app.ts digest.
-    fs::write(
-        app.join("app.ts"),
-        "import '@exact/clipboard';\nimport { add } from './math';\nimport data from './data.json';\nexport const run = () => add(data.a, 3);\n",
-    )
-    .unwrap();
+    write_entry(3);
     let second = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
     assert_eq!(cache.stats(), (1, 3));
     assert_ne!(
@@ -1441,5 +1447,28 @@ fn a_callers_runner_is_asked_for_each_version() {
         let used = built.manifest.tools;
         assert_eq!(used.bundler.version, version);
         assert_eq!(used.checker.unwrap().version, version);
+    }
+}
+
+#[test]
+fn the_names_that_a_function_returns_are_told_only_when_its_text_has_them_all() {
+    let names = |source| check::returned_names(source, "implementation").map(|n| n.join(" "));
+    for told in [
+        "export function implementation() { const b = 1; return { a() {}, b, 'c': 2 }; }",
+        "export const implementation = () => ({ a: async () => 1, b: 2, c: 3 });",
+        "export const implementation = context => { return { a: 1, b: 2, c: 3 }; };",
+        "export const implementation = function () { return { a: 1, b: 2, c: 3 }; };",
+    ] {
+        assert_eq!(names(told).as_deref(), Some("a b c"), "{told}");
+    }
+    for untold in [
+        "export function implementation() { return { a: 1, ...rest }; }",
+        "export function implementation() { return { [name]: 1 }; }",
+        "export function implementation() { const all = { a: 1 }; return all; }",
+        "export function implementation() { if (old) return { a: 1 }; return { b: 1 }; }",
+        "export { implementation } from './other.mjs';",
+        "function implementation() { return { a: 1 }; }",
+    ] {
+        assert_eq!(names(untold), None, "{untold}");
     }
 }

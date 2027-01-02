@@ -4,6 +4,7 @@ use crate::{control_emission::pick, projection::Page};
 use exact_kernel_style::{PropId, StyleId};
 use exact_motion::animation::{Animations, FillMode};
 use exact_plan::EventKind;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -106,7 +107,7 @@ pub(crate) fn check(
                         .into_iter()
                         .map(|(text, timing)| (text, timing.map(|timing| layouts.timing(timing))))
                         .collect();
-                    layouts.sites.insert(site, (id, moves));
+                    layouts.sites.insert(site, Choices(id, moves));
                 }
             }
             if choices.is_empty() {
@@ -123,7 +124,7 @@ pub(crate) fn check(
                     Ok(scrolls) => {
                         census.motion.exit_embed = census.embed.is_some();
                         census.motion.exit_fields |= scrolls;
-                        census.motion.exits.insert(site, (id, choices));
+                        census.motion.exits.insert(site, Choices(id, choices));
                     }
                     // The exit still plays when the dialog or popover closes in place.
                     Err(_) if closes => {}
@@ -155,11 +156,21 @@ fn layout_timing(transitions: &exact_motion::Transitions) -> Result<Option<Strin
         .then(|| format!("[{duration},{delay},'{easing}'{}]", pick(spring, ",1"))))
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "exact_plan::BindingsId")]
+struct Binding(u32);
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Choices<T>(
+    #[serde(with = "Binding")] exact_plan::BindingsId,
+    BTreeMap<String, T>,
+);
+
 /// The elements whose layout changes play, and the timings they share.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Layouts {
     /// The timing that each authored value selects. `None` moves the box at once.
-    sites: BTreeMap<usize, (exact_plan::BindingsId, BTreeMap<String, Option<usize>>)>,
+    sites: BTreeMap<usize, Choices<Option<usize>>>,
     timings: Vec<String>,
 }
 
@@ -173,13 +184,13 @@ impl Layouts {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Motion {
     pan: bool,
     /// The dialogs and popovers whose exit plays as they close.
     closing: BTreeMap<usize, Closing>,
     layouts: Layouts,
-    exits: BTreeMap<usize, (exact_plan::BindingsId, BTreeMap<String, String>)>,
+    exits: BTreeMap<usize, Choices<String>>,
     exit_fields: bool,
     exit_embed: bool,
     wasm: bool,
@@ -195,6 +206,8 @@ pub(crate) struct Motion {
     nested: bool,
     photo_geometry: bool,
     photo_release: bool,
+    /// A `photo-transform` without a handle, which scales around the centre of its element.
+    centered: bool,
     percent_knee: bool,
     cancel_press: bool,
     /// The names of the drag timelines.
@@ -261,7 +274,7 @@ impl Motion {
         scope: &crate::expr::Scope,
         site: usize,
     ) -> Result<Option<String>, String> {
-        let Some((id, texts)) = self.layouts.sites.get(&site) else {
+        let Some(Choices(id, texts)) = self.layouts.sites.get(&site) else {
             return Ok(None);
         };
         number(plan, scope, *id, |text| texts.get(text).copied().flatten()).map(Some)
@@ -270,7 +283,7 @@ impl Motion {
     /// Whether `expr` is an exit that plays in place or a layout timing, and state can change it.
     pub(crate) fn live_choice(&self, plan: &Plan, expr: exact_plan::Code) -> bool {
         let exits = self.closing.values().map(|c| c.binding);
-        let mut ids = exits.chain(self.layouts.sites.values().map(|(id, _)| *id));
+        let mut ids = exits.chain(self.layouts.sites.values().map(|row| row.0));
         ids.any(|id| plan.binding(id).expr == expr) && crate::active::reads_state(plan, expr)
     }
 
@@ -378,7 +391,7 @@ impl Motion {
         site: usize,
         functions: &mut crate::shapes::ViewFunctions,
     ) -> Result<String, String> {
-        let Some((id, choices)) = self.exits.get(&site) else {
+        let Some(Choices(id, choices)) = self.exits.get(&site) else {
             return Ok(String::new());
         };
         let mut scope = scope.clone();
@@ -414,15 +427,13 @@ impl Motion {
         let modes = crate::mode::retained(plan)
             || matches!(plan.facts.ink_boundaries.get(), Some(Ok(ink)) if ink.iter().any(|i| i.reads));
         let tint = exact_motion::Property::TintColor.css_name();
-        let tints = plan
-            .keyframes
-            .iter()
-            .any(|rule| plan.str(rule.css).contains(tint))
-            && (self
-                .exits
-                .values()
-                .any(|(_, choices)| choices.values().any(|effect| effect.contains(tint)))
-                || crate::keyframes::stylesheet(plan, BTreeSet::new()).contains(tint));
+        let tints =
+            plan.keyframes
+                .iter()
+                .any(|rule| plan.str(rule.css).contains(tint))
+                && (self.exits.values().any(|Choices(_, choices)| {
+                    choices.values().any(|effect| effect.contains(tint))
+                }) || crate::keyframes::stylesheet(plan, BTreeSet::new()).contains(tint));
         let mut script = include_str!("exit.js").to_owned();
         for (key, selected) in [
             ("tints", tints),
@@ -514,6 +525,7 @@ impl Motion {
         motion.surface |= motion.photo_geometry || motion.photo_release;
         motion.retune = motion.surface && exact_core_plan::presentation::changes_swipes(plan);
         motion.percent_knee = motion.surface && percent_knees(plan);
+        motion.centered = motion.surface && exact_core_plan::presentation::scales_photos(plan);
         motion.cancel_press = motion.surface && plan.strings.iter().any(cancels_presses);
         motion.swipe_haptic = motion.surface && plan.strings.iter().any(swipe_haptic);
         motion.wasm |= motion.reorder || motion.surface;
@@ -546,6 +558,8 @@ impl Motion {
                 !plan.disabled_fieldsets().is_empty(),
             );
             for (choice, selected) in [
+                // Inside choices of `tap`, `photo` and `order`.
+                ("embedded", census.embed.is_some()),
                 // Inside choices of `drag` and `rules`.
                 ("kneeRange", motion.knee_range),
                 // Inside a choice of `surface`.
@@ -561,6 +575,7 @@ impl Motion {
                 ("liveKnee", motion.retune && motion.percent_knee),
                 ("retune", motion.retune),
                 ("surface", motion.surface),
+                ("center", motion.centered),
                 ("photo", motion.photo_geometry),
                 ("sections", sections),
                 (
@@ -573,8 +588,6 @@ impl Motion {
                 // Inside a choice of `tiles`.
                 ("exits", motion.leaves_copies()),
                 ("tiles", tiles),
-                // Inside a choice of `order`.
-                ("embedded", census.embed.is_some()),
                 ("order", motion.reorder),
                 ("release", motion.photo_release),
                 ("percent", motion.percent_knee),
@@ -588,6 +601,9 @@ impl Motion {
             if sections {
                 let limit = exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES;
                 module = module.replace("REORDER_DROP_MAX_PAYLOAD_BYTES", &limit.to_string());
+            }
+            if census.embed.is_some() {
+                module = crate::embed_build::of_host_window(&module)?;
             }
             let module = module.into_bytes();
             motion.engine = engine;
@@ -640,8 +656,9 @@ fn number(
 }
 
 /// The exits of one dialog or popover, which play in place when it closes.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Closing {
+    #[serde(with = "Binding")]
     binding: exact_plan::BindingsId,
     dialog: bool,
     popover: bool,
@@ -652,7 +669,7 @@ struct Closing {
     names: BTreeSet<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct ClosingExit {
     /// The exit as authored.
     css: String,
@@ -768,6 +785,7 @@ fn read_module(path: &Path, motion: &Motion) -> Result<Vec<u8>, String> {
         ("m_gp_translate_target", true),
         ("m_gp_register_dsl", true),
         ("m_gp_pointer", true),
+        ("m_gp_center", motion.centered),
         ("m_gp_retune", motion.retune),
         ("m_gp_tap_positions", motion.tap_position),
         ("m_gp_pinch", motion.pinch),

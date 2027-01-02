@@ -64,7 +64,7 @@ pub(crate) type ReaderFiles = Arc<Mutex<BTreeMap<String, &'static [u8]>>>;
 pub(crate) struct Replies {
     pub live: bool,
     pub editor: bool,
-    styled: bool,
+    pub(crate) styled: bool,
     pub handle_sites: BTreeSet<usize>,
     /// A field draws atoms.
     pub atoms: bool,
@@ -77,10 +77,10 @@ pub(crate) struct Replies {
     pub(crate) icons: BTreeSet<String>,
     pub markdown_editor: bool,
     pub sites: BTreeSet<usize>,
-    reader_inputs: HashSet<Code>,
-    sends: bool,
+    pub(crate) reader_inputs: HashSet<Code>,
+    pub(crate) sends: bool,
     // Baking an earlier app resource can change the request index of a stream.
-    streams: BTreeMap<StrId, contract::ResolvedStream>,
+    pub(crate) streams: BTreeMap<StrId, contract::ResolvedStream>,
     /// The Wasm readers that the documents of a site share, by their published paths. Without
     /// it, each script contains its reader.
     pub files: Option<ReaderFiles>,
@@ -556,7 +556,15 @@ pub(crate) fn current(plan: &Plan) -> String {
         .collect();
     let source = &select_template(source, "calls", !calls.is_empty())
         .replace("/*calls*/[]", &format!("{calls:?}"));
-    let source = select_template(source, "shared", shares_answers(plan));
+    // While gates run, `asked` still names the previous request. Record a shared answer
+    // only once settlement has updated the arguments of the pending request.
+    let shared = shares_answers(plan);
+    let dependent = shared
+        && plan.any_instruction(plan.all_resource_inputs().collect(), |op| {
+            op.op == exact_plan::Opcode::CurrentResource
+        });
+    let source = select_template(source, "dependent", dependent);
+    let source = select_template(&source, "shared", shared);
     select_template(&source, "stream", reads_current(plan))
 }
 

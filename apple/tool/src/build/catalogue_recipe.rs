@@ -47,11 +47,12 @@ pub(super) fn target(simulator: bool) -> &'static str {
     }
 }
 
-pub(super) fn declared_build_environment(name: &str) -> bool {
+fn declared_build_environment(name: &str) -> bool {
     // The build-script output records for the catalogue's Cargo units.
     matches!(
         name,
         "EXACT_CORE_LINKS"
+            | "EXACT_DESKTOP_REPORTS"
             | "EXACT_ORIGIN_CODE"
             | "ICU4X_DATA_DIR"
             | "LIBC_BUILD_VERBOSE"

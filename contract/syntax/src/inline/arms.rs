@@ -6,6 +6,8 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Expansion {
     Full(Places),
+    /// Keep both outlets for a node-by-node comparison with the Lean expander.
+    Written,
     /// What the checks read: [`Self::Full`] with one body of each component it retains
     /// ([`Expanded::unexpanded`]).
     Checked {
@@ -21,6 +23,11 @@ pub(super) enum Expansion {
     },
 }
 
+/// Expand every written arm for the structural comparison with `Contract.Expand`.
+pub fn expand_written(file: &File) -> (Expanded, Vec<SyntaxError>) {
+    expand_with_sites(file, (true, Expansion::Written), None)
+}
+
 /// What an expansion holds for the places that draw one fill.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Places {
@@ -30,6 +37,8 @@ pub(super) enum Places {
     Shared,
     /// Those too, in an expansion for the checks ([`Expanded::thunks_left_out`]).
     Checked,
+    /// Share equal calls for dependency discovery, keeping each instance's writes apart.
+    Sources,
 }
 
 impl Places {
@@ -53,7 +62,7 @@ impl Expansion {
             Self::Full(places) | Self::Checked { places, .. } | Self::Pruned { places, .. } => {
                 places
             }
-            Self::Typed => Places::Own,
+            Self::Typed | Self::Written => Places::Own,
         }
     }
 
@@ -75,6 +84,13 @@ pub fn settled(cond: &Expr) -> Option<bool> {
             let same = match (untyped(l), untyped(r)) {
                 (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
                 (Expr::Bool(a, _), Expr::Bool(b, _)) => a == b,
+                (Expr::None(_), Expr::None(_)) => true,
+                (Expr::Some(value, _), Expr::None(_)) | (Expr::None(_), Expr::Some(value, _))
+                    if matches!(untyped(value), Expr::Str(..) | Expr::Bool(..))
+                        || untyped(value).numeric_literal().is_some() =>
+                {
+                    false
+                }
                 (
                     Expr::EnumVariant {
                         enum_name: left,
@@ -89,7 +105,7 @@ pub fn settled(cond: &Expr) -> Option<bool> {
                         ..
                     },
                 ) if left == right && x.is_empty() && y.is_empty() => a == b,
-                _ => return None,
+                (a, b) => a.numeric_literal()? == b.numeric_literal()?,
             };
             Some(same == (*op == Eq))
         }
@@ -164,6 +180,298 @@ impl Ctx<'_> {
     }
 }
 
+/// A string literal, a string input or `href ?? "/"` on an optional string
+/// input. A destination that still needs a type check keeps its arm.
+fn destination(e: &Expr, c: &Component) -> bool {
+    let input = |name: &str| visible_prop(c, name, &[]).and_then(|p| p.ty.as_ref());
+    let string = |ty: &TypeExpr| matches!(ty, TypeExpr::Named(t, _) if t == "string");
+    match e {
+        Expr::Str(..) => true,
+        Expr::Ident(name, _) => input(name).is_some_and(string),
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            ..
+        } => {
+            matches!(&**some, Expr::Ident(n, _) if n == var)
+                && matches!(&**none, Expr::Str(..))
+                && matches!(&**subject, Expr::Ident(n, _)
+                    if matches!(input(n), Some(TypeExpr::Option(inner, _)) if string(inner)))
+        }
+        _ => false,
+    }
+}
+
+/// Both arms must place the same slot once. Other elements and attributes
+/// can need admission in the caller's scope even if they never show.
+fn wraps(nodes: &[Node], c: &Component) -> bool {
+    let [Node::Element {
+        tag,
+        positional,
+        attrs,
+        children,
+        ..
+    }] = nodes
+    else {
+        return false;
+    };
+    positional.is_empty()
+        && matches!(children.as_slice(), [Node::Children { .. }])
+        && match (tag.as_str(), attrs.as_slice()) {
+            ("link", [a]) => a.name == "href" && destination(&a.value, c),
+            ("button" | "column" | "row" | "view", []) => true,
+            ("button", [a]) => a.name == "press" && matches!(a.value, Expr::Ident(..)),
+            ("column" | "row" | "view", [a]) => {
+                a.name == "padding"
+                    && matches!(a.value, Expr::Number(n, _) if n >= 0.0 && (n as f32).is_finite())
+            }
+            _ => false,
+        }
+}
+
+pub(super) fn wraps_twice(then: &[Node], otherwise: &[Node], c: &Component) -> bool {
+    wraps(then, c) && wraps(otherwise, c)
+}
+
+/// The deepest outlet in a choice of elements whose attributes open no
+/// scope for the fill. Even a hidden outlet can exceed the depth limit.
+pub(super) fn layout_depth(nodes: &[Node]) -> Option<usize> {
+    match nodes {
+        [Node::When {
+            then, otherwise, ..
+        }] => Some(1 + layout_depth(then)?.max(layout_depth(otherwise)?)),
+        [Node::Element {
+            tag,
+            positional,
+            attrs,
+            children,
+            ..
+        }] => (positional.is_empty()
+            && matches!(children.as_slice(), [Node::Children { .. }])
+            && matches!(tag.as_str(), "view" | "row" | "column" | "link" | "button")
+            && attrs.iter().all(|a| match a.name.as_str() {
+                "class" => matches!(a.value, Expr::Ident(..)),
+                "href" => tag == "link",
+                "press" => tag == "button",
+                "padding" => matches!(a.value, Expr::Number(..)),
+                _ => false,
+            }))
+        .then_some(1),
+        _ => None,
+    }
+}
+
+/// The depth of the deepest of `nodes`, which stand below `depth` sites. `None` if they pass the
+/// limit, or if a call, a forwarded slot or a tab panel can introduce instances or regions.
+pub(super) fn elements(nodes: &[Node], depth: usize) -> Option<usize> {
+    let mut deepest = depth;
+    for node in nodes {
+        let Node::Element {
+            attrs, children, ..
+        } = node
+        else {
+            return None;
+        };
+        let panel = attrs.iter().any(|a| {
+            a.name == "role" && !matches!(&a.value, Expr::Str(role, _) if role != "tabpanel")
+        });
+        if panel || depth >= MAX_SITE_DEPTH {
+            return None;
+        }
+        deepest = deepest.max(elements(children, depth + 1)?);
+    }
+    Some(deepest)
+}
+
+/// The chosen element goes through normal checks. The other one must have
+/// no work left for handler inference, row binding or URL admission.
+fn can_omit(node: &Node, c: &Component, subst: &mut Subst<'_, Expr>, file: &File) -> bool {
+    let Node::Element { tag, attrs, .. } = node else {
+        return false;
+    };
+    match (tag.as_str(), attrs.as_slice()) {
+        ("button", [press]) => {
+            let Expr::Ident(name, _) = &press.value else {
+                return false;
+            };
+            matches!(visible_prop(c, name, &[]).and_then(|p| p.ty.as_ref()),
+                Some(TypeExpr::Action(Some(params), _)) if params.is_empty())
+        }
+        ("link", [href]) => {
+            if file.routes.is_some() {
+                return false;
+            }
+            let value = subst_expr(&href.value, subst);
+            let path = match untyped(&value) {
+                Expr::Match { subject, none, .. } if matches!(untyped(subject), Expr::None(_)) => {
+                    none.as_ref()
+                }
+                other => other,
+            };
+            matches!(path, Expr::Str(s, _) if s.strip_prefix('/').is_some_and(|rest|
+                !rest.starts_with(['/', '\\']) && !rest.chars().any(char::is_control)))
+        }
+        _ => true,
+    }
+}
+
+impl Ctx<'_> {
+    /// A forwarded slot still belongs to the call that supplied it. Keep the
+    /// region if it could own anything declared along that path.
+    fn owns_fill(&self) -> bool {
+        let mut next = self.fill.as_deref();
+        while let Some(fill) = next {
+            if fill.unknown || fill.local_ids {
+                return true;
+            }
+            let mut forwarded = false;
+            for node in Node::walk(&fill.nodes) {
+                match node {
+                    Node::Use { name, .. } => {
+                        let reach = self.reach.get_or_init(|| Reach::new(self.file));
+                        if reach.owning.contains(name.as_str())
+                            || reach.busy.contains(name.as_str())
+                        {
+                            return true;
+                        }
+                    }
+                    Node::Slot { .. } => return true,
+                    Node::Children { .. } => forwarded = true,
+                    _ => {}
+                }
+            }
+            if !forwarded {
+                return false;
+            }
+            next = fill.outer.as_deref();
+        }
+        true
+    }
+}
+
+pub(super) enum Choice {
+    Both,
+    /// Both, where the call settles the condition. Whether the arms share the nodes of the fill
+    /// is known after them, and then counted for `--progress`.
+    Settled,
+    /// The region owns the fill, but the other arm needs no checks.
+    Only(bool),
+    /// Check the other elements with the chosen outlet's child list.
+    Check(bool),
+}
+
+/// Select before charging a site so even the first expansion does the work of
+/// a single wrapper. The type pass checks the declaration and every call.
+#[inline(never)]
+pub(super) fn wrapper<'n>(
+    node: &'n Node,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+) -> (&'n Node, Choice) {
+    let Node::When {
+        cond,
+        then,
+        otherwise,
+        span,
+        ..
+    } = node
+    else {
+        unreachable!()
+    };
+    let fill = ctx.fill.clone().expect("wrapper has a fill");
+    if matches!(ctx.mode, Expansion::Written) || fill.unknown || fill.nodes.is_empty() {
+        return (node, Choice::Both);
+    }
+    let name = &ctx.instances[ctx.instance as usize].component;
+    let index = ctx.component_index[name.as_str()];
+    let component = &ctx.file.components[index];
+    ctx.read_parent();
+    let ordinary = ctx.wrapper_parent == vnext::WrapperParent::Ordinary;
+    let simple = ordinary && wraps_twice(then, otherwise, component);
+    let depth = if ordinary
+        && ctx.mode.places() == Places::Checked
+        && !ctx.mode.prunes()
+        && !ctx.checking_wrapper
+        && !fill.local_ids
+    {
+        layout_depth(std::slice::from_ref(node))
+    } else {
+        None
+    };
+    if !simple && depth.is_none() && ctx.progress_at == usize::MAX {
+        return (node, Choice::Both);
+    }
+    let selected = settled(&subst_expr(cond, subst)).filter(|_| settled(cond).is_none());
+    let pick = selected.filter(|&taken| {
+        let excluded = if taken { otherwise } else { then };
+        simple && can_omit(&excluded[0], component, subst, ctx.file)
+    });
+    let deepest = depth
+        .filter(|_| selected.is_some() && pick.is_none())
+        .and_then(|d| elements(&fill.nodes, ctx.site_depth + d));
+    if let Some(deepest) = deepest {
+        ctx.reach_depth((0, deepest));
+    }
+    let check = selected.filter(|_| deepest.is_some());
+    let mut both = Choice::Both;
+    if ctx.progress_at != usize::MAX {
+        let picked = ctx.checking_wrapper || pick.is_some() || check.is_some();
+        if selected.is_some() && !picked {
+            both = Choice::Settled;
+        } else {
+            let settled = selected.is_some();
+            ctx.count_branch(index, *span, [then, otherwise], settled, picked);
+        }
+    }
+    match pick {
+        Some(taken) if ctx.owns_fill() => (node, Choice::Only(taken)),
+        Some(true) => (&then[0], Choice::Both),
+        Some(false) => (&otherwise[0], Choice::Both),
+        None => (node, check.map_or(both, Choice::Check)),
+    }
+}
+
+impl Ctx<'_> {
+    /// Count an outlet that another arm fills. The limits on copies and sites hold for the places
+    /// on the page, however many of them share nodes. [`elements`] admitted only elements.
+    #[inline(never)]
+    pub(super) fn count_outlet(&mut self) {
+        let fill = self.fill.clone().expect("a layout has a fill");
+        if self.too_many_sites() || self.overdrawn(fill.instance, &fill.nodes) {
+            return;
+        }
+        for node in Node::walk(&fill.nodes) {
+            if self.too_many_sites() || self.sites == ahead::LOOK_AHEAD && self.look_ahead() {
+                return;
+            }
+            self.sites += 1;
+            self.repeated += 1;
+            if self.sites >= self.count_at && self.count(node.span()) {
+                return;
+            }
+        }
+    }
+}
+
+/// Keep the element at its own source location for checks that read the
+/// surrounding box. The child list itself has the scope of the call.
+fn check_with(nodes: &mut [Node], children: &Nodes) {
+    for node in nodes {
+        match node {
+            Node::When {
+                then, otherwise, ..
+            } => {
+                check_with(then, children);
+                check_with(otherwise, children);
+            }
+            Node::Element { children: at, .. } => at.clone_from(children),
+            _ => unreachable!(),
+        }
+    }
+}
+
 /// An `if` that is ready to inline.
 struct Opened<'a> {
     tag: u32,
@@ -178,14 +486,30 @@ struct Opened<'a> {
 /// arms, so the work before and after the arms is in functions of its own.
 #[inline(never)]
 pub(super) fn inline_when(
-    cond: &Expr,
-    then: &[Node],
-    otherwise: &[Node],
-    span: crate::Span,
+    node: &Node,
+    choice: Choice,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
 ) {
+    let Node::When {
+        cond,
+        then,
+        otherwise,
+        span,
+        ..
+    } = node
+    else {
+        unreachable!()
+    };
+    let span = *span;
+    let (then, otherwise): (&[Node], &[Node]) = match choice {
+        Choice::Only(true) => (then, &[]),
+        Choice::Only(false) => (&[], otherwise),
+        _ => (then, otherwise),
+    };
+    let arms = [then, otherwise];
+    let expanded = expanded_fills(ctx);
     let provides = ctx.provides.len();
     let mut opened = match open_when(cond, then, otherwise, subst, ctx) {
         Ok(opened) => opened,
@@ -195,12 +519,43 @@ pub(super) fn inline_when(
         }
     };
     let in_element = enter_shown(&opened, ctx);
-    let then = inline_children(opened.then, 0, subst, ctx);
+    let checking = ctx.checking_wrapper;
+    ctx.checking_wrapper = checking || matches!(choice, Choice::Check(false));
+    let mut then = inline_children(opened.then, 0, subst, ctx);
     ctx.leave_arm(in_element);
     let in_element = enter_hidden(&mut opened, provides, span, ctx);
-    let otherwise = inline_children(opened.otherwise, 1, subst, ctx);
+    ctx.checking_wrapper = checking || matches!(choice, Choice::Check(true));
+    let mut otherwise = inline_children(opened.otherwise, 1, subst, ctx);
+    ctx.checking_wrapper = checking;
     ctx.leave_arm(in_element);
+    if let Choice::Check(taken) = choice {
+        let (drawn, other) = if taken {
+            (&then, &mut otherwise)
+        } else {
+            (&otherwise, &mut then)
+        };
+        // All leaves of a layout draw the same list. An expansion stopped
+        // at a budget or depth limit can have no leaf.
+        if let Some(children) = Node::walk(drawn).find_map(|node| match node {
+            Node::Element { children, .. } => Some(children),
+            _ => None,
+        }) {
+            check_with(other, children);
+            ctx.settled_layouts = true;
+        }
+    }
+    if matches!(choice, Choice::Settled) {
+        // One copy serves every arm of the component.
+        let kept = expanded_fills(ctx) > expanded.max(1);
+        let index = ctx.component_index[ctx.instances[ctx.instance as usize].component.as_str()];
+        ctx.count_branch(index, span, arms, true, !kept);
+    }
     push_when(opened, then, otherwise, span, out);
+}
+
+/// How many places around here have a copy of the children that the component got.
+fn expanded_fills(ctx: &Ctx<'_>) -> usize {
+    ctx.fill.as_ref().map_or(0, |fill| fill.expanded.get())
 }
 
 /// Decides what an `if` expands to: both arms, or one arm (`Err`) in its place.

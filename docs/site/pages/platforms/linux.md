@@ -42,9 +42,27 @@ cargo install --locked --profile linux --path host/linux --features local,sends,
 
 The `linux` profile keeps the presenters small, and compiles for speed what a page waits for while it opens. The `wayland-desktop` feature lets a [plain app draw its own window](#run-and-build-the-app) and adds about 2 MB to every app you build. Leave it out if your apps open in GTK windows.
 
-`exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
+`exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one.
 
-An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection.
+Some apps need more presenters. Add a feature for each of these that your apps have:
+
+| Your app has | Feature |
+| --- | --- |
+| [A collection](../data.md) | `origin` |
+| [An account](../sign-in.md) | `account`, which needs `libsecret-1-dev` |
+| A document store | `documents` |
+| Live activities | `activities`, or `activity-queries` with queries in Rust |
+| Server regions | `region-provider` |
+
+This command installs the presenters for collections and accounts beside the core ones:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,account,wayland-desktop --bins
+```
+
+`exact dev linux` and `exact build linux` name the presenter that is missing, or the feature that an installed one lacks.
+
+An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection, a document store or signed updates.
 
 An app with [compiled app code](../compiled-app-code.md) uses an installed presenter unless it uses host services (timers, life, secrets, files, or background work), native modules or packages that run Rust on Linux (such as `local/<slug>`, `@exact/clipboard`, or `@exact/notifications`), `host.linux.drawing`, signed updates, `dataActor`, collections, accounts, documents, live activities, Rust query crates, optional window parts, or `"renderer": "uniform"` (in which case `exact build linux` compiles its window directly). Install the compiled-code presenters from the clone:
 
@@ -54,7 +72,7 @@ cargo install --locked --profile linux --path host/linux --features desktop-app-
 
 An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) uses no presenter. Each build compiles the app's window with the parts that the app needs, so skip the installs of presenters on this page. Install the development files that they name, such as those of GStreamer for a video.
 
-Such an app can also use styles that `exact check linux` refuses in other apps, on boxes, texts, pictures and buttons: `dashed` and `dotted` borders, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), [`blur()`](../styles.md#blur-a-picture) and, on boxes, [gradients](../styles.md#layer-gradients-behind-a-container). GTK draws text fields and other form controls, which refuse them.
+Such an app can also use styles that `exact check linux` refuses in other apps, on boxes, texts, pictures and buttons: `dashed` and `dotted` borders, `box-shadow`, [`text-shadow`, `-webkit-text-stroke` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), [`blur()`](../styles.md#blur-a-picture) and, on boxes, [gradients](../styles.md#layer-gradients-behind-a-container). GTK draws text fields and other form controls, which refuse them.
 
 An app with [translations](../contract.md#translated-text), `exactTime()` or a countdown needs these two presenters.
 
@@ -70,7 +88,7 @@ cargo install --locked --profile linux --path host/linux --features local,sends,
 
 Requests and sample rows do not work beside `exactDelivery()` on Linux. An app that reads `exactDelivery()` together with [`exactPage()`](../../../@main/modules/BUILTINS.md), or that has a status item, needs `exact-linux-timed-commands` too.
 
-An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters with the `transfers` feature. Install the core presenters again with it:
+An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters with the `transfers` feature. An app with `dataActor` adds it to [its own presenter](../typescript.md#keep-a-client-on-linux). For the others, install the core presenters again with it:
 
 ```sh
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,transfers,wayland-desktop --bins
@@ -125,7 +143,7 @@ To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.
 
 Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
 
-An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together.
+An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together. The same feature shows [a game of your own](../../../@main/game/GUIDE.md#in-an-app-on-linux), which you name under `worlds` in `app.json`. If the page [loads models into that game](../../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer), install the presenters with `surface-models` in place of `surfaces`.
 
 ## Play short sounds
 
@@ -348,12 +366,14 @@ The panel stands below the box that `position-anchor` names, or below the button
 | `auto` | Escape, a press outside, a button that names it, or another `auto` panel |
 | `manual` | A button that names it |
 
+[Any button that names the panel](../interactions.md#popovers) closes it, also when another button or an action opened it. A button with `popovertargetaction="show"` leaves it open.
+
 A panel, a menu or a [context menu](../interactions.md#a-menu-on-selectable-text) can open from inside a panel, and Escape closes the last one that opened. Tab goes from the button into the panel, and then on through the page. A field with `autofocus=true` takes the focus as the panel opens. If the focus is in the panel when it closes, it returns to the button. A panel in a `dialog` closes with the dialog.
 
 Without a background of its own, the panel has the light or dark one of the desktop. Give it a `role` such as `"dialog"` and an `aria-label` for screen readers.
 
 - Give the panel an `id`, and write `popover` and `role` as literals.
-- An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has [compiled app code](../compiled-app-code.md) such as `app.rs`.
+- An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has `dataActor` or [compiled app code](../compiled-app-code.md) such as `app.rs`.
 - An app with [live Rust queries](../rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
 
 ### Open a panel from an action
@@ -389,7 +409,7 @@ component App:
 - The panel closes when its source is out of view. To open one beside something further down, call `scrollIntoView` for the source first, in the same action.
 - `toggle` runs when a panel or a menu opens and when it closes, also after Escape or a press outside. It does not run when the panel moves.
 - If the focus is in the panel when it closes, it returns to what had it before the panel opened.
-- `popovertargetaction="show"` on a button opens the panel and leaves an open one alone. `"toggle"` opens a closed panel and closes an open one, also one that an action or another button opened.
+- `popovertargetaction="show"` on a button opens the panel and leaves an open one alone. `"toggle"` is the same as no `popovertargetaction`.
 - A row of a [collection](../data.md) can be the source. The panel stays beside the row when other rows arrive, and closes when the row leaves the list or scrolls out of view.
 - `sourceRect` and the text offsets do not work on Linux.
 
@@ -432,7 +452,7 @@ A person who opens the app again gets the window that is already open, also when
 
 To show that something waits, call [`setAppBadge`](../../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon). The panel then marks the icon with the number until you call `clearAppBadge()`.
 
-The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with a Rust drawing, live activities, signed updates, server regions or a game cannot have a status item on Linux.
+The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with a Rust drawing, live activities, server regions or a game cannot have a status item on Linux. Neither can one with signed updates, unless it also has `dataActor` or compiled app code.
 
 An app with a status item needs presenters with the `tray` feature. Install the core presenters again with it:
 
@@ -490,10 +510,10 @@ At login, an app with an [icon in the panel](#put-an-icon-in-the-panel) starts w
 
 An app without an icon opens its window at login.
 
-An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, call `openWindow`, show remote images, or use native views and modules other than these:
+An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, show remote images, or use native views and modules other than these:
 
-- With a collection that stays on the device, the clipboard and reminders. The app cannot send declared Contract requests; its `app.ts` can send requests only if the app uses [`dataActor`](../typescript.md#keep-a-client-on-linux).
-- With a collection that belongs to an account, the clipboard without `readImage`. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
+- With a collection that stays on the device, the clipboard and reminders. The app can [open more windows](#show-a-collection-in-several-windows). It cannot send declared Contract requests; its `app.ts` can send requests only if the app uses [`dataActor`](../typescript.md#keep-a-client-on-linux).
+- With a collection that belongs to an account, the clipboard without `readImage`. The app has one window. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
 
@@ -543,6 +563,89 @@ No Linux service keeps a schedule for an app. The app keeps its reminders with `
 
 [Local reminders](../../../@main/modules/PACKAGES.md#remind-at-a-set-time) lists the rules of every host and what a click does [after exit](../../../@main/modules/PACKAGES.md#hear-a-reminder-tap).
 
+### Show reminders from several windows
+
+The windows of an app share its reminders. Here each window can post the reminder or take it back, whichever of them posted it:
+
+```contract
+use scheduleLocal, cancelLocal, notificationclick, NotificationEvent from "@exact/notifications"
+routes nav:
+  home "/"
+component App:
+  state answer = "No answer yet"
+  action ask:
+    scheduleLocal(id="water", title="Water the plants")
+  action stop:
+    cancelLocal(id="water")
+  action another:
+    openWindow(path("home"), reuse=false)
+  action answered(e: NotificationEvent):
+    answer = `${e.id} was clicked`
+  view:
+    column gap=8 notificationclick=answered:
+      text answer
+      button "Ask now" press=ask
+      button "Stop" press=stop
+      button "New window" press=another
+```
+
+A click on the notification brings forward the window that the person used last, and only that window runs `answered`. A reminder stays when the window that set it closes, and one with `at` or `daily` shows at its time while any window is open.
+
+## Show a collection in several windows
+
+The windows of an app share its [local collection](../data.md#keep-records-in-a-collection), unless a route of the app has a [guard](../contract-grammar.md#routes). Such an app needs presenters with the `collection-windows` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,collection-windows,wayland-desktop --bins
+```
+
+If the app's `app.ts` [keeps a client](../typescript.md#keep-a-client-on-linux) with `dataActor`, install its presenter with the same feature:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features origin,script-actor,collection-windows --bin exact-linux-origin-script-actor
+```
+
+An app with native modules, the clipboard or [compiled app code](../compiled-app-code.md) needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps opens a second window over a collection.
+
+Save this as `app.contract`, with an `app.id` in `app.json`, and run `exact dev linux`:
+
+```contract
+routes nav:
+  shelf "/"
+type Book = {
+  id: string,
+  title: string,
+}
+collection books: Book key id origin:
+  order (id)
+component Books:
+  state draft = ""
+  action edit(text: string):
+    draft = text
+  action add:
+    write books.add(Book(title=draft))
+    draft = ""
+  action another:
+    openWindow(path("shelf"), reuse=false)
+  view:
+    column gap=8:
+      input value=draft input=edit submit=add aria-label="Title"
+      button "Add" press=add
+      button "New window" press=another
+      list virtualized=true height=300 estimated-item-height=32:
+        for book in books:
+          row height=32:
+            text book.title
+```
+
+Press New window and add a book in either window. Both lists show it once it is saved. Each window keeps its own draft and its own place in the app.
+
+- Edits are saved one at a time, and those of one window in the order it made them. Two windows can show the same record, so change it with [`set`](../data.md#change-records), which leaves the other fields as another window saved them.
+- A window that closes saves its edits first. The last one closes the store.
+- If the store fails, every window shows it: [`failed(books)`](../data.md#read-records) becomes true.
+- Each window runs its own copy of `app.ts`, [compiled app code](../compiled-app-code.md) and [modules](../windows.md#use-native-modules-in-several-windows).
+- `exact check linux` refuses `openWindow` in an app with an account, and in one with a collection and a route guard, because a sign-out reaches only the window that asks for it.
+
 ## Show a sidebar
 
 An app that puts [its own controls in a sidebar](../navigation.md#tabs) with `aside toolbarPlacement="sidebar"` needs presenters with the `custom-sidebar` feature. Install the core presenters again with it:
@@ -584,7 +687,8 @@ component App:
 - A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
 - `load` runs once each time the page has loaded. It does not run for a page that the server answers with an error, such as 404.
 - A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). It also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). To choose the pages that a web page can open, also on other sites, [decide in its `navigate` action](../contract-grammar.md#decide-where-a-web-page-goes). A page saves no file and reads no file of the computer.
-- `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, live activities, signed updates, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module, reminders or `copyText` needs no other presenter, because `exact build` compiles its window.
+- `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, live activities, signed updates without `dataActor` or compiled app code, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module, reminders or `copyText` needs no other presenter, because `exact build` compiles its window.
+- In `openURL(url, id)`, the `id` names the element that receives `opened` or `failed`. Linux cannot report that result, so `exact check linux` refuses the two-argument call. For a Help button, call `openURL("https://photos.example.com/help")`. To [open a route in another window of your app](../windows.md), use `openWindow(path("help"))` or `link "Help" href="/help" window="new"` with a route named `help`.
 - A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
 - Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.
@@ -1039,9 +1143,9 @@ An update brings no video files. It can play each clip that the installed app ha
 
 An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
 
-Linux updates exclude collections and `app.ibc`. A Linux drawing app cannot have an `app.ts`, and an ordinary GTK app cannot have a Rust query worker.
+Linux updates exclude collections, document stores, `app.ibc` and the canvases that `surfaces` in `app.json` names. A Linux drawing app cannot have an `app.ts`, and an ordinary GTK app cannot have a Rust query worker.
 
-In `nextLaunch` mode, an ordinary GTK app can use [compiled app code](../rust.md), such as `app.rs`, with or without an `app.ts`. In `live` mode, or if neither the Contract nor `app.ts` uses compiled code, it must be a self-contained Contract app without an `app.ts`.
+In `nextLaunch` mode, an ordinary GTK app can use [compiled app code](../rust.md), such as `app.rs`, with or without an `app.ts`. It can also have an `app.ts` with [`dataActor`](../typescript.md#keep-a-client-on-linux). Any other app, and each app in `live` mode, must be a self-contained Contract app without an `app.ts`.
 
 Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)`, `setMode(axis, value)` and `fastSeek(id, second)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 

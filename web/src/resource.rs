@@ -237,7 +237,15 @@ impl<'a> NodeContext<'a> {
         let boundary = folded.is_none() && mode::has_pin(plan, node_id);
         let (mode, tuples) = match folded {
             Some(tuple) => (String::new(), [tuple].into()),
-            None => crate::mode::view_mode(plan, node_id, scope)?,
+            None => match mode::view_mode(plan, node_id, scope) {
+                Ok(value) => value,
+                Err(why) => {
+                    let binding = mode::style_binding(plan, &node, StyleId::Mode)
+                        .ok_or_else(|| why.clone())?;
+                    census.refuse(format!("binding:{}", binding.0), why);
+                    (String::new(), [0].into())
+                }
+            },
         };
         census.take(
             format!("node:{id}"),
@@ -284,6 +292,13 @@ impl<'a> NodeContext<'a> {
         let implicit_button = editable_button || shape.is_some() && tag == "button";
         let (mut attrs, mut text, mut press, mut inert) =
             (vec![], None, "null".to_string(), String::new());
+        if census
+            .uniform
+            .as_ref()
+            .is_some_and(|paint| paint.rounded(plan, id))
+        {
+            attrs.push(format!("'{}':''", crate::uniform::ROUNDED_ATTRIBUTE));
+        }
         part.live(plan, id, &mut attrs);
         let role = props::direct(plan, id, PropId::AccessibilityRole);
         crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {
@@ -515,7 +530,7 @@ impl<'a> NodeContext<'a> {
                     let head = (node.node_type == NodeType::Head as u8)
                         .then(|| crate::head::field(prop))
                         .flatten();
-                    if sheets && prop == PropId::NavigationBack {
+                    if prop == PropId::NavigationBack && split::names_back(plan) {
                         let name = read(census);
                         attrs.push(format!("'data-sheet-back':{name}"));
                     }
@@ -804,12 +819,12 @@ impl<'a> NodeContext<'a> {
             let brings_style = census.development && census.data_regions;
             if census.inspector.is_none() || brings_style {
                 if editable_button {
-                    site.patch.button_layout = Some(layout);
+                    site.patch().button_layout = Some(layout);
                 }
                 if let Some(tuple) = folded.filter(|_| !tokens.is_empty() && retained_modes) {
-                    site.patch.tuple = Some(crate::mode::words(plan, tuple).join(" "));
+                    site.patch().tuple = Some(crate::mode::words(plan, tuple).join(" "));
                 }
-                site.patch.tokens = Some(tokens.into_iter().collect());
+                site.patch().tokens = Some(tokens.into_iter().collect());
                 let mut parts = Vec::new();
                 let mut paint_parts = paint_parts.into_iter().peekable();
                 for (index, part) in styles.iter().enumerate() {
@@ -943,8 +958,8 @@ impl<'a> NodeContext<'a> {
             {
                 let (prefix, early) =
                     events::parameters(plan, &h, event, window.is_some(), read.as_deref())?;
-                let authored = props::idref::field::authored(plan);
-                capture = props::idref::field::read_authored(authored.clone(), &early);
+                let authored = || props::idref::field::authored(plan);
+                capture = props::idref::field::read_authored(authored, &early);
                 body = props::idref::field::read_authored(authored, &prefix) + &body;
             }
             if h.event == EventKind::Press {
@@ -1057,6 +1072,9 @@ impl<'a> NodeContext<'a> {
             let mut shell_children = None;
             let content = match content {
                 Content::Inline(content) => content,
+                Content::Children(children) if window.is_some_and(|w| w.between.is_some()) => {
+                    children
+                }
                 Content::Children(children) => {
                     let children =
                         crate::drawing::children(plan, &node, id, scope, census, children);
@@ -1072,7 +1090,13 @@ impl<'a> NodeContext<'a> {
                     } else {
                         children
                     };
-                    let children = if tag == "select" || boundary {
+                    // The port can read state that none of its rows read. A supplied loop
+                    // already keeps its rows at the call.
+                    let own_rows = window.is_some_and(|w| w.measured)
+                        && plan.slots_at(Some(node_id), node.arm).next().is_none()
+                        && crate::plan::bindings(plan, &node)
+                            .any(|b| active::depends(plan, b.expr));
+                    let children = if tag == "select" || boundary || own_rows {
                         crate::bindings::kept_children(
                             plan,
                             &format!("'o{id}'"),
@@ -1299,14 +1323,39 @@ fn finish(
     let mut direct = lazy_window;
     for (id, sl) in plan.slots_at(parent, arm) {
         let key = crate::component_factories::fill_key(plan, census, scope, id);
-        // A window reads its rows by position from the array that the call supplies. When two
-        // lists share a fill, a new array around its kept rows would stop a jump to the end.
-        direct |= plan.keyed_fills().contains(&sl.def)
-            && parent.is_some_and(|list| crate::list_window::pitch(plan, list).is_some());
+        // Spreading the supplied rows would give the window a new array on every turn.
+        direct |= parent
+            .and_then(|list| crate::list_window::pitch(plan, list))
+            .is_some_and(|window| window.measured || plan.keyed_fills().contains(&sl.def));
         let spread = choose(direct, "", "...");
         rows.push((sl.order, format!("{spread}($s?$s({key}):[])")));
     }
     rows.sort_by_key(|r| r.0);
+    // Keep a lazy array or the actual fill intact. Spreading it among the marks would
+    // materialize every row and give the list a different array on every turn.
+    if census.list_windows.marks && rows.len() > 1 {
+        if let Some(order) = parent.and_then(|list| crate::list_window::pitch(plan, list)?.between)
+        {
+            let at = rows
+                .iter()
+                .position(|r| r.0 == order)
+                .ok_or("missing window loop")?;
+            fn mark(row: &(u32, String)) -> &str {
+                &row.1
+            }
+            let before = rows[..at].first().map_or("", mark);
+            let after = rows[at + 1..].first().map_or("", mark);
+            let body = &rows[at].1;
+            let body = if direct {
+                body.clone()
+            } else {
+                format!("[{body}]")
+            };
+            return Ok(format!(
+                "children:{body},windowBefore:[{before}],windowAfter:[{after}]"
+            ));
+        }
+    }
     let root = parent.is_none() && arm.is_none();
     let rows = rows
         .into_iter()

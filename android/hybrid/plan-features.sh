@@ -22,6 +22,7 @@ read_plan_features() {
         has_catalogs:--has-catalogs \
         has_clipboard:--has-clipboard-writer= \
         has_clock:--has-clock \
+        has_choice_keys:--has-choice-keys \
         has_color_scheme:--has-color-scheme \
         has_colour_roles:--has-colour-roles \
         has_composition:--has-composition \
@@ -84,6 +85,7 @@ read_plan_features() {
         has_placement:--has-list-placement \
         has_list_reveals:--has-list-reveals \
         has_list_strip:--has-list-strip \
+        has_list_marks:--has-list-marks \
         has_list_transitions:--has-list-transitions \
         has_live_options:--has-live-options \
         has_markdown:--has-markdown \

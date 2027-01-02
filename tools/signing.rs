@@ -167,38 +167,64 @@ pub(crate) fn sign(
     bootstrap: &Path,
     path: &Path,
     digest: &str,
-    seq: u64,
+    seq: Option<u64>,
     commit: &str,
     now: u64,
-) -> Result<String> {
+) -> Result<Signed> {
     let mut manifest = String::new();
     let limit = exact_delivery::host::METADATA_JSON_LIMIT;
     fs::File::open(path)?
         .take(limit as u64 + 1)
         .read_to_string(&mut manifest)?;
-    if manifest.len() > limit || sha256_hex(manifest.as_bytes()) != digest {
-        return Err(
-            "manifest exceeds the metadata bound or differs from the approved digest".into(),
-        );
+    let mismatch = "manifest exceeds the metadata bound or differs from the approved digest";
+    if manifest.len() > limit {
+        return Err(mismatch.into());
     }
-    let (bytes, root) =
-        sign_manifest(dir, &fs::read(bootstrap)?, manifest, seq, commit, now, None)?;
-    save(&path.with_file_name("update.json"), &bytes)?;
-    Ok(root)
+    let bootstrap = fs::read(bootstrap)?;
+    if sha256_hex(manifest.as_bytes()) != digest {
+        // A check for an older binary can omit unused picture readers.
+        let (app, _) = DeliveryBootstrap::parse_for_launch(&bootstrap)?;
+        let mut candidate: BundleManifest = serde_json::from_str(&manifest)?;
+        if !exact_delivery::prepare::retain_picture_readers(
+            &app,
+            &mut candidate.linked_capabilities,
+        ) {
+            return Err(mismatch.into());
+        }
+        manifest = serde_json::to_string(&candidate)?;
+        if manifest.len() > limit || sha256_hex(manifest.as_bytes()) != digest {
+            return Err(mismatch.into());
+        }
+    }
+    let signed = sign_manifest(dir, &bootstrap, manifest, seq, commit, now, None)?;
+    save(&path.with_file_name("update.json"), &signed.update)?;
+    Ok(signed)
+}
+
+#[allow(dead_code)] // The example signer reports nothing.
+#[derive(Debug)]
+pub(crate) struct Signed {
+    pub update: Vec<u8>,
+    /// The text of the newest root that the release names.
+    pub root: String,
+    pub sequence: u64,
+    /// The release before this one is in an older range, so no app falls back to it.
+    pub new_range: bool,
 }
 
 /// Signs for the binary that `bootstrap` belongs to, under the newest root of the record in
-/// `dir`. The release carries the roots that lead there, also from `before`, the newest root of
-/// the release it replaces. Returns it with the text of its own newest root.
+/// `dir`. `before` has the sequence and the newest root of the release that this one replaces,
+/// and the release also carries the roots that lead on from there. The sequence is 0 if no app
+/// can have taken that release. Without `seq`, it takes the first sequence that is open.
 pub(crate) fn sign_manifest(
     dir: &Path,
     bootstrap: &[u8],
     manifest: String,
-    seq: u64,
+    seq: Option<u64>,
     commit: &str,
     now: u64,
-    before: Option<&str>,
-) -> Result<(Vec<u8>, String)> {
+    before: Option<(u64, &str)>,
+) -> Result<Signed> {
     let (app, _) = DeliveryBootstrap::parse_for_launch(bootstrap)?;
     check_host_plan(&app, &manifest)?;
     // Another release can be signing. A process that starts meanwhile can also hold a copy
@@ -208,12 +234,19 @@ pub(crate) fn sign_manifest(
     roots::check_current(&roots, now)?;
     let root = roots.newest().clone();
     let (root_chain, steps) = roots.chain(&app)?;
-    if let Some(before) = before {
-        roots.list().check_reaches(before)?;
+    if let Some((_, held)) = before {
+        roots.list().check_reaches(held)?;
     }
     let sequence = dir.join("sequence");
-    if seq <= fs::read_to_string(&sequence)?.parse::<u64>()? {
-        return Err("choose a sequence above the last signed release".into());
+    let mut last = fs::read_to_string(&sequence)?.parse::<u64>()?;
+    // The file can name a sequence that was never published.
+    let published = before.map(|(sequence, _)| sequence);
+    let replaced = published.filter(|sequence| *sequence > 0).unwrap_or(last);
+    last = last.max(replaced);
+    let open = roots.open(&app, last)?;
+    let seq = seq.unwrap_or(open.start);
+    if !open.contains(&seq) {
+        return Err(format!("sequence {seq} is not open. Root {} now opens {} to {}. Leave --sequence out to take the first of them", root.version, open.start, open.end - 1).into());
     }
     let age = match root.freshness {
         FreshnessPolicy::Automated { max_age_secs }
@@ -262,6 +295,7 @@ pub(crate) fn sign_manifest(
         },
         Default::default(),
     );
+    let policy = VerifierPolicy::app(config.bootstrap.targets_seq_floor);
     let verified = verify_update(
         &config.bootstrap.into_trust_state(),
         Some(now),
@@ -269,7 +303,7 @@ pub(crate) fn sign_manifest(
         timestamp.as_deref().map(str::as_bytes),
         targets.as_bytes(),
         &RingEd25519Verifier,
-        Default::default(),
+        policy,
     )
     .map_err(|e| e.error)?;
     verify_head(&verified, manifest.as_bytes(), &config.envelope)?;
@@ -284,7 +318,12 @@ pub(crate) fn sign_manifest(
     }
     // Reserve the sequence before exposing its signature, even if publication fails.
     replace(&sequence, seq.to_string().as_bytes())?;
-    Ok((update, roots.list().newest().0.clone()))
+    Ok(Signed {
+        update,
+        root: roots.list().newest().0.clone(),
+        sequence: seq,
+        new_range: replaced > 0 && sequence_range(replaced) != sequence_range(seq),
+    })
 }
 
 /// A build's host features describe the plan it built (LLP 1172.014 E2).
@@ -293,7 +332,12 @@ fn check_host_plan(app: &DeliveryBootstrap, manifest: &str) -> Result<()> {
     let Some(host) = hosts.find(|host| app.linked_capabilities.contains(host.name)) else {
         return Ok(());
     };
-    let (name, asset) = (host.name, host.asset);
+    let name = host.name;
+    let asset = if name == exact_delivery::MAC_HOST {
+        exact_delivery::mac_plan_name(&app.linked_capabilities)
+    } else {
+        host.asset
+    };
     let manifest: BundleManifest = serde_json::from_str(manifest)?;
     if !manifest.linked_capabilities.contains(name) {
         return Err(format!(
@@ -328,15 +372,16 @@ mod tests {
         let bootstrap = fs::read(dir.join("delivery.json"))?;
         let (_, root) = DeliveryBootstrap::parse_for_launch(&bootstrap)?;
         assert!(matches!(root.freshness, FreshnessPolicy::SignedHead { .. }));
-        let (bytes, _) = sign_manifest(
+        let bytes = sign_manifest(
             &dir.join("release"),
             &bootstrap,
             MANIFEST.into(),
-            1,
+            None,
             "release-1",
             root.expires_at - 3600,
             None,
-        )?;
+        )?
+        .update;
         let update: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
         let (_, targets) = parse_targets(update.targets.as_bytes())?;
         assert_eq!(targets.expires_at, root.expires_at);
@@ -374,7 +419,7 @@ mod tests {
         let manifest = MANIFEST;
         fs::write(&path, manifest)?;
         let digest = encode_hex(sha256_bytes(manifest.as_bytes()));
-        let issue = |sha: &str| sign(&release, &bootstrap, &path, sha, 1, "release-1", now);
+        let issue = |sha: &str| sign(&release, &bootstrap, &path, sha, Some(1), "release-1", now);
         assert!(issue("unapproved").is_err());
         let other = temp.path().join("other");
         keys(&other, &config, now, false)?;
@@ -383,7 +428,7 @@ mod tests {
             &other.join("delivery.json"),
             &path,
             &digest,
-            1,
+            Some(1),
             "release-1",
             now
         )
@@ -456,7 +501,7 @@ mod tests {
                 &dir.join("delivery.json"),
                 &path,
                 &digest,
-                seq,
+                Some(seq),
                 "r",
                 now,
             )

@@ -29,6 +29,7 @@ fn main() {
         println!("cargo:rustc-cfg=exact_canvas_capture");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
+    product::marked("exact_servers", product::code_links::WITH_SERVERS);
     product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
     product::marked("exact_theme_modes", product::code_links::THEME_MODES);
     println!("cargo:rustc-check-cfg=cfg(exact_destructive_button)");
@@ -253,8 +254,17 @@ fn main() {
         println!("cargo:rustc-cfg=exact_show_picker");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_names_issuers)");
-    if !no_std && (development || enabled("IOS_DEVELOPMENT") || enabled("CORE_DEVELOPMENT")) {
+    let names_issuers =
+        !no_std && (development || enabled("IOS_DEVELOPMENT") || enabled("CORE_DEVELOPMENT"));
+    if names_issuers {
         println!("cargo:rustc-cfg=exact_names_issuers");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_drawing_limits)");
+    if enabled("VECTORS")
+        && (!product || enabled("BOUND_PATH"))
+        && (names_issuers || enabled("NAMES_ISSUERS") || enabled("ANDROID_DIAGNOSTICS"))
+    {
+        println!("cargo:rustc-cfg=exact_drawing_limits");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_markdown_runs)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_markdown)");
