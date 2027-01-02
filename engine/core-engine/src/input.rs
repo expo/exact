@@ -466,19 +466,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         reached
     }
 
-    /// Whether an element has an `href` with something in it.
-    #[cfg(all(exact_dynamic_host, not(exact_native)))]
-    fn has_address(&self, node: u32) -> bool {
-        self.mounted_node(node).is_some_and(|(session, id)| {
-            let reader = session.reader();
-            let row = reader.get(id);
-            row.is_some_and(|row| {
-                let href = row.properties.string(StringProperty::Href);
-                href.is_some_and(|href| !href.with_str(str::is_empty))
-            })
-        })
-    }
-
     pub(super) fn displayed(
         &self,
         target: Target,

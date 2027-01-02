@@ -4,6 +4,19 @@ use super::*;
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Whether an element has an `href` with something in it.
+    #[cfg(all(exact_dynamic_host, not(exact_native)))]
+    pub(super) fn has_address(&self, node: u32) -> bool {
+        self.mounted_node(node).is_some_and(|(session, id)| {
+            let reader = session.reader();
+            let row = reader.get(id);
+            row.is_some_and(|row| {
+                let href = row.properties.string(StringProperty::Href);
+                href.is_some_and(|href| !href.with_str(str::is_empty))
+            })
+        })
+    }
+
     #[cfg(any(feature = "contact-input", feature = "pointer-events"))]
     /// The innermost element under a point of the border box of `node`, also outside `node`.
     pub(crate) fn under(&self, node: u32, aim: [f32; 2]) -> Option<SlotId> {
