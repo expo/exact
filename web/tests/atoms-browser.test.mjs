@@ -594,6 +594,10 @@ for(const markdown of [false,true])test('a full-width mark ends a token while a 
   await page.keyboard.press('Backspace');
   await pill.waitFor();
   expect(await read()).toEqual(['请找 @cy，谢谢',6,'请找 Cy，谢谢']);
+  // Find in page can select just the last letter of the label.
+  await pill.evaluate(n=>getSelection().setBaseAndExtent(n.firstChild,2,n.firstChild,1));
+  await page.keyboard.insertText('X');
+  expect(await read()).toEqual(['请找 X，谢谢',4,'请找 X，谢谢']);
 }),15000);
 
 // Labels in text that is known at build time and in text that changes in the page. A page with an

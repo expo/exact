@@ -167,9 +167,9 @@ function styledEditor(){
     }
     return pos;
   }
-  function offsetAt(node,k,right){
+  function offsetAt(node,k,right/*atoms{*/,expand/*}else{*//*}atoms*/){
     if(node===n&&(k===0||k===n.childNodes.length))return k?value.length:0;
-    return sourceAt(shownBefore(node,k),node.nodeType===3?k===0:right);
+    return sourceAt(shownBefore(node,k),node.nodeType===3?k===0/*atoms{*/||expand&&k<node.length/*}else{*//*}atoms*/:right);
   }
   function read(){
     if(document.activeElement!==n||composing)return;
@@ -177,7 +177,7 @@ function styledEditor(){
     if(!s?.rangeCount||!n.contains(s.anchorNode)||!n.contains(s.focusNode)||last?.every((v,i)=>v===points[i]))return;
     last=points;
     const r=s.getRangeAt(0);
-    start=offsetAt(r.startContainer,r.startOffset,true);
+    start=offsetAt(r.startContainer,r.startOffset,true/*atoms{*/,!r.collapsed/*}else{*//*}atoms*/);
     end=r.collapsed?start:offsetAt(r.endContainer,r.endOffset,false);
     back=!r.collapsed&&(s.anchorNode!==r.startContainer||s.anchorOffset!==r.startOffset);
     notify();
