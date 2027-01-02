@@ -1,4 +1,4 @@
-//! What the window shows, as the worker read it from the scene.
+//! What a frame says about each widget and each dialog.
 use super::*;
 
 #[cfg(feature = "providers")]
@@ -11,7 +11,7 @@ impl Control {
     }
 }
 
-pub(in super::super) struct Control {
+pub(in crate::desktop) struct Control {
     pub palette: paint::Palette,
     pub around: Option<Box<Around>>,
     #[cfg(feature = "providers")]
@@ -105,7 +105,7 @@ pub(in super::super) struct Control {
 /// Where a box shows its content, as whole-pixel or authored insets from its
 /// top, right, bottom and left edges.
 #[derive(Clone, PartialEq, Default)]
-pub(in super::super) struct Inner {
+pub(in crate::desktop) struct Inner {
     pub parts: inline::Parts,
     /// The border of a box that clips what it contains, or of a field that clips its hint.
     pub clip: Option<[i32; 4]>,
@@ -113,7 +113,7 @@ pub(in super::super) struct Inner {
     pub text: [f32; 4],
 }
 
-pub(in super::super) struct Modal {
+pub(in crate::desktop) struct Modal {
     pub target: Target,
     pub palette: paint::Palette,
     pub opacity: f32,
@@ -130,7 +130,7 @@ pub(in super::super) struct Modal {
     pub meta: Box<exact_core_engine::TerminalNodeMeta>,
 }
 
-pub(in super::super) enum Background {
+pub(in crate::desktop) enum Background {
     Pixels(Vec<u8>),
     Fills(std::sync::Arc<[paint::Quad]>),
 }
