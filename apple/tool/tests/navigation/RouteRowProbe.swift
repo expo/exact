@@ -13,6 +13,27 @@ private func closeLinkedHosts(_: some UIView) {}
 private func retireLinkedView(_: some UIView, _: UInt32, _: UIView, departing: Bool, held: Bool) {}
 private func resetLinkedView(_: some UIView, _: UInt32, _: UIView) {}
 
+// Hold the completion so the test can inspect the row while ModalChain retires its sheet.
+private final class Presenter: UIViewController {
+  var settled: (() -> Void)?
+  override func dismiss(animated: Bool, completion: (() -> Void)? = nil) {
+    settled = completion
+  }
+}
+
+private final class ClosingSheet: UINavigationController {
+  let owner = Presenter()
+  override var presentingViewController: UIViewController? { owner.settled == nil ? owner : nil }
+}
+
+@MainActor func mountedInspector(_ host: SessionView) -> UInt64? {
+  host.snapshot?.entries.first { $0.column == 3 }?.visit
+}
+
+extension SessionView {
+  var acknowledgement: Bool? { true }
+}
+
 @main @MainActor struct RouteRowProbe {
   static func main() throws {
     let reduced = UIAccessibility.isReduceMotionEnabled
@@ -74,13 +95,48 @@ private func resetLinkedView(_: some UIView, _: UInt32, _: UIView) {}
     check(!link.isSelected, "sheet dismissal left selection")
     resetLinkedView(host, 5, link)
 
+    tap("/form")
+    scene.entries.append(sheet)
+    let form = ClosingSheet(rootViewController: host.modalEntryController(sheet))
+    host.modals.navigation[5] = form
+    host.modals.order = [5]
+    syncRouteRows(host)
+    scene.entries = [home]
+    try host.presentEntries()
+    check(host.modals.isRetiring(form), "dismissal did not enter retirement")
+    check(link.isSelected, "sheet cleared selection before dismissal settled")
+    form.owner.settled?()
+    form.owner.settled = nil
+    check(!link.isSelected && host.routeRows.isEmpty, "settled dismissal kept selection")
+    resetLinkedView(host, 5, link)
+
+    var inspector = sheet
+    inspector.presentation = ScenePresentation.inspector.rawValue
+    inspector.column = 3
+    tap("/info")
+    scene.entries = [home, inspector]
+    syncRouteRows(host)
+    check(host.routeRows.isEmpty, "attached inspector kept a pending row")
+    scene.entries = [home]
+    resetLinkedView(host, 5, link)
+
     let target = UIViewController()
-    func push(_ path: String = "/detail") {
-      tap(path)
+    func showDetail(modal: Bool = false) {
       host.controllers[2] = target
       scene.entries = [home, detail]
+      if modal {
+        host.navigation[100] = nil
+        host.modals.navigation[5] = nav
+        host.modals.outlets[5] = 100
+        scene.entries[0].modal_group = 5
+        scene.entries[1].modal_group = 5
+      }
       nav.setViewControllers([page, target], animated: false)
       syncRouteRows(host)
+    }
+    func push(modal: Bool = false) {
+      tap("/detail")
+      showDetail(modal: modal)
     }
     func pop() {
       nav.setViewControllers([page], animated: false)
@@ -92,10 +148,28 @@ private func resetLinkedView(_: some UIView, _: UInt32, _: UIView) {}
     scene.names[5] = "/detail"
     rememberRouteRow(host, 5, "/detail")?(true)
     check(host.routeRows.isEmpty, "a no-op tap claimed the next navigation")
-    push("/old-detail")
-    check(link.isSelected, "redirected visit lost selection")
+    rememberRouteRow(host, 5, "/detail")?(false)
+    finishRouteRowTurn(host)
+    showDetail()
+    check(!link.isSelected, "a deferred no-op tap claimed an unrelated navigation")
     pop()
     resetLinkedView(host, 5, link)
+    scene.names[5] = "/old-detail"
+    rememberRouteRow(host, 5, "/old-detail")?(false)
+    showDetail()
+    finishRouteRowTurn(host)
+    check(link.isSelected, "deferred redirect lost selection")
+    let badge = UIView(frame: link.bounds)
+    badge.backgroundColor = .red
+    link.insertSubview(badge, at: 0)
+    finishRouteRowTurn(host)
+    let renderer = UIGraphicsImageRenderer(bounds: link.bounds)
+    func pixels() -> Data { renderer.pngData { link.layer.render(in: $0.cgContext) } }
+    let selected = pixels()
+    resetLinkedView(host, 5, link)
+    check(selected == pixels(), "highlight tinted the newly mounted first child")
+    badge.removeFromSuperview()
+    pop()
     tap("/detail")
     let other = UINavigationController(rootViewController: target)
     host.controllers[2] = target
@@ -134,8 +208,27 @@ private func resetLinkedView(_: some UIView, _: UInt32, _: UIView) {}
     resetLinkedView(host, 5, link)
     check(link.subviews == [label], "recycled a fading plate")
 
-    if !reduced {
-      push()
+    push()
+    let next = UIViewController()
+    host.controllers[3] = next
+    scene.entries[1].back_guarded = 1
+    scene.entries.append(ExactSceneEntry(visit: 3, node: 30, outlet: 100))
+    nav.setViewControllers([page], animated: false)
+    let history = BackTransition(from: next, to: page, interactive: false)
+    nav.transition = history
+    host.navigationController(nav, willShow: page, animated: true)
+    history.animations.forEach { $0(history) }
+    history.complete()
+    nav.transition = nil
+    host.navigationController(nav, didShow: page, animated: true)
+    check(nav.topViewController === next, "guarded history jump was not restored")
+    check(link.isSelected && host.routeRows.first?.alpha == 1, "refused history lost selection")
+    host.controllers[3] = nil
+    pop()
+    resetLinkedView(host, 5, link)
+
+    for modal in [false, true] {
+      push(modal: modal)
       let highlight = link.subviews.first { $0 !== label }
       func returning(interactive: Bool) -> BackTransition {
         let change = BackTransition(from: target, to: page, interactive: interactive)
@@ -145,20 +238,28 @@ private func resetLinkedView(_: some UIView, _: UInt32, _: UIView) {}
         return change
       }
       let swipe = returning(interactive: true)
-      check(highlight?.alpha == 0, "swipe did not fade alongside the pop")
+      check(highlight?.alpha == (reduced ? 1 : 0), "swipe ignored the motion setting")
       swipe.isCancelled = true
       swipe.complete()
       nav.transition = nil
       check(link.isSelected && highlight?.alpha == 1, "cancelled swipe lost selection")
 
       host.departingLayers = [target.view.layer]
-      scene.entries = [home]
-      check(host.stagePop([page], on: nav, from: target, outlet: 100), "pop did not stage")
+      scene.entries.removeLast()
+      if modal {
+        host.pendingModalPops.insert(5)
+      } else {
+        check(host.stagePop([page], on: nav, from: target, outlet: 100), "pop did not stage")
+      }
       host.controllers[2] = nil
       syncRouteRows(host)
       check(link.isSelected && highlight?.alpha == 1, "staged pop faded before willShow")
       let change = returning(interactive: false)
-      check(highlight?.alpha == 0 && highlight?.superview === link, "pop missed its coordinator")
+      if reduced {
+        check(!link.isSelected && highlight?.superview == nil, "Reduce Motion faded a staged pop")
+      } else {
+        check(highlight?.alpha == 0 && highlight?.superview === link, "pop missed its coordinator")
+      }
       change.complete()
       nav.transition = nil
       host.finishPendingPops()

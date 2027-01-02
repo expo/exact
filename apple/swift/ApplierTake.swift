@@ -7,6 +7,7 @@ private func tapPosted(_: some UIView) {}
 private func tapRan(_: some UIView) -> Bool { false }
 private func tapFrame(_: some UIView, _: UnsafeMutableRawPointer) -> Int { 0 }
 private func tapApplied(_: some UIView, _: Int) {}
+@inline(__always) private func finishRouteRowTurn(_: some UIView) {}
 private func finishSelectPicks(_: some UIView) {}
 @inline(__always) private func settleLeavingField(_: some UIView, through: UInt64, next: Bool) {}
 private struct NoControlRecovery {
@@ -139,6 +140,7 @@ extension SessionView {
     }
     let tapped = tapFrame(self, session)
     defer { tapApplied(self, tapped) }
+    defer { finishRouteRowTurn(self) }
     if taken != nil { publication.unapplied = true }
     #if RESIDENT
       // An empty take leaves the opening for any synchronous successor.

@@ -1,11 +1,14 @@
 import UIKit
 
+private func mountedInspector(_: some UIView) -> UInt64? { nil }
+
 @MainActor private final class RouteRow: UIView {
   static let key = unsafeBitCast(RouteRow.self, to: UnsafeRawPointer.self)
   weak var link: UIControl?
   weak var sheet: UINavigationController?
   var child: UInt64?
   var returning = false
+  var waitingForTake = false
   let source: UInt64
   let destination: String
   let id: UInt32
@@ -30,6 +33,7 @@ import UIKit
       scene.hrefValue(id) == destination, let page = host.controllers[source]
     else { return clear(animated: false) }
     if let child, superview != nil {
+      if mountedInspector(host) == child { return clear(animated: false) }
       if host.controllers[child] != nil || sheet.map(host.modals.isRetiring) == true
         || returning || host.pendingPops.values.contains(page)
         || host.pendingModalPops.contains(where: {
@@ -45,6 +49,7 @@ import UIKit
     let entries = host.presentedEntries(scene.entries)
     guard let index = entries.firstIndex(where: { $0.visit == source }),
       let entry = entries[(index + 1)...].last, child == nil || child == entry.visit,
+      mountedInspector(host) != entry.visit,
       let nav = page.navigationController
     else { return false }
     child = entry.visit
@@ -106,8 +111,24 @@ extension SessionView {
   let row = RouteRow(link, node, visit, path)
   host.routeRows.append(row)
   return { [weak host, weak row] settled in
-    guard settled, let row, row.child == nil else { return }
-    host?.routeRows.removeAll { $0 === row }
+    guard let host, let row, row.child == nil else { return }
+    if !settled && host.acknowledgement != nil {
+      row.waitingForTake = true
+    } else {
+      host.routeRows.removeAll { $0 === row }
+    }
+  }
+}
+
+@MainActor func finishRouteRowTurn(_ host: SessionView) {
+  let rows = host.routeRows
+  // An earlier acknowledgement can delay the tap's publication. An empty take ends it too.
+  if let row = rows.last, row.waitingForTake && row.child == nil {
+    host.routeRows.removeLast()
+  }
+  // A revision can insert a new first child after navigation has selected the row.
+  for row in rows {
+    if let link = row.superview, link.subviews.first !== row { link.sendSubviewToBack(row) }
   }
 }
 

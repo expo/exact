@@ -1196,7 +1196,6 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     #endif
     let id = ObjectIdentifier(nav)
     let change = nav.transitionCoordinator
-    returnToRouteRow(self, page, change)
     prepareTabFade(self, nav, page)
     flySharedElements(self, nav)
     #if ROUTED_PAINT
@@ -1208,7 +1207,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       postedPops[id] = nil
     }
     let stack = installing ? nil : popStack(nav)
-    historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
+    let history = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
+    historyPops[id] = history
+    // A history jump can still be refused at didShow. Wait for its published stack.
+    if history == nil { returnToRouteRow(self, page, change) }
     followShownPage(self, nav, page)
     VoiceOverPlace.keep(nav)
     #if NAV_CHROME

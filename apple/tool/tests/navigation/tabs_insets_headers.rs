@@ -483,7 +483,7 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
         ),
         (
             "omit-history",
-            "historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }",
+            "historyPops[id] = history",
             "historyPops[id] = nil",
             "history delivered the wrong traversal for selected",
         ),
