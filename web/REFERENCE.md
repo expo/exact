@@ -463,6 +463,19 @@ at once and prints `from the last run`. It builds the app behind it and reloads
 the page only if the result differs. After an edit, or with another value for a
 setting in `app.json`, the first page waits for the build.
 
+Notes and results can stay in the app's folder. An edit of a Markdown, text,
+JSON, CSV, YAML, TypeScript, Python, shell, PDF, image, sound, film or font file
+that the page does not use changes nothing, on the next start and while the
+command runs. These edits always build:
+
+- a file that a source or `app.json` names, or a name that the last build looked
+  for and did not find
+- any file in `modules/`, `strings/` or a folder that `assets` in `app.json`
+  lists
+- a JSON file directly in the app's folder, and a file of any other kind
+- a file of any kind except TypeScript in an app with compiled code, whose build
+  can read it.
+
 ### Edit a translation while the page runs
 
 Run `exact dev web` in the [texts example](../apps/web-fixture/texts) with

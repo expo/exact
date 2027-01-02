@@ -51,7 +51,7 @@ pub(super) fn document_policies(site: &Path, result: &serde_json::Value) -> Poli
 const RECORD: &str = "site.json";
 
 /// Files of the app that the directory walk leaves out because of their names.
-const SETTINGS: [&str; 2] = [".env", ".env.local"];
+const SETTINGS: [&str; 3] = [".env", ".env.local", contract::SURFACE_ARGUMENTS_FILE];
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct Record {
@@ -192,8 +192,8 @@ fn inputs(
 ) -> Option<String> {
     let root = app.canonicalize().ok()?;
     let mut paths = watch::files(&root);
-    if let Some(scripts) = watch::WebScripts::new(&root, lookups) {
-        paths.retain(|path| scripts.uses(&root, path));
+    if let Some(inputs) = watch::WebInputs::new(&root, lookups) {
+        paths.retain(|path| inputs.uses(&root, path));
     }
     paths.extend(SETTINGS.map(|name| root.join(name)));
     paths.extend(std::env::current_exe());

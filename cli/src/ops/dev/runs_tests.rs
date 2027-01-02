@@ -126,8 +126,11 @@ fn a_kept_site_depends_on_the_settings_and_lookups_of_its_build() {
     fs::write(app.path().join(".env.local"), "OTHER=1").unwrap();
     let with_file = key(&set);
     assert_ne!(with_file, first);
+    write_in(app.path(), contract::SURFACE_ARGUMENTS_FILE, "{}");
+    let with_surfaces = key(&set);
+    assert_ne!(with_surfaces, with_file);
     fs::write(&lookup, PAGE).unwrap();
-    assert_ne!(key(&set), with_file);
+    assert_ne!(key(&set), with_surfaces);
 }
 
 #[test]
@@ -393,21 +396,52 @@ fn web_saves_during_publication() {
 }
 
 #[test]
-fn web_keeps_independent_typescript_inputs() {
+fn web_keeps_inputs_that_no_build_reports() {
     let temp = app();
     let root = temp.path().canonicalize().unwrap();
-    let scripts = watch::WebScripts::new(&root, []).unwrap();
-    for name in ["types.d.ts", "modules/example/api.ts", "assets/demo.ts"] {
-        assert!(scripts.uses(&root, &root.join(name)), "{name}");
+    let inputs = |lists: &str| {
+        let manifest = r#"{"app":{"id":"com.example.warm","name":"Warm"}LISTS}"#;
+        fs::write(root.join("app.json"), manifest.replace("LISTS", lists)).unwrap();
+        watch::WebInputs::new(&root, [])
+    };
+    let counts = |lists: &str, name: &str| {
+        inputs(lists).is_none_or(|inputs| inputs.uses(&root, &root.join(name)))
+    };
+    for name in [
+        "types.d.ts",
+        "modules/example/api.ts",
+        "strings/en.json",
+        "delivery.json",
+        "lib/package.json",
+        "lib/tsconfig.test.json",
+        "tool.unknown",
+        "Makefile",
+    ] {
+        assert!(counts("", name), "{name}");
     }
+    // The build lists these folders, so a new file there needs no name in a source.
+    for (lists, name) in [
+        (r#","assets":["./demo/"]"#, "demo/new.png"),
+        (r#","host":{"web":{"assets":["demo"]}}"#, "demo/new.ts"),
+        (r#","worlds":{"game":{"dir":"demo"}}"#, "demo/new.json"),
+        (r#","before_build":["make"]"#, "demo/new.md"),
+        (r#","surfaces":{}"#, "demo/new.md"),
+    ] {
+        assert!(!counts("", name) && counts(lists, name), "{lists}");
+    }
+    let code = root.join("app.rs");
+    let compiled = watch::WebInputs::new(&root, [&code]).unwrap();
+    assert!(compiled.uses(&root, &root.join("notes.md")));
+    assert!(!compiled.uses(&root, &root.join("notes.ts")));
+    let inputs = inputs("").unwrap();
     let helper = root.join("helper.ts");
     fs::write(&helper, "export const n=1").unwrap();
     #[cfg(unix)]
     {
         let link = root.join("link.ts");
         std::os::unix::fs::symlink(&helper, &link).unwrap();
-        assert!(scripts.uses(&root, &link));
-        let imported = watch::WebScripts::new(&root, [&link]).unwrap();
+        assert!(inputs.uses(&root, &link));
+        let imported = watch::WebInputs::new(&root, [&link]).unwrap();
         assert!(imported.uses(&root, &helper));
     }
     for native in [false, true] {
@@ -573,4 +607,129 @@ fn web_restarts_and_live_edits_follow_scripts_that_a_local_module_imports() {
         ["export const unit = 'mi';", "export const unit = 'ft';"],
         true,
     );
+}
+
+const PARTS: &str = r#"use meter-view from "local/meter"
+font "One" = "assets/One.ttf"
+
+data about: string from "./notes/about.md"
+
+component App:
+  resource unit = load() as shape string
+  view:
+    column font-family="One":
+      text t("title")
+      text about markup="markdown"
+      image "assets/hero.svg" alt="Hero" width=10 height=10
+      text unit
+      meter-view label="One" width=100 height=80
+"#;
+const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
+const FONT: &[u8] = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
+
+/// An edit of a file that the site does not use builds nothing, in a running server and for the
+/// next start. After any other edit both build.
+#[test]
+fn web_restarts_and_live_edits_follow_what_the_build_read() {
+    use watch::{InputWatch, SourceTarget};
+
+    let temp = app();
+    let root = temp.path().canonicalize().unwrap();
+    for (file, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"com.example.warm","name":"Warm"},"packages":["local/meter"],"modules":["app-sources"]}"#,
+        ),
+        ("app.contract", PARTS),
+        ("notes/about.md", "*One*"),
+        ("assets/hero.svg", SVG),
+        ("strings/en.json", r#"{"title":"One"}"#),
+        (
+            "app.ts",
+            "import { unit } from './lib/unit';\nimport words from './lib/words.json';\nexport function load() { return unit + words.metre; }",
+        ),
+        ("lib/unit/index.ts", "export const unit = 'm';"),
+        ("lib/words.json", r#"{"metre":"metre"}"#),
+        (
+            "modules/meter/module.contract",
+            "module:\n  view meter-view:\n    prop label: string\n",
+        ),
+        (
+            "modules/meter/web/index.ts",
+            "export const roster = { 'meter-view': { view: class { constructor() {} } } };",
+        ),
+        ("modules/meter/ios/Meter.swift", "import UIKit"),
+    ] {
+        write_in(&root, file, text);
+    }
+    fs::write(root.join("assets/One.ttf"), FONT).unwrap();
+
+    let mut watch = InputWatch::new(&root);
+    let mut run = |file: &str| {
+        let mut live = false;
+        watch.rebuild(false, |_| live = true);
+        let mut server = start(&root, false);
+        let warm = home(&server).0 == 200;
+        if warm {
+            let clean = tempfile::tempdir().unwrap();
+            let out = clean.path().join("site");
+            let mut session =
+                exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile);
+            let (built, _) = session.build_observed(&exact_static_web::Build {
+                app: root.clone(),
+                out: out.clone(),
+                development: true,
+                fragment: None,
+            });
+            assert_eq!(built.exit_code, 0, "{file}");
+            let own = format!("run-{}-", std::process::id());
+            let runs = fs::read_dir(root.join(".exact/dev-web")).unwrap().flatten();
+            let mut runs = runs.filter(|run| run.file_name().to_str().unwrap().starts_with(&own));
+            let kept = runs.next().unwrap().path().join("gen-0");
+            let same = super::super::server::same_tree(&kept, &out).unwrap();
+            assert!(same, "{file}: a clean build differs");
+        }
+        let built = server.refresh();
+        assert!(built.passed, "{file}: {}", built.summary);
+        watch.observe(SourceTarget::Web, built.source_paths, true);
+        end(&root, server);
+        // Settle any lookups discovered by this build.
+        watch.rebuild(false, |_| {});
+        (warm, live)
+    };
+    run("the first start");
+    assert_eq!(run("no edit"), (true, false));
+    let (unused, used) = ((true, false), (false, true));
+    let text = |text: &str| text.as_bytes().to_vec();
+    let mut font = FONT.to_vec();
+    font[1000] ^= 1;
+    for (file, bytes, expected) in [
+        ("README.md", text("# One"), unused),
+        ("README.md", text("# Two"), unused),
+        ("benches/results.md", text("# Results"), unused),
+        ("benches/results.json", text("{}"), unused),
+        ("assets/hero.md", text("Drawn by hand"), unused),
+        ("assets/unnamed.svg", text(SVG), unused),
+        ("assets/Two.ttf", FONT.to_vec(), unused),
+        ("notes/about.md", text("*Two*"), used),
+        ("assets/hero.svg", text(&SVG.replace("10", "20")), used),
+        ("lib/words.json", text(r#"{"metre":"meter"}"#), used),
+        // The last build looked for this file in vain.
+        ("lib/unit.ts", text("export const unit = 'km';"), used),
+        ("assets/One.ttf", font, used),
+        ("strings/en.json", text(r#"{"title":"Two"}"#), used),
+        ("strings/de.json", text(r#"{"title":"Zwei"}"#), used),
+        // A module's folder counts as a whole.
+        (
+            "modules/meter/ios/Meter.swift",
+            text("import SwiftUI"),
+            used,
+        ),
+        ("modules/meter/README.md", text("# Meter"), used),
+        ("app.forma", text("forma app\n"), used),
+    ] {
+        write_in(&root, file, "");
+        fs::write(root.join(file), bytes).unwrap();
+        assert_eq!(run(file), expected, "{file}");
+    }
 }
