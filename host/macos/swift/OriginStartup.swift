@@ -22,6 +22,23 @@ private final class MacOriginWake: Sendable {
   }
 }
 
+/// The folder of the collection, and whether it is the app's own.
+func macOriginDirectory() -> (path: String, own: Bool) {
+  let args = ProcessInfo.processInfo.arguments
+  if let idx = args.firstIndex(of: "--exact-origin-dir"), idx + 1 < args.count {
+    return (args[idx + 1], false)
+  }
+  let files = FileManager.default
+  let bundleId = Bundle.main.bundleIdentifier ?? "org.exact.macos"
+  let appSupport =
+    (try? files.url(
+      for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+    ?? files.temporaryDirectory
+  let bundleDir = appSupport.appendingPathComponent(bundleId, isDirectory: true)
+  try? files.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+  return (bundleDir.appendingPathComponent("Origin", isDirectory: true).path, true)
+}
+
 @MainActor
 class MacOriginStartup {
   private weak var hostView: SessionView?
@@ -41,27 +58,13 @@ class MacOriginStartup {
     guard let planPath = macOriginPlanPath() else {
       return refuse("Missing Resources/origin.plan. Rebuild the app.")
     }
-    let dirPath: String
-    let args = ProcessInfo.processInfo.arguments
-    if let idx = args.firstIndex(of: "--exact-origin-dir"), idx + 1 < args.count {
-      dirPath = args[idx + 1]
-    } else {
-      let files = FileManager.default
-      let bundleId = Bundle.main.bundleIdentifier ?? "org.exact.macos"
-      let appSupport =
-        (try? files.url(
-          for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
-        ?? files.temporaryDirectory
-      let bundleDir = appSupport.appendingPathComponent(bundleId, isDirectory: true)
-      try? files.createDirectory(at: bundleDir, withIntermediateDirectories: true)
-      dirPath = bundleDir.appendingPathComponent("Origin", isDirectory: true).path
-    }
     let w = Float(max(1, hostView.bounds.width))
     let h = Float(max(1, hostView.bounds.height))
     let font = Float(NSFont.systemFontSize)
     let ctx = Unmanaged.passRetained(wake).toOpaque()
     start = exact_origin_begin(
-      planPath, dirPath, w, h, font, measureStyledTextMac, Int(truncatingIfNeeded: first), ctx,
+      planPath, macOriginDirectory().path, w, h, font, measureStyledTextMac,
+      Int(truncatingIfNeeded: first), ctx,
       { ptr, _ in Unmanaged<MacOriginWake>.fromOpaque(ptr!).takeUnretainedValue().signal() },
       { Unmanaged<MacOriginWake>.fromOpaque($0!).release() })
     pump()

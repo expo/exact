@@ -209,7 +209,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `share_target` | `{ action, params, method, enctype, handle, claim }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-a-share-on-ios) and an [Android app](#receiving-a-share-on-android) receive them too. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
-| `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. A web page offers its tools to the browser's assistant, and a standalone iOS app runs tools that [meet its requirements](#tool-metadata-on-ios) as App Intents, which the prebuilt iOS host cannot do. |
+| `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. A web page offers its tools to the browser's assistant, and a standalone iOS app runs tools that [meet its requirements](#tool-metadata-on-ios) as App Intents, which the prebuilt iOS host cannot do. In a Mac app, an entity can [offer the rows of a local collection](../../docs/site/pages/platforms/macos.md#find-rows-in-spotlight) to Spotlight. |
 | `controls` | one entry with `kind`, `title`, `symbol`, `tool` and `authentication` | A [recording button](#recording-control-on-ios) and its Live Activity for a standalone iOS 18 or later development app. |
 | `widgets` | list of widget entries | [Home Screen and Lock Screen widgets](#iphone-widgets) of a standalone iOS app, and [home screen widgets on Android](#android-widgets): each a `kind`, the `component` that draws it, its `props`, `refresh`, `families` and `preview`. Add a `configuration` to let a person [choose what each widget shows](#choices-in-edit-widget). |
 | `quiet_push_when_shown` | boolean, default `false` | In a standalone iOS or Android app with routes and `subscribePush()`, keep a [push](../../modules/PACKAGES.md#register-for-push) quiet when its path and query match the active window. |
@@ -595,7 +595,7 @@ component Forecast:
           text (snapshot_configuration.city == none ? "Choose a city in Edit Widget" : "Open the app to load this city")
 ```
 
-The app saves up to 256 KiB per list in the App Group. The sheet is empty until the app has left the front once. It leaves out a row with an empty or NUL-containing `id`, or with the `id` of an earlier row. `"search": false` keeps the rows out of Spotlight. This is the default and the only supported setting.
+The app saves up to 256 KiB per list in the App Group. The sheet is empty until the app has left the front once. It leaves out a row with an empty or NUL-containing `id`, or with the `id` of an earlier row. Widget rows stay out of Spotlight, so `exact check` refuses `"search": true` on a kind that a widget offers. A Mac app can [offer the rows of its local collection](../../docs/site/pages/platforms/macos.md#find-rows-in-spotlight) to Spotlight.
 
 iOS keeps the choice. A chosen row that the list no longer has keeps its `id`, so that signing out or a failed request does not undo the choice, and the sheet then shows the `title` of its kind. A chosen row whose `within` no longer matches the other choice reads as `none`. Its dependent choices also read as `none`. For example, if a country moves out of the chosen region, both the country and its city read as `none`.
 
@@ -1171,7 +1171,7 @@ Which packages and native modules the app links, and how each is configured.
 
 List the capabilities your operations require in `grants`. For `app.contract`, `exact check` reports missing grants (`manifest-grant-missing`) for each of `web`, `ios`, `macos`, `android`, `linux` and `windows` configured under `host` in `app.json`. Even an empty object such as `"ios": {}` selects that host.
 
-If the entry file has another name or none of those hosts is configured, a check without a target can pass with a missing grant. Name a target to check it alone, as in `exact check ios`. With no target, `exact check --strict` also checks the preview used by `exact open` and `exact test`. The [security philosophy](../../security-philosophy.md) describes what grants enforce today.
+If the entry file has another name or none of those hosts is configured, a check without a target can pass with a missing grant. Name a target to check it alone, as in `exact check ios`. `exact check --strict` also checks the preview used by `exact open` if no host is configured and you name no target. The [security philosophy](../../security-philosophy.md) describes what grants enforce today.
 
 Check [which standard package calls run on each host](../../modules/PACKAGES.md#where-packages-run) before adding grants. The web supports selected operations. On all six hosts, Contract can call `writeText` from `@exact/clipboard` as a statement. Check the [clipboard limits by host](../../modules/PACKAGES.md#clipboard-limits-by-host).
 
@@ -1308,7 +1308,7 @@ crypto.random`;
 
 On native hosts, `crypto.subtle.digest` accepts `SHA-1`, `SHA-256`, `SHA-384` and `SHA-512`. Pass the algorithm as a string or in an object's `name` property. The name is case-insensitive.
 
-For an app that calls a named TypeScript source, `exact check ios`, `exact check android` and `exact check --strict` flag a grant string that needs a function call or another file, `timers` or `sqlite.open` with `contract-ts-grants`. Use `after(ms, action)` in a Contract task for a delay. For SQLite on iOS, expose the operations through an [app-owned module](../../modules/AUTHORING.md).
+For an app that calls a named TypeScript source, `exact check ios` and `exact check android` flag a grant string that needs a function call or another file, `timers` or `sqlite.open` with `contract-ts-grants`. Use `after(ms, action)` in a Contract task for a delay. For SQLite on iOS, expose the operations through an [app-owned module](../../modules/AUTHORING.md).
 
 A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). For a TypeScript mutation, [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use) and declare a matching `net.fetch` grant in `app.ts`. Without a collection, this works in `exact dev ios`, in standalone iOS and macOS apps and on Android, Linux and Windows. With a device-local collection, use the import on macOS, Android or Linux. With an [account collection](../../docs/site/pages/sign-in.md#keep-records-per-account), use `dataActor` in a standalone macOS or iOS build.
 

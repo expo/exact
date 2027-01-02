@@ -57,7 +57,10 @@ pub(super) fn check_report(
         summary
     };
     let mut target_findings = Vec::new();
-    let preview = request.host.is_none() && request.flag("strict");
+    // An app that names its hosts is checked for those alone.
+    let preview = request.host.is_none()
+        && request.flag("strict")
+        && super::named_hosts(&path).is_none_or(|hosts| hosts.is_empty());
     let host = request.host.or(preview.then_some("preview"));
     let mut unchecked = None;
     let admission_plan = host.and_then(|host| {
