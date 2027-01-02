@@ -31,6 +31,9 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
+#[path = "delivery_host/crash.rs"]
+mod crash;
+#[cfg(target_os = "macos")]
 #[path = "delivery_host/swift_host.rs"]
 mod swift_host;
 

@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -1273,15 +1273,12 @@
+@@ -1295,15 +1295,12 @@
  
      fn load_pinned(
          &self,

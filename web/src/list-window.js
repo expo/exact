@@ -286,10 +286,22 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
     else port._windowShift=[now,rect];
   }
   /*}else{*//*}document-kept-port*//*holds-end{*/if(state.hold){/*landing{*/if(landing!==undefined){state.stays=0;state.opened=true;}/*}else{*//*}landing*/const at=windowStay(state,rows);if(at!==undefined)offset=actual=at;}/*}else{*//*}holds-end*//*measured{*/if(placing){/*exact{*/state.offset=offset;/*}else{*//*}exact*//*snaps{*/if(state.marks)windowMarks(state,offset);/*}else{*//*}snaps*/if(changed)for(const [i,slot]of slots){/*work{*/windowWork.positions++;/*}else{*//*}work*/windowSlotStyle(offsetAt(i),slot);}if(offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*/state.move(offset);/*either-extent{*/else /*list.scroll-to*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*/return;}/*}else{*//*}measured*/
-  if(state.shorter){
+  const shorter=state.shorter;
+  if(shorter){
     state.shorter=false;
     /*either-extent{*/if(state.publish)/*}else{*//*}either-extent*//*measured{*/state.publish(offsetAt(rows.length),true);/*}else{*//*}measured*//*either-extent{*/else /*}else{*//*}either-extent*//*proven{*/rail.style.height=offsetAt(rows.length)+'px';/*}else{*//*}proven*/
-    if(!state.keys.has(key))offset=actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/port===node?port.scrollTop:-rail.getBoundingClientRect().top/*}else{*//*document-port{*/-rail.getBoundingClientRect().top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;
+    actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/port===node?port.scrollTop:-rail.getBoundingClientRect().top/*}else{*//*document-port{*/-rail.getBoundingClientRect().top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;
+    if(!state.keys.has(key))offset=actual;
+    /*work{*/windowWork.reads++;/*}else{*//*}work*/
+  }
+  /*measured{*//*either-extent{*/if(state.revise)/*}else{*//*}either-extent*/state.publish(offsetAt(rows.length));/*}else{*//*}measured*/
+  // A shorter rail or a moved anchor can clamp without another scroll event.
+  // Mount the reachable band now. Leave the original request to the browser.
+  const requested=offset;
+  if(shorter||offset>actual){
+    const origin=port===node?state.inset??0:port.scrollTop-actual;
+    offset=Math.min(offset,port.scrollHeight-height-origin);
+    /*work{*/windowWork.reads+=port===node?1:2;/*}else{*//*}work*/
   }
   /*landing{*/if(landing!==undefined)offset=offsetAt(landing);/*}else{*//*}landing*/const start=rowAt(offset),bottom=offset+height,last=rowAt(bottom);
   const delta=offset-state.offset;
@@ -320,8 +332,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
   /*window-kept{*/// The last band records the row before route placement can clamp the port.
   /*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/state.leading=offset>0/*either-kept-port{*/&&(port===node||scrollY>0)/*}else{*//*document-kept-port{*/&&scrollY>0/*}else{*//*}document-kept-port*//*}either-kept-port*/&&rows[start]?[rows[start].key,offset-offsetAt(start),offset/*padded{*/+(state.inset??0)/*}else{*//*}padded*//*either-kept-port{*/,port===node?undefined:scrollY+offset-actual/*}else{*//*document-kept-port{*/,scrollY+offset-actual/*}else{*//*}document-kept-port*//*}either-kept-port*/]:null;
   /*}else{*//*}window-kept*//*pinned{*/const pins=[]/*pins{*/,/*}else{*/;/*}pins*//*}else{*//*}pinned*//*pins{*/selection=document.getSelection();/*either-pins{*/if(node._windowPins)/*}else{*//*}either-pins*/for(let target of [document.activeElement,selection?.isCollapsed?null:selection?.anchorNode,selection?.isCollapsed?null:selection?.focusNode]){while(target&&target.parentElement!==rail)target=target.parentElement;if(!target)continue;let i=Number(/*sections{*/target.dataset.sectionPos??/*}else{*//*}sections*//*widgets{*/target.dataset.windowPos??/*}else{*//*}widgets*/target.getAttribute('aria-posinset'))-1;const key=target.firstElementChild?.dataset.k;if(changed&&rows[i]?.key!==key)i=state.keys.get(key)??-1;if(i>=0&&(i<first||i>=end)&&!pins.includes(i))pins.push(i);}/*}else{*//*}pins*//*margin{*//*either-margin{*/if(state.edgeMargin)/*}else{*//*}either-margin*/windowEdgePins(state,first,end,offset,height,pins);/*}else{*//*}margin*//*keep{*/for(const i of state.authoredPins||[])if((i<first||i>=end)&&!pins.includes(i))pins.push(i);state.requestPins=false;/*}else{*//*}keep*//*goals{*/const goal=state.keys.get(state.goal);if(goal!==undefined&&(goal<first||goal>=end)&&!pins.includes(goal))pins.push(goal);/*}else{*//*}goals*//*snaps{*/if(state.marks)windowMarks(state,offset);/*}else{*//*}snaps*/
-  /*measured{*//*either-extent{*/if(state.revise)/*}else{*//*}either-extent*/state.publish(offsetAt(rows.length));/*}else{*//*}measured*/
-  if(!changed&&first===state.first&&end===state.end/*pinned{*/&&pins.join()===state.pins?.join()/*}else{*//*}pinned*//*measured{*/&&/*landing{*/(landing!==undefined||/*}else{*//*}landing*/offset===actual/*landing{*/)/*}else{*//*}landing*//*}else{*//*}measured*/)return;
+  if(!changed&&first===state.first&&end===state.end/*pinned{*/&&pins.join()===state.pins?.join()/*}else{*//*}pinned*//*measured{*/&&/*landing{*/(landing!==undefined||/*}else{*//*}landing*/requested===actual/*landing{*/)/*}else{*//*}landing*//*}else{*//*}measured*/)return;
   const leave=i=>{
     /*pinned{*/if(pins.includes(i))return;/*}else{*//*}pinned*/
     /*recycle{*/const s=slots.get(i);if(s&&/*held-rows{*/!gone&&/*}else{*//*}held-rows*//*either-recycle{*/state.recycle&&/*}else{*//*}either-recycle*/s.firstElementChild&&!state.held(s)){/*work{*/const work=state.node.windowRowWork;work.positions++;work.removed++;/*}else{*//*}work*//*lazy-scopes{*/if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*measured{*/state.observer?.unobserve(s);/*}else{*//*}measured*/s.remove();slots.delete(i);s._windowItem=null;windowClearStub(state.rows?.[i]);state.pool.push(s);}else windowRemoveSlot(state,i,s);/*}else{*/windowRemoveSlot(state,i,slots.get(i));/*}recycle*/
@@ -360,6 +371,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
   }
   state.first=first;
   state.end=end;
+  offset=requested;
   /*images{*//*either-images{*/if(state.fetches)/*}else{*//*}either-images*/windowImages(state);/*}else{*//*}images*//*pinned{*/state.pins=pins;/*}else{*//*}pinned*/
   if(/*landing{*/landing===undefined&&/*}else{*//*}landing*/offset!==actual)/*either-extent{*/{if(state.move)/*}else{*//*}either-extent*//*measured{*/state.move(offset);/*}else{*//*}measured*//*either-extent{*/else /*}else{*//*}either-extent*//*proven{*//*list.scroll-to*//*}else{*//*}proven*//*either-extent{*/}/*}else{*//*}either-extent*//*holds-end{*/if(state.hold)state.seenAt=port.scrollTop;/*}else{*//*}holds-end*/
 }
