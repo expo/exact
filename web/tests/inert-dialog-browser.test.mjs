@@ -153,10 +153,13 @@ component Home:
     showModal("panel")
   action leave:
     nav = push(nav, "/away")
+  action played:
+    close("panel")
   view:
     column:
       button "Open" testId="open" press=open
       dialog id="panel" aria-label="Panel" close=closed:
+        audio src="https://tone.invalid/tone.wav" preload="none" ended=played testId="tone"
         button "Leave" press=leave testId="leave"
         button "Finish" press=leave commandfor="panel" command="close" testId="finish"
 component Away:
@@ -583,6 +586,13 @@ for (const engine of engines) for (const mode of modes) {
       await away('finish');
       await back(false);
       seen.push(await read());
+      // So does one that an action of its page closes meanwhile.
+      await node('open').click();
+      await away('leave');
+      await node('tone').evaluate(n => n.dispatchEvent(new Event('ended')));
+      await back(false);
+      // Chromium sends `close` with a later frame.
+      await page.waitForFunction(() => document.querySelector('[data-testid=read]').textContent === '1 2');
       return seen;
     };
     expect(await visit(engine, html[`covered ${mode}`], check)).toEqual([false, '1 0', '1 1']);
