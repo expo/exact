@@ -1079,7 +1079,7 @@ pub use domain::{
     plain_list_border, result_has, result_literals, written_results,
 };
 pub(crate) use domain::{
-    local_display_guard, results, scheme_match, value_expr, values as binding_values,
+    local_display_guard, projection::binding_values, results, scheme_match, value_expr,
 };
 
 pub(crate) use scalar::{boolean_choice, filter_choice};
@@ -1239,7 +1239,7 @@ pub fn closed_values(
     b: &exact_plan::BindingsRow,
     add: impl FnMut(exact_plan::Value) -> Option<()>,
 ) -> Option<()> {
-    domain::values::<0, true>(p, b, None, false, false, add)
+    binding_values::<0>(p, b, None, false, false, add)
 }
 
 #[derive(Default)]
@@ -1417,7 +1417,7 @@ pub fn binding_closed_values_with<const SELECT: u32>(
     if let Some(value) = binding_literal_value(p, b) {
         return add(value);
     }
-    domain::values::<SELECT, true>(p, b, None, allow_identical_arms, true, add)
+    binding_values::<SELECT>(p, b, None, allow_identical_arms, true, add)
 }
 
 /// An authored press action or link can turn a label into a press target.
@@ -1435,8 +1435,8 @@ pub(crate) fn selected_press_cue<const SELECT: u32>(p: &Plan, b: &BindingsRow, m
     let silent = |v: exact_plan::Value| (v.as_str() == Some("none")).then_some(());
     b.is_style(crate::vocab::StyleId::PressHaptic)
         && match SELECT & mask & crate::GUARD_CALLS {
-            0 => domain::values::<0, true>(p, b, None, true, true, silent),
-            _ => domain::values::<SELECT, true>(p, b, None, true, true, silent),
+            0 => binding_values::<0>(p, b, None, true, true, silent),
+            _ => binding_values::<SELECT>(p, b, None, true, true, silent),
         }
         .is_none()
 }
@@ -1477,7 +1477,7 @@ pub(crate) fn word_domain<const REJECT_NUMBERS: bool>(
             Value::Bool(_) => true,
         };
     }
-    domain::values::<0, true>(p, b, None, true, false, |value| {
+    binding_values::<0>(p, b, None, true, false, |value| {
         let accepted = match value {
             exact_plan::Value::Number(_) => !REJECT_NUMBERS,
             _ => value.as_str().is_none_or(&mut valid),

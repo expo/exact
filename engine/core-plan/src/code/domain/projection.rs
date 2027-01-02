@@ -3,6 +3,17 @@ use super::{decode, literal, BindingsRow, Code, Opcode, Plan, Step, Value, Vec};
 use crate::BindingKey;
 use exact_plan::{TypeKind, TypesId};
 
+pub(crate) fn binding_values<const SELECT: u32>(
+    p: &Plan,
+    b: &BindingsRow,
+    nested_slot: Option<exact_plan::SlotsId>,
+    allow_identical_arms: bool,
+    strict_slots: bool,
+    add: impl FnMut(Value) -> Option<()>,
+) -> Option<()> {
+    super::values::<SELECT, true>(p, b, nested_slot, allow_identical_arms, strict_slots, add)
+}
+
 fn members(p: &Plan, ty: TypesId) -> Option<Vec<Value>> {
     let row = p.type_(ty);
     (row.kind == TypeKind::String && !row.fields.is_empty()).then(|| {
