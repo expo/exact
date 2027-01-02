@@ -7277,6 +7277,7 @@ serve `…` from a named GraphQL root member, as in `pointer "/data/items"`
 
 ```text
 this target cannot open the origin collection `…`
+this target cannot open the origin collection `…` with an account or source. On the web use local collections without a partition or source.
 ```
 
 ### `lower-collection-refresh`
@@ -7354,6 +7355,7 @@ component App:
 ### `lower-collection-window`
 
 ```text
+Place one direct repeat over collection `…` under a virtualized list with literal estimated-item-height.
 place one direct collection repeat under a virtualized list with literal estimated-item-height
 ```
 
@@ -7590,6 +7592,12 @@ The `border-radius` of `decoration …` takes one nonnegative length in points. 
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
 `…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android, Linux or Windows.
 `…` cannot style a decoration. Use `color`, `background-color`, `border-radius`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
+```
+
+### `lower-decoration-unseen`
+
+```text
+`…` has no `decoration`, so this field draws none of its spans. `…` declares `…`. Import each one that the spans name, as in `use { … } from` the path of that file, or declare it in `…`
 ```
 
 ### `lower-default-surface`
@@ -10214,6 +10222,7 @@ A password field gives no `TextRange`, because the range would lead back to the 
 ### `lower-text-untranslated`
 
 ```text
+the view shows no screen for an unknown address, so the app gets one with the English words "Page not found" and "Go Home" in every language. … a screen for `notfound` with texts from `t("key")`
 these words stay as written in every language of this app's `strings` tables. Put them in the tables and write `t("key")`. If they are the same in every language, as a name is, give the element the `lang` they are in. `head` takes no `lang`: put them in the base table alone, which every other language falls back to
 ```
 
@@ -11659,6 +11668,12 @@ saved plan names app `…` but the selected manifest names `…`; select its app
 ```text
 Set `…` for `…` to a nonempty string.
 Set packages["…"]["…"]["…"] to ….
+```
+
+### `manifest-data-crate`
+
+```text
+Move the data crate's queries to async methods in app.rs beside app.contract. Replace exact_logic_abi::export! with exact_app::export!(App: sourceName). See https://exact.expo.dev/docs/learn/rust-data
 ```
 
 ### `manifest-duplicate`
