@@ -1,0 +1,14 @@
+@layer exact-host{
+input[type=checkbox][role=switch]{
+  appearance:none;flex-shrink:0;width:WIDTHpx;height:HEIGHTpx;border-radius:999px;
+  background:radial-gradient(circle closest-side,var(--exact-switch-thumb,#fff) THUMB%,transparent calc(THUMB% + 1px)) left center/50% 100% no-repeat #73767b;
+  &:checked{background-color:ACCENT;--exact-switch-thumb:INK}
+  &:checked:dir(ltr),&:not(:checked):dir(rtl){background-position:right center}
+  &:focus-visible{outline:2px solid CanvasText;outline-offset:2px}
+  &:disabled{opacity:.5}
+  @media(forced-colors:active){
+    forced-color-adjust:none;background-color:CanvasText;--exact-switch-thumb:Canvas;
+    &:checked{background-color:Highlight;--exact-switch-thumb:HighlightText}
+  }
+}
+}

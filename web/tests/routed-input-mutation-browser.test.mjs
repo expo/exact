@@ -1,5 +1,6 @@
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
+import {decodePng} from '../../tools/browser/png.mjs';
 import {countDoors} from './route-loading/literal-browser.mjs';
 import {edits, exerciseSource} from './support/exercise-source.mjs';
 
@@ -132,6 +133,29 @@ ${'      text `Row ${edits}`\n'.repeat(200)}`;
     expect(await result()).toBe('1 0:Oslo');
   });
 }, 45000);
+
+test('Space moves the thumb of a switch and reveals its accent', () =>
+  exerciseSource(`component App:
+  state enabled = false
+  view:
+    column accent-color="#163456":
+      input type="checkbox" switch bind=enabled aria-label="Updates"
+      input type="checkbox" bind=enabled aria-label="Plain"
+`, [[]], async page => {
+    await page.goto('https://app.test/');
+    const toggle = page.getByRole('switch');
+    const ends = async () => {
+      const {width, height, data} = decodePng(await toggle.screenshot());
+      expect(width).toBeGreaterThan(height);
+      const pixel = x => 4 * (Math.floor(height / 2) * width + Math.floor(x));
+      return [pixel(width / 4), pixel(3 * width / 4)].map(i => [...data.slice(i, i + 3)]);
+    };
+    const [thumb, track] = await ends();
+    expect(thumb).not.toEqual(track);
+    await toggle.press('Space');
+    expect(await page.getByRole('checkbox').isChecked()).toBe(true);
+    expect(await ends()).toEqual([[22, 52, 86], thumb]);
+  }), 30000);
 
 test('a first checkbox click reaches the reader once before or after the shared script loads', async () => {
   // Four routes share a script large enough to load with defer.

@@ -28,17 +28,57 @@ pub(crate) fn mentions_accent(text: &str) -> bool {
     text.contains("AccentColor")
 }
 
-/// Whether an `accent-color` colours text and fills too: the design has an accent, or the app sets
-/// one and reads the role. Other apps pay no bytes for the variables.
+fn switches(plan: &Plan) -> bool {
+    use exact_kernel_style::{NodeType, PropId};
+    plan.view_nodes().any(|(site, node)| {
+        node.node_type == NodeType::Control as u8
+            && crate::projection::props::direct(plan, site, PropId::AccessibilityRole)
+                == Some("switch")
+    })
+}
+
+/// A switch reads the accent even when no authored fill names it.
+pub(crate) fn sheet(plan: &Plan, census: &Census) -> Result<Accent, String> {
+    use exact_kernel_style::{
+        control::default_control_size, generated::metric, style::metrics, ControlKind,
+    };
+    let mut accent = palette(plan, census)?;
+    if !switches(plan) {
+        return Ok(accent);
+    }
+    let (width, height) = default_control_size(ControlKind::Switch, 16.);
+    let thumb = metrics::number_in(metric::SWITCH_THUMB, metrics::Column::Neutral)
+        .ok_or("missing switch thumb metric")?
+        * 100.;
+    let rules: String = include_str!("switch.css").lines().map(str::trim).collect();
+    accent.css.push_str(
+        &rules
+            .replace("WIDTH", &width.max(44.).to_string())
+            .replace("HEIGHT", &height.max(24.).to_string())
+            .replace("THUMB", &thumb.to_string())
+            .replace("ACCENT", &role("AccentColor"))
+            .replace("INK", &role("AccentColorText")),
+    );
+    accent.sides.system = true;
+    Ok(accent)
+}
+
+fn role(name: &str) -> String {
+    let mut css = String::new();
+    color_css(&mut css, ColorValue::Role(roles::role(name).unwrap()));
+    css
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     let sets = |b: BindingsRow| b.kind == BindingKind::Style && b.id == StyleId::AccentColor as u16;
     value(plan).is_some()
-        || plan.bindings.iter().any(sets) && plan.strings.iter().any(mentions_accent)
+        || plan.bindings.iter().any(sets)
+            && (plan.strings.iter().any(mentions_accent) || switches(plan))
 }
 
 /// The document's rules, empty for a design without an accent whose app publishes none of its own.
 /// A link keeps the page's accent where an `accent-color` replaces it for the controls.
-pub(crate) fn sheet(plan: &Plan, census: &Census) -> Result<Accent, String> {
+fn palette(plan: &Plan, census: &Census) -> Result<Accent, String> {
     let Some(accent) = value(plan) else {
         if !enabled(plan) {
             return Ok(Accent::default());
@@ -47,12 +87,8 @@ pub(crate) fn sheet(plan: &Plan, census: &Census) -> Result<Accent, String> {
             Some(_) => ":scope",
             None => ":root",
         };
-        let id = roles::role("AccentColor").expect("the kernel declares the accent role");
-        let mut css = format!("{root}{{--exact-linktext:");
-        color_css(&mut css, ColorValue::Role(id));
-        css.push('}');
         return Ok(Accent {
-            css,
+            css: format!("{root}{{--exact-linktext:{}}}", role("AccentColor")),
             ..Accent::default()
         });
     };
