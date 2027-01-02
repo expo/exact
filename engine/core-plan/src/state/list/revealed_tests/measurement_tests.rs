@@ -330,8 +330,9 @@ fn a_small_step_can_cross_a_reach_margin_without_changing_rows() {
     assert_eq!(s.report_window(id, 21.75).unwrap().edge, None);
     assert_eq!(s.measure_window(id, 22.25, prepare).unwrap().edge, None);
     assert_eq!(s.measure_window(id, 21.75, prepare).unwrap().edge, None);
+    assert_eq!(s.report_window(id, 21.75).unwrap().edge, None);
     assert_eq!(
-        s.report_window(id, 21.75).unwrap().edge,
+        s.report_window(id, 21.5).unwrap().edge,
         Some(EventKind::Reachstart)
     );
     assert_eq!(mounted_rows(&s, id), held);

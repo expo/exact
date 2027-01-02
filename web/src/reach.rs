@@ -265,7 +265,9 @@ pub(crate) fn runtime(
         (true, true) => format!("{ready}(!{state}||b.bottom>b.top)&&"),
     };
     let travel = optional(start && window_rows, || {
-        format!("if(start&&{state}){{if(!within)armed=true;if(!{state}.towardStart&&{state}.overflows)return;{state}.towardStart=false;}}")
+        // A mounted first row can still be waiting for its measured bounds.
+        let pending = pick(measured_end, "if(b===0&&s.slots.has(0))return;");
+        format!("if(start&&{state}){{const s={state};{pending}if(!within)armed=true;if(!s.towardStart&&(s.port===n?n[s.extent||'scrollHeight']:s.offsetAt(len))>port)return;s.towardStart=false;}}")
     });
     let source = crate::control_emission::parts(
         RUNTIME,
@@ -299,6 +301,7 @@ pub(crate) fn runtime(
                 }
             }),
             ("travel", &travel),
+            ("retry", &optional(start && window_rows, || format!("if(armed&&start&&{state}){state}.towardStart=true;"))),
             ("finish", &finish),
             ("port-top", &top),
             ("listen", listen),
