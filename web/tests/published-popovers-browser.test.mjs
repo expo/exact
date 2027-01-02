@@ -24,7 +24,10 @@ async function openBeforeScript(page) {
   const start = holdScripts();
   try {
     await page.reload({waitUntil: 'commit'});
-    await press(page, 'Menu');
+    // While the response is stalled WebKit can lay out the button without
+    // advancing the frames that a locator click waits for.
+    const box = await page.getByRole('button', {name: 'Menu', exact: true}).boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     await page.waitForFunction(() => heard.length);
   } finally {
     start();
