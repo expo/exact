@@ -32,11 +32,13 @@ pub(super) fn reason(name: &str) -> Option<&'static str> {
     Some(match name {
         "asked" => "it is older than the last full reload",
         "apart" => "it runs a canvas world or a release build, which hand over no state",
+        "failed" => "the build failed",
         "head" => "a script in its head changed",
         "inline" => "its security policy admits only the scripts that it loaded with",
         "module" => "it starts from a module script",
         "needs" => "a module, a grant or an origin changed",
         "policy" => "its security policy changed",
+        "repair" => "it shows the error of a failed build",
         "script" => "the new page could not start",
         "turn" => "the new page refused the state",
         "refused" => "the new page is not available at its address",

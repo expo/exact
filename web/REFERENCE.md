@@ -419,7 +419,8 @@ dialogs. This holds for
 - an edit of a function in `app.ts` or in a file that it imports. The page
   loads the new module and asks every resource again. The last answers stay on
   screen until the new ones arrive, and a late answer of the old module is
-  dropped.
+  dropped. A resource with `pages` shows its loaded pages until the first one
+  has answered again, and then that one.
 - an edit of the view: text, style, an attribute, an element added or removed,
   also in a route that the page shows.
 
@@ -442,7 +443,7 @@ The page reloads, and the terminal says why, after
   has one in development, such as a page with stateless packages
 - a change to a script in the document's head, or a page that starts from a
   module script
-- the repair of a failed build, and `r` in the terminal
+- a failed build and its repair, and `r` in the terminal
 - any edit of a page with a canvas world, or of a page of a release build.
 
 ### Preview the release build

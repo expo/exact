@@ -15,7 +15,7 @@
   let running=[];
   function exactDevBegin(end,more){
     const stack=(Error().stack??'').split('\n').filter(line=>!line.includes('exactDev')).join('\n'),row={end,...more};
-    row.by=/\/(exact-app-modules\/[\w-]+|exact-modules\.\w+|exact-pkg\/[\w-]+|assets\/app\.\w+)/.exec(stack)?.[1]??'';
+    row.by=/\/(exact-app-modules\/[\w-]+|exact-modules\.\w+|exact-pkg\/(?:local\/)?[\w-]+(?:\/[0-9a-f]{12,})?|assets\/app\.\w+)/.exec(stack)?.[1]??'';
     if(stack.includes(location.origin+'/'))running.push(row);
     return row;
   }
@@ -166,15 +166,17 @@
 
   const pause=ms=>new Promise(done=>later(done,ms));
   const needs=source=>/const exactNeeds=("(?:[^"\\]|\\.)*")/.exec(source)?.[1];
-  let needed;
+  const isError=body=>body.hasAttribute('data-exact-error');
   // Returns the reason if the page has to reload.
   async function take(){
     const old=document.body,page=old.exactLive;
+    if(isError(old))return 'repair';
     if(!page)return 'apart';
     for(let wait=0;page.busy()&&wait<100;wait++)await pause(50);
     const reply=await fetch(location.href,{cache:'no-store'});
-    if(!reply.ok)return 'refused';
     const next=new DOMParser().parseFromString(await reply.text(),'text/html');
+    if(isError(next.body))return 'failed';
+    if(!reply.ok)return 'refused';
     const own=next.querySelector('script[data-exact-dev]');
     const [then,from]=own?.dataset.exactDev.split(' ')??[];
     const run=name=>name.slice(0,name.lastIndexOf('-')),count=name=>+name.slice(name.lastIndexOf('-')+1);
@@ -209,7 +211,7 @@
 
     // No frame is drawn between here and the end of the new build's first turn.
     const held=page.hold(),seen=look(old);
-    const finish=endAll(by=>/^(exact-app-modules|assets)\//.test(by)&&!published.includes(by));
+    const finish=endAll(by=>/^(exact-app-modules|exact-pkg|assets)\//.test(by)&&!published.includes(by));
     page.leave();
     finish();
     takeHead(next);

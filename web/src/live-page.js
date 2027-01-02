@@ -24,11 +24,7 @@ const exactNeeds=/*needs*/;
     for(const [identity,cell]of routeLocals){
       if(cell.mutation!==undefined)continue;
       const [slot,steps]=JSON.parse(identity),place=named(steps);
-      if(lost(place))continue;
-      const put=(at,value)=>{if(slots[at]&&!same(value,first[at]))cells.push([slots[at],place,value]);};
-      if('value'in cell)put(slot,cell.value);
-      // Rows that share their defaults keep a cell for each written state in one owner.
-      for(const at of Object.keys(cell))if(/^\d+$/.test(at))put(+at,cell[at].value);
+      if(slots[slot]&&!lost(place)&&!same(cell.value,first[slot]))cells.push([slots[slot],place,cell.value]);
     }
     return cells;
   };
@@ -39,10 +35,8 @@ const exactNeeds=/*needs*/;
     for(const [name,place,value]of held.cells){
       const slot=has(slots,name),steps=numbered(place);
       if(slot<0||lost(steps)||typeof routeLocals==='undefined')continue;
-      const row=typeof localRows==='undefined'?undefined:localRows[slot];
-      const identity=JSON.stringify([row?row[0]:slot,steps]),cell=routeLocals.get(identity)??{value:null};
-      if(row)cell[slot]={value};else cell.value=value;
-      routeLocals.set(identity,cell);cells.push(identity);
+      const identity=JSON.stringify([slot,steps]);
+      routeLocals.set(identity,{...routeLocals.get(identity),value});cells.push(identity);
       if(typeof $bv!=='undefined')$bv[slot]++;
     }
     for(const [id,name,value]of held.visits){
@@ -55,6 +49,10 @@ const exactNeeds=/*needs*/;
     for(const [name,value,members]of held.answers){
       const row=asks[has(answers,name)];
       if(!row)continue;
+      if(row.chunks){if(value?.chunks){
+        // As after `refresh`, the loaded pages stay until the first page has answered.
+        pageReset(row);Object.assign(row,value);forced.add(asks.indexOf(row));
+      }continue;}
       if(!members){if(!row.entries)row.value=value;continue;}
       if(!row.entries)continue;
       const known=new Set(),last=new Map(members),{entries,initial}=row;
@@ -86,13 +84,17 @@ const exactNeeds=/*needs*/;
         answers:answers.flatMap((name,i)=>{
           const row=asks[i];
           if(!name||!row)return [];
+          if(row.chunks){
+            const {identity,generation,current,cursor,hasMore,capped,count,size}=row;
+            return count?[[name,{identity,generation,committed:generation,current,cursor,hasMore,capped,count,size,chunks:row.chunks.slice(0,count)}]]:[];
+          }
           if(!row.entries)return same(row.value,started[i])?[]:[[name,row.value]];
           const empty=row.initial();
           return [[name,null,asks.filter(m=>m.family===i&&!same(m.value,empty)).map(m=>[m.key,m.value])]];
         }),
         replies:replies.flatMap((name,i)=>{
           const row=sends[i];
-          return name&&row&&!row.pending&&(row.failure||row.value!=null)?[[name,row.value,row.failure]]:[];
+          return name&&row&&(row.failure||row.value!=null)?[[name,row.value,row.failure]]:[];
         }),
       };
     },

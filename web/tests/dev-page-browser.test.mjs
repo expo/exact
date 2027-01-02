@@ -22,7 +22,7 @@ const swap = (text, from, to) => {
 };
 
 // Serves `files`, opens the page and runs `check` with it. `save` edits one file.
-async function dev(engine, files, check, {path = '/', manifest = {}} = {}) {
+async function dev(engine, files, check, {path = '/', manifest = {}, flags = []} = {}) {
   const app = mkdtempSync(join(work, 'app-'));
   const write = (name, text) => {
     mkdirSync(dirname(join(app, name)), {recursive: true});
@@ -30,7 +30,7 @@ async function dev(engine, files, check, {path = '/', manifest = {}} = {}) {
   };
   files = {'app.json': JSON.stringify({app: {name: 'Page', id: 'test.dev.page'}, ...manifest}), ...files};
   for (const [name, text] of Object.entries(files)) write(name, text);
-  const server = spawn(exact, ['dev', 'web', '--port', '0', '--no-interactive'], {cwd: app, stdio: ['ignore', 'pipe', 'pipe']});
+  const server = spawn(exact, ['dev', 'web', '--port', '0', '--no-interactive', ...flags], {cwd: app, stdio: ['ignore', 'pipe', 'pipe']});
   let log = '';
   const browser = await suiteBrowser(engine);
   const context = await browser.newContext();
@@ -310,6 +310,200 @@ for (const engine of engines) test(`${engine} ends the timers of a replaced modu
     await stays();
   }), 60_000);
 
+const feed = {
+  'app.json': counter['app.json'],
+  'app.contract': `type Page = { label: string, token: string? }
+component App:
+  state presses = 0
+  resource feed = batch(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    as shape Page
+  action advance:
+    presses = presses + 1
+    more feed
+  view:
+    column:
+      text "Before"
+      text feed.map(p => p.label).join(",")
+      button \`More \${presses} \${hasMore(feed)}\` press=advance
+`,
+  'app.ts': `export async function batch(cursor: string | null): Promise<{label: string, token: string | null}> {
+  const page = globalThis as unknown as {hold?: Promise<void>}
+  if (page.hold) await page.hold
+  return { label: cursor ?? "first", token: cursor ? null : "second" }
+}
+`,
+};
+
+for (const engine of engines) test(`${engine} shows the loaded pages until the new build has its first page`, () =>
+  dev(engine, feed, async ({page, save, text, stays}) => {
+    await text('first');
+    await page.getByText('More 0 true').click();
+    await text('first,second');
+    await text('More 1 false');
+    await page.evaluate(() => { globalThis.hold = new Promise(done => { globalThis.answer = done; }); });
+    save('app.contract', ['"Before"', '"After"']);
+    await text('After');
+    await text('first,second');
+    await page.evaluate(() => { answer(); });
+    await text('More 1 true');
+    await text('first');
+    await page.getByText('More 1 true').click();
+    await text('first,second');
+    save('app.ts', ['cursor ?? "first"', 'cursor ?? "start"']);
+    await text('start');
+    await text('More 2 true');
+    await stays();
+  }), 60_000);
+
+const beacon = {
+  'app.json': JSON.stringify({app: {name: 'Beacon', id: 'dev.example.beacon'}, packages: ['local/beacon']}),
+  'app.contract': `use name from "local/beacon"
+component App:
+  resource label = name() as shape string
+  view:
+    column:
+      text "Before"
+      text label
+`,
+  'modules/beacon/module.contract': 'module:\n  read name() -> string\n',
+  'modules/beacon/web/index.mjs': `const beats = window.beats ??= {One: 0, Two: 0};
+setInterval(() => { beats.One++; }, 10);
+export const name = async () => "One";
+`,
+};
+
+for (const engine of engines) test(`${engine} ends what a package of the app started once the package is edited`, () =>
+  dev(engine, beacon, async ({page, save, text, stays}) => {
+    await text('One');
+    const beats = name => page.evaluate(name => window.beats[name], name);
+    const goesOn = async name => page.waitForFunction(([name, last]) => window.beats[name] > last + 2, [name, await beats(name)]);
+    await goesOn('One');
+    save('app.contract', ['"Before"', '"After"']);
+    await text('After');
+    await goesOn('One');
+    save('modules/beacon/web/index.mjs', ['beats.One++', 'beats.Two++'], ['=> "One"', '=> "Two"']);
+    await text('Two');
+    const last = await beats('One');
+    await goesOn('Two');
+    assert.equal(await beats('One'), last);
+    await stays();
+  }), 60_000);
+
+for (const engine of engines) test(`${engine} keeps selected text, an open menu and open details`, () =>
+  dev(engine, {'app.contract': `component App:
+  view:
+    column:
+      text "Before"
+      text "Some words to select"
+      details:
+        summary "More"
+        text "Hidden words"
+      button "Menu" popovertarget="menu"
+      column id="menu" popover="auto" role="menu" aria-label="Menu":
+        button "Close" popovertarget="menu" popovertargetaction="hide"
+`}, async ({page, save, text, stays}) => {
+    await page.getByText('More').click();
+    await page.getByText('Menu').click();
+    await page.getByText('Some words to select').evaluate(node => {
+      const words = node.firstChild;
+      getSelection().setBaseAndExtent(words, 10, words, 5);
+    });
+    save('app.contract', ['"Before"', '"After"']);
+    await text('After');
+    await text('Hidden words');
+    await page.getByText('Close').waitFor();
+    assert.deepEqual(await page.evaluate(() => {
+      const {anchorOffset, focusOffset} = getSelection();
+      return [String(getSelection()), anchorOffset, focusOffset];
+    }), ['words', 10, 5]);
+    await stays();
+  }), 60_000);
+
+test('a save waits for the reply of a mutation, for up to five seconds', () =>
+  dev('chromium', {
+    'app.json': counter['app.json'],
+    'app.contract': `component App:
+  mutation saved as shape string
+  action keep:
+    send saved = store()
+  view:
+    column:
+      text "First"
+      button "Keep" press=keep
+      text (match saved { case some(s) => s, case none => "Nothing" })
+`,
+    'app.ts': `export async function store(): Promise<string> {
+  await new Promise<void>(done => { (globalThis as unknown as {answer: () => void}).answer = done })
+  return "Kept"
+}
+`,
+  }, async ({page, save, text, stays, log}) => {
+    const built = async times => { while (log().split('): built').length <= times) await Bun.sleep(20); };
+    await text('Nothing');
+    await page.getByText('Keep', {exact: true}).click();
+    await page.waitForFunction(() => globalThis.answer);
+    save('app.contract', ['"First"', '"Second"']);
+    await built(2);
+    await page.waitForTimeout(500);
+    await text('First');
+    await page.evaluate(() => { answer(); globalThis.answer = null; });
+    await text('Second');
+    await text('Kept');
+    await page.getByText('Keep', {exact: true}).click();
+    await page.waitForFunction(() => globalThis.answer);
+    save('app.contract', ['"Second"', '"Third"']);
+    await text('Third');
+    await text('Kept');
+    await stays();
+  }), 60_000);
+
+const label = {'app.contract': 'component App:\n  view:\n    text "Before"\n'};
+const named = more => JSON.stringify({app: {name: 'Page', id: 'test.dev.page'}, ...more});
+const apart = 'it runs a canvas world or a release build, which hand over no state';
+for (const [name, files, edits, flags] of [
+  ['a release build', label, [[apart, 'app.contract', '"Before"', '"After"']], ['--release']],
+  ['a page with a canvas world', {
+    'app.json': named({web_worlds: {world: {dir: 'preview'}}}),
+    'app.contract': `type Hud = { count: number }
+component App:
+  resource hud = exactSurface("world") as shape Hud
+  view:
+    column:
+      canvas surface=world() width=180 height=120
+      text "Before"
+`,
+    'preview/bridge.json': '{"files":["bridge.json","embed.mjs"]}',
+    'preview/embed.mjs': 'export default () => ({ready: Promise.resolve(true), close() {}})',
+  }, [[apart, 'app.contract', '"Before"', '"After"']]],
+  ['a changed script in the head', {...label, 'app.json': named({host: {web: {head: [{script: {text: 'window.tag = 1'}}]}}})},
+    [['a script in its head changed', 'app.json', '= 1', '= 2']]],
+  ['a new policy, and then any edit under it,', {
+    'app.json': named({}),
+    'app.contract': counter['app.contract'].replace('title()', 'title(count)'),
+    'app.ts': 'export async function title(count: number): Promise<string> { return "One" }\n',
+    'node_modules/words/package.json': '{"main":"index.ts"}',
+    'node_modules/words/index.ts': 'export function read(): string { return "Two" }\n',
+  }, [
+    ['its security policy changed', 'app.ts', 'export async function title(count: number): Promise<string> { return "One" }',
+      'import {read} from "words"\nexport function title(count: number): string { return read() }'],
+    ['its security policy admits only the scripts that it loaded with', 'app.contract', '"Before"', '"After"'],
+  ]],
+]) test(`${name} reloads the page, and the terminal says why`, () =>
+  dev('chromium', files, async ({page, save, text, seen, log}) => {
+    await text('Before');
+    for (const [i, [why, file, from, to]] of edits.entries()) {
+      save(file, [from, to]);
+      const line = `an open page reloads, because ${why}.`, end = Date.now() + 15_000;
+      while (!(log().includes(line) && seen.loads === i + 2) && Date.now() < end) await Bun.sleep(20);
+      assert.ok(log().includes(line), log());
+      assert.equal(seen.loads, i + 2);
+      await page.waitForLoadState();
+    }
+  }, {flags}), 60_000);
+
 test('a changed grant and a repaired build reload the page, and the terminal says why', () =>
   dev('chromium', counter, async ({page, save, text, seen, log}) => {
     await text('One');
@@ -321,7 +515,9 @@ test('a changed grant and a repaired build reload the page, and the terminal say
     assert.match(log(), /an open page reloads, because a module, a grant or an origin changed\.\n/);
     save('app.contract', ['"Before"', '"Before']);
     await page.getByText('Exact dev: build failed').waitFor();
+    assert.match(log(), /an open page reloads, because the build failed\.\n/);
     save('app.contract', ['"Before', '"After"']);
     await text('After');
     await text('Count 0');
+    assert.match(log(), /an open page reloads, because it shows the error of a failed build\.\n/);
   }), 60_000);

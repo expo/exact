@@ -1359,7 +1359,7 @@ fn render_error_page(diagnostics: &str) -> String {
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Build failed</title>\
          <style>body{{font-family:ui-monospace,monospace;padding:24px;background:#161618;color:#f5f5f7}}\
          h1{{color:#ff6961;font-size:18px}}pre{{white-space:pre-wrap;line-height:1.45}}</style></head>\
-         <body><h1>Exact dev: build failed</h1><pre>{escaped}</pre></body></html>"
+         <body data-exact-error><h1>Exact dev: build failed</h1><pre>{escaped}</pre></body></html>"
     )
 }
 
