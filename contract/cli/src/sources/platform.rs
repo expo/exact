@@ -46,13 +46,15 @@ pub(super) struct EntryCalls {
     /// D4).
     pub(super) run: Option<Calls>,
     pub(super) leaves_out_slots: bool,
+    /// The packages that the web does not have and only TypeScript imports. A page leaves them out.
+    pub(super) unrun: BTreeSet<usize>,
 }
 
 impl EntryCalls {
     /// Whether the target never runs a call that is written.
     pub(super) fn leaves_out(&self) -> bool {
         let left = |run: &Calls| self.written.keys().any(|call| !run.contains_key(call));
-        self.leaves_out_slots || self.run.as_ref().is_some_and(left)
+        self.leaves_out_slots || !self.unrun.is_empty() || self.run.as_ref().is_some_and(left)
     }
 }
 
@@ -253,8 +255,9 @@ impl Loader<'_, '_> {
             return written;
         };
         let run = self.called_packages(run).into_iter().zip(written);
-        let run = run.filter(|((_, run), (_, written))| {
-            !run.operations.is_empty() || written.operations.is_empty()
+        let run = run.filter(|((index, run), (_, written))| {
+            !run.operations.is_empty()
+                || written.operations.is_empty() && !calls.unrun.contains(index)
         });
         run.map(|(run, _)| run).collect()
     }

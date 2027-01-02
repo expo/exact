@@ -82,6 +82,7 @@ fn seeded_source_free_publication_has_no_app_source_refusal() {
 }
 
 const SPECIALIZATION: &str = "App source countLetters cannot be specialised";
+const NAMED_IMPORT: &str = "in place of `import './read-clock.ts';`";
 const CARRIER: &str = "App source countLetters needs a carrier";
 const MODULE: &str = include_str!("../../apps/web-fixture/data/app.ts");
 
@@ -185,7 +186,11 @@ fn app_data_refuses_ineligible_functions_and_carried_calls_by_name() {
             refused(
                 &publish(&app, &out, development),
                 "web.static-required",
-                SPECIALIZATION,
+                if index == 0 {
+                    NAMED_IMPORT
+                } else {
+                    SPECIALIZATION
+                },
                 &out,
             );
         }

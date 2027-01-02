@@ -749,8 +749,7 @@ impl Loader<'_, '_> {
             judged,
         );
         let mut leaves_out_slots = false;
-        #[cfg_attr(not(feature = "ts-imports"), allow(unused_mut))]
-        let mut run = selected.map(|mut selected| {
+        let run = selected.map(|mut selected| {
             self.exchange(&mut selected);
             let (run, placed) = self.calls(
                 &mut imports,
@@ -781,9 +780,16 @@ impl Loader<'_, '_> {
         let refused = refused.into_iter().next();
         self.edge_errors
             .extend(refused.map(|refused| refused.error));
+        #[cfg_attr(not(feature = "ts-imports"), allow(unused_mut))]
+        let mut calls = EntryCalls {
+            written,
+            run,
+            leaves_out_slots,
+            unrun: BTreeSet::new(),
+        };
         #[cfg(feature = "ts-imports")]
         if target == Some("web") && !scripts.is_empty() {
-            self.select_page_script(&scripts, &compiled, &manifest.json, &mut written, &mut run);
+            self.select_page_script(&scripts, &compiled, &manifest.json, &mut calls);
         }
         self.keep_going = false;
         let sources = &self.sources;
@@ -809,11 +815,7 @@ impl Loader<'_, '_> {
                 }
             }
         }
-        EntryCalls {
-            written,
-            run,
-            leaves_out_slots,
-        }
+        calls
     }
 
     /// The package calls that the entry's components reach, with the declarations of the views and

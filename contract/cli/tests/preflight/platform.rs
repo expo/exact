@@ -1364,3 +1364,23 @@ fn a_check_without_a_host_refuses_the_import_that_a_page_runs() {
         assert_eq!(refusals(&app, target), [], "{target:?}");
     }
 }
+
+/// An import without a name asks nothing of app.json. The web publisher refuses it if the page runs it.
+#[test]
+fn an_import_without_a_name_is_no_fault_of_app_json() {
+    let app = App::new();
+    app.manifest(&listed(&["@exact/bluetooth"]));
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    for list in ["", "{} from "] {
+        app.write(
+            "app.ts",
+            &format!("import {list}'@exact/bluetooth';\nexport const read = async () => 1;\n"),
+        );
+        assert_eq!(refusals(&app, Some("web")), [], "{list}");
+        let mac = [(UNSUPPORTED.into(), "@exact/bluetooth".into())];
+        assert_eq!(refusals(&app, None), mac, "{list}");
+    }
+}

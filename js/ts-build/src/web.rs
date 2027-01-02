@@ -239,7 +239,7 @@ pub fn bundle_app_sources(
     let mut snapshot = staged?;
     if let Some((file, at, package)) = snapshot.work.package_import.take() {
         let text = fs::read_to_string(snapshot.path().join(&file))?;
-        let before = text.get(..at as usize).unwrap_or_default();
+        let before = text.get(..at.start as usize).unwrap_or_default();
         let line = before.rfind('\n').map_or(0, |end| end + 1);
         let mut error = BuildError::new(PAGE_PACKAGE, package);
         let mounts = &snapshot.work.mounts;
@@ -247,6 +247,7 @@ pub fn bundle_app_sources(
             file: check::source_file(&file, app, None, Some(&roots), mounts),
             line: before.matches('\n').count() as u32 + 1,
             col: (before.len() - line) as u32 + 1,
+            len: at.size(),
         });
         return Err(error);
     }

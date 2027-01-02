@@ -140,6 +140,7 @@ impl DecodedOrigins<'_> {
             file: std::path::PathBuf::from(file.0.as_ref()),
             line,
             col,
+            len: 0,
         })
     }
 }
@@ -389,6 +390,7 @@ fn segment_locations(
                 file: std::path::PathBuf::from(file.0.as_ref()),
                 line: line as u32 + 1,
                 col: col as u32 + 1,
+                len: 0,
             });
         }
     }

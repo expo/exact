@@ -1604,9 +1604,9 @@ Run `exact check web` and `exact dev web`. The page shows a hash beginning with 
 
 ### Import a package that the web does not have
 
-On the web, a file of `app.ts` can call a package if the package has a web implementation and `app.json` has neither `app-sources` nor `dataActor`. With either setting, call the package from Contract. An `import type` is always allowed. `exact check web` and the build refuse an import that the page cannot run. The message gives its file and line, the package and the platforms that have it.
+On the web, a file of `app.ts` can call a package if the package has a web implementation and `app.json` has neither `app-sources` nor `dataActor`. With either setting, call the package from Contract. An `import type` is always allowed. `exact check web` and the build refuse an import that the page cannot run. The message gives its file and line, the package and the platforms that have it. An import without a name, such as `import "@exact/bluetooth"`, also runs the package, so the same rule applies.
 
-An import for another platform can stay if the page does not run `app.ts`. That is so if the page reads no source of `app.ts`, or if it has `app-sources` and its own `modules/web/index.mjs`. In this app, only iOS reads `readDraft`:
+An import for another platform can stay if the page does not run `app.ts`. That is so if the page reads no source of `app.ts`, or if it has `app-sources` and its own `modules/web/index.mjs`. With `app-sources`, a page also runs `app.ts` if it can call `pickFiles`, `saveFile` or `shareFiles`. An export that the page does not call makes no difference. In this app, only iOS reads `readDraft`:
 
 ```contract
 type Page = { platform: string }

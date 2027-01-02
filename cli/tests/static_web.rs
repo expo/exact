@@ -1393,3 +1393,56 @@ fn dev_still_checks_images_after_the_style_passes() {
     assert_eq!(first.filter(|r| r["finding"].is_string()).count(), 3);
     assert!(rows.iter().any(|row| row["cleared"] == 0));
 }
+
+/// A package for phones alone is refused at its import, and only if the page runs `app.ts`.
+#[test]
+fn check_refuses_an_import_without_a_name_only_where_the_page_runs_it() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    let radio = concat!("@exact", "/bluetooth");
+    write(
+        "app.json",
+        &format!(
+            r#"{{"app":{{"id":"test.radio","name":"Radio"}},"host":{{"web":{{}}}},"packages":["{radio}"]}}"#
+        ),
+    );
+    let import = format!("import '{radio}';");
+    let script = format!("// Radio\n{import}\nexport const read = async () => \"on\";\n");
+    write("app.ts", &script);
+    let check = |host: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .arg("check")
+            .args(host)
+            .arg("--json")
+            .current_dir(app.path())
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let errors = report["findings"].as_array().unwrap().iter();
+        let errors = errors.filter(|row| row["severity"] == "error").cloned();
+        errors.collect::<Vec<_>>()
+    };
+    write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    for host in [&["web"][..], &[]] {
+        assert_eq!(check(host), Vec::<serde_json::Value>::new(), "{host:?}");
+    }
+    write(
+        "app.contract",
+        "component App:\n  resource word = read() as shape string else empty()\n  view:\n    text word\n",
+    );
+    for host in [&["web"][..], &[]] {
+        let found = check(host);
+        let [error] = found.as_slice() else {
+            panic!("{host:?}: {found:#?}")
+        };
+        let range = &error["range"];
+        assert_eq!(error["id"], "web.static-required", "{error:#}");
+        assert_eq!(range["file"], "app.ts", "{error:#}");
+        assert_eq!((&range["line"], &range["column"]), (&2.into(), &1.into()));
+        let at = |end: &str| range[end].as_u64().unwrap() as usize;
+        assert_eq!(&script[at("start")..at("end")], import);
+    }
+}
