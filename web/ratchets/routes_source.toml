@@ -109,5 +109,6 @@
 # A modal dialog of a covered page leaves the top layer and returns with its page, and Back finds
 # the recorded visit of an address (+73 lines).
 # A request and its answer stay with the account that started them (+16 lines).
+# Only a link whose address can be refused gets the guard (+13 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6436
+lines = 6449
