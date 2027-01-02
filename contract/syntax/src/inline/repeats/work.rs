@@ -9,7 +9,7 @@
 //! stands for itself ([`Shared`](crate::inline::Shared)) and the page is then expanded again with
 //! these places apart.
 
-use super::{common, Drawn, Path};
+use super::Drawn;
 use crate::inline::{arms::Places, routes::collect_expr_idents, Ctx, Gate};
 use crate::{BinOp, Expr, Span};
 use std::collections::BTreeSet;
@@ -21,12 +21,13 @@ pub(super) struct Lengths {
     mutations: usize,
     tasks: usize,
     framed: usize,
+    actions: usize,
     held: usize,
 }
 
 /// What a draw declares for its place alone.
 pub(in crate::inline) struct Work {
-    /// The declarations, the calls that declare them and the conditions around the first place.
+    /// The declarations, their inputs, the calls that declare them and the surrounding conditions.
     spans: BTreeSet<Span>,
     /// What the condition of each arm around the first place reads.
     conditions: Vec<Condition>,
@@ -59,12 +60,16 @@ impl<'a> Ctx<'a> {
             mutations: self.extra_mutations.len(),
             tasks: self.extra_tasks.len(),
             framed: self.framed_tasks.len(),
+            actions: self.extra_actions.len(),
             held: self.held_work.len(),
         }
     }
 
     /// The work that the draw which had `before` has added here.
     pub(super) fn work_since(&self, before: Lengths) -> Option<Box<Work>> {
+        fn expressions(e: &Expr) -> impl Iterator<Item = Span> + '_ {
+            e.walk().map(Expr::span)
+        }
         let mut lifted = self.held_work[before.held..].to_vec();
         let mut others = Vec::new();
         for row in &self.owned[before.owned..] {
@@ -74,16 +79,42 @@ impl<'a> Ctx<'a> {
             };
             lifted.push((r.span, true));
             others.push(row.span);
-            others.extend(r.pages.as_ref().map(|pages| pages.span));
+            if let Some(pages) = &r.pages {
+                others.push(pages.span);
+                others.extend(expressions(&pages.next));
+            }
+            // A launch warning points into the declaration. A stale read can point into a prop.
+            let component = &self.file.components[self.component_index[row.component.as_str()]];
+            if let Some(written) = component.resources.iter().find(|d| d.span == r.span) {
+                others.extend(written.args.iter().map(Expr::span));
+            }
+            others.extend(r.args.iter().chain(&r.gate).flat_map(expressions));
         }
         let mutations = &self.extra_mutations[before.mutations..];
         lifted.extend(mutations.iter().map(|m| (m.span, false)));
+        for m in mutations {
+            if let Some(owner) = m.keep.as_ref().and_then(|k| k.owner.as_ref()) {
+                others.extend(expressions(owner));
+            }
+        }
         let tasks = &self.extra_tasks[before.tasks..];
         lifted.extend(tasks.iter().map(|t| (t.span, true)));
         let framed = &self.framed_tasks[before.framed..];
         lifted.extend(framed.iter().map(|t| (t.span, false)));
         if lifted.is_empty() {
             return None;
+        }
+        for task in tasks.iter().chain(framed) {
+            others.extend(task.gate.iter().chain(&task.key).flat_map(expressions));
+            others.extend(expressions(&task.timer.0));
+            for (_, option, _) in &task.options {
+                others.extend(expressions(option));
+            }
+        }
+        if !mutations.is_empty() || !tasks.is_empty() || !framed.is_empty() {
+            for (action, _) in &self.extra_actions[before.actions..] {
+                others.extend(action.exprs().flat_map(expressions));
+            }
         }
         let shown = self.gates.iter().filter_map(|gate| match gate {
             Gate::Shown(condition) => Some(condition.span()),
@@ -101,7 +132,8 @@ impl<'a> Ctx<'a> {
     fn conditions(&self) -> impl Iterator<Item = Condition> + use<'_, 'a> {
         self.gates.iter().map(|gate| match gate {
             Gate::Shown(condition) => self.plain(condition),
-            _ => Some(Reads::default()),
+            // An optional match has no condition the root can use to mount the work.
+            _ => None,
         })
     }
 
@@ -137,8 +169,8 @@ impl<'a> Ctx<'a> {
         (!bound).then_some(reads)
     }
 
-    /// Whether the checks of the work of `drawn` find the same at `path`, which is here.
-    pub(super) fn works_alike(&self, drawn: &Drawn, path: &Path) -> bool {
+    /// Whether the checks find the same work here, below the `common` enclosing arms.
+    pub(super) fn works_alike(&self, drawn: &Drawn, common: usize) -> bool {
         let Some(work) = &drawn.work else {
             return true;
         };
@@ -149,7 +181,6 @@ impl<'a> Ctx<'a> {
         if work.lifted.iter().all(|&(_, gated)| !gated) {
             return true;
         }
-        let common = common(&drawn.paths.borrow()[0], path);
         let reads = |conditions: &mut dyn Iterator<Item = Condition>| -> Condition {
             conditions
                 .skip(common)

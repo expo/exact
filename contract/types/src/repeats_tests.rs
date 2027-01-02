@@ -209,6 +209,37 @@ component Ask(n: number):
     }
 }
 
+#[test]
+fn a_root_request_or_task_cannot_follow_a_fill_into_an_optional_match() {
+    let page = r#"component App(wide: bool, pick: number?):
+  view:
+    column:
+      Frame(wide=wide, pick=pick):
+        Child()
+component Frame(wide: bool, pick: number?):
+  slot
+  view:
+    if wide:
+      row:
+        children
+    else:
+      match pick:
+        some(n):
+          column:
+            text n.toString()
+            children
+        none:
+          text "None"
+component Child:
+"#;
+    for child in [
+        "  resource label = load() as shape string\n  view:\n    text label\n",
+        "  state n = 0\n  action tick:\n    n = n + 1\n  task timer mount:\n    every(1000, tick)\n  view:\n    text n.toString()\n",
+    ] {
+        refused_as_apart(&format!("{page}{child}"), &["syntax-child-request-place"]);
+    }
+}
+
 /// The second arm repeats the refusal of the first, which is listed once. The third arm has one of
 /// its own, so it cannot read the nodes of the second.
 #[test]

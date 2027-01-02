@@ -231,6 +231,44 @@ fn places_that_repeat_a_fill_share_its_work() {
     }
 }
 
+#[test]
+fn a_warning_on_an_argument_of_shared_work_separates_its_places() {
+    let source = page("      Two(a=wide)\n        Load(id=42)\n        Work()\n")
+        + r#"component Load(id: number)
+  resource item = load(id) as shape Page
+  mutation sent as shape Page
+  action save
+    send sent = save(Page(name="title"))
+  view
+    button press=save
+      text item.name
+"#;
+    let file = crate::parse(&source).unwrap();
+    let (shared, errors) = expand_checked_selective(&file, true, &BTreeSet::new(), true);
+    assert!(errors.is_empty(), "{errors:?}");
+    let root = &shared.root;
+    let written = file.components.last().unwrap();
+    let field = root.actions[0]
+        .exprs()
+        .flat_map(crate::Expr::walk)
+        .find(|e| matches!(e, crate::Expr::NamedArg(..)))
+        .unwrap();
+    // Launch identity names the written argument. A stale answer names the substituted read.
+    for span in [
+        written.resources[0].args[0].span(),
+        root.resources[0].args[0].span(),
+        field.span(),
+        root.tasks[0].timer.0.span(),
+    ] {
+        let at = shared.shared_calls().apart([(span, "")].into_iter(), false);
+        assert!(!at.is_empty(), "{span:?}");
+        let mut file = file.clone();
+        super::keep_calls_apart(&mut file, at);
+        let (apart, _) = expand_checked_selective(&file, true, &BTreeSet::new(), true);
+        assert_eq!(apart.root.resources.len(), 2, "{span:?}");
+    }
+}
+
 /// Nested calls double the copies. The refusal comes at the same place with the same words.
 #[test]
 fn a_repeated_fill_counts_toward_the_copy_limit() {
@@ -609,6 +647,36 @@ component Plain
         let labels = shared.instances.iter().filter(|i| i.component == "Plain");
         assert_eq!(labels.count(), held, "{source}");
     }
+}
+
+#[test]
+fn a_draw_that_exceeds_the_depth_limit_leaves_the_first_owner_alone() {
+    let mut view = String::from("      for x in [1, 2] key=x\n        Deep(a=wide)\n");
+    // Five sites above the fill in the first arm and six in the second. Count adds two.
+    for depth in 0..249 {
+        view += &format!("{}row\n", "  ".repeat(5 + depth));
+    }
+    view += &format!("{}Count()\n", "  ".repeat(254));
+    let source = page(&view)
+        + "component Deep(a: bool)
+  slot
+  view
+    if a
+      if a
+        row
+          children
+    else
+      row
+        row
+          row
+            children
+";
+    let [(copies, before), (shared, after)] = expand(&source);
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(before[0].id, "syntax-inline-depth");
+    assert_eq!(after, before);
+    assert_eq!(shared.owners, copies.owners);
+    assert_eq!(shared.owning_regions(), copies.owning_regions());
 }
 
 /// The first place fits the view of `Plain` two sites longer than the last one does, which then

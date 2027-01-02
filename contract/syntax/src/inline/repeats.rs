@@ -200,21 +200,12 @@ impl Ctx<'_> {
         arms.map(|(&arm, gate)| (arm, chosen(gate))).collect()
     }
 
-    /// Give what `drawn` declares to the region between its first place and the one at `path`, if
-    /// both are in a list and the owner is deeper. Two rows can show both places, and that region
-    /// is around both and tells their rows apart. `false` if an earlier draw declared a part.
-    fn own_between(&mut self, drawn: &Drawn, path: &Path) -> bool {
+    /// Two rows can show both places. Give what the first declares to the region around
+    /// both that tells their rows apart, once the second has taken its nodes.
+    fn own_between(&mut self, drawn: &Drawn, at: usize) {
         let first = &drawn.paths.borrow()[0];
-        let common = common(first, path);
-        let [(between, _), deeper @ ..] = &first[common..] else {
-            return true;
-        };
-        if deeper.is_empty() || first[..common].iter().all(|&(_, chosen)| chosen) {
-            return true;
-        }
-        if drawn.times.len() != drawn.instances.len() {
-            return false;
-        }
+        let between = first[at].0;
+        let deeper = &first[at + 1..];
         let owns = |owner: &Owner| deeper.iter().any(|(arm, _)| arm == owner);
         let made = |at: u32| drawn.instances.contains(&(at as usize));
         let states =
@@ -223,18 +214,17 @@ impl Ctx<'_> {
             .take_while(|(.., at)| made(*at))
             .filter(|(_, owner, _)| owns(owner))
         {
-            *owner = *between;
+            *owner = between;
         }
         if drawn.work.is_some() {
             let requests = self.requests.values_mut();
             for (owner, _) in requests.filter(|(owner, at)| made(*at) && owns(owner)) {
-                *owner = *between;
+                *owner = between;
             }
         }
         if let (true, Owner::Arm { tag, .. }) = (drawn.states, between) {
-            self.shared.regions.insert(*tag);
+            self.shared.regions.insert(tag);
         }
-        true
     }
 
     /// The calls and sites around the deepest node of `drawn` if it is drawn here, or `None` if
@@ -298,9 +288,17 @@ impl Ctx<'_> {
             return false;
         }
         let path = self.path_of_arms();
-        if !drawn.paths.borrow().iter().all(|p| exclude(p, &path))
-            || !self.works_alike(drawn, &path)
-            || !self.own_between(drawn, &path)
+        let paths = drawn.paths.borrow();
+        if !paths.iter().all(|p| exclude(p, &path)) {
+            return false;
+        }
+        let first = &paths[0];
+        let at = common(first, &path);
+        let move_owner = first.len() > at + 1 && first[..at].iter().any(|&(_, chosen)| !chosen);
+        drop(paths);
+        // An earlier draw can own part of the fill. Its owner must stay where it is.
+        if (move_owner && drawn.times.len() != drawn.instances.len())
+            || !self.works_alike(drawn, at)
         {
             return false;
         }
@@ -308,6 +306,9 @@ impl Ctx<'_> {
             return false;
         };
         if held {
+            if move_owner {
+                self.own_between(drawn, at);
+            }
             drawn.paths.borrow_mut().push(path);
             self.hold_work(drawn);
             self.times.resize(self.instances.len(), 1);
