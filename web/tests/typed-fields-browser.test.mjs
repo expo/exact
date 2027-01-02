@@ -33,7 +33,8 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
     const page = await browser.newPage({locale: 'en-US'}), errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const html = name && seed(readFileSync(join(sites, name + '.html'), 'utf8'));
-    await page.route('**/*', route => route.fulfill({contentType: 'text/html', body: html || '<!doctype html><p>Plain'}));
+    await page.route('**/*', route => route.fulfill({contentType: 'text/html',
+      body: !route.request().url().endsWith('/plain') && html || '<!doctype html><p>Plain'}));
     await page.goto('http://typed.example/');
     try { await check(page); } finally { await page.close(); }
     expect(errors).toEqual([]);
@@ -111,6 +112,56 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
       expect(await page.getByLabel('Time').inputValue()).toBe('12:34');
     });
   });
+  for (const mode of ['release', 'development']) for (const name of ['kept', 'kept-routed']) {
+    test(`${engine} ${name} ${mode} shows what the state holds`, async () => {
+      await open(`${name}-${mode}`, async page => {
+        const state = page.getByTestId('state'), field = label => page.getByLabel(label, {exact: true});
+        const press = name => page.getByRole('button', {name}).dispatchEvent('click');
+        const shows = text => page.waitForFunction(
+          text => document.querySelector('[data-testid=state]')?.textContent === text, text, {timeout: 5000});
+        // The browser strips the spaces of an address. That is no edit, here and after a reload.
+        await page.evaluate(() => new Promise(done => setTimeout(done)));
+        expect(await state.textContent()).toBe(' PAD | PAD | PAD |7|0');
+        await page.reload();
+        await page.evaluate(() => new Promise(done => setTimeout(done)));
+        await shows(' PAD | PAD | PAD |7|0');
+
+        // A turn about another value neither rewrites the field nor moves the caret.
+        await press('Pad');
+        for (const label of ['Site', 'Row']) {
+          expect(await field(label).inputValue()).toBe('TWO');
+          await field(label).evaluate(n => { n.focus(); n.setSelectionRange(1, 1); });
+          await press('Three');
+          await field(label).dispatchEvent('keyup');
+          expect(await field(label).evaluate(n => n.selectionStart), label).toBe(1);
+        }
+        await field('Site').evaluate(n => { n.focus(); n.setSelectionRange(3, 3); });
+        // A person's own spaces stay while they type.
+        await page.keyboard.type(' a b');
+        expect(await field('Site').inputValue()).toBe('TWO a b');
+        await shows('TWO a b| TWO | TWO |3|4');
+
+        // A refused number shows until the number changes, and never again.
+        await press('Seven');
+        await field('Speed').fill('x7');
+        await press('Seven');
+        expect(await field('Speed').inputValue()).toBe('x7');
+        await press('Three');
+        expect(await field('Speed').inputValue()).toBe('3');
+        await press('Seven');
+        expect(await field('Speed').inputValue()).toBe('7');
+
+        // The browser can put the refused text back, which the app reads as an edit.
+        await field('Speed').fill('x7');
+        await page.goto('http://typed.example/plain');
+        await page.goBack();
+        await page.evaluate(() => new Promise(done => setTimeout(() => setTimeout(done))));
+        await press('Three');
+        await press('Seven');
+        expect(await field('Speed').inputValue()).toBe('7');
+      });
+    }, 60000);
+  }
   test(`${engine} a pending Enter or blur belongs to the same edit on a live field`, async () => {
     await open('fields-release', async page => {
       const results = await page.getByLabel('Alarm').evaluate(async n => {

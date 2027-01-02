@@ -1,0 +1,35 @@
+type Row = { id: string, link: string }
+component App:
+  state site = " PAD "
+  state mail = " PAD "
+  state rows: Row[] = [Row(id="a", link=" PAD ")]
+  state speed = 7
+  state edits = 0
+  action setSite(text: string):
+    site = text
+    edits = edits + 1
+  action setMail(text: string):
+    mail = text
+    edits = edits + 1
+  action setRow(id: string, text: string):
+    rows = rows.map(r => r.id == id ? Row(id=r.id, link=text) : r)
+    edits = edits + 1
+  action pad:
+    site = " TWO "
+    mail = " TWO "
+    rows = rows.map(r => Row(id=r.id, link=" TWO "))
+  action three:
+    speed = 3
+  action seven:
+    speed = 7
+  view:
+    column:
+      input type="url" value=site input=setSite aria-label="Site"
+      input type="email" value=mail change=setMail aria-label="Mail"
+      for r in rows key=r.id:
+        input type="url" value=r.link input=setRow(r.id) aria-label="Row"
+      input inputmode="decimal" bind=speed aria-label="Speed"
+      button "Pad" press=pad
+      button "Three" press=three
+      button "Seven" press=seven
+      text `${site}|${mail}|${rows.map(r => r.link).join("|")}|${speed}|${edits}` testId="state"

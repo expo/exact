@@ -88,10 +88,18 @@ pub(super) fn desugar_binds(
             .map(|s| (s.name.as_str(), &s.expr))
             .collect(),
         setters: BTreeMap::new(),
+        decimals: Vec::new(),
         list_press: None,
     };
     bindings.nodes(&mut c.view)?;
     c.actions.extend(bindings.setters.into_values());
+    for action in c.actions.iter_mut().chain(&mut bindings.generated) {
+        for decimal in &bindings.decimals {
+            if action.name != decimal.edit {
+                decimal.follow(&mut action.body);
+            }
+        }
+    }
     if !bindings.dialogs.is_empty() {
         for action in &mut c.actions {
             bind_writes(&mut action.body, &bindings.dialogs);
@@ -122,7 +130,114 @@ struct Bindings<'a> {
     persist: &'a [crate::Persist],
     states: BTreeMap<&'a str, &'a Expr>,
     setters: BTreeMap<(String, String), crate::Action>,
+    decimals: Vec<Decimal>,
     list_press: Option<crate::Span>,
+}
+
+/// The states behind one decimal binding.
+struct Decimal {
+    slot: String,
+    field: Option<String>,
+    /// What the person typed.
+    draft: String,
+    /// The bound number that the draft was typed over.
+    number: String,
+    /// The action of the field's own `input`.
+    edit: String,
+}
+
+impl Decimal {
+    /// End the draft where `body` gives the bound number another value.
+    fn follow(&self, body: &mut Vec<Stmt>) {
+        let mut at = 0;
+        while at < body.len() {
+            match &mut body[at] {
+                Stmt::Assign { target, expr, span } if *target == self.slot => {
+                    let mut before = Vec::new();
+                    // Another value is worked out once, here.
+                    if !matches!(
+                        expr,
+                        Expr::Number(..)
+                            | Expr::Ident(..)
+                            | Expr::Ternary(..)
+                            | Expr::RecordUpdate { .. }
+                    ) {
+                        let name = format!("{}@{}:{}", self.draft, span.line, span.col);
+                        let local = Expr::Ident(name.clone(), *span);
+                        before.push(Stmt::Let {
+                            name,
+                            expr: std::mem::replace(expr, local),
+                            span: *span,
+                        });
+                    }
+                    before.extend(self.ends(expr, *span));
+                    let added = before.len();
+                    body.splice(at..at, before);
+                    at += added;
+                }
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    self.follow(then);
+                    self.follow(otherwise);
+                }
+                Stmt::Match { some, none, .. } => {
+                    self.follow(&mut some.1);
+                    self.follow(none);
+                }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        self.follow(&mut arm.body);
+                    }
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+    }
+
+    /// The statements that end the draft if `expr`, assigned to the state, changes the number.
+    /// An update of another field of the record gives none.
+    fn ends(&self, expr: &Expr, span: crate::Span) -> Vec<Stmt> {
+        let value = match (&self.field, expr) {
+            (_, Expr::Ident(name, _)) if *name == self.slot => return Vec::new(),
+            (_, Expr::Ternary(cond, yes, no, _)) => {
+                let (then, otherwise) = (self.ends(yes, span), self.ends(no, span));
+                if then.is_empty() && otherwise.is_empty() {
+                    return Vec::new();
+                }
+                return vec![Stmt::If {
+                    cond: cond.as_ref().clone(),
+                    then,
+                    otherwise,
+                    span,
+                }];
+            }
+            (Some(field), Expr::RecordUpdate { base, fields, .. }) => {
+                let given = fields.iter().find_map(|f| match f {
+                    Expr::NamedArg(name, value, _) if name == field => Some(value),
+                    _ => None,
+                });
+                match given {
+                    Some(value) => value.as_ref().clone(),
+                    None => return self.ends(base, span),
+                }
+            }
+            (Some(field), _) => Expr::Member(Box::new(expr.clone()), field.clone(), span),
+            (None, _) => expr.clone(),
+        };
+        let number = Box::new(Expr::Ident(self.number.clone(), span));
+        vec![Stmt::If {
+            cond: Expr::Binary(crate::BinOp::Ne, number, Box::new(value), span),
+            then: vec![Stmt::Assign {
+                target: self.draft.clone(),
+                expr: Expr::None(span),
+                span,
+            }],
+            otherwise: Vec::new(),
+            span,
+        }]
+    }
 }
 
 // A write evaluates its argument once. The generated setter compares it with the
@@ -684,6 +799,14 @@ impl Bindings<'_> {
             requires: vec![],
             body: vec![store(&draft, current(&plain))],
             span,
+        });
+
+        self.decimals.push(Decimal {
+            slot: slot.clone(),
+            field: field.cloned(),
+            draft: draft.clone(),
+            number: number.clone(),
+            edit: edit.clone(),
         });
 
         let text = call("toString", vec![bind.value.clone()]);

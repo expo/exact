@@ -774,7 +774,12 @@ impl Active {
             let delivery_node = node;
             for ((_, (node, prop)), value) in updates {
                 value.helpers(&mut helpers);
-                let value = value.js();
+                let mut value = value.js();
+                if let (PropId::Value, true, Some(hooks)) =
+                    (*prop, self.controls.contains_key(node), &control_hooks)
+                {
+                    value = hooks.kept_text(&format!("n{node}"), value);
+                }
                 let attribute = crate::projection::props::written(plan, *node as usize, *prop);
                 if let Some(write) = crate::head::write_text(*prop, &value) {
                     js.push_str(&write);
@@ -853,12 +858,13 @@ impl Active {
                 }) {
                     js.push_str(&format!("controlEditor(n{node});"));
                 }
+                let kept = |value| hooks.kept_text(&format!("n{node}"), value);
                 let init = if let Some(value) = self.bindings.get(&(*node, PropId::Value)) {
                     record_binding(plan, *node, PropId::Value, census);
                     value.helpers(&mut helpers);
-                    Some(format!("String({})", value.js()))
+                    Some(format!("String({})", kept(value.js())))
                 } else {
-                    initial.as_deref().map(crate::resource::quote)
+                    initial.as_deref().map(crate::resource::quote).map(kept)
                 };
                 if early {
                     let value = init.as_deref().unwrap_or("undefined");

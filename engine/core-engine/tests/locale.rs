@@ -661,6 +661,87 @@ fn decimal_drafts_follow_other_writers() {
 }
 
 #[test]
+fn a_changed_number_ends_a_decimal_draft() {
+    let plan = compiled(
+        &[("en", "{}")],
+        r#"type Settings = { speed: number, title: string }
+component App:
+  state speed = 7
+  state settings = Settings(speed=7, title="Keep")
+  action set(n: number):
+    speed = n
+  action add(n: number):
+    speed = speed + n
+  action choose(fast: bool):
+    speed = fast ? 3 : speed
+  action setField(n: number):
+    settings = settings with { speed: n }
+  action replace(n: number):
+    settings = Settings(speed=n, title="New")
+  action nested(n: number):
+    speed = n * 1
+    if n == 3:
+      speed = n + 0
+  action edit(fast: bool):
+    settings = fast ? settings with { title: "New", speed: 3 } : settings with { title: "Same" }
+  view:
+    column:
+      input bind=speed inputmode="decimal" aria-label="Speed" testId="speed"
+      input bind=speed inputmode="decimal" aria-label="Other" testId="other"
+      input bind=settings.speed inputmode="decimal" aria-label="Field" testId="field"
+"#,
+    );
+    let n = Value::Number;
+    // The turns of each row change the number away from 7 and back, or leave it at 7.
+    let rows: [(&str, &[(u32, Value)], &str); 10] = [
+        ("speed", &[(0, n(3.)), (0, n(7.))], "7"),
+        ("speed", &[(1, n(1.)), (1, n(-1.))], "7"),
+        ("speed", &[(2, Value::Bool(true)), (0, n(7.))], "7"),
+        (
+            "speed",
+            &[(0, n(7.)), (1, n(0.)), (2, Value::Bool(false))],
+            "x7",
+        ),
+        ("field", &[(3, n(3.)), (3, n(7.))], "7"),
+        ("field", &[(4, n(3.)), (4, n(7.))], "7"),
+        ("speed", &[(5, n(3.)), (5, n(7.))], "7"),
+        ("field", &[(6, Value::Bool(true)), (3, n(7.))], "7"),
+        ("field", &[(6, Value::Bool(false)), (4, n(7.))], "x7"),
+        ("field", &[(0, n(3.)), (0, n(7.))], "x7"),
+    ];
+    for (id, turns, shown) in rows {
+        let mut s = open(&plan, 1, "en", "en");
+        present(&mut s);
+        let field = s.target(id).unwrap();
+        s.dispatch(field, EventKind::Input, Some(Value::str("x7")))
+            .unwrap();
+        present(&mut s);
+        for (action, argument) in turns {
+            s.action(ActionsId(*action), std::slice::from_ref(argument))
+                .unwrap();
+            if let Some(revision) = s.take_revision() {
+                s.acknowledge(revision.epoch).unwrap();
+            }
+        }
+        assert_eq!(field_value(&s, id), shown, "{id} {turns:?}");
+    }
+    // An edit of another field on the same number ends the draft too.
+    let mut s = open(&plan, 1, "en", "en");
+    present(&mut s);
+    for (id, draft) in [("speed", "x7"), ("other", "3"), ("other", "7.0")] {
+        s.dispatch(
+            s.target(id).unwrap(),
+            EventKind::Input,
+            Some(Value::str(draft)),
+        )
+        .unwrap();
+        present(&mut s);
+    }
+    assert_eq!(field_value(&s, "speed"), "7");
+    assert_eq!(field_value(&s, "other"), "7.0");
+}
+
+#[test]
 fn decimal_writes_keep_the_last_assignment() {
     let plan = compiled(
         &[("en", "{}")],

@@ -1288,6 +1288,17 @@ pub(crate) fn attribute_at(
     if id == PropId::Value && matches!(tag, "select" | "textarea") {
         return Ok(String::new());
     }
+    if id == PropId::Value && tag == "input" {
+        // The script compares the field with this attribute to find an early edit.
+        let (kind, text) = (node.props.str(PropId::Type), value.as_str());
+        let several = node.props.bool(PropId::Multiple) == Some(true);
+        if let Some(text) = text.filter(|_| kind.is_some()) {
+            let kept = crate::control::kept_address(kind, several, text);
+            if kept != text {
+                return Ok(html_attribute("value", &kept));
+            }
+        }
+    }
     let (source, path) = runner
         .view_site_path(node.id)
         .ok_or("property has no plan site")?;

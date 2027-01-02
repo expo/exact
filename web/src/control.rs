@@ -13,6 +13,7 @@ pub(crate) mod large_presses;
 #[path = "control/needs.rs"]
 mod needs;
 use crate::events::Template;
+pub(crate) use input_types::{fixed_input_types, kept_address};
 use needs::{editable, rewrites};
 pub(crate) use needs::{needs, readonly_diagnostic, style_notes, tracks_composition, Needs};
 #[path = "control/adopt.rs"]
@@ -21,6 +22,8 @@ mod adopt;
 mod doors;
 pub(crate) use doors::{cold_doors, RECORDER};
 pub(crate) use inert::Inert;
+#[path = "control/input_types.rs"]
+mod input_types;
 #[path = "control/ordinary.rs"]
 mod ordinary;
 #[path = "control/submit.rs"]
@@ -44,32 +47,6 @@ pub(crate) const COLD_MODELS: &str = "for(const [n,v]of controlEarly)n.model=v;c
 const OBSERVED_INPUT: &str = "if(e._controlRead)return;e._controlRead=true;if(n._observed!==undefined){const value=n._observed;delete n._observed;if(value===e||n.value===value&&n.model===value)return;}";
 const RETIRE_IME: &str = "r._ime?.abort();r._ime=r.oninput=null;";
 const CONSUMED_RESTORATION: &str = "if(n._restored!==undefined){const seen=n._restored;delete n._restored;if(p.value===seen)continue;}";
-
-#[derive(Default)]
-pub(crate) struct InputTypes {
-    pub(crate) password: bool,
-    number: bool,
-    selectable: bool,
-}
-
-pub(crate) fn fixed_input_types(plan: &Plan, site: usize) -> Option<InputTypes> {
-    let binding = props::binding(plan, site, PropId::Type)?;
-    let mut types = InputTypes::default();
-    let mut include = |kind: &str| {
-        let number = kind.eq_ignore_ascii_case("number");
-        types.number |= number;
-        types.password |= kind.eq_ignore_ascii_case("password");
-        types.selectable |= !number && !kind.eq_ignore_ascii_case("email");
-    };
-    if let Some(kind) = props::literal(plan, site, PropId::Type) {
-        include(&kind);
-    } else {
-        for value in crate::known_values::at_calls(plan, binding.expr)? {
-            include(value.as_str()?);
-        }
-    }
-    Some(types)
-}
 
 pub(crate) fn textarea_markup(html: &mut String, value: Option<&str>) {
     if let Some(value) = value {
@@ -443,6 +420,8 @@ pub(crate) struct Hooks {
     calendar_submit: bool,
     /// An edit can change the text that it brings.
     rewrites: bool,
+    /// A bound `url` or `email` field whose state can hold spaces that the browser drops.
+    addresses: bool,
     slider_fill: bool,
     range_cancel: bool,
     select: bool,
@@ -678,6 +657,7 @@ impl Hooks {
                 hooks.rewrites |= reads && rewrites(plan, &node);
                 let types = fixed_input_types(plan, site);
                 hooks.typed_keys |= reads && types.as_ref().is_some_and(|t| t.number);
+                hooks.addresses |= input_types::drops_spaces(plan, site);
                 // Both the default type and a changing text/password field support selection.
                 hooks.text_writer |=
                     bound_value(plan, &node) && (textarea || types.is_none_or(|t| t.selectable));
@@ -1205,6 +1185,7 @@ impl Hooks {
             pick(live_helper, "function controlLive(n){return !n._retired&&n.isConnected&&r.contains(n);}"),
             &caret,
             &self.typed_script(),
+            &self.kept_script(),
             &editor,
             &hold_helper,
             pick(self.range_cancel || self.text && self.change, "function controlNextEdit(){this._edit=(this._edit||0)+1;this._cancel=undefined;}"),
@@ -1316,6 +1297,7 @@ impl Hooks {
         } else {
             value
         };
+        let value = self.kept_text("node", value);
         let listen = pick(self.readers || self.editable, "controlListen(node,row);");
         let clear_bounds = pick(self.range || self.select, "node._bounds=false;");
         let bound = if unbound_line { "value!==undefined&&" } else { pick(self.unbound_text, "(row.control===1||row.attrs.value!==undefined)&&") };

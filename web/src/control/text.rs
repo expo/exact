@@ -150,6 +150,7 @@ impl Hooks {
             .map_or_else(String::new, |closed| format!("!{closed}"));
         let mut runtime = self.text_writer_script()?;
         runtime.push_str(&self.typed_script());
+        runtime.push_str(&self.kept_script());
         runtime.push_str(&compact_parts(
             include_str!("text.js"),
             &[
@@ -320,6 +321,7 @@ impl Hooks {
         } else {
             "String(row.attrs.value)"
         };
+        let value = &self.kept_text("node", value.into());
         let early = pick(
             self.activates_early(),
             "if(adopting)controlAdopt(node,value);else ",

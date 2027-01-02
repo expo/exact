@@ -648,7 +648,7 @@ component App:
     input bind=speed inputmode="decimal" aria-label="Playback speed"
 ```
 
-The field keeps `1,` as typed while `speed` holds `1`. Empty or invalid text leaves the last valid number in place. Each field shows its own draft while the number matches the value at the last edit. Changing the number elsewhere shows the new value immediately. Assigning the same number leaves the draft in place, even when it is invalid.
+The field keeps `1,` as typed while `speed` holds `1`. Empty or invalid text leaves the last valid number in place. Each field shows its own draft until the number changes. Changing the number elsewhere shows the new value and ends the draft, which stays gone if the number later returns to the old one. Assigning the same number leaves the draft in place, even when it is invalid.
 
 The field accepts the selected locale’s digits and decimal separator, ASCII digits, a comma and a point. It reads no grouping marks. For example, `1,250` means `1.25`, and `1,234,5` is invalid. An exponent works as in `parseNumber`, so `1e2` means `100`.
 

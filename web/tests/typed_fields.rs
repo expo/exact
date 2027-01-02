@@ -4,6 +4,7 @@ use exact_static_web::{build, Build};
 use std::{fs, path::Path};
 
 const FIELDS: &str = include_str!("fixtures/typed-fields.contract");
+const KEPT: &str = include_str!("fixtures/kept-fields.contract");
 const SUBMIT: &str = r#"component App:
   state sent = 0
   state day = "2026-12-24"
@@ -49,10 +50,7 @@ fn publish(name: &str, source: &str, development: bool) -> String {
 
 #[test]
 fn only_a_page_with_a_typed_field_carries_its_guard() {
-    let routed = FIELDS.replace("component App:", "component Form:");
-    let routed = format!(
-        "routes nav:\n  form \"/\" render=build Form\n\ncomponent App:\n  view:\n    main:\n      outlet\n\n{routed}"
-    );
+    let routed = routed(FIELDS);
     for (name, source) in [("fields", FIELDS), ("routed", &routed), ("number", NUMBER)] {
         for (mode, development) in [("release", false), ("development", true)] {
             let html = publish(&format!("{name}-{mode}"), source, development);
@@ -69,6 +67,61 @@ fn only_a_page_with_a_typed_field_carries_its_guard() {
     }
     let no_submit = FIELDS.replace(" submit=send", "");
     assert!(!publish("no-submit", &no_submit, false).contains("_submitRun"));
+}
+
+fn routed(source: &str) -> String {
+    let form = source.replace("component App:", "component Form:");
+    format!(
+        "routes nav:\n  form \"/\" render=build Form\n\ncomponent App:\n  view:\n    main:\n      outlet\n\n{form}"
+    )
+}
+
+#[test]
+fn only_an_address_that_can_be_given_spaces_carries_their_helper() {
+    for (name, source) in [("kept", KEPT), ("kept-routed", &routed(KEPT))] {
+        for (mode, development) in [("release", false), ("development", true)] {
+            let html = publish(&format!("{name}-{mode}"), source, development);
+            assert!(html.contains("controlText("), "{name}-{mode}");
+            // The markup holds what the browser keeps of the first value.
+            assert!(html.contains("value=\"PAD\""), "{name}-{mode}");
+            assert!(!html.contains("value=\" PAD \""), "{name}-{mode}");
+        }
+    }
+    let form = |kind: &str, first: &str, body: &str, view: &str| {
+        let source = format!(
+            "component App:\n  state link = \"{first}\"\n  state shown = true\n  action edit(text: string):\n{body}\n  action clear:\n    link = \"\"\n    shown = !shown\n  view:\n    column:\n{view}\n      button \"Clear\" press=clear\n      text link\n"
+        );
+        publish("address", &source.replace("KIND", kind), false).contains("controlText(")
+    };
+    let field = "      input type=\"KIND\" value=link input=edit aria-label=\"Link\"";
+    let hidden = format!("      if shown:\n  {field}");
+    let beside = format!("{field}\n      input value=link input=edit aria-label=\"Name\"");
+    let store = "    link = text";
+    for (kind, first, body, view, expected) in [
+        ("url", "", store, field, false),
+        ("email", "", store, field, false),
+        ("text", "", "    link = text + \" \"", field, false),
+        (
+            "email",
+            "",
+            "    if text != \"q\":\n      link = text",
+            field,
+            false,
+        ),
+        ("email", "", store, &hidden, false),
+        // A field that returns is given the spaces that a person typed into it.
+        ("url", "", store, &hidden, true),
+        ("email", "", store, &beside, true),
+        ("email", "", "    link = text + \" \"", field, true),
+        ("email", "", "    link = shown ? \" a\" : text", field, true),
+        ("url", " a", store, field, true),
+    ] {
+        assert_eq!(
+            form(kind, first, body, view),
+            expected,
+            "{kind} {first:?} {body} {view}"
+        );
+    }
 }
 
 #[test]
