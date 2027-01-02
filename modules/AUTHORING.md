@@ -4370,10 +4370,9 @@ Start the loop before the first `await`, as `received` does, and the
 subscription ends as soon as its reader closes. Any call in the shared state
 can have opened a later one, so while another call waits or reads on, it can
 stay open until the next value after its reader closes.
-On iOS and macOS, a change of host login closes the client’s subscriptions
-in every window. On Android, a successful `exactSignOut` closes them in
-the window that signed out. If your app manages its own login, reset
-navigation on sign-out in each window. Closing a window ends its session.
+On Android, a successful `exactSignIn` or `exactSignOut` closes the client’s
+subscriptions in the window that called it. If your app manages its own login,
+reset navigation on sign-out in each window. Closing a window ends its session.
 
 On the web, Exact aborts the module read before it calls `return()` on the iterator.
 Use `finally` for cleanup in `app.ts`. If the generator awaits something else,

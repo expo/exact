@@ -24,7 +24,7 @@ nothing.
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a local `collection`, a canvas drawer or `worlds` | Yes | Not with an account collection | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection`, a canvas drawer or `worlds` | No | Not with an account collection | No | No |
-| [`openWindow`](#open-a-window) | Yes | Yes | Yes | Yes | [Except with an account or a collection with a route guard](../docs/site/pages/windows.md#share-state-between-windows) | [Except in an overlay](../docs/site/pages/platforms/windows.md#open-another-window) |
+| [`openWindow`](#open-a-window) | Yes | Yes | Yes | Yes | [Not with every window](#open-a-window) | [Except in an overlay](../docs/site/pages/platforms/windows.md#open-another-window) |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
@@ -956,8 +956,9 @@ Without an account, its `app.ts` can send requests of its own if the app uses
 
 `exact check linux` refuses `copyText` beside live activities, signed updates
 and games. With a collection, omit `exactPage()`. You can
-[open another window](#open-a-window) with a local collection if no route
-has a [`when` guard](../docs/site/pages/sign-in.md#show-screens-only-to-signed-in-people).
+[open another window](#open-a-window) with a local or account collection, also
+in an app with a
+[route guard](../docs/site/pages/sign-in.md#show-screens-only-to-signed-in-people).
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the
@@ -1053,10 +1054,22 @@ component App:
 - On the web, call `openWindow` directly from a press so the browser can
   open a tab or window.
 - Android opens a separate task. macOS, Linux and Windows open a window.
-- On Linux, windows can [share a local collection](../docs/site/pages/windows.md#share-state-between-windows).
-  `exact check linux` refuses `openWindow` if the app has an account or
-  combines a collection with a route guard.
-  Use `nav = go(nav, path("notes"))` to open the route in the same window.
+- On Linux, windows can [share a local collection](../docs/site/pages/windows.md#share-state-between-windows),
+  also in an app with a route guard. The windows of an app with an account
+  collection [share its sign-in and records](../docs/site/pages/windows.md#share-an-account-between-windows).
+  Install presenters with the `collection-windows` feature for
+  [a local collection](../docs/site/pages/platforms/linux.md#show-a-collection-in-several-windows)
+  or [an account](../docs/site/pages/platforms/linux.md#show-an-account-in-several-windows).
+  An app with native modules, the clipboard or
+  [compiled app code](../docs/site/pages/compiled-app-code.md) needs no
+  installed presenter, because `exact build linux` compiles its window with
+  that feature.
+- `exact check linux` refuses `openWindow` in an app with
+  `host.linux.drawing`, live activities, server regions or a game. It also
+  refuses it with signed updates, unless the app has
+  [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux) or
+  compiled app code. There, use `nav = go(nav, path("notes"))` to open the
+  route in the same window.
 - `exact check windows` refuses `openWindow` in an app whose window
   [covers every display](../docs/site/pages/platforms/windows.md#cover-every-display).
   Remove `"kind": "overlay"` from `host.windows.window` to open another window.

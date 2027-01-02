@@ -477,6 +477,25 @@ For a header search on iOS, you can also request `searchBarPlacement="button"`. 
 
 An `option` with `disabled` stays visible and cannot be chosen, on macOS and in a page on iOS. The search bar of an iOS `header` cannot show that, so leave the option out with an `if` there.
 
+### Put the system search bar in a list
+
+On iOS, a list can start with the system search bar, which scrolls with the rows. Make an `input type="search"` the first child of the `list` and set `searchBarPlacement="list-header"`:
+
+```contract
+component App:
+  state query = ""
+  view:
+    list width="100%" height="100%":
+      input type="search" bind=query aria-label="Find" searchBarPlacement="list-header" height=56
+      text "First"
+```
+
+Write the value literally, and put the field directly inside the `list`, not inside an `if`. The list can also have `listStyle="grouped"`, `"inset-grouped"` or `"plain"`, with its sections after the field.
+
+- **iOS** shows Cancel while the person edits. Cancel clears the query and dismisses the keyboard. The build of a UIKit app of your own that embeds an Exact session refuses this placement, so leave it out there.
+- **Web, macOS and Android** show the `input` as you wrote it, at the top of the list.
+- **Linux and Windows** refuse `searchBarPlacement`. Leave it out of the entry for those hosts. In a list with one of those styles, also move the field into a row of a `section`, because without the attribute such a list takes only sections.
+
 ### Hide the bar or make it clear
 
 `navigationBar` on the route's outer element takes one of five values:
