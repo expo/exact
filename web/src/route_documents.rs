@@ -369,13 +369,15 @@ pub(crate) fn project(
             ]
         });
     let mut failed = None;
+    let mut began = false;
     for (index, doc) in docs.iter().enumerate() {
-        if index > 0 {
+        if std::mem::take(&mut began) {
             findings.finished();
         }
         if findings.ended() {
             break;
         }
+        began = true;
         let (url, file) = doc;
         census.refused_before = census.refused;
         OpenStage::Project(index + 1, docs.len()).report(options, census)?;
@@ -1040,7 +1042,7 @@ pub(crate) fn project(
             exact_op::memory::release();
         }
     }
-    if !docs.is_empty() {
+    if began {
         findings.finished();
     }
     // After the documents, any refusal counts.
@@ -1305,7 +1307,7 @@ pub(crate) fn project_parallel(
     if let Some(room) = room {
         workers = census
             .workers()
-            .min(routes.len() / 4, "pages")
+            .min((routes.len() / 4).max(1), "pages")
             .min(room.workers(), "memory");
     }
     out.works(census, workers, room);

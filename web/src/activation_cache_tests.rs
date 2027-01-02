@@ -325,6 +325,20 @@ fn development_pages_share_a_script() {
     assert!(cache.hits >= 5, "{} hits", cache.hits);
 }
 
+const WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether a worker came to wait for another one in time.
+fn until_waiting(cache: &SharedActivationCache) -> bool {
+    let start = std::time::Instant::now();
+    while cache.lock().waiting == 0 {
+        if start.elapsed() > WAIT {
+            return false;
+        }
+        std::thread::yield_now();
+    }
+    true
+}
+
 /// A worker waits for a script that another one prints, or for room to print its own.
 #[test]
 fn waiting_for_a_script_is_counted_apart_from_printing_it() {
@@ -341,11 +355,11 @@ fn waiting_for_a_script_is_counted_apart_from_printing_it() {
         let second = key(wanted);
         std::thread::scope(|scope| {
             let second = scope.spawn(|| cache.output(second).is_ok());
-            while cache.lock().waiting == 0 {
-                std::thread::yield_now();
-            }
+            let waited = until_waiting(&cache);
+            // Before the assertion, which could not end while the second worker waits.
             claim.output = Some(ActivationOutput::default());
             drop(claim);
+            assert!(waited, "the second worker never waited");
             assert_eq!(second.join().unwrap(), wanted == 0);
         });
         let Spent {
@@ -380,18 +394,13 @@ fn a_failed_script_wakes_the_waiting_workers() {
             let claimed = shared.output(wanted).is_err();
             done.send(claimed).unwrap();
         });
-        let limit = std::time::Duration::from_secs(20);
-        let start = std::time::Instant::now();
-        while cache.lock().waiting == 0 {
-            assert!(start.elapsed() < limit, "the second worker never waited");
-            std::thread::yield_now();
-        }
+        assert!(until_waiting(&cache), "the second worker never waited");
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _claim = claim;
             assert!(!panics, "the script fails");
         }));
         assert_eq!(failed.is_err(), panics);
-        assert_eq!(waited.recv_timeout(limit), Ok(true), "panics: {panics}");
+        assert_eq!(waited.recv_timeout(WAIT), Ok(true), "panics: {panics}");
     }
 }
 
@@ -509,6 +518,25 @@ fn a_check_keeps_a_bounded_amount_of_script() {
         cache.output(key(0)).is_ok(),
         "a cleared cache has its whole limit"
     );
+}
+
+/// The text of a check's script is gone once it is printed. Only its length still counts.
+#[test]
+fn a_check_keeps_a_digest_of_its_script() {
+    let compiled = contract::compile(&guide(1)).unwrap();
+    let print = |cache: Arc<SharedActivationCache>| {
+        let mut census = Census::default();
+        census.activation_cache = Some(cache.clone());
+        let mut page = Page::default();
+        ActivationCache::run(&Plan::new(&compiled), &mut page, &mut census).unwrap();
+        (page.activation, cache)
+    };
+    let (script, _) = print(Arc::default());
+    let (digest, cache) = print(SharedActivationCache::for_check());
+    assert!(script.len() > 1000 && digest.len() < 100);
+    let bounded = cache.lock().bounded.clone().unwrap();
+    assert_eq!(bounded.bytes, digest.len());
+    assert_eq!(bounded.longest, Some(script.len()));
 }
 
 /// A check prints scripts alone until one is finished. Then as many are printed at once as the limit

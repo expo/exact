@@ -315,8 +315,39 @@ fn large_plans_use_the_workers_that_fit_in_free_memory() {
         // What a release publishes does not depend on the free memory.
         let most = if development || check_only { 8 } else { 2 };
         assert_eq!((few.0, many.0), (2, most), "{kind}");
-        assert!(few.1 == many.1, "the number of workers changed a file, {kind}");
+        assert!(
+            few.1 == many.1,
+            "the number of workers changed a file, {kind}"
+        );
         assert_eq!(workers(development, check_only, false, none).0, 8, "{kind}");
+    }
+}
+
+/// Two of the pages have buttons and are projected again. That is fewer than a worker takes.
+#[test]
+fn a_check_of_a_large_plan_projects_its_few_early_pages_again() {
+    let mut routes = String::from("  p0 \"/\" render=build\n");
+    let mut view = String::from("      text top(nav).name\n");
+    for page in 1..20 {
+        routes += &format!("  p{page} \"/p{page}\" render=build\n");
+    }
+    for page in [3, 4] {
+        view += &format!(
+            "      if top(nav).name == \"p{page}\":\n        button `Add ${{n}}` press=add\n"
+        );
+    }
+    let source = format!("routes nav:\n{routes}component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    main:\n{view}");
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    for threads in [1, 8] {
+        let mut census = crate::census::Census::default();
+        census.check_only = true;
+        let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+        work.available_threads = Some(threads);
+        work.large_plan = true;
+        work.free_memory = Some(1 << 50);
+        crate::prepare_recorded(&request, &mut census).unwrap();
+        assert_eq!(census.findings.projected(), 22, "{threads} threads");
     }
 }
 

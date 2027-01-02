@@ -134,8 +134,14 @@ impl Findings {
         }
     }
 
-    pub(crate) fn again(files: Vec<String>, whole: bool, passed: Accounted) -> Self {
+    pub(crate) fn again(
+        progress: bool,
+        files: Vec<String>,
+        whole: bool,
+        passed: Accounted,
+    ) -> Self {
         Self {
+            progress,
             again: Some(Again {
                 files,
                 whole,
@@ -421,6 +427,7 @@ component App:
             census.unpublished = true;
             if again {
                 census.findings = Arc::new(Findings::again(
+                    false,
                     vec!["index.html".into()],
                     false,
                     Accounted::default(),
@@ -443,6 +450,25 @@ component App:
         assert_eq!(check(true), full);
     }
 
+    #[test]
+    fn a_recheck_that_another_worker_ended_counts_no_page() {
+        let (_dir, options) = fixture("component App:\n  view:\n    text \"x\"\n");
+        let findings = Findings::again(true, Vec::new(), true, Accounted::default());
+        findings
+            .again
+            .as_ref()
+            .unwrap()
+            .refused
+            .store(true, Relaxed);
+        let mut census = Census::default();
+        census.check_only = true;
+        census.unpublished = true;
+        census.findings = Arc::new(findings);
+        _ = crate::prepare_recorded(&options, &mut census);
+        assert_eq!(census.findings.projected(), 0);
+        assert_eq!(census.findings.running.lock().unwrap().finished, 0);
+    }
+
     /// Workers share the scripts that cannot be printed. Only the one that tried knows why.
     #[test]
     fn a_recheck_ends_at_a_script_that_another_worker_refused() {
@@ -450,7 +476,7 @@ component App:
         let source = options.app.join("app.contract");
         let (raw, map) = contract::compile_path_mapped(&source).unwrap();
         let plan = Plan::new(&raw);
-        let findings = Findings::again(Vec::new(), true, Accounted::default());
+        let findings = Findings::again(false, Vec::new(), true, Accounted::default());
         let doc = ("/".into(), "index.html".into());
         let end = |census: &Census| findings.document(census, &plan, &map, &options.app, &doc);
         let mut census = Census::default();
@@ -470,7 +496,7 @@ component App:
         first.record("refused".into(), "script");
         let mut census = Census::default();
         census.record("shared".into(), "script");
-        let findings = Findings::again(Vec::new(), false, passed);
+        let findings = Findings::again(false, Vec::new(), false, passed);
         let mut sites = vec![false, true];
         findings.account(&mut census, &mut sites);
         assert_eq!(
