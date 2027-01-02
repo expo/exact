@@ -34,7 +34,7 @@ use exact_js_admit::secrets;
 /// presence policy on a host that applies none.
 pub use exact_js_admit::secrets::{secret_store, unapplied_policy, Reservations};
 pub use exact_js_admit::{
-    app_grant_export, check_app_grants, GrantExport, GrantedCapabilities, CONVEX,
+    app_grant_export, check_app_grants, contract_types, GrantExport, GrantedCapabilities, CONVEX,
     CONVEX_NEEDS_ACTOR, CONVEX_NEEDS_MODULE,
 };
 use exact_native_cache::Cache;
@@ -1082,7 +1082,7 @@ fn bundle(
     let mut kept = out.exports.clone();
     kept.retain(|name| {
         req.entry_file != "app.ts"
-            || !WEB_EXPORTS.contains(&name.as_str())
+            || (!WEB_EXPORTS.contains(&name.as_str()) && !public_env.omitted_exports.contains(name))
             || req.expected_sources.contains(name)
     });
     if kept.len() < out.exports.len() {
