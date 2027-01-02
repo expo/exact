@@ -670,9 +670,10 @@ impl View {
             face: false,
         };
         loop {
+            let faded = self.faded.len();
             let busy = self.show(top, [0; 2], size, ground, look);
             // Drawing can find a translucent box around one that moves.
-            if !self.split() {
+            if self.faded.len() == faded || !self.split() {
                 return busy || self.moves || !self.wanted.is_empty();
             }
         }
@@ -733,12 +734,13 @@ impl View {
         self.gpu.reuse(page);
         let mut stands = vec![];
         loop {
+            let faded = self.faded.len();
             stands.clear();
             if !self.ready(size, PAGE, [0; 2], screen, look, &mut stands) {
                 return None;
             }
             // Lowering can find a translucent box around one that moves.
-            if !self.split() {
+            if self.faded.len() == faded || !self.split() {
                 break;
             }
         }

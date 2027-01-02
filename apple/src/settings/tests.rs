@@ -354,3 +354,44 @@ fn forget_removes_the_account_choice() {
     store.forget(&plan, id, &Value::str("C"));
     assert_eq!(store.load(&plan, id), None);
 }
+
+#[test]
+fn a_keyed_preference_survives_a_move_into_a_store_and_another_alias() {
+    use exact_engine_api::Engine as _;
+    let root = include_str!("../../../engine/core-plan/tests/fixtures/scheme-root.contract");
+    let store = include_str!("../../../engine/core-plan/tests/fixtures/scheme-store.contract");
+    let app = format!("test.settings.scheme.{}", std::process::id());
+    let compile = |source: &str| {
+        let mut plan = contract::compile(source).unwrap();
+        plan.app_id = app.clone();
+        plan
+    };
+    let preferences = || Preferences {
+        bundle: app.clone(),
+    };
+    let first = compile(root);
+    let _key = Cleanup(preferences().key(&first, SlotsId(0)).unwrap());
+    let launch = |plan: &Plan, press: Option<&str>| {
+        let platform = Box::new(crate::tests::Measured);
+        let bytes = plan.encode();
+        let session = crate::Session::boot::<false>(&bytes, 1, 390., 700., 17., platform);
+        let mut session = session.unwrap();
+        let loaded = session.engine().unwrap();
+        loaded.engine.set_root_settings(Arc::new(preferences()));
+        loaded.open("/").unwrap();
+        let shown = crate::tests::drawn(&crate::tests::presented(&mut session));
+        if let Some(name) = press {
+            crate::tests::pressed(&mut session, name);
+        }
+        shown
+    };
+    let renamed = compile(&store.replace("appearance", "look"));
+    let plain = compile(&store.replace(" key=\"scheme\"", ""));
+    let store = compile(store);
+    assert!(launch(&first, Some("dark")).contains("system"));
+    assert!(launch(&store, Some("light")).contains("dark"));
+    assert!(launch(&renamed, Some("dark")).contains("light"));
+    assert!(launch(&store, None).contains("dark"));
+    // Without the key the store starts from its declared value.
+    assert!(launch(&plain, None).contains("system"));
+}
