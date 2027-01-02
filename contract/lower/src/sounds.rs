@@ -47,26 +47,17 @@ impl Lowerer<'_> {
             if !seen.insert(sound.source.as_str()) {
                 continue;
             }
-            let (resolved, bytes) = read(&root, &sound.source, sound.span)?;
-            let wav = parse(&bytes).map_err(|why| LowerError {
-                id: "lower-sound-format",
-                message: format!(
-                    "sound `{}` {why}; a sound is a WAV of 16-bit integer or 32-bit float PCM, one or two channels, at 8–96 kHz: {CONVERT}",
-                    sound.source
-                ),
-                span: sound.span,
-            })?;
-            let seconds = f64::from(wav.frames) / f64::from(wav.rate);
-            if seconds > LONGEST_SECONDS {
-                return err(
-                    "lower-sound-long",
-                    format!(
-                        "sound `{}` is {seconds:.1} s; a sound is a short clip, at most 10 s: play longer audio with `audio`",
-                        sound.source
-                    ),
-                    sound.span,
-                );
-            }
+            let Loaded {
+                resolved,
+                bytes,
+                wav,
+            } = match load(&root, &sound.source, sound.span) {
+                Ok(loaded) => loaded,
+                Err(refused) => {
+                    self.errors.push(refused);
+                    continue;
+                }
+            };
             let digest = crate::cx::digest(&bytes);
             if let Some(reads) = &mut self.cx.reads {
                 reads.assets.push(crate::cx::AssetRead::Local {
@@ -81,6 +72,39 @@ impl Lowerer<'_> {
         }
         Ok(())
     }
+}
+
+struct Loaded {
+    resolved: std::path::PathBuf,
+    bytes: Vec<u8>,
+    wav: Wav,
+}
+
+/// A declared sound that every host can play.
+fn load(root: &Path, source: &str, span: Span) -> Result<Loaded, LowerError> {
+    let (resolved, bytes) = read(root, source, span)?;
+    let wav = parse(&bytes).map_err(|why| LowerError {
+        id: "lower-sound-format",
+        message: format!(
+            "sound `{source}` {why}; a sound is a WAV of 16-bit integer or 32-bit float PCM, one or two channels, at 8–96 kHz: {CONVERT}"
+        ),
+        span,
+    })?;
+    let seconds = f64::from(wav.frames) / f64::from(wav.rate);
+    if seconds > LONGEST_SECONDS {
+        return err(
+            "lower-sound-long",
+            format!(
+                "sound `{source}` is {seconds:.1} s; a sound is a short clip, at most 10 s: play longer audio with `audio`"
+            ),
+            span,
+        );
+    }
+    Ok(Loaded {
+        resolved,
+        bytes,
+        wav,
+    })
 }
 
 /// The file's bytes, after `font`'s path rules (`fonts.rs`): a portable

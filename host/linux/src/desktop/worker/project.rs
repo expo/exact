@@ -1090,6 +1090,7 @@ pub(super) fn project<const MOTION: bool>(
             && (!host.inert(node) || group && host.nav.holds_modal(scene, companion, node))
             && flags & flag::DISABLED == 0
             && (routed || meta.href.as_deref().is_none_or(api::web_link) || meta.has_press);
+        let covers = flags & flag::DISABLED != 0 && !host.inert(node);
         #[cfg(feature = "gtk-refresh")]
         if let Some(port) = &mut port {
             port.end.pull.pulls &= enabled;
@@ -1185,6 +1186,7 @@ pub(super) fn project<const MOTION: bool>(
             group,
             passive,
             in_button,
+            covers,
             modal: in_dialog,
             #[cfg(feature = "custom-sidebar")]
             sidebar: in_sidebar.get(),

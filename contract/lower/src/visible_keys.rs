@@ -62,7 +62,7 @@ impl Lowerer<'_> {
         let Some(Expr::Str(target, span)) = r.args.first() else {
             return Ok(());
         };
-        if !collection::has_virtual_list(self.reveal_view, target, false) {
+        if !collection::has_virtual_list(&self.expanded_root.view, target, false) {
             return err("lower-visible-keys", format!("`visibleKeys` reads the rows of a virtualized list, and no `list virtualized=true` here has `id={target:?}`. For another element, use `intersect` on it"), *span);
         }
         self.visible_readers.push(Reader {
@@ -86,7 +86,7 @@ impl Lowerer<'_> {
             }
             // Expansion keeps the attribute span and substitutes each caller's id.
             self.components.active_def.is_some()
-                && Node::walk(self.reveal_view).any(|node| {
+                && Node::walk(&self.expanded_root.view).any(|node| {
                     let Node::Element { attrs, .. } = node else {
                         return false;
                     };
@@ -111,7 +111,7 @@ impl Lowerer<'_> {
             return Ok(());
         };
         let reads = |r: &Reader| {
-            Node::walk(self.reveal_view).any(|node| {
+            Node::walk(&self.expanded_root.view).any(|node| {
                 matches!(node, Node::Element { attrs, children, .. }
                     if matches!(contract_syntax::inline::window_body(children), [Node::Each { span, .. }] if span == supplied)
                         && attrs.iter().any(|a| a.name == "id"

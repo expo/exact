@@ -1697,7 +1697,7 @@ exact requests ios
 exact wait ios --state 'count == 2' --within 5000
 ```
 
-To wait until an optional selection clears, use `exact wait --state 'pick == none' --within 5000` with `state pick: number? = none`. For a list declared as `state rows: number[] = []`, use `exact wait --state 'rows == []' --within 5000`. Add `ios` after `wait` to read the open app on the device.
+To wait until an optional selection clears, use `exact wait --state 'pick == none' --within 5000` with `state pick: number? = none`. For a list declared as `state rows: number[] = []`, use `exact wait --state 'rows == []' --within 5000`. Empty parts inside a value work too: `matrix == [[]]` for a `number[][]`, and `picks == some([])` for a `number[]?`. Add `ios` after `wait` to read the open app on the device.
 
 `exact style ios` and `exact lookup ios` read it too. Each command answers from the screen as it is now, and again after a save. `exact requests ios` lists the HTTP requests still waiting for an answer. It leaves out calls to `app.ts`.
 

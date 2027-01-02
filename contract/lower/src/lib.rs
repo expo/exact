@@ -293,8 +293,8 @@ pub(crate) struct Lowerer<'a> {
     pub types: &'a Types,
     sharing: sharing::Sharing<'a>,
     pub root: &'a contract_syntax::Component,
-    /// Check keyed targets before repeated views become component calls.
-    reveal_view: &'a [Node],
+    /// The root before repeated views become component calls.
+    expanded_root: &'a contract_syntax::Component,
     pub(crate) visible_readers: Vec<visible_keys::Reader>,
     pub canvas_targets: std::collections::BTreeSet<String>,
     pub ty_ids: BTreeMap<String, TypesId>,
@@ -538,7 +538,7 @@ fn lower_with_sites(
         saves_events: Default::default(),
         sharing: sharing::Sharing::new(ex),
         root,
-        reveal_view: &full_ex.root.view,
+        expanded_root: &full_ex.root,
         visible_readers: Vec::new(),
         canvas_targets: file
             .components

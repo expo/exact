@@ -48,10 +48,7 @@ fn compile_checked(
     ) = &root.derives[0].expr
     {
         parts.extend(operands(expression)?);
-        let empty = |e: &Expr| {
-            matches!(e, Expr::None(_)) || matches!(e, Expr::List(items, _) if items.is_empty())
-        };
-        contextual = match (empty(left), empty(right)) {
+        contextual = match (untyped(left), untyped(right)) {
             (true, false) => Some(1),
             (false, true) => Some(2),
             _ => None,
@@ -155,6 +152,16 @@ fn compile_checked(
         plan,
         names,
     })
+}
+
+/// Whether a literal leaves a part of its type open, as `[]`, `[[]]` and `some(none)` do.
+fn untyped(literal: &Expr) -> bool {
+    match literal {
+        Expr::None(_) => true,
+        Expr::Some(item, _) => untyped(item),
+        Expr::List(items, _) => items.iter().all(untyped),
+        _ => false,
+    }
 }
 
 /// What an error in the expression names in place of a file.

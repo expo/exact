@@ -63,7 +63,7 @@ component App:
 
 You can also write `top=(open ? some("3px") : none)`. Use one kind of present value, either numbers or strings. A quoted `"none"` is a CSS keyword, as in `display="none"`. Each host's limits on computed values still apply.
 
-On the web, a row can choose its colour from a list of fields with different string enums. Every member of both enums must be a colour, including members the initial state leaves unused.
+On the web, a row can choose its colour from a list of fields with different string enums. A literal can stand beside the fields, as `"teal"` does below. For an optional field, wrap the others in `some`, as in `[some(a.first), b.maybe]`; a row with `none` keeps its usual colour. Every literal and every member of the enums must be a colour, including members the initial state leaves unused.
 
 ```contract
 type A = {first: enum<"red", "blue">}
@@ -73,7 +73,7 @@ component App:
   state b = B(second="green")
   view:
     column:
-      for x, i in [a.first, b.second] key=i:
+      for x, i in [a.first, b.second, "teal"] key=i:
         text "Colour" color=x
 ```
 

@@ -157,3 +157,35 @@ fn empty_operands_keep_the_comparison_type() {
         assert_eq!(actual, ["true", value, value], "{expression}");
     }
 }
+
+#[test]
+fn operands_with_empty_parts_keep_the_comparison_type() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  state matrix: number[][] = [[]]\n  state deep: option<number>[] = [none]\n  state orows: number[]? = some([])\n  view:\n    text \"Test\"\n",
+    )
+    .unwrap();
+    for (expression, value) in [
+        ("matrix == [[]]", "[[]]"),
+        ("[[]] == matrix", "[[]]"),
+        ("matrix == [[], []]", "[[],[]]"),
+        ("matrix == [[], [1]]", "[[],[1]]"),
+        ("deep == [none]", "[null]"),
+        ("[none] == deep", "[null]"),
+        ("deep == [none, some(1)]", "[null,1]"),
+        ("orows == some([])", "[]"),
+        ("some([]) == orows", "[]"),
+    ] {
+        let until = compile(Default::default(), app.path(), expression).unwrap();
+        let actual = values(&until, Ok(vec![value.into()])).unwrap();
+        assert_eq!(actual, ["true", value, value], "{expression}");
+    }
+    for expression in ["[[]] == [[]]", "some([]) == some([])", "[none] == [none]"] {
+        let refused = compile(Default::default(), app.path(), expression).unwrap_err();
+        assert!(
+            refused.contains("left operand of"),
+            "{expression}: {refused}"
+        );
+    }
+}

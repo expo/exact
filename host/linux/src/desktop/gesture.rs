@@ -450,6 +450,57 @@ pub(super) fn pick(widget: &Widget, event: &gdk::Event, flags: gtk4::PickFlags) 
     native.pick(x - dx, y - dy, flags)
 }
 
+/// The class of a disabled control that the pointer can reach.
+pub(super) const COVERS: &str = "exact-covers";
+
+/// Keep a press on a disabled control from what lies behind it, as a browser does. GTK gives the
+/// press to the next sensitive widget under the pointer. What holds both still hears it, so a
+/// finger that begins on the control can scroll the page.
+pub(super) fn cover(window: &Window) {
+    let events = gtk4::EventControllerLegacy::new();
+    events.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    events.connect_event(|events, event| {
+        use gdk::EventType::{ButtonPress, TouchBegin};
+        if matches!(event.event_type(), ButtonPress | TouchBegin) {
+            if let Some(behind) = events.widget().and_then(|root| covered(&root, event)) {
+                stop(&behind, event);
+            }
+        }
+        glib::Propagation::Proceed
+    });
+    window.add_controller(events);
+}
+
+/// The outermost widget behind a disabled control at the pointer that does not hold the control.
+fn covered(root: &Widget, event: &gdk::Event) -> Option<Widget> {
+    let around = |widget| std::iter::successors(Some(widget), WidgetExt::parent);
+    let top = pick(root, event, gtk4::PickFlags::INSENSITIVE).filter(|top| !top.is_sensitive())?;
+    if !around(top.clone()).any(|widget| widget.has_css_class(COVERS)) {
+        return None;
+    }
+    around(hit(root, event)?)
+        .take_while(|widget| *widget != top && !top.is_ancestor(widget))
+        .last()
+}
+
+/// Keep `event` from `widget` and what it holds.
+fn stop(widget: &Widget, event: &gdk::Event) {
+    let stops = gtk4::EventControllerLegacy::new();
+    stops.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let stopped = event.clone();
+    stops.connect_event(move |_, event| match event.as_ptr() == stopped.as_ptr() {
+        true => glib::Propagation::Stop,
+        false => glib::Propagation::Proceed,
+    });
+    widget.add_controller(stops.clone());
+    let widget = widget.downgrade();
+    glib::idle_add_local_once(move || {
+        if let Some(widget) = widget.upgrade() {
+            widget.remove_controller(&stops);
+        }
+    });
+}
+
 /// Whether a widget is a control that keeps its own press.
 pub(super) fn is_control(widget: &Widget) -> bool {
     widget.is::<gtk4::Editable>()

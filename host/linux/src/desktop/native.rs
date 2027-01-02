@@ -1259,6 +1259,7 @@ impl Native {
                 front.remove_css_class(name)
             }
         };
+        class(gesture::COVERS, c.covers);
         class("background", c.sticky.is_some() && !drawn);
         w.set_size_request(c.rect.w, c.rect.h);
         #[cfg(feature = "reader")]

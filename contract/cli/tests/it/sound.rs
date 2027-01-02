@@ -158,6 +158,44 @@ fn every_refusal_names_the_file_and_what_to_do() {
 }
 
 #[test]
+fn one_check_names_every_sound_that_cannot_play() {
+    let source = r#"sound "assets/gone.wav"
+sound "assets/kept.wav"
+sound "assets/deep.wav"
+sound "assets/gone.wav"
+sound "assets/lost.wav"
+component A
+  action go
+    playSound("assets/lost.wav")
+  view
+    button "go" press=go
+"#;
+    let app = App::new(
+        &[
+            ("assets/kept.wav", wav(1, 16, 1, 48_000, 10, &[])),
+            ("assets/deep.wav", wav(1, 24, 1, 48_000, 10, &[])),
+        ],
+        source,
+    );
+    let report = contract::CompileSession::new().check_path_source_for_target(
+        &app.0.join("app.contract"),
+        source,
+        None,
+    );
+    let refused: Vec<_> = (report.diagnostics.iter())
+        .map(|d| (d.error.span.line, d.error.id.as_str()))
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            (1, "lower-sound-unreadable"),
+            (3, "lower-sound-format"),
+            (5, "lower-sound-unreadable"),
+        ]
+    );
+}
+
+#[test]
 fn the_checker_reads_literal_sources_and_named_arguments() {
     let declared = "sound \"assets/kit/kick.wav\"\nsound \"assets/kit/hat.wav\"\n";
     let files = [

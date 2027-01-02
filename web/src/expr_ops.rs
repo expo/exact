@@ -812,6 +812,10 @@ pub(super) fn lower_ops(
                             || matches!(scope.authored_data, dataset::Scope::NativeView))
                             && i.op == Opcode::List
                     {
+                        let known = values.iter().all(|v| v.value.is_some());
+                        if scope.optional_style && i.op == Opcode::List && !known {
+                            list.items = Entry::item_values(plan, scope, &values);
+                        }
                         list.value = values
                             .into_iter()
                             .map(|v| v.value)

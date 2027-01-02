@@ -654,7 +654,7 @@ impl crate::Lowerer<'_> {
             return Err(refuse("requires iOS or macOS. Omit it on this host."));
         }
         let menu = opens(attrs).is_some_and(|id| {
-            let mut targets = Node::walk(self.reveal_view)
+            let mut targets = Node::walk(&self.expanded_root.view)
                 .filter_map(|node| match node {
                     Node::Element { attrs, .. } if literal(attrs, "id") == Some(id) => Some(attrs),
                     _ => None,

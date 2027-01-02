@@ -395,3 +395,98 @@ component App:
         assert!(error.contains("bad-colour"), "{error}");
     }
 }
+
+#[test]
+fn a_row_takes_its_colour_from_fields_literals_and_optional_members() {
+    let app = |items: &str| {
+        format!(
+            r#"type A = {{first: enum<"red", "blue", "purple">}}
+type B = {{second: enum<"green", "gold">, maybe: enum<"green", "gold">?}}
+component App:
+  state n = 0
+  state a = A(first="red")
+  state b = B(second="green", maybe=none)
+  derive tone = n == 0 ? "teal" : "navy"
+  derive inks = [a.first, "teal"]
+  action change:
+    n = 1
+    a = A(first="purple")
+    b = B(second="gold", maybe=some("gold"))
+  view:
+    column:
+      for x, i in {items} key=i:
+        button "Change" press=change color=x
+"#
+        )
+    };
+    let (red, purple) = ("#ff0000", "#800080");
+    let (green, gold) = ("#008000", "#ffd700");
+    let (teal, navy) = ("#008080", "#000080");
+    for (items, before, after) in [
+        (r#"[a.first, "teal"]"#, vec![red, teal], vec![purple, teal]),
+        (r#"["teal", a.first]"#, vec![teal, red], vec![teal, purple]),
+        (
+            r#"[a.first, b.second, "teal"]"#,
+            vec![red, green, teal],
+            vec![purple, gold, teal],
+        ),
+        (
+            r#"[a.first, n == 0 ? "teal" : "navy"]"#,
+            vec![red, teal],
+            vec![purple, navy],
+        ),
+        ("[a.first, tone]", vec![red, teal], vec![purple, navy]),
+        ("inks", vec![red, teal], vec![purple, teal]),
+        (
+            "[some(a.first), b.maybe]",
+            vec![red, ""],
+            vec![purple, gold],
+        ),
+        (
+            r#"[b.maybe, some("teal"), none]"#,
+            vec!["", teal, ""],
+            vec![gold, teal, ""],
+        ),
+    ] {
+        let source = app(items);
+        let html = build(&source).unwrap_or_else(|error| panic!("{items}: {error}"));
+        component_dom::run(
+            &component_dom::extract_scripts(&html),
+            &format!(
+                r#"
+function expectColours(colours) {{
+  buttons(root).forEach((b, i) => {{
+    const found = /(?:^|;)color:(#.{{6}})/.exec(b.getAttribute('style') ?? '')?.[1] ?? '';
+    if (found !== colours[i]) throw Error(`row ${{i}} has ${{found}}, not ${{colours[i]}}`);
+  }});
+  if (buttons(root).length !== colours.length) throw Error('rows');
+}}
+expectColours({before:?});
+buttons(root)[0].onclick(ev());
+expectColours({after:?});
+"#
+            ),
+        );
+        // A member that the app never shows is checked too.
+        let error = build(
+            &source
+                .replace("\"blue\"", "\"blue\", \"bad-colour\"")
+                .replace("\"gold\">?", "\"gold\", \"bad-colour\">?"),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("bad-colour") || error.contains("BadColor"),
+            "{items}: {error}"
+        );
+    }
+    for items in [
+        r#"[a.first, "bad-colour"]"#,
+        r#"[b.maybe, some("bad-colour")]"#,
+    ] {
+        let error = build(&app(items)).unwrap_err();
+        assert!(error.contains("BadColor"), "{items}: {error}");
+    }
+    let indexed = app("[1]").replace("color=x", r#"color=[a.first, "teal"].at(n)"#);
+    build(&indexed).unwrap();
+    assert!(build(&indexed.replace("\"teal\"].at", "\"bad-colour\"].at")).is_err());
+}

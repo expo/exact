@@ -138,6 +138,39 @@ impl Entry {
             .or(common)
     }
 
+    /// Every value that an item of a list literal can have, where the build knows them all. What
+    /// reads an item has tested it for `none`.
+    pub(super) fn item_values(plan: &Plan, scope: &Scope, items: &[Self]) -> Option<Value> {
+        let mut found = Vec::new();
+        let mut pending = items.to_vec();
+        while let Some(mut item) = pending.pop() {
+            unfold(plan, &mut item, scope, &mut false).ok()?;
+            if let Some((_, yes, no)) = item.choice.as_deref() {
+                pending.extend([yes.clone(), no.clone()]);
+                continue;
+            }
+            let start = found.len();
+            match (item.value, item.style_type, item.among) {
+                (Some(value), ..) => found.push(value),
+                (_, Some(StyleType::Enum(ty)), _) => found.extend(
+                    (plan.type_(ty).fields.iter())
+                        .map(|id| Value::str(plan.str(plan.field(id).name))),
+                ),
+                (_, _, Some(Value::List(values))) if item.closed => {
+                    found.extend(values.iter().cloned());
+                }
+                _ => return None,
+            }
+            let added = found.len() - start;
+            scope.spend(added * std::mem::size_of::<Value>()).ok()?;
+        }
+        let present = found.into_iter().filter_map(|value| match value {
+            Value::Option(value) => value.map(|value| value.as_ref().clone()),
+            value => Some(value),
+        });
+        Some(Value::list(present.collect()))
+    }
+
     // Compare repeated conditions on the path to a possibly empty list.
     pub(super) fn arm(&self, taken: bool) -> (&str, bool) {
         match &self.negates {
@@ -359,9 +392,15 @@ fn subject(plan: &Plan, scope: &Scope, depth: u64) -> Subject {
     outer.range_reads = None;
     let code = plan.region(region).subject;
     let subject = lower_checked(&probe, code, &outer, None, &mut false, None)
-        .map(|v| Subject {
-            ty: v.selected_type(),
-            rows: v.value.filter(|v| matches!(v, Value::List(_))),
+        .map(|mut v| {
+            let ty = v.selected_type();
+            // A list that does not unfold keeps its type alone.
+            let _ = unfold(&probe, &mut v, &outer, &mut false);
+            let rows = v.value.filter(|v| matches!(v, Value::List(_)));
+            Subject {
+                ty,
+                rows: rows.or(v.items),
+            }
         })
         .unwrap_or_default();
     cache.borrow_mut().insert(region, subject.clone());

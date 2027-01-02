@@ -557,6 +557,41 @@ component App:
     }
 }
 
+/// Only the first page needs a script, for the style that its state changes.
+#[test]
+fn a_page_without_a_live_style_stays_markup_beside_one_with_it() {
+    for opacity in ["(n * 0.1)", "(n / (n * 0))"] {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  state n = 1
+  action more:
+    n = n + 1
+  view:
+    column:
+      if top(nav).name == "home":
+        button "More" press=more
+        text "Faded" opacity={opacity}
+      if top(nav).name == "about":
+        text "About"
+"#
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let result = build(&request);
+        assert_eq!(result.exit_code, 0, "{opacity}\n{:?}", result.findings);
+        let page = |file| std::fs::read_to_string(request.out.join(file)).unwrap();
+        assert!(page("index.html").contains("<script"));
+        let about = page("about/index.html");
+        assert!(
+            about.contains("About") && !about.contains("<script"),
+            "{about}"
+        );
+    }
+}
+
 /// A page without a script holds the first value, and a script without turns only what its page
 /// writes. A script with turns has to hold every binding that the app can change.
 #[test]

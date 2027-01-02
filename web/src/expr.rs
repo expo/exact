@@ -212,6 +212,8 @@ struct Entry {
     among: Option<Value>,
     /// A row or prop always has one of these values. A lookup can also miss.
     closed: bool,
+    /// What an item of this list literal can be, where the build knows every value.
+    items: Option<Value>,
     carried: bool,
     forwards: bool,
     // Static UTF-8 byte upper bound for strings and scalar number/bool proof for short path segments.

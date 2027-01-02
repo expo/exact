@@ -276,6 +276,57 @@ fn an_unnamed_check_considers_the_shipped_hosts_for_circles() {
 }
 
 #[test]
+fn an_unnamed_check_reads_a_circle_in_the_arms_that_each_shipped_host_shows() {
+    let dir = Folder::new();
+    let path = dir.join("app.contract");
+    let manifest = r#"{"app":{"id":"org.example.arms","name":"Arms"},"host":{"ios":{},"web":{}}}"#;
+    std::fs::write(dir.join("app.json"), manifest).unwrap();
+    let circle = r#"button aria-label="Close" -exact-corner-style="circle":
+          image "symbol:close""#;
+    let classed = r#"button aria-label="Close" class=Round:
+          image "symbol:close""#;
+    for (shown, ok) in [
+        (
+            r#"page.platform == "ios" || page.platform == "macos""#,
+            true,
+        ),
+        (r#"page.platform == "ios""#, true),
+        (r#"page.platform == "web""#, false),
+        (r#"page.platform != "android""#, false),
+    ] {
+        for button in [circle, classed, "Close()"] {
+            let source = format!(
+                r#"type Page = {{ platform: string }}
+style Round
+  -exact-corner-style="circle"
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if {shown}:
+        {button}
+component Close:
+  view:
+    row:
+      row:
+        {circle}
+"#
+            );
+            std::fs::write(&path, &source).unwrap();
+            let report =
+                contract::CompileSession::new().check_path_source_for_target(&path, &source, None);
+            assert_eq!(report.ok, ok, "{shown} {button}: {:?}", report.diagnostics);
+            assert!(
+                ok || (report.diagnostics.iter())
+                    .any(|d| d.error.message.contains("needs iOS or macOS")),
+                "{shown} {button}: {:?}",
+                report.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
 fn each_host_with_a_pointer_takes_pointer_down_capture() {
     let source = r#"component App:
   state pressed = false

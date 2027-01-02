@@ -799,7 +799,7 @@ impl Lowerer<'_> {
                 if crate::native::is_command(self.b.plan(), source) {
                     crate::native::check_command(
                         self.b.plan(),
-                        self.reveal_view,
+                        &self.expanded_root.view,
                         source,
                         args,
                         *span,
@@ -997,7 +997,7 @@ impl Lowerer<'_> {
                 if name.starts_with("@local/") {
                     crate::native::check_command(
                         self.b.plan(),
-                        self.reveal_view,
+                        &self.expanded_root.view,
                         name,
                         args,
                         *span,
@@ -1034,7 +1034,7 @@ impl Lowerer<'_> {
                     check_pictures(&self.root.view, std::slice::from_ref(preview), "preview")?;
                 }
                 if name == "scrollIntoView" {
-                    crate::collection::check_reveal(self.reveal_view, &args)?;
+                    crate::collection::check_reveal(&self.expanded_root.view, &args)?;
                 }
                 for arg in &args {
                     expr::compile_or_none(self, asm, *arg, scope, locals)?;

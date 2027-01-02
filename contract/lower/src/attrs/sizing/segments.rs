@@ -166,7 +166,7 @@ impl Lowerer<'_> {
         // A shared component body leaves a call here. Check the buttons at
         // each expanded call site with the props supplied by its caller.
         if Node::walk(children).any(|n| matches!(n, Node::Use { .. })) {
-            let mut expanded = Node::walk(self.reveal_view)
+            let mut expanded = Node::walk(&self.expanded_root.view)
                 .filter_map(|n| match n {
                     Node::Element {
                         span: here,

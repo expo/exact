@@ -2,7 +2,7 @@
 //! Reuse the explicit native check; a default refusal becomes a bare box.
 
 use crate::{err, ButtonSite, LowerError, Lowerer};
-use contract_syntax::{Attr, Component, Expr, Node, Span};
+use contract_syntax::{platform_view, Attr, Component, Expr, Node, Span};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{asm::Asm, Code, Opcode, Value};
@@ -262,6 +262,16 @@ impl Lowerer<'_> {
         )
     }
 
+    /// Whether `host` shows an element, which can be in an arm of `exactPage().platform`.
+    fn shows(&self, element: Span, host: &str) -> bool {
+        let holds = |view: &[Node]| {
+            Node::walk(view).any(|n| matches!(n, Node::Element { span, .. } if *span == element))
+        };
+        let platforms = &exact_plan::page::PLATFORMS;
+        let root = self.expanded_root;
+        holds(&platform_view(self.file, root, host, platforms)) || !holds(&root.view)
+    }
+
     /// Decide from authored class-then-own rows, before any grouped-list UA
     /// sheet. A sheet is not author CSS and cannot disable native appearance.
     pub(crate) fn button_appearance(
@@ -333,7 +343,10 @@ impl Lowerer<'_> {
                 let unsupported = |host: &str| !matches!(host, "ios" | "macos");
                 if !self.cx.every_arm
                     && self.cx.named_host.map_or_else(
-                        || self.cx.targets.iter().any(|t| unsupported(&t.name)),
+                        || {
+                            (self.cx.targets.iter())
+                                .any(|t| unsupported(&t.name) && self.shows(span, &t.name))
+                        },
                         unsupported,
                     )
                 {
