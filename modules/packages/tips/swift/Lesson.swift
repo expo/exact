@@ -37,11 +37,14 @@ final class ExactTipsModule: ExactModule {
 final class InlineTip: ExactTips_InlineTip {
   private let slot = TipSlot()
   private var observation: Task<Void, Never>?
+  private var retired: String?
   private var lesson: Lesson?
   private var lastSize: CGSize?
   override var view: ExactNativeView { slot }
 
   override func update(_ props: Props) {
+    guard retired != props.lesson else { return }
+    retired = nil
     let tip = Lesson(
       id: props.lesson, heading: props.heading, detail: props.detail ?? "",
       symbol: props.symbol ?? "", primary: props.primary ?? "", secondary: props.secondary ?? "")
@@ -56,7 +59,10 @@ final class InlineTip: ExactTips_InlineTip {
     }
     guard props.done != true, !tip.heading.isEmpty else {
       slot.clear()
-      if props.done == true { tip.invalidate(reason: .actionPerformed) }
+      if props.done == true {
+        retired = tip.id
+        tip.invalidate(reason: .actionPerformed)
+      }
       return
     }
     lesson = tip
@@ -69,7 +75,7 @@ final class InlineTip: ExactTips_InlineTip {
         case .pending:
           slot.clear()
         case .invalidated:
-          destroy()
+          retire(tip)
           try? emitDismissed()
           return
         @unknown default: return
@@ -80,7 +86,7 @@ final class InlineTip: ExactTips_InlineTip {
 
   func choose(_ action: String, for tip: Lesson) {
     guard lesson == tip, tip.shouldDisplay else { return }
-    destroy()
+    retire(tip)
     tip.invalidate(reason: .actionPerformed)
     if action == "primary" {
       try? emitChoosePrimary()
@@ -90,6 +96,16 @@ final class InlineTip: ExactTips_InlineTip {
   }
 
   override func destroy() {
+    stop()
+    retired = nil
+  }
+
+  private func retire(_ tip: Lesson) {
+    retired = tip.id
+    stop()
+  }
+
+  private func stop() {
     observation?.cancel()
     observation = nil
     lesson = nil

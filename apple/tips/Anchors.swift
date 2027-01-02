@@ -30,6 +30,8 @@ private struct AnchorLesson: Tip, Equatable {
   private weak var host: SessionView?
   private var offers: [UInt32: AnchorLesson] = [:]
   private var watchers: [UInt32: Task<Void, Never>] = [:]
+  private var rows: [UInt32: String] = [:]
+  private var closedOffers: Set<UInt32> = []
   private var showing: UInt32?
   #if os(macOS)
     private var panel: TipNSPopover? {
@@ -44,6 +46,7 @@ private struct AnchorLesson: Tip, Equatable {
     private var panel: TipUIPopoverViewController?
   #endif
 
+  private var watched: [ObjectIdentifier] = []
   private var attachment: TipAttachment?
   #if os(macOS)
     @objc private func moved(_ notification: Notification) {
@@ -74,10 +77,9 @@ private struct AnchorLesson: Tip, Equatable {
     guard let node = showing else { return }
     panel = nil
     showing = nil
+    // A transient close ends this presentation. TipKit records explicit dismissal.
+    closedOffers.insert(node)
     watchers.removeValue(forKey: node)?.cancel()
-    if let tip = offers.removeValue(forKey: node), tip.shouldDisplay {
-      tip.invalidate(reason: .tipClosed)
-    }
     present()
   }
 
@@ -88,6 +90,7 @@ private struct AnchorLesson: Tip, Equatable {
   static func detach(from host: SessionView) {
     guard let presenter = objc_getAssociatedObject(host, key()) as? TipPresenter else { return }
     presenter.host = nil
+    presenter.stopWatchingGeometry()
     presenter.attachment?.removeFromSuperview()
     for task in presenter.watchers.values { task.cancel() }
     presenter.watchers.removeAll()
@@ -113,13 +116,24 @@ private struct AnchorLesson: Tip, Equatable {
   }
 
   func update(_ scene: Snapshot) {
-    var rows: [UInt32: String] = [:]
-    withUnsafeMutablePointer(to: &rows) { pointer in
+    var input = (previous: rows, current: [UInt32: String]())
+    withUnsafeMutablePointer(to: &input) { pointer in
       exact_snapshot_visit_tips(scene.raw, pointer) { context, node, bytes, count in
-        context!.assumingMemoryBound(to: [UInt32: String].self).pointee[node] =
-          String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+        let cache = context!.assumingMemoryBound(
+          to: (previous: [UInt32: String], current: [UInt32: String]).self)
+        let data = UnsafeBufferPointer(start: bytes, count: count)
+        if let old = cache.pointee.previous[node], old.utf8.elementsEqual(data) {
+          cache.pointee.current[node] = old
+        } else {
+          cache.pointee.current[node] = String(decoding: data, as: UTF8.self)
+        }
       }
     }
+    if rows == input.current {
+      if !offers.isEmpty { present() }
+      return
+    }
+    rows = input.current
     var next: [UInt32: AnchorLesson] = [:]
     for (node, row) in rows {
       var bytes = row.utf8.dropFirst()
@@ -145,6 +159,7 @@ private struct AnchorLesson: Tip, Equatable {
     }
     for (node, tip) in offers where next[node] != tip {
       watchers.removeValue(forKey: node)?.cancel()
+      closedOffers.remove(node)
       if showing == node { dismiss() }
     }
     for (node, tip) in next where offers[node] != tip {
@@ -168,13 +183,16 @@ private struct AnchorLesson: Tip, Equatable {
     #if os(macOS)
       previous?.close()
     #else
-      previous?.dismiss(animated: false)
+      previous?.dismiss(animated: false) { [weak self] in self?.present() }
     #endif
   }
 
-  private func watch(_ anchor: TipView) {
-    var current: TipView? = anchor
-    while let view = current {
+  private func watch(_ views: [TipView]) {
+    let identities = views.map(ObjectIdentifier.init)
+    guard identities != watched else { return }
+    stopWatchingGeometry()
+    watched = identities
+    for view in views {
       #if os(macOS)
         for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
           NotificationCenter.default.addObserver(
@@ -188,11 +206,11 @@ private struct AnchorLesson: Tip, Equatable {
             })
         }
       #endif
-      current = view.superview
     }
   }
 
-  private func present() {
+  private func stopWatchingGeometry() {
+    watched.removeAll()
     #if os(macOS)
       for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
         NotificationCenter.default.removeObserver(self, name: name, object: nil)
@@ -200,7 +218,25 @@ private struct AnchorLesson: Tip, Equatable {
     #else
       geometry.removeAll()
     #endif
+  }
+
+  private func present() {
+    #if !os(macOS)
+      if let panel, panel.presentingViewController == nil {
+        userDismissed()
+        return
+      }
+    #endif
     guard showing == nil, let host else { return }
+    var geometryViews: [TipView] = []
+    defer { watch(geometryViews) }
+    func waitForGeometry(_ anchor: TipView) {
+      var current: TipView? = anchor
+      while let view = current {
+        geometryViews.append(view)
+        current = view.superview
+      }
+    }
     if host.window == nil && !offers.isEmpty {
       awaitWindow(host)
       return
@@ -208,7 +244,7 @@ private struct AnchorLesson: Tip, Equatable {
     attachment?.removeFromSuperview()
     attachment = nil
     guard let window = host.window else { return }
-    for node in offers.keys.sorted() {
+    for node in offers.keys.sorted() where !closedOffers.contains(node) {
       guard let tip = offers[node], tip.shouldDisplay else { continue }
       #if os(macOS)
         guard
@@ -216,7 +252,7 @@ private struct AnchorLesson: Tip, Equatable {
             ?? host.views[node], view.window === window
         else { continue }
         if view.bounds.isEmpty || view.visibleRect.isEmpty {
-          watch(view)
+          waitForGeometry(view)
           continue
         }
         let popover = TipNSPopover(tip)
@@ -238,7 +274,7 @@ private struct AnchorLesson: Tip, Equatable {
           guard !view.bounds.isEmpty,
             window.bounds.intersects(view.convert(view.bounds, to: window))
           else {
-            watch(view)
+            waitForGeometry(view)
             continue
           }
           source = view
@@ -256,8 +292,17 @@ private struct AnchorLesson: Tip, Equatable {
         }
         let popover = TipUIPopoverViewController(tip, sourceItem: source)
         popover.popoverPresentationController?.delegate = self
+        let probe = TipAttachment()
+        probe.removed = { [weak self, weak popover] in
+          Task { @MainActor in
+            guard let self, let popover, self.panel === popover else { return }
+            self.present()
+          }
+        }
+        popover.view.addSubview(probe)
         controller.present(popover, animated: true)
       #endif
+      geometryViews.removeAll()
       panel = popover
       showing = node
       return
@@ -286,8 +331,10 @@ private struct AnchorLesson: Tip, Equatable {
       if window != nil { ready?() }
     }
   #else
+    var removed: (() -> Void)?
     override func didMoveToWindow() {
       super.didMoveToWindow()
+      if window == nil { removed?() }
       if window != nil { ready?() }
     }
   #endif

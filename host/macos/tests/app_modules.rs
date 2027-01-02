@@ -478,3 +478,50 @@ fn anchored_tips() -> exact_apple_tool::Result<()> {
     )?;
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links release hosts for macOS and the iOS simulator"]
+fn anchored_tips_link() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::build;
+    let dir = tempfile::tempdir()?;
+    let app = dir.path();
+    let source = app.join("app.contract");
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.exact.tips","name":"Tips"}}"#,
+    )?;
+    fs::write(
+        &source,
+        "component App:\n  view:\n    button \"Browse\" id=\"browse\" tip=\"Browse\"\n",
+    )?;
+    let mac = exact_macos::build_app(
+        app,
+        &exact_macos::MacosBuildOptions {
+            release: true,
+            unsigned: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ios = build::build_app_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "anchored-tips",
+        &source,
+    )?;
+    for path in [mac.executable, ios.executable] {
+        let libs = std::process::Command::new("otool")
+            .arg("-L")
+            .arg(path)
+            .output()?;
+        assert!(
+            libs.status.success()
+                && String::from_utf8_lossy(&libs.stdout).contains("TipKit.framework")
+        );
+    }
+    Ok(())
+}

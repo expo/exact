@@ -41,6 +41,11 @@ struct Check {
     }
     show(lesson("complete"), done: true)
     precondition(sizes == [.zero])
+    let slot = widget.view as! TipSlot
+    slot.measured = nil
+    show(lesson("complete"), done: true)
+    show(lesson("complete"))
+    precondition(slot.measured == nil)
     let add = lesson("add")
     show(add)
     until { sizes.last?.width == 300 }
@@ -76,6 +81,8 @@ struct Check {
       let event = choice == "close" ? "dismissed" : "choose" + choice.capitalized
       precondition(events.count == 1 && events[0].contains(event))
       precondition(widget.view.subviews.isEmpty && sizes.last == .zero)
+      show(tip)
+      precondition(slot.measured == nil)
       window.setContentSize(NSSize(width: 300, height: 150))
       events.removeAll()
       widget.destroy()

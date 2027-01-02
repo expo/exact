@@ -25,7 +25,7 @@ func exact_snapshot_visit_tips(
 
 extension TipPresenter {
   fileprivate var firstLesson: AnchorLesson? { offers[0] }
-  fileprivate var stopped: Bool { watchers.isEmpty && panel == nil }
+  fileprivate var stopped: Bool { watchers.isEmpty && panel == nil && watched.isEmpty }
   fileprivate var visible: UInt32? { panel?.isShown == true ? showing : nil }
   fileprivate func closeFirst() {
     panel?.animates = false
@@ -73,10 +73,13 @@ struct CheckAnchors {
     let frame = secondButton.frame
     secondButton.frame = .zero
     presenter.closeFirst()
-    until("dismissal") {
-      if case .invalidated = browse.status { return presenter.visible == nil }
-      return false
-    }
+    until("transient close") { presenter.visible == nil }
+    syncTips(host, Snapshot(raw: [first, second]))
+    precondition(browse.shouldDisplay && presenter.visible == nil)
+    closeTips(host)
+    precondition(presenter.stopped)
+    presenter = TipPresenter.attached(to: host)
+    syncTips(host, Snapshot(raw: ["", second]))
     secondButton.frame = frame
     until("next offer") { presenter.visible == 1 }
     closeTips(host)
