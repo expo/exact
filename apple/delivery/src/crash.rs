@@ -77,7 +77,7 @@ unsafe fn give_main_thread_a_signal_stack() {
 }
 
 /// Calls only functions that are safe in a signal handler.
-unsafe extern "C" fn on_fault(signal: c_int, _: *mut libc::siginfo_t, _: *mut c_void) {
+unsafe extern "C" fn on_fault(signal: c_int, _: *mut libc::siginfo_t, context: *mut c_void) {
     let Some(fault) = FAULT.load(Ordering::Acquire).as_ref() else {
         return;
     };
@@ -90,9 +90,23 @@ unsafe extern "C" fn on_fault(signal: c_int, _: *mut libc::siginfo_t, _: *mut c_
     if let Some(index) = SIGNALS.iter().position(|caught| *caught == signal) {
         libc::sigaction(signal, &fault.previous[index], null_mut());
     }
-    // The instruction at fault runs again and faults again, so a crash report names its address.
-    // The other two signals come from a call, which does not repeat.
-    if matches!(signal, libc::SIGABRT | libc::SIGFPE) {
+    // An instruction at fault runs again and faults again, so a crash report names its address.
+    // A call like `abort` or `raise` does not repeat.
+    if comes_from_a_call(signal, context) {
         libc::raise(signal);
     }
+}
+
+/// No instruction causes `SIGABRT`. For the others the last exception of the thread tells: it was
+/// a system call (`SVC` in `ESR_EL1.EC`) when a call sent the signal.
+#[cfg(target_arch = "aarch64")]
+unsafe fn comes_from_a_call(signal: c_int, context: *mut c_void) -> bool {
+    let context = &*context.cast::<libc::ucontext_t>();
+    signal == libc::SIGABRT || (*context.uc_mcontext).__es.__esr >> 26 == 0x15
+}
+
+/// On x86 the instruction behind `SIGTRAP`, `int3`, does not repeat either.
+#[cfg(not(target_arch = "aarch64"))]
+unsafe fn comes_from_a_call(signal: c_int, _: *mut c_void) -> bool {
+    matches!(signal, libc::SIGABRT | libc::SIGFPE | libc::SIGTRAP)
 }

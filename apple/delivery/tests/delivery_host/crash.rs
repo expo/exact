@@ -29,6 +29,13 @@ public func crashingApp(_ end: Int32) {
     switch end {
     case 1: abort()
     case 2: print(overflow(0))
+    case 3: fatalError()
+    case 4: raise(SIGTRAP)
+    case 5:
+      // A crash inside `malloc` leaves the heap locked.
+      let heap = malloc_default_zone()!
+      heap.pointee.introspect.pointee.force_lock(heap)
+      abort()
     default: _exit(0)
     }
   }.start()
@@ -44,7 +51,6 @@ fn an_update_that_crashes_after_its_first_pixel_twice_is_left() {
         return unsafe { run_app(library, end.parse().unwrap()) };
     }
     let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
     let contents = tmp.path().join("Crash.app/Contents");
     let resources = contents.join("Resources");
     fs::create_dir_all(contents.join("MacOS")).unwrap();
@@ -78,51 +84,56 @@ fn an_update_that_crashes_after_its_first_pixel_twice_is_left() {
     let assets = serde_json::to_vec(&config.embedded_assets).unwrap();
     fs::write(resources.join("delivery.json"), &bootstrap).unwrap();
     fs::write(resources.join("delivery-assets.json"), &assets).unwrap();
-    let store = home.join("Library/Application Support/app.exact.crash/ExactDelivery");
-    fs::create_dir_all(&store).unwrap();
-    let (store, resources) = (store.to_str().unwrap(), resources.to_str().unwrap());
     let update = build_signed_bundle(&keys, 2, base + 100, b"update");
     let update = serde_json::to_vec(&update).unwrap();
-    unsafe {
-        let h = exact_delivery_open_bootstrap(
-            bootstrap.as_ptr(),
-            bootstrap.len(),
-            store.as_ptr(),
-            store.len(),
-            resources.as_ptr(),
-            resources.len(),
-            assets.as_ptr(),
-            assets.len(),
-            0,
-        );
-        assert!(
-            exact_delivery_apply_update(h, update.as_ptr(), update.len(), base + 101),
-            "{}",
-            last_error_string(h)
-        );
-        exact_delivery_close(h);
-    }
-
     let library = build_library(tmp.path());
-    // The third launch ends well, on the release before the update.
-    for (end, signal, release) in [
-        (1, Some(libc::SIGABRT), "update"),
-        (2, Some(libc::SIGBUS), "update"),
-        (0, None, "embedded"),
-    ] {
-        let out = Command::new(&program)
-            .args([
-                "crash::an_update_that_crashes_after_its_first_pixel_twice_is_left",
-                "--exact",
-                "--nocapture",
-            ])
-            .env(APP, format!("{end} {library}"))
-            .env("CFFIXED_USER_HOME", &home)
-            .output()
-            .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.signal(), signal, "{text}");
-        assert!(text.contains(&format!("release {release}")), "{text}");
+    let resources = resources.to_str().unwrap();
+    for [first, second, third] in [[1, 2, 0], [3, 4, 5]] {
+        let home = tmp.path().join(format!("home-{first}"));
+        let store = home.join("Library/Application Support/app.exact.crash/ExactDelivery");
+        fs::create_dir_all(&store).unwrap();
+        let store = store.to_str().unwrap();
+        unsafe {
+            let h = exact_delivery_open_bootstrap(
+                bootstrap.as_ptr(),
+                bootstrap.len(),
+                store.as_ptr(),
+                store.len(),
+                resources.as_ptr(),
+                resources.len(),
+                assets.as_ptr(),
+                assets.len(),
+                0,
+            );
+            assert!(
+                exact_delivery_apply_update(h, update.as_ptr(), update.len(), base + 101),
+                "{}",
+                last_error_string(h)
+            );
+            exact_delivery_close(h);
+        }
+        // The third launch runs the release before the update.
+        for (end, release) in [(first, "update"), (second, "update"), (third, "embedded")] {
+            let out = Command::new(&program)
+                .args([
+                    "crash::an_update_that_crashes_after_its_first_pixel_twice_is_left",
+                    "--exact",
+                    "--nocapture",
+                ])
+                .env(APP, format!("{end} {library}"))
+                .env("CFFIXED_USER_HOME", &home)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            let signal = match end {
+                0 => None,
+                1 | 5 => Some(libc::SIGABRT),
+                2 => Some(libc::SIGBUS),
+                _ => Some(libc::SIGTRAP),
+            };
+            assert_eq!(out.status.signal(), signal, "end {end}: {text}");
+            assert!(text.contains(&format!("release {release}")), "{text}");
+        }
     }
 }
 
