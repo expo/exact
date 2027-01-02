@@ -136,6 +136,10 @@ These are the system interface's own rules, from its guide to writing an app (`d
       than the frame costs what its band does. A control and a scroller
       keep, for each posed box around them, the way back to where that box was
       upright. A press or a `scroll` counts when it is inside every one.
+      The bitmap painter in `Host::stage_layers` uses each layer's own
+      origin and scale until it closes. Check every pixel against a box
+      laid out at the destination
+      (`a_translated_layer_matches_the_box_laid_out_there`).
     - Keyframes take the colour scheme of their node. A node that is not
       displayed, or is in a closed dialog, leaves the engine, so its motion
       starts afresh when it is shown, as in CSS.
