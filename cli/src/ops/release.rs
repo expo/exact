@@ -1,5 +1,4 @@
-//! Release distribution, setup, offline symbolication, and exact2 migration CLI handlers
-//! (`LLP 1209.002` D1–D3, `LLP 1209.004` D1–D2, `LLP 1209.008` D1/D4).
+//! Release, symbolication and migration (LLPs 1209.002, 1209.004 and 1209.008).
 
 #[cfg(windows)]
 use exact_android_tool::windows_host as android;
@@ -100,10 +99,18 @@ pub(super) fn split_pack_help(sdk: SdkTarget) -> String {
     format!("Run `exact update` in the app directory or build a current pack from the root of an Exact checkout.\ncargo run --locked --release -p exact-apple-tool -- {command} ../{dir}")
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum HostBasis {
+    Default,
+    Toolchain,
+    Explicit,
+}
+
 fn load_host_metadata_for_plan(
     request: &Request,
     sdk: SdkTarget,
-) -> Result<(HostPackManifest, Option<HostPartPin>), String> {
+) -> Result<(HostPackManifest, Option<HostPartPin>, HostBasis), String> {
     if let Some(dir) = request.string("host-pack") {
         if request.flag("plan") {
             let (root, commit, pin) = resolve_host_pack_for_stamp(request, sdk)?;
@@ -111,14 +118,14 @@ fn load_host_metadata_for_plan(
             let host = HostPackManifest::load_and_verify(&root, commit.as_deref(), unpinned, sdk)
                 .map_err(|e| e.to_string())?;
             host.stage_resources(None).map_err(|e| e.to_string())?;
-            return Ok((host.manifest, pin));
+            return Ok((host.manifest, pin, HostBasis::Explicit));
         }
         let path = request.cwd.join(dir).join(HOST_MANIFEST_REL_PATH);
         let manifest = HostPackManifest::load_metadata_only(&path).map_err(|e| e.to_string())?;
-        return Ok((manifest, None));
+        return Ok((manifest, None, HostBasis::Explicit));
     }
     let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT").map(PathBuf::from) else {
-        return Ok((HostPackManifest::default_for(sdk), None));
+        return Ok((HostPackManifest::default_for(sdk), None, HostBasis::Default));
     };
     let core = exact_toolchain::manifest(&root).map_err(|e| e.to_string())?;
     let part = sdk.part_name();
@@ -131,10 +138,10 @@ fn load_host_metadata_for_plan(
     for path in [Some(embedded), cached].into_iter().flatten() {
         if path.is_file() {
             let m = HostPackManifest::load_metadata_only(&path).map_err(|e| e.to_string())?;
-            return Ok((m, pin));
+            return Ok((m, pin, HostBasis::Toolchain));
         }
     }
-    Ok((HostPackManifest::default_for(sdk), pin))
+    Ok((HostPackManifest::default_for(sdk), pin, HostBasis::Default))
 }
 
 fn resolve_host_pack_for_stamp(
@@ -340,7 +347,7 @@ fn build_ios(
         sdk,
         host_target,
         host_env: env,
-        development_host: dev_pack.as_ref().map(|(manifest, pin)| DevelopmentHost {
+        development_host: dev_pack.as_ref().map(|(manifest, pin, _)| DevelopmentHost {
             manifest,
             part_pin: pin.as_ref(),
         }),
@@ -387,9 +394,7 @@ fn build_ios(
         let prefix = format!("build ios --plan ({flavor}, {sdk})");
         let host = classification.host.as_ref();
         let mut summary = if module_link {
-            format!(
-                "build ios --plan ({sdk}): link the app with the installed module SDK and Xcode"
-            )
+            format!("build ios --plan ({sdk}): linking the app requires the module SDK and Xcode")
         } else if let Some(host) = host.filter(|_| classification.stampable) {
             format!("{prefix}: stampable onto {}", host.host_id)
         } else {
@@ -423,6 +428,14 @@ fn build_ios(
             }),
             summary,
         );
+        if let Some((_, _, basis)) = dev_pack.filter(|_| classification.stampable || module_link) {
+            outcome.result["host"]["basis"] = json!(basis);
+            outcome.text.push_str(match basis {
+                HostBasis::Default => "\nUsing default host capabilities. No host pack was checked. Pass --host-pack <dir> to check one.",
+                HostBasis::Toolchain => "\nUsing toolchain metadata. No host pack was checked.",
+                HostBasis::Explicit => "\nChecked the template in the supplied host pack.",
+            });
+        }
         if let Some(rows) = requirements {
             outcome.result["bundle_requirements"] = rows;
         }
@@ -478,7 +491,11 @@ fn build_ios(
         match resolve_host_pack_for_stamp(request, sdk) {
             Ok(v) => v,
             Err(mut e) if source_simulator => {
-                e.push_str(". In a source clone, use `exact dev ios` for the Simulator");
+                e.push_str(
+                    ". To build just this app from a clone, see the standalone `core` example in \
+                     docs/site/pages/platforms/ios.md#build-the-app. \
+                     To run the app in the Simulator, use `exact dev ios`.",
+                );
                 let fix = "Build and open the app in the Simulator";
                 return refuse(e, fix, &["exact", "dev", "ios"]);
             }
@@ -779,7 +796,8 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
         && (contract::Manifest::needs_standalone_build(&manifest, host_str, release)
             || host_str == "ios"
                 && (!request.strings("extension-product").is_empty()
-                    || exact_apple_tool::build::app_code::file(&request.cwd).is_some()
+                    || exact_library_build::file(&request.cwd, exact_library_build::Host::Ios)
+                        .is_some()
                     || !release && exact_apple_tool::build::keeps_secrets(&request.cwd)
                     || manifest
                         .as_ref()
@@ -1187,7 +1205,7 @@ fn build_mobile(
     let resolve = if plan { !cfg!(windows) } else { mode.is_ok() };
     if !local_apk {
         let missing = match (platform, profile) {
-            (ReleasePlatform::Ios, DistributionProfile::AppStore) => "Supply a prepared device archive from a Mac with --store-input and its approved digest with --expect.",
+            (ReleasePlatform::Ios, DistributionProfile::AppStore) => "Supply the Mac worker's output directory, including the prepared device archive, with --store-input and the independently approved digest with --expect. See toolchain/guides/store.md#prepare-an-app-store-input.",
             (ReleasePlatform::Ios, DistributionProfile::AppDrop) => "An iOS release requires a per-app catalogue link. Check preview support with exact build ios --profile app-drop --plan --json. If a native binary is required, follow the ios-payload and appdrop steps in toolchain/guides/store.md on a Mac.",
             (ReleasePlatform::Ios, _) => "Building an iOS release from source for this profile requires a per-app catalogue link on macOS with Xcode.",
             (_, DistributionProfile::Play) => "Supply a Play module with --store-input and --expect.",
