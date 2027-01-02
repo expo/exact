@@ -429,14 +429,14 @@ fn an_app_with_packages_links_the_player_only_if_it_moves_something() {
     let read = |root: &Path, file: &str| fs::read_to_string(root.join(file)).unwrap();
     let account = read(&notes, "app.contract").replacen(
         "  action add:",
-        "  action share:\n    copyText(\"Tea\")\n  action add:",
+        "  action add:\n    copyText(\"Tea\")",
         1,
     );
     let alone = "component App:\n  action share:\n    copyText(\"Tea\")\n  view:\n    column gap=8:\n      button \"Share\" press=share\n";
     let own = read(&fixture, "app.json");
     let clipboard = r#"{"app":{"id":"org.example.tea","name":"Tea"}}"#;
     let fade = " opacity=0.5 transition=\"opacity 1s\"";
-    let swipe = " gesture=\"swipe(left, knee=56, commit=110)\" swipeleft=share";
+    let swipe = " gesture=\"swipe(left, knee=56, commit=110)\" swipeleft=ACTION";
     for (source, manifest, takes_gestures) in [
         (alone.to_owned(), clipboard.to_owned(), true),
         (read(&fixture, "app.contract"), own, false),
@@ -449,12 +449,8 @@ fn an_app_with_packages_links_the_player_only_if_it_moves_something() {
         fs::write(root.join("app.json"), manifest.to_string()).unwrap();
         let (head, view) = source.split_once("  view:\n").unwrap();
         let build = |moves: &str| {
-            let action = match head.contains("  action share:") {
-                true => "",
-                false => "  action share:\n    copyText(\"Tea\")\n",
-            };
             let view = view.replacen("column gap=8:", &format!("column gap=8{moves}:"), 1);
-            let source = format!("{head}{action}  view:\n{view}");
+            let source = format!("{head}  view:\n{view}");
             fs::write(root.join("app.contract"), source).unwrap();
             linux::compile(root, false, None).map(|(app, plan, _)| {
                 assert_eq!(app.provider(&plan), api::Provider::Providers);
@@ -465,9 +461,9 @@ fn an_app_with_packages_links_the_player_only_if_it_moves_something() {
         assert_eq!(build(""), Ok(false));
         assert_eq!(build(fade), Ok(true));
         match takes_gestures {
-            true => assert_eq!(build(swipe), Ok(true)),
+            true => assert_eq!(build(&swipe.replace("ACTION", "share")), Ok(true)),
             false => {
-                let refused = build(swipe).unwrap_err();
+                let refused = build(&swipe.replace("ACTION", "add")).unwrap_err();
                 assert!(refused.contains("takes no gesture"), "{refused}");
             }
         }
