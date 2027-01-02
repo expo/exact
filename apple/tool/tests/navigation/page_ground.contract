@@ -2,9 +2,12 @@ routes nav:
   home "/":
     detail "/detail"
     short "/short"
+    card "/card"
 component App:
   action detail:
     nav = push(nav, "/detail")
+  action card:
+    nav = push(nav, "/card")
   action short:
     nav = push(nav, "/short")
   view:
@@ -18,13 +21,28 @@ component App:
               text "Show detail"
             button press=short width=140 height=44:
               text "Show short"
+            button press=card width=140 height=44:
+              text "Show card"
         elif e.name == "detail":
-          column position="absolute" inset=0 navigationKey=`${e.id}` background-color="#101018":
+          column position="absolute" inset=0 navigationKey=`${e.id}`:
             header:
               text "Detail" role="heading" aria-level=2
-            text "Detail screen" color="#ffffff"
+            Paper()
+            row role="toolbar" toolbarPlacement="bottom":
+              button "Card" press=card
+        elif e.name == "card":
+          column position="absolute" inset=0 navigationKey=`${e.id}`:
+            header:
+              text "Card" role="heading" aria-level=2
+            column height=160 margin=20 background-color="#1aab71":
+              text "Inset card"
         else:
           column position="absolute" top=0 left=0 right=0 height=200 navigationKey=`${e.id}` background-color="#1aab71":
             header:
               text "Short" role="heading" aria-level=2
             text "Short screen"
+
+component Paper:
+  view:
+    column width="100%" height="100%" background-color="#101018":
+      text "Detail screen" color="#ffffff"

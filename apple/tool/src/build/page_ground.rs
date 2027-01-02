@@ -39,10 +39,10 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
         );
         out.when(
             hooks.page_grounds,
-            r"  // The component of an empty split pane is the child of its page.
+            r"  // A direct child can supply the surface of its page.
   var id = id
   if host.entryByNode[id] == nil, let page = (host.snapshot?.parent(id)).flatMap(UInt32.init(exactly:)),
-    let entry = host.entryByNode[page], entry.visit >> 63 == 1
+    let entry = host.entryByNode[page], entry.visit >> 63 == 1 || entry.modal_group == 0
   {
     id = page
   }
@@ -126,6 +126,39 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
 }}"
         );
     }
+    let safe_area = super::swift(
+        hooks.page_grounds,
+        r"  if entry.modal_group == 0, let content = host.controllers[entry.visit]?.viewIfLoaded {
+    let safe = area.intersection(content.safeAreaLayoutGuide.layoutFrame)
+    if !safe.isEmpty { area = safe }
+  }
+",
+        "",
+    );
+    let child = super::swift(
+        hooks.page_grounds,
+        r"  guard entry.modal_group == 0, entry.visit >> 63 == 0, !area.isEmpty,
+    placed.1.insetBy(dx: -0.5, dy: -0.5).contains(area),
+    let scene = host.snapshot
+  else { return nil }
+  if let paint, paint.isHidden || paint.opacity < 1 || paint.mask != nil || paint.cornerRadius != 0 {
+    return nil
+  }
+  // Bar items can be siblings of the surface. Count only boxes covering the content.
+  let local = area.offsetBy(dx: -placed.1.minX, dy: -placed.1.minY)
+  var surface: (UInt32, CGRect)?
+  for child in scene.children(id) {
+    guard let box = scene.node(child)?.frame,
+      box.insetBy(dx: -0.5, dy: -0.5).contains(local)
+    else { continue }
+    if surface != nil { return nil }
+    surface = (child, box)
+  }
+  guard let (child, box) = surface, !translucent(child) else { return nil }
+  let traits = (host.views[id] ?? placed.0).traitCollection
+  return pageGround(box, layer(child), traits, in: local)",
+        "  return nil",
+    );
     let _ = writeln!(
         out,
         r#"@MainActor func routeGround(_ host: SessionView, _ id: UInt32) -> UIColor? {{
@@ -133,8 +166,6 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
 {glass}  // An empty split pane paints nothing itself.
   let id = entry.visit >> 63 == 1 ? host.snapshot?.children(id).first ?? id : id
   guard let placed = host.placement(id) else {{ return nil }}
-  let effect: ExactSceneEffect? = host.snapshot?.row(id, .effect)
-  if let effect, effect.opacity < 1 {{ return nil }}
   var area = host.entryContent(entry)
   if entry.modal_group != 0 && entry.presentation != ScenePresentation.fullscreen.rawValue {{
     // A sheet can be taller than its page, which starts below its bar in a covered window too.
@@ -143,8 +174,18 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
   }} else if area.isEmpty, let outlet = host.snapshot?.node(entry.outlet)?.frame {{
     area.size = outlet.size
   }}
-  let paint = host.{paint} ?? host.views[id]?.layer ?? comingPaint(host, id)
-  return pageGround(placed.1, paint, {traits}, in: area)
+{safe_area}  func layer(_ id: UInt32) -> CALayer? {{
+    let paint = host.{paint} ?? host.views[id]?.layer ?? comingPaint(host, id)
+    return paint
+  }}
+  func translucent(_ id: UInt32) -> Bool {{
+    let effect: ExactSceneEffect? = host.snapshot?.row(id, .effect)
+    return (effect?.opacity ?? 1) < 1
+  }}
+  guard !translucent(id) else {{ return nil }}
+  let paint = layer(id)
+  if let fill = pageGround(placed.1, paint, {traits}, in: area) {{ return fill }}
+{child}
 }}
 /// The paint of a page that has no box yet. UIKit reads the colour of its title as it attaches it.
 @MainActor private func comingPaint(_ host: SessionView, _ id: UInt32) -> CALayer? {{

@@ -644,8 +644,11 @@ fn textarea_hooks_are_absent_by_default_and_selected_only_for_textarea_plans_124
 fn a_page_continues_its_colour_only_in_an_app_that_paints_one() {
     let source = "routes nav:\n  home \"/\"\ncomponent App:\n  view:\n    main width=\"100%\" height=\"100%\" background-color=\"#168acd\" navigationBack=\"back\":\n      for e in stack(nav) key=e.id:\n        column navigationKey=`${e.id}` width=\"100%\":\n          text \"Home\"\n";
     let painted = source.replace("column ", "column background-color=\"#be296d\" ");
+    let wrapped = source.replace("text \"Home\"", "Paper()")
+        + "component Paper:\n  view:\n    column width=\"100%\" height=\"100%\" background-color=\"-exact-grouped-background\":\n      text \"Home\"\n";
     for (source, development, wanted) in [
         (source, false, false),
+        (&wrapped, false, true),
         (&painted, false, true),
         (source, true, true),
     ] {

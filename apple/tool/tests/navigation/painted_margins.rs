@@ -165,6 +165,7 @@ fn a_page_fill_reaches_its_own_margins(
                 HOME,
             ),
             (vec![json!({"press":"Show short"})], rest),
+            (vec![json!({"press":"Show card"})], rest),
         ] {
             let record = walk(device, &product, "/", &steps, "")?;
             assert_eq!(last(&record)["refusal"], "");
@@ -199,7 +200,7 @@ fn a_page_fill_reaches_its_own_margins(
                 }
             }
             for (point, color) in points.iter().zip(samples(&record, &points)) {
-                // The short page covers the middle of the screen only in part.
+                // The short page and the card can colour part of the middle.
                 let middle = point[1] > 200. && point[1] < 700.;
                 if !near(color, wanted) && !(wanted == rest && middle) {
                     failures.push(format!(
