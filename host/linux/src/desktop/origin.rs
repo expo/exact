@@ -18,7 +18,7 @@ use exact_engine_api::{
     Acknowledgement, Engine, Event, FieldAction, ScrollMotion, ShownIdentity, ShownInputs, Verdict,
 };
 use exact_engine_origin::{Collecting, CollectionCapability, CollectionLinks, Origin};
-use exact_origin_start::{CloseProgress, Collection, ProductLinks, Progress, Started};
+use exact_origin_start::{Collection, ProductLinks, Progress, Started};
 use exact_origin_state::{
     time::{launching_with, WallPoll},
     Draws,
@@ -30,6 +30,7 @@ use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+mod close;
 #[cfg(feature = "commands")]
 pub(super) mod links;
 mod local;
@@ -39,6 +40,9 @@ mod scrolls;
 #[cfg(feature = "collection-windows")]
 pub(super) mod several;
 pub(super) mod startup;
+#[cfg(feature = "collection-windows")]
+use close::closed;
+pub(super) use close::drain;
 pub(super) use local::open_collecting;
 use local::Local;
 
@@ -84,16 +88,21 @@ pub fn run_product<const MOTION: bool>(commands: bool) -> Result<(), String> {
 }
 
 #[cfg(feature = "script")]
-pub fn run_script_product<S: crate::worker::Requests + Default>() -> Result<(), String> {
-    let provider = match S::HTTP {
-        true => api::Provider::OriginScriptHttp,
-        false => api::Provider::OriginScript,
+pub fn run_script_product<const MOTION: bool, S: crate::worker::Requests + Default>(
+) -> Result<(), String> {
+    let window = match S::HTTP {
+        true => api::MotionWindow::OriginScriptHttp,
+        false => api::MotionWindow::OriginScript,
     };
-    let read = |bytes: &[u8]| match S::HTTP {
-        true => admitted(api::origin::decode_sending(bytes)?, provider),
-        false => decode(bytes, provider),
+    let provider = window.presenter(MOTION);
+    let read = |bytes: &[u8]| {
+        let opened = match S::HTTP {
+            true => api::origin::decode_sending::<MOTION>(bytes)?,
+            false => api::origin::decode_script::<MOTION>(bytes)?,
+        };
+        admitted(opened, provider)
     };
-    run_presenter::<false>(provider, true, read, script::connect::<S>)
+    run_presenter::<MOTION>(provider, true, read, script::connect::<S>)
 }
 
 pub(super) fn run_presenter<const MOTION: bool>(
@@ -125,9 +134,31 @@ pub(super) fn run_presenter<const MOTION: bool>(
     let Some(entry) = entry.first(plan.plan(), dev)? else {
         return Ok(());
     };
-    let catalogue = vector::decode(&app)?;
     #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     let calls = connect(&mut app);
+    present::<MOTION>(
+        app,
+        plan,
+        entry,
+        dev,
+        commands,
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+        calls,
+    )
+}
+
+/// The windows of an opened app.
+pub(super) fn present<const MOTION: bool>(
+    app: api::App,
+    plan: exact_plan::collection::CollectionPlan,
+    entry: LaunchUrl,
+    dev: bool,
+    commands: bool,
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))] calls: Option<
+        script::Connections,
+    >,
+) -> Result<(), String> {
+    let catalogue = vector::decode(&app)?;
     #[cfg(feature = "collection-windows")]
     if api::opens_windows(plan.plan()) {
         return several::run::<MOTION>(
@@ -143,10 +174,11 @@ pub(super) fn run_presenter<const MOTION: bool>(
     }
     let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
     #[cfg(feature = "wayland-desktop")]
-    if !commands && provider == api::Provider::Origin && direct::forced() {
+    if !commands && app.provider(plan.plan()) == api::Provider::Origin && direct::forced() {
         options.prepare_direct(plan.plan(), &app.id);
     }
     options.entry = entry;
+    options = options.returning(plan.plan(), || data_dir(&app));
     options.hint_delays = app.hint_delays;
     if MOTION {
         options.play(plan.plan());
@@ -176,15 +208,13 @@ type Opened = (api::App, exact_plan::collection::CollectionPlan);
 
 pub(super) fn decode(bytes: &[u8], provider: api::Provider) -> Result<Opened, String> {
     let opened = match provider {
-        #[cfg(feature = "script")]
-        api::Provider::OriginScript => api::origin::decode_script(bytes)?,
         api::Provider::MotionWindow(_) => api::origin::decode_moving(bytes)?,
         _ => api::origin::decode(bytes)?,
     };
     admitted(opened, provider)
 }
 
-fn admitted((app, plan): Opened, provider: api::Provider) -> Result<Opened, String> {
+pub(super) fn admitted((app, plan): Opened, provider: api::Provider) -> Result<Opened, String> {
     if app.provider(plan.plan()) != provider {
         return Err("wrong Linux collection presenter".into());
     }
@@ -313,6 +343,10 @@ fn serve<const MOTION: bool, D: Store>(
     }
     #[cfg(feature = "collection-windows")]
     if let Some(action) = asked {
+        // That page goes before what the window had.
+        if let Some(record) = &mut channels.record {
+            record.take();
+        }
         host.input(action)?;
     }
     host.follow_hours(channels.seen.system.hours)?;
@@ -410,6 +444,11 @@ struct Device<D> {
 }
 
 impl<D: Store> Backend for Device<D> {
+    fn reopen(&mut self, record: &[u8]) -> Result<(), String> {
+        self.view.reopen(&mut self.session.engine.0, record);
+        self.settle()
+    }
+
     fn surface(&self) -> Surface<'_> {
         self.view.surface(&self.session.engine.0, self.size)
     }
@@ -648,43 +687,6 @@ fn turn(session: &mut Started<Local, impl Store>) {
     session.post_released();
 }
 
-pub(super) fn drain<
-    E: Collection,
-    D: exact_origin_start::Door<E::Capability> + exact_origin_start::AsyncClose,
->(
-    mut closing: exact_origin_start::Closing<E, D>,
-    events: &Receiver<Action>,
-) -> Result<(), String> {
-    let deadline = Instant::now() + LIMIT;
-    loop {
-        closing = match closing.pump() {
-            CloseProgress::Closing(next) => next,
-            CloseProgress::Closed(outcome) => {
-                return closed(
-                    outcome.unsaved,
-                    outcome.unconfirmed,
-                    outcome.store_close.is_some(),
-                );
-            }
-        };
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() || events.recv_timeout(remaining).is_err() {
-            return Err("Closing timed out. Reopen the app and check your changes.".into());
-        }
-    }
-}
-
-/// What the user reads of a collection that closed.
-fn closed(unsaved: usize, unconfirmed: usize, failed: bool) -> Result<(), String> {
-    if unsaved > 0 || unconfirmed > 0 {
-        Err(format!("Some edits may be missing ({unsaved} unsaved, {unconfirmed} unconfirmed). Reopen the app and check your changes."))
-    } else if failed {
-        Err("Could not close the collection. Reopen the app to recover it.".into())
-    } else {
-        Ok(())
-    }
-}
-
 /// Whether the shown input for `node` was accepted in a turn since `from`.
 #[cfg(feature = "context-menus")]
 fn accepted(engine: &Collecting, node: u32, from: u64) -> bool {
@@ -756,22 +758,36 @@ impl Display {
         }
     }
 
+    /// The engine publishes its next page once the last one that the view took is over.
+    fn acknowledge(&mut self, engine: &mut Collecting) -> Option<Acknowledgement> {
+        let shown = Acknowledgement {
+            session: self.scene.header.session,
+            generation: self.scene.header.generation,
+            revision: self.revision.take()?,
+        };
+        engine.acknowledge(shown);
+        Some(shown)
+    }
+
+    /// Put what `record` has in the page before a frame shows it. The caller settles after it.
+    pub(super) fn reopen(&mut self, engine: &mut Collecting, record: &[u8]) {
+        self.acknowledge(engine);
+        let before = engine.next_turn_index();
+        if let Err(why) = engine.engine_mut().restore_nav_snapshot(record) {
+            crate::returns::refused(&why);
+        }
+        engine.settle(before);
+    }
+
     pub(super) fn present(&mut self, engine: &mut Collecting, painted: Painted) {
         self.presented = Some(painted);
         self.held = false;
-        if let Some(revision) = self.revision.take() {
-            let shown = Acknowledgement {
-                session: self.scene.header.session,
-                generation: self.scene.header.generation,
-                revision,
-            };
-            engine.acknowledge(shown);
-            // A command on something that this scene was the first to show.
-            #[cfg(feature = "commands")]
-            {
-                let commands = engine.take_host_commands(Some(shown));
-                self.obey(engine.engine(), commands);
-            }
+        let _shown = self.acknowledge(engine);
+        // A command on something that this scene was the first to show.
+        #[cfg(feature = "commands")]
+        if let Some(shown) = _shown {
+            let commands = engine.take_host_commands(Some(shown));
+            self.obey(engine.engine(), commands);
         }
     }
     /// Read the status items of the applied revision.
