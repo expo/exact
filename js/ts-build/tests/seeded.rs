@@ -480,6 +480,7 @@ fn seeded_a_tool_that_cannot_start_is_no_fault_of_the_app() {
         "app.ts",
         [("app.ts", &b"export {}"[..])],
         None,
+        None,
     );
     for (error, tool) in [
         (build(false), checker),

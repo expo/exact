@@ -55,7 +55,8 @@ mod versions;
 pub use drivers::*;
 pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,
-    driver_block_with_inline, with_run_fragments, Divide, LabelBreaks, DIVIDES_WORDS,
+    driver_all_with_line_feed, driver_block_with_inline, with_run_fragments, Divide, LabelBreaks,
+    DIVIDES_WORDS,
 };
 use job::DriverJob;
 #[cfg(test)]

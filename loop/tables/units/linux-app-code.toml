@@ -1,0 +1,9 @@
+check = "cargo test --locked -p exact-linux --features app-code-http,app-code-direct --test app_code -- --include-ignored"
+
+gate = false
+platform = "linux"
+package = "exact-linux"
+paths = ["app-library", "host/linux", "modules/schema"]
+requires = ["pkg-config --atleast-version=4.14 gtk4"]
+
+reason = "Run app.rs, app.c and the library of the process module in a session of the Linux host, as a release builds them. The library tests of the host compile no app code."

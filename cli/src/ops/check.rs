@@ -349,10 +349,7 @@ fn explain_shapes(request: &Request, target: &str, out: &mut Outcome) {
 
 /// The hosts that a check of the app at `path` without a host left out, and the command for one.
 fn unchecked(path: &Path) -> Option<Next> {
-    if path.file_name()? != "app.contract" {
-        return None;
-    }
-    let checked = hosts(&contract::Manifest::read(path.parent()?).ok()?);
+    let checked = named_hosts(path)?;
     let left = HOSTS.into_iter().filter(|host| !checked.contains(host));
     let left: Vec<_> = left.collect();
     let next = left.iter().find(|host| **host == "web").or(left.first())?;
@@ -369,6 +366,12 @@ fn unchecked(path: &Path) -> Option<Next> {
 const CHECK_TOO: &str =
     "To include one in `exact check`, name it in app.json, as in `\"host\": {\"web\": {}}`.";
 const HOSTS: [&str; 7] = ["ios", "macos", "android", "web", "linux", "windows", "tvos"];
+
+/// The hosts that a check of the app at `path` without a host includes.
+fn named_hosts(path: &Path) -> Option<Vec<&'static str>> {
+    let app = path.file_name()? == "app.contract";
+    app.then(|| Some(hosts(&contract::Manifest::read(path.parent()?).ok()?)))?
+}
 
 /// The hosts that a check without a host includes.
 pub(super) fn hosts(manifest: &contract::Manifest) -> Vec<&'static str> {
@@ -396,10 +399,7 @@ pub(super) fn configured(
     only: Option<&str>,
 ) -> Option<Outcome> {
     let path = request.cwd.join(target);
-    if path.file_name()? != "app.contract" {
-        return None;
-    }
-    let mut hosts = hosts(&contract::Manifest::read(path.parent()?).ok()?);
+    let mut hosts = named_hosts(&path)?;
     hosts.retain(|&host| only.is_none_or(|only| only == host));
     if hosts.is_empty() {
         return None;

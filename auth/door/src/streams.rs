@@ -132,6 +132,19 @@ pub(crate) enum Delivery {
 impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: crate::Windows>
     AccountDoor<'_, B, D, W>
 {
+    /// Samples still waiting for the login lease on this reader alone.
+    #[cfg(feature = "account-modules")]
+    pub fn pending_module_samples(&self, cap: &DoorCapability) -> usize {
+        self.replies
+            .iter()
+            .filter(|(queued, step)| {
+                matches!(step, Delivery::Module(..))
+                    && queued.generation == cap.generation
+                    && AccountEngine::info(&queued.inner) == AccountEngine::info(&cap.inner)
+            })
+            .count()
+    }
+
     pub(crate) fn deliver_step(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
         // A lease can become available between samples, before the scheduled pump.
         if cfg!(any(

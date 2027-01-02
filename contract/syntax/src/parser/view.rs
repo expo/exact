@@ -484,10 +484,16 @@ impl Parser<'_> {
 }
 
 /// LLP 1116.017 D1: HTML's heading elements are headings, the level in the
-/// name; every host then sees the one form, `text role="heading"`. Apart from
+/// name; every host then sees the one form, `text role="heading"`, or a
+/// `column` with that role around a `link`, which no text holds. Apart from
 /// `node_element`, whose frame every nested view node costs.
 #[inline(never)]
-pub(super) fn heading_tag(word: String, span: Span, attrs: &mut Vec<Attr>) -> R<String> {
+pub(super) fn heading_tag(
+    word: String,
+    span: Span,
+    attrs: &mut Vec<Attr>,
+    children: &[Node],
+) -> R<String> {
     let level = match word.as_str() {
         "h1" => 1.0,
         "h2" => 2.0,
@@ -521,7 +527,8 @@ pub(super) fn heading_tag(word: String, span: Span, attrs: &mut Vec<Attr>) -> R<
             written: true,
         });
     }
-    Ok("text".into())
+    let link = matches!(children, [Node::Element { tag, .. }] if tag == "link");
+    Ok(if link { "column" } else { "text" }.into())
 }
 
 fn check_outlet(head: &ElementHead, children: &[Node]) -> R<()> {
