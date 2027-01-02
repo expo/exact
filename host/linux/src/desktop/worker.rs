@@ -87,7 +87,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
 pub(super) async fn run<const MOTION: bool, B: Backend>(
     mut host: B,
     mut interactions: Interactions,
-    catalogue: vector::Catalogue,
+    #[cfg_attr(not(feature = "signed-live"), expect(unused_mut))] mut catalogue: vector::Catalogue,
     images: impl Into<raster::Opening>,
     symbol_size: f32,
     origin: Instant,
@@ -138,7 +138,8 @@ pub(super) async fn run<const MOTION: bool, B: Backend>(
     let mut detailed = None;
     let mut grouped = None;
     let mut keyed = None;
-    let symbols = vector::symbols(&images.inputs)?;
+    #[cfg_attr(not(feature = "signed-live"), expect(unused_mut))]
+    let mut symbols = vector::symbols(&images.inputs)?;
     let ends = input.clone();
     let mut cache = raster::Cache::new(images, input);
     #[cfg(feature = "uniform")]
@@ -427,6 +428,15 @@ pub(super) async fn run<const MOTION: bool, B: Backend>(
                     _ => {}
                 }
                 if step == Step::Replace {
+                    let none = cache.empty() && catalogue.is_empty() && symbols.is_empty();
+                    let art = host.take_art();
+                    if let Some(art) = art.filter(|art| !none || !art.empty()) {
+                        symbols = vector::symbols(&art.images)?;
+                        catalogue = art.drawings;
+                        cache.replace(art.images);
+                        #[cfg(feature = "uniform")]
+                        painter.replace(&catalogue, &symbols);
+                    }
                     design = None;
                     // An update can bring the first read of the orientation.
                     let now = host.surface().engine.viewport_sample().preferences;
