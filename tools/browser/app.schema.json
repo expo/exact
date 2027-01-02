@@ -1264,7 +1264,7 @@
                 "pattern": "^(?!exact\\.presence\\.)(?!\\.+(?![\\s\\S]))[a-z0-9._-]{1,64}(?![\\s\\S])",
                 "x-hint": "use a valid secret.keep name of 1–64 lowercase letters, digits, dots, underscores or hyphens"
               },
-              "description": "`secret.keep` names of app.ts, without a presence policy, that the phone shares with the watch (LLP 1126.002 D8). Builds refuse it until the phone can send them."
+              "description": "Each string must name a secret that app.ts keeps without a presence policy. iPhone builds refuse this list until the phone can send secrets."
             }
           },
           "description": "Persisted states and kept secrets exchanged by the iPhone and watch apps."

@@ -15,7 +15,7 @@ impl Selected {
         }
         self.watch = manifest.watch()?;
         reject_if!(self.watch.as_ref().is_some_and(|entry| !entry.secrets.is_empty()) =>
-            "The phone cannot send watch.sync.secrets to the watch yet (LLP 1126.002 §4 stage 3). Remove watch.sync.secrets from app.json to build.");
+            "{}", contract::Manifest::WATCH_SECRETS_UNAVAILABLE);
         let Some(entry) = self.watch.as_ref().filter(|entry| entry.syncs()) else {
             return Ok(());
         };

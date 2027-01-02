@@ -195,10 +195,13 @@ pub(super) fn admit(
             )
             .map_err(|why| Failure::finding(why, &fix))?;
         }
-        if let Some(entry) = manifest.watch().map_err(Failure::check)?.filter(|e| !e.secrets.is_empty()) {
-            let kept = app_bytecode.as_deref().map(exact_js_ibex::secret_grants).transpose();
+        if let Some(names) = manifest.watch_secrets().map_err(Failure::check)? {
+            let kept = app_bytecode
+                .as_deref()
+                .map(exact_js_ibex::secret_grants)
+                .transpose();
             let kept = kept.map_err(|why| Failure::check(format!("app.ts grants: {why:?}")))?;
-            contract::Manifest::admit_watch_secrets(&entry.secrets, &kept.unwrap_or_default())
+            contract::Manifest::admit_watch_secrets(&names, &kept.unwrap_or_default())
                 .map_err(|why| Failure::finding(why, &fix))?;
         }
         if let Some(account) = origin.as_mut().filter(|o| o.account_sources) {

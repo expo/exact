@@ -565,6 +565,10 @@ impl Bundles {
             info.insert(widget, widgets::extension_info(widget_opts, simulator));
         }
         if let Some(entry) = manifest.watch()? {
+            if !entry.secrets.is_empty() {
+                let lines = self.bytecode_grants.as_deref().unwrap_or_default();
+                contract::Manifest::admit_watch_secrets(&entry.secrets, lines)?;
+            }
             let key = manifest.watch_bundle_id(id);
             let e = signing
                 .get_mut(&key)

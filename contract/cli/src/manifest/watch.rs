@@ -10,10 +10,11 @@ use std::collections::BTreeSet;
 /// The names under `watch.sync.secrets`: kept-secret names, each once.
 fn sync_secrets(names: &Value) -> Result<Vec<String>, String> {
     let error = "watch.sync.secrets must list kept-secret names, each once";
-    let mut secrets: Vec<String> = Vec::new();
+    let mut secrets = Vec::new();
+    let mut seen = BTreeSet::new();
     for name in names.as_array().filter(|v| !v.is_empty()).ok_or(error)? {
         let name = name.as_str().filter(|n| valid_secret(n)).ok_or(error)?;
-        if secrets.iter().any(|seen| seen == name) {
+        if !seen.insert(name) {
             return Err(error.into());
         }
         secrets.push(name.to_owned());
@@ -160,11 +161,25 @@ impl Manifest {
         }))
     }
 
-    /// Hold `watch.sync.secrets` to the grants that `app.ts` carries, as `secret.keep` lines: the
-    /// phone shares only the names it keeps, and never one behind the person's presence
-    /// (LLP 1126.002 D8).
+    /// Read the secret list without compiling the watch entry or selecting its state link.
+    pub fn watch_secrets(&self) -> Result<Option<Vec<String>>, String> {
+        self.json["watch"]["sync"]
+            .get("secrets")
+            .map(sync_secrets)
+            .transpose()
+    }
+
+    /// Both the build plan and the linker refuse the list until the phone can send it.
+    pub const WATCH_SECRETS_UNAVAILABLE: &str = "The phone cannot send secrets to the watch yet. Remove watch.sync.secrets from app.json to build.";
+
+    /// A plain name gives the watch no presence policy (LLP 1126.002 D8).
     pub fn admit_watch_secrets(names: &[String], kept: &[String]) -> Result<(), String> {
-        let lines = kept.join("\n");
+        let lines = kept
+            .iter()
+            .filter(|line| line.split_whitespace().next() == Some("secret.keep"))
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
         let grants =
             grants::parse(&lines).map_err(|why| format!("app.ts grants: {}", why.join("; ")))?;
         for name in names {
@@ -172,7 +187,7 @@ impl Manifest {
                 return Err(format!("watch.sync.secrets names `{name}`, which app.ts does not keep. Add `secret.keep {name}` to its grants or remove the name."));
             }
             if grants.presence().any(|(protected, _)| protected == name) {
-                return Err(format!("watch.sync.secrets cannot share `{name}`, which app.ts keeps behind the person's presence (LLP 1126.002 D8). Keep it without a presence policy or remove it from watch.sync.secrets."));
+                return Err(format!("The plain name `{name}` in watch.sync.secrets would let the watch open the copy without the phone's presence check. Remove `{name}` from watch.sync.secrets."));
             }
         }
         Ok(())
@@ -353,7 +368,11 @@ mod tests {
     #[test]
     fn shares_only_kept_secrets_without_presence() {
         let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        let kept = names(&["secret.keep totp.entries", "secret.keep face user-presence"]);
+        let kept = names(&[
+            "clock",
+            "secret.keep totp.entries",
+            "secret.keep face user-presence",
+        ]);
         assert_eq!(
             Manifest::admit_watch_secrets(&names(&["totp.entries"]), &kept),
             Ok(())
@@ -367,7 +386,7 @@ mod tests {
         let err = Manifest::admit_watch_secrets(&names(&["totp.entries"]), &[]).unwrap_err();
         assert!(err.contains("does not keep"), "{err}");
         let err = Manifest::admit_watch_secrets(&names(&["face"]), &kept).unwrap_err();
-        assert!(err.contains("behind the person's presence"), "{err}");
+        assert!(err.contains("without the phone's presence check"), "{err}");
     }
 
     #[test]
