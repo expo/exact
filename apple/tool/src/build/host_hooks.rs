@@ -1,6 +1,16 @@
 //! The hooks that the UIKit host calls, chosen by what the app uses.
 use super::*;
 
+pub(in crate::build) fn app_group_id(manifest: &serde_json::Value) -> Option<String> {
+    manifest
+        .pointer("/host/ios/appGroups/0")
+        .and_then(|v| {
+            v.as_str()
+                .or_else(|| v.get("id").and_then(|id| id.as_str()))
+        })
+        .map(str::to_owned)
+}
+
 impl SwiftHooks {
     pub(crate) fn select_event_fields(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         let reads = |record, name| reloadable || plan.optional_fields(record).any(|f| f == name);
@@ -11,7 +21,8 @@ impl SwiftHooks {
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
         self.control_events = reloadable || selection::control_events(plan);
         self.choice_keys = reloadable || selection::choice_keys(plan);
-        self.window_choices = reloadable || exact_core_link::window_choices(plan);
+        self.window_choices =
+            reloadable || self.choice_keys && exact_core_link::window_choices(plan);
         self.toolbar_keys = self.control_focus && (reloadable || selection::page_toolbars(plan));
         self.grid_keys =
             self.choice_keys || self.control_focus && selection::may_have_role(plan, &["grid"]);
@@ -34,12 +45,23 @@ impl SwiftHooks {
         if self.resident || self.linked_live {
             *header += "void exact_live_scroll_pairs(const void *, const void *, void *, void (*)(void *, uint32_t, uint32_t));\n";
         }
-        sources.swift(self.linked_live || saves, "development/SimulatorLaunch");
+        sources.swift(
+            (self.linked_live || saves) && !self.phone_live,
+            "development/SimulatorLaunch",
+        );
         if self.linked_live {
             sources.swift(true, "development/LiveReload");
+            sources.swift(!self.phone_live, "development/LiveServer");
+            if self.phone_live {
+                if self.ibex_carrier {
+                    own.config.uikit.phone_revisions = true;
+                    *header += "int32_t exact_phone_open_status(void *);\n";
+                }
+                sources.group("phone", &["SaveConnection", "PhoneSaves", "PhoneRevisions"]);
+            }
         } else if own.phone || saves {
             own.config.uikit.simulator_saves = saves;
-            sources.swift(true, "phone/SessionSaves");
+            sources.group("phone", &["SaveConnection", "SessionSaves"]);
             let client = swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves");
             sources.swift(true, client);
             *header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
@@ -118,6 +140,15 @@ extension FocusGroup {
             writeln!(swift, "let windowChoices = {}", self.window_choices).unwrap();
             files.swift(true, "scene/ChoiceKeys");
             files.swift(true, "keyboard/ChoiceCommands");
+            if self.window_choices {
+                files.swift(true, "keyboard/WindowChoices");
+            } else {
+                swift.push_str(
+                    r#"
+@MainActor func seekChoice(_: SessionView, _: Snapshot, _: FocusStop, _: String) -> Bool { false }
+"#,
+                );
+            }
         }
         if !(self.shortcuts || self.accessibility_actions || self.paragraph_selection) {
             files.swift(true, "keyboard/CommandTarget");
@@ -671,7 +702,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let library_http = self.app_http && self.app_code;
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
-        let library_services = self.app_code && self.app_services.any();
+        let library_services = !self.account_view && self.app_code && self.app_services.any();
         let library_streams = self.app_code && self.app_services.streams;
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
@@ -753,6 +784,20 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::APP_DOWNLOAD_STUB,
         );
         out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
+        if self.phone_live {
+            out.push_str(swift(
+                self.ibex_carrier,
+                r#"
+@MainActor func phoneWorkerOpening(_ view: SessionView) -> Bool {
+  let carrier = IbexCarrierHost.attached(to: view)
+  let status = carrier?.withWorker { exact_phone_open_status($0.raw) } ?? -1
+  if status < 0 { view.refuse("Cannot run the bundled app bytecode") }
+  return status == 0
+}
+"#,
+                "@MainActor func phoneWorkerOpening(_: SessionView) -> Bool { false }\n",
+            ));
+        }
         if self.ibex_carrier {
             out.push_str("@MainActor func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) {\n  let carrier = screen.prepareIbexCarrier() as? IbexCarrierHost\n");
             out.when(self.window_host && self.in_app_abi && !self.resident && (shared_delivery || self.delivery == DeliveryHooks::None),

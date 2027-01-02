@@ -169,19 +169,21 @@ impl SimpleTree {
         if was != present || old_final != new_final {
             self.bump_natural_gen();
         }
-        if was != present || was_unfinal != now_unfinal {
-            let reads_d = |on: bool| SubtreeDeps {
-                available_block: u32::from(on),
+        // A natural height that is final is the same whatever height is offered.
+        let follows_offer = [old_final, new_final].map(|natural| natural == Some(false));
+        if was_unfinal != now_unfinal || follows_offer[0] != follows_offer[1] {
+            let [old, new] = follows_offer.map(|follows| SubtreeDeps {
+                available_block: u32::from(follows),
                 ..Default::default()
-            };
+            });
             let reads_h = |unfinal: bool| SubtreeHints {
                 unproven_natural_height: u32::from(unfinal),
                 ..Default::default()
             };
             self.adjust(
                 Some(node),
-                reads_d(was),
-                reads_d(present),
+                old,
+                new,
                 reads_h(was_unfinal),
                 reads_h(now_unfinal),
             );
@@ -491,7 +493,7 @@ impl LeafConstraints {
                     resolve_length(values[a], space.percent_basis[a], calc)?
                         .map(|v| style.specified_border_size(v, a, edges[a]))
                 };
-                out[a] = size.map(|v| v - edges[a]);
+                out[a] = size.map(|v| (v - edges[a]).max(ZERO));
             }
             Ok(out)
         };
@@ -510,7 +512,7 @@ impl LeafConstraints {
                 if min[a].is_none() {
                     min[a] = space
                         .border_minimum(style, a, edges[a], calc)?
-                        .map(|v| v - edges[a]);
+                        .map(|v| (v - edges[a]).max(ZERO));
                 }
             }
             min.map(Option::unwrap_or_default)
@@ -709,7 +711,7 @@ fn answer(
     let calc = ctx.tree.calc_table();
     let padding = resolve_nonneg_edges(&style.padding, space.padding_basis(), calc)?;
     let mut edges = edge_extents(style.writing, padding, style.padding_edge_inset());
-    space.fit_edges(style, &mut edges);
+    space.fit_edges(style, &mut edges, calc)?;
     let content =
         if style.has_content_block_limits() && !intrinsic_query && !space.ignore_own_bounds[1] {
             Some(content_block(source, space, ctx, epoch, memos.as_deref_mut(), budget)? - edges[1])

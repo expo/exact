@@ -108,7 +108,9 @@ pub(super) fn link(
             &out,
             &manifest,
             shared_host,
-            output.as_ref().filter(|_| simulator_dev),
+            output
+                .as_ref()
+                .filter(|_| simulator_dev || action.links_phone()),
         )?
     };
     let app_target = (resident.is_none() && !reference).then_some(&*manifest);
@@ -546,8 +548,7 @@ pub(super) fn link(
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         let reserved = owner.insets.reserved || owner.reloadable;
         sources.sdk_swift(reserved, "panes/ReservedRegions", &sdk)?;
-        let bar_guide = owner.bar_guide || owner.reloadable;
-        sources.sdk_swift(bar_guide, "fold/BarGuide", &sdk)?;
+        sources.sdk_swift(owner.bar_guide || owner.reloadable, "fold/BarGuide", &sdk)?;
         if owner.reports_owners() && navigation {
             sources.push(root().join("apple/swift/ContentOwners.swift"));
             sources.swift(owner.bar_width, "panes/AdjacentBar");
@@ -610,8 +611,7 @@ pub(super) fn link(
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
-        let saves = simulator_dev
-            && matches!(action, BuildAction::LinkInteractive(_))
+        let saves = action.takes_saves()
             && own.is_core()
             && !canvas
             && !multiple_scenes
@@ -852,7 +852,7 @@ pub(super) fn link(
         }
         hooks.scroll_zoom = scroll && own.config.scroll_zoom;
         if hooks.scroll_zoom {
-            scroll_zoom::emit(companion, &mut header, &mut registry);
+            scroll_zoom::emit_ios(&plan, companion, reloadable, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
         hover_look::emit_uikit(
@@ -1127,10 +1127,12 @@ pub(super) fn link(
         );
         own.config.ibex_carrier = ibex_carrier;
         header += &delivery_header;
+        hooks.phone_live = action.links_phone();
+        reject_if!(hooks.phone_live && !saves => Failure::check(actor::PHONE_LIMITS));
+        let preview = map.preview_launch().is_some();
         hooks.linked_live = simulator && own.module_host
-            || saves
-                && resident::Resident::live_server(map.preview_launch().is_some(), canvas)
-                    .is_some();
+            || hooks.phone_live
+            || saves && resident::Resident::live_server(preview, canvas).is_some();
         own.select_plan_updates(
             own.config.uikit.delivery_check || is_resident || hooks.linked_live,
             app_bytecode.as_deref(),
@@ -1229,9 +1231,10 @@ pub(super) fn link(
         }
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
-            registry += &app_code::delivery_sources(hooks.app_code, app_dir)?;
+            registry += &app_code::delivery_sources(hooks.app_code, app_dir, app_code::Host::Ios)?;
         }
         hooks.link_control_focus(&mut sources, &mut header, &mut registry);
+        paths::sdk_readers(&mut hooks, &mut sources, &sdk)?;
         hooks.emit(&mut registry);
         if origin.as_ref().is_some_and(|o| o.archive.widget_values) {
             header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");
@@ -1419,16 +1422,13 @@ pub(super) fn link(
         swift_hooks::SwiftHooks::without_a_plan(typography, native_hints, is_resident)
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
-    let keeps = simulator_dev
-        && matches!(
-            action,
-            BuildAction::LinkPath { core: true, .. } | BuildAction::LinkInteractive(_)
-        );
+    let keeps = action.takes_saves()
+        || simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });
     let drawing = (&app_worlds, &given);
     let target = (!compile_only).then(|| catalogue::target(simulator));
     let world_options = world::ArchiveOptions::ios(&own, keeps);
     let packages = keeps
-        .then(|| linked::packages(&mut own.packages, app_dir, &out))
+        .then(|| linked::packages(&mut own.packages, app_dir, &out, sdk_name))
         .transpose()?;
     let staged = extensions::package(&bundle, &products, simulator)?;
     let result = linked::compile_and_link(

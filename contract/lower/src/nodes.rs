@@ -4,6 +4,7 @@ use super::*;
 
 mod checks;
 mod origins;
+mod written_rows;
 
 use crate::button_spinner::is_progress;
 use crate::class::omitted_style_rows;
@@ -37,42 +38,6 @@ pub(super) struct ElementStep<'n> {
 }
 
 impl Lowerer<'_> {
-    pub(super) fn swiped_rows(
-        &self,
-        children: &[Node],
-        cells: bool,
-        cards: impl FnOnce() -> bool,
-    ) -> Option<Vec<Node>> {
-        if !children.iter().any(swipe_rows::says) {
-            None
-        } else if cells {
-            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
-        } else if cards() {
-            let class =
-                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
-            let card = |node: &Node| swipe_rows::card(node, &class);
-            Some(swipe_rows::in_swipes(children, &card))
-        } else {
-            None
-        }
-    }
-
-    /// The sections of a grouped list with its sheet, written in the list or supplied by a call.
-    pub(super) fn sections_in(
-        &self,
-        list: grouped::Sheet,
-        children: &[Node],
-    ) -> Result<Vec<Node>, LowerError> {
-        let class = grouped::ClassRows {
-            inspect: self.sites.is_some(),
-            rows: &|a| self.class_rows(a),
-            without_inherited: &|a| self.without_inherited(a),
-            cx: Some(&self.cx),
-            follow: grouped::Follow::Never,
-        };
-        grouped::sections(list, children, class, &self.declaration_arms)
-    }
-
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn prepare_element<'n>(
@@ -736,22 +701,7 @@ impl Lowerer<'_> {
         let keyed = self.keyed_by_visit(first, expanded, scope)?;
         let expanded = keyed.as_deref().unwrap_or(expanded);
         controls::check_material_placement(tag, t.node_type, expanded)?;
-        let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
-        if has(&["keyboardgeometrychange"]) && !(first && tag == "main") {
-            return err(
-                "lower-keyboardgeometrychange-root",
-                "`keyboardgeometrychange` belongs to the root `main`".to_string(),
-                *span,
-            );
-        }
-        if tag == "scroll" {
-            let named =
-                (positional.iter()).any(|word| contract_syntax::is_scroll_document(tag, word));
-            scroll_bounds::check(expanded, named, self.parents, *span)?;
-        }
-        crate::scroll_zoom::check(tag, expanded, children, *span)?;
-        crate::image_fade::check(tag, positional.first(), expanded)?;
-        controls::check_zero_size(tag, expanded, children, *span)?;
+        self.check_viewport(tag, first, positional, expanded, children, *span)?;
         let defaults = self.stack_default(tag, *span, wrapper, expanded, &mut carried)?;
         let expanded = defaults.as_deref().unwrap_or(expanded);
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);

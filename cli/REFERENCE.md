@@ -5059,6 +5059,13 @@ Its result, when it passes:
               "null"
             ]
           },
+          "console": {
+            "description": "What app.ts wrote to its console in a hostless test that did not pass.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "failures": {
             "items": {
               "type": "string"
@@ -5618,6 +5625,16 @@ Its result, when it passes:
       ]
     },
     "host": {
+      "properties": {
+        "basis": {
+          "description": "Source of iOS host capabilities for stamping or module linking. The value 'explicit' means Exact checked the supplied host template.",
+          "enum": [
+            "default",
+            "toolchain",
+            "explicit"
+          ]
+        }
+      },
       "type": [
         "object",
         "null"
@@ -5700,13 +5717,17 @@ Its result, when it passes:
         "path": {
           "type": "string"
         },
+        "places": {
+          "type": "string"
+        },
         "sha256": {
           "type": "string"
         }
       },
       "required": [
         "path",
-        "sha256"
+        "sha256",
+        "places"
       ],
       "type": "object"
     },

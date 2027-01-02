@@ -181,11 +181,9 @@ pub(crate) fn copyable(
             };
             framed_element(tag, &attrs, (in_svg, classes, false)).is_ok()
         }
-        Node::MatchArms { .. }
-        | Node::Empty(_)
-        | Node::Section { .. }
-        | Node::Slot { .. }
-        | Node::Hole(_) => false,
+        // A request answers in the scope of its owner.
+        Node::MatchArms { outcome, .. } => outcome.is_none(),
+        Node::Empty(_) | Node::Section { .. } | Node::Slot { .. } | Node::Hole(_) => false,
         _ => true,
     });
     ok && (!scrolls || crate::scroll_bounds::bounded_anywhere(c, styles))
@@ -307,6 +305,9 @@ pub(crate) fn framed_candidate<'a>(
             Node::When { .. } | Node::Match { .. } | Node::Each { .. } if svg_root && !icon => {
                 return Err("conditional-svg");
             }
+            Node::MatchArms { .. } if in_svg => return Err("conditional-svg"),
+            // A request answers in the scope of its owner.
+            Node::MatchArms { outcome: None, .. } => {}
             Node::Element {
                 tag,
                 attrs,
@@ -580,21 +581,18 @@ pub(crate) fn min_uses(c: &Component, nested: bool) -> usize {
 /// The components with an `image` at their root, also in an arm of a root `if` or through the
 /// component that is their root.
 pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
-    fn at_root(view: &[Node], found: &BTreeSet<&str>) -> bool {
-        match view {
-            [Node::Element { tag, .. }] => tag == "image",
-            [Node::Use { name, .. }] => found.contains(name.as_str()),
-            [Node::WithStyle { body, .. }] => at_root(body, found),
-            [Node::When {
-                then, otherwise, ..
-            }] => at_root(then, found) || at_root(otherwise, found),
-            _ => false,
-        }
-    }
     let mut found = BTreeSet::new();
     loop {
         let more: Vec<_> = (components.iter())
-            .filter(|c| !found.contains(c.name.as_str()) && at_root(&c.view, &found))
+            .filter(|c| {
+                !found.contains(c.name.as_str())
+                    && find_root(&c.view, &|n| match n {
+                        Node::Element { tag, .. } => tag == "image",
+                        Node::Use { name, .. } => found.contains(name.as_str()),
+                        _ => false,
+                    })
+                    .is_some()
+            })
             .map(|c| c.name.as_str())
             .collect();
         if more.is_empty() {
@@ -602,6 +600,22 @@ pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
         }
         found.extend(more);
     }
+}
+
+/// A root choice and a style scope pass the caller's placement on to their children.
+fn find_root<'a>(view: &'a [Node], test: &impl Fn(&Node) -> bool) -> Option<&'a Node> {
+    match view {
+        [Node::WithStyle { body, .. }] => find_root(body, test),
+        [node @ (Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. })] => {
+            (node.child_lists().into_iter()).find_map(|arm| find_root(arm, test))
+        }
+        [node] if test(node) => Some(node),
+        _ => None,
+    }
+}
+
+pub(crate) fn forwards_root(c: &Component) -> bool {
+    find_root(&c.view, &|n| matches!(n, Node::Use { .. })).is_some()
 }
 
 fn root_element_tag(view: &[Node]) -> Option<&str> {
@@ -616,11 +630,11 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
         }
         Node::WithStyle { body, .. } => root_element_tag(body),
         // Each arm mounts one root or none, in the region that takes the place of the root.
-        Node::When {
-            then, otherwise, ..
-        } if [then, otherwise]
-            .iter()
-            .all(|arm| arm.is_empty() || root_element_tag(arm).is_some_and(|tag| tag != "svg")) =>
+        node @ (Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. })
+            if node.child_lists().into_iter().all(|arm| {
+                matches!(arm, [] | [Node::Use { .. }])
+                    || root_element_tag(arm).is_some_and(|tag| tag != "svg")
+            }) =>
         {
             Some("if")
         }
@@ -845,7 +859,18 @@ pub(crate) fn prune_nested_dag(
                 }
                 _ => false,
             };
-            match crate::components_empty::guards_of(c, &unkept) {
+            // A copied drawing would become a direct SVG arm, which root_element_tag excludes.
+            let drawing = if root_element_tag(&c.view) == Some("if") {
+                find_root(&c.view, &|node| match node {
+                    Node::Use { name, .. } if !keep.contains(name) => by_name
+                        .get(name.as_str())
+                        .is_some_and(|child| root_element_tag(&child.view) == Some("svg")),
+                    _ => false,
+                })
+            } else {
+                None
+            };
+            match drawing.map_or_else(|| crate::components_empty::guards_of(c, &unkept), Err) {
                 Err(node) => {
                     if let (
                         Some(trace),

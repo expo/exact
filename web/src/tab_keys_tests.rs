@@ -813,6 +813,7 @@ component Item:
         own_grid: false,
         own_groups: false,
         group_keys: false,
+        segments: false,
         press: false,
     };
     assert_eq!(script, Some(expected));
@@ -983,7 +984,7 @@ fn groups_can_change_role_or_come_from_the_editor() {
 fn an_unknown_role_keeps_the_rules_of_every_group() {
     let group = |role: &str| {
         let source = group_beside_a_radio(&format!(
-            "row role={role}:\n        button \"Open\" role=\"tab\""
+            "row role={role}:\n        button \"Open\" role=\"tab\" press=hear(\"menu\")"
         ));
         let script = select(&Plan::new(&source)).script.unwrap();
         (script.groups, rules(script))
@@ -1114,6 +1115,37 @@ component App:
             script.groups,
             std::array::from_fn(|i| matches!(ROLE_KEYS[i].role, "tablist" | "toolbar")),
             "{source}"
+        );
+    }
+}
+
+#[test]
+fn only_radio_actions_and_header_tabs_need_drag_selection() {
+    for (container, group, role, action, expected) in [
+        ("column", "radiogroup", "radio", "press=pick", true),
+        ("column", "radiogroup", "radio", "", false),
+        ("header", "tablist", "tab", "press=pick", true),
+        ("column", "tablist", "tab", "press=pick", false),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state second = false
+  action pick:
+    second = true
+  view:
+    {container}:
+      row role="{group}":
+        button "One" role="{role}"
+        button "Two" role="{role}" {action}
+      text (second ? "Two" : "One")
+"#
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        assert_eq!(
+            install(script, false).contains("pointerdown"),
+            expected,
+            "{container} {group} {action}"
         );
     }
 }

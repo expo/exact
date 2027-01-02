@@ -138,6 +138,7 @@ The prebuilt development host cannot do everything a built app can. For most of 
 - `keychainGroups`, `appGroups`, `mailClient` or `associatedDomains` under `host.ios` in an app that uses no Swift or Rust provider. The error names the build to run instead.
 - An `app.ts` that imports [`exact:secrets`](../typescript.md#keep-a-secret).
 - `"renderer": "uniform"` in `app.json`, which [draws the app with Exact’s renderer](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), in an app that uses a Swift provider, including one from a standard package. An installed toolchain refuses every app with this setting. A [seeded Swift preview](#seed-a-swift-preview) has UIKit’s drawing.
+- [`decorations`](../contract-grammar.md#decorations) on a field and an `input` with `-exact-text-axis="vertical"`. `exact check ios` warns about them.
 - `wakelock`, [`keep-mounted`](../interactions.md#long-and-grouped-lists) on a virtualized list, collections, declared game worlds or `surfaces`.
 - An [`iframe`](../contract-grammar.md#open-a-document-where-the-person-left-it) with a document of the app or an HTTPS page with `height`, `sandbox` and `navigate=`. The action can call `preventDefault()` to keep the current web page. `exact check ios` refuses the frame in an app that uses a collection, draws a canvas from its `data/` crate or declares a game world.
 - The [`resize`, `intersect` and `truncationchange` events](../contract-grammar.md#scrolling-and-layout) of an element. For the size of the window alone, read `exactViewport()`. To load more rows, use `reachend` on a virtualized list. `exact check ios` also refuses these events in an app that uses a local collection, draws a canvas from its `data/` crate or declares a game world.
@@ -472,6 +473,8 @@ The sentence iOS shows when an app asks for the camera or another protected feat
 
 Run `exact build ios --sdk simulator --plan --json` to see how Exact can build the app. If `stampable` is true, `exact build ios` can stamp the app onto a prebuilt iOS host. If `module_link` is true, Exact can link it with the module SDK. If both are false, `native_reasons` lists what the host lacks. A plan with `state` set to `"prepared"` calls for a build from source and omits `module_link`.
 
+A plan downloads nothing. When `stampable` or `module_link` is true, `result.host.basis` tells you which capabilities Exact used. With `default`, Exact used built-in defaults. With `toolchain`, it read an embedded or cached manifest. Neither confirms that the pack is installed. Add `--host-pack ../ios-host-simulator` to the plan command to check the template executable and resources. The plan then reports `explicit`.
+
 To stamp an app with Exact from a clone, build the host from the clone and pass it with `--host-pack`. The host matches the clone's commit, so build it again after you update the clone. Run this command in the clone to put the Simulator host beside your app's directory.
 
 ```sh
@@ -516,7 +519,15 @@ exact dev ios --phone --device "$UDID" --sign-identity "$FINGERPRINT" \
 
 Allow Local Network access on the phone. When the terminal reports that the app has paired, change `Hello world` in `app.contract` and save. In `apps/product-tabs`, open Reviews and change `210` to `211` in the review label. The phone connects back to the Mac and retries if disconnected. If the Mac has several networks, set `EXACT_IOS_DEV_ADDRESS` to its IPv4 address on the phone's network before starting.
 
-Use a single-window Contract app that runs on the prebuilt device host. The same text edits work as in the Simulator. For a change that needs a rebuild, press `r` to install a fresh build or restart the command. The other keys of `exact dev` do nothing here, except `?` and `q`. Only `--phone` includes the save connection. We have tested it on loopback in the Simulator. Verification on a signed iPhone is pending.
+In a single-window Contract app that runs on the prebuilt device host, the same text edits work as in the Simulator.
+
+With a CLI built from an Exact checkout, the same command also runs an app with its own Swift views or `app.ts`. It [links the whole app](#link-the-whole-app-from-a-checkout) for the phone and keeps the bundle ID of `app.json`, so leave out `--bundle-id` and use a profile that covers that ID. Each save sends the Contract and `app.ts` changes together. The phone confirms the save once the page opens at the current URL and the app has loaded its bytecode. If compilation fails or the phone refuses the save before opening the page, the last working page stays open. If the page fails while opening, the phone opens the previous revision again. Opening a page can reset its local state.
+
+A change to Swift, `app.json` or an asset, or a new element that the linked app has no code for, needs a new signed build. The terminal names a changed Swift file or `app.json`. For changes to generated resources it can give a general rebuild message. Undoing the change lets saves continue.
+
+The app must have one window and no canvas, shader, collection, Rust query crate, uniform renderer, watch app, widget or other extension. An app with `delivery.json`, a Rust module or Swift files outside the app and checkout runs, but each save asks for a rebuild.
+
+For a change that needs a rebuild, press `r` to install a fresh build or restart the command. The other keys of `exact dev` do nothing here, except `?` and `q`. Only `--phone` includes the save connection. Builds from `exact build ios` have none. We have tested saves over loopback in the Simulator. Verification on a signed iPhone is pending.
 
 The device and Simulator templates support HTTP data sources, links, menus, dialogs, native tab bars, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app without modules can use `copyText` with the `clipboard.write` grant directly on the template. On a Mac with Xcode, the module SDK can run `app.ts` alone or alongside a module. It also supports a local Swift module’s `launch()` callback, custom URL schemes and Simulator associated domains. Older packs may lack these features.
 

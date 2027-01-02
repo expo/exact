@@ -45,6 +45,10 @@ impl Surface<'_> {
     }
 }
 
+#[cfg(feature = "surface-models")]
+pub(super) type ModelTurn<'a> =
+    dyn FnMut(&mut exact_core_engine::CoreEngine) -> Result<bool, String> + 'a;
+
 pub(super) trait Backend {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     fn take_reload(&mut self) -> bool {
@@ -117,6 +121,12 @@ pub(super) trait Backend {
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         Vec::new()
     }
+    /// Lends the engine, whose page asks for models of its games, and settles it if `turn` says
+    /// that the page got an answer. A game that Exact provides has another way.
+    #[cfg(feature = "surface-models")]
+    fn models(&mut self, _turn: &mut ModelTurn) -> Result<(), String> {
+        Ok(())
+    }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
         Err("Guarded windows require a desktop session".into())
@@ -157,6 +167,14 @@ pub(super) trait Backend {
         Err("Collection plans cannot declare image handlers".into())
     }
     fn settle(&mut self) -> Result<(), String>;
+    fn keeps(&self) -> worker::Keeps {
+        worker::Keeps::Page
+    }
+    /// Show the page that the window had when the app ended. Only an app with a `restore` state
+    /// has such a record, and the presenters of games and drawings keep none.
+    fn reopen(&mut self, _record: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
     #[cfg(feature = "commands")]
     fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String>;
     #[cfg(feature = "commands")]
@@ -262,6 +280,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     fn take_close(&mut self) -> bool {
         self.take_close()
     }
+    fn reopen(&mut self, record: &[u8]) -> Result<(), String> {
+        self.reopen(record)
+    }
     #[cfg(feature = "commands")]
     fn take_unselect(&mut self) -> bool {
         self.take_unselect()
@@ -307,6 +328,13 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.messages)
+    }
+    #[cfg(feature = "surface-models")]
+    fn models(&mut self, turn: &mut ModelTurn) -> Result<(), String> {
+        match turn(&mut self.engine)? {
+            true => self.settle(),
+            false => Ok(()),
+        }
     }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {

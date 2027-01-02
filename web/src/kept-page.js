@@ -154,7 +154,11 @@ function keptMutationTell(record, outcome, scope) {
       try { answer = {value: keptMutationDecode(record, outcome.answer)}; } catch {}
     }
     m.keptTurn = {scope, done, handler: answer && (answer.failure ? m.failed : m.then)};
-    if (!answer) { keptMutationHandler(m, () => {}); return; }
+    if (!answer) {
+      // The server may have applied a lost write.
+      keptMutationHandler(m, () => {/*refresh{*/reconcile(index);/*}else{*//*}refresh*/});
+      return;
+    }
     const capability = Object.freeze({session, generation, owner, ticket: ++ticket, kind: 'OneShot'});
     const entry = {mutation: index, number: ++sequence, source: 0, request: {},
       capability, controller: new AbortController(), status: 'Pending'};
@@ -178,6 +182,6 @@ const keptMutationAdapters = Object.fromEntries(Object.entries(keptMutationRows)
   fetch(request, controller) {
     const options = {method: request.method, headers: request.headers,
       body: request.body || undefined, signal: controller.signal, redirect: 'error', credentials: /*kept.credentials*/};
-    return /*kept.fetch*/;
+    /*kept.cache*/return /*kept.fetch*/;
   }
 })]));
