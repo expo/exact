@@ -46,15 +46,12 @@ pub(crate) fn root_type(plan: &Plan, name: &str) -> Option<TypesId> {
 }
 
 /// The root state, derive or resource that `path` begins with. A member of a store is named with
-/// the store's alias, as in `desk.draft`.
+/// the store's alias, as in `desk.draft`, and one of a store inside it with both.
 pub(crate) fn root_name<'a>(plan: &Plan, path: &'a str) -> &'a str {
-    let mut dots = path.match_indices('.').map(|(at, _)| at);
-    let first = dots.next().unwrap_or(path.len());
-    let member = &path[..dots.next().unwrap_or(path.len())];
-    match root_type(plan, member) {
-        Some(_) => member,
-        None => &path[..first],
-    }
+    let ends = path.match_indices('.').map(|(at, _)| at);
+    let mut names = ends.chain([path.len()]).map(|end| &path[..end]).rev();
+    let found = names.find(|name| root_type(plan, name).is_some());
+    found.unwrap_or_else(|| path.split('.').next().unwrap_or(path))
 }
 
 enum Observed<'a> {
