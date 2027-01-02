@@ -8,6 +8,10 @@ use super::*;
 #[path = "live_videos.rs"]
 mod videos;
 
+#[cfg(feature = "origin")]
+#[path = "live_pictures.rs"]
+mod pictures;
+
 fn press(host: &mut Host, name: &str, request: Option<Request>) {
     host.frame().unwrap();
     host.press(host.find(name).unwrap()).unwrap();
@@ -143,7 +147,8 @@ theme
     let without_value = release("Night", |text| sized(text).replace("warm", "cool"));
     for bytes in [without_axis, without_value] {
         let content = owner.install.mounted(&bytes, ActiveRelease::Embedded);
-        let mut next = prepare(&host, content.unwrap().plan, &owner.facts, &mut None).unwrap();
+        let Content { app, plan, .. } = content.unwrap();
+        let mut next = prepare(&host, &app, plan, &owner.facts, &mut None).unwrap();
         next.frame().unwrap();
         shows(&next, "Night", plain);
         assert_eq!(next.engine.app_scheme(), 2);

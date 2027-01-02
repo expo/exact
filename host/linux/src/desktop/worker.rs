@@ -53,7 +53,7 @@ const FAR: f64 = 1000.;
 pub(super) fn drive<const MOTION: bool, B: Backend>(
     mut host: B,
     mut interactions: Interactions,
-    catalogue: vector::Catalogue,
+    #[cfg_attr(not(feature = "signed-live"), expect(unused_mut))] mut catalogue: vector::Catalogue,
     images: impl Into<raster::Opening>,
     symbol_size: f32,
     origin: Instant,
@@ -104,7 +104,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let mut detailed = None;
     let mut grouped = None;
     let mut keyed = None;
-    let symbols = vector::symbols(&images.inputs)?;
+    #[cfg_attr(not(feature = "signed-live"), expect(unused_mut))]
+    let mut symbols = vector::symbols(&images.inputs)?;
     let ends = input.clone();
     let mut cache = raster::Cache::new(images, input);
     #[cfg(feature = "uniform")]
@@ -390,6 +391,15 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     _ => {}
                 }
                 if step == Step::Replace {
+                    if let Some(art) = host.take_art() {
+                        symbols = vector::symbols(&art.images)?;
+                        catalogue = art.drawings;
+                        cache.replace(art.images);
+                        #[cfg(feature = "uniform")]
+                        {
+                            painter = uniform::Painter::new(&catalogue, &symbols, scale);
+                        }
+                    }
                     design = None;
                     // An update can bring the first read of the orientation.
                     let now = host.surface().engine.viewport_sample().preferences;

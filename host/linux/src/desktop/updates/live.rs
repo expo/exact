@@ -1,6 +1,9 @@
 //! One worker owns the pinned session and both sides of an in-window handoff.
 use super::*;
-use crate::{host::Request, Host};
+use crate::{
+    host::{media_for, Art, Request},
+    Host,
+};
 use exact_delivery::{host::STABILITY_MS, Error, Generation};
 use exact_engine_api::{Engine, Verdict};
 use std::collections::BTreeMap;
@@ -112,6 +115,7 @@ fn set_facts(host: &mut Host, facts: &DeliveryFacts) -> Result<(), String> {
 
 fn prepare(
     host: &Host,
+    app: &api::App,
     plan: exact_plan::Plan,
     facts: &DeliveryFacts,
     turns: &mut Option<turn::Door>,
@@ -138,7 +142,15 @@ fn prepare(
     if let Some(door) = turns.take_if(|_| reads) {
         crate::host::turn(&mut engine, door.follow());
     }
+    let mut media = media_for(engine.plan());
+    if let Some(media) = &mut media {
+        media.art = Some(Art {
+            images: app.images.clone(),
+            drawings: vector::decode(app)?,
+        });
+    }
     let mut next = Host::mounted(engine, ((), ()), host.size());
+    next.media = media;
     set_facts(&mut next, facts)?;
     if next.delivery.is_some()
         || next.unanswered() != 0
@@ -365,8 +377,14 @@ impl Handoff<Host> for Owner {
                 self.fonts
                     .show(&content.plan)
                     .map_err(|_| Error::Schema("Cannot load the fonts of the GTK release"))?;
-                let next = prepare(current, content.plan, &content.facts, &mut self.turns)
-                    .map_err(|_| Error::Schema("Cannot prepare the replacement GTK view"))?;
+                let next = prepare(
+                    current,
+                    &content.app,
+                    content.plan,
+                    &content.facts,
+                    &mut self.turns,
+                )
+                .map_err(|_| Error::Schema("Cannot prepare the replacement GTK view"))?;
                 prepared = Some((content.app, content.facts));
                 Ok(next)
             });
@@ -405,7 +423,7 @@ impl Handoff<Host> for Owner {
         self.check_pending = false;
         self.fonts.show(retired.host.engine.plan())?;
         let plan = retired.host.engine.plan().clone();
-        *host = prepare(host, plan, &self.facts, &mut self.turns)?;
+        *host = prepare(host, &self.app, plan, &self.facts, &mut self.turns)?;
         self.first = None;
         self.stable = false;
         Ok(true)

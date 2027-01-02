@@ -3,6 +3,7 @@ use super::*;
 pub(super) mod color;
 pub(super) mod files;
 pub(super) mod picker;
+pub(super) use super::holder::{holder, Holder};
 use exact_core_engine::forms::{Choice, Choices};
 use gtk4::{
     gio, DropDown, FlattenListModel, ListHeader, ListItem, SignalListItemFactory, StringList,
@@ -365,13 +366,6 @@ impl Kept {
     }
 }
 
-/// The pointer that holds a thumb.
-#[derive(PartialEq)]
-pub(super) enum Holder {
-    Button(u32),
-    Touch(gdk::EventSequence),
-}
-
 /// How much shorter than the slider the line of its marks is, in pixels.
 const MARK_INSET: f64 = 30.;
 
@@ -602,25 +596,6 @@ impl Slide {
                 self.widget.set_value(value);
             }
         }
-    }
-}
-
-impl Holder {
-    /// Whether an event is a move of this button or finger.
-    pub fn moves(&self, event: &gdk::Event) -> bool {
-        match holder(event) {
-            Some(holder) => holder == *self,
-            None => matches!(self, Holder::Button(_)),
-        }
-    }
-}
-
-pub(super) fn holder(event: &gdk::Event) -> Option<Holder> {
-    match event.downcast_ref::<gdk::ButtonEvent>() {
-        Some(button) => Some(Holder::Button(button.button())),
-        None => event
-            .is::<gdk::TouchEvent>()
-            .then(|| Holder::Touch(event.event_sequence())),
     }
 }
 

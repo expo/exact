@@ -1,5 +1,7 @@
 //! A session shares a decoded image among the nodes that currently name it.
 mod near;
+#[cfg(feature = "signed-live")]
+mod release;
 pub(super) use near::WINDOWS;
 
 use super::*;
@@ -1370,7 +1372,12 @@ impl Photo {
     }
 }
 
-#[cfg(any(feature = "wayland-desktop", feature = "tray", feature = "videos"))]
+#[cfg(any(
+    feature = "wayland-desktop",
+    feature = "tray",
+    feature = "videos",
+    all(test, feature = "signed-live")
+))]
 impl Photo {
     /// The whole picture in squares with these sides. The page's own paint takes
     /// the pixels of a photograph, so this one needs a photograph of `icons`.

@@ -8,6 +8,16 @@ pub(crate) struct Media {
     pub drawings: Vec<exact_core_engine::VectorNodeRow>,
     /// The engine's turn when they were read.
     turn: u64,
+    /// The files of a release that replaced another one, until the window takes them.
+    #[cfg(feature = "signed-live")]
+    pub art: Option<Art>,
+}
+
+/// The pictures and drawings that a release brings.
+#[cfg(feature = "signed-live")]
+pub(crate) struct Art {
+    pub images: exact_linux_api::Images,
+    pub drawings: std::collections::HashMap<u32, std::sync::Arc<exact_vector::shapes::Drawing>>,
 }
 
 impl Media {

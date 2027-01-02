@@ -82,6 +82,7 @@ pub(crate) use heif::decoded_size as heif_size;
 mod focus;
 mod height;
 mod hint;
+mod holder;
 mod inline;
 mod keydown;
 pub(crate) mod language;

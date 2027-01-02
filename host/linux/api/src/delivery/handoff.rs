@@ -18,8 +18,7 @@ impl Handoff {
             || app.provider(p) != Provider::Live
             || app.binding.is_some()
             || app.workspace.is_some()
-            || !app.vectors.is_empty()
-            || !app.images.empty()
+            || !app.images.all_packaged()
             || !p.timers.is_empty()
             || !p.sequences.is_empty()
             || !p.mutations.is_empty()
@@ -33,7 +32,7 @@ impl Handoff {
                 .any(|r| p.str(r.source) == "exactDelivery")
             || !unavailable_fields(p, self.installed.as_ref(), false)?.is_empty()
         {
-            return Err("Use a local release with ordinary controls, exactDelivery and optional viewport reads for live GTK delivery.".into());
+            return Err("Use a local release with ordinary controls, pictures of its own, exactDelivery and optional viewport reads for live GTK delivery.".into());
         }
         if exact_core_plan::any_command(p, |name, n| {
             !crate::recolours(name, n)
