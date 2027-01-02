@@ -183,7 +183,9 @@ function styledEditor(){
       start=offsetAt(r.startContainer,r.startOffset,true/*atoms{*/,!r.collapsed/*}else{*//*}atoms*/);
       end=r.collapsed?start:offsetAt(r.endContainer,r.endOffset,false);
       back=!r.collapsed&&(s.anchorNode!==r.startContainer||s.anchorOffset!==r.startOffset);
-      notify();
+/*atoms{*/      // Browsers can drop a keystroke when the selection stays inside a noneditable label.
+      if(!r.collapsed&&s.rangeCount===1&&(r.startContainer.parentNode?._token||r.endContainer.parentNode?._token))restore();
+/*}else{*//*}atoms*/      notify();
     }
 /*copy{*/    return s.rangeCount===1&&start!==end;
 /*}else{*//*}copy*/  }
@@ -497,10 +499,10 @@ function styledEditor(){
     if(focused!==value)n.dispatchEvent(new Event('change',{bubbles:true}));
   });
   n.addEventListener('keydown',e=>{
-    if(e.defaultPrevented||composing||e.isComposing||e.altKey)return;
+/*atoms{*/    if(n._atoms&&!e.defaultPrevented&&!e.isComposing)read();
+/*}else{*//*}atoms*/    if(e.defaultPrevented||composing||e.isComposing||e.altKey)return;
 /*atoms{*/    // At a field edge a browser may have no editable text to move into beyond a pill.
     if(n._atoms?.tokens?.length&&!e.ctrlKey&&!e.metaKey&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){
-      read();
       if(start!==end&&!e.shiftKey)return;
       const forward=(e.key==='ArrowRight')!==(getComputedStyle(n).direction==='rtl');
       const token=adjacentToken(back?start:end,forward);
