@@ -147,7 +147,7 @@ fn a_save_of_app_ts_publishes_the_same_files_as_a_whole_build() {
         let mut app = App::new(manifest, &contract, &greet("Hello"));
         let (first, reused) = app.build();
         assert!(!reused);
-        // Each edit starts from the site of the one before.
+        // Each edit starts from the first site, which no edit changes.
         for word in ["Welcome", "Good day"] {
             app.write("app.ts", &greet(word));
             let (edited, reused) = app.build();
