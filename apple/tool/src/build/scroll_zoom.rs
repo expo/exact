@@ -1,8 +1,35 @@
 //! Read the sparse table by type. Its number depends on the other tables in the archive.
+pub(super) fn emit_ios(companion: bool, reports: bool, header: &mut String, swift: &mut String) {
+    emit(companion, header, swift);
+    let prefix = if companion { "exact_images" } else { "exact" };
+    *header += &format!(
+        "const ExactScrollZoom *{prefix}_snapshot_zoom_settings(const void *, uint32_t);\n"
+    );
+    *swift += &format!(
+        r#"
+func zoomSettings(_ scene: Snapshot, _ id: UInt32) -> (CGFloat, CGPoint, Bool) {{
+  guard let row = {prefix}_snapshot_zoom_settings(scene.raw, id)?.pointee else {{
+    return (1, CGPoint(x: 0.5, y: 0.5), false)
+  }}
+  return (CGFloat(row.initial), CGPoint(x: CGFloat(row.center_x), y: CGFloat(row.center_y)), row.reports != 0)
+}}
+"#
+    );
+    if reports {
+        *swift += r#"@MainActor func postZoom(_ host: SessionView, _ id: UInt32, _ value: String) {
+  guard let target = host.snapshot?.nativeTarget(id) else { return }
+  host.nativeInput(target, .zoomend, value: value)
+}
+"#;
+    } else {
+        *swift += "func postZoom(_: SessionView, _: UInt32, _: String) {}\n";
+    }
+}
+
 pub fn emit(companion: bool, header: &mut String, swift: &mut String) {
     let prefix = if companion { "exact_images" } else { "exact" };
     *header += &format!(
-        "typedef struct {{ uint32_t node; float max; }} ExactScrollZoom;\n\
+        "typedef struct {{ uint32_t node; float max, initial, center_x, center_y; uint32_t reports; }} ExactScrollZoom;\n\
          const ExactScrollZoom *{prefix}_revision_scroll_zooms(const void *, size_t *);\n\
          float {prefix}_snapshot_scroll_zoom(const void *, uint32_t);\n"
     );

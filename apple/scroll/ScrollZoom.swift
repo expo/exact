@@ -9,6 +9,9 @@ private final class PhotoTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
   var frame = CGRect.zero
   var extent = CGSize.zero
   var focus: CGPoint?
+  var owner: UInt32?
+  var applying = false
+  var last: String?
 
   // Measure from the middle of the fitted image, including any letterboxing.
   func fitted(_ child: UIView) -> CGSize {
@@ -89,6 +92,21 @@ class ZoomScroll: ZoomScrollBase {
     return true
   }
 
+  fileprivate func settled() {
+    guard let tap = photo, let id = tap.owner, !tap.applying,
+      let host = delegate as? SessionView, host.views[id] === self,
+      let child = tap.child, child.frame.width > 0, child.frame.height > 0,
+      !isDragging, !isDecelerating, !isZooming, !isZoomBouncing
+    else { return }
+    let frame = child.frame
+    let x = max(0, min(1, (bounds.midX - frame.minX) / frame.width))
+    let y = max(0, min(1, (bounds.midY - frame.minY) / frame.height))
+    let value = "\(zoomScale),\(x),\(y)"
+    guard tap.last != value else { return }
+    tap.last = value
+    postZoom(host, id, value)
+  }
+
   fileprivate func alignPhoto() {
     guard let tap = photo, let child = tap.child else { return }
     let size = child.frame.size
@@ -123,6 +141,7 @@ class ZoomScroll: ZoomScrollBase {
     } else {
       zoom(to: rect, animated: !UIAccessibility.isReduceMotionEnabled)
     }
+    if UIAccessibility.isReduceMotionEnabled { settled() }
     return true
   }
 
@@ -145,9 +164,19 @@ extension SessionView {
     (scroll as? ZoomScroll)?.photo?.child
   }
 
+  @objc func scrollViewDidEndZooming(
+    _ scroll: UIScrollView, with view: UIView?, atScale scale: CGFloat
+  ) {
+    (scroll as? ZoomScroll)?.settled()
+  }
+
   @objc func scrollViewDidZoom(_ scroll: UIScrollView) {
     (scroll as? ZoomScroll)?.alignPhoto()
   }
+}
+
+@MainActor func reportSettledZoom(_ host: SessionView, _ scroll: UIScrollView) {
+  (scroll as? ZoomScroll)?.settled()
 }
 
 @MainActor func retireScrollZoom(_ view: UIView, keepingDisplay: Bool) {
@@ -156,6 +185,7 @@ extension SessionView {
 
 @MainActor func resetScrollZoom(_ view: UIView) {
   guard let scroll = view as? ZoomScroll, let tap = scroll.photo else { return }
+  tap.owner = nil
   scroll.setZoomScale(1, animated: false)
   scroll.maximumZoomScale = 1
   scroll.removeGestureRecognizer(tap)
@@ -206,7 +236,10 @@ private func zoomDoubleTap<T>(_: T, _: UInt32) -> Bool { true }
       continue
     }
     let tap = scroll.photo ?? PhotoTap(target: scroll, action: #selector(ZoomScroll.togglePhoto))
-    if tap.view == nil {
+    tap.applying = true
+    defer { tap.applying = false }
+    let mounting = tap.view == nil
+    if mounting {
       tap.numberOfTapsRequired = 2
       tap.delegate = tap
       scroll.addGestureRecognizer(tap)
@@ -220,6 +253,7 @@ private func zoomDoubleTap<T>(_: T, _: UInt32) -> Bool { true }
       scroll.setZoomScale(1, animated: false)
       scroll.contentOffset = .zero
       tap.focus = nil
+      tap.last = nil
       tap.child = child
       tap.generation = node.generation
       tap.source = source
@@ -236,10 +270,18 @@ private func zoomDoubleTap<T>(_: T, _: UInt32) -> Bool { true }
         scroll.accessibilityTraits.remove(.supportsZoom)
       }
     }
+    if mounting {
+      let (scale, centre, reports) = zoomSettings(scene, id)
+      tap.owner = reports ? id : nil
+      if scale > 1 {
+        scroll.setZoomScale(min(limit, scale), animated: false)
+        tap.focus = CGPoint(x: centre.x - 0.5, y: centre.y - 0.5)
+      }
+    }
     scroll.alignPhoto()
     if let focus = tap.focus {
       tap.focus = nil
-      let size = tap.fitted(child)
+      let size = mounting ? child.bounds.size : tap.fitted(child)
       let port = scroll.bounds.size
       func offset(
         _ middle: CGFloat, _ fraction: CGFloat, _ length: CGFloat, _ p: CGFloat, _ end: CGFloat

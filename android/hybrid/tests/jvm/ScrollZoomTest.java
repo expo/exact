@@ -25,6 +25,7 @@ final class ScrollZoomTest {
     private final SceneNode port = node(2, 1, KIND_SCROLL);
     private final SceneNode photo = node(3, 2, KIND_IMAGE);
     private final ExactCanvasView canvas;
+    private String saved;
     private long now = 1000;
 
     private ScrollZoomTest() {
@@ -49,7 +50,10 @@ final class ScrollZoomTest {
         canvas = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
                 new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
                 (revision, id, generation) -> Unit.INSTANCE, (id, y) -> Unit.INSTANCE,
-                (revision, id, generation, kind, value) -> Unit.INSTANCE, () -> Unit.INSTANCE);
+                (revision, id, generation, kind, value) -> {
+                    if (kind == 83) saved = value;
+                    return Unit.INSTANCE;
+                }, () -> Unit.INSTANCE);
         canvas.setSizeForTest(400, 600);
         most(4);
         at(0);
@@ -71,7 +75,7 @@ final class ScrollZoomTest {
     /** As the wire brings it. */
     private void most(float zoom) {
         port.setFlags(FLAG_SCROLLS | ZOOMS);
-        readZoom(scene, port, ByteBuffer.allocate(4).putFloat(zoom).flip());
+        readZoom(scene, port, ByteBuffer.allocate(20).putFloat(zoom).putFloat(1).putFloat(.5f).putFloat(.5f).putFloat(1).flip());
         canvas.onSceneUpdated();
     }
 
@@ -137,6 +141,28 @@ final class ScrollZoomTest {
         float left = photo.getX() + (sample == null ? 0 : sample.getTx() - (sample.getScale() - 1) * photo.getWidth() / 2);
         float top = photo.getY() + (sample == null ? 0 : sample.getTy() - (sample.getScale() - 1) * photo.getHeight() / 2);
         check(Math.abs(left - x) < 0.01f && Math.abs(top - y) < 0.01f, why + ": " + left + ", " + top);
+    }
+
+    private static void remount() {
+        var test = new ScrollZoomTest(600);
+        test.pinch(100, 240, 2);
+        check(test.saved == null, "no intermediate positions");
+        test.lift();
+        test.frame(400);
+        test.shows("settled", 2, 100, 240);
+        check("2.0,0.375,0.45".equals(test.saved), "saved " + test.saved);
+        var fields = test.saved.split(",");
+        test.port.setGeneration(test.port.getGeneration() + 1);
+        var row = ByteBuffer.allocate(20).putFloat(4);
+        for (String field : fields) row.putFloat(Float.parseFloat(field));
+        readZoom(test.scene, test.port, row.putFloat(1).flip());
+        test.resize(600, 400);
+        test.shows("restored after a turn", 2, 150, 160);
+        test.most(4);
+        test.shows("a later input cannot move the photo", 2, 150, 160);
+        test.photo.setImageUrl("next");
+        test.canvas.onSceneUpdated();
+        test.shows("new photo", 1, 0, 0);
     }
 
     private static void pinches() {
@@ -416,6 +442,7 @@ final class ScrollZoomTest {
 
     static void run() {
         turns();
+        remount();
         pinches();
         aLongPageKeepsItsPlace();
         pansToItsEdgeBeforeThePager();

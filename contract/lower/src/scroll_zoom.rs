@@ -12,9 +12,32 @@ pub(crate) fn check(
     attrs: &[Attr],
     children: &[Node],
     span: Span,
-) -> Result<(), LowerError> {
+) -> Result<Option<Span>, LowerError> {
+    let mut state = None;
+    for a in attrs {
+        let valid = match a.name.as_str() {
+            "zoomend" => true,
+            "-exact-initial-zoom" => takes(&a.value),
+            "-exact-zoom-center-x" | "-exact-zoom-center-y" => {
+                !matches!(a.value, Expr::Str(..))
+                    && numeric_literal(&a.value).is_none_or(|v| (0.0..=1.0).contains(&v))
+            }
+            _ => continue,
+        };
+        if !valid {
+            return err("lower-attr-value", format!("`{}` needs a number. Use a scale of at least 1 and centre coordinates between 0 and 1", a.name), a.span);
+        }
+        state.get_or_insert(a.span);
+    }
     let Some(zoom) = attrs.iter().find(|a| a.name == NAME) else {
-        return Ok(());
+        if let Some(at) = state {
+            return err(
+                "lower-attr-tag",
+                "To save or restore zoom, put `-exact-max-zoom=4` on the same `scroll`",
+                at,
+            );
+        }
+        return Ok(None);
     };
     if tag != "scroll" {
         let message = format!("`{NAME}` belongs on a `scroll`. Put a `scroll` with a height around this `{tag}` and write it there");
@@ -37,7 +60,7 @@ pub(crate) fn check(
             let message = format!("`{NAME}` moves and scales this element, so `{}` cannot be on it. Put it on an element inside, or remove `{NAME}`", a.name);
             err("lower-scroll-zoom-child", message, a.span)
         }
-        None => Ok(()),
+        None => Ok(state),
     }
 }
 

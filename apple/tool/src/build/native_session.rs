@@ -756,7 +756,12 @@ impl Host {
             super::images::emit_image_fade(false, header, swift);
         }
         if hooks.scroll_zoom {
-            super::scroll_zoom::emit(false, header, swift);
+            super::scroll_zoom::emit_ios(
+                false,
+                selection::listens(plan, exact_plan::EventKind::Zoomend),
+                header,
+                swift,
+            );
             files.swift(true, "scroll/ScrollZoom");
         }
         if hooks.hover {

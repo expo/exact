@@ -30,3 +30,45 @@ fn hosts_without_a_zoom_refuse_it_and_say_what_works() {
         assert_eq!(built.unwrap_err()[0].message, refusal.message);
     }
 }
+
+#[test]
+fn zoom_state_requires_a_zooming_scroll_and_a_host_that_restores_it() {
+    let source = r#"component App:
+  state scale = 1
+  state x = 0.5
+  state y = 0.5
+  action save(z: number, cx: number, cy: number):
+    scale = z
+    x = cx
+    y = cy
+  view:
+    scroll height=200 -exact-max-zoom=4 -exact-initial-zoom=scale -exact-zoom-center-x=x -exact-zoom-center-y=y zoomend=save:
+      column width="100%" height="100%"
+"#;
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source);
+    for &host in contract::MODULE_TARGETS {
+        for checked in [
+            contract::check_plan_target(&plan, host, Some(&map), path),
+            contract::check_plan_target(&plan, host, None, path),
+            session
+                .check_target(path, Some(host), &mut Default::default())
+                .map(|_| ()),
+        ] {
+            if matches!(host, "ios" | "android") {
+                checked.unwrap();
+            } else {
+                let error = &checked.unwrap_err()[0];
+                assert!(
+                    error.message.contains(host) && error.message.contains("zoomend"),
+                    "{error}"
+                );
+            }
+        }
+    }
+    assert!(contract::compile(&source.replace("-exact-max-zoom=4", "")).is_err());
+    assert!(contract::compile(&source.replace("center-x=x", "center-x=2")).is_err());
+    assert!(contract::compile(&source.replace("cx: number", "cx: string")).is_err());
+}

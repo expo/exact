@@ -8,6 +8,8 @@ enum UIAccessibility {
 
 typealias ZoomScrollBase = UIScrollView
 final class SessionView: UIView, UIScrollViewDelegate {
+  var saved: [CGFloat] = []
+  var reports = 0
   var views = [UInt32: UIView]()
   func placement(_ key: UInt32) -> (UIView, CGRect)? { (self, views[key]!.bounds) }
 }
@@ -15,12 +17,20 @@ struct Revision { let raw: Int = 0 }
 struct ZoomRow { let node: UInt32 }
 final class Snapshot {
   var raw: Float = 3
+  var initial: [CGFloat] = [1, 0.5, 0.5]
   var size = CGSize(width: 300, height: 200)
   struct Node { let generation: UInt32 = 1 }
   func node(_ id: UInt32) -> Node? { Node() }
   func parent(_ id: UInt32) -> Int { id == 2 ? 1 : -1 }
   func children(_ id: UInt32) -> [UInt32] { [2] }
   func scrollExtent(_ id: UInt32) -> CGSize { size }
+}
+func zoomSettings(_ scene: Snapshot, _ id: UInt32) -> (CGFloat, CGPoint, Bool) {
+  (scene.initial[0], CGPoint(x: scene.initial[1], y: scene.initial[2]), true)
+}
+@MainActor func postZoom(_ host: SessionView, _ id: UInt32, _ value: String) {
+  host.reports += 1
+  host.saved = value.split(separator: ",").map { CGFloat(Double($0)!) }
 }
 func exact_snapshot_scroll_zoom(_ limit: Float, _ id: UInt32) -> Float { id == 1 ? limit : 0 }
 func exact_revision_scroll_zooms(_: Int, _: inout Int) -> UnsafePointer<ZoomRow>? { nil }
@@ -61,6 +71,23 @@ MainActor.assumeIsolated {
   let point = CGPoint(x: 80, y: 40)
   precondition(scroll.accessibilityZoomIn(at: point))
   precondition(scroll.zoomScale == 2 && scroll.contentOffset == point)
+  host.scrollViewDidEndZooming(scroll, with: photo, atScale: scroll.zoomScale)
+  precondition(host.saved == [2, 230.0 / 600, 0.35])
+  let mounted = ZoomScroll(frame: CGRect(x: 0, y: 0, width: 450, height: 300))
+  let box = UIView(frame: mounted.bounds)
+  mounted.addSubview(box)
+  scene.initial = host.saved
+  host.views = [1: mounted, 2: box]
+  applyScrollZoom(host, Revision(), scene, [1])
+  precondition(mounted.zoomScale == 2 && mounted.contentOffset == CGPoint(x: 120, y: 60))
+  scene.initial = [1, 0.5, 0.5]
+  applyScrollZoom(host, Revision(), scene, [1])
+  precondition(mounted.zoomScale == 2 && mounted.contentOffset == CGPoint(x: 120, y: 60))
+  precondition(host.reports == 1)
+  mounted.contentOffset = CGPoint(x: 225, y: 150)
+  reportSettledZoom(host, mounted)
+  precondition(host.reports == 2 && host.saved == [2, 0.5, 0.5])
+  host.views = [1: scroll, 2: photo]
   if !zoomOwnsExtent(scroll) { scroll.contentSize = scene.size }
   settleLinkedHosts(host, Revision(), scene, [], [1], false)
   precondition(scroll.contentOffset == point)
