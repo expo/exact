@@ -272,6 +272,7 @@ impl Served {
 
     pub(super) fn response(&self, reply: Reply) -> Result<exact_data_seam::Response, PortRefusal> {
         match http(reply).map_err(|why| refusal(FailureCode::Error.name(), &why, ""))? {
+            #[cfg(not(exact_local_collection))]
             Outcome::Response(response) if matches!(response.status, 204..=206) => Err(refusal(
                 FailureCode::Error.name(),
                 &format!(

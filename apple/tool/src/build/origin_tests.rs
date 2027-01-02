@@ -27,7 +27,7 @@ component App:
             text n.title
 "#;
 
-const SERVED: &str = r#"type Product = {
+pub(super) const SERVED: &str = r#"type Product = {
   id: number,
   title: string,
 }
@@ -825,7 +825,7 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         let emitted = exact_core_link::emit_collection(&compiled.plan);
         let expected = match apple {
             OriginCollection::Flat => "exact_engine_origin::CollectionLinks::FLAT",
-            OriginCollection::TimedSource => panic!("this fixture has no source"),
+            OriginCollection::Served { .. } => panic!("this fixture has no source"),
             OriginCollection::Projected => {
                 "exact_engine_origin::CollectionLinks::FLAT.with_projected_order()"
             }

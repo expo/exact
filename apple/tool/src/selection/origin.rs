@@ -9,8 +9,8 @@ use exact_plan::collection::CollectionPlan;
 pub(crate) enum OriginCollection {
     /// Ascending primary key: the flat reader and entries.
     Flat,
-    /// A flat collection whose source declares a request deadline.
-    TimedSource,
+    /// A flat collection whose source may declare a request deadline.
+    Served { timed: bool },
     /// A declared order: the projected fold, window checks and store entries.
     Projected,
     /// The projected entries and Notebook's selected write entry.
@@ -105,12 +105,12 @@ impl OriginCollection {
             Self::Notebook
         } else if opened.declaration().projected_order().is_some() {
             Self::Projected
-        } else if opened.declaration().served.as_ref().is_some_and(|served| {
+        } else if let Some(served) = &opened.declaration().served {
             let plan = opened.plan();
-            plan.request_timeout(plan.fetches[served.source.0 as usize].source)
-                .is_some()
-        }) {
-            Self::TimedSource
+            let source = plan.fetches[served.source.0 as usize].source;
+            Self::Served {
+                timed: plan.request_timeout(source).is_some(),
+            }
         } else {
             Self::Flat
         }
@@ -119,7 +119,7 @@ impl OriginCollection {
     /// The generated registry calls the constructor exported only by its archive.
     pub(crate) fn constructor(self) -> &'static str {
         match self {
-            Self::Flat | Self::TimedSource => "exact_origin_links_create_flat",
+            Self::Flat | Self::Served { .. } => "exact_origin_links_create_flat",
             Self::Projected => "exact_origin_links_create_projected",
             Self::Notebook => "exact_origin_links_create_notebook",
         }
@@ -128,7 +128,7 @@ impl OriginCollection {
     /// Refuse, by the collection's name, a plan whose declaration these entries do not carry.
     pub(crate) fn check(self, opened: CollectionPlan) -> Result<Self> {
         let links = match self {
-            Self::Flat | Self::TimedSource => CollectionLinks::FLAT,
+            Self::Flat | Self::Served { .. } => CollectionLinks::FLAT,
             Self::Projected => CollectionLinks::FLAT.with_projected_order(),
             Self::Notebook => CollectionLinks::NOTEBOOK,
         };
@@ -141,8 +141,8 @@ impl OriginCollection {
     /// The origin archive's Cargo features for this selection.
     pub(crate) fn features(self) -> &'static [&'static str] {
         match self {
-            Self::Flat => &[],
-            Self::TimedSource => &["--features", "served-timeout"],
+            Self::Flat | Self::Served { timed: false } => &[],
+            Self::Served { timed: true } => &["--features", "served-timeout"],
             Self::Projected => &["--features", "projected-order"],
             Self::Notebook => &["--features", "notebook-write-stamps"],
         }
