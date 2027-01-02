@@ -35,6 +35,9 @@ fn a_shared_reader_reads_as_one_written_in_place() {
             decode_reply(&plan, row.ty, "v", Some(name), false, None, marks, shares).unwrap()
         });
         assert!(shared.contains("$read"), "{name}: {shared}");
+        if name == "post" {
+            assert!(!shared.contains("const $f"), "{shared}");
+        }
         assert!(!own.contains("$read"), "{name}: {own}");
         shared_bytes += shared.len();
         inline_bytes += own.len();
@@ -122,4 +125,120 @@ fn sibling_lists_share_readers_without_visiting_every_path() {
         .recv_timeout(std::time::Duration::from_secs(30))
         .unwrap();
     assert_eq!(script.matches("const $read").count(), 31);
+}
+
+#[test]
+fn mutations_share_only_readers_that_match_their_warning_policy() {
+    for sends in [2, 1, 0] {
+        let second = if sends == 2 {
+            "send second = save()"
+        } else {
+            ""
+        };
+        let first = if sends > 0 {
+            "send first = save()"
+        } else {
+            "count = count + 1"
+        };
+        let source = format!(
+            r#"type Batch = {{ items: string[2] skip invalid, name: string, active: bool }}
+source save() -> Batch:
+  url "https://a.test/save"
+  method "POST"
+component App:
+  state count = 0
+  mutation first as shape Batch
+  mutation second as shape Batch
+  action submit:
+    {first}
+    {second}
+  view:
+    button "Save" press=submit
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let script = helpers(&plan);
+        for (i, row) in plan.mutations.iter().enumerate() {
+            let marks = Marks::sent(&plan, i).unwrap();
+            let decode =
+                super::super::decode_app(&plan, row.ty, plan.str(row.name), None, marks).unwrap();
+
+            assert_eq!(decode.contains("$told"), i < sends);
+            assert_eq!(decode.contains("$read"), sends == 2);
+        }
+        assert_eq!(script.contains("const $read"), sends == 2);
+    }
+}
+
+#[test]
+fn small_bounded_records_save_bytes_including_their_calls() {
+    for n in [1, 10, 20, 30] {
+        let source = format!(
+            r#"type Row = {{ {}: bool[2] }}
+component App:
+  resource first = load() as shape Row
+  resource second = load() as shape Row
+  view:
+    text "Rows"
+"#,
+            "x".repeat(n)
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let script = helpers(&plan);
+        let Some((_, reader)) = script.split_once("const $read") else {
+            assert!(!plan.facts.list_maximum.get());
+            continue;
+        };
+        let [shared, inline] = [true, false].map(|shares| {
+            plan.resources
+                .iter()
+                .map(|r| {
+                    decode_reply(
+                        &plan,
+                        r.ty,
+                        "v",
+                        Some(plan.str(r.name)),
+                        false,
+                        None,
+                        Marks::Strict,
+                        shares,
+                    )
+                    .unwrap()
+                    .len()
+                })
+                .sum::<usize>()
+        });
+        let size = shared + reader.len() + "const $read".len();
+        assert!(size < inline, "{n}: {size} >= {inline} {reader}");
+    }
+}
+
+#[test]
+fn shared_records_obey_the_remaining_depth_and_the_callers_warning_policy() {
+    let compiled = contract::compile(APP).unwrap();
+    let plan = Plan::new(&compiled);
+    helpers(&plan);
+    let ty = plan.resources[2].ty;
+    let read = |marks, depth| {
+        let mut reply = super::Reply {
+            strict: true,
+            marks,
+            shares: true,
+            ..Default::default()
+        };
+        super::super::at(&plan, ty, "v", Some("post"), depth, false, None, &mut reply)
+    };
+    let strict = read(false, 0).unwrap();
+    assert!(
+        !strict.contains("$skip") && !strict.starts_with("$read"),
+        "{strict}"
+    );
+    let height = plan.facts.shared_readers.borrow()[&ty.0].height;
+    assert!(read(true, 64 - height).unwrap().starts_with("$read"));
+    assert_eq!(
+        read(true, 65 - height).unwrap_err(),
+        "a shape nests deeper than 64"
+    );
 }

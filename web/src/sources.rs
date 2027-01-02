@@ -22,7 +22,7 @@ mod shared;
 mod skipped;
 pub(crate) use failure_reads::{engine_words, failures, has_messages, misfit, Failures};
 use shared::Reply;
-pub(crate) use shared::{path as limit_path, Reader};
+pub(crate) use shared::{helpers, path as limit_path, readers, Reader};
 pub(crate) use skipped::Marks;
 #[path = "sources_pages.rs"]
 mod pages;
@@ -220,7 +220,7 @@ fn at(
             return Ok(reader.clone());
         }
     }
-    if let Some(read) = shared::call(plan, ty, value, path, depth, reply) {
+    if let Some(read) = shared::call(plan, ty, value, path, depth, repeated, reply) {
         return Ok(read);
     }
     reply.reader.visit(plan, ty, depth, mark.is_some());
@@ -418,13 +418,12 @@ const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)
 const RECORD: &str = "function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
 const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
-pub(crate) fn helpers(plan: &Plan) -> String {
+pub(crate) fn common_helpers(plan: &Plan) -> String {
     let pointer = pick(has_pointers(plan) || plan.has_kept_mutations(), POINTER);
     let requests = crate::resource::optional(request_helpers(plan), || request_helpers_js(plan));
     let record = pick(has_record(plan), RECORD);
     let skip = pick(plan.has_skipped_lists(), skipped::HELPER);
-    let readers = crate::resource::optional(extended(plan), || shared::readers(plan));
-    format!("{HELPERS}{record}{skip}{pointer}{requests}{readers}")
+    format!("{HELPERS}{record}{skip}{pointer}{requests}")
 }
 
 const APPLY_FAILURE: &str = "apply({failure:['error',turn.error.message,'']})();";
