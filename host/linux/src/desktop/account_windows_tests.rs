@@ -196,10 +196,10 @@ async fn use_windows(service: Receiver<Call>, app: Rc<App>) {
     late.extend(requests(&service, 1).await);
     still(&first, &service).await;
     let reads: Vec<_> = late.iter().map(|call| call.path.as_str()).collect();
-    assert_eq!(reads, ["/api/app/last/more", "/api/app/last/note"]);
+    assert_eq!(reads, ["/api/app/last/home", "/api/app/last/note"]);
     write.answer("200 OK", JSON, r#"{"name":"first"}"#);
     late.extend(requests(&service, 1).await);
-    assert_eq!(late[2].path, "/api/app/send/more");
+    assert_eq!(late[2].path, "/api/app/send/home");
     shows(&[&first], &["Sent first"]).await;
     late.push(read);
     press(&second, "Sign out").await;
@@ -372,15 +372,9 @@ async fn close_writing(service: Receiver<Call>, app: Rc<App>) {
         }
         provider.release_refresh();
         if !closes {
-            let mut calls = requests(&service, 1).await;
-            if calls[0].path == "/api/app/last/more" {
-                calls.extend(requests(&service, 1).await);
-            }
+            let (read, write) = asked(&service, "more").await;
             still(&first, &service).await;
-            let write = calls.pop().unwrap();
-            assert_eq!(write.path, "/api/app/send/more");
-            write.answer("200 OK", JSON, r#"{"name":"renewed"}"#);
-            for call in calls {
+            for call in [write, read] {
                 call.answer("200 OK", JSON, r#"{"name":"renewed"}"#);
             }
             shows(&[&third], &["Sent renewed"]).await;
