@@ -347,6 +347,94 @@ fn a_shared_component_holds_each_derive_of_a_long_chain_once() {
     }
 }
 
+/// The style joins two halves that test the same condition. Only "pointer" and "progress" are
+/// cursors, so the build must see that the halves take the same arm.
+#[test]
+fn a_component_knows_a_long_condition_from_its_written_out_form() {
+    let long = format!("size > ({})", vec!["size * size"; 24].join(" + "));
+    let not = format!("!({long})");
+    for (derive, first, second) in [
+        (&long, "value", format!("({long})")),
+        (&not, "value", format!("!({long})")),
+        (&not, "!value", format!("({long})")),
+    ] {
+        let source = format!(
+            r#"component App:
+  state size = 1
+  action next:
+    size = size + 1
+  view:
+    column:
+      button "Next" press=next
+      Pointer(size=size)
+      Pointer(size=size + 1)
+
+component Pointer:
+  props:
+    size: number
+  derive value = {derive}
+  view:
+    column:
+      text `${{value}} ${{value}}`
+      view cursor=`${{{first} ? "point" : "progress"}}${{{second} ? "er" : ""}}`
+"#
+        );
+        for development in [false, true] {
+            let (_temp, mut request) = fixture(&source);
+            request.development = development;
+            let built = on_the_program_stack(|| crate::build(&request));
+            assert!(
+                built.findings.is_empty(),
+                "{first}, {development}: {built:?}"
+            );
+            let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+            assert!(html.contains("const g01"), "{first}, {development}");
+        }
+    }
+}
+
+#[test]
+fn a_component_style_tests_a_long_chain_of_derives() {
+    for (first, link, test) in [
+        ("on", "({} == {}) == {}", "{}"),
+        ("on ? 1 : 0", "{} > 90 ? {} : {} + 1", "{} > 1"),
+        (
+            "on ? some(120) : none",
+            "({} ?? 0) > ({} ?? 1) ? none : {}",
+            "({} ?? 0) > 3",
+        ),
+    ] {
+        let links = chain(SHARED, first, |before| link.replace("{}", &before));
+        let test = test.replace("{}", &format!("d{SHARED}"));
+        let source = format!(
+            r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Flip" press=flip
+      Box(on=on, size=10)
+      Box(on=on, size=20)
+
+component Box:
+  props:
+    on: bool
+    size: number
+{links}  view:
+    column:
+      view width=({test} ? 120 : 80) height=size
+"#
+        );
+        let (_temp, mut request) = fixture(&source);
+        request.development = false;
+        let built = on_the_program_stack(|| crate::build(&request));
+        assert!(built.findings.is_empty(), "{first}: {built:?}");
+        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        assert!(html.len() < 10_000, "{first}: {} bytes", html.len());
+    }
+}
+
 #[test]
 fn a_style_reads_a_constant_that_traps_as_a_call() {
     // The first divides by zero, and the second grows past the largest number.

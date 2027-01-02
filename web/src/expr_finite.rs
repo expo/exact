@@ -1136,12 +1136,20 @@ pub(super) fn lazy_derive_entry(
         return Ok(None);
     }
     if scope.component_def.is_some() {
-        let call = super::component_derives::call(plan, id, scope, traps)?;
-        return Ok(call.map(|call| Entry {
-            condition_key: scope.string_choices.then(|| call.js.clone()),
-            lazy_derive: Some((id, d.owner)),
-            ..call
-        }));
+        let Some(mut call) = super::component_derives::call(plan, id, scope, traps)? else {
+            return Ok(None);
+        };
+        if scope.string_choices {
+            // The call is the same condition as its body written out.
+            let body = evidence(plan, id, d.owner, scope, traps)?;
+            call.condition_key = Some(body.condition_identity().to_owned());
+            call.negates = body.negates.map(|mut positive| {
+                positive.js = format!("!{}", call.js);
+                positive
+            });
+        }
+        call.lazy_derive = Some((id, d.owner));
+        return Ok(Some(call));
     }
     let js = crate::derive::call(plan, id, scope)?;
     *traps |= crate::derive::read_may_refuse(plan, id)

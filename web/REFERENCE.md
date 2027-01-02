@@ -1829,8 +1829,8 @@ component App:
 ```
 
 A component that the page shares between its calls can hold such a chain too.
-Each expression in it works out a derived value at most once, and only if the
-branch that reads it is taken:
+The script holds the code of each long derived value once. A derived value is
+worked out only if the branch that reads it is taken:
 
 ```contract
 component App:

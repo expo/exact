@@ -1,15 +1,15 @@
 //! One JavaScript function for a derive that a shared component reads more than once.
 //!
 //! Elsewhere a derive has a cached reader. In a component it can read the props of one call, so
-//! each expression works it out again. The functions of one expression pass on the values they
-//! have found, so each derive runs at most once there, and only if a branch reads it.
+//! each reader works it out again. A function passes the values it has found to the functions it
+//! calls, so they work out a value once for each call from a reader, and only if a branch reads it.
 use super::{entry, fns, printer, scope::NAMED, Checked, Entry, Helper, Scope};
 use crate::plan::Plan;
 use exact_plan::{bytecode::instructions, Opcode, TypeKind};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
-/// The values that the functions of one expression have found, each at the index of its derive.
+/// The values found since a reader's call, each at the index of its derive.
 const FOUND: &str = "$found";
 
 #[derive(Default)]
