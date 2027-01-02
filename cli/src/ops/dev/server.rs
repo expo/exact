@@ -1,7 +1,7 @@
 //! Local HTTP dev server with run-unique generations, `routes.json` resolution,
 //! and response-only reload injection so `exact-static-web` stays untouched (LLP 1199 D4).
 
-use super::{runs, views::Views, watch::InputWatch};
+use super::{page, runs, views::Views, watch::InputWatch};
 use exact_op::Verdict;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
@@ -76,6 +76,8 @@ struct ActiveState {
     previews: Option<PreviewOrigin>,
     /// Set when the views of the site load apart.
     views: Option<Views>,
+    /// The first generation whose open pages can take this site without a reload.
+    since: u64,
 }
 
 /// The origin that serves the frames of a gallery with `web_previews.paths`.
@@ -108,6 +110,8 @@ impl ActiveState {
 }
 
 struct Publication {
+    /// The last revision that a page reloaded for, and why.
+    reloaded: Mutex<(String, &'static str)>,
     ios_requested: Option<AtomicBool>,
     active: Mutex<Arc<ActiveState>>,
     changed: Condvar,
@@ -215,6 +219,7 @@ impl DevServer {
                 _ => None,
             },
             changed: Condvar::new(),
+            reloaded: Mutex::default(),
             active: Mutex::new(Arc::new(ActiveState {
                 revision: format!("{run_id}-0"),
                 ..ActiveState::default()
@@ -253,6 +258,11 @@ impl DevServer {
             active.retained.push(site);
         }
         Ok(server)
+    }
+
+    /// Limit the threads of this and each later build.
+    pub fn limit_jobs(&mut self, jobs: Option<std::num::NonZeroUsize>) {
+        self.session.jobs = jobs;
     }
 
     /// Give `site` a second origin if its pages load previews from one.
@@ -347,13 +357,13 @@ impl DevServer {
     /// Build again and reload every open page.
     #[cfg(test)]
     pub fn rebuild(&mut self) -> BuildOutcome {
-        self.publish(true, None, || false)
+        self.publish(true, None, |_| false)
     }
 
     /// Build again, and reload the open pages only if the site changed. A change to a file that
     /// the site does not use leaves them, and what is typed in them, as they are.
     pub fn refresh(&mut self) -> BuildOutcome {
-        self.publish(false, None, || false)
+        self.publish(false, None, |_| false)
     }
 
     /// Refresh after a save, or rebuild if a person asked for it. The site stays as it is if a
@@ -367,14 +377,14 @@ impl DevServer {
             .filter(|paths| paths.len() == 1)
             .and_then(|paths| paths.first().cloned());
         let asked = inputs.changed().is_none();
-        self.publish(asked, only.as_deref(), || inputs.superseded())
+        self.publish(asked, only.as_deref(), |paths| inputs.superseded_by(paths))
     }
 
     fn publish(
         &mut self,
         force: bool,
         changed: Option<&Path>,
-        superseded: impl FnOnce() -> bool,
+        superseded: impl FnOnce(Option<&[PathBuf]>) -> bool,
     ) -> BuildOutcome {
         self.ios_enabled = false;
         self.generation += 1;
@@ -455,7 +465,7 @@ impl DevServer {
                 )
             };
         // A translation is written in a few milliseconds and reloads no page, so it never waits.
-        if translation.is_none() && superseded() {
+        if translation.is_none() && superseded(passed.then_some(&source_paths)) {
             // The next translation edit would start from this build instead of the published one.
             self.session.forget_translation();
             if passed {
@@ -478,6 +488,12 @@ impl DevServer {
             translation,
             retained: active.retained.clone(),
             ios_revisions: active.ios_revisions.clone(),
+            // A person asked for a reload, or the open pages show an error.
+            since: if force || !passed || active.error_html.is_some() {
+                gen
+            } else {
+                active.since
+            },
             ..ActiveState::default()
         };
         let same_site = passed
@@ -859,6 +875,7 @@ struct Request {
     host: String,
     target: String,
     head: bool,
+    previews: bool,
     range: Option<String>,
     if_none_match: Option<String>,
 }
@@ -986,6 +1003,7 @@ fn parse_request(
             .to_owned(),
         target: target.to_owned(),
         head: method == "HEAD",
+        previews,
         range: range.filter(|_| allow_range),
         if_none_match,
     })
@@ -1060,6 +1078,7 @@ fn respond(
         }
     }
     let version = ios || path == "/__exact_dev/version";
+    let reloaded = &state.reloaded;
     let state = {
         let mut active = state.active.lock().unwrap();
         if version && !head && !hidden {
@@ -1087,6 +1106,17 @@ fn respond(
         }
         return write_text(stream, 200, state.version(ios), head);
     }
+    if path == "/__exact_dev/reload" {
+        if let Some(why) = page::reason(previous) {
+            let now = (state.revision.clone(), why);
+            let mut last = reloaded.lock().unwrap();
+            if *last != now {
+                eprintln!("exact dev (web): an open page reloads, because {why}.");
+                *last = now;
+            }
+        }
+        return write_text(stream, 200, "", head);
+    }
     if path == "/__exact_dev/views" {
         let update = state.views.as_ref().and_then(|v| v.answer(previous));
         return write_text(stream, 200, update.as_deref().unwrap_or("null"), head);
@@ -1102,7 +1132,8 @@ fn respond(
             *policy = exact_static_web::preview_policy(policy, editors);
         }
     }
-    let page = (state.revision.as_str(), policy.as_deref());
+    let page = page::script(&state.revision, state.since, policy.as_deref());
+    let page = (&page, policy.as_deref());
     match resolved {
         Resolved::Redirect { status, location } => {
             if location.bytes().any(|b| b < 0x20 || b == 0x7f) {
@@ -1190,6 +1221,18 @@ fn resolve_ios_revision(revisions: &[Arc<IosRevision>], raw_path: &str) -> Optio
     }
 }
 
+fn region_digest(path: &str) -> Option<&str> {
+    let name = path.strip_prefix("/regions/")?;
+    let hash = name
+        .strip_suffix(".js")
+        .or_else(|| name.strip_suffix(".sites.json"))?;
+    (hash.len() == 43
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+    .then_some(hash)
+}
+
 fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     let raw_path = raw_target.split('?').next().unwrap_or("/");
     if raw_path.starts_with("/__exact_dev/ios/") {
@@ -1199,18 +1242,8 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     // A document can reach its scripts and inspector table after a rebuild.
     // Only files named by their own digest can come from a previous publication.
     let retained_asset = |dirs: &[PathBuf]| {
-        let name = raw_path.strip_prefix("/regions/")?;
-        let hash = name
-            .strip_suffix(".js")
-            .or_else(|| name.strip_suffix(".sites.json"))?;
-        let kind = content_type_for(Path::new(name));
-        if hash.len() != 43
-            || !hash
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return None;
-        }
+        let hash = region_digest(raw_path)?;
+        let kind = content_type_for(Path::new(raw_path));
         dirs.iter().rev().find_map(|dir| {
             let (file, size) = open_confined_file(dir, &raw_path[1..])?;
             // Only a retained asset needs a verified snapshot before sending.
@@ -1359,28 +1392,6 @@ fn open_confined_file(base: &Path, relative: &str) -> Option<(fs::File, u64)> {
     meta.is_file().then_some((file, meta.len()))
 }
 
-fn reload_script(revision: &str) -> String {
-    // A rebuild can finish between serving the page and its first poll.
-    // A page that has not asked for a changed view takes the view's new address and stays.
-    format!(
-        "<script>(()=>{{let url='/__exact_dev/version?{revision}';\
-         const views=async()=>{{const page=document.body.exactViews;\
-         const r=page&&await fetch(url.replace('version','views'),{{cache:'no-store'}});\
-         const next=r?.ok&&await r.json();\
-         if(!next||Object.keys(next.paths).some(n=>n in page.loads&&next.paths[n]!==page.paths[n]))return;\
-         page.take(next.paths);return next.revision}};\
-         (async function watch(){{try{{\
-         const hidden=document.hidden;\
-         const r=await fetch(url+'&texts'+(hidden?'&hidden':''),{{cache:'no-store'}});\
-         if(r.ok){{let [next,tag]=(await r.text()).split(' ');\
-         if(!url.endsWith('?'+next)){{\
-         if(tag?dispatchEvent(new CustomEvent('exact-texts',{{detail:tag,cancelable:true}})):!(next=await views()))return location.reload();\
-         url='/__exact_dev/version?'+next}}}}\
-         if(r.ok && !hidden) return void watch()\
-         }}catch{{}}setTimeout(watch,400)}})()}})()</script>"
-    )
-}
-
 fn render_error_page(diagnostics: &str) -> String {
     let escaped = diagnostics
         .replace('&', "&amp;")
@@ -1390,7 +1401,7 @@ fn render_error_page(diagnostics: &str) -> String {
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Build failed</title>\
          <style>body{{font-family:ui-monospace,monospace;padding:24px;background:#161618;color:#f5f5f7}}\
          h1{{color:#ff6961;font-size:18px}}pre{{white-space:pre-wrap;line-height:1.45}}</style></head>\
-         <body><h1>Exact dev: build failed</h1><pre>{escaped}</pre></body></html>"
+         <body data-exact-error><h1>Exact dev: build failed</h1><pre>{escaped}</pre></body></html>"
     )
 }
 

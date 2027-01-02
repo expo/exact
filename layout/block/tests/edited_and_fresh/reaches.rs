@@ -96,6 +96,97 @@ fn a_text_reaches_further_in_boxes_that_clip_scroll_and_move() {
     }
 }
 
+/// A grid of three columns, with a box of each of these sizes in a tile of its own. Its boxes are
+/// numbered in order: the grid, then each tile and the box in it.
+fn tiles(direction: Direction, rows: &[f32], sizes: &[[f32; 2]]) -> Node {
+    let mut s = grid(Display::Grid, 3);
+    s.writing.direction = direction;
+    s.grid.rows = rows
+        .iter()
+        .map(|&height| GridTrackSize::Length(px(height)))
+        .collect();
+    let tile =
+        |&[width, height]: &[f32; 2]| block(vec![node(sized(px(width), px(height)), vec![])]);
+    node(s, sizes.iter().map(tile).collect())
+}
+
+/// The box that reaches out furthest stands in the changed tile, in another of its row or in
+/// another row. It reaches out at the side or below the last row.
+#[test]
+fn a_grid_reaches_as_far_as_its_tiles_after_an_edit_in_one() {
+    let sizes = [
+        [90., 10.],
+        [20., 10.],
+        [150., 10.],
+        [20., 10.],
+        [20., 10.],
+        [130., 10.],
+    ];
+    for overflow in [Overflow::Visible, Overflow::Clip, Overflow::Auto] {
+        let [ltr, rtl] = [Direction::Ltr, Direction::Rtl];
+        for [around, direction] in [[ltr, ltr], [rtl, ltr], [rtl, rtl]] {
+            for rows in [&[][..], &[20., 20.]] {
+                let mut outer = sized(px(180.), LengthValue::Auto);
+                (outer.overflow, outer.writing.direction) = ([overflow; 2], around);
+                let inner = tiles(direction, rows, &sizes);
+                // Alone in the box, and in a tile of another grid.
+                let alone = node(outer.clone(), vec![inner.clone()]);
+                let mut wide = grid(Display::Grid, 1);
+                wide.size[0] = px(180.);
+                let nested = block(vec![node(wide, vec![node(outer, vec![inner])])]);
+                for (page, first) in [(alone, 1), (nested, 3)] {
+                    let sized_to = |tile: usize, width, height| {
+                        Edit::Style(first + 2 + 2 * tile, sized(px(width), px(height)))
+                    };
+                    let clips = |overflow| {
+                        let mut tile = style(Display::Block);
+                        tile.overflow = [overflow; 2];
+                        Edit::Style(first + 1 + 2 * 2, tile)
+                    };
+                    let edits = [
+                        clips(Overflow::Clip),
+                        clips(Overflow::Visible),
+                        // The furthest gets shorter, and then the next. An edit that leaves the
+                        // tile as high does not come to the grid.
+                        sized_to(2, 140., 12.),
+                        sized_to(2, 20., 14.),
+                        sized_to(5, 20., 12.),
+                        sized_to(0, 20., 16.),
+                        // Nothing reaches out, until one box does.
+                        sized_to(5, 70., 14.),
+                        // Below the last row, where the rows have a height.
+                        sized_to(4, 20., 50.),
+                        sized_to(3, 20., 40.),
+                        sized_to(4, 20., 10.),
+                        sized_to(3, 20., 10.),
+                        sized_to(0, 20., 90.),
+                        sized_to(0, 20., 10.),
+                    ];
+                    assert_fresh(page.clone(), &edits);
+                }
+            }
+        }
+    }
+}
+
+/// An edit in one tile lays out its row and no other, however many there are and though a tile
+/// reaches out.
+#[test]
+fn a_grid_that_something_reaches_out_of_lays_out_the_edited_row_alone() {
+    let work = |count: usize, widest: f32| {
+        let mut sizes = vec![[20., 10.]; count];
+        sizes[count - 1][0] = widest;
+        let page = block(vec![tiles(Direction::Ltr, &[], &sizes)]);
+        let edits = [[30., 15.], [200., 12.], [20., 10.]]
+            .map(|[width, height]| Edit::Style(3, sized(px(width), px(height))));
+        let [work, _] = assert_fresh(page, &edits);
+        work[1..].to_vec()
+    };
+    for count in [6, 60] {
+        assert_eq!(work(count, 200.), work(6, 20.), "{count} tiles");
+    }
+}
+
 #[test]
 fn grid_lanes_reach_no_further_than_their_box_after_a_new_item_and_a_lower_maximum() {
     let item = || sized(LengthValue::Auto, px(5.));

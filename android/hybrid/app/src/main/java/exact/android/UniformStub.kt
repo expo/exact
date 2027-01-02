@@ -16,7 +16,7 @@ internal fun bundledFont(face: Int, size: Float): android.graphics.fonts.Font? =
 internal fun lettersOf(
     text: String, start: Int, weight: Int, language: String, rtl: Boolean, advances: FloatArray, ids: IntArray, units: IntArray,
 ) {}
-internal fun UniformPage.prepare(cache: java.io.File) {}
+internal fun UniformPage.prepare(cache: java.io.File, splash: () -> Boolean) {}
 internal fun UniformPage.join(
     session: Long,
     cache: java.io.File,

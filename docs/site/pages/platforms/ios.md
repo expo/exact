@@ -583,6 +583,57 @@ cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.co
 
 To package the app for phones, the App Store or EAS Submit, follow [Export a mobile package](../../../@main/toolchain/guides/store.md#prepare-on-a-mac).
 
+### Check saved data across an upgrade
+
+Before releasing an update, [build standalone Simulator apps](#build-the-app) from the last release and the version you plan to ship. This checks only those two local builds. It can't show whether an App Store update preserves data on a device or whether users can skip earlier releases. For changes to a collection, see [Change the record type](../data.md#change-the-record-type).
+
+Keep the two `.app` bundles in separate directories. To test a change to Exact alone, build the same app in two clean Exact checkouts, using each checkout's tools. Record both commits with `git rev-parse HEAD`.
+
+Create and start a new iPhone in Simulator just for this test. Copy its UDID from `xcrun simctl list devices booted`. Use one terminal and stop at the first error.
+
+```sh
+udid="SIMULATOR_UDID"
+old="/path/to/old/MyApp.app"
+new="/path/to/new/MyApp.app"
+identifier=$(plutil -extract CFBundleIdentifier raw "$old/Info.plist") &&
+new_id=$(plutil -extract CFBundleIdentifier raw "$new/Info.plist") &&
+test "$identifier" = "$new_id" && echo "Same bundle ID: $identifier"
+```
+
+Continue only if you see `Same bundle ID` and the expected identifier. Run `diff -rq "$old" "$new"` and pick a file in both bundles whose contents differ, such as the executable or `hello.plan`. Differences are expected here. If the bundles are identical, you can't test an upgrade.
+
+Install the old build. Keep sync off and use only test data.
+
+```sh
+xcrun simctl install "$udid" "$old" &&
+xcrun simctl launch "$udid" "$identifier"
+```
+
+Save a unique item in the app. Wait for the save to finish, then restart the app and check that the item is still there.
+
+```sh
+xcrun simctl launch --terminate-running-process "$udid" "$identifier"
+```
+
+Install the new build over the old one. Don't uninstall the app. [`exact test ios`](../testing.md#run-a-file-on-the-iphone-simulator) starts each test with a fresh install, so it can't check this upgrade.
+
+```sh
+xcrun simctl terminate "$udid" "$identifier" &&
+xcrun simctl install "$udid" "$new" &&
+xcrun simctl launch "$udid" "$identifier"
+```
+
+Set `file` to the relative path of the file you picked. Check that the installed copy matches the new build.
+
+```sh
+file="PATH_WITHIN_BUNDLE"
+installed=$(xcrun simctl get_app_container "$udid" "$identifier" app) &&
+test -f "$old/$file" && ! cmp -s "$old/$file" "$new/$file" &&
+cmp "$new/$file" "$installed/$file" && echo "New build installed"
+```
+
+Continue only if you see `New build installed`. Check the first item before writing anything. Save a second item, wait for the save, then repeat the restart command. Both items should appear. Delete the test iPhone in Simulator when you're done.
+
 ## Export a prepared file
 
 `exact check ios` and `exact check macos` both refuse `saveFile("export", "app:/data/prepared.zip", "Vocabulary.zip")`, which requests a copy of an existing file, and `showSaveFilePicker`, which asks only for a destination. iOS also refuses the [text form of `saveFile`](macos.md#export-a-text-file) available on macOS and Windows. The iOS [file input](../controls.md#which-control-each-host-draws) imports files.

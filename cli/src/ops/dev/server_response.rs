@@ -27,22 +27,16 @@ impl Request {
     pub(super) fn send(
         &self,
         stream: &mut Response<impl Write>,
-        (revision, policy): (&str, Option<&str>),
+        ((tag, source), policy): (&(String, String), Option<&str>),
         status: u16,
         kind: &str,
         mut body: impl Read + Seek,
         size: u64,
     ) -> io::Result<()> {
         if kind == HTML {
-            let script = reload_script(revision);
             let mut headers = String::new();
             if let Some(policy) = policy {
-                let body = script
-                    .strip_prefix("<script>")
-                    .unwrap()
-                    .strip_suffix("</script>")
-                    .unwrap();
-                let hash = exact_static_web::chunk_api::inline_digest(body.as_bytes());
+                let hash = exact_static_web::chunk_api::inline_digest(source.as_bytes());
                 let policy =
                     policy.replacen("script-src ", &format!("script-src 'sha256-{hash}' "), 1);
                 if policy.contains(['\r', '\n']) {
@@ -50,14 +44,34 @@ impl Request {
                 }
                 headers = format!("Content-Security-Policy: {policy}\r\n");
             }
-            write_headers(stream, status, kind, size + script.len() as u64, &headers)?;
+            write_headers(stream, status, kind, size + tag.len() as u64, &headers)?;
             if !self.head {
-                inject_reload(stream, body, size, &script)?;
+                // The tag goes at the end of the head, and the rest needs no buffer.
+                let mut body = body.take(size);
+                let page = page::read_head(&mut body)?;
+                let (before, after) = page.split_at(page::place(&page));
+                for part in [before, tag.as_bytes(), after] {
+                    stream.write_all(part)?;
+                }
+                io::copy(&mut body, stream)?;
             }
             return Ok(());
         }
-        // Only language files survive a reload. Revalidate even when the editor
-        // changed a different file, since a new build can change the keys in use.
+        if status == 200 && kind == JAVASCRIPT && !self.previews && self.range.is_none() {
+            if let Some(hash) = region_digest(&self.target) {
+                use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+                use sha2::{Digest, Sha256};
+
+                // A publication never edits a file in place. Verify and serve the
+                // same open handle without buffering a large script per connection.
+                let mut digest = Sha256::new();
+                let read = io::copy(&mut body.by_ref().take(size), &mut digest)?;
+                body.rewind()?;
+                if read == size && URL_SAFE_NO_PAD.encode(digest.finalize()) == hash {
+                    return self.revalidate(stream, kind, body, size, hash);
+                }
+            }
+        }
         if status == 200
             && kind.starts_with("application/json")
             && self.target.starts_with("/exact-texts/")
@@ -65,29 +79,8 @@ impl Request {
         {
             let mut words = Vec::new();
             body.take(size).read_to_end(&mut words)?;
-            let tag = format!(r#""{}""#, exact_static_web::chunk_api::digest(&words));
-            let same = self.if_none_match.as_ref().is_some_and(|header| {
-                header
-                    .split(',')
-                    .map(str::trim)
-                    .any(|s| s == "*" || s.trim_start_matches("W/") == tag)
-            });
-            let status_line = if same {
-                "HTTP/1.1 304 Not Modified\r\n".to_owned()
-            } else {
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n",
-                    words.len()
-                )
-            };
-            let headers = format!(
-                "{status_line}Cache-Control: private, no-cache\r\nETag: {tag}\r\nConnection: close\r\n\r\n"
-            );
-            stream.headers(if same { 0 } else { words.len() as u64 }, &headers)?;
-            if !self.head && !same {
-                stream.write_all(&words)?;
-            }
-            return Ok(());
+            let hash = exact_static_web::chunk_api::digest(&words);
+            return self.revalidate(stream, kind, words.as_slice(), words.len() as u64, &hash);
         }
         let range = self
             .range
@@ -122,28 +115,41 @@ impl Request {
         }
         Ok(())
     }
-}
 
-fn inject_reload(
-    stream: &mut Response<impl Write>,
-    mut body: impl Read,
-    size: u64,
-    script: &str,
-) -> io::Result<()> {
-    // Generated pages end in </body></html>. Only the final buffer needs editing.
-    let mut tail = [0; 8192];
-    let prefix = size.saturating_sub(tail.len() as u64);
-    io::copy(&mut body.by_ref().take(prefix), stream)?;
-    let tail = &mut tail[..(size - prefix) as usize];
-    body.read_exact(tail)?;
-    let tag = b"</body>";
-    let at = tail
-        .windows(tag.len())
-        .rposition(|w| w == tag)
-        .unwrap_or(tail.len());
-    stream.write_all(&tail[..at])?;
-    stream.write_all(script.as_bytes())?;
-    stream.write_all(&tail[at..])
+    fn revalidate(
+        &self,
+        stream: &mut Response<impl Write>,
+        kind: &str,
+        body: impl Read,
+        size: u64,
+        hash: &str,
+    ) -> io::Result<()> {
+        let tag = format!(r#""{hash}""#);
+        let same = self.if_none_match.as_ref().is_some_and(|header| {
+            header
+                .split(',')
+                .map(str::trim)
+                .any(|s| s == "*" || s.strip_prefix("W/").unwrap_or(s) == tag)
+        });
+        let status = if same {
+            "304 Not Modified".to_owned()
+        } else {
+            let accept = if kind == JAVASCRIPT {
+                "Accept-Ranges: bytes\r\n"
+            } else {
+                ""
+            };
+            format!("200 OK\r\n{accept}Content-Type: {kind}\r\nContent-Length: {size}")
+        };
+        let headers = format!(
+            "HTTP/1.1 {status}\r\nCache-Control: private, no-cache\r\nETag: {tag}\r\nConnection: close\r\n\r\n"
+        );
+        stream.headers(if same { 0 } else { size }, &headers)?;
+        if !self.head && !same {
+            io::copy(&mut body.take(size), stream)?;
+        }
+        Ok(())
+    }
 }
 
 // A proxy can stop reading while its client is busy. Each successful write
@@ -269,12 +275,13 @@ fn a_short_region_is_an_incomplete_response() {
         host: "localhost".into(),
         target: "/regions/file.js?key=private".into(),
         head: false,
+        previews: false,
         range: None,
         if_none_match: None,
     };
     let result = request.send(
         &mut stream,
-        ("", None),
+        (&Default::default(), None),
         200,
         JAVASCRIPT,
         Cursor::new(b"abc"),

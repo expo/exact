@@ -598,6 +598,7 @@ component App
   New fields use their default, `none` for options or `[]` for lists. Unreadable values
   use the declared state. JSON over 256 KiB (web: 64 KiB) is not saved; the log says so.
   A `reload` keeps it, as does a drive with `--storage s1` (web: `--keep-storage` too).
+- `persist key="old"` reads a renamed state by its old name.
 - `forget units` in an action clears it.
 - `state open = false restore` keeps it with its window or tab; `forget` works there.
 
@@ -2182,8 +2183,9 @@ receiver sees. Share files only where `page.canShareFiles` is true.
 receivers such as Mail and Notes. The web and Android share `text=` only.
 On iOS and macOS, `preview="#id"` shows another element of the screen in the
 share sheet, such as the chart of a tall report. The receiver gets only what the
-other arguments name. The web and Android refuse it: put that call inside
-`if page.platform == "ios"` or `"macos"`.
+other arguments name. The same preview works with `send outcome = share(…)`.
+A title suggests a PNG filename for each captured picture on iOS, macOS and Android.
+The web ignores `preview=`. Android and Windows refuse it.
 
 ```contract
 component App:
@@ -2303,7 +2305,8 @@ component App
 `use Sections from "./sections.contract" by platform` lets one target load its own file: a
 build for iOS reads `sections.ios.contract` when it exists beside the named file, and
 `sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
-`linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
+`linux` or `windows`. After its own file, iOS and macOS look for `sections.apple.contract`, and
+every target except `web` for `sections.native.contract`. A check without a target reads the named file. Only the chosen file's own
 `use` lines load, so another target needs no stub for a `local/` package it does not use. List a
 package that one platform's file uses in `packages` as usual: the other targets accept it and link
 nothing for it. The named file must exist. Both files declare each name of the line. A component keeps its props,
@@ -2346,6 +2349,8 @@ component TypingRow
   view
     text who
 ```
+
+`by platform` at its end chooses a target's file, as in `use`.
 
 More: docs/site/pages/contract-grammar.md (members files)
 

@@ -112,7 +112,7 @@ fn north(step: &SignInStep) -> Result<Proof, AuthError> {
     granted(step, "north")
 }
 
-fn granted(step: &SignInStep, account: &str) -> Result<Proof, AuthError> {
+pub(super) fn granted(step: &SignInStep, account: &str) -> Result<Proof, AuthError> {
     let SignInStep::Authorize { url } = step else {
         panic!("Notes signs in through the browser")
     };
@@ -1361,7 +1361,7 @@ fn window_of(
     answering::<false>(fixture, store, authorize, dev, prepare, Answers::default())
 }
 
-fn config(fixture: &fixture::Notebook) -> DoorConfig {
+pub(super) fn config(fixture: &fixture::Notebook) -> DoorConfig {
     let config = &fixture.config;
     DoorConfig {
         second_client: None,

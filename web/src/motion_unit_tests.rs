@@ -1,6 +1,70 @@
 use super::*;
 
 #[test]
+fn visibility_follows_the_current_view_for_a_motion_id() {
+    crate::tests::run_js(
+        r#"
+import assert from 'node:assert/strict';
+import {engine} from './src/motion-runtime.js';
+const views=new Map(),watching=new Set(),seen=[];
+let deliver;
+globalThis.IntersectionObserver=class {
+  constructor(fn){deliver=fn}
+  observe(el){watching.add(el)}
+  unobserve(el){assert.ok(watching.delete(el))}
+};
+globalThis.__files=()=>new Uint8Array();
+WebAssembly.instantiate=async()=>({exports:{
+  m_transitions:()=>1,m_observe:()=>1,m_set_visible:(id,value)=>seen.push([id,value])
+}});
+const motion=await engine({views});
+const a={},b={};
+motion.observe(1,[]);
+views.set(1,a);
+motion.observe(1,[]);
+assert.ok(watching.has(a));
+views.set(1,b);
+motion.observe(1,[]);
+deliver([{target:a,isIntersecting:true},{target:b,isIntersecting:false}]);
+assert.deepEqual(seen,[[1,0]]);
+views.set(2,b);
+motion.observe(2,[]);
+views.delete(1);
+motion.gone(1);
+deliver([{target:b,isIntersecting:true}]);
+assert.deepEqual(seen,[[1,0],[2,1]]);
+views.delete(2);
+motion.gone(2);
+assert.equal(watching.size,0);
+"#,
+    );
+}
+
+#[test]
+fn restyling_a_gesture_preserves_zero_scale_and_opacity() {
+    crate::tests::run_js(
+        r#"
+import assert from 'node:assert/strict';
+import {engine} from './src/motion-runtime.js';
+const observed=[];
+globalThis.__files=()=>new Uint8Array();
+WebAssembly.instantiate=async()=>({exports:{
+  memory:{buffer:new ArrayBuffer(0)}, m_in:()=>0, m_out:()=>0, m_lower:()=>0,
+  m_transitions:()=>1,
+  m_observe_cause(...args){observed.push(args.slice(1,8));return 1;}
+}});
+const motion=await engine({viewId:()=>7});
+const style={translate:'0.25px -4.5px',opacity:'0',scale:'0',rotate:'4.5deg',touchAction:'auto'};
+const el={style,$touchAction:'auto',getAttribute:()=>''};
+motion.restyle(el);
+Object.assign(style,{translate:'1px 0px',opacity:'',scale:'none',rotate:''});
+motion.restyle(el);
+assert.deepEqual(observed,[[0.25,-4.5,0,0,0,4.5,0],[1,0,0,0,1,0,1]]);
+"#,
+    );
+}
+
+#[test]
 fn a_recognizer_edit_gets_a_new_wasm_target() -> std::io::Result<()> {
     use std::{ffi::OsStr, fs};
 

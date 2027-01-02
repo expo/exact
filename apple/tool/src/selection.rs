@@ -1,4 +1,6 @@
-pub use crate::build::sharing::{share_files_required, share_html_required};
+pub use crate::build::sharing::{
+    share_files_required, share_html_required, share_preview_required,
+};
 use crate::Result;
 pub use exact_apple_stamp::classify::uses_any_prop as native_property;
 use exact_apple_stamp::classify::{self, container_nodes, has_heading};
@@ -690,7 +692,7 @@ pub use fields::{
 };
 pub(crate) use fields::{
     alert_nodes, caret_color, field_completion, field_handles, field_insets, field_policy,
-    field_refuses, inline_cancel, number_field, secure_field_text, suggestions,
+    field_refuses, inline_cancel, list_search, number_field, secure_field_text, suggestions,
     unsupported_keyboard_contexts, DatePickers,
 };
 

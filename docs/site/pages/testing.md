@@ -1036,7 +1036,7 @@ test "Two callers share a refresh":
 - `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app, in a standalone Android APK built from source, or in a standalone macOS or iOS app, including an [account app](sign-in.md#keep-records-per-account).
 - The actor can [keep a secret](typescript.md#keep-a-secret). A `reload` starts a new module and keeps the store, so a test can check that a sign-in outlives the app. `stored secret` seeds a token before launch.
 - `expect no failures` allows every caller of a request to fail with it.
-- Run `exact test` without a target to use `dataActor` alongside a device collection or an [account collection](sign-in.md#keep-records-per-account). To check a particular host’s limits, add `--target linux` for a device collection or `--target ios` or `--target macos` for an account collection.
+- With `dataActor` and a collection, `exact test` can run without a target. To check a host’s limits, use `--target android`, `--target linux` or `--target macos` for a device collection. For an [account collection](sign-in.md#keep-records-per-account), use `--target ios` or `--target macos`.
 
 ### Answer a WebSocket from TypeScript
 

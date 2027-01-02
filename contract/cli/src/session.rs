@@ -95,6 +95,14 @@ impl CompileSession {
         }
     }
 
+    /// Run `f` with the sources of a page for `target`, keeping this session's overlays and cache.
+    pub fn reading_as<T>(&mut self, target: Option<&str>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let own = std::mem::replace(&mut self.target, target.map(str::to_owned));
+        let result = f(self);
+        self.target = own;
+        result
+    }
+
     /// Creates a [`for_target`](Self::for_target) session for authored tests, which can answer
     /// the calls of Exact packages.
     pub fn for_test(target: Option<&str>) -> Self {

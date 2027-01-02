@@ -836,10 +836,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// sibling auth-fence was applied.
     pub fn sync_auth_fence(&mut self) -> bool {
         let (remaining, handlers) = self.apply_sibling_fence().unzip();
+        let app = self.window.app.as_ref();
+        let resets = app.map_or(0, |app| app.resets.load(Ordering::Acquire));
+        let _reset = resets != self.window.seen_resets;
         #[cfg(any(not(exact_core_product), exact_shared_settings))]
-        self.adopt_saved_settings();
+        let _adopted = self.adopt_saved_settings(_reset);
+        #[cfg(all(exact_core_product, not(exact_shared_settings)))]
+        let _adopted = false;
+        #[cfg(exact_reset_inputs)]
+        if _reset && !_adopted && remaining.is_none() {
+            if let Some(result) = self.session.as_mut().and_then(|s| s.end_inputs(Vec::new())) {
+                self.record_root_state(result);
+            }
+        }
         // Its requests read the settings of the next person.
-        self.hear_reset(remaining);
+        self.hear_reset(remaining, resets);
         #[cfg(exact_fenced_sends)]
         if let Some(rows) = handlers.as_ref() {
             if let Some(result) = self.session.as_mut().and_then(|s| s.settle_fenced_sends()) {
@@ -874,9 +885,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Another window called `reset`. This window's answers are from before it.
-    fn hear_reset(&mut self, remaining: Option<Vec<usize>>) {
-        let app = self.window.app.as_ref();
-        let resets = app.map_or(0, |app| app.resets.load(Ordering::Acquire));
+    fn hear_reset(&mut self, remaining: Option<Vec<usize>>, resets: u64) {
         if resets != self.window.seen_resets {
             self.window.seen_resets = resets;
             self.drop_kept();

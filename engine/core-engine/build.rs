@@ -54,6 +54,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_cancel)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_search)");
     println!("cargo:rustc-check-cfg=cfg(exact_number_field)");
     println!("cargo:rustc-check-cfg=cfg(exact_access_sets)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");

@@ -1,5 +1,6 @@
 //! Check a distribution profile or prepare and publish updates.
 use super::*;
+use exact_delivery::prepare::PlanRefusal;
 
 /// Validate a profile and optional recovery pair without publishing (LLP 1209.002 D2).
 fn policy(request: &Request) -> Outcome {
@@ -96,6 +97,12 @@ fn policy(request: &Request) -> Outcome {
 
 /// Check iOS source, publish a Mac build or compare prepared releases (LLP 1209.002.000 D3).
 pub fn push(request: &Request) -> Outcome {
+    if let Some(name) = request.string("channel") {
+        #[cfg(unix)]
+        return channel::push(request, name);
+        #[cfg(not(unix))]
+        return refuse(format!("Local channel {name} requires a Unix filesystem."));
+    }
     if request.host == Some("ios") {
         let usage = "Use exact push ios --check --against RECORD_SHA256:EXECUTABLE. For prepared updates use exact push --ios-build without a host.";
         let Some(selected) = request.string("against") else {
@@ -165,15 +172,18 @@ pub(super) const PLAN_NEEDS: exact_delivery::prepare::PlanNeeds =
         persisted: persisted_pair,
     };
 
+pub(super) fn collection(bytes: &[u8]) -> Result<exact_plan::collection::CollectionPlan, String> {
+    use exact_plan::collection::{Admission, CollectionPlan};
+    CollectionPlan::decode_with_paging(bytes, Admission::Open, |bytes, admission| {
+        CollectionPlan::decode_with_account(bytes, admission, CollectionPlan::decode_extended)
+    })
+    .map_err(|e| e.to_string())
+}
+
 /// A plan that this toolchain cannot read stays pending, as the receipt says.
 fn read_plan(bytes: &[u8]) -> Result<Option<exact_plan::Plan>, String> {
-    use exact_plan::collection::{Admission, CollectionPlan};
-    let origin = || {
-        CollectionPlan::decode_with_paging(bytes, Admission::Open, |bytes, admission| {
-            CollectionPlan::decode_with_account(bytes, admission, CollectionPlan::decode_extended)
-        })
-    };
-    Ok(exact_macos::build::comparison_plan(bytes)?.or_else(|| Some(origin().ok()?.into_plan())))
+    Ok(exact_macos::build::comparison_plan(bytes)?
+        .or_else(|| Some(collection(bytes).ok()?.into_plan())))
 }
 
 pub(super) fn persisted_pair(
@@ -198,7 +208,7 @@ fn plan_needs(
     ibc: Option<&[u8]>,
     newest: Option<&[u8]>,
     prefix: &exact_delivery::prepare::AssetPrefix<'_>,
-) -> Result<bool, String> {
+) -> Result<bool, PlanRefusal> {
     if manifest.target == "macos-arm64" {
         let candidate = read_plan(plan)?;
         if let Some(plan) = &candidate {
@@ -206,7 +216,7 @@ fn plan_needs(
             if read_plan(prior)?.is_some_and(|p| p.declared_defaults().is_empty())
                 && !plan.declared_defaults().is_empty()
             {
-                return Err("The first field default needs a new Mac build. Ship a new build before this update.".into());
+                return Err(PlanRefusal::binary("The first field default needs a new Mac build. Ship a new build before this update."));
             }
         }
         return Ok(candidate.is_some());
@@ -218,7 +228,7 @@ fn plan_needs(
     // A lone plan stays pending. A module or a second plan would pass with no check at all.
     let alone = ibc.is_none() && exact_delivery::plan_asset_names(manifest).count() < 2;
     if candidate.is_none() && !name.is_empty() && !alone {
-        return Err(format!("Cannot read {name}. Rebuild the candidate with this version of Exact, or check it with the version that built it."));
+        return Err(format!("Cannot read {name}. Rebuild the candidate with this version of Exact, or check it with the version that built it.").into());
     }
     let prior = read_plan(prior)?;
     exact_apple_tool::build::delivery::check_ios_bytecode(
@@ -241,7 +251,7 @@ fn plan_needs(
             && stores(&prior) == Some(false)
             && stores(&newest) != Some(true)
         {
-            return Err("The installed iOS app has no settings store; ship a new build before adding a persisted state.".into());
+            return Err(PlanRefusal::binary("The installed iOS app has no settings store; ship a new build before adding a persisted state."));
         }
         exact_apple_tool::build::delivery::check_prepared_ios_update(prior.as_ref(), &plan, manifest, prefix)?;
         Ok(true)
@@ -379,7 +389,8 @@ mod tests {
             )
         };
         for newest in [None, Some(without.as_slice())] {
-            assert!(check(newest).unwrap_err().contains("settings store"));
+            let refused = check(newest).unwrap_err();
+            assert!(refused.needs_binary && refused.reason.contains("settings store"));
         }
         check(Some(&with)).unwrap();
     }

@@ -1,9 +1,11 @@
 //! Load the entry and the files its `use` and `members` declarations resolve to.
 
-use super::{name_error, CompileCx, File, Kind, Loader, Refused, Sources, Unit};
-use crate::resolve::Resolved;
+use super::platform::{Line, Selected};
+use super::{described, name_error, named_home, unnamed, use_error, UNNAMED};
+use super::{CompileCx, File, Kind, Loader, Package, Refused, Sources, Unit};
+use crate::resolve::{Origin, Resolved};
 use crate::CompileError;
-use contract_syntax::Span;
+use contract_syntax::{Span, UseDecl};
 use std::path::Path;
 
 pub(super) fn read_units<'a, 'b>(
@@ -84,6 +86,79 @@ pub(super) fn standalone_routes(file: &mut File) -> bool {
 }
 
 impl Loader<'_, '_> {
+    /// Load the file unit `index`'s `use` line `u` names.
+    pub(super) fn link_use(
+        &mut self,
+        u: &UseDecl,
+        dir: &Path,
+        from: &Origin,
+        index: usize,
+    ) -> Result<(), Vec<CompileError>> {
+        let Selected {
+            resolved,
+            specifier,
+            interface,
+        } = self.select(Line::of(u), dir, from)?;
+        if let Origin::Package { name, .. } = &resolved.origin {
+            if named_home(
+                &resolved.key,
+                &resolved.origin,
+                self.app_root,
+                self.declaration_files.boundary.is_some(),
+            )
+            .is_none()
+            {
+                let message = format!("{}: {}", described(u), unnamed(name));
+                return Err(vec![use_error(UNNAMED, message, u)]);
+            }
+        }
+        if let Origin::Package {
+            name,
+            version,
+            root,
+            manifest,
+        } = &resolved.origin
+        {
+            let package = Package {
+                name: name.clone(),
+                version: version.clone(),
+                root: root.clone(),
+                manifest: manifest.clone(),
+            };
+            if !self.sources.packages.contains(&package) {
+                self.sources.packages.push(package);
+            }
+        }
+        if self.active.contains(&resolved.key) {
+            let to = self.sources.paths.iter().position(|p| *p == resolved.key);
+            if let Some(to) = to.filter(|&to| self.declaration_shapes(index, to, u)) {
+                self.units[index].targets.push(to);
+                return Ok(());
+            }
+        }
+        let step = crate::module_targets::PackageStep::source(&specifier);
+        let used = self.load_resolved(resolved, step, &described(u), u.span)?;
+        if u.by_platform {
+            if let Some(edits) = &mut self.cx.signatures {
+                edits.interfaces.insert(used);
+            }
+        }
+        self.check_selected(u, index, used, interface)?;
+        if let Some(routes) = &self.units[used].file.routes {
+            // A table beside other declarations was refused when its file was read.
+            if !self.edge_errors.iter().any(|e| e.span == routes.span) {
+                self.import_routes(index, used, u)?;
+            }
+        }
+        if !self.declaration_shapes(index, used, u) {
+            for m in &mut self.units[used].file.modules {
+                m.view_only = false;
+            }
+        }
+        self.units[index].targets.push(used);
+        Ok(())
+    }
+
     pub(super) fn observe_paths(&mut self) {
         if let Some(paths) = &mut self.cx.observed_paths {
             paths.extend_from_slice(&self.sources.paths);

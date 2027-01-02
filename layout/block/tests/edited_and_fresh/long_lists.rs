@@ -971,3 +971,66 @@ fn edits_show_in_a_scroll_container_whose_rows_overlap() {
     assert_fresh(page.clone(), &edits);
     assert_kept(&page, &edits);
 }
+
+/// An image of 60 by 30 and a box with a ratio are as wide as the height of the row they stretch in
+/// says. Only the box beside them changes, in a column of sixteen that has a height. An item of
+/// another order leaves the row to the general solver. The widths are Chromium's and Firefox's.
+#[test]
+fn a_row_of_a_long_column_widens_what_it_stretches() {
+    let mut image = style(Display::Block);
+    image.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let mut ratio = style(Display::Block);
+    ratio.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    let stretched = [
+        Node(image, super::images::loaded(6, 3), vec![]),
+        node(ratio, vec![]),
+    ];
+    let beside = |height| sized(px(20.), px(height));
+    for (item, order) in stretched.iter().flat_map(|item| [(item, 0), (item, 1)]) {
+        let last = BoxStyle {
+            order,
+            ..sized(px(4.), px(4.))
+        };
+        let kids = vec![item.clone(), node(beside(40.), vec![]), node(last, vec![])];
+        let mut items = vec![node(flex(FlexDirection::Row), kids)];
+        items.extend((0..15).map(|_| node(style(Display::Block), vec![])));
+        let column = BoxStyle {
+            size: [LengthValue::Auto, px(300.)],
+            ..flex(FlexDirection::Column)
+        };
+        let page = node(style(Display::Block), vec![node(column, items)]);
+        let edits = [100., 80.].map(|height| Edit::Style(4, beside(height)));
+        assert_fresh(page.clone(), &edits);
+        let all = turns(&in_width(320), &page, &edits, Lay::Edited).0;
+        let widths: Vec<_> = all.iter().map(|boxes| boxes[3].2.width.to_f64()).collect();
+        assert_eq!(widths, [80., 200., 160.], "{order}");
+    }
+}
+
+/// So does a row around a grid with an image whose height is a percentage: once the row's height is
+/// definite, it gives the image its width, and that the grid. The general solver lays out the row.
+/// The widths are Chromium's.
+#[test]
+fn a_row_of_a_long_column_widens_a_grid_around_an_image_of_half_its_height() {
+    let mut image = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    image.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let image = Node(image, super::images::loaded(1, 8), vec![]);
+    let beside = node(sized(px(0.), px(16.)), vec![]);
+    let kids = vec![beside, node(style(Display::Grid), vec![image])];
+    let mut items = vec![node(flex(FlexDirection::Row), kids)];
+    items.extend((0..15).map(|_| node(style(Display::Block), vec![])));
+    let column = BoxStyle {
+        size: [LengthValue::Auto, px(900.)],
+        ..flex(FlexDirection::Column)
+    };
+    let page = node(style(Display::Block), vec![node(column, items)]);
+    let edits = [Edit::Text(5, super::images::loaded(4, 1))];
+    assert_fresh(page.clone(), &edits);
+    let all = turns(&in_width(320), &page, &edits, Lay::HandedOver).0;
+    let widths: Vec<_> = all.iter().map(|boxes| boxes[4].2.width.to_f64()).collect();
+    assert_eq!(widths, [5., 32.]);
+}

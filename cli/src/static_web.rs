@@ -9,6 +9,7 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
         previous: options.previous.as_deref(),
         app_source_maps: options.app_source_maps,
         surfaces: Some(exact_cli::web_surfaces::compile),
+        jobs: options.jobs,
     };
     let recording = Some(&recording);
     let mut envelope = if let Some(sources) = &options.request_sources {
@@ -76,6 +77,7 @@ pub(super) struct Options {
     request_sources: Option<Vec<String>>,
     build: exact_static_web::Build,
     previous: Option<PathBuf>,
+    jobs: Option<std::num::NonZeroUsize>,
     app_source_maps: bool,
     agent_manifest: bool,
     test_hooks: bool,
@@ -99,7 +101,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
             "--dev" | "--json" | "--closure" | "--map" | "--agent-manifest" | "--test-hooks"
             | "--embed" | "--request-server"
                 if flags.insert(flag) => {}
-            "--out" | "--fragment" | "--previous" | "--history" | "--element"
+            "--out" | "--fragment" | "--previous" | "--history" | "--element" | "--jobs"
             | "--public-source" => {
                 let value = args
                     .next()
@@ -115,6 +117,18 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
             _ => return Err(format!("Unexpected argument {flag}")),
         }
     }
+    let jobs = values.get("--jobs").map(|n| {
+        let limit = n.parse::<i64>().ok().and_then(|n| usize::try_from(n).ok());
+        let limit = limit.and_then(std::num::NonZeroUsize::new);
+        // The words of `exact check web --jobs`.
+        limit.ok_or_else(|| {
+            format!(
+                "`--jobs` takes an integer from 1 to {}, not `{n}`",
+                i64::MAX
+            )
+        })
+    });
+    let jobs = jobs.transpose()?;
     let development = flags.contains("--dev");
     let test_hooks = flags.contains("--test-hooks");
     let agent_manifest = flags.contains("--agent-manifest");
@@ -178,6 +192,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
             development,
             fragment,
         },
+        jobs,
         previous: values.get("--previous").map(PathBuf::from),
         app_source_maps,
         agent_manifest,

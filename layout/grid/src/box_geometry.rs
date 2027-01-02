@@ -164,6 +164,8 @@ impl BoxGeometry {
             core::array::from_fn(|a| start[a] + padding_sides[a][1] + border_sides[a][1]);
         let mut edges = box_edges;
         space.fit_edges(style, &mut edges, calc)?;
+        // A scrollbar can take more room than the box has (CSS Overflow 3 §4.1).
+        let least = [0, 1].map(|a| style.least_border_size(a, box_edges[a]) - edges[a]);
         if style.display == Display::Table && !style.grid.columns.is_empty() {
             for a in 0..2 {
                 let gap = used_gap(style.gap[a], None, calc)?;
@@ -182,8 +184,6 @@ impl BoxGeometry {
             && (space.ignore_own_size[1]
                 || matches!(style.size[1], LengthValue::Auto | LengthValue::Keyword(_)))
             && style.min_size[1].reads_basis(calc);
-        // A scrollbar can take more room than the box has (CSS Overflow 3 §4.1).
-        let least = [0, 1].map(|a| style.least_border_size(a, LayoutUnit::ZERO));
         let mut limits = least.map(|least| [least, LayoutUnit::MAX]);
         let mut repeat_limits = limits;
         let mut basis = [None; 2];
@@ -224,7 +224,7 @@ impl BoxGeometry {
             }
             let size = if let Some((size, fixed)) = space.fixed[axis] {
                 definite[axis] = fixed.0;
-                let size = (size - edges[axis]).max(LayoutUnit::ZERO);
+                let size = (size - edges[axis]).max(least[axis]);
                 // A height that a flex container assigns without a definite height of its own
                 // leaves the rows to size to their items first (CSS Flexbox 1 §9.8).
                 if axis == 1 && !fixed.0 {
@@ -334,19 +334,25 @@ impl BoxGeometry {
             }
         }
         if style.has_gutter() {
-            geometry.fit_edges();
+            geometry.fit_edges(style);
+            let cut = (box_edges[0] - geometry.edges[0]).max(LayoutUnit::ZERO);
+            geometry.start[0] = start[0] - cut.min(style.start_gutter());
         }
         Ok(geometry)
     }
 
     /// A box smaller than its edges with the scrollbar has no room for content, and edges of its
-    /// own size.
+    /// own size. A size that the ratio can still give comes first, also for an intrinsic minimum.
     #[cold]
-    fn fit_edges(&mut self) {
+    fn fit_edges(&mut self, style: &BoxStyle) {
         for a in 0..2 {
             let most = self.basis[a].unwrap_or_else(|| self.clamp(a, LayoutUnit::MAX));
-            if most < LayoutUnit::ZERO {
+            let waits = self.ratio.is_some()
+                && (self.basis[a].is_none()
+                    || self.basis[0].is_none() && style.min_size[a].is_intrinsic_keyword());
+            if most < LayoutUnit::ZERO && !waits {
                 self.edges[a] = self.edges[a] + most;
+                self.ratio_edges[a] = self.ratio_edges[a] + most;
                 self.basis[a] = self.basis[a].map(|v| v - most);
                 self.limits[a] = self.limits[a].map(|v| v - most);
             }
@@ -406,7 +412,7 @@ impl BoxGeometry {
         }
         self.definite_block |= from_inline && self.basis[1].is_some();
         if style.has_gutter() {
-            self.fit_edges();
+            self.fit_edges(style);
         }
     }
 }

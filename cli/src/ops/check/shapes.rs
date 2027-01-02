@@ -237,15 +237,12 @@ impl Shapes {
                 let dir = source.path.parent()?;
                 for used in file.uses.iter_mut().filter(|u| u.by_platform) {
                     // Follow the sibling only when the compiler loaded it for this target.
-                    let Some(stem) = used.path.strip_suffix(".contract") else {
-                        continue;
+                    let loaded = |sibling: &String| {
+                        let path = dir.join(sibling).canonicalize();
+                        path.is_ok_and(|p| graph.sources.iter().any(|s| s.path == p))
                     };
-                    let sibling = format!("{stem}.{target}.contract");
-                    if dir
-                        .join(&sibling)
-                        .canonicalize()
-                        .is_ok_and(|p| graph.sources.iter().any(|s| s.path == p))
-                    {
+                    let sibling = contract::platform_siblings(&used.path, target).find(loaded);
+                    if let Some(sibling) = sibling {
                         used.path = sibling;
                     }
                 }

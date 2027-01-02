@@ -7,9 +7,9 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   let source,tops;
   function offsets(next){
     if(!next._same||!next.length||next.length>65536)return;
-    const data=next[0]._w.src,starts=new Float64Array(next.length+1);
+    const data=next._same.src,starts=new Float64Array(next.length+1);
     for(let i=0;i<next.length;i++){
-      const h=data[i]/*indexed{*/[0]/*}else{*//*}indexed*/?.[state.heightField];
+      const h=data[i]?.[state.heightField];
       if(!Number.isSafeInteger(h)||h<=0)return;
       const y=starts[i]+h;
       if(!Number.isSafeInteger(y))return;
@@ -31,7 +31,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     windowHeights.set(key,heights);
   }
   useVisit();state.reuse=heights.size;
-  /*}else{*/const heights=new Map();/*}window-kept*/
+  /*}else{*/const heights=/*lazy{*/state.heights=/*}else{*//*}lazy*/new Map();/*}window-kept*/
   const tree=new Map(),pending=new Map(),dirty=new Set();/*fresh{*/const fresh=new Set();/*}else{*//*}fresh*/
   state.markKeys=positions=>{/*section-gaps{*/rerendered=true;/*}else{*//*}section-gaps*//*measured-end{*/if(positions.length){state.a=null;state.y=port.scrollTop;}/*}else{*//*}measured-end*/for(const i of positions)dirty.add(i);};
   const reset=()=>{invalid=true;/*window-kept{*/state.savedPixel=undefined;/*}else{*//*}window-kept*/pending.clear();/*measured-end{*/state.a=null;/*}else{*//*}measured-end*/queue();};
@@ -205,11 +205,17 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     return y;
   }
   function resize(tree,before,after){
-    for(let i=after+1;i<=before;i++)tree.delete(i);
+    if(!tree.size||!before)return;
+    if(after<before){
+      if(tree.size<before-after){
+        for(const i of tree.keys())if(i>after)tree.delete(i);
+      }else for(let i=after+1;i<=before;i++)tree.delete(i);
+      return;
+    }
+    // Only ancestors of the old last row span both the old and the new range.
     let inherited;
-    for(let i=before+1;i<=after;i++){
+    for(let i=before+(before&-before);i<=after;i+=i&-i){
       const left=i-(i&-i);
-      if(left>=before)continue;
       inherited??=prefix(tree,before);
       const value=inherited-prefix(tree,left);
       if(value)tree.set(i,value);

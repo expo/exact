@@ -97,6 +97,39 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Win
 
 `follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
 
+## Give a full-screen stack a height
+
+Screens with `position="absolute" inset=0` add nothing to the height of `main`. If nothing else gives `main` a height, it is zero points tall, and so is a list with `flex=1` in one of its screens. On iOS the window is then blank, without even the title. `exact check` does not report this. Give `main` `height="100%"` so that the list fills the window below the header and scrolls.
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header requires="navigation-bar":
+            text "Library" role="heading"
+          list testId="books" listStyle="inset-grouped" flex=1:
+            section:
+              row:
+                text "The Secret Garden"
+```
+
+Without `position="absolute"`, a screen is as tall as its content and gives `main` that height. A list in it is then as tall as all its rows and does not scroll by itself. When the stack shares the window with other content, such as a tab bar, give the box around the screens the space that is left, as the `column` around the `outlet` in [A mail app](#a-mail-app) does.
+
+Save the example as `app.contract` and this test as `app.test.contract`, then run `exact test --target ios app.test.contract`.
+
+```contract-test
+test "the list has a positive height":
+  size 390x844
+  expect layout "books" height >= 1
+```
+
+To see the test fail, remove `height="100%"` from `main` and run it again. The list measures zero points tall. The test computes the layout without a device, so it does not show whether the title appears in the iOS navigation bar.
+
 ## What a header becomes
 
 Put a `header` first in the route's component, after an optional `head`. Give it one heading for the title. A header with only bar controls can omit the heading.
@@ -775,7 +808,7 @@ The links open `/repo/team/notes` and `/note?id=team%2Fnotes`. On the note page,
 
 A "Next" button on a page can change the page in place. Both of these leave the list under the new page:
 
-- `nav = replace(nav, path("message", id))` changes the page on top. Another `id` makes the page a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes. A change to only the query can [keep the visit](#change-a-filter-or-section).
+- `nav = replace(nav, path("message", id))` changes the page on top. Another `id` makes the page a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes. A change to only the query can [keep the visit](#change-a-filter-or-section). On the first screen of a stack, `replace` with another route changes nothing and says so in the browser's console or the log of `exact dev`. Use `reset` there, as for a row of tabs without `tab` routes.
 - `nav = go(back(nav), path("message", id))` takes the page away and opens another in one step. The page is a new visit even at the same address.
 
 On the web, neither adds an entry to the browser's history, and nor does `reset` in an action. The address changes in place, so the browser's Back button skips the page that was there. A `link` that `navigate=follow` handles does add an entry, even where the new page takes the place of the one on top, and Back returns to the page with the link.
@@ -1281,7 +1314,7 @@ test "Three panes, then two, then one":
 
 ### Show the list as a sidebar
 
-On an iPad or a Mac, use `listStyle="sidebar"` for the destinations of a split. The selected row identifies the first detail route in the next column.
+Use `listStyle="sidebar"` to mix destinations and actions in a split. Only a link to the detail column can take the selection. Open New Deck from Trees and Trees stays selected while the sheet is open and after it closes.
 
 ```contract
 routes nav:
@@ -1296,10 +1329,10 @@ component App:
   view:
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
       outlet
+      column id="help" popover="auto" width="14rem" height=100:
+        button "Close help" popovertarget="help" popovertargetaction="hide"
 
 component Library:
-  action compose:
-    nav = push(nav, "/compose")
   view:
     column navigationScroll="decks" height="100%":
       list id="decks" listStyle="sidebar" flex=1 min-height=0:
@@ -1309,7 +1342,8 @@ component Library:
           link "Birds" id="deck-birds" href="/deck/birds"
           link "Trees" id="deck-trees" href="/deck/trees"
         section:
-          button "New Deck" press=compose
+          link "New Deck" href=path("compose")
+          button "Help" popovertarget="help"
 
 component NoDeck:
   view:
@@ -1335,17 +1369,19 @@ component Compose:
 
 - Give the list an `id` and name it in `navigationScroll` on the split’s primary page. Keep the two names in sync if you compute them. The compiler refuses the style outside a split.
 - By default, the sidebar selects the one link whose `href` matches the whole address of the first page in the next column. Two matches or no matches leave the list unselected.
-- To keep Birds selected at `/deck/birds/cards?q=owl`, give the link a unique `id` and name it in `navigationSource` on the root of Cards. This works even when the app opens directly at that address. The link still opens `/deck/birds`. If the source is missing or isn't a local link in this list, the whole address decides.
-- A sheet or a page pushed by the detail leaves the selection and scroll position in place.
+- On iPad and Mac, to keep Birds selected at `/deck/birds/cards?q=owl`, give the link a unique `id` and name it in `navigationSource` on the root of Cards. This works even when the app opens directly at that address. The link still opens `/deck/birds`. If the source is missing or isn't a destination in this list, the whole address decides.
+- A button, a link to a modal route and an external link keep their usual actions and accessibility roles. On iPad and Mac, Help opens its popover at the button. A button that opens a list of choices with `commandfor` and `command="show-modal"` anchors it there too.
+- On iPad and Mac, opening a detail URL or changing destinations brings an offscreen selection into view. An already visible row stays put. Changing a count or pushing a page within the detail leaves the scroll position alone.
 - In this example, choosing a sidebar link calls `follow`. If the top route is `deck` or `cards`, `follow` replaces it with the link’s destination. Choose Trees from `/deck/birds` and the detail changes to `/deck/trees`. The selection moves from Birds to Trees. Without `follow`, Trees opens on top of Birds and Birds stays selected.
 - On iPadOS 26 or later, select Birds and choose **Sidebar and detail** in the VoiceOver rotor. Swipe down from Birds to reach Cards, the first enabled control on the visible detail page. Swipe up from Cards to return to Birds. Select Trees and the same gesture returns to Trees. Start each jump on one of those two controls. The rotor disappears when the sidebar is hidden or overlays the detail, the panes fold together, a sheet or dialog covers either pane, or the detail has no enabled control. On a Mac, the same pair appears as linked elements.
 - On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
 - On a Mac, click a destination to give the list the keyboard. Type the start of a title to open the first matching link and scroll it into view. For example, type `tre` to reach Trees past Travel. Section headings and counts do not take part. When a search field has focus, typing edits the search.
-- Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
+- Up and Down open the destination above or below. Option-Up and Option-Down go to the first and last destinations. Tab stops once for the destinations and separately for each action. The arrow keys skip actions.
 - On a Mac the list can also be the middle column of a nested split. Rows, symbols and labels follow “Sidebar icon size” in System Settings. Changing the size keeps the selected row in view.
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
 - The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
-- The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
+- On the web, the rows are links and buttons. In the list named by `navigationScroll`, Exact adds `aria-current="page"` to the one link whose address matches the detail. If you set `aria-current` on a link, Exact keeps your value.
+- Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
 
 To suggest a colour for just the icon, put `-exact-symbol-color-rendering-mode="preferred"` on the symbol. With Multicolor selected on a Mac, the folders use their own colours. Choose a single accent in System Settings and both use it. The focused selection shows a white icon and an inactive sidebar dims its icons. On iPad the suggested colour applies directly. Omit the mode to keep a fixed colour.
 
@@ -1371,7 +1407,7 @@ link href="/archive":
 
 An increased count has a filled background. A decreased count uses plain secondary text, the usual look on iPad and Mac. Omit `prominence` for the platform default. Zero disappears. A narrow row shortens the title first. VoiceOver reads the title and number once unless the link supplies its own `aria-label`.
 
-If picking another row would throw away a draft, put `-exact-confirm-leave` on the root of the routed editor. On iOS, iPadOS and macOS the editor can keep the draft in its own state. For example, give the deck above a title field.
+If picking another row would throw away a draft, put `-exact-confirm-leave` on the root of the routed editor. On iOS, iPadOS, macOS and the web the editor can keep the draft in its own state. For example, give the deck above a title field.
 
 ```text
 component Deck(name: string):
@@ -1386,9 +1422,11 @@ With a draft in Birds, picking Trees leaves Birds selected and asks before repla
 
 Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request.
 
-On a Mac, Escape chooses **Keep Editing**. A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save**. If the write fails, the window shows an error and keeps the editor open. Once the write succeeds and the unsaved indicator clears, the router checks `-exact-confirm-leave` again. If another field still has edits, the window asks again before leaving.
+On the web, the question also covers the browser's own Back and Forward. The browser moves before it tells the page, so the address changes for a moment and then returns. The history keeps every entry, and after **Discard** the draft does not come back with Forward. A browser without the [Navigation API](https://developer.mozilla.org/en-US/docs/Web/API/Navigation_API) loses the entries after the page that the person chose. Reloading, closing the tab or following a link to another site shows the browser's own question instead, in its own words. A browser asks it only if the person has used the page. An app that uses `-exact-confirm-leave` sends its whole navigation script with the first page.
 
-See the [two-note editor](../../@main/apple/tool/tests/navigation/departure/app.contract). For an iOS app with a GPU world, a custom Canvas drawer or a collection session, keep the requested move in root state and apply it on **Discard**. Use the same approach on other platforms.
+On a Mac and on the web, Escape chooses **Keep Editing**. A [Mac workspace](platforms/macos.md) with a `saveButton` also offers **Save**. If the write fails, the window shows an error and keeps the editor open. Once the write succeeds and the unsaved indicator clears, the router checks `-exact-confirm-leave` again. If another field still has edits, the window asks again before leaving.
+
+See the [two-note editor](../../@main/apple/tool/tests/navigation/departure/app.contract). For an iOS app with a GPU world, a custom Canvas drawer or a collection session, keep the requested move in root state and apply it on **Discard**. Use the same approach on Android, Linux and Windows.
 
 ### Hide the list
 
@@ -1549,6 +1587,8 @@ main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="1
 - The value can read state or `exactViewport()`. An open page then changes its presentation when the value changes.
 - On Android the page opens in the box that holds the `outlet`, as a `modal` route without `detents` does. For a sheet with heights there, write `modal` and `detents` on the route line.
 - In a browser, a computed `"modal"` makes the page a modal dialog with the size that you give it, not a sheet. The page below stays visible behind it, so set a `background-color`. For a sheet in the browser, write `modal` on the route line and leave out `navigationPresentation`.
+- In a browser, Escape on that modal page presses the control that the root's `navigationBack` names. With `navigationBack="back"`, give the Cancel button `id="back"` and let its action ask before it closes the page. While Cancel is disabled, Escape leaves the page open. Without such a control, Escape goes back.
+- While a popover or a modal `dialog` is open, Escape in a browser neither presses that control nor goes back. Even on a published `render=build` page with only links, Escape can load the route session. It returns to the history entry that opened the modal. If you opened the modal directly, Escape shows the parent in the same history entry.
 - Linux and Windows refuse the attribute.
 
 ### Return a choice from a sheet

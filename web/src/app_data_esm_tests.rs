@@ -469,6 +469,40 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
 }
 
 #[test]
+fn a_parameterless_module_read_builds_arguments_only_for_a_call() {
+    let compiled = contract::compile(
+        r#"component App:
+  resource label = title() as shape string
+  view:
+    text label
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.app_module = AppModule::owned(vec!["title".into()], None);
+    let source = resource_row(&plan, &plan.resources[0]).unwrap();
+    let check = r#"
+const forced=new Set(), row=resources[0];
+row.args=()=>{throw Error('computed an empty key')};
+if(!appEsmSync()||row.lastKey!=='[]')throw Error('opening read');
+const args=$appPending[0][3];
+args.push('changed');
+if(appEsmSync()||$appPending.length)throw Error('repeated an unchanged read');
+forced.add(0);
+if(!appEsmSync()||$appPending[0][3].length)throw Error('refresh needs fresh arguments');
+forced.clear();
+row.gate=()=>false;
+appEsmSync();
+row.gate=()=>true;
+if(!appEsmSync()||!row.pending)throw Error('lost the read after reopening');
+"#;
+    crate::tests::run_js(&format!(
+        "const r=new EventTarget(),resources=[{source}];{}{check}",
+        runtime(&plan)
+    ));
+}
+
+#[test]
 fn unchanged_owned_read_skips_copying_its_list_but_forcing_still_copies() {
     let compiled = contract::compile(
         r#"component App:

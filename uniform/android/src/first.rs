@@ -74,12 +74,29 @@ pub fn surfaces(
     only_page: bool,
     hosts: impl Iterator<Item = u32>,
 ) -> QuickSet<u32> {
+    use exact_scene::{Kind, flag};
+
     let mut hosts = hosts.peekable();
-    let page = only_page && hosts.peek().is_none();
-    let mut parts: QuickSet<_> = exact_painted::movers(scene).chain(hosts).collect();
-    if page && exact_painted::together(scene, exact_scene::Host::Painted, parts.iter().copied()) {
+    let first = hosts.next();
+    let mut parts: QuickSet<_> = exact_painted::movers(scene).collect();
+    let outside = |id| {
+        let Some(item) = scene.item(id) else {
+            return false;
+        };
+        // The group has one parent and none of its children can be pressed.
+        let leaf = parts.iter().copied().next();
+        item.node.kind == Kind::Pressable as u32
+            && item.node.flags & flag::PRESSABLE != 0
+            && !std::iter::successors(leaf, |&at| scene.parent(at)).any(|at| at == id)
+    };
+    if only_page
+        && hosts.peek().is_none()
+        && exact_painted::together(scene, exact_scene::Host::Painted, parts.iter().copied())
+        && first.is_none_or(outside)
+    {
         parts.clear();
     }
+    parts.extend(first.into_iter().chain(hosts));
     parts
 }
 
@@ -483,6 +500,51 @@ mod tests {
                 .unwrap();
         }
         page.sides.transforms.insert(101, last);
+        // Press the box over the group, then its ancestor.
+        let press = |node, children| Item {
+            node: Node::new(
+                node,
+                1,
+                Kind::Pressable as u32,
+                flag::PRESSABLE,
+                0.,
+                0.,
+                16.,
+                8.,
+            ),
+            children,
+        };
+        page.roots = vec![102, 103];
+        page.items.extend([press(102, vec![1]), press(103, vec![])]);
+        let next = producer.next(page.clone()).unwrap().unwrap();
+        texts.apply(&mut scene, &next).unwrap();
+        let apart = surfaces(&scene, true, [103].into_iter());
+        assert_eq!(apart.len(), 1);
+        assert!(apart.contains(&103));
+        let part = Part {
+            apart: &[103],
+            ..Part::default()
+        };
+        let display = read(&mut texts, &scene, part).unwrap();
+        let mut tail = display.display.iter().rev();
+        let host = tail.next().unwrap();
+        assert_eq!((host.node, host.unread), (103, Some(APART)));
+        let leaf = tail.next().unwrap();
+        assert_eq!(
+            (leaf.node, leaf.rectangle, leaf.within),
+            (2, (13., 3., 8., 8.), Some(1))
+        );
+        assert_eq!(surfaces(&scene, true, [102].into_iter()).len(), 101);
+        assert_eq!(surfaces(&scene, true, [102, 103].into_iter()).len(), 102);
+        assert_eq!(surfaces(&scene, true, [1].into_iter()).len(), 101);
+        assert_eq!(surfaces(&scene, false, [103].into_iter()).len(), 101);
+        producer
+            .acknowledge(&Acknowledgement {
+                session: 1,
+                generation: 1,
+                revision: 5,
+            })
+            .unwrap();
         page.items[1].node.flags |= flag::PRESSABLE;
         let next = producer.next(page).unwrap().unwrap();
         texts.apply(&mut scene, &next).unwrap();
