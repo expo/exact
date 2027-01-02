@@ -209,6 +209,11 @@ impl Host {
                 "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
             ));
         }
+        if selection::list_search(plan) {
+            return Err(Failure::check(
+                "Remove searchBarPlacement from the embedded list or use a standalone UIKit app.",
+            ));
+        }
         if selection::inline_cancel(plan) {
             return Err(Failure::check(
                 "Remove `cancel` from the embedded search field or use a standalone UIKit app.",
@@ -639,6 +644,7 @@ impl Host {
                 (hint_size, "exact_apple_hint_size"),
                 (hint_choices, "exact_apple_hint_choices"),
                 (open_editor_find, "exact_document_commands"),
+                (exact_core_plan::pan_updates(plan), "exact_pan_updates"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),

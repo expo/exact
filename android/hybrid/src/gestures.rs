@@ -477,7 +477,8 @@ impl HybridGestureSession {
         self.lists.remove(&node);
         #[cfg(any(test, exact_list_transitions))]
         self.transitions.remove(&node);
-        self.pending_commits.retain(|commit| commit.node != node);
+        self.pending_commits
+            .retain(|commit| commit.node != node || commit.kind.cancels_pan());
         self.pending_haptics.retain(|cue| cue.node != node);
         let _ = self.record_events(evs);
     }

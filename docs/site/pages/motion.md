@@ -65,7 +65,7 @@ component Card:
 - On Android, the last entry for each property wins. On a panel with its own `visibility`, `all 600ms` times `opacity`, `rotate`, `scale`, `translate` and `visibility`. To hide immediately while other changes animate, append `visibility 0s`. For a box with a `transform` list, name the properties explicitly. A timed `transform` shares a clock with `rotate`, so it cannot follow `all` on that box.
 - Android also refuses `opacity` transitions on a box with a `gesture`. On a photo moved by `transformDragFor`, it refuses `opacity` and `rotate` transitions, and `translate` transitions that use percentages. For a `translate` transition beside `transform-origin`, the box needs a [`transform` list](#play-a-sequence-with-keyframes) at rest or in every choice of `animation`.
 - Linux draws a moving box where it is, and a press lands on it there. A `transform` list that leaves the box no area, such as `scaleX(0)`, hides it. `exact check linux` refuses `scale` in a `:hover`, `:active` or `:focus-visible` block of a box with a `transform` list, keyframes of `transform` or a `transform-origin`: put them on a box around that one. `exact check linux` refuses a transition of any other property by name, and a `rotate` about another axis than z. A `color` moves on the `text` itself, in a `transition` or in `keyframes`: a text that only inherits a changing color changes at once. A text inside it with a `color` of its own keeps that color. The check also refuses motion on a popover, except [its `visibility`](#hide-a-panel-after-it-has-closed), and on a sticky box, a row that a drag reorders, an `svg` and its shapes, text inside a paragraph and a box with a `gesture`: put it on a box inside or around that one. A `dialog` itself plays only `opacity`, from a `transition` or from the keyframes of its `animation`, which start each time it opens. It blocks the page from the first frame of the fade. Put other motion on a box inside the dialog.
-- On Linux, an app with a device-local collection or an account can move rows and other boxes, also beside `app.ts` or [compiled app code](compiled-app-code.md). For an app with live Rust queries, [install its presenter with `query-motion`](rust-data.md#live-queries). An app that calls `copyText`, has native modules or uses a package such as `@exact/notifications` or `@exact/clipboard` can move them too, because `exact build linux` compiles its window. Drag and drop, live activities, signed updates without `dataActor` or compiled app code, server regions and games rule out both motion and `visibility`. To hide an element in such an app, put it under an `if`. `exact check linux` names the part that prevents it. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), an app without a collection has both beside live activities and server regions. The window of a collection takes no gesture.
+- On Linux, an app with a device-local collection or an account can move rows and other boxes, also beside `app.ts` or [compiled app code](compiled-app-code.md). For an app with live Rust queries, [install its presenter with `query-motion`](rust-data.md#live-queries). An app that calls `copyText`, has native modules or uses a package such as `@exact/notifications` or `@exact/clipboard` can move them too, because `exact build linux` compiles its window. Drag and drop, live activities, signed updates without `dataActor` or compiled app code, server regions and games rule out both motion and `visibility`. To hide an element in such an app, put it under an `if`. `exact check linux` names the part that prevents it. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), an app with live activities has both. The window of a collection takes no gesture.
 
 This awning hangs from its top edge. Halfway through the change, the box has a shear of −1.5° and a vertical scale of 1.03. Press Swing again at that point and the awning returns to rest in 150 ms.
 
@@ -1230,7 +1230,7 @@ component Welcome:
 
 Inside a `style` block, put the overrides under `when env.reducedMotion:` to read the same preference without declaring a resource.
 
-- **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource or the style rule.
+- **Web** reports the preference. An element's `transition` and `animation` keep their timing, so switch them with the resource or the style rule. Layout, exit and [page animations](#choose-how-a-screen-opens-and-closes) are skipped, and [smooth scrolling](interactions.md#scrolling) moves at once.
 - **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant.
 - **macOS** reports Reduce motion, before the first frame and after each change. With it on, transitions jump to their end, the host skips keyframe and exit playback, and press feedback is instant. A finite animation with `forwards` or `both` fill keeps its final value.
 - **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end, a finite animation goes straight to its end, an endless one waits until the setting is off again, an exit animation is skipped, and press feedback is instant. Before Android 13 it then starts when the app shows again or its scene changes.
@@ -1461,6 +1461,18 @@ simultaneous(0, 2); simultaneous(1, 2); simultaneous(2, 3); exclusive(3, 0); exc
 A one-finger drag then runs `panrelease` before `transformrelease`. A pinch runs only `transformrelease`, even if it ends at the original scale.
 
 A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it with `long-press(...); pan; sequence(0, 1)` and with a `pan(x)` beside a `pan(y)`, as in both examples. On macOS a mouse drag reports the winning pan and its travel. Windows refuses the record.
+
+On iOS and Android, add `panupdate=track` beside `panrelease` to follow the winning pan while the finger is down. Use the same literal `gesture` and leave off `pan`. The first sample has zero travel. Each later sample measures from that same point. For a sheet that starts closed below a photo, bind its height to `panel` and let the photo fill the space above it.
+
+```text
+action track(dx: number, dy: number, clause: number, cancelled: bool):
+  if clause == 1:
+    panel = cancelled ? 0 : min(240, max(0, -dy))
+```
+
+If the system interrupts the drag or a pinch takes over, the action runs once with `cancelled` true and the pan gets no release. On an ordinary lift, choose the final height in `panrelease`.
+
+Only a mounted element can hear cancellation. If an action removes the photo, clear the preview in that action too. When the photo also handles `pinch` or `pinchrelease`, those actions still receive the midpoint in viewport coordinates.
 
 ### Pinch a grid or a map
 

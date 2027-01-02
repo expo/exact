@@ -237,6 +237,7 @@ pub fn encode_program_events_with_status(
                     GestureCommitKind::HeightRelease { height, velocity } => {
                         (*height, *velocity, 0.0, 0.0, 0.0, 0.0)
                     }
+                    GestureCommitKind::PanUpdate { .. } => continue,
                     GestureCommitKind::PanRelease {
                         vx,
                         vy,

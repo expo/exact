@@ -675,7 +675,10 @@ impl<'a> FlexPatch<'a, '_> {
                 let fixed_h = resolve_border_axis(cs.size[1], None, cs.box_sizing, edge1, calc)??;
                 child_space.fixed[1] = Some((fixed_h, Definite(true)));
                 child_space.available[1] = Available::Definite(fixed_h);
-            } else if m.c_definite[1] && reads_incoming_percent(ctx, cold, ch, 1, true) {
+            } else if m.c_definite[1]
+                && (reads_incoming_percent(ctx, cold, ch, 1, true)
+                    || widens_at_height(tree, ctx.arena, ch, true))
+            {
                 return None;
             }
             let item = self.lay_out(

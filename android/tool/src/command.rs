@@ -341,6 +341,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 exact_vector::has_loops(&plan, exact_vector::Catalogue::Android),
             );
             flag("bound_outlines", exact_vector::lower::binds_outlines(&plan));
+            flag("pan_updates", exact_core_plan::pan_updates(&plan));
             flag(
                 "tap_positions",
                 plan.uses_tap_positions()

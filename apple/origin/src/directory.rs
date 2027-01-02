@@ -1,21 +1,26 @@
 //! The native directory, optionally measured at the store boundary.
 #[cfg(feature = "startup-probe")]
 use crate::probe::MeasuredDirectory as Directory;
+#[cfg(all(feature = "rows", not(feature = "startup-probe")))]
+use crate::rows::Directory;
 #[cfg(all(test, not(feature = "startup-probe")))]
 use exact_store_api::Refusal;
 #[cfg(test)]
 use exact_store_api::StoreDirectory;
 use exact_store_file_host::NativeDirectory;
-#[cfg(not(feature = "startup-probe"))]
+#[cfg(not(any(feature = "startup-probe", feature = "rows")))]
 use exact_store_file_host::NativeDirectory as Directory;
 
 pub(super) fn native(
     partition: u128,
     #[cfg(feature = "startup-probe")] probe: std::sync::Arc<crate::probe::Probe>,
+    #[cfg(feature = "rows")] rows: Option<crate::rows::Tracked>,
 ) -> Directory {
     let native = NativeDirectory::new(partition, Default::default());
     #[cfg(feature = "startup-probe")]
     let native = Directory(native, probe);
+    #[cfg(all(feature = "rows", not(feature = "startup-probe")))]
+    let native = Directory::new(native, rows);
     native
 }
 
@@ -30,6 +35,8 @@ mod tests {
             1,
             #[cfg(feature = "startup-probe")]
             Default::default(),
+            #[cfg(feature = "rows")]
+            None,
         );
         (root.canonicalize().unwrap().join(name), directory)
     }
@@ -132,7 +139,11 @@ fn the_carrier_leaves_ancestor_publication_to_the_store() {
     let root = tempfile::tempdir().unwrap();
     let support = root.path().join("Application Support");
     let path = support.join("Accounts/Origin");
-    let directory = native(1);
+    let directory = native(
+        1,
+        #[cfg(feature = "rows")]
+        None,
+    );
     assert!(!support.exists());
     let (handle, _) = directory.open_next(&path).unwrap();
     directory.close(handle).unwrap();

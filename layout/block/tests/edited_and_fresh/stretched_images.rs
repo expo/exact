@@ -35,3 +35,40 @@ fn an_edit_ends_in_an_image_that_is_as_high_as_its_row() {
     assert_fresh(page(1), &edits);
     assert_kept(&page(1), &edits);
 }
+
+/// The row gives the image its height only once the columns around it have theirs. The image
+/// is then wider than in the layout before, as its automatic minimum follows the height.
+#[test]
+fn a_shrunk_image_in_a_wrapping_column_follows_the_height_of_its_row() {
+    // 0 page > 1 row > 2 column, wraps > 3 column > 4 row > { 5 box, 6 image }
+    let column = flex(FlexDirection::Column);
+    let narrow = BoxStyle {
+        size: [px(75.), LengthValue::Auto],
+        ..flex(FlexDirection::Row)
+    };
+    let image = BoxStyle {
+        leaf_sizing: LeafSizing::Replaced {
+            ratio_from_host: true,
+        },
+        ..sized(px(90.), LengthValue::Auto)
+    };
+    let high = |height| sized(px(5.), px(height));
+    for (width, grow) in [(px(150.), 0.), (LengthValue::Auto, 1.)] {
+        let wraps = BoxStyle {
+            flex_wrap: FlexWrap::Wrap,
+            flex_grow: grow,
+            size: [width, LengthValue::Auto],
+            ..column.clone()
+        };
+        let image = Node(image.clone(), loaded(3, 1), vec![]);
+        let items = vec![node(high(60.), vec![]), image];
+        let inner = node(column.clone(), vec![node(narrow.clone(), items)]);
+        let page = block(vec![row(vec![node(wraps, vec![inner])])]);
+        let edits = [
+            Edit::Window(200),
+            Edit::Style(5, high(0.)),
+            Edit::Style(5, high(27.)),
+        ];
+        assert_fresh(page, &edits);
+    }
+}

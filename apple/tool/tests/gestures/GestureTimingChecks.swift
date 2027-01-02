@@ -1,5 +1,14 @@
 import UIKit
 
+private final class PhotoTouch: UITouch {
+  weak var photo: UIView?
+  var point = CGPoint.zero
+  var time = 0.0
+  override var view: UIView? { photo }
+  override var timestamp: TimeInterval { time }
+  override func location(in view: UIView?) -> CGPoint { view?.convert(point, from: nil) ?? point }
+}
+
 @MainActor final class GestureTimingChecks {
   init(_ host: SessionView) {
     DispatchQueue.main.async { self.exercise(host) }
@@ -134,6 +143,7 @@ import UIKit
         ]
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
           .appendingPathComponent("timing.json")
+        let stranded = self.observedPan(view("observed"), in: host, time: &time)
         let grid = view("grid")
         let chart = view("chart")
         let mixed = view("mixed").gestureRecognizers!.compactMap { $0 as? ExactGestureBridge }
@@ -180,12 +190,45 @@ import UIKit
           }
           var result = samples
           result["ends"] = ends
+          result["stranded"] = stranded
+          result["midpointOfPinch"] = host.snapshot!.text(UInt32(view("midpoint").tag))
           result["blocks"] = blocks
           try! JSONSerialization.data(withJSONObject: result).write(to: url, options: .atomic)
         }
         DispatchQueue.main.async(execute: finish)
       }
     }
+  }
+
+  private func observedPan(_ photo: UIView, in host: SessionView, time: inout Double) -> Int {
+    let session = GestureSessionHost.forHost(host)
+    let bridge = photo.gestureRecognizers!.compactMap { $0 as? ExactGestureBridge }.first!
+    let event = UIEvent()
+    func send(_ touch: PhotoTouch, _ phase: UITouch.Phase, _ x: CGFloat, _ y: CGFloat) {
+      time += 0.02
+      touch.photo = photo
+      touch.time = time
+      touch.point = host.convert(CGPoint(x: x, y: y), to: nil)
+      switch phase {
+      case .began: bridge.touchesBegan([touch], with: event)
+      case .moved: bridge.touchesMoved([touch], with: event)
+      default: bridge.touchesEnded([touch], with: event)
+      }
+    }
+    let a = PhotoTouch()
+    let b = PhotoTouch()
+    send(a, .began, 60, 240)
+    send(b, .began, 140, 240)
+    send(b, .moved, 180, 240)
+    send(b, .ended, 180, 240)
+    send(a, .ended, 60, 240)
+    bridge.reset()
+    send(a, .began, 60, 240)
+    send(a, .moved, 60, 200)
+    send(a, .moved, 60, 160)
+    precondition(session.owns(a, bridge))
+    bridge.reset()
+    return session.gestureCommits().count
   }
 
   private func destinations(_ box: UIView, in host: SessionView, time: inout Double) -> [String:

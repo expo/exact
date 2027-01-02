@@ -273,7 +273,11 @@ pub fn run_providers(
     // Only the build of an app with an account sets the feature.
     if cfg!(feature = "account") {
         #[cfg(feature = "account")]
-        return account::run_linked_product(identity, linked);
+        {
+            let linked = Cell::new(Some(linked));
+            let linked = || linked.take().ok_or_else(|| "one window".into());
+            return account::run_linked_product(identity, &linked);
+        }
     }
     let Some((app, plan, launch)) = packaged(identity)? else {
         return Ok(());
@@ -313,15 +317,19 @@ pub fn run_provider_windows(
     if super::try_headless_background()? {
         return Ok(());
     }
-    let Some((app, plan, launch)) = packaged(identity)? else {
-        return Ok(());
-    };
     let linked = || {
         Ok(Linked {
             release,
             packages: packages()?,
             factories,
         })
+    };
+    if cfg!(feature = "account") {
+        #[cfg(feature = "account")]
+        return account::run_linked_product(identity, &linked);
+    }
+    let Some((app, plan, launch)) = packaged(identity)? else {
+        return Ok(());
     };
     provider_windows(app, plan, linked, launch)
 }

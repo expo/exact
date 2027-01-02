@@ -53,6 +53,7 @@ pub(super) struct Configuration {
     pub(super) choice_keys: bool,
     pub(super) press_detail: bool,
     pub(super) layout_pan: bool,
+    pub(super) pan_updates: bool,
     pub(super) pinch: bool,
     pub(super) apple_backdrop: bool,
     pub(super) backdrop_colour: bool,
@@ -160,6 +161,7 @@ impl Configuration {
             || image_load
             || crate::selection::field_selection(plan)
             || crate::selection::inline_cancel(plan)
+            || crate::selection::list_search(plan)
             || crate::selection::marked_input(plan)
             || crate::selection::composition(plan)
             || field_handles(Blur)
@@ -168,6 +170,7 @@ impl Configuration {
             images: crate::selection::native(plan, "Image"),
             choice_keys: resident || crate::selection::choice_keys(plan),
             press_detail,
+            pan_updates: resident || exact_core_plan::pan_updates(plan),
             pinch: resident || exact_core_plan::pinches(plan),
             layout_pan: resident || exact_core_plan::presentation::conditional_pan(plan),
             apple_backdrop: scene_headers::holds_backdrops(plan, resident),

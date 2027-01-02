@@ -104,7 +104,13 @@ pub(crate) fn one_stop(attrs: &mut Vec<Attr>, children: &mut [Node], span: Span)
     if operated || named || role.is_some() && !grouped {
         return;
     }
+    let linked = Node::walk(children).any(|n| is_link(std::slice::from_ref(n)));
+    let written = linked.then(|| children.to_vec());
     let Ok(Some(value)) = extract_nodes(children, span, &Extraction::merge(None)) else {
+        // Without a label its text stays readable.
+        if let Some(written) = written {
+            children.clone_from_slice(&written);
+        }
         return;
     };
     let mut imply = |name: &str, value| {
@@ -302,6 +308,7 @@ fn extract_node(node: &mut Node, mode: &Extraction<'_>) -> Result<Option<Expr>, 
         Node::When { .. } => extract_when(node, mode),
         Node::Match { .. } => extract_match(node, mode),
         Node::MatchArms { .. } => extract_match_arms(node, mode),
+        Node::Let { .. } if is_link(std::slice::from_ref(node)) => extract_links(node, mode),
         Node::Let { .. } => extract_let(node, mode),
         Node::Use { .. } => extract_use(node, mode),
         Node::Each { .. } => refuse_each(node),
@@ -496,6 +503,35 @@ fn extract_match_arms(node: &mut Node, mode: &Extraction<'_>) -> Result<Option<E
     }))
 }
 
+/// Read the view `let`s that hold a long chain of derives only where the text shows them.
+fn extract_links(node: &mut Node, mode: &Extraction<'_>) -> Result<Option<Expr>, LowerError> {
+    let (at, mut links) = (node.span(), Vec::new());
+    let mut nodes = std::slice::from_mut(node);
+    while is_link(nodes) {
+        let Some(Node::Let {
+            name, value, body, ..
+        }) = nodes.first_mut()
+        else {
+            unreachable!("a link is a `let`");
+        };
+        links.push((name.clone(), value.clone()));
+        nodes = body.as_mut_slice();
+    }
+    let Some(text) = extract_nodes(nodes, at, mode)? else {
+        return Ok(None);
+    };
+    let text = contract_syntax::inline::merge_links(text, &links);
+    text.map(Some).map_err(|e| LowerError {
+        id: e.id,
+        message: e.message,
+        span: e.span,
+    })
+}
+
+fn is_link(nodes: &[Node]) -> bool {
+    matches!(nodes, [Node::Let { name, .. }] if contract_syntax::inline::linked(name).is_some())
+}
+
 fn extract_let(node: &mut Node, mode: &Extraction<'_>) -> Result<Option<Expr>, LowerError> {
     let Node::Let {
         name,
@@ -543,7 +579,7 @@ fn extract_use(node: &mut Node, mode: &Extraction<'_>) -> Result<Option<Expr>, L
 
 fn refuse_each(node: &Node) -> Result<Option<Expr>, LowerError> {
     let message = if node.is_keyed_use() {
-        "To label a parent of a call with `key=`, replace `a11y-merge=true` with an explicit `aria-label=`."
+        "Replace `a11y-merge=true` with an explicit `aria-label=`. It cannot read the text of a call with `key=`, or of one under a condition whose read follows its own state."
     } else {
         "`a11y-merge=true` cannot merge across a `for` loop: provide an explicit `aria-label=` instead"
     };

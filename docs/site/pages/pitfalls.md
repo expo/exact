@@ -220,7 +220,7 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### Back ignores the Cancel button
 
-`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. While the control is disabled, Back does nothing and the page stays open. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
+`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. While the control is disabled, Back leaves the page open. In a browser, this also applies to [Escape on a modal page](navigation.md#let-a-page-ask-for-a-sheet) and attempts to dismiss a [sheet](navigation.md#sheets). Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
 
 ### A box with `role="dialog"` doesn't open as a sheet
 
@@ -456,6 +456,32 @@ No iOS build accepts a hatch with Swift in `modules/apple/` in an app that uses 
 
 `web.repeated-active-site` names a button or a changing text in a `for` loop on a site that lists its pages in `web.url_states`. The script of such a page can't distinguish the rows. Write each button out, and move a text that is the same in each row out of the loop. Other sites accept both.
 
+### Markdown in a list is refused
+
+`web.static-required` refuses `markup="markdown"` in a `for` loop when the rows come from a resource that the browser asks for, because a page has no Markdown reader by default. The message names the changes that work for the app:
+
+- Set `"web_live_markdown": true` in `app.json` to format the rows in the browser. It works for every kind of source and adds the reader to the page's download. It is not available to a site that lists pages with `pages=` on a route or with `web.url_states`, or to an app that is published as a fragment.
+- Write `render=build` on the route that shows the rows when a source in compiled app code, such as `app.rs`, always gives the same answer. The build machine then writes the formatted rows into the page. The component that holds the routes must read the resource. The route can have no guard and no parameter, and the app cannot set `web_routes.client_shell`. `app.ts` does not run at build time.
+
+Rows in a file need neither. Read the file with `data`:
+
+```json doc.json
+{ "blocks": [{ "id": 1, "text": "**Fold** the page" }] }
+```
+
+```contract
+type Block = { id: number, text: string }
+type Document = { blocks: Block[] }
+
+data doc: Document from "./doc.json"
+
+component App:
+  view:
+    column:
+      for block in doc.blocks key=block.id:
+        text block.text markup="markdown"
+```
+
 ### Markdown shows its `##` and `**`
 
 On a page with `web_live_markdown`, one link in a changing `text` with `markup="markdown"` leaves the whole text as it was written, while native apps format it. To format such a text, add `markdown-links` to the `data` list of `app.json` and write `data-markdown-links="true"` on the `text`. The console of a development page names this cause.
@@ -515,7 +541,13 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
-If a long chain of `derive` declarations in a child hits `syntax-derive-depth`, compute the chain in the root component and pass the result as a prop. This also works when a web style reports too many alternatives for a chain of optional values. Apply the fallback once, where the child needs a number.
+A component can hold a chain of 1,000 `derive` declarations, each of which reads the one before it, in any order. Each instance computes the chain from its own props, and only where something on screen reads it. Three cases are refused:
+
+- The chain is still longer, or long chains in nested components and the `let`s of the views around and inside them feed one another (`syntax-derive-depth`). Compute the value in the root component and pass the result as a prop.
+- A state, an action, a task, a request or the label of an element with `a11y-merge=true` reads the end of a chain of more than 100 levels in which a link can skip the one before it, such as `ready ? before + 1 : 0` (`syntax-derive-depth`). Show the value in the view, or compute it in the root component.
+- One of those reads a chain that takes more than 4,096 expressions (`syntax-derive-size`). Shorten the chain, or compute it in the root component.
+
+Passing a result also works when a web style reports too many alternatives for a chain of optional values. Apply the fallback once, where the child needs a number.
 
 ```contract
 component App:
@@ -770,6 +802,15 @@ If a constant removes a branch, the publisher first checks the full plan for err
 ```sh
 grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt
 ```
+
+To see what a save of `app.ts` costs, run `exact dev web` with the same variable, edit the file and read the ending lines.
+
+```sh
+EXACT_FRAMING_CENSUS=progress exact dev web --no-interactive 2> progress.txt
+grep -E '"ended":"web_(prepare|assets)"' progress.txt
+```
+
+When only the code inside `app.ts` changed, the `web_prepare` line has `reused_files` and splits its time. `typescript_ms` and `bundle_ms` are the checker and the bundler, which can run side by side. `readdress_ms` is the time to put the module's new address into the `rewritten_files`, and `policies_ms` the time to compute the policies of the documents. `web_assets` writes the site.
 
 On a large site, you can start fixing errors while the check runs. In a terminal, `exact check web` shows the number found so far and the latest error. Use `--progress` to keep a record on standard error, even with `--json`.
 

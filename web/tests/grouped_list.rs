@@ -182,11 +182,8 @@ fn publish(app: &Path, out: &Path, source: &str, development: bool) -> exact_op:
 fn app(path: &Path) -> std::path::PathBuf {
     let app = path.join("app");
     std::fs::create_dir(&app).unwrap();
-    std::fs::write(
-        app.join("app.json"),
-        include_str!("../../apps/hello/app.json"),
-    )
-    .unwrap();
+    let manifest = include_str!("../../apps/hello/app.json");
+    std::fs::write(app.join("app.json"), manifest).unwrap();
     app
 }
 
@@ -588,6 +585,41 @@ component App:
               row min-height=120:
                 text `Item ${i}`
 "#
+            .into(),
+        );
+        emit(
+            format!("swipe-symbols-{development}"),
+            r##"component App:
+  state n = 0
+  action change:
+    n = n + 1
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          image "symbol:star" alt=""
+          text "Plain"
+          image "symbol:forward-chevron" alt=""
+        scroll swipeContent="item" swipeLeading=SwipeActions(ids=["pin"]):
+          button id="pin" press=change:
+            image "symbol:checkmark" alt="Pin"
+          link id="item" href="#item":
+            image "symbol:star" alt=""
+            text "First Item" flex=1
+            image "symbol:forward-chevron" alt=""
+        scroll swipeContent="second" swipeTrailing=SwipeActions(ids=["read"]):
+          row id="second":
+            text "Second"
+            image "symbol:forward-chevron" alt=""
+          button "Read" id="read" press=change
+        scroll padding-left=8 swipeContent="third" swipeLeading=SwipeActions(ids=["save"]) swipeTrailing=SwipeActions(ids=["hide"]):
+          row id="third" gap=(n == 0 ? 12 : 8):
+            image "symbol:star" alt=""
+            text "Third"
+            image "symbol:forward-chevron" alt=""
+          button "Save" id="save" press=change
+          button "Hide" id="hide" press=change
+"##
             .into(),
         );
         emit(

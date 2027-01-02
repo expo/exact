@@ -619,7 +619,7 @@ fn interrupted_bootstrap_requires_matching_trust_with_a_nonzero_time_floor() {
     let signed = fixture.signed(1, &fixture.manifest(&[]));
     for different in [
         exact_trust::TrustState {
-            time_floor: bootstrap.time_floor + 1,
+            time_floor: bootstrap.time_floor - 1,
             ..bootstrap.clone()
         },
         exact_trust::TrustState {

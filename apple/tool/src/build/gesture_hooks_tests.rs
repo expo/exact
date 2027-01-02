@@ -229,6 +229,7 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
         ("view", false, false),
         (r#"view gesture="pinch" pinch=zoom"#, true, false),
         (r#"view gesture="long-press""#, true, false),
+        (r#"view gesture="pan(y)" panupdate=track"#, true, false),
         (r#"view heightDragFor="sheet""#, true, false),
         (r#"view reorderFor="cards""#, true, true),
         (
@@ -261,6 +262,8 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
   state last = ""
   action zoom(scale: number, x: number, y: number):
     last = `${{scale}}`
+  action track(dx: number, dy: number, clause: number, cancelled: bool):
+    last = "pan"
   action moved(item: string, before: string?):
     last = item
   action grouped(keys: string[], before: string?):

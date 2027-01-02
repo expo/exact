@@ -449,35 +449,60 @@ component ExternalLink(page: string):
 
 A child that also owns a data resource or a task has fewer places:
 
-- With a data resource, do not use a component `key=` or a `some` or `none`
-  arm. In a row, use one `for` that is not virtualized, and put no `if`,
+- With a data resource, a request under an `if` or any view `match` arm can
+  use the child's own state, without a `key=`. It cannot use a name that the
+  arm binds. In a row, use one `for` that is not virtualized, and put no `if`,
   `match` or second `for` around the loop or around the child in its row.
 - With a task, use the child at a fixed place, under an `if`, in a
   `match` arm other than `some` and `none`, or in a tab panel as described
   below.
-- On a page that an `outlet` shows, the route's own component can own a task.
-  Outside a tab panel, a child on that page can do the same if it has its own
-  state, no mutation or data resource and no scheduling option, such as `wait=`.
-- The web and tvOS refuse a task on a page. There, keep the task and its state
-  in the root, share the state with `provide` and read it on the page with
-  `inject`.
+- A call with `key=` outside loops, tab panels, route screens and other keyed
+  calls can own a read, a mutation and any task together, even without state.
+- On a page that an `outlet` shows, the route's own component can own any task,
+  even without a `state`. Use scheduling options supported by the target.
+  This works on the web, iOS, macOS, Android, Linux and Windows.
+- A child that supplies the page's outer element follows the same rule, even if
+  it also has a mutation or a data resource. For example, the route's component
+  can have `Clock()` as its whole view, with no `if` around the call. A child
+  inside the page's outer element needs its own state, no scheduling option,
+  and no mutation, data resource or `provide`.
+- `exact check tvos` and `exact build tvos` refuse every task and route,
+  including a task in the root. In an
+  [Apple TV game](../../../docs/site/pages/platforms/index.md), read the HUD
+  values from the game record with `exactSurface` in the root and pass them to
+  the child as props.
 - A tab panel can hold a child with a data resource or a task when the panel is
   outside every other tab panel, no `for`, `if` or `match` surrounds the panel
   or the child, and neither the child nor a component around it has a `key=`.
-  For a task, the panel must also be outside any route screen.
+  On a page that an `outlet` shows, these limits do not apply to a child with a
+  task. It follows the rule above for a child inside the page's outer element.
 
 If the child unmounts during a send, the session keeps the accepted write
 until it finishes or the session ends. Unmounting clears the mutation's
 result and status. A late reply cannot run that send's handlers, even if
 the child appears again.
 
-The mutation's `refreshes` can name only the child's own resources. Under
-an `if` or view `match` arm, those resources request nothing while the
-child is hidden. In a tab panel, they do not wait for the tab to be
-selected and continue while another tab is selected.
+The mutation's `refreshes` can name the child's own resources, a store
+resource such as `desk.note`, or a resource
+passed directly through a prop or an injection. For example, call
+`Editor(entries=notes)` and write
+`mutation saved as shape string refreshes entries` in `Editor`. See
+[Refresh a page from its sheet](../../../docs/site/pages/contract.md#refresh-a-page-from-its-sheet)
+for a whole app. A successful save refreshes the root resource even if the
+child closes before the reply arrives. A failed save refreshes it only if no
+other write to that resource is pending.
 
-To refresh a root resource after the child closes, declare the mutation in
-the root component and pass the action that sends it as a prop.
+A computed value such as `notes.slice(0)` cannot be refreshed. Pass the
+resource and slice it in the child. A child that receives one row of a `for`
+cannot refresh the list through that row. Declare the list resource in the root
+and pass it directly.
+
+Under an `if` or view `match` arm, the child's own resources request nothing
+while the child is hidden. In a tab panel, the child's own resources do not
+wait for the tab to be selected and continue while another tab is selected.
+
+To run a `then` or `on failed` action after the child closes, declare the
+mutation in the root component and pass the action that sends it as a prop.
 
 Finite string parameters are written `enum<"draft", "published">`. Members must be
 quoted, distinct strings, with at least one member. A literal call argument must be a
@@ -765,10 +790,10 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `tap "<id>" action "<name>" [expect refusal]` | Runs an action that the element offers to a screen reader, by the name that it speaks. These are the buttons of `aria-actions` and, in a hostless test, the buttons of the swipe row around the element. The focus stays where it was, and nothing has to be in view. A name that the element does not offer fails the step, also with `expect refusal`, and the message lists the names that it does. The action of a disabled button or one that the app refuses fails the step, or passes it with `expect refusal`. | `tap "qty" action "Reset quantity"` |
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
-| `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls and for a date or time input, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
+| `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a writable text field, a `select` and a date, time, `datetime-local` or range input [take the focus first](../../../docs/site/pages/testing.md#steps) if they do not have it. The `blur` action of the element that had it runs, then the control's `focus` action. With `--target ios` or `--target android`, only the text field does. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls and for a date or time input, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
 | `type "<id>" key "<key>"` | Runs the `keycapture` handlers around the focused control, then its `keydown` handler and those around it, each once. A `keydown` handler that takes only the key’s name ends the route, as on iOS and macOS. So does `stopPropagation()`. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
-| `type "<id>" paste "<text>"` | Runs the field's `paste` action, if it has one, then adds the text to the end of the value that the action left. The action's `ClipboardEvent` has the text, an empty `files` list and `html` set to `none`. If the action removes, hides or disables the field, or sets `readonly` on it, the text is not added. | `type "draft" paste "Soup"` |
+| `type "<id>" paste "<text>"` | Focuses the field if it does not have the focus, runs its `paste` action, if it has one, and then adds the text to the end of the value that the field then has. The action's `ClipboardEvent` has the text, an empty `files` list and `html` set to `none`. If the action removes, hides or disables the field, or sets `readonly` on it, the text is not added. | `type "draft" paste "Soup"` |
 | `pick "<id>" "<path>"…`, `pick "<id>" cancel`, `pick "<id>" error` | Chooses JPEG or PNG files under the test file's directory for a file input, cancels its picker, or fails the copy of the chosen files, which runs only the input's `error` action. `error` needs a hostless test. | `pick "photo" "photo.jpg"` |
 | `back` | Closes the top dialog or sheet, or returns from a pushed route. In a hostless test, `back` runs the dialog's `cancel` action first and leaves the dialog and page in place if that action calls `preventDefault()`. A hostless `back` also leaves a dialog with `closedby="none"` and its page in place, without running `cancel`. | `back` |
 | `reload` | Restarts the app at the URL the test launched with, on the same storage, date, viewport and preferences. | `reload` |

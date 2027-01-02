@@ -172,6 +172,7 @@ fn check_release_and_retirement<const CALLS: bool>() {
             &mut vec![],
             None,
             Some((last, Err(Failure::retired()))),
+            false,
         )
         .unwrap();
     assert_eq!(retired.refresh, [0]);

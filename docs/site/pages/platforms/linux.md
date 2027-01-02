@@ -519,7 +519,7 @@ An app without an icon opens its window at login.
 An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, show remote images, or use native views and modules other than these:
 
 - With a collection that stays on the device, the clipboard and reminders. The app can [open more windows](#show-a-collection-in-several-windows). It cannot send declared Contract requests; its `app.ts` can send requests only if the app uses [`dataActor`](../typescript.md#keep-a-client-on-linux).
-- With a collection that belongs to an account, the clipboard without `readImage`. The app has one window. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
+- With a collection that belongs to an account, the clipboard without `readImage`. The app can [open more windows](#show-an-account-in-several-windows), [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
 
@@ -599,7 +599,7 @@ A click on the notification brings forward the window that the person used last,
 
 ## Show a collection in several windows
 
-The windows of an app share its [local collection](../data.md#keep-records-in-a-collection), unless a route of the app has a [guard](../contract-grammar.md#routes). Such an app needs presenters with the `collection-windows` feature. Install the core presenters again with it:
+The windows of an app share its [local collection](../data.md#keep-records-in-a-collection). Such an app needs presenters with the `collection-windows` feature. Install the core presenters again with it:
 
 ```sh
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,collection-windows,wayland-desktop --bins
@@ -650,7 +650,17 @@ Press New window and add a book in either window. Both lists show it once it is 
 - A window that closes saves its edits first. The last one closes the store.
 - If the store fails, every window shows it: [`failed(books)`](../data.md#read-records) becomes true.
 - Each window runs its own copy of `app.ts`, [compiled app code](../compiled-app-code.md) and [modules](../windows.md#use-native-modules-in-several-windows).
-- `exact check linux` refuses `openWindow` in an app with an account, and in one with a collection and a route guard, because a sign-out reaches only the window that asks for it.
+- A [route guard](../contract-grammar.md#routes) decides in each window for itself. In an app with a guard, `reset` in one window closes the others, as a sign-out must. What they saved stays.
+
+### Show an account in several windows
+
+The windows of an app with an [account collection](../sign-in.md#keep-records-per-account) share one sign-in and the account's records. Install the core presenters with the features for an account and for several windows:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,account,collection-windows,wayland-desktop --bins
+```
+
+[Share an account between windows](../windows.md#share-an-account-between-windows) has an example, and says what a sign-out does to the other windows. The browser brings back the window that asked for the sign-in.
 
 ## Show a sidebar
 
@@ -1116,7 +1126,28 @@ Use live mode with `"slots": { "draft": "editor.draft.v1" }`, so that the update
 
 ### Files that an update brings
 
-An update brings no video files. It can play each clip that the installed app has, and any `https` address. If an update names a clip that is not installed, the app keeps its release and [`exactDelivery()`](../../../@main/modules/BUILTINS.md#read-the-apps-release) reports `incompatible`. To add or change a clip, install a new build, and give a changed clip a new name so that no update expects the old one. In live mode a video has no `poster`, as the page has no pictures.
+An update brings the pictures of the app's package, in both modes. A changed picture can keep its name: each release shows its own file, also after the app goes back to an earlier release. A live update shows the new pictures as soon as it replaces the page. This app shows the cover of the week and offers the next one:
+
+```contract
+type Release = { staged: bool }
+
+component App:
+  resource release = exactDelivery() as shape Release
+  action check:
+    deliveryCheck()
+  action update:
+    deliveryActivate()
+  view:
+    column gap=12:
+      image "assets/cover.png" alt="Cover of this week" width=240 height=160
+      button "Check for a new cover" press=check
+      if release.staged:
+        button "Show the new cover" press=update
+```
+
+Use live mode with `"slots": {}`. To change the cover, replace `assets/cover.png` and [publish an update](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). In live mode every picture must be a file of the app, a symbol or an `svg` element, and not a web address. An installed app with an older update presenter that refuses pictures in live mode keeps its release. Install a new build before you publish the first picture. The pictures of a Linux drawing app stay those of its installation.
+
+An update brings no video files. It can play each clip that the installed app has, and any `https` address. If an update names a clip that is not installed, the app keeps its release and [`exactDelivery()`](../../../@main/modules/BUILTINS.md#read-the-apps-release) reports `incompatible`. To add or change a clip, install a new build, and give a changed clip a new name so that no update expects the old one.
 
 An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
 

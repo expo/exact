@@ -1069,6 +1069,176 @@ component App:
 }
 
 #[test]
+fn grouped_leading_symbol_can_switch_between_two_roles() {
+    use exact_core_plan::{presentation::resolve_for, AdmissionHost, BindingKey};
+
+    let cases = [
+        (r#""symbol:star""#, true, true),
+        (r#"`symbol:${on ? "star" : "star-fill"}`"#, true, true),
+        (r#"(on ? "symbol:star" : "symbol:star-fill")"#, true, true),
+        (
+            r#"(on ? "symbol:select-fill" : "symbol:circle")"#,
+            true,
+            true,
+        ),
+        (
+            r#"(on ? "symbol:star" : "symbol:star-fill") height=24"#,
+            true,
+            false,
+        ),
+        (r#"(on ? "symbol:star" : "symbol:check")"#, false, false),
+        (r#"(on ? "symbol:sf/star" : "symbol:star")"#, true, true),
+        (
+            r#"(on ? "symbol:chevron-right" : "symbol:star")"#,
+            false,
+            false,
+        ),
+        (r#"(on ? "symbol:star" : "/cover.png")"#, false, false),
+        (r#"(on ? src : "symbol:star")"#, false, false),
+        (r#""/cover.png""#, false, false),
+    ];
+    let rows: String = cases
+        .iter()
+        .map(|(source, ..)| {
+            format!(
+                "        row:\n          image {source} alt=\"\"\n          text \"Favorites\"\n"
+            )
+        })
+        .collect();
+    let plan = compile(&format!(
+        r#"component App:
+  state on = true
+  state src = "symbol:star"
+  view:
+    list listStyle="inset-grouped" direction="rtl":
+      section:
+{rows}"#
+    ));
+    let images: Vec<_> = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.node_type == exact_schema::NodeType::Image as u8)
+        .collect();
+    assert_eq!(images.len(), cases.len());
+    let ios = resolve_for(&plan, None, AdmissionHost::UIKit);
+    let mac = resolve_for(&plan, None, AdmissionHost::AppKit);
+    for ((id, image), (source, slot, automatic)) in images.into_iter().zip(cases) {
+        let width = image
+            .bindings
+            .iter()
+            .map(|b| plan.binding(b))
+            .any(|b| b.direct_text(&plan) == Some("-exact-grouped-symbol-width"));
+        let cell = |policy: &exact_core_plan::presentation::Policies| {
+            policy
+                .iter()
+                .any(|(i, row)| *i == id as u32 && row.grouped_edges & 8 != 0)
+        };
+        assert_eq!(
+            (width, cell(&ios), cell(&mac)),
+            (slot, automatic, false),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn grouped_row_of_a_symbol_choice_is_laid_out_as_a_literal_one() {
+    let value = r#"text "Favorites" testId="a"
+          text "3" testId="b""#;
+    let stack = r#"column:
+            text "Favorites" testId="a"
+            text "Three saved" testId="b""#;
+    let pair = r#"dl:
+            dt:
+              text "Favorites" testId="a"
+            dd:
+              text "3" testId="b""#;
+    let button = r#"button press=toggle testId="a":
+            text "Favorites"
+          text "3" testId="b""#;
+    for parts in [value, stack, pair, button] {
+        for font in [17., 53.] {
+            let frames = |source: &str| {
+                let plan = compile(&format!(
+                    r#"component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    list listStyle="inset-grouped" height=600:
+      section:
+        row testId="row":
+          image {source} alt="" testId="lead"
+          {parts}
+"#
+                ));
+                let mut sample = sample_at(402., 874.);
+                sample.font = font;
+                let mut engine = uikit(&plan, host(sample.viewport()));
+                engine.open("/").unwrap();
+                let mut scene = Snapshot::default();
+                sync_snapshot(&mut engine, &mut scene);
+                ["row", "lead", "a", "b"].map(|id| node_frame(&mut engine, &scene, id))
+            };
+            let literal = frames(r#""symbol:star""#);
+            for source in [
+                r#"(on ? "symbol:star" : "symbol:star-fill")"#,
+                r#"(on ? "symbol:sf/star" : "symbol:sf/star.fill")"#,
+            ] {
+                assert_eq!(frames(source), literal, "{source} font={font}\n{parts}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_symbol_choice_makes_no_action_and_adds_no_disclosure() {
+    use exact_core_plan::BindingKey;
+
+    let marks = |source: &str| {
+        let plan = compile(&format!(
+            r#"component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    list listStyle="inset-grouped":
+      section:
+        button press=toggle:
+          image {source} alt=""
+          text "Favorites"
+        link href="/a":
+          image {source} alt=""
+          text "Favorites"
+        link href="/b":
+          image {source} alt=""
+          dl:
+            dt:
+              text "Favorites"
+            dd:
+              text "3"
+"#
+        ));
+        let images = plan
+            .nodes
+            .iter()
+            .filter(|n| n.node_type == exact_schema::NodeType::Image as u8)
+            .count();
+        let action = plan
+            .bindings
+            .iter()
+            .any(|b| b.direct_text(&plan) == Some("-exact-grouped-action-color"));
+        (images, action)
+    };
+    assert_eq!(marks(r#""symbol:star""#), (5, true));
+    assert_eq!(
+        marks(r#"(on ? "symbol:star" : "symbol:star-fill")"#),
+        (3, false)
+    );
+}
+
+#[test]
 fn grouped_image_size_belongs_to_the_cell_only_when_implicit() {
     for (attrs, automatic) in [
         ("", true),
@@ -1137,3 +1307,136 @@ mod system;
 mod titles;
 #[path = "grouped/windowed.rs"]
 mod windowed;
+
+#[test]
+fn swipe_content_keeps_the_grouped_disclosure() {
+    let source = r#"component App:
+  state n = 0
+  action change:
+    n = n + 1
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/first":
+          text "Plain"
+          image "symbol:forward-chevron" testId="plain"
+        scroll swipeContent="item" swipeTrailing=SwipeActions(ids=["archive"]):
+          link id="item" href="/first":
+            text "First" flex=1
+            image "symbol:forward-chevron" testId="trailing"
+          button "Archive" id="archive" press=change
+        scroll swipeContent="second" swipeLeading=SwipeActions(ids=["pin"]):
+          link id="second" href="/first":
+            text "Second"
+            image "symbol:forward-chevron" testId="leading"
+          button "Pin" id="pin" press=change
+        scroll padding-left=8 swipeContent="third" swipeLeading=SwipeActions(ids=["pin"]) swipeTrailing=SwipeActions(ids=["archive"]):
+          link id="third" href="/first":
+            text "Third"
+            image "symbol:forward-chevron" testId="both"
+          button "Pin" id="pin" press=change
+          button "Archive" id="archive" press=change
+"#;
+    for (target, column) in [("ios", Column::Ios), ("macos", Column::Mac)] {
+        let plan = readable::compiled(source, target);
+        let mut inputs = host(sample_at(402., 874.).viewport());
+        inputs.column = column;
+        let mut engine =
+            CoreEngine::selected(&plan, 1, inputs, exact_core_link::dynamic_images(column))
+                .unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let mut size = |name| {
+            let (_, _, width, height) = node_frame(&mut engine, &scene, name);
+            (width, height)
+        };
+        let plain = size("plain");
+        for edge in ["trailing", "leading", "both"] {
+            assert_eq!(size(edge), plain, "{target} {edge}");
+        }
+
+        use exact_core_plan::{native_tables::literal_string, BindingKey};
+        use exact_kernel_style::StyleId;
+        let mut icons = plan
+            .nodes
+            .iter()
+            .filter(|node| node.node_type == exact_schema::NodeType::Image as u8)
+            .map(|node| {
+                [StyleId::FontWeight, StyleId::TextColor].map(|key| {
+                    node.bindings
+                        .iter()
+                        .map(|id| plan.binding(id))
+                        .find(|b| b.is_style(key))
+                        .and_then(|b| literal_string(&plan, b.expr))
+                })
+            });
+        let plain = icons.next().unwrap();
+        assert!(plain.iter().all(Option::is_some), "{target} {plain:?}");
+        assert_eq!(icons.collect::<Vec<_>>(), [plain; 3], "{target}");
+    }
+}
+
+#[test]
+fn padded_swipe_keeps_the_leading_symbol_rules() {
+    use exact_core_plan::{native_tables::literal_string, BindingKey};
+    use exact_kernel_style::StyleId;
+
+    let star = r#"image "symbol:star""#;
+    let choice = r#"image (icon == none ? "symbol:star" : "symbol:star-fill")"#;
+    let matched = "match icon:\n  some(i):\n    image \"symbol:star\"\n  none:";
+    for (outer, inner, icon) in [
+        ("", "", star),
+        ("", "disabled=true", star),
+        ("", "destructive=true", star),
+        ("destructive=true", "disabled=true", star),
+        ("disabled=true", "destructive=true", star),
+        ("", "", matched),
+        ("", "", choice),
+    ] {
+        let source = format!(
+            r#"component App:
+  state icon: number? = some(1)
+  action save:
+    icon = none
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/first" {outer} {inner}:
+          {}
+          text "Plain"
+          image "symbol:forward-chevron"
+        scroll padding-left=8 {outer} swipeContent="item" swipeLeading=SwipeActions(ids=["pin"]):
+          link id="item" href="/first" {inner}:
+            {}
+            text "First"
+            image "symbol:forward-chevron"
+          button "Pin" id="pin" press=save
+"#,
+            icon.replace('\n', "\n          "),
+            icon.replace('\n', "\n            ")
+        );
+        for target in ["ios", "macos"] {
+            let plan = readable::compiled(&source, target);
+            let icons: Vec<_> = plan
+                .nodes
+                .iter()
+                .filter(|node| node.node_type == exact_schema::NodeType::Image as u8)
+                // Each link ends with a disclosure.
+                .step_by(2)
+                .map(|node| {
+                    [StyleId::Width, StyleId::Height, StyleId::TintColor].map(|key| {
+                        node.bindings
+                            .iter()
+                            .map(|id| plan.binding(id))
+                            .find(|b| b.is_style(key))
+                            .map(|b| literal_string(&plan, b.expr))
+                    })
+                })
+                .collect();
+            assert_eq!(icons.len(), 2);
+            assert_eq!(icons[0].iter().all(Option::is_some), icon != matched);
+            assert_eq!(icons[0], icons[1], "{target} {outer} {inner} {icon}");
+        }
+    }
+}

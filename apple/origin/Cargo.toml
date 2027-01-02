@@ -20,6 +20,9 @@ notebook-write-stamps = ["projected-order"]
 timer = []
 # The build selects this for an app whose plan sends HTTP requests.
 requests = ["dep:exact-loader"]
+served-timeout = ["requests", "timer"]
+# The build selects this for a Mac app that offers its rows to Spotlight.
+rows = ["dep:exact-collection", "dep:exact-collection-api", "dep:exact-core-route"]
 header-secrets = ["requests", "dep:exact-apple-keychain", "exact-engine-origin/local-headers"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -28,8 +31,11 @@ exact-apple-keychain = { path = "../keychain", optional = true }
 [dependencies]
 exact-origin-home = { path = "../../engine/origin-home", optional = true }
 exact-core-engine = { path = "../../engine/core-engine", optional = true }
+exact-core-route = { path = "../../engine/core-route", optional = true }
 exact-apple-session = { path = ".." }
 exact-apple-shown = { path = "../shown" }
+exact-collection = { path = "../../store/collection", optional = true }
+exact-collection-api = { path = "../../store/collection-api", optional = true }
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-engine-api = { path = "../../engine/api" }
 exact-loader = { path = "../../loader", optional = true }
@@ -50,6 +56,9 @@ libc = "0.2"
 exact-kept = { path = "../../engine/kept" }
 exact-core-engine = { path = "../../engine/core-engine" }
 contract = { path = "../../contract/cli" }
+exact-collection = { path = "../../store/collection" }
+exact-collection-api = { path = "../../store/collection-api" }
+exact-core-route = { path = "../../engine/core-route" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 tempfile = "3"
 

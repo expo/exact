@@ -667,12 +667,14 @@ impl Component {
         format!("`{}` needs {missing}", self.name)
     }
 }
-/// `state name = expr persist` (LLP 1116 D5): a root state the host keeps
-/// across launches; the state's name, and where `persist` is written.
+/// `state name = expr persist key="scheme"` (LLP 1116 D5): a root state the
+/// host keeps across launches.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Persist {
     /// The state's name.
     pub name: String,
+    /// The name that the host saves it under, when that is not its own.
+    pub key: Option<String>,
     /// Whether the window owns this value.
     pub restore: bool,
     /// Where the modifier is written.
@@ -682,6 +684,12 @@ impl Component {
     /// Whether the state `name` says `persist`.
     pub fn persists(&self, name: &str) -> bool {
         self.persist.iter().any(|p| !p.restore && p.name == name)
+    }
+
+    /// The name that the plan gives the state `name`, which every host saves it under.
+    pub fn saved_name<'a>(&'a self, name: &'a str) -> &'a str {
+        let kept = self.persist.iter().find(|p| p.name == name);
+        kept.and_then(|p| p.key.as_deref()).unwrap_or(name)
     }
 }
 /// `name = expr`.
@@ -1321,6 +1329,20 @@ impl Node {
     /// A singleton keyed region has no author-visible row variable. Expansion
     /// can append a fresh suffix to the binder when it renames a child's view.
     pub(crate) const USE_BINDER: &str = "@componentKey";
+
+    /// The region that gives `call` the identity `key`.
+    pub(crate) fn keyed_use(call: Node, key: Expr) -> Node {
+        let span = call.span();
+        Node::Each {
+            tag: 0,
+            var: Node::USE_BINDER.into(),
+            index: None,
+            list: Expr::List(vec![Expr::Bool(true, span)].into(), span),
+            key,
+            body: vec![call].into(),
+            span,
+        }
+    }
 
     /// The `children` of the retained call at `span` in a region that always shows. Its arm owns
     /// the state that they declare, so each place that mounts them starts that state afresh.

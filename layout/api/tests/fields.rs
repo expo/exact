@@ -173,6 +173,7 @@ fn all_fragment_fields_survive_canonical_serialization() {
         border: sides(1) => sides(2),
         bfc_block_offset: Some(u(0)) => Some(u(-1)),
         self_collapsing: true => false,
+        measured: true => false,
         end_margin_strut: MarginStrut{positive: u(1), negative: u(-1)} => MarginStrut{positive: u(1), negative: u(-2)},
         exclusions_out: Some(exclusions[0]) => Some(exclusions[1]),
         break_token: Some(breaks[0]) => Some(breaks[1]),

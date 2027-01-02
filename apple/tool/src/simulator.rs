@@ -73,9 +73,16 @@ const BOOT_LIMIT: Duration = Duration::from_secs(20 * 60);
 
 /// The simulator commands used by a lease must end even when CoreSimulator stalls.
 pub fn simctl(args: &[&str]) -> Result<String> {
-    let booting = args.starts_with(&["bootstatus"]);
-    let seconds = if booting { 90 } else { 30 };
-    simctl_with_limit(args, Duration::from_secs(seconds))
+    simctl_with_limit(args, command_limit(args))
+}
+
+fn command_limit(args: &[&str]) -> Duration {
+    Duration::from_secs(match args.first() {
+        // A fresh device can still be migrating when SpringBoard starts.
+        Some(&"install" | &"launch") => 180,
+        Some(&"bootstatus") => 90,
+        _ => 30,
+    })
 }
 
 fn simctl_with_limit(args: &[&str], limit: Duration) -> Result<String> {
@@ -580,14 +587,16 @@ impl Simulator {
 
     fn install_bundle(&self, bundle: &std::path::Path) -> Result<()> {
         let path = bundle.to_str().ok_or("bundle path is not UTF-8")?;
-        self.query("install", &[path]).map(drop)
+        simctl(&["install", &self.id, path])
+            .map(drop)
+            .map_err(|error| Failure::environment(error.to_string()))
     }
 
     /// Launches with these arguments and records the PID; it does not wait for the app.
     pub fn start(&mut self, product: &Product, arguments: &[&str]) -> Result<i32> {
-        let mut args = strings(&["simctl", "launch", &self.id, &product.identifier]);
-        args.extend(arguments.iter().map(|s| s.to_string()));
-        let answer = run("xcrun", &args)?;
+        let mut args = vec!["launch", &self.id, &product.identifier];
+        args.extend_from_slice(arguments);
+        let answer = simctl(&args)?;
         let pid = answer
             .strip_prefix(product.identifier.as_str())
             .and_then(|reply| reply.strip_prefix(':')?.trim().parse().ok())

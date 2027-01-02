@@ -253,12 +253,31 @@ fn gesture_commit_pairing_and_refusals() {
     }
     // Only a clause of a literal declaration has the travel and index of a `PanEvent`.
     let pans = r#"gesture="pan(x, cross-slop=30); pan(y, slop=30, cross-slop=12)""#;
+    let live = format!(
+        r#"component App
+  state count = 0
+  action track(dx: number, dy: number, clause: number, cancelled: bool)
+    count = cancelled ? 0 : dy
+  action onDetent(x: number, y: number)
+    count = x
+  view
+    column {pans} panupdate=track
+"#
+    );
+    lower_src(&live).unwrap();
+    let marker = ok.replace(pans, r#"gesture="pan;panupdate""#);
+    assert_eq!(lower_src(&marker).unwrap_err().id, "lower-gesture-spec");
     for gesture in [
         "".to_string(),
         r#"gesture="tap(taps=2)""#.into(),
         r#"gesture=(count == 0 ? "pan(x)" : "pan(y)")"#.into(),
         format!("{pans} pan=onDetent"),
     ] {
+        let bad_live = live.replace(pans, &gesture);
+        assert_eq!(
+            lower_src(&bad_live).unwrap_err().id,
+            "lower-gesture-handler"
+        );
         let bad = ok.replace(pans, &gesture);
         assert_eq!(lower_src(&bad).unwrap_err().id, "lower-gesture-handler");
     }

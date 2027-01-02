@@ -8,7 +8,7 @@ import {until,webPublisher} from './support/browser.mjs';
 
 const cli=webPublisher(process.env.EXACT_WEB_PUBLISHER);
 
-for(const mode of ['direct','forwarded','siblings','guarded','branches','routed','shell'])test('live Markdown follows keyed resource rows, '+mode,async()=>{
+for(const mode of ['direct','forwarded','siblings','guarded','branches','routed','shell','page'])test('live Markdown follows keyed resource rows, '+mode,async()=>{
   const forwarded=mode==='forwarded';
   const routed=mode==='routed'||mode==='shell';
   const stateful=mode==='guarded';
@@ -41,12 +41,17 @@ for(const mode of ['direct','forwarded','siblings','guarded','branches','routed'
   try{
     const config={app:{id:'dev.exact.transcript',name:'Transcript'},name:'Transcript',host:{web:{}}};
     if(mode==='shell')config.web_routes={client_shell:true};
-    const source=`${routed?'routes nav:\n  home "/"\n\n':''}type File = { id: string, name: string }
+    const source=`${routed?'routes nav:\n  home "/"\n\n':mode==='page'?'routes nav:\n  home "/" Home\n\n':''}type File = { id: string, name: string }
 type Message = { id: string, text: string, assistant: bool, files: File[] }
 type Reply = { entries: Message[] }
 
 component App:
-  state query = "Hello"
+${mode==='page'?`  view:
+    main:
+      outlet
+
+component Home:
+`:''}  state query = "Hello"
   ${guarded?`state selected = ""
   action choose(id: string):
     selected = id
@@ -100,7 +105,7 @@ component Transcript:
     writeFileSync(join(app,'app.json'),JSON.stringify(config));
     const rejected=check();
     expect(rejected.exitCode).toBe(1);
-    expect(rejected.stdout.toString()).toContain(forwarded?'component property':guarded||siblings?'second node':'not baked');
+    expect(rejected.stdout.toString()).toContain(forwarded?'component property':guarded||siblings?'second node':'whose answer arrives in the browser; set `\\"web_live_markdown\\": true` in app.json');
     writeFileSync(join(app,'app.json'),JSON.stringify({...config,web_live_markdown:true}));
     if(siblings||branches){
       const sibling=siblings?'text "**plain**"':'button "Review" press=choose(e.id)';

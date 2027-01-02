@@ -720,6 +720,9 @@ impl<'a> Layout<'a> {
                     self.ty(ty);
                 }
             }
+            for kept in &component.persist {
+                self.keys(kept.span);
+            }
             for resource in &component.resources {
                 self.ty(&resource.shape);
                 if let Some(each) = &resource.each {
@@ -871,7 +874,7 @@ impl<'a> Layout<'a> {
                     if let Some(i) = self.position(*span).filter(|&i| {
                         let authored = text(&self.tokens[i], self.lines);
                         authored == tag
-                            || (tag == "text"
+                            || (matches!(tag.as_str(), "text" | "column")
                                 && matches!(authored, "h1" | "h2" | "h3" | "h4" | "h5" | "h6"))
                     }) {
                         let next_is_paren_args = self

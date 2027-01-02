@@ -321,7 +321,8 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
     // A caller can supply a pixel length where a component reads a prop.
     // Check its actual view, including only the fills it renders. Definitions
     // with no caller still need their literal declarations checked.
-    let (expanded, _) = contract_syntax::inline::expand_typed(file);
+    let (expanded, _) =
+        contract_syntax::inline::expand_with_keys(file, contract_syntax::expand_typed);
     let design = contract_lower::lint_folding(file);
     let scope = Scope {
         styles: file

@@ -65,6 +65,13 @@ extension SessionView {
     return mark.heard && mark.generation == generation
   }
 
+  func endListComposition(_ input: TextInputView, _ id: UInt32, _ value: String) {
+    let heard = snapshot?.node(id).map { announcedComposition(input, $0.generation) } ?? false
+    forgetMarkedRange(input)
+    guard heard, let target = snapshot?.nativeTarget(id) else { return }
+    nativeInput(target, .compositionend, request: input.textInputIsSecure ? 1 : 0, value: value)
+  }
+
   func forgetMarkedRange(_ input: TextInputView) {
     objc_setAssociatedObject(input, MarkedRange.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     // A reused view must not start with the text of its former field.

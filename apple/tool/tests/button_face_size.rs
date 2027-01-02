@@ -149,6 +149,7 @@ final class SceneImageView: UIView {
   var preferredSymbolConfiguration: UIImage.SymbolConfiguration?
   var imageEdges: UInt32 = 0
   var loadedKind: UInt32 = 0
+  func lendPicture(to _: SessionView, standsIn _: Bool = false) {}
   func setImagePriority(_ p: ImagePriority) {}
   var displayedImage: UIImage?
   func resetRecycledImage() {}
