@@ -44,6 +44,8 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
     var top = 0f
     var right = 0f
     var bottom = 0f
+    /** Whether its scrollers and the screen show nothing of it. */
+    val isOutside get() = left >= right || top >= bottom
 
     inline fun resolve(
         scene: SceneState, field: SceneNode, root: Int, density: Float,
