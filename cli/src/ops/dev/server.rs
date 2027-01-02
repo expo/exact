@@ -647,7 +647,7 @@ impl DevServer {
     }
 
     pub fn shutdown(&mut self) {
-        self.omitted.stop();
+        self.omitted.end();
         self.stop_ios();
         for (wake, worker) in self.workers.drain(..) {
             // Closing the write end wakes poll.

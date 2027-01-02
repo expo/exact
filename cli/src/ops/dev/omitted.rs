@@ -7,7 +7,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::SystemTime,
@@ -19,6 +19,8 @@ const STACK: usize = 8 * 1024 * 1024;
 /// The errors, and the files that the check looked up.
 type Found = (Vec<Diagnostic>, Vec<PathBuf>);
 
+type Check = Box<dyn FnOnce(&mut WholeCache, &Arc<AtomicBool>) -> Found + Send>;
+
 struct Running {
     /// The publication that the errors belong to.
     generation: u64,
@@ -26,6 +28,8 @@ struct Running {
     /// What the build of the page read.
     built: Vec<PathBuf>,
     stop: Arc<AtomicBool>,
+    /// The check and its plan, until the thread begins with it.
+    waiting: Arc<Mutex<Option<Check>>>,
     thread: JoinHandle<(WholeCache, Found)>,
 }
 
@@ -46,9 +50,17 @@ impl Checker {
     pub(super) fn stop(&mut self) {
         if let Some(running) = self.running.take() {
             running.stop.store(true, Ordering::Relaxed);
+            running.waiting.lock().unwrap().take();
             self.stopped = Some(running.thread);
         }
         self.read.clear();
+    }
+
+    /// Stop, and wait for the thread, which reads the app and keeps staged sources in a temporary
+    /// folder.
+    pub(super) fn end(&mut self) {
+        self.stop();
+        let _ = self.stopped.take().map(JoinHandle::join);
     }
 
     /// Run `check`, if there is one, for the page of `generation`.
@@ -64,11 +76,14 @@ impl Checker {
         let stop = Arc::new(AtomicBool::new(false));
         let (before, mut cache) = (self.stopped.take(), std::mem::take(&mut self.cache));
         let stopped = Arc::clone(&stop);
+        let waiting = Arc::new(Mutex::new(Some(Box::new(check) as Check)));
+        let next = Arc::clone(&waiting);
         let run = move || {
             if let Some(before) = before {
                 cache = before.join().map(|(cache, _)| cache).unwrap_or_default();
             }
-            let found = check(&mut cache, &stopped);
+            let check = next.lock().unwrap().take();
+            let found = check.map_or_else(Found::default, |check| check(&mut cache, &stopped));
             (cache, found)
         };
         let thread = thread::Builder::new().stack_size(STACK).spawn(run);
@@ -77,6 +92,7 @@ impl Checker {
             started,
             built: built.to_vec(),
             stop,
+            waiting,
             thread: thread.expect("a thread for the check starts"),
         });
     }

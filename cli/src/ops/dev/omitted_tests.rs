@@ -132,9 +132,11 @@ fn seeded_an_error_from_before_an_edit_is_refused() {
     assert_eq!(server.report_checked(generation, &mut inputs), None);
 
     // It still runs at the edit, which stops it. The check of the edit waits for it.
+    let (begin, has_begun) = mpsc::channel();
     let (stopped, was_stopped) = mpsc::channel();
     let (end, goes_on) = mpsc::channel::<()>();
     let check = move |_: &mut WholeCache, stop: &Arc<AtomicBool>| {
+        begin.send(()).unwrap();
         while !stop.load(Ordering::Relaxed) {
             thread::yield_now();
         }
@@ -145,6 +147,7 @@ fn seeded_an_error_from_before_an_edit_is_refused() {
     server
         .omitted
         .start(server.generation, SystemTime::now(), &[], Some(check));
+    has_begun.recv_timeout(Duration::from_secs(60)).unwrap();
     save(&root, &APP.replace("Ready", "Third"));
     let third = server.refresh();
     assert!(third.passed && third.checking, "{}", third.summary);
@@ -202,6 +205,59 @@ fn a_page_that_no_longer_leaves_the_error_out_says_that_it_is_gone() {
     let told = report(&mut server, &mut inputs).unwrap();
     assert!(told.contains("no errors now"), "{told}");
     assert!(server.refresh().passed && !server.omitted.is_running());
+}
+
+/// Run a check that ends only some time after it was stopped, and wait until it has begun.
+fn start_slow_to_stop(checker: &mut Checker, done: &Arc<AtomicBool>) {
+    let done = Arc::clone(done);
+    let (begin, has_begun) = mpsc::channel();
+    let check = move |_: &mut WholeCache, stop: &Arc<AtomicBool>| {
+        begin.send(()).unwrap();
+        while !stop.load(Ordering::Relaxed) {
+            thread::yield_now();
+        }
+        thread::sleep(Duration::from_millis(200));
+        done.store(true, Ordering::Relaxed);
+        Found::default()
+    };
+    checker.start(1, SystemTime::now(), &[], Some(check));
+    has_begun.recv_timeout(Duration::from_secs(60)).unwrap();
+}
+
+#[test]
+fn a_check_that_still_waits_at_the_next_save_is_dropped() {
+    let mut checker = Checker::default();
+    let first_done = Arc::new(AtomicBool::new(false));
+    let start = SystemTime::now();
+    start_slow_to_stop(&mut checker, &first_done);
+    // The second check waits for the first one when the third build starts.
+    let (plan, ran) = (Arc::new(()), Arc::new(AtomicBool::new(false)));
+    let (held, told) = (Arc::clone(&plan), Arc::clone(&ran));
+    let second = move |_: &mut WholeCache, _: &Arc<AtomicBool>| {
+        let _held = held;
+        told.store(true, Ordering::Relaxed);
+        Found::default()
+    };
+    checker.start(2, start, &[], Some(second));
+    checker.stop();
+    assert_eq!(Arc::strong_count(&plan), 1, "its plan stays in memory");
+    let third = |_: &mut WholeCache, _: &Arc<AtomicBool>| Found::default();
+    checker.start(3, start, &[], Some(third));
+    while checker.ended().is_none() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(checker.take(3).is_some() && first_done.load(Ordering::Relaxed));
+    assert!(!ran.load(Ordering::Relaxed), "the dropped check ran");
+}
+
+#[test]
+fn a_server_that_stops_waits_for_its_check() {
+    let (_dir, root) = app(APP);
+    let mut server = DevServer::bind(root, Some(0), false, false).unwrap();
+    let done = Arc::new(AtomicBool::new(false));
+    start_slow_to_stop(&mut server.omitted, &done);
+    drop(server);
+    assert!(done.load(Ordering::Relaxed));
 }
 
 #[test]

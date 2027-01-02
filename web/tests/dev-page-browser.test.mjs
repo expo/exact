@@ -765,3 +765,65 @@ component Card(busy: bool):
     await stays();
   });
 }, 60_000);
+
+const omitted = `component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button t("count", n=count.toString()) press=add
+      Card(busy=false)
+component Card(busy: bool):
+  view:
+    column:
+      if busy:
+        text "Wait" aria-controls="absent"
+      else:
+        text "Ready"
+`;
+
+for (const engine of engines) test(`${engine} names the errors of what it leaves out for no other build`, () =>
+  dev(engine, {
+    'app.contract': omitted,
+    'strings/en.json': '{"count": "Count {n}"}',
+    'strings/de.json': '{"count": "Zahl {n}"}',
+  }, async ({page, save, text, stays, log}) => {
+    const notice = page.locator('[data-exact-findings]');
+    const told = async line => { while (!log().includes(line)) await Bun.sleep(20); };
+    await notice.getByText(/\(.+-1\)/).waitFor();
+    // An edit of the words starts no check, and the errors hold for the new version.
+    save('strings/en.json', ['Count', 'Total']);
+    await text('Total 0');
+    await notice.getByText(/\(.+-2\)/).waitFor();
+    assert.equal(log().match(/check failed/g).length, 1, log());
+    await page.evaluate(() => {
+      window.named = [];
+      new MutationObserver(() => {
+        const name = document.querySelector('[data-exact-findings]')?.dataset.exactFindings;
+        if (name) named.push(name);
+      }).observe(document.documentElement, {childList: true});
+    });
+    // The answer about the third build arrives with its errors, and the page gets the fourth.
+    let asked, answer;
+    const held = new Promise(done => { asked = done; });
+    const go = new Promise(done => { answer = done; });
+    await page.route('**/__exact_dev/version*', async route => {
+      asked();
+      await go;
+      await route.continue();
+    });
+    await held;
+    save('app.contract', ['"Ready"', '"Third"']);
+    await told('-3). The page leaves out');
+    await page.route(url => url.pathname === '/', async route => {
+      save('app.contract', [' aria-controls="absent"', ''], ['"Third"', '"Fourth"']);
+      await told('has no errors now');
+      await route.continue();
+    });
+    answer();
+    await text('Fourth');
+    await page.waitForFunction(() => !document.querySelector('[data-exact-findings]'));
+    assert.deepEqual(await page.evaluate(() => named.filter(name => name.endsWith('-4'))), []);
+    await stays();
+  }), 60_000);

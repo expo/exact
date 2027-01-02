@@ -244,17 +244,23 @@
   }
   // What the check found in the parts that this page leaves out. It stands beside the body, which an
   // edit replaces, and the app's styles do not reach it.
-  let check=0,notice;
+  let check=0,notice,name;
+  function mark(){
+    if(!notice||notice.dataset.exactFindings===revision)return;
+    notice.dataset.exactFindings=revision;
+    name.textContent='Errors in parts that this page leaves out ('+revision+')';
+  }
   function show(id,text){
     check=id;
     notice?.remove();
+    notice=null;
     if(!id)return;
     notice=document.createElement('div');
-    notice.setAttribute('data-exact-findings',revision);
     notice.style.cssText='all:initial!important;position:fixed!important;inset:auto 0 0!important;z-index:2147483647!important';
-    const box=document.createElement('section'),name=document.createElement('strong'),list=document.createElement('pre'),hide=document.createElement('button');
+    const box=document.createElement('section'),list=document.createElement('pre'),hide=document.createElement('button');
     box.style.cssText='box-sizing:border-box;max-height:40vh;overflow:auto;padding:12px 16px;background:#161618;color:#f5f5f7;border-top:2px solid #ff6961;font:12px/1.45 ui-monospace,monospace';
-    name.textContent='Errors in parts that this page leaves out ('+revision+')';
+    name=document.createElement('strong');
+    mark();
     list.style.cssText='margin:8px 0 0;white-space:pre-wrap;font:inherit';
     list.textContent=text;
     hide.type='button';
@@ -285,7 +291,8 @@
             }
           }
         }
-        if(id)show(+id,found.join('\n'));
+        // The page can have taken a newer build than the one that this answer is about.
+        if(revision===next)id?show(+id,found.join('\n')):mark();
         if(!hidden)return void watch();
       }
     }catch{}
