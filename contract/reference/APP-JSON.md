@@ -989,9 +989,13 @@ fixed during a workout. A snapshot over 65,536 bytes including its encoding stay
 the system log gives its size. Keep secrets out of synced state. An app with its own Canvas drawer or a
 [collection](../../docs/site/pages/sign-in.md#keep-records-per-account) cannot sync state.
 
-An iPhone app cannot use both `watch.sync` and [`background_tasks`](#background-tasks-on-ios).
-`exact check ios` refuses the pair. Remove one of them from `app.json`. A `watch` entry without
-`sync` can stay beside background tasks.
+Use `exact check ios` to check a proposed `watch.sync.secrets` list. Each string must name
+a secret that `app.ts` keeps with `secret.keep` and no presence policy. List each name once.
+The phone cannot send secrets yet, so remove the list before building for iPhone.
+
+On iPhone, `exact check ios` refuses [`background_tasks`](#background-tasks-on-ios) with
+either `watch.sync.state` or `watch.sync.watchState`. Remove the background tasks or both
+state lists from `app.json`. You can keep the `watch` entry.
 
 A timer runs while the watch app is open. watchOS suspends the app some time after the wrist drops,
 and a timer that missed ticks fires once when the app wakes. For a rest or a countdown, save the
@@ -1841,7 +1845,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_entries` | list of paths | Paths to pre-render beyond `/`. |
 | `web_closure_limit` | integer from 1 to 4096 | The most URLs the build pre-renders as cold documents. Default: 512. |
 | `web_drawers` | object | Canvas 2D drawers by name, each `{ wasm, memory_pages }`: a WebAssembly file inside the app and its fixed memory, 1 to 65536 pages. |
-| `web_image_templates` | map of names to paths | Sized SVG and PNG files under `assets/` for images that take a tint. See [local images](../../web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists). |
+| `web_image_templates` | map of names to paths | Names for sized SVG and PNG files under `assets/`, for an image whose name comes from data. An image with a tint can name its file itself. See [local images](../../web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists). |
 | `web_live_markdown` | boolean | Render changing Markdown documents and keyed resource rows with the shared Rust reader. |
 | `web_module_preload` | list of imports | Lazy imports of a bundled `app.ts`, such as `"./src/editor"`, to [download once the page is idle](../../web/DATA.md#download-a-lazy-import-early). |
 | `web_mounted_references` | boolean | Resolve dynamic ID references against unique targets in the mounted app. |
