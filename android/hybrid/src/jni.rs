@@ -69,7 +69,7 @@ mod activities;
 mod app_http;
 #[cfg(exact_app_library)]
 mod app_library;
-#[cfg(all(exact_app_library, exact_app_http))]
+#[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
 mod app_library_http;
 #[cfg(all(
     exact_app_library,

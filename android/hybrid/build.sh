@@ -764,6 +764,7 @@ if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
     rustflags="--cfg exact_app_library $rustflags"
     [ "$app_code_dev" = 0 ] && [ "$dev_host" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
     { [ "$has_ibc$has_app_direct" != 11 ] && [ "$dev_host" = 0 ]; } || rustflags="--cfg exact_app_direct $rustflags"
+    [ "$has_app_http${app_code_http:-0}$dev_host" != 100 ] || rustflags="--cfg exact_no_library_http $rustflags"
     [ "${app_code_timers:-0}" = 0 ] || rustflags="--cfg exact_app_timers $rustflags"
     [ "${app_code_life:-0}" = 0 ] || rustflags="--cfg exact_app_life $rustflags"
     [ "${app_code_secrets:-0}" = 0 ] || rustflags="--cfg exact_app_library_secrets $rustflags"

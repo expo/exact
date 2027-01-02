@@ -174,7 +174,8 @@ printf '%s\n' "$@"
             "0",
             "0",
             "0",
-            "--cfg exact_app_http --cfg exact_app_library --cfg exact_no_actor_modules \
+            "--cfg exact_app_http --cfg exact_no_library_http --cfg exact_app_library \
+             --cfg exact_no_actor_modules \
              --cfg exact_no_module_calls --cfg exact_local_calls",
         ),
         (
