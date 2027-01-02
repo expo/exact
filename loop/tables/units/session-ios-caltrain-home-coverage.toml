@@ -7,5 +7,4 @@ daily = true
 platform = "macos"
 package = "exact-session-ios"
 paths = ["session/ios", "session/host", "engine", "apple", "scene", "apps/caltrain"]
-awaited = { reason = "The glass and stack comparisons see no pixels and the simulator has no result hover.", until = "UIKit draws glass and stack and a pointer run delivers result hover.", diagnostic = "UIKit census awaiting: glass pixels, stack pixels, result hover" }
-reason = "Track drawing, picker events and the iOS deck card while the UIKit Home presentation check runs independently."
+reason = "Check the sky, overlapping departure cards, keyboard input and deck message on iPhone, then pointer entry and exit on an iPad station result."
