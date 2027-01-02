@@ -253,7 +253,7 @@ impl Sheet {
                 if exact_plan::bytecode::is_literal(plan, plan.code(binding.expr))
                     || style == StyleId::Direction
                     || (style == StyleId::TextColor && !plan.axes.is_empty())
-                    || style == StyleId::TintColor && live_tint(&view, node, templates)
+                    || style == StyleId::TintColor && live_tint(&view, &node, templates)
                     || !styles::STYLES.iter().any(|(id, ..)| *id == style)
                     || size && (node.node_type != NodeType::View as u8 || node.arm.is_some())
                 {
@@ -563,7 +563,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, templates: bool, embedded: bool
             };
             if !styles::STYLES.iter().any(|(id, ..)| *id == style)
                 || style == StyleId::TextColor && !plan.axes.is_empty()
-                || style == StyleId::TintColor && live_tint(&view, node, templates)
+                || style == StyleId::TintColor && live_tint(&view, &node, templates)
             {
                 continue;
             }

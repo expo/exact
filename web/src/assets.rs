@@ -1394,7 +1394,8 @@ pub(crate) fn collect(
             format!("Image template {file} needs a width and height in pixels; use a PNG, or add both to the SVG")
         })?;
         let root = crate::embed_build::root(plan);
-        Ok::<_, String>((format!("{root}{}", asset.published_path()), dims))
+        let url = format!("{root}{}", encoded_path(asset.published_path()));
+        Ok::<_, String>((url, dims))
     };
     for (name, value) in templates.as_object().into_iter().flatten() {
         let file = value

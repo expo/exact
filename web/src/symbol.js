@@ -1,4 +1,4 @@
-function $symbolSource(value,tinted){
+function $symbolSource(value/*tint*/){
   if(Object.hasOwn($symbols,value))return $symbols[value];/*file*/
   return /^symbol:/.test(value)?['0 0 1 1','']:$image(value);
 }
