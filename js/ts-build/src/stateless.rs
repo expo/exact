@@ -129,16 +129,19 @@ pub fn bundle(
             snapshot::strip_map_directives(js, SourceType::mjs())?,
         )?;
     }
-    let run = |target| {
-        let (meta, out) = run_bundler(
-            tools,
-            &snapshot,
-            req,
-            NATIVE_ENTRY,
-            &PublicEnv::default(),
-            &|cmd| cmd.output(),
-            target,
-        )?;
+    let mut times = web::ToolTimes::default();
+    let mut run = |target| {
+        let (meta, out) = web::timed(&mut times.bundle, || {
+            run_bundler(
+                tools,
+                &snapshot,
+                req,
+                NATIVE_ENTRY,
+                &PublicEnv::default(),
+                &|cmd| cmd.output(),
+                target,
+            )
+        })?;
         let source = out.read_source(stage, exact_js_ibex_compile::max_bundle_source_bytes())?;
         let map = fs::read_to_string(stage.join(MAP))?;
         Ok::<_, BuildError>((meta, source, map))
@@ -197,9 +200,12 @@ pub fn bundle(
         );
         modules.push(module);
     }
-    web::check_snapshot(tools, req, &snapshot, Some(&roots), None, &|cmd| {
-        cmd.output()
+    web::timed(&mut times.check, || {
+        web::check_snapshot(tools, req, &snapshot, Some(&roots), None, &|cmd| {
+            cmd.output()
+        })
     })?;
+    cache.times = times;
     if retain {
         modules.extend(packages.values().cloned());
         cache.packages = Some(Box::new(Cache {

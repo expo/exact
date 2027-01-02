@@ -1,4 +1,37 @@
 extension Observe {
+  func testPhotoPan() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let result = app.staticTexts["result"]
+    XCTAssertTrue(result.waitForExistence(timeout: 10), app.debugDescription)
+    let photo = app.otherElements["photo"].frame
+    try touches(
+      [-1.0, 1.0].map { sign in
+        let start = CGPoint(x: photo.midX + sign * 40, y: photo.midY)
+        let end = CGPoint(x: photo.midX + sign * 90, y: photo.midY)
+        return [(start, 0), (end, 0.3), (end, 0.4)]
+      })
+    XCTAssertTrue(result.wait(for: \.label, toEqual: "Centered", timeout: 5), app.debugDescription)
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(result.waitForExistence(timeout: 10))
+    // The second drag must still hit the photo after the first moves it right.
+    let start = CGPoint(x: 160, y: 400)
+    let end = CGPoint(x: 280, y: 240)
+    for (turn, label) in [(CGPoint(x: 280, y: 400), "Still"), (CGPoint(x: 160, y: 240), "Tracked")]
+    {
+      try touches([[(start, 0), (turn, 0.3), (end, 0.6), (end, 0.8)]])
+      XCTAssertTrue(result.wait(for: \.label, toEqual: label, timeout: 5), app.debugDescription)
+    }
+    let sheet = app.otherElements["sheet"].frame
+    XCTAssertEqual(sheet.height, 240, accuracy: 1)
+    let top = CGPoint(x: sheet.midX, y: sheet.minY + 20)
+    let bottom = CGPoint(x: top.x, y: top.y + 160)
+    try touches([[(top, 0), (bottom, 1), (bottom, 1.2)]])
+    XCTAssertEqual(app.otherElements["gap"].frame.height, 76, accuracy: 8)
+  }
+
   func testDirections() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

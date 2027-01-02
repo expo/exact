@@ -21,12 +21,19 @@ fn origin_archives_have_distinct_directories_under_a_shared_target() {
 }
 
 #[test]
-fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
+fn origin_links_only_the_reply_and_text_readers_its_plan_uses() -> Result<()> {
     let out = tempfile::tempdir()?;
     let source = out.path().join("app.contract");
     let editor = include_str!("../../tests/origin/outbox.contract");
     for (app, runs, subtitle, lines) in [
         (editor.to_string(), false, false, false),
+        (origin_tests::SERVED.to_string(), false, false, false),
+        (
+            origin_tests::SERVED.replace("  timeout 1500\n", ""),
+            false,
+            false,
+            false,
+        ),
         (
             editor.replace(
                 "text n.body",
@@ -72,6 +79,10 @@ fn local_origin_links_only_the_text_readers_its_plan_uses() -> Result<()> {
             ("rust-native", "shown"),
             (false, archive, &Default::default()),
         )?;
+        let selects = |name| args.iter().any(|arg| arg.contains(name));
+        let served = app.plan.declaration().served.is_some();
+        assert_eq!(selects("exact_local_collection"), !served);
+        assert_eq!(selects("served-timeout"), app.plan.plan().has_timeouts());
         let directory = &args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1];
         for (flag, suffix, enabled) in [
             ("exact_apple_markdown", "-markdown", runs),

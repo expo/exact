@@ -17,6 +17,8 @@ use crate::ast::{BinOp, Binding, Component, EnumMatchArm, Expr, Node, Stmt, Temp
 use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+pub(super) mod links;
+
 /// Bounds expanded child-derive expressions to stay within parser-depth and
 /// linear-size budgets across downstream recursive passes.
 const MAX_DERIVE_DEPTH: usize = 100;
@@ -73,18 +75,24 @@ pub fn resolved_derives(c: &Component) -> Result<Vec<(&Binding, Expr)>, SyntaxEr
     let cx = Cx {
         component: &c.name,
         indices: &indices,
-        names: c.derives.iter().map(|d| d.name.as_str()).collect(),
+        names: &c
+            .derives
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect::<Vec<_>>(),
         summaries: &summaries,
         source: Source::Derives {
             bodies: &bodies,
             rank: &rank,
+            is_link: &[],
         },
     };
-    let read = read_outside_derives(c, &indices);
+    let (in_view, outside) = read_outside_derives(c, &indices);
     let mut reachable: Vec<bool> = c
         .derives
         .iter()
-        .map(|d| read.contains(d.name.as_str()))
+        .map(|d| d.name.as_str())
+        .map(|name| in_view.contains(name) || outside.contains(name))
         .collect();
     for &i in order.iter().rev() {
         if reachable[i] {
@@ -173,7 +181,7 @@ pub(super) fn share_props(
     let cx = Cx {
         component,
         indices: &indices,
-        names: names.iter().map(String::as_str).collect(),
+        names: &names.iter().map(String::as_str).collect::<Vec<_>>(),
         // Props have no dependencies. Only the reads themselves contribute.
         summaries: &[],
         source: Source::Props(e.span()),
@@ -297,7 +305,8 @@ fn repeated_props_share_across_inline_storage_limits() {
 #[derive(Clone)]
 enum Summary {
     Inline([u8; 32], usize),
-    Heap(Vec<u8>),
+    /// The derives that are read, in order. A long chain has few at a time ([`links`]).
+    Sparse(Vec<(usize, u8)>),
 }
 
 const READ_MASK: u8 = 0b11;
@@ -308,37 +317,67 @@ impl Summary {
         if n <= 32 {
             Summary::Inline([0; 32], n)
         } else {
-            Summary::Heap(vec![0; n])
+            Summary::Sparse(Vec::new())
         }
     }
 
-    fn as_slice(&self) -> &[u8] {
+    /// The derives that are read.
+    fn reads(&self) -> impl Iterator<Item = (usize, u8)> + '_ {
+        let (inline, sparse) = match self {
+            Summary::Inline(buf, n) => (&buf[..*n], &[][..]),
+            Summary::Sparse(reads) => (&[][..], reads.as_slice()),
+        };
+        let inline = inline.iter().copied().enumerate().filter(|(_, v)| *v != 0);
+        inline.chain(sparse.iter().copied())
+    }
+
+    fn get(&self, d: usize) -> u8 {
         match self {
-            Summary::Inline(buf, n) => &buf[..*n],
-            Summary::Heap(v) => v,
+            Summary::Inline(buf, _) => buf[d],
+            Summary::Sparse(reads) => {
+                (reads.binary_search_by_key(&d, |(d, _)| *d)).map_or(0, |at| reads[at].1)
+            }
         }
     }
 
-    fn as_mut_slice(&mut self) -> &mut [u8] {
+    fn slot(&mut self, d: usize) -> &mut u8 {
         match self {
-            Summary::Inline(buf, n) => &mut buf[..*n],
-            Summary::Heap(v) => v,
+            Summary::Inline(buf, _) => &mut buf[d],
+            Summary::Sparse(reads) => {
+                let at = reads.binary_search_by_key(&d, |(d, _)| *d);
+                let at = at.unwrap_or_else(|at| {
+                    reads.insert(at, (d, 0));
+                    at
+                });
+                &mut reads[at].1
+            }
         }
     }
 
     fn add(&mut self, other: &Summary) {
-        for (mine, &theirs) in self.as_mut_slice().iter_mut().zip(other.as_slice()) {
-            let reads = ((*mine & READ_MASK) + (theirs & READ_MASK)).min(2);
-            let always = (*mine | theirs) & ALWAYS_BIT;
-            *mine = reads | always;
-        }
+        self.combine(other, READ_MASK | ALWAYS_BIT);
     }
 
     /// Reads from a part evaluated on only some paths: counted, not always.
     fn add_sometimes(&mut self, other: &Summary) {
-        for (mine, &theirs) in self.as_mut_slice().iter_mut().zip(other.as_slice()) {
+        self.combine(other, READ_MASK);
+    }
+
+    fn combine(&mut self, other: &Summary, kept: u8) {
+        if let (Summary::Sparse(mine), Summary::Sparse(theirs)) = (&mut *self, other) {
+            // The common case, and the only one that a long plain chain has.
+            if mine.is_empty() {
+                mine.clone_from(theirs);
+                if kept & ALWAYS_BIT == 0 {
+                    mine.iter_mut().for_each(|(_, v)| *v &= kept);
+                }
+                return;
+            }
+        }
+        for (d, theirs) in other.reads() {
+            let mine = self.slot(d);
             let reads = ((*mine & READ_MASK) + (theirs & READ_MASK)).min(2);
-            *mine = (*mine & ALWAYS_BIT) | reads;
+            *mine = reads | ((*mine | theirs & kept) & ALWAYS_BIT);
         }
     }
 }
@@ -348,6 +387,29 @@ fn summarize(e: &Expr, indices: &HashMap<&str, usize>, summaries: &[Summary]) ->
     let mut out = Summary::new(indices.len());
     summarize_into(e, indices, summaries, &mut out);
     out
+}
+
+/// How often `e` reads `name`, where 2 stands for more, and whether it does on every path.
+pub(super) fn reads_of(e: &Expr, name: &str) -> (u8, bool) {
+    let read = summarize(e, &HashMap::from([(name, 0)]), &[]).get(0);
+    (read & READ_MASK, read & ALWAYS_BIT != 0)
+}
+
+/// `e` with `value` for its reads of `name`, bound at each smallest part that reads it twice on
+/// every path. A `let` of `name` in `e` holds the same value, which reads no `name`.
+pub(super) fn bind_reads(e: &Expr, name: &str, value: &Expr) -> Expr {
+    match reads_of(e, name) {
+        (0, _) => e.clone(),
+        (2, true) => Expr::Let {
+            name: name.to_owned(),
+            value: Box::new(value.clone()),
+            span: e.span(),
+            body: Box::new(e.clone()),
+        },
+        _ if matches!(e, Expr::Ident(..)) => value.clone(),
+        _ if matches!(e, Expr::Let { name: bound, .. } if bound == name) => e.clone(),
+        _ => map_children(e, &mut |part| bind_reads(part, name, value)),
+    }
 }
 
 fn summarize_into(
@@ -363,7 +425,7 @@ fn summarize_into(
                 if let Some(dependencies) = summaries.get(d) {
                     out.add(dependencies);
                 }
-                let slot = &mut out.as_mut_slice()[d];
+                let slot = out.slot(d);
                 let reads = ((*slot & READ_MASK) + 1).min(2);
                 *slot = reads | ALWAYS_BIT;
             }
@@ -414,19 +476,17 @@ fn summarize_into(
 fn branches(out: &mut Summary, a: &Summary, b: &Summary) {
     out.add_sometimes(a);
     out.add_sometimes(b);
-    for (mine, (&va, &vb)) in out
-        .as_mut_slice()
-        .iter_mut()
-        .zip(a.as_slice().iter().zip(b.as_slice()))
-    {
-        *mine |= (va & vb) & ALWAYS_BIT;
+    for (d, va) in a.reads() {
+        if va & b.get(d) & ALWAYS_BIT != 0 {
+            *out.slot(d) |= ALWAYS_BIT;
+        }
     }
 }
 
 struct Cx<'a> {
     component: &'a str,
     indices: &'a HashMap<&'a str, usize>,
-    names: Vec<&'a str>,
+    names: &'a [&'a str],
     summaries: &'a [Summary],
     source: Source<'a>,
 }
@@ -436,6 +496,8 @@ enum Source<'a> {
     Derives {
         bodies: &'a [Expr],
         rank: &'a [usize],
+        /// The derives that are read by name ([`links`]). Empty if none is.
+        is_link: &'a [bool],
     },
 }
 
@@ -482,12 +544,15 @@ impl<'a> Cx<'a> {
         // native stack frames. The `let`s go where they would if each alias
         // were placed in turn: at the first part placed whole.
         let mut site = whole.then(|| e.span());
-        if let Source::Derives { bodies, .. } = self.source {
+        if let Source::Derives {
+            bodies, is_link, ..
+        } = self.source
+        {
             while let Expr::Ident(name, _) = e {
                 let Some(&d) = self.indices.get(name.as_str()) else {
                     break;
                 };
-                if bound.contains(&d) {
+                if bound.contains(&d) || is_link.get(d) == Some(&true) {
                     return self.counted(e, nodes);
                 }
                 e = &bodies[d];
@@ -537,10 +602,8 @@ impl<'a> Cx<'a> {
     ) -> Result<Vec<(usize, Expr)>, SyntaxError> {
         let s = summarize(e, self.indices, self.summaries);
         let mut shared: Vec<usize> = s
-            .as_slice()
-            .iter()
-            .enumerate()
-            .filter_map(|(d, &v)| {
+            .reads()
+            .filter_map(|(d, v)| {
                 ((v & READ_MASK) >= 2 && (v & ALWAYS_BIT) != 0 && !bound.contains(&d)).then_some(d)
             })
             .collect();
@@ -558,6 +621,9 @@ impl<'a> Cx<'a> {
         for (k, d) in shared.into_iter().enumerate() {
             let value = match self.source {
                 Source::Props(span) => Expr::Ident(self.names[d].to_owned(), span),
+                Source::Derives { is_link, .. } if is_link.get(d) == Some(&true) => {
+                    Expr::Ident(self.names[d].to_owned(), e.span())
+                }
                 Source::Derives { bodies, .. } => {
                     self.place(&bodies[d], bound, true, depth + k + 1, nodes)?
                 }
@@ -928,39 +994,38 @@ pub(super) fn stmt_reads<'a>(body: &'a [Stmt], out: &mut BTreeSet<&'a str>) {
     }
 }
 
-/// Every name written in the component's view, states, actions and
-/// resources (their arguments, gates and lists): the derives any of them
-/// may read.
+/// Every name that the component's view and the values that it provides read, and every name
+/// that its states, actions, tasks and requests (their arguments, gates and lists) read.
 fn read_outside_derives<'c>(
     c: &'c Component,
     indices: &HashMap<&'c str, usize>,
-) -> BTreeSet<&'c str> {
-    fn nodes<'a>(view: &'a [Node], out: &mut BTreeSet<&'a str>) {
-        for e in Node::walk(view).flat_map(Node::exprs) {
-            expr_reads(e, out);
-        }
+) -> (BTreeSet<&'c str>, BTreeSet<&'c str>) {
+    let (mut view, mut outside) = (BTreeSet::new(), BTreeSet::new());
+    for e in Node::walk(&c.view).flat_map(Node::exprs) {
+        expr_reads(e, &mut view);
     }
-    let mut out = BTreeSet::new();
-    nodes(&c.view, &mut out);
-    for b in c.states.iter().chain(c.provider_bindings()) {
-        expr_reads(&b.expr, &mut out);
+    for b in c.provider_bindings() {
+        expr_reads(&b.expr, &mut view);
+    }
+    for b in &c.states {
+        expr_reads(&b.expr, &mut outside);
     }
     for a in &c.actions {
-        stmt_reads(&a.body, &mut out);
+        stmt_reads(&a.body, &mut outside);
     }
     for task in &c.tasks {
         for expr in task.gate.iter().chain(&task.key).chain([&task.timer.0]) {
-            expr_reads(expr, &mut out);
+            expr_reads(expr, &mut outside);
         }
     }
     for r in &c.resources {
         for name in r.request_reads() {
             if let Some((name, _)) = indices.get_key_value(name.as_str()) {
-                out.insert(*name);
+                outside.insert(*name);
             }
         }
     }
-    out
+    (view, outside)
 }
 
 fn map_children(e: &Expr, f: &mut dyn FnMut(&Expr) -> Expr) -> Expr {

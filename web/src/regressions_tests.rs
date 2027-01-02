@@ -965,7 +965,7 @@ fn authored_notfound_renders_its_own_state_and_provenance() {
         .as_object()
         .unwrap()
         .values()
-        .any(|range| range["line"] == 8));
+        .any(|id| table["ranges"][id.as_u64().unwrap() as usize]["line"] == 8));
 }
 
 #[test]

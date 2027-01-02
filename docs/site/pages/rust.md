@@ -897,7 +897,7 @@ On the web, `app.rs` runs on the page's own thread, without threads or sockets. 
 
 ## Call Rust from TypeScript
 
-`app.ts` can call a Rust function directly and get its result at once. Name the function after `direct:`. It takes numbers, booleans, strings, `Rows<'_, T>` or `Table<T>`, and returns a number, a boolean, a record of them, or a `Table<T>` (handed back to `app.ts` as the same zero-copy table handle `exact:table` reads).
+`app.ts` can call a Rust function directly and get its result at once. Name the function after `direct:` in `app.rs`. Even if `app.ts` imports only `exact:table`, export at least one direct function. It takes numbers, booleans, strings, `Rows<'_, T>` or `Table<T>`, and returns a number, a boolean, a record of them, or a `Table<T>` (handed back to `app.ts` as the same zero-copy table handle `exact:table` reads).
 
 ```json app.json
 {
@@ -1021,6 +1021,8 @@ Only `render=build` and `web.url_states` ask Exact to fix an answer on the build
 
 Use a source whose answer depends only on its arguments. Exact blocks HTTP, repeats calls to catch changing answers and scans the source for common clock reads such as `SystemTime::now()`. These checks help find mistakes. They cannot prove purity. A dependency that reads the time or a local file could give every visitor the build machine’s answer.
 
+The web formats a list of Markdown rows from `app.rs` only when the answer is fixed here or the app sets `web_live_markdown`. See [Markdown in a list is refused](pitfalls.md#markdown-in-a-list-is-refused).
+
 ### Combining `app.rs` with other Exact features
 
 `app.rs` works alongside Exact's other features wherever the host supports them:
@@ -1030,7 +1032,7 @@ Use a source whose answer depends only on its arguments. Exact blocks HTTP, repe
 - **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. An installed app refuses an update when the compiled source text, exported types, grants or dependencies differ from those it was built with. A changed comment is enough, so publish updates for an installed version from the commit that version was built from.
 - **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
 - **Modules:** Combine `app.rs` with native `modules/`, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
-- **Data actors:** Use `dataActor` in `app.ts` beside compiled app code (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`. On Android, `app.ts` cannot import `exact:app` or `exact:table` in an app with `dataActor`, so remove the import or `dataActor`. In an [account app](sign-in.md#keep-records-per-account) on iOS or macOS, export a source from the compiled code and call it from Contract instead of importing either module in `app.ts`. The macOS check and build refuse the import (and require `dataActor` for `app.ts`). `exact check ios` accepts it, with or without `dataActor`, but calls through `app.ts` fail in the built app.
+- **Data actors:** Use `dataActor` in `app.ts` beside compiled app code (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`. On Android, `app.ts` cannot import `exact:app` or `exact:table` in an app with `dataActor`, so remove the import or `dataActor`. In an [account app](sign-in.md#keep-records-per-account) on iOS or macOS, only sources listed in `dataActor.sources` share an actor in each window. List `report` to keep the Orders example’s module state between calls. macOS requires `dataActor` for account apps with `app.ts`. On iOS you can omit it to start each call with fresh state.
 - **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app. If `app.rs` reads the system clock, write `render=client` on every route that calls one of its sources, `notfound` included.
 
 ### Publishing to app stores

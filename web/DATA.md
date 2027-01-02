@@ -412,7 +412,7 @@ Serve the site over HTTP or HTTPS. Keep the same origin, base path, `app.id` and
 
 Show `failure(added)` for a named write such as `write added = notes.add(…)`. A refused write leaves a readable list available. Keep the draft available if the browser blocks storage or runs out of space. After freeing space, try the write again. Returning to the page also retries a failed open. A private session can discard data when it ends, and clearing site data or browser eviction can remove the collection. The page does not request persistent storage. The offline site setting caches the page separately.
 
-For a small preference or draft, declare a root slot such as `state draft = "" persist`. The page keeps it in localStorage under `app.id` and the state's name, so a later publication on the same origin still reads it. If the saved value no longer fits the state's type, the state starts from its declared value. Record fields read by name, also inside lists and options. New fields take their declared default, `none` or `[]`; removed fields are ignored. The web has no publishing check for saved types. `exact push` compares saved records on iOS, Android, the Mac and signed Linux packages. The first field default needs a new build on iOS and the Mac. Renaming the state or changing `app.id` also starts it again. The JSON save limit is 65,536 UTF-16 code units.
+For a small preference or draft, declare a root slot such as `state draft = "" persist`. The page keeps it in localStorage under `app.id` and the state's name, so a later publication on the same origin still reads it. If the saved value no longer fits the state's type, the state starts from its declared value. Record fields read by name, also inside lists and options. New fields take their declared default, `none` or `[]`; removed fields are ignored. The web has no publishing check for saved types. `exact push` compares saved records on iOS, Android, the Mac and signed Linux packages. The first field default needs a new build on iOS and the Mac. Changing `app.id` also starts it again. So does renaming the state, unless you [keep the old name as its key](../docs/site/pages/contract.md#move-a-saved-state-into-a-store), as in `state message = "" persist key="draft"`. The JSON save limit is 65,536 UTF-16 code units.
 
 List a state in `web_settings.slots` to import a value from an older key, share it with another app on the origin or start it again with a new `version`. To keep a choice in the current tab across reloads, declare the state with [`restore`](../docs/site/pages/data.md#keep-a-value-with-its-window) instead of listing it. A listed `persist` state can do the same with `"draft": {"scope": "window"}`, for example to import an older sessionStorage key. Listing a state gives it a new key, so its earlier value stays behind. Each listed value must fit in 16 KiB of UTF-8 JSON and accepts any `persist` type, including records. `restore` accepts only a number, string, bool, string enum or ID, or one option or list of those.
 
@@ -430,7 +430,7 @@ Open tabs that share a localStorage key pick up each other's changes without rel
 }
 ```
 
-`namespace` defaults to the app's `app.id`. Each slot names a root state declared `persist`. On pages without account operations, a `from` entry imports a value that an older page saved under another key, and its `path` selects a field of that JSON value.
+`namespace` defaults to the app's `app.id`. Each slot names a root state declared `persist`, using its `key` if it has one. On pages without account operations, a `from` entry imports a value that an older page saved under another key, and its `path` selects a field of that JSON value.
 
 For an offline web editor without account operations, store rows in IndexedDB from an app-owned view. Declare the view tag (for example, `"modules": ["diary-editor"]`) in `app.json` and mount `diary-editor` in Contract. Implement the view in `modules/web/index.js` and keep shared calculations in pure TypeScript. The module exports `abi = 1` and the functions `create`, `setProps` and `destroy`.
 
@@ -614,7 +614,7 @@ The example takes a token argument. Keep real tokens out of published source. In
 
 ## Preview a selected Markdown document
 
-Turn on `"web_live_markdown": true` in the manifest and use `text event.text markup="markdown"` for a single reply. A keyed `for` can display the same preview in each row when the expression reads nothing from the row. For a transcript, read a list field directly from a live resource or pass the field to a component as a list prop. The resource can wait for startup with a `when` gate.
+Turn on `"web_live_markdown": true` in the manifest and use `text event.text markup="markdown"` for a single reply. A keyed `for` can display the same preview in each row when the expression reads nothing from the row. For a transcript, read a list field directly from a live resource, which the page component can own, or pass the field to a component as a list prop. The resource can wait for startup with a `when` gate.
 
 ```contract
 for entry in reply.entries key=entry.id:

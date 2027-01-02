@@ -28,7 +28,11 @@ const DECLARED: [(&str, &str); 5] = [
 fn wrong(table: &Provenance) -> Vec<String> {
     let mut out = vec![];
     for (path, text) in DECLARED {
-        let Some(at) = table.elements.get(path) else {
+        let Some(at) = table
+            .elements
+            .get(path)
+            .and_then(|&id| table.ranges.get(id))
+        else {
             out.push(format!("{path}: no place"));
             continue;
         };
@@ -70,7 +74,7 @@ fn a_declaration_covers_its_last_token_on_one_line_and_several() {
 #[test]
 fn seeded_a_range_one_token_short_is_refused() {
     let mut table = built();
-    let at = table.elements.get_mut("/#0/1").unwrap();
+    let at = &mut table.ranges[table.elements["/#0/1"]];
     at.end = SOURCE.find("aria-label").unwrap() + "aria-label=".len();
     assert_eq!(wrong(&table).len(), 1, "{:?}", wrong(&table));
 }
@@ -79,7 +83,7 @@ fn seeded_a_range_one_token_short_is_refused() {
 #[test]
 fn seeded_a_multiline_range_ending_on_its_first_line_is_refused() {
     let mut table = built();
-    let at = table.elements.get_mut("/#0/1").unwrap();
+    let at = &mut table.ranges[table.elements["/#0/1"]];
     at.end = SOURCE.find("text \"three\"").unwrap() + "text \"three\"".len();
     assert_eq!(wrong(&table).len(), 1, "{:?}", wrong(&table));
 }
@@ -1089,4 +1093,40 @@ mod scoped_workspace {
         link_dir(&redirected, &scope);
         assert_ne!(build(&request).exit_code, 0);
     }
+}
+
+#[test]
+fn repeated_documents_keep_every_element_and_share_ranges() {
+    let source =
+        format!("routes nav:\n  home \"/\" render=build\n  next \"/next\" render=build\n{SOURCE}");
+    let (_dir, request) = fixture(&source);
+    let result = crate::build_unmeasured(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let path = request.out.join("provenance.json");
+    let mut table: Json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        table["inputs_sha256"],
+        result.receipt.input["inputs_sha256"]
+    );
+    assert_eq!(table["version"], 2);
+    assert_eq!(table["ranges"].as_array().unwrap().len(), DECLARED.len());
+    for (key, declaration) in DECLARED {
+        let other = key.replace("/#", "/next#");
+        assert_eq!(table["elements"][key], table["elements"][&other]);
+        let at = why(&request.out, key).unwrap();
+        assert_eq!(at, why(&request.out, &other).unwrap());
+        assert_eq!(&source[at.start..at.end], declaration);
+    }
+    table["elements"]["/#0"] = DECLARED.len().into();
+    std::fs::write(&path, table.to_string()).unwrap();
+    assert!(why(&request.out, "/#0").unwrap_err().contains("rebuild"));
+    let legacy = serde_json::json!({
+        "version": 1, "inputs_sha256": table["inputs_sha256"],
+        "elements": {"/#0": table["ranges"][0]}
+    });
+    std::fs::write(path, legacy.to_string()).unwrap();
+    assert_eq!(
+        serde_json::to_value(why(&request.out, "/#0").unwrap()).unwrap(),
+        table["ranges"][0]
+    );
 }

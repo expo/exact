@@ -433,7 +433,7 @@ The box gets the space left after the button. Exact wraps each version at the av
 - Only the version on screen is drawn, takes presses and focus, and is read by a screen reader. If the focus is in a version that goes away, it is lost.
 - All versions stay mounted, so a counter, a typed text or a request in one keeps its state while another is on screen. This differs from `if`, which starts anew. Keep state that two versions share in the component around them.
 - The box is as wide as an empty `view` would be: in a column or a `view` it fills the line. Where a box takes its width from its contents, as in a `row`, that is the width of the first version. It gets narrower if there is less room, and it never follows the choice.
-- Write the value as a literal, on a `view`. `row`, `column` and a `view` with `display="flex"` or `"grid"` refuse it. A `table`, `thead`, `tbody`, `tfoot` and `tr` refuse it too: put it on a `view` and give each version its own `table`. The box can be hidden with `display=(open ? "block" : "none")`. A `dialog`, a `popover` and a child with `display="none"` are not versions.
+- Write the value as a literal, on a `view`. `row`, `column` and a `view` with `display="flex"` or `"grid"` refuse it. A `table`, `thead`, `tbody`, `tfoot`, `tr`, `td` and `th` refuse it too: put it on a `view` and give each version its own `table`. The box can be hidden with `display=(open ? "block" : "none")`. A `dialog`, a `popover` and a child with `display="none"` are not versions.
 - On the web, a page without scripts shows the first version. Widgets, watch apps and terminal apps refuse it by name.
 
 ### Shrink a text to its box
@@ -1748,6 +1748,24 @@ component App:
 A fixed box creates a stacking context. Set `z-index` on the box to place it above other content. Use `inset=0` to fill the viewport or `inset-inline-end=16` to follow the reading direction.
 
 An ancestor with a transform (`translate`, `scale`, `rotate` or `transform`) or a transition of one contains its fixed descendants. So does a dialog, popover or sheet. The fixed boxes move with that ancestor when the page scrolls. On the web, perspective, filters, backdrop filters and transitions of filters also contain fixed boxes. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
+
+The box that a fixed button is written in still hears a press on it through [`pointerdown` and `pointerup`](interactions.md#track-one-hold), also while the button is disabled. Press **Send** in this example. The last line reads `down send up send`, and `sent` appears only after you enable the button:
+
+```contract
+component App:
+  state log = ""
+  state ready = false
+  action hear(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.target} `
+  action send:
+    log = `${log}sent `
+  view:
+    column gap=12 pointerdown=hear("down") pointerup=hear("up"):
+      button "Send" id="send" press=send disabled=(!ready) position="fixed" bottom=16 right=16 width=80 height=48
+      text "Messages"
+      input type="checkbox" id="ready" bind=ready aria-label="Enable Send"
+      text log
+```
 
 iOS, Android, macOS and Windows refuse `position="fixed"`. There, use `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside the pinned box.
 

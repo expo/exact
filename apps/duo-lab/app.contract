@@ -20,7 +20,7 @@ routes nav:
   tab panes "/panes":
     panes-next "/panes/next"
   tab images "/images"
-  tab reflow "/reflow"
+  tab reflow "/reflow" render=build
   tab combos "/combos":
     note "/combos/note"
     view-margins "/safe-areas/margins"

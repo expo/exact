@@ -400,6 +400,8 @@ pub(super) struct Context {
     family: u32,
     commands: RefCell<SharedPool>,
     cache: vk::PipelineCache,
+    /// Whether the cache holds what an earlier device saved.
+    pub saved: bool,
     semaphore: vk::Semaphore,
     fences: [vk::Fence; 3],
     memory: RefCell<Option<MemoryPools>>,
@@ -678,6 +680,7 @@ impl Context {
             family: a.family,
             commands: RefCell::new(SharedPool::new(vk::CommandPool::null())),
             cache: vk::PipelineCache::null(),
+            saved: false,
             semaphore: vk::Semaphore::null(),
             fences: [vk::Fence::null(); 3],
             memory: RefCell::new(None),
@@ -685,6 +688,7 @@ impl Context {
         let refused = device
             .prepare::<M>(cache)
             .map_err(|e| format!("initialize Vulkan queue: {e:?}"))?;
+        device.saved = !cache.is_empty() && refused.is_none();
         device.compiler = Arc::new(Compiler::new(device.raw.clone(), device.cache));
         let allocator = || {
             Allocator::new(&AllocatorCreateDesc {

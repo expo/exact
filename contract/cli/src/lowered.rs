@@ -401,20 +401,23 @@ pub(crate) fn compile_loaded(
     refused.join(compiled)
 }
 
-/// Compiles a loaded file into a `Plan`, enabling the collection port when `allow_collections` is
-/// true so `exact_types` generation covers collection-bearing apps across every host.
+/// Generate types for all arms or for the selected target. Collection admission
+/// needs the build host even when the type set includes every arm.
 pub(crate) fn compile_loaded_plan(
     path: &Path,
     app_root: &Path,
     file: File,
     sources: sources::Sources,
     target: Option<&str>,
-    allow_collections: bool,
+    build_host: Option<&str>,
 ) -> Result<Plan, Vec<CompileError>> {
     let mut cx = CompileCx::empty();
+    let port = !file.collections().is_empty();
     cx.page_target = target.map(str::to_owned);
+    if port {
+        cx.collection_host = build_host.map(str::to_owned);
+    }
     let mut refused = sources::Refused::default();
-    let port = allow_collections && !file.collections().is_empty();
     let options = (
         CaptureSites::None,
         false,
@@ -559,7 +562,9 @@ fn compile_file_lowered_with_holes<'a>(
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     contract_lower::FramingCensus::report_slot_expansion(file);
     // Each later try starts from what the build held before the first.
-    let again = contract_syntax::inline::inlines_shared_calls(file) || has_keyed_call(file);
+    let again = contract_syntax::inline::inlines_shared_calls(file)
+        || contract_syntax::inline::keys_calls(file)
+        || has_keyed_call(file);
     let held = again.then(|| {
         (
             warned.as_ref().map_or(0, |w| w.len()),

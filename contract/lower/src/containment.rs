@@ -84,7 +84,7 @@ pub(crate) fn check_view_that_fits(tag: &str, a: &Attr, attrs: &[Attr]) -> Resul
             a.span,
         );
     }
-    if matches!(tag, "table" | "thead" | "tbody" | "tfoot" | "tr") {
+    if matches!(tag, "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th") {
         return err(
             "lower-attr-tag",
             format!("`{name}` does not work on a `{tag}`; put it on a `view`, with a `table` of its own for each version"),

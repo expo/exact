@@ -170,8 +170,7 @@ impl Edit {
         let mut hash = digest(&self.inputs, assets);
         hash.update(self.plan.encode());
         hash.update([1]);
-        let mut provenance: Provenance =
-            serde_json::from_slice(&fs::read(old.join("provenance.json")).ok()?).ok()?;
+        let mut provenance = Provenance::read(&fs::read(old.join("provenance.json")).ok()?).ok()?;
         provenance.inputs_sha256 = format!("{:x}", hash.finalize());
         let mut stage = tempfile::tempdir_in(out.parent()?).ok()?;
         link(old, stage.path(), Path::new(""), &changed).ok()?;

@@ -759,18 +759,28 @@ impl Lowerer<'_> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
-        let mut inner = scope.clone();
-        if !nodes_read_name(body, name) {
+        let (inner, around) = if !nodes_read_name(body, name) {
             // Still compile once to preserve any lowering-time expression validation,
             // without adding a dead derive row to the plan (`P9`).
             let _ = self.typed_code(value, scope, locals)?;
+            (scope.clone(), None)
+        } else if let Some((inner, around)) =
+            self.enter_link(name, value, span, arm, scope, locals)?
+        {
+            (inner, Some(around))
         } else {
-            let (code, ty) = self.sharing_general(|l| l.typed_code(value, scope, locals))?;
+            let (compiled, depth) = self.measured_code(value, scope, locals);
+            let (code, ty) = compiled?;
             let (d_idx, _) =
                 self.push_unsettled_derive(format!("__let_{name}"), &ty, code, arm, span)?;
+            let mut inner = scope.clone();
             inner.push(vec![(name.to_owned(), Ref::Derive(d_idx), ty)]);
-        }
+            (inner, Some(self.enter_let(name, d_idx, depth, span)?))
+        };
         self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag);
+        if let Some(around) = around {
+            self.leave_link(around);
+        }
         Ok(())
     }
 

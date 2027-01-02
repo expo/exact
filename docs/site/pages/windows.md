@@ -128,7 +128,8 @@ On Linux and Windows, if the window that should come back is already closing, th
 - On iOS, a link goes to the root's `navigate` action first, so `window="new"` opens in place. Call `openWindow` from a button to get a second scene.
 - On an iPad, macOS and Linux, the windows of an app with an account collection [share its rows and its sign-in](#share-an-account-between-windows).
 - `close()` closes the window whose action calls it, also from a dialog or a modal page, and in the action that takes an answer. On macOS, a document with unsaved edits stays open while a dialog covers it. `close(id)` closes a dialog and leaves the window open.
-- On an iPad and on Android, the app's only window stays open. On macOS, Linux and Windows, the app ends with its last window. On Windows, each window opens where the person last left one in its place, and **Exit** on the app's icon closes them all. On Linux, `exact check` refuses `close()` in a game and in an app with live activities.
+- On an iPad and on Android, the app's only window stays open. On macOS, Linux and Windows, the app ends with its last window. On Windows, each window opens where the person last left one in its place, and **Exit** on the app's icon closes them all.
+- `exact check linux` refuses `close()` in a game or an app with `host.linux.drawing`, live activities or live updates. It refuses [`openWindow`](../../@main/modules/BUILTINS.md#open-a-window) in those apps and in apps with server regions. With signed updates, `openWindow` requires `nextLaunch` mode and either `dataActor` or compiled app code.
 - On macOS, `keepRunning` or a status item keeps the app running, and `close()` then hides its first window as `hideWindow()` does.
 - On Windows, `keepRunning` or an icon in the notification area keeps the first window, which the close button hides. The close button of any other window closes it. `close()` in the first window ends it and removes its icon, and the other windows stay. `exact check windows` refuses another window in an app whose window [covers every display](platforms/windows.md#cover-every-display).
 
@@ -206,7 +207,8 @@ Call `send request = requestScene(url=path("card"))` with `mutation request as s
 
 Each window has its own `nav`, state and tasks. The host and the kind of [collection](data.md#read-records) determine which windows share records.
 
-- **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings. It also refuses a [collection declared with `from`](contract.md#collections). Read the source with a `resource` to list its rows, or use `origin:` to [keep records on the Mac](data.md#keep-records-in-a-collection).
+- **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings.
+- **Mac or iPad, public list.** A [collection declared with `from`](data.md#declare-a-collection) runs in one window.
 - **Mac, iPad or Linux, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
 - **iOS, local collection.** On iPad, scenes share a local `origin` collection. Each scene keeps its own [`restore` values](data.md#keep-a-value-with-its-window). If the app uses `callEvents`, the collection requires one window. On a device with only one scene, the route opens in place.
 - **Android.** Activities in the same process share a local `origin` collection. Each window sees its own pending edits. The other windows see them as the store saves them, in the same order.

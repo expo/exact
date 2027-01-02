@@ -1900,12 +1900,46 @@ A request that follows a form field, such as a search, can live in the root toge
 
 A component can also ask with its own state in these places:
 
+- Under `if` or view `match` arms of the root, or of components that the root shows at a fixed place. No `key=` is needed. The state and its read start together when the arm opens, and both are gone when it closes.
 - In a [keyed call](#start-a-component-again-for-each-record) at a fixed place or under `if` or view `match` arms. A read can follow a local field or [the answer of a read above it](#ask-with-the-answer-of-another-read), with or without a timer.
 - On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can also [wait for the status of `item`](#read-a-resource), as in `when !pending(item) && !failed(item)`.
 - At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
 
-A component in a `for` row, or an unkeyed child under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
+Here `Search` asks with its own `term`. Closing it drops the text and the answer, and opening it again starts with `tea`:
+
+```contract
+source suggest(term: string) -> string[]:
+  url "https://example.com/suggest?q={term}"
+
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column(gap=8):
+      button("Search", press=toggle)
+      if open:
+        Search()
+
+component Search:
+  state term = "tea"
+  resource found = suggest(term)
+  view:
+    column(gap=8):
+      input(bind=term, aria-label="Search")
+      for word in found key=word:
+        text(word)
+```
+
+The component that asks can be further down. The state that it asks with must belong to the component that the arm calls, or to one that stays mounted with it. If a condition inside that component shows the one that asks, declare the state outside the condition and pass it as a prop.
+
+These cannot ask with their own state (`syntax-child-request-place`, `syntax-child-request-state`):
+
+- A component in a `for` row.
+- A component under a condition inside a route's screen, or inside another component whose own state decides the condition.
+
+A request also cannot use a name that a `match` arm binds, such as `v` in `some(v):`, or a state that starts from one.
 
 #### Start a component again for each record
 

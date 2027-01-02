@@ -285,21 +285,21 @@ pub(crate) fn runtime(
         "return warnFocus(id,'ambiguous');",
     );
     // An inert scroller in view can still move, and then its events report where it is.
-    let check_inert = optional(metrics, || match &pages {
+    let scroll = metrics || reveal;
+    let check_inert = optional(scroll, || match &pages {
         Some(pages) => format!("(!includeInert||parent.matches('{}'))&&", pages.covered),
         None => "!includeInert&&".into(),
     });
-    let (args, check_aria, action) =
-        match (geometry || metrics, select_text || reveal || target_action) {
-            (true, _) if metrics => (
-                ",apply,includeAriaHidden,includeInert",
-                "!includeAriaHidden&&",
-                APPLY,
-            ),
-            (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
-            (_, true) => (",apply", "", APPLY),
-            _ => ("", "", ""),
-        };
+    let (args, check_aria, action) = match (geometry || scroll, select_text || target_action) {
+        (true, _) if scroll => (
+            ",apply,includeAriaHidden,includeInert",
+            "!includeAriaHidden&&",
+            APPLY,
+        ),
+        (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
+        (_, true) => (",apply", "", APPLY),
+        _ => ("", "", ""),
+    };
     let refusal = |warning| if development { warning } else { "return;" };
     let missing = "const outside=r.ownerDocument.getElementById(id);return warnFocus(id,outside&&!r.contains(outside)?'outside the mount':'missing');";
     let mut target =
@@ -347,7 +347,7 @@ pub(crate) fn runtime(
         ],
     )?;
     script.push_if(geometry, include_str!("geometry.js"));
-    let reveals = "function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}));}\n";
+    let reveals = "function revealById([id,block,inline,behavior],key){focusById(id,key,node=>node.scrollIntoView({block:block??undefined,inline:inline??undefined,behavior:behavior??undefined}),true,true);}\n";
     script.push_if(reveal && !reveal_end, reveals);
     if reveal && reveal_end {
         let begins =
