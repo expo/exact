@@ -404,9 +404,7 @@ fn web_keeps_inputs_that_no_build_reports() {
         fs::write(root.join("app.json"), manifest.replace("LISTS", lists)).unwrap();
         watch::WebInputs::new(&root, [])
     };
-    let counts = |lists: &str, name: &str| {
-        inputs(lists).is_none_or(|inputs| inputs.uses(&root, &root.join(name)))
-    };
+    let plain = inputs("").unwrap();
     for name in [
         "types.d.ts",
         "modules/example/api.ts",
@@ -417,23 +415,39 @@ fn web_keeps_inputs_that_no_build_reports() {
         "tool.unknown",
         "Makefile",
     ] {
-        assert!(counts("", name), "{name}");
+        assert!(plain.uses(&root, &root.join(name)), "{name}");
     }
     // The build lists these folders, so a new file there needs no name in a source.
-    for (lists, name) in [
-        (r#","assets":["./demo/"]"#, "demo/new.png"),
-        (r#","host":{"web":{"assets":["demo"]}}"#, "demo/new.ts"),
-        (r#","worlds":{"game":{"dir":"demo"}}"#, "demo/new.json"),
-        (r#","before_build":["make"]"#, "demo/new.md"),
-        (r#","surfaces":{}"#, "demo/new.md"),
+    for (lists, folder, file) in [
+        (r#","assets":["assets/demo"]"#, "assets/demo", "new.png"),
+        (
+            r#","host":{"web":{"assets":["assets/demo"]}}"#,
+            "assets/demo",
+            "new.ts",
+        ),
+        (
+            r#","web_worlds":{"game":{"dir":"demo"}}"#,
+            "demo",
+            "bridge.json",
+        ),
     ] {
-        assert!(!counts("", name) && counts(lists, name), "{lists}");
+        let listed = inputs(lists).unwrap();
+        let path = root.join(folder).join(file);
+        assert!(!plain.uses(&root, &path), "{lists}");
+        assert!(listed.uses(&root, &path), "{lists}");
+        assert!(
+            !listed.uses(&root, &root.join("assets/other").join(file)),
+            "{lists}"
+        );
     }
+    assert!(inputs(r#","before_build":["make"]"#).is_none());
+    let surfaces = inputs(r#","surfaces":{"meter":"meter_view::Meter"}"#).unwrap();
+    assert!(surfaces.uses(&root, &root.join("notes.md")));
+    let inputs = inputs("").unwrap();
     let code = root.join("app.rs");
     let compiled = watch::WebInputs::new(&root, [&code]).unwrap();
     assert!(compiled.uses(&root, &root.join("notes.md")));
     assert!(!compiled.uses(&root, &root.join("notes.ts")));
-    let inputs = inputs("").unwrap();
     let helper = root.join("helper.ts");
     fs::write(&helper, "export const n=1").unwrap();
     #[cfg(unix)]
@@ -457,6 +471,32 @@ fn web_keeps_inputs_that_no_build_reports() {
         inputs.rebuild(false, |_| builds += 1);
         assert_eq!(builds, 1);
     }
+}
+
+#[test]
+fn web_keeps_inputs_read_by_a_rust_module_without_app_ts() {
+    let temp = app();
+    let root = temp.path().canonicalize().unwrap();
+    write_in(
+        &root,
+        "app.json",
+        r#"{"app":{"id":"com.example.warm","name":"Warm"},"rust":{"module":{"package":"letters"}}}"#,
+    );
+    // Only the Rust evaluator sees the crate and the file its include_str! reads.
+    let paths = BTreeSet::from([root.join("app.contract")]);
+    let key = || inputs(&root, false, &paths, None, std::iter::empty()).unwrap();
+    write_in(&root, "notes/data.md", "One");
+    let before = key();
+    let mut watch = watch::InputWatch::new(&root);
+    watch.observe(
+        watch::SourceTarget::Web,
+        paths.iter().cloned().collect(),
+        true,
+    );
+    write_in(&root, "notes/data.md", "Three");
+    let mut live = false;
+    watch.rebuild(false, |_| live = true);
+    assert_eq!((before != key(), live), (true, true));
 }
 
 /// Runs `exact dev web` after each edit of `file`, a script that the page's bundle does not hold.
@@ -531,6 +571,25 @@ fn web_restarts_and_live_edits_follow_scripts_that_only_the_compiler_reads() {
         ["export const next = 1;", "export const next = 2;"],
         true,
     );
+    write_in(
+        temp.path(),
+        "app.ts",
+        "import './lib/data.json'; import './lib/other.js';",
+    );
+    write_in(temp.path(), "lib/data.json", "{}");
+    write_in(temp.path(), "lib/other.js", "export {};");
+    follows_script(
+        temp.path(),
+        "lib/data.json",
+        [r#"{"n":1}"#, r#"{"n":2}"#],
+        true,
+    );
+    follows_script(
+        temp.path(),
+        "lib/other.js",
+        ["export const n = 1;", "export const n = 2;"],
+        true,
+    );
 }
 
 #[test]
@@ -600,7 +659,19 @@ fn web_restarts_and_live_edits_follow_scripts_that_a_local_module_imports() {
         ["export const unit = 'km';", "export const unit = 'cm';"],
         true,
     );
-    // This name comes before the folder's index.
+    // A file with the folder's name takes precedence over its index.
+    follows_script(
+        temp.path(),
+        "lib/unit.json",
+        [r#"{"unit":"mm"}"#, r#"{"unit":"cm"}"#],
+        true,
+    );
+    follows_script(
+        temp.path(),
+        "lib/unit.js",
+        ["export const unit = 'yd';", "export const unit = 'in';"],
+        true,
+    );
     follows_script(
         temp.path(),
         "lib/unit.ts",
@@ -610,6 +681,7 @@ fn web_restarts_and_live_edits_follow_scripts_that_a_local_module_imports() {
 }
 
 const PARTS: &str = r#"use meter-view from "local/meter"
+use Label from "./src/label.test.contract"
 font "One" = "assets/One.ttf"
 
 data about: string from "./notes/about.md"
@@ -622,6 +694,8 @@ component App:
       text about markup="markdown"
       image "assets/hero.svg" alt="Hero" width=10 height=10
       text unit
+      Label()
+      canvas surface=garden() height=80
       meter-view label="One" width=100 height=80
 "#;
 const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
@@ -638,9 +712,15 @@ fn web_restarts_and_live_edits_follow_what_the_build_read() {
     for (file, text) in [
         (
             "app.json",
-            r#"{"app":{"id":"com.example.warm","name":"Warm"},"packages":["local/meter"],"modules":["app-sources"]}"#,
+            r#"{"app":{"id":"com.example.warm","name":"Warm"},"packages":["local/meter"],"modules":["app-sources"],
+                "worlds":{"garden":"game"},"web_worlds":{"garden":{"dir":"preview"}}}"#,
         ),
         ("app.contract", PARTS),
+        ("src/label.test.contract", "component Label:\n  view:\n    text \"Milk\"\n"),
+        ("dist/bundle.js", "// one"),
+        ("preview/bridge.json", r#"{"files":["embed.mjs","word.txt"]}"#),
+        ("preview/embed.mjs", "export default {}"),
+        ("preview/word.txt", "One"),
         ("notes/about.md", "*One*"),
         ("assets/hero.svg", SVG),
         ("strings/en.json", r#"{"title":"One"}"#),
@@ -711,6 +791,19 @@ fn web_restarts_and_live_edits_follow_what_the_build_read() {
         ("assets/hero.md", text("Drawn by hand"), unused),
         ("assets/unnamed.svg", text(SVG), unused),
         ("assets/Two.ttf", FONT.to_vec(), unused),
+        ("preview/word.txt", text("Two"), used),
+        (
+            "preview/bridge.json",
+            text(r#"{"files":["embed.mjs"]}"#),
+            used,
+        ),
+        ("src/item.test.contract", text("// test"), unused),
+        ("dist/bundle.js", text("// two"), unused),
+        (
+            "src/label.test.contract",
+            text("component Label:\n  view:\n    text \"Eggs\"\n"),
+            used,
+        ),
         ("notes/about.md", text("*Two*"), used),
         ("assets/hero.svg", text(&SVG.replace("10", "20")), used),
         ("lib/words.json", text(r#"{"metre":"meter"}"#), used),

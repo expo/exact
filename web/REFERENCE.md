@@ -463,18 +463,32 @@ at once and prints `from the last run`. It builds the app behind it and reloads
 the page only if the result differs. After an edit, or with another value for a
 setting in `app.json`, the first page waits for the build.
 
-Notes and results can stay in the app's folder. An edit of a Markdown, text,
-JSON, CSV, YAML, TypeScript, Python, shell, PDF, image, sound, film or font file
-that the page does not use changes nothing, on the next start and while the
-command runs. These edits always build:
+You can keep notes and benchmark results in the app's folder. For example,
+editing an unused `benches/results.md`, `src/item.test.contract` or
+`dist/bundle.js` keeps the last site ready for the next start. A running
+web preview skips the build for the same edits.
 
-- a file that a source or `app.json` names, or a name that the last build looked
-  for and did not find
-- any file in `modules/`, `strings/` or a folder that `assets` in `app.json`
-  lists
-- a JSON file directly in the app's folder, and a file of any other kind
-- a file of any kind except TypeScript in an app with compiled code, whose build
-  can read it.
+This applies to files with these lowercase endings when the last build
+neither read them nor looked for them. A missing file counts as a lookup
+because creating it can change which file an import loads.
+
+- `.md`, `.markdown`, `.txt`, `.pdf`, `.csv`, `.json`, `.yaml`, `.yml`
+- `.test.contract`, `.ts`, `.js`, `.py`, `.sh`
+- `.avif`, `.gif`, `.ico`, `.jpeg`, `.jpg`, `.png`, `.svg`, `.webp`
+- `.aac`, `.m4a`, `.mov`, `.mp3`, `.mp4`, `.ogg`, `.wav`, `.webm`
+- `.otf`, `.ttf`, `.woff`, `.woff2`
+
+Some files can affect the build without an import. The preview still builds
+after an edit to any of these files.
+
+- Files under `modules/`, `strings/` or a path listed in `app.json` under
+  `assets`, `host.web.assets` or the `dir` of a `web_worlds` entry
+- `app.ts`, TypeScript declarations, JSON files at the app root,
+  `package.json`, `tsconfig*.json` and links
+
+A `before_build` command can read any file, so every watched file counts.
+For compiled app code, including a package named by `rust.module.package`,
+only unused TypeScript files can skip the build.
 
 ### Edit a translation while the page runs
 

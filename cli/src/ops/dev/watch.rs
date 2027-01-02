@@ -966,12 +966,12 @@ pub(super) fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     None
 }
 
-/// The kinds of files that a web build reads only where a source or `app.json` names them. It
-/// reports each that it looks for, also in vain.
-const NAMED: [&str; 31] = [
-    "aac", "avif", "csv", "gif", "ico", "jpeg", "jpg", "json", "m4a", "markdown", "md", "mov",
-    "mp3", "mp4", "ogg", "otf", "pdf", "png", "py", "sh", "svg", "ts", "ttf", "txt", "wav", "webm",
-    "webp", "woff", "woff2", "yaml", "yml",
+/// Outside the folders listed below, the web build reports its lookups for these extensions,
+/// including missing files.
+const NAMED: &[&str] = &[
+    "aac", "avif", "csv", "gif", "ico", "jpeg", "jpg", "js", "json", "m4a", "markdown", "md",
+    "mov", "mp3", "mp4", "ogg", "otf", "pdf", "png", "py", "sh", "svg", "ts", "ttf", "txt", "wav",
+    "webm", "webp", "woff", "woff2", "yaml", "yml",
 ];
 
 /// Which files of the app decide its site, from what the publisher reported. A file of another kind
@@ -980,8 +980,7 @@ pub(super) struct WebInputs {
     reported: BTreeSet<PathBuf>,
     /// The folders that the build lists, and a file that it always looks for.
     folders: Vec<PathBuf>,
-    /// A build script or macro of compiled code can read any file. Unused TypeScript stays out,
-    /// which only the app's own bundler reads.
+    /// A build script or macro can read files outside the compiler's lookup list.
     compiles: bool,
 }
 
@@ -998,7 +997,9 @@ impl WebInputs {
             return None;
         }
         let mut reported = BTreeSet::new();
-        let mut compiles = manifest.get("surfaces").is_some();
+        // The Rust evaluator runs in another process, so its crate need not appear in paths.
+        let mut compiles = manifest.get("surfaces").is_some()
+            || manifest.pointer("/rust/module/package").is_some();
         for path in paths {
             // The publisher could not find every script.
             if path == root {
@@ -1010,7 +1011,7 @@ impl WebInputs {
             reported.extend(path.canonicalize());
             reported.insert(path.clone());
         }
-        let worlds = manifest["worlds"].as_object().into_iter().flatten();
+        let worlds = manifest["web_worlds"].as_object().into_iter().flatten();
         let worlds = worlds.map(|(_, row)| &row["dir"]);
         let assets = [&manifest["assets"], &manifest["host"]["web"]["assets"]];
         let assets = assets.into_iter().filter_map(|list| list.as_array());
@@ -1033,6 +1034,7 @@ impl WebInputs {
         let top = path.parent() == Some(root);
         // The compiler, the bundler and the installer look for some names on their own.
         let known = match kind {
+            "contract" => !name.ends_with(".test.contract"),
             "ts" => top && name == "app.ts" || name.ends_with(".d.ts"),
             "json" => top || name == "package.json" || name.starts_with("tsconfig"),
             _ => !NAMED.contains(&kind),

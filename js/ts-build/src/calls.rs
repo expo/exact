@@ -71,10 +71,7 @@ impl crate::AppBundleCache {
             return Vec::new();
         }
         let whole = collect(app, "app.ts", &mut self.stage, &mut paths);
-        paths.retain(|path| {
-            path.extension().is_some_and(|extension| extension == "ts")
-                && path.strip_prefix(app).is_ok_and(walked)
-        });
+        paths.retain(|path| path.strip_prefix(app).is_ok_and(walked));
         paths.extend((!whole).then(|| app.to_owned()));
         paths.into_iter().collect()
     }

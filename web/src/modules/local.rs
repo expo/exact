@@ -235,11 +235,14 @@ fn observe(app: &Path, path: &Path, resolve: &mut ResolveInput) {
         return;
     }
     let _ = resolve(path);
-    let _ = resolve(&path.with_extension("ts"));
-    for folder in name.ancestors().skip(1).filter(|f| f.file_name().is_some()) {
-        let mut script = app.join(folder);
-        script.as_mut_os_string().push(".ts");
-        let _ = resolve(&script);
+    for ext in ["ts", "js", "json"] {
+        let _ = resolve(&path.with_extension(ext));
+        for folder in name.ancestors().skip(1).filter(|f| f.file_name().is_some()) {
+            let mut script = app.join(folder);
+            script.as_mut_os_string().push(".");
+            script.as_mut_os_string().push(ext);
+            let _ = resolve(&script);
+        }
     }
 }
 
