@@ -399,7 +399,9 @@ fn describe_build(
     {
         app.images.cache = PictureCache::read(&json["host"]["linux"])?;
     }
-    let saves = app.provider(plan).submits() || plan.root_settings_required();
+    let saves = app.provider(plan).submits()
+        || plan.root_settings_required()
+        || plan.has_restoration_state();
     if declared.is_none() && (saves || frames::keeps(plan)) {
         return Err("set app.id in app.json so that what this Linux app saves is its own".into());
     }
@@ -618,7 +620,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "wall-clock")]
-            _ if presenter == Provider::TimedCommands => {}
+            _ if presenter.still() == Provider::TimedCommands => {}
             #[cfg(feature = "query-clock")]
             _ if presenter == Provider::QueryCommands => {}
             #[cfg(feature = "script")]
