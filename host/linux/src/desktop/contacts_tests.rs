@@ -1,4 +1,4 @@
-use super::super::layers::tests::{in_app, in_window, labelled, Hand};
+use super::super::layers::tests::{cancel_around_a_claim, in_app, in_window, labelled, Hand};
 use super::*;
 
 #[path = "contacts_tests/areas.rs"]

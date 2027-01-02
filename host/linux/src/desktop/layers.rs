@@ -539,6 +539,7 @@ impl Layer {
 
 /// Where a press began. Its release can close what the whole press was outside of.
 struct LightPress {
+    holder: forms::Holder,
     at: (f64, f64),
     /// The automatic popover that it began in, or on whose button.
     on: Option<Occurrence>,
@@ -639,8 +640,9 @@ impl Shown {
         automatic.map(|i| self.stack.bindings[i].root)
     }
 
-    fn begin_light_press(&mut self, hit: Option<&Widget>, at: (f64, f64)) {
+    fn begin_light_press(&mut self, hit: Option<&Widget>, holder: forms::Holder, at: (f64, f64)) {
         self.press = Some(LightPress {
+            holder,
             at,
             on: self.automatic(hit),
             open: self.stack.bindings.iter().map(|b| b.root).collect(),
@@ -762,6 +764,61 @@ impl Shown {
     }
 }
 
+/// Close what a press of any button, or of the first finger, began and ended outside of.
+fn follow_press(window: &Widget, event: &gdk::Event, shown: &RefCell<Shown>, tx: &Sender<Action>) {
+    use gdk::EventType::*;
+    let Some((holder, at)) = forms::holder(event).zip(event.position()) else {
+        return;
+    };
+    let mut shown = shown.borrow_mut();
+    let held = |press: &mut LightPress| press.holder == holder;
+    match event.event_type() {
+        ButtonPress | TouchBegin => {
+            let touch = event.downcast_ref::<gdk::TouchEvent>();
+            if touch.is_none_or(|touch| touch.is_emulating_pointer()) {
+                let hit = gesture::hit(window, event);
+                shown.begin_light_press(hit.as_ref(), holder, at);
+            }
+            return;
+        }
+        // A finger that scrolls presses nothing.
+        TouchUpdate => {
+            shown.press.take_if(|press| {
+                let [x, y, to_x, to_y] = [press.at.0, press.at.1, at.0, at.1].map(|v| v as i32);
+                held(press) && window.drag_check_threshold(x, y, to_x, to_y)
+            });
+            return;
+        }
+        TouchCancel => {
+            shown.press.take_if(held);
+            return;
+        }
+        ButtonRelease | TouchEnd => {}
+        _ => return,
+    }
+    let Some(press) = shown.press.take_if(held) else {
+        return;
+    };
+    let primary = holder == forms::Holder::Button(gdk::BUTTON_PRIMARY);
+    let hit = gesture::hit(window, event);
+    let Some(depth) = shown.end_light_press(&press, hit.as_ref(), primary) else {
+        return;
+    };
+    shown.outside = true;
+    shown.dismiss(tx, depth);
+    let asked = shown.stack.bindings[depth].anchor.is_some();
+    // The press can have given the focus to what it landed on.
+    let focus = window.root().and_then(|w| w.focus());
+    let kept = focus.is_none_or(|w| shown.layers.iter().any(|l| l.holds(&w)));
+    let back = shown.back.as_ref().filter(|_| asked && kept);
+    let back = back.and_then(|w| w.upgrade());
+    drop(shown);
+    // What the click lands on can then take the focus.
+    if let Some(widget) = back {
+        refocus(&widget);
+    }
+}
+
 pub(super) struct Display {
     pub root: gtk4::Overlay,
     hints: Rc<std::cell::OnceCell<Rc<hint::Hints>>>,
@@ -843,55 +900,17 @@ impl Display {
         });
         window.add_controller(keys);
         let state = shown.clone();
-        let press = gtk4::GestureClick::new();
         let send = tx.clone();
-        press.set_button(0);
-        press.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        let hit = |click: &gtk4::GestureClick, x, y| {
-            let window = click.widget()?;
-            window.pick(x, y, gtk4::PickFlags::DEFAULT)
-        };
-        press.connect_pressed(move |click, _, x, y| {
-            let hit = hit(click, x, y);
-            state.borrow_mut().begin_light_press(hit.as_ref(), (x, y));
-        });
-        let state = shown.clone();
-        press.connect_cancel(move |_, _| {
-            state.borrow_mut().press = None;
-        });
-        let state = shown.clone();
-        press.connect_released(move |click, _, x, y| {
-            let mut shown = state.borrow_mut();
-            let Some((press, window)) = shown.press.take().zip(click.widget()) else {
-                return;
-            };
-            let touch = click
-                .device()
-                .is_some_and(|d| d.source() == gdk::InputSource::Touchscreen);
-            let (left, top) = press.at;
-            // A finger that scrolls presses nothing.
-            if touch && window.drag_check_threshold(left as i32, top as i32, x as i32, y as i32) {
-                return;
+        // A gesture would end without a word once the text or the button under it claims the press.
+        let presses = gtk4::EventControllerLegacy::new();
+        presses.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        presses.connect_event(move |presses, event| {
+            if let Some(window) = presses.widget() {
+                follow_press(&window, event, &state, &send);
             }
-            let primary = click.current_button() == gdk::BUTTON_PRIMARY && !touch;
-            let hit = hit(click, x, y);
-            if let Some(depth) = shown.end_light_press(&press, hit.as_ref(), primary) {
-                shown.outside = true;
-                shown.dismiss(&send, depth);
-                let asked = shown.stack.bindings[depth].anchor.is_some();
-                // The press can have given the focus to what it landed on.
-                let focus = window.root().and_then(|w| w.focus());
-                let kept = focus.is_none_or(|w| shown.layers.iter().any(|l| l.holds(&w)));
-                let back = shown.back.as_ref().filter(|_| asked && kept);
-                let back = back.and_then(|w| w.upgrade());
-                drop(shown);
-                // What the click lands on can then take the focus.
-                if let Some(widget) = back {
-                    refocus(&widget);
-                }
-            }
+            glib::Propagation::Proceed
         });
-        window.add_controller(press);
+        window.add_controller(presses);
         Self {
             root: root.clone(),
             hints,

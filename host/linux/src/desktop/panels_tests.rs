@@ -1,5 +1,5 @@
 //! Popover panels in a real window, with a real pointer and keyboard.
-use super::tests::{in_window, labelled, Hand};
+use super::tests::{cancel_around_a_claim, in_window, labelled, Hand};
 use super::*;
 use gtk4::prelude::GtkWindowExt;
 use gtk4::AccessibleRole as Ar;
@@ -724,6 +724,62 @@ fn a_press_that_crosses_the_edge_of_a_menu_leaves_it_open() {
     let name = "a_press_that_crosses_the_edge_of_a_menu_leaves_it_open";
     let source = CROSSED.replace("ROLE", "role=\"menu\"");
     run(name, &source, cross_the_edge());
+}
+
+const TAKEN: &str = r#"component App:
+  state moves = 0
+  state presses = 0
+  action follow:
+    moves = moves + 1
+  action press:
+    presses = presses + 1
+  view:
+    column width=500 height=400 gap=8 align-items="flex-start":
+      button "Open" popovertarget="card" width=100
+      box height=150
+      text "Words to select" width=200 height=40
+      column pointermove=follow width=200 height=40:
+        text "Track" width=100 height=40
+      button `Page ${presses}` press=press width=100
+      column id="card" popover="auto" width=140 height=100:
+        text "Card"
+"#;
+
+/// Text that selects, an element that follows a drag and a button each take the press.
+async fn take_the_press() {
+    let hand = Hand::opened("Open").await;
+    for around in [false, true] {
+        if around {
+            cancel_around_a_claim(&hand.0);
+        }
+        for (on, drags) in [
+            ("Words to select", false),
+            ("Words to select", true),
+            ("Track", true),
+            (if around { "Page 1" } else { "Page 0" }, false),
+        ] {
+            hand.click("1", "Open").await;
+            hand.shows("Card").await;
+            let widget = hand.says(on).unwrap();
+            hand.over(&widget, 0.2, &["mousedown", "1"]).await;
+            if drags {
+                hand.over(&widget, 0.4, &[]).await;
+                hand.over(&widget, 0.6, &[]).await;
+            }
+            hand.paints().await;
+            assert!(hand.says("Card").is_some(), "{on}");
+            hand.run(&["mouseup", "1"]).await;
+            hand.gone("Card").await;
+        }
+    }
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_press_outside_that_something_takes_closes_a_panel() {
+    let name = "a_press_outside_that_something_takes_closes_a_panel";
+    run(name, TAKEN, take_the_press());
 }
 
 async fn open_apart() {
