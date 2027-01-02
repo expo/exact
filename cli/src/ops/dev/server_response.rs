@@ -27,22 +27,16 @@ impl Request {
     pub(super) fn send(
         &self,
         stream: &mut Response<impl Write>,
-        (revision, policy): (&str, Option<&str>),
+        ((tag, source), policy): (&(String, String), Option<&str>),
         status: u16,
         kind: &str,
         mut body: impl Read + Seek,
         size: u64,
     ) -> io::Result<()> {
         if kind == HTML {
-            let script = reload_script(revision);
             let mut headers = String::new();
             if let Some(policy) = policy {
-                let body = script
-                    .strip_prefix("<script>")
-                    .unwrap()
-                    .strip_suffix("</script>")
-                    .unwrap();
-                let hash = exact_static_web::chunk_api::inline_digest(body.as_bytes());
+                let hash = exact_static_web::chunk_api::inline_digest(source.as_bytes());
                 let policy =
                     policy.replacen("script-src ", &format!("script-src 'sha256-{hash}' "), 1);
                 if policy.contains(['\r', '\n']) {
@@ -50,9 +44,16 @@ impl Request {
                 }
                 headers = format!("Content-Security-Policy: {policy}\r\n");
             }
-            write_headers(stream, status, kind, size + script.len() as u64, &headers)?;
+            write_headers(stream, status, kind, size + tag.len() as u64, &headers)?;
             if !self.head {
-                inject_reload(stream, body, size, &script)?;
+                // The tag goes at the end of the head, and the rest needs no buffer.
+                let mut body = body.take(size);
+                let page = page::read_head(&mut body)?;
+                let (before, after) = page.split_at(page::place(&page));
+                for part in [before, tag.as_bytes(), after] {
+                    stream.write_all(part)?;
+                }
+                io::copy(&mut body, stream)?;
             }
             return Ok(());
         }
@@ -149,28 +150,6 @@ impl Request {
         }
         Ok(())
     }
-}
-
-fn inject_reload(
-    stream: &mut Response<impl Write>,
-    mut body: impl Read,
-    size: u64,
-    script: &str,
-) -> io::Result<()> {
-    // Generated pages end in </body></html>. Only the final buffer needs editing.
-    let mut tail = [0; 8192];
-    let prefix = size.saturating_sub(tail.len() as u64);
-    io::copy(&mut body.by_ref().take(prefix), stream)?;
-    let tail = &mut tail[..(size - prefix) as usize];
-    body.read_exact(tail)?;
-    let tag = b"</body>";
-    let at = tail
-        .windows(tag.len())
-        .rposition(|w| w == tag)
-        .unwrap_or(tail.len());
-    stream.write_all(&tail[..at])?;
-    stream.write_all(script.as_bytes())?;
-    stream.write_all(&tail[at..])
 }
 
 // A proxy can stop reading while its client is busy. Each successful write
@@ -302,7 +281,7 @@ fn a_short_region_is_an_incomplete_response() {
     };
     let result = request.send(
         &mut stream,
-        ("", None),
+        (&Default::default(), None),
         200,
         JAVASCRIPT,
         Cursor::new(b"abc"),

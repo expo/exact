@@ -245,7 +245,8 @@ fn package_workers_inherit_the_page_policy_even_before_the_restart_build() {
         assert!(policy.contains("worker-src 'self' blob:"));
         assert!(!policy.contains("unsafe-"));
         let script = body
-            .rsplit_once("<script>")
+            .split_once("<script data-exact-dev=")
+            .and_then(|(_, tag)| tag.split_once('>'))
             .unwrap()
             .1
             .split_once("</script>")
