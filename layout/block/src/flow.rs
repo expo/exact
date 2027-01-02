@@ -116,6 +116,16 @@ pub(crate) static ALIGNMENT: Alignment = Alignment {
 /// The inline span is the parent's content box. The block position is a
 /// point. Only the containing block knows the space on either side of it.
 fn static_rectangle(child: &BoxStyle, parent: &BoxStyle, width: U) -> Option<StaticPositionRect> {
+    Some(StaticPositionRect {
+        size: physical_size(parent.writing, [width, Z]),
+        align: static_alignment(child, parent)?,
+    })
+}
+
+pub(super) fn static_alignment(
+    child: &BoxStyle,
+    parent: &BoxStyle,
+) -> Option<[StaticAlignment; 2]> {
     use StaticAlignment as A;
     let writing = parent.writing;
     let inline = usize::from(writing.mode.is_vertical());
@@ -164,10 +174,7 @@ fn static_rectangle(child: &BoxStyle, parent: &BoxStyle, width: U) -> Option<Sta
         Some((SelfPosition::Start, true)) => A::SafeSpaceStart,
         _ => align[block],
     };
-    Some(StaticPositionRect {
-        size: physical_size(writing, [width, Z]),
-        align,
-    })
+    Some(align)
 }
 
 pub(super) fn alignment_offset((position, safe): (SelfPosition, bool), spare: U) -> U {
@@ -179,20 +186,39 @@ pub(super) fn alignment_offset((position, safe): (SelfPosition, bool), spare: U)
     }
 }
 
-/// A frame without alignment rules refuses a box that requests an inline
-/// position or a positioned box that requests a block-axis position.
+/// A positioned box needs the block's alignment rules only for its static
+/// position. The containing block handles placement between definite insets.
 /// At `display: contents`, link the parent's rule when scanning DOM edges.
 /// The wrapper's `float` and `position` have no effect on its children.
 #[inline(never)]
 pub fn requests_alignment(child: &BoxStyle, parent: &BoxStyle) -> bool {
-    child.part != Some(BoxPart::RenderedLegend)
-        && (!plain_align(child.grid_item.justify_self)
-            || !plain_align(parent.grid_container.justify_items)
-            || parent.grid_container.legacy_text_align
-                && (child.display == Display::Contents
-                    || in_flow(child)
-                        && legacy_alignment(resolved_alignment(child, parent), parent))
-            || positioned(child) && !plain_align(child.grid_item.align_self))
+    if child.part == Some(BoxPart::RenderedLegend) {
+        return false;
+    }
+    let contained = positioned(child)
+        && child.display != Display::Contents
+        && parent.display != Display::Contents
+        && parent.contains_positioned(child.position);
+    let uses_static = |axis| {
+        !contained
+            || parent
+                .writing
+                .axis_sides(axis)
+                .into_iter()
+                .all(|side| child.inset[side].is_auto())
+    };
+    let justify = !plain_align(child.grid_item.justify_self)
+        || !plain_align(parent.grid_container.justify_items);
+    if justify && uses_static(0) {
+        return true;
+    }
+    let legacy = parent.grid_container.legacy_text_align
+        && (child.display == Display::Contents
+            || in_flow(child) && legacy_alignment(resolved_alignment(child, parent), parent));
+    if legacy {
+        return true;
+    }
+    positioned(child) && !plain_align(abspos_self_alignment(child, 1)) && uses_static(1)
 }
 
 fn in_flow(child: &BoxStyle) -> bool {

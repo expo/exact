@@ -504,3 +504,26 @@ fn a_row_gives_vertical_text_in_a_box_with_a_ratio_its_height() {
         assert_boxes(page, &boxes);
     }
 }
+
+/// A horizontal box in a vertical one is as wide as its content, and its ratio gives its height.
+#[test]
+fn a_horizontal_box_with_a_ratio_in_a_vertical_box() {
+    let mut wide = style(Display::Block);
+    wide.size[0] = px(20.);
+    for (content, width, height) in [
+        (node(wide, vec![]), 20., 0.),
+        (text(style(Display::Block)), 200., 16.),
+    ] {
+        let mut vertical = style(Display::Block);
+        vertical.writing.mode = WritingMode::VerticalRl;
+        let mut ratio = style(Display::Block);
+        ratio.aspect_ratio = Some(AspectRatio::new(1., 2.));
+        let vertical = node(vertical, vec![node(ratio, vec![content])]);
+        let high = width * 2.;
+        let boxes = [[320., high], [width, high], [width, high], [width, height]];
+        assert_boxes(
+            node(style(Display::Block), vec![vertical]),
+            &boxes.map(|[w, h]| [0., 0., w, h]),
+        );
+    }
+}

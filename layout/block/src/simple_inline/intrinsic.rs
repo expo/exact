@@ -158,7 +158,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
                                 return None;
                             }
                             let src = tree.leaf_source(ch).flatten()?;
-                            natural_image_width(cs, src.as_ref(), calc)? + cm.edges[0]
+                            natural_image_width(cs, src.as_ref(), None, calc)? + cm.edges[0]
                         }
                     };
                     // The edges across it give it no least width by the ratio, as they do a box.

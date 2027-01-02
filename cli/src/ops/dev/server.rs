@@ -347,13 +347,13 @@ impl DevServer {
     /// Build again and reload every open page.
     #[cfg(test)]
     pub fn rebuild(&mut self) -> BuildOutcome {
-        self.publish(true, None, || false)
+        self.publish(true, None, |_| false)
     }
 
     /// Build again, and reload the open pages only if the site changed. A change to a file that
     /// the site does not use leaves them, and what is typed in them, as they are.
     pub fn refresh(&mut self) -> BuildOutcome {
-        self.publish(false, None, || false)
+        self.publish(false, None, |_| false)
     }
 
     /// Refresh after a save, or rebuild if a person asked for it. The site stays as it is if a
@@ -367,14 +367,14 @@ impl DevServer {
             .filter(|paths| paths.len() == 1)
             .and_then(|paths| paths.first().cloned());
         let asked = inputs.changed().is_none();
-        self.publish(asked, only.as_deref(), || inputs.superseded())
+        self.publish(asked, only.as_deref(), |paths| inputs.superseded_by(paths))
     }
 
     fn publish(
         &mut self,
         force: bool,
         changed: Option<&Path>,
-        superseded: impl FnOnce() -> bool,
+        superseded: impl FnOnce(Option<&[PathBuf]>) -> bool,
     ) -> BuildOutcome {
         self.ios_enabled = false;
         self.generation += 1;
@@ -455,7 +455,7 @@ impl DevServer {
                 )
             };
         // A translation is written in a few milliseconds and reloads no page, so it never waits.
-        if translation.is_none() && superseded() {
+        if translation.is_none() && superseded(passed.then_some(&source_paths)) {
             // The next translation edit would start from this build instead of the published one.
             self.session.forget_translation();
             if passed {
@@ -751,7 +751,6 @@ fn serve_loop(
                 if !accepts_peer(bound, peer.ip()) {
                     continue;
                 }
-                let _ = stream.set_nonblocking(false);
                 let state = Arc::clone(&state);
                 let editors = editors.clone();
                 let _ = thread::Builder::new().spawn(move || {
@@ -860,6 +859,7 @@ struct Request {
     host: String,
     target: String,
     head: bool,
+    previews: bool,
     range: Option<String>,
     if_none_match: Option<String>,
 }
@@ -987,32 +987,67 @@ fn parse_request(
             .to_owned(),
         target: target.to_owned(),
         head: method == "HEAD",
+        previews,
         range: range.filter(|_| allow_range),
         if_none_match,
     })
 }
 
 fn handle_connection(
-    mut stream: TcpStream,
+    stream: TcpStream,
     bound: SocketAddr,
     state: &Publication,
     editors: Option<&str>,
 ) {
     let previews = editors.is_some();
     let deadline = Instant::now() + IO_TIMEOUT;
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    if let Err(error) = stream.set_nonblocking(false) {
+        eprintln!(
+            "exact dev: cannot configure preview connection ({:?})",
+            error.kind()
+        );
+        return;
+    }
     let mut reader = BufReader::new(&stream);
     // Even an oversized request line can identify HEAD.
     let mut line = Vec::new();
     let request = read_bounded_line(&mut reader, &mut line, MAX_HEADER_LINE, deadline)
         .and_then(|line| parse_request(reader, line, bound, previews, deadline));
-    let request = match request {
-        Ok(parsed) => parsed,
+    // Browsers can drop a speculative connection before sending a request.
+    if line.is_empty() && matches!(request, Err((400 | 408, _))) {
+        return;
+    }
+    if let Err(error) = stream.set_write_timeout(Some(IO_TIMEOUT)) {
+        eprintln!(
+            "exact dev: cannot bound response writes ({:?})",
+            error.kind()
+        );
+        return;
+    }
+    let mut stream = response::Response::new(stream);
+    let (target, head, result) = match &request {
+        Ok(request) => (
+            request.target.as_str(),
+            request.head,
+            respond(&mut stream, request, state, editors),
+        ),
         Err((status, msg)) => {
-            return write_text(&mut stream, status, msg, line.starts_with(b"HEAD "))
+            let head = line.starts_with(b"HEAD ");
+            ("", head, write_text(&mut stream, *status, msg, head))
         }
     };
+    if let Some(message) = stream.failure(target, head, result) {
+        eprintln!("{message}");
+    }
+}
+
+fn respond(
+    stream: &mut response::Response<TcpStream>,
+    request: &Request,
+    state: &Publication,
+    editors: Option<&str>,
+) -> io::Result<()> {
+    let previews = editors.is_some();
     let head = request.head;
     let raw_target = request.target.as_str();
     let (path, previous) = raw_target.split_once('?').unwrap_or((raw_target, ""));
@@ -1044,7 +1079,7 @@ fn handle_connection(
             if let Some(edit) = &state.translation {
                 if edit.0 == previous {
                     return write_text(
-                        &mut stream,
+                        stream,
                         200,
                         &format!("{} {}", state.revision, edit.1),
                         head,
@@ -1052,11 +1087,11 @@ fn handle_connection(
                 }
             }
         }
-        return write_text(&mut stream, 200, state.version(ios), head);
+        return write_text(stream, 200, state.version(ios), head);
     }
     if path == "/__exact_dev/views" {
         let update = state.views.as_ref().and_then(|v| v.answer(previous));
-        return write_text(&mut stream, 200, update.as_deref().unwrap_or("null"), head);
+        return write_text(stream, 200, update.as_deref().unwrap_or("null"), head);
     }
     let mut resolved = resolve_request(&state, raw_target);
     let mut policy = match &mut resolved {
@@ -1070,22 +1105,22 @@ fn handle_connection(
         }
     }
     let page = (state.revision.as_str(), policy.as_deref());
-    let _ = match resolved {
+    match resolved {
         Resolved::Redirect { status, location } => {
             if location.bytes().any(|b| b < 0x20 || b == 0x7f) {
-                return write_text(&mut stream, 500, "Invalid redirect location", head);
+                return write_text(stream, 500, "Invalid redirect location", head);
             }
             let extra = format!("Location: {location}\r\n");
-            write_headers(&mut stream, status, TEXT, 0, &extra)
+            write_headers(stream, status, TEXT, 0, &extra)
         }
         Resolved::File(status, kind, file, size, _) => {
-            request.send(&mut stream, page, status, kind, file, size)
+            request.send(stream, page, status, kind, file, size)
         }
         Resolved::Inline(status, kind, bytes) => {
             let size = bytes.len() as u64;
-            request.send(&mut stream, page, status, kind, Cursor::new(bytes), size)
+            request.send(stream, page, status, kind, Cursor::new(bytes), size)
         }
-    };
+    }
 }
 
 enum Resolved {
@@ -1157,6 +1192,18 @@ fn resolve_ios_revision(revisions: &[Arc<IosRevision>], raw_path: &str) -> Optio
     }
 }
 
+fn region_digest(path: &str) -> Option<&str> {
+    let name = path.strip_prefix("/regions/")?;
+    let hash = name
+        .strip_suffix(".js")
+        .or_else(|| name.strip_suffix(".sites.json"))?;
+    (hash.len() == 43
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+    .then_some(hash)
+}
+
 fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     let raw_path = raw_target.split('?').next().unwrap_or("/");
     if raw_path.starts_with("/__exact_dev/ios/") {
@@ -1166,18 +1213,8 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     // A document can reach its scripts and inspector table after a rebuild.
     // Only files named by their own digest can come from a previous publication.
     let retained_asset = |dirs: &[PathBuf]| {
-        let name = raw_path.strip_prefix("/regions/")?;
-        let hash = name
-            .strip_suffix(".js")
-            .or_else(|| name.strip_suffix(".sites.json"))?;
-        let kind = content_type_for(Path::new(name));
-        if hash.len() != 43
-            || !hash
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return None;
-        }
+        let hash = region_digest(raw_path)?;
+        let kind = content_type_for(Path::new(raw_path));
         dirs.iter().rev().find_map(|dir| {
             let (file, size) = open_confined_file(dir, &raw_path[1..])?;
             // Only a retained asset needs a verified snapshot before sending.
@@ -1404,28 +1441,9 @@ const TEXT: &str = "text/plain; charset=utf-8";
 const HTML: &str = "text/html; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 
-fn write_text(stream: &mut TcpStream, status: u16, body: &str, head: bool) {
-    if write_headers(stream, status, TEXT, body.len() as u64, "").is_ok() && !head {
-        let _ = stream.write_all(body.as_bytes());
-    }
-}
-
-fn write_headers(
-    stream: &mut TcpStream,
-    status: u16,
-    kind: &str,
-    len: u64,
-    extra: &str,
-) -> io::Result<()> {
-    let reason = reason_phrase(status);
-    let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\nConnection: close\r\n{extra}\r\n"
-    );
-    stream.write_all(header.as_bytes())
-}
-
 #[path = "server_response.rs"]
 mod response;
+use response::{write_headers, write_text};
 
 #[path = "origins.rs"]
 mod origins;
