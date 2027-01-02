@@ -519,6 +519,7 @@ impl Host {
         hooks.symbol_paint |= hooks.symbol_modes;
         hooks.symbol_scale = hooks.images && selection::symbol_scale(plan);
         hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
+        sources.swift(selection::page_glass(plan), "glass/PageGlass");
         hooks.owner.insets.opening_display = selection::screen_turn(plan);
         sources.swift(
             hooks.owner.insets.opening_display,
@@ -588,6 +589,7 @@ impl Host {
                     exact_core_plan::lists::uses_tile_reorder(plan),
                     "exact_tile_reorder",
                 ),
+                (selection::page_glass(plan), "exact_page_glass"),
                 (hooks.owner.insets.opening_display, "exact_screen_turn"),
                 (
                     hooks.paragraph_selection || input_record,

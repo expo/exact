@@ -43,6 +43,7 @@ paths = [
     "apple/account-origin/swift",
     "apple/border/BorderPatterns.swift",
     "apple/glass/Availability.swift",
+    "apple/glass/PageGlass.swift",
     "apple/haptics/HapticCommands.swift",
     "apple/preview/PreviewDisplay.swift",
     "apple/reader/ReaderLinkGate.swift",

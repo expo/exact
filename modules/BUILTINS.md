@@ -292,6 +292,7 @@ component App:
 | Field | Type | Measured on | Value elsewhere |
 |---|---|---|---|
 | `platform` | `string` | All | |
+| `liquidGlass` | `bool` | iOS and macOS 26 or later with the new design enabled | `false` |
 | `visibilityState` | `string` | Web, iOS, Android, macOS, Windows, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)) | `"visible"` |
 | `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
 | `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android or Windows app that calls `share`. `false` elsewhere |
@@ -305,6 +306,22 @@ component App:
 | `persisted` | `bool` | macOS, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)), Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | `false`. The web refuses it |
 | `restores` | `number` | macOS, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)), Windows (with [`keepRunning`](../docs/site/pages/platforms/windows.md#keep-running-without-a-window) or [an icon in the notification area](../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area)) | 0. The web refuses it |
 | `frozen`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
+
+Use `page.liquidGlass` to choose toolbar symbols or labels that match the
+app’s design. The value is fixed at launch. An app that sets
+[`UIDesignRequiresCompatibility`](https://developer.apple.com/documentation/bundleresources/information-property-list/uidesignrequirescompatibility)
+to true gets `false` even when `exactViewport().liquidGlassAvailable` reports
+that the system supplies the APIs. Read `prefersReducedTransparency` separately
+for the user’s transparency preference.
+
+```contract
+type Page = { liquidGlass: bool }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text (page.liquidGlass ? "Settings" : "Open settings")
+```
 
 Because `onLine` is always `true` in a native app, handle a failed request
 instead of reading it. Standalone iOS, macOS and Android apps without

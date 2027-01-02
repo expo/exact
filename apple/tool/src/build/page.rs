@@ -124,6 +124,7 @@ mod tests {
         for (source, selected) in [
             (page("visibilityState", "string"), true),
             (page("hasFocus", "bool"), true),
+            (page("liquidGlass", "bool"), false),
             (live.into(), true),
             (page("platform", "string"), false),
             (
@@ -135,7 +136,26 @@ mod tests {
             let archive = SessionArchive::for_plan(&plan, false, None);
             assert_eq!(archive.is_some_and(|a| a.page), selected, "{source}");
             assert!(!archive.is_some_and(|a| a.wall_clock), "{source}");
-            let own = registered_product(&plan, Own::Core, false, false);
+            let mut own = registered_product(&plan, Own::Core, false, false);
+            own.configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+                .unwrap();
+            let glass = source.contains("liquidGlass");
+            assert_eq!(
+                own.config.product_rustflags().contains(&"exact_page_glass"),
+                glass
+            );
+            let mut sources = Vec::new();
+            own.link_screen_requests(
+                "exact_session_",
+                &mut String::new(),
+                &mut String::new(),
+                &mut sources,
+            )
+            .unwrap();
+            assert_eq!(
+                sources.iter().any(|p| p.ends_with("PageGlass.swift")),
+                glass
+            );
             for (worker, account, entry) in [
                 (false, true, "exact_account_view_window_visibility"),
                 (false, false, "exact_session_window_visibility"),

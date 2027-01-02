@@ -197,3 +197,26 @@ fn only_concentric_corners_link_the_window_probe() {
         }
     }
 }
+
+#[test]
+fn page_glass_links_without_a_display_observer() {
+    for field in ["liquidGlass", "hasFocus"] {
+        let plan = contract::compile(&format!(
+            "type Page = {{ {field}: bool }}\ncomponent App:\n  resource page = exactPage() as shape Page\n  view:\n    text `${{page.{field}}}`\n"
+        )).unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Glass"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(
+            swift.contains("UIDesignRequiresCompatibility"),
+            field == "liquidGlass"
+        );
+        assert_eq!(
+            selected
+                .archive_plan
+                .product_rustflags()
+                .contains(&"exact_page_glass"),
+            field == "liquidGlass"
+        );
+        assert!(!selected.viewport);
+    }
+}

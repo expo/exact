@@ -142,6 +142,7 @@ impl Eval<'_, '_> {
                 return None;
             }
         }
+        let target = self.target;
         let mut read = |e: &Expr| self.value(e, env, depth + 1);
         Some(match expr {
             Expr::Bool(b, _) => Bool(*b),
@@ -182,9 +183,7 @@ impl Eval<'_, '_> {
                     Fact::Platform => Platform,
                 }
             }
-            Expr::Member(page, field, _)
-                if self.target?.glass_absent(field) && read(page)? == Page =>
-            {
+            Expr::Member(page, field, _) if target?.glass_absent(field) && read(page)? == Page => {
                 self.uses_fact = true;
                 Bool(false)
             }

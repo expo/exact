@@ -331,6 +331,20 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
 }
 
 #[test]
+fn page_glass_respects_compatibility_even_when_the_api_is_available() {
+    run_swift(&[
+        include_str!("../../../apple/glass/PageGlass.swift"),
+        include_str!("../../../apple/glass/Availability.swift"),
+        r#"
+        let available = withGlassAvailability(0) != 0
+        precondition(exactPageGlass() == available)
+        precondition(usesLiquidGlass(compatibility: false) == available)
+        precondition(!usesLiquidGlass(compatibility: true))
+        "#,
+    ]);
+}
+
+#[test]
 fn appkit_reports_glass_alone_before_open() {
     check_viewport(&[
         include_str!("../swift/WindowInsets.swift"),

@@ -325,3 +325,27 @@ fn a_loaded_model_lists_clips_and_posts_the_second_one_to_its_canvas() {
     assert_eq!(message.target, "world");
     assert_eq!(message.text, "play 1.25 Look up ↑");
 }
+
+#[cfg(exact_page_glass)]
+#[no_mangle]
+extern "C" fn exact_page_glass() -> bool {
+    true
+}
+
+#[cfg(exact_page_glass)]
+#[test]
+fn page_glass_is_ready_before_open_and_survives_visibility_changes() {
+    let source = r#"type Page = { liquidGlass: bool, visibilityState: string }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text `${page.liquidGlass} ${page.visibilityState}`
+"#;
+    let plan = contract::compile(source).unwrap().encode();
+    let mut session =
+        Session::boot::<false>(&plan, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    session.engine().unwrap().open("/").unwrap();
+    assert_eq!(text(&mut session), "true visible");
+    send(&mut session, false, true);
+    assert_eq!(text(&mut session), "true hidden");
+}

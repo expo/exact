@@ -274,6 +274,9 @@ fn an_ios_update_needs_the_screen_orientation_reader() {
     assert!(stage(&installed, &glass, needs.clone()).contains("glass_availability"));
     assert_eq!(stage(&needs, &glass, needs.clone()), "staged");
     check(&glass, &["liquidGlassAvailable"]);
+    let page = contract::compile("type Page = { liquidGlass: bool }\ncomponent App:\n  resource p = exactPage() as shape Page\n  view:\n    text `${p.liquidGlass}`\n").unwrap();
+    assert!(stage(&needs, &page, ios_needs(&page)).contains("page_glass"));
+    check(&page, &["exactPage", "liquidGlass"]);
     for next in [&angle, &kind] {
         let needs = ios_needs(next);
         let refusal = stage(&installed, next, needs.clone());
