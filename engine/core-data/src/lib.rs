@@ -97,7 +97,6 @@ pub mod terminal_surface;
 mod timeouts;
 pub mod viewport;
 pub use book::{Book, MutationEffects, ResourceRows};
-pub use timeouts::RequestDeadline;
 pub use exact_core_eval::{same, Demand};
 pub use http::*;
 pub use link::{
@@ -108,6 +107,7 @@ pub use members::shared::Taken;
 use mutations::MutationChanges;
 pub use mutations::{Due, Send};
 pub use pages::projection;
+pub use timeouts::RequestDeadline;
 
 /// The failure value visible to Contract, with fields in declaration order. A `true` says that the
 /// server refuses the answer to this person, so the resource shows its placeholder again.
