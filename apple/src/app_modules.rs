@@ -165,6 +165,15 @@ pub fn wire(
     row: &exact_plan::ModulesRow,
     args: &[u8],
 ) -> Result<(Vec<u8>, Shape), String> {
+    wire_options(plan, row, args, |_| {})
+}
+
+fn wire_options(
+    plan: &Plan,
+    row: &exact_plan::ModulesRow,
+    args: &[u8],
+    inspect: impl FnOnce(&serde_json::Value),
+) -> Result<(Vec<u8>, Shape), String> {
     let source = &plan.sources[row.source.0 as usize];
     let Value::List(values) = Value::from_bytes(args).map_err(|e| e.to_string())? else {
         return Err("native arguments must form a list".into());
@@ -174,20 +183,13 @@ pub fn wire(
         (1, 1) => {
             let ty = plan.source_param(source.params.iter().next().unwrap()).ty;
             let shape = Shape::from_plan(plan, ty)?;
-            serde_json::to_vec(&exact_js_value::to_json(&values[0], &shape)?)
-                .map_err(|e| e.to_string())?
+            let options = exact_js_value::to_json(&values[0], &shape)?;
+            inspect(&options);
+            serde_json::to_vec(&options).map_err(|e| e.to_string())?
         }
         _ => return Err("native arguments must match the declared options".into()),
     };
     Ok((body, Shape::from_plan(plan, source.ty)?))
-}
-
-/// The element beside which a standard package presents its result.
-fn named_element(target: &str, args: &[u8]) -> Option<String> {
-    return_if!(!target.starts_with("local/@exact/") => None);
-    return_if!(!cfg!(exact_host_appkit) && !target.starts_with("local/@exact/translation.") => None);
-    let args: serde_json::Value = serde_json::from_slice(args).ok()?;
-    Some(args.get("element")?.as_str()?.to_owned())
 }
 
 pub fn decode_value(shape: &Shape, body: &[u8]) -> Result<Vec<u8>, (CallFailureKind, String)> {
@@ -557,7 +559,14 @@ impl Pending<Ticket> {
             }
             let plan = engine.plan();
             let target = format!("{}.{}", plan.str(row.package), plan.str(row.declared));
-            let (args, shape) = match wire(plan, row, &bytes) {
+            let mut origin = origin;
+            let (args, shape) = match wire_options(plan, row, &bytes, |options| {
+                if gesture && target.starts_with("local/@exact/") {
+                    if let Some(id) = options.get("element").and_then(|value| value.as_str()) {
+                        origin = Some(engine.named_origin(id));
+                    }
+                }
+            }) {
                 Ok(result) => result,
                 Err(message) => {
                     let failure = CallFailure::new(CallFailureKind::BadArguments, message);
@@ -569,8 +578,6 @@ impl Pending<Ticket> {
                     continue;
                 }
             };
-            let origin =
-                named_element(&target, &args).map_or(origin, |id| Some(engine.named_origin(&id)));
             let stamp = CoreEngine::info(&capability);
             self.next += 1;
             let id = self.next;
