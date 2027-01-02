@@ -167,7 +167,7 @@ pub(super) fn activate(
         );
         let read = crate::request_answers::READ;
         opening = format!("{read}{opening}{}", pick(guards, read));
-        // `publishedView` asks outside the start whether answers arrived.
+        // The published view needs the reader's state outside activate().
         if views || startup && isolated && edited {
             js.push_str(&reader);
         } else {
@@ -420,19 +420,22 @@ fn pending_reads(plan: &Plan, answers: bool) -> String {
     let mut marks = String::new();
     for id in pending_placement(plan, true) {
         let row = &plan.resources[id as usize];
-        if row.initial.len != 0 {
+        // A gated family tracks pending keys per row. Its gate can read the row's item.
+        if row.initial.len != 0 || !row.each.is_empty() && !row.gate.is_empty() {
             continue;
         }
         // The document calls a read pending unless opening state alone closes its gate.
-        let closes = row.each.is_empty()
-            && (row.gate.iter().next()).is_some_and(|gate| {
-                exact_core_engine::style_snapshot::opens_alike(plan, plan.arg(gate).expr)
-            });
+        let closes = row.gate.iter().next().is_some_and(|gate| {
+            exact_core_engine::style_snapshot::opens_alike(plan, plan.arg(gate).expr)
+        });
         let pending = choose(closes, &format!("resources[{id}].gate()"), "true").to_owned();
         let _ = write!(marks, "resources[{id}].pending={pending};");
     }
     if answers && !marks.is_empty() {
-        return format!("if(!arrived){{{marks}}}");
+        // A shell that refuses another address adopts its own root markup. A request
+        // document still shows the server's rows even if its answers were refused.
+        let rendered = choose(plan.facts.route_options.client_shell, "answered", "arrived");
+        return format!("if(!{rendered}){{{marks}}}");
     }
     marks
 }
