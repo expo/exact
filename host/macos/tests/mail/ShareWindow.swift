@@ -23,6 +23,16 @@ extension ExactMacAppDelegate {
     guard let window, let host = sessionView, macCoreOffMain == expectsWorker else {
       fatalError("wrong session owner")
     }
+    let named = AppleShareDecoder.Request(title: "../月:計/\\?🧑🏽‍🎓.PNG")
+    precondition(named.png(Data(), index: 0).suggestedName == "月計🧑🏽‍🎓.png")
+    precondition(named.png(Data(), index: 1).suggestedName == "月計🧑🏽‍🎓 2.png")
+    let empty = AppleShareDecoder.Request(title: "../...")
+    precondition(empty.png(Data(), index: 0).suggestedName == "Image.png")
+    let prefix = String(repeating: "a", count: 209)
+    let long = AppleShareDecoder.Request(title: prefix + "🧑🏽‍🎓")
+    precondition(long.png(Data(), index: 0).suggestedName == prefix + ".png")
+    let bidi = AppleShareDecoder.Request(title: "a\u{2066}b")
+    precondition(bidi.png(Data(), index: 0).suggestedName == "ab.png")
     window.colorSpace = .sRGB
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func until(_ label: String, _ ready: () -> Bool) {
@@ -87,7 +97,9 @@ extension ExactMacAppDelegate {
     window.colorSpace = .displayP3
     let report = press("reportButton").items
     precondition(report.count == 1)
-    let picture = report[0] as! NSImage
+    let titled = report[0] as! NSPreviewRepresentingActivityItem
+    precondition(titled.imageProvider?.canLoadObject(ofClass: NSImage.self) == true)
+    let picture = sharedPNG(titled, "Today")
     let rep = picture.representations.first as! NSBitmapImageRep
     let png = NSBitmapImageRep(data: rep.representation(using: .png, properties: [:])!)!
     precondition(png.pixelsWide == 720 && png.pixelsHigh == 2060)
@@ -168,22 +180,22 @@ extension ExactMacAppDelegate {
     window.appearance = appearance
     window.setContentSize(size)
     until("original size") { host.bounds.width == size.width }
-    let first = press("send").items
-    precondition(first.count == 3 && first[0] as? String == "Look 🏔")
-    precondition((first[1] as? URL)?.absoluteString == "https://example.org/")
-    let image = first[2] as! NSImage
+    let first = press("send").items.map { $0 as! NSPreviewRepresentingActivityItem }
+    precondition(first.count == 3 && first[0].item as? String == "Look 🏔")
+    precondition((first[1].item as? URL)?.absoluteString == "https://example.org/")
+    let image = sharedPNG(first[2], "山")
     let pixels = image.representations.first as! NSBitmapImageRep
     precondition(
-      image.accessibilityDescription == "山" && image.size == NSSize(width: 40, height: 20))
+      first.allSatisfy { $0.title == "山" } && image.size == NSSize(width: 40, height: 20))
     precondition(pixels.pixelsWide == Int(40 * window.backingScaleFactor))
     precondition(
       pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2)!.alphaComponent > 0)
     let second = press("resize").items
-    precondition(second.count == 1 && (second[0] as? NSImage)?.size.width == 80)
+    precondition(second.count == 1 && sharedPNG(second[0], "Wide").size.width == 80)
     let chosen = press("chosen").items
     let shown = chosen.first as? NSPreviewRepresentingActivityItem
     precondition(chosen.count == 1 && shown?.title == "Report")
-    let summary = shown!.item as! NSImage
+    let summary = sharedPNG(shown!, "Report")
     let bitmap = summary.representations.first as! NSBitmapImageRep
     let scale = window.backingScaleFactor
     precondition(summary.size.width > 150 && summary.size.height > 24)
@@ -257,7 +269,9 @@ extension ExactMacAppDelegate {
       until("share link") { host.sharing.picker != nil }
       let picker = host.sharing.picker!
       precondition(picker.source === host.views[find("link")!])
-      precondition((picker.items.first as? URL)?.absoluteString == "https://example.org/word")
+      let link = picker.items.first as! NSPreviewRepresentingActivityItem
+      precondition(link.title == "Review" && link.imageProvider != nil)
+      precondition((link.item as? URL)?.absoluteString == "https://example.org/word")
       return picker
     }
     let dismissed = open(0)
@@ -367,6 +381,26 @@ extension ExactMacAppDelegate {
   }
 }
 
+@MainActor private func sharedPNG(_ value: Any, _ title: String) -> NSImage {
+  let item = value as! NSPreviewRepresentingActivityItem
+  precondition(item.title == title)
+  let provider = item.item as! NSItemProvider
+  precondition(provider.suggestedName == title + ".png")
+  var image: NSImage?
+  _ = provider.loadDataRepresentation(forTypeIdentifier: "public.png") { data, _ in
+    DispatchQueue.main.async {
+      let pixels = NSBitmapImageRep(data: data!)!
+      image = NSImage(size: pixels.size)
+      image!.addRepresentation(pixels)
+    }
+  }
+  let deadline = Date().addingTimeInterval(10)
+  while image == nil && Date() < deadline {
+    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+  }
+  return image!
+}
+
 /// A box without a view, in a document whose rows have moved together.
 @MainActor private func checkCard(
   _ host: SessionView, _ find: (String) -> UInt32?, _ until: (String, () -> Bool) -> Void,
@@ -393,7 +427,7 @@ extension ExactMacAppDelegate {
     DispatchQueue.main.async { preview = image }
   }
   until("card preview") { preview != nil }
-  for image in [item.item as! NSImage, preview!] {
+  for image in [sharedPNG(item, "Card"), preview!] {
     expect(image.size == card.size, "card size \(image.size)")
     let bitmap = NSBitmapImageRep(data: image.tiffRepresentation!)!
     let scale = CGFloat(bitmap.pixelsWide) / card.width
@@ -422,7 +456,9 @@ extension ExactMacAppDelegate {
 
 /// A receiver finds one item and asks it for each version, after the page has moved on.
 @MainActor func checkExcerpt(_ items: [Any], _ expected: [String]) {
-  guard items.count == 1, let item = items[0] as? NSItemProvider else {
+  guard items.count == 1,
+    let item = (items[0] as? NSPreviewRepresentingActivityItem)?.item as? NSItemProvider
+  else {
     fatalError("not one excerpt: \(items)")
   }
   let types = ["public.html", "public.utf8-plain-text"]

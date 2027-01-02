@@ -17,6 +17,8 @@ mod into_flow;
 mod kept;
 #[path = "settle/own_lines.rs"]
 mod own_lines;
+#[path = "settle/pictures.rs"]
+mod pictures;
 use crate::common::{block, px, registry, sized, space};
 use exact_layout::*;
 

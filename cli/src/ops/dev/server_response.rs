@@ -56,8 +56,21 @@ impl Request {
             }
             return Ok(());
         }
-        // Only language files survive a reload. Revalidate even when the editor
-        // changed a different file, since a new build can change the keys in use.
+        if status == 200 && kind == JAVASCRIPT && !self.previews && self.range.is_none() {
+            if let Some(hash) = region_digest(&self.target) {
+                use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+                use sha2::{Digest, Sha256};
+
+                // A publication never edits a file in place. Verify and serve the
+                // same open handle without buffering a large script per connection.
+                let mut digest = Sha256::new();
+                let read = io::copy(&mut body.by_ref().take(size), &mut digest)?;
+                body.rewind()?;
+                if read == size && URL_SAFE_NO_PAD.encode(digest.finalize()) == hash {
+                    return self.revalidate(stream, kind, body, size, hash);
+                }
+            }
+        }
         if status == 200
             && kind.starts_with("application/json")
             && self.target.starts_with("/exact-texts/")
@@ -65,29 +78,8 @@ impl Request {
         {
             let mut words = Vec::new();
             body.take(size).read_to_end(&mut words)?;
-            let tag = format!(r#""{}""#, exact_static_web::chunk_api::digest(&words));
-            let same = self.if_none_match.as_ref().is_some_and(|header| {
-                header
-                    .split(',')
-                    .map(str::trim)
-                    .any(|s| s == "*" || s.trim_start_matches("W/") == tag)
-            });
-            let status_line = if same {
-                "HTTP/1.1 304 Not Modified\r\n".to_owned()
-            } else {
-                format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n",
-                    words.len()
-                )
-            };
-            let headers = format!(
-                "{status_line}Cache-Control: private, no-cache\r\nETag: {tag}\r\nConnection: close\r\n\r\n"
-            );
-            stream.headers(if same { 0 } else { words.len() as u64 }, &headers)?;
-            if !self.head && !same {
-                stream.write_all(&words)?;
-            }
-            return Ok(());
+            let hash = exact_static_web::chunk_api::digest(&words);
+            return self.revalidate(stream, kind, words.as_slice(), words.len() as u64, &hash);
         }
         let range = self
             .range
@@ -119,6 +111,41 @@ impl Request {
         };
         if !self.head {
             io::copy(&mut body.take(len), stream)?;
+        }
+        Ok(())
+    }
+
+    fn revalidate(
+        &self,
+        stream: &mut Response<impl Write>,
+        kind: &str,
+        body: impl Read,
+        size: u64,
+        hash: &str,
+    ) -> io::Result<()> {
+        let tag = format!(r#""{hash}""#);
+        let same = self.if_none_match.as_ref().is_some_and(|header| {
+            header
+                .split(',')
+                .map(str::trim)
+                .any(|s| s == "*" || s.strip_prefix("W/").unwrap_or(s) == tag)
+        });
+        let status = if same {
+            "304 Not Modified".to_owned()
+        } else {
+            let accept = if kind == JAVASCRIPT {
+                "Accept-Ranges: bytes\r\n"
+            } else {
+                ""
+            };
+            format!("200 OK\r\n{accept}Content-Type: {kind}\r\nContent-Length: {size}")
+        };
+        let headers = format!(
+            "HTTP/1.1 {status}\r\nCache-Control: private, no-cache\r\nETag: {tag}\r\nConnection: close\r\n\r\n"
+        );
+        stream.headers(if same { 0 } else { size }, &headers)?;
+        if !self.head && !same {
+            io::copy(&mut body.take(size), stream)?;
         }
         Ok(())
     }
@@ -269,6 +296,7 @@ fn a_short_region_is_an_incomplete_response() {
         host: "localhost".into(),
         target: "/regions/file.js?key=private".into(),
         head: false,
+        previews: false,
         range: None,
         if_none_match: None,
     };

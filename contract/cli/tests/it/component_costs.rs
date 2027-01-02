@@ -524,6 +524,61 @@ fn a_line_copied_for_several_reasons_lists_each() {
         .all(|c| c["calls"] == 1 && c["reason"] == "tainted"));
 }
 
+/// The copy that the state in its `children` causes stands beside the ones that a place causes.
+#[test]
+fn a_line_copied_for_a_place_and_for_its_children_lists_both() {
+    let app = App::new();
+    let (rows, _) = built(
+        &app,
+        r#"component App:
+  view:
+    column:
+      Box(label="a")
+      Box(label="b")
+      Box(label="c"):
+        Counter()
+      list:
+        Box(label="d")
+component Box(label: string):
+  slot
+  view:
+    Core(label=label):
+      children
+      text label
+component Core(label: string):
+  slot
+  state down = false
+  action press:
+    down = true
+  view:
+    button press=press aria-label=label appearance="none":
+      children
+component Counter:
+  state n = 0
+  view:
+    text n.toString()
+"#,
+    );
+    let core = row(&rows, "call", "Core");
+    assert_eq!(
+        (&core["shared"], &core["copied"]),
+        (&1.into(), &2.into()),
+        "{core}"
+    );
+    let causes: Vec<_> = core["causes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cause| {
+            (
+                cause["reason"].as_str().unwrap(),
+                cause["calls"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(causes, [("tainted", 1), ("children-own-state", 1)]);
+}
+
 #[test]
 fn a_call_whose_children_hold_state_says_so() {
     let app = App::new();

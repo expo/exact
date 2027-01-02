@@ -26,6 +26,10 @@ pub(super) fn emit(
         }
         write!(context.path, "{index}").unwrap();
     }
+    let sidebar = page.sidebar_link;
+    if context.split && node.props.str(PropId::ListStyle) == Some("sidebar") {
+        page.sidebar_link = super::split::sidebar::current(context.plan, context.runner, &node);
+    }
     if let Err(d) = emit_checked(node, page, context, collect_links, interactive, position) {
         let runner = context.runner;
         if let Some(site) = runner.view_site(node.id) {
@@ -53,6 +57,7 @@ pub(super) fn emit(
             );
         }
     }
+    page.sidebar_link = sidebar;
     context.path.truncate(start);
 }
 

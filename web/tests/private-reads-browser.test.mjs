@@ -62,7 +62,7 @@ const open=`${read('shop','"X-Api-Key" "shop"',{params:''})}${read('words','"acc
       text shop testId="shop"
       text words testId="words"
 `;
-// Without saved state, pages or sends, the script of a page has a transport of its own.
+// A page with reads only: no saved state, pages or sends.
 const plain=`${read('title','"X-Session" "{session}"')}component App:
   state session = ""
   resource name = title(session) when session != ""
