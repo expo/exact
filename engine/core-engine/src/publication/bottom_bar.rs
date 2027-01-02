@@ -129,15 +129,18 @@ pub(crate) fn refresh(
 ) {
     let mut dirty = BTreeSet::new();
     let mut candidates = BTreeSet::new();
-    let was_port = |id| {
+    let previous_kind = |id| {
         last.rows
             .index(id)
             .and_then(|at| Kind::of(last.tables.items[at].node.kind))
-            .is_some_and(takes_space)
     };
     let mut include = |row: &TextNode| {
-        // A bar that now names an empty ID still has to release its old port.
-        if inset(row, |_| ()).is_some() && !was_port(row.id) {
+        // Only an existing bar can have an old target to release when its ID is empty.
+        let changed_bar = |value: &str| match previous_kind(row.id) {
+            Some(kind) => !takes_space(kind),
+            None => exact_schema::safe_area::bottom_bar(value).is_some(),
+        };
+        if inset(row, changed_bar) == Some(true) {
             dirty.extend(parent(row));
         }
         // Adding or renaming a second target can change the first one's inset.
@@ -169,7 +172,7 @@ pub(crate) fn refresh(
     }
     if !dirty.is_empty() || !candidates.is_empty() {
         reader.for_each_named(|row| {
-            if !was_port(row.id) {
+            if !previous_kind(row.id).is_some_and(takes_space) {
                 return;
             }
             // Only inspect parents on a port's path. A changed list can

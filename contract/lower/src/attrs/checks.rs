@@ -5,7 +5,7 @@ use contract_syntax::{Attr, Expr, TemplatePart};
 
 /// The bottom bar names a scroll target in every branch of its value. In a template the values
 /// that only the running app has can be parts of the ID.
-pub(super) fn names_scroll_target(value: &Expr) -> bool {
+pub(crate) fn names_scroll_target(value: &Expr) -> bool {
     use exact_kernel_style::safe_area::bottom_bar;
     match untyped(value) {
         Expr::Str(word, _) => bottom_bar(word).is_some(),

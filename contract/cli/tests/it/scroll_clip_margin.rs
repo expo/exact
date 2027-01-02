@@ -216,12 +216,30 @@ fn a_bottom_bar_accepts_a_template_through_a_defaulted_prop() {
     column:
       scroll id=`items-${visit}` flex=1
       Bar(inset=`bottom #items-${visit} 8px`)
+      Bar(inset="bottom #other")
 component Bar(inset: string = "bottom #items"):
   view:
     row -exact-scroll-content-inset=inset
 "##;
     contract::compile(source).unwrap();
     let bad = source.replace("8px", "8");
+    assert_eq!(contract::compile(&bad).unwrap_err().id, "lower-attr-value");
+}
+
+#[test]
+fn a_bottom_bar_checks_the_gap_at_each_call() {
+    let source = r##"component App:
+  state visit = "first"
+  view:
+    column:
+      Bar(visit=visit, gap=8)
+      Bar(visit="other", gap=12)
+component Bar(visit: string, gap: number):
+  view:
+    row -exact-scroll-content-inset=`bottom #items-${visit} ${gap}px`
+"##;
+    contract::compile(source).unwrap();
+    let bad = source.replace("gap=12", "gap=-1");
     assert_eq!(contract::compile(&bad).unwrap_err().id, "lower-attr-value");
 }
 

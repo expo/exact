@@ -34,7 +34,7 @@ const HOLE: char = '\0';
 
 /// A possible text, with the instructions behind each of its holes. A hole has none
 /// where a choice or a local value decides it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Text {
     words: String,
     holes: Vec<Vec<Instruction>>,
@@ -59,6 +59,13 @@ impl Text {
     fn may_equal(&self, other: &Self) -> bool {
         if self.holes.is_empty() && other.holes.is_empty() {
             return self.words == other.words;
+        }
+        // Each hole stands for zero or more bytes.
+        let fits = |id: &Self, pattern: &Self| {
+            !id.holes.is_empty() || id.words.len() >= pattern.words.len() - pattern.holes.len()
+        };
+        if !fits(self, other) || !fits(other, self) {
+            return false;
         }
         let start = |text: &'_ Self| text.words.split(HOLE).next().map_or(0, str::len);
         let end = |text: &'_ Self| text.words.rsplit(HOLE).next().map_or(0, str::len);
@@ -100,14 +107,24 @@ fn texts(plan: &Plan, code: Code) -> Option<Vec<Text>> {
     let steps = exact_plan::bytecode::instructions_of(plan.code_at(code))
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
-    let mut stack = Some(Stack::new());
-    let mut locals = Stack::new();
-    let mut joins = BTreeMap::<usize, Stack>::new();
-    // Two arms leave their values in the same place.
-    let meet = |into: &mut Option<Stack>, mut arm: Stack| {
-        match into {
-            Some(stack) => stack.last_mut()?.1.extend(arm.pop()?.1),
-            None => *into = Some(arm),
+    type Frame = (Stack, Stack);
+    let mut stack = Some(Frame::default());
+    let mut joins = BTreeMap::new();
+    // A jump can carry a result on the value stack or in a local.
+    let meet = |into: &mut Option<Frame>, arm: Frame| {
+        let Some((values, locals)) = into else {
+            *into = Some(arm);
+            return Some(());
+        };
+        for (current, incoming) in [(values, arm.0), (locals, arm.1)] {
+            if current.len() != incoming.len() {
+                return None;
+            }
+            for ((_, present), (_, alternatives)) in current.iter_mut().zip(incoming) {
+                if *present != alternatives {
+                    present.extend(alternatives);
+                }
+            }
         }
         Some(())
     };
@@ -115,7 +132,7 @@ fn texts(plan: &Plan, code: Code) -> Option<Vec<Text>> {
         if let Some(arm) = joins.remove(&step.pc) {
             meet(&mut stack, arm)?;
         }
-        let values = stack.as_mut()?;
+        let (values, locals) = stack.as_mut()?;
         let target = step.args[0] as usize;
         let hole = |start: usize| {
             let steps = &steps[start..=index];
@@ -151,19 +168,21 @@ fn texts(plan: &Plan, code: Code) -> Option<Vec<Text>> {
                 left.words.push_str(&right.words);
                 left.holes.extend(right.holes);
             }
-            Opcode::JumpIfFalse | Opcode::JumpIfNone => {
+            Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
                 // An optional match keeps its subject for Unwrap or Pop in the chosen arm.
                 if step.op == Opcode::JumpIfFalse {
                     values.pop()?;
                 }
-                joins.insert(target, values.clone());
-            }
-            Opcode::Pop => drop(values.pop()?),
-            Opcode::Jump => {
+                let taken = if step.op == Opcode::Jump {
+                    stack.take()?
+                } else {
+                    stack.clone()?
+                };
                 let mut arm = joins.remove(&target);
-                meet(&mut arm, stack.take()?)?;
+                meet(&mut arm, taken)?;
                 joins.insert(target, arm?);
             }
+            Opcode::Pop => drop(values.pop()?),
             _ => {
                 let inputs = match step.op {
                     Opcode::Call => Stdlib::from_wire(target as u8)?.arity(),
@@ -185,7 +204,10 @@ fn answers(plan: &Plan, code: Code) -> Vec<Text> {
         .filter_map(|value| value.as_str().map(Text::literal))
         .collect();
     if results.iter().any(Option::is_none) {
-        found.extend(texts(plan, code).unwrap_or_else(|| vec![Text::computed(Vec::new())]));
+        let choices = texts(plan, code).unwrap_or_else(|| vec![Text::computed(Vec::new())]);
+        // Keep literals from derives that the template walk cannot see.
+        found.retain(|word| !choices.contains(word));
+        found.extend(choices);
     }
     found
 }
@@ -275,3 +297,7 @@ fn native_bar_target(plan: &Plan, include_computed: bool) -> Option<(NodesId, St
     });
     found
 }
+
+#[cfg(test)]
+#[path = "bar_target_tests.rs"]
+mod tests;

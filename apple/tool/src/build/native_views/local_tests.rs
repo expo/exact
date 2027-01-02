@@ -646,6 +646,10 @@ component App:
     let choice = visit.replace('=', "=(name == \"rows\" ? \"bottom #other\" : ") + ")";
     assert!(links("id=`rows-${name}`", &choice));
     assert!(!links("id=`table-${name}`", &choice));
+    let between = "-exact-scroll-content-inset=`bottom #ab-${name}-ab`";
+    assert!(!links(r#"id="ab""#, between));
+    assert!(links(r#"id="ab--ab""#, between));
+    assert!(!links("id=`r${name}ows-rows`", bar));
 }
 
 #[test]
