@@ -11,6 +11,14 @@ pub(super) const TEXT: &str = "exact_tier2_text";
 pub(super) const UNIFORM: &str = "exact-apple-session/uniform-text";
 
 impl OriginArchive {
+    pub(super) fn request_feature(self) -> &'static str {
+        if self.header_secrets {
+            "header-secrets"
+        } else {
+            "requests"
+        }
+    }
+
     pub(super) fn colour_suffix(self) -> String {
         selected([
             (self.code.theme_modes, "-theme-modes"),
@@ -222,6 +230,7 @@ pub(super) fn target_directory(
             plan.account_windows,
             plan.origin_requests,
             plan.origin_rows,
+            selected.header_secrets,
             plan.uniform,
         ];
         let set = format!("{flags:?}{choices:?}{}", selected.code);
@@ -276,7 +285,7 @@ pub fn build_target_origin_archive_with_options(
             args.extend(strings(&["--features", "app-modules"]));
         }
         if plan.origin_requests {
-            args.extend(strings(&["--features", "requests"]));
+            args.extend(strings(&["--features", selected.request_feature()]));
         }
         if plan.origin_rows {
             args.extend(strings(&["--features", "rows"]));
@@ -666,6 +675,11 @@ pub(super) fn command(
             "-list-selection",
             "exact_list_selection",
         ),
+        (
+            hooks.collection_script,
+            "-script-streams",
+            "exact_data_actor",
+        ),
         (hooks.app_code, "-app-code", "exact_app_library"),
         (
             hooks.app_code && hooks.app_http,
@@ -701,7 +715,9 @@ pub(super) fn command(
     if hooks.account_windows {
         args.extend(strings(&["--features", "windows"]));
     }
-    if hooks.app_modules {
+    if hooks.collection_script {
+        args.extend(strings(&["--features", "script-streams"]));
+    } else if hooks.app_modules {
         args.extend(strings(&["--features", "app-modules"]));
     }
     if hooks.clock {

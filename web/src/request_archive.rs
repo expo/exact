@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write};
 
-const VERSION: &str = concat!("exact-request-4/", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("exact-request-5/", env!("CARGO_PKG_VERSION"));
 
 /// Publish a release with a private request server beside the output directory.
 /// Pass the returned `result.request_server.sha256` to [`load_public`] through trusted
@@ -91,6 +91,7 @@ pub(crate) struct Archive {
     plan: String,
     public: BTreeSet<String>,
     pages: Pages,
+    places: Places,
     options: crate::routes::codec::Options,
     #[serde(skip_serializing_if = "Option::is_none")]
     drawings: Option<crate::drawing::Drawings>,
@@ -147,7 +148,7 @@ impl Server {
         for route in self.policies.keys() {
             match self.interactive.get(route) {
                 Some((Policy::Shell, _)) | Some((Policy::Render(..), Some(_))) => {}
-                Some((Policy::Refuse(why), _)) => return Err(why.clone()),
+                Some((Policy::Refuse(why), _)) => return Err(why.why.clone()),
                 _ => return Err("Missing request document. Rebuild the publication.".into()),
             }
         }
@@ -182,10 +183,10 @@ impl Server {
             // Inactive for a standalone release.
             development, test_hooks, embedded_faces,
             // Recomputed from the plan and the view, or used only to emit browser code.
-            anchor_rows, fixed_ancestors, early_input, early_presses, command_key,
+            anchor_rows, early_input, early_presses, command_key,
             app_mutations, web_tools, id_declarations, id_lookups, svg_definitions, grouped_parts,
             argument_proofs, dialog_copies, part_rules, custom_properties, split_custom_writer,
-            slider_css, dims_alike, materials, dialog_row_ids, dialog_row_handlers,
+            slider_css, materials, dialog_row_ids, dialog_row_handlers,
             scoped_dialog, unscoped_dialog, action_clock, focus_paths, wall_fields,
             option_lines, formats, adoption, viewport_bake, derive_cache, styles,
             snapshot_index, shapes, live_rows, shares_list_budget, expr_helpers, expr_finite,
@@ -197,7 +198,7 @@ impl Server {
             binding_only, member_collection, local_rows, member_version, visit_resource_inputs,
             binding_instances, own_instances, leaf_slots, leaf_row_slots, binding_graph,
             keeps_records, passive_lists, hatch_bindings, derive_functions, shared_derives,
-            shared_fns, shared_lists, printed_fns, action_functions, view, name_guards,
+            shared_fns, shared_lists, printed_fns, component_derives, action_functions, view, name_guards,
             route_handlers, excluded_def_arms, route_arms, late_popovers, undrawn_routes,
             route_selections, cold_region, route_href, fragment_href, route_encode,
             embed_non_doc, href_writes, reached, local_slots, conditional_mutations, writable,
@@ -247,7 +248,7 @@ impl Server {
             paired_documents, edit_only, check_only, unpublished, dev_previews, jobs, outer_fit,
             keep_omitted_style_reader, edit_environment, shadow_edit, paint, edit_scripts,
             asset_cache, app_bundle, app_code, dev_site, scripted, expected, emitted_handlers,
-            emitted, document_handlers
+            emitted, document_handlers, taken_scripts
         } tests {
             publication_work, scan_route_patterns, asset_work, omit, first_expression_refusal,
             omitted_records, seed_release_omissions, route_cases
@@ -307,6 +308,7 @@ impl Server {
                 .public
                 .clone(),
             pages: self.pages,
+            places: self.places,
             options: self.options,
             drawings: drawings.enabled().then_some(drawings),
             app_module,
@@ -565,8 +567,9 @@ fn restore(
     plan.facts.shortcuts = census.shortcuts.clone();
     plan.facts.mounted_refs = census.mounted_refs;
     plan.facts.release_single_session = archive.release_single_session;
+    let (pages, places) = (archive.pages, archive.places);
     let server =
-        Server::from_pages(&plan, &census, archive.pages, files, true).map_err(|d| d.message)?;
+        Server::from_pages(&plan, &census, pages, places, files, true).map_err(|d| d.message)?;
     server.check_documents()?;
     Ok(server)
 }

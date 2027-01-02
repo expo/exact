@@ -12,8 +12,9 @@ use std::sync::{
 };
 
 pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
-    plan.facts.fixed_ancestors.get_or_init(|| {
+    plan.facts.view.fixed_ancestors.get_or_init(|| {
         plan.ancestors_of(plan.view_nodes().filter_map(|(_, node)| {
+            plan.count_shared_visits(1);
             crate::plan::bindings(plan, &node)
                 .any(|b| exact_core_plan::fixed_position(plan, &b))
                 .then_some((node.parent, node.arm))
@@ -619,6 +620,19 @@ impl Sheet {
                     }
                     _ => pending = Some(normalized),
                 }
+            }
+        }
+        if !census.development
+            && styles.is_empty()
+            && pending.is_none()
+            && !live_styles.is_empty()
+            && plan.node(NodesId(id as u32)).arm.is_some()
+        {
+            if let Some(values) =
+                crate::resource::range_rows::position_values(plan, &live_styles, census)
+            {
+                attrs.push(attribute + &values);
+                return;
             }
         }
         styles.extend(live_styles);

@@ -13,6 +13,7 @@ mod surface;
 mod tests;
 mod updates;
 use super::{dev::watch::InputWatch, stage};
+use exact_core_plan::AdmissionSite;
 use exact_diag::{ids, Diagnostic};
 use exact_engine_carrier::others_of;
 use exact_js_ts_build::{calls, PublicEnv};
@@ -24,7 +25,7 @@ use images::compact_pngs;
 use images::refilter_png;
 #[cfg(test)]
 use package::recommends;
-use package::{debian, debian_dependencies};
+use package::{canvas_dependency, debian, debian_dependencies};
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -358,7 +359,31 @@ fn draws(root: &Path, app: &api::App) -> Result<(), String> {
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
-    map.select_scroll_views(plan, |p| check(map, p).err().map(String::from));
+    map.select_scroll_views(plan, |p, site| refusals(map, p, site));
+}
+
+/// Why Linux refuses this plan, with each place.
+fn refusals(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    site: &mut dyn FnMut(AdmissionSite, &str),
+) -> Option<String> {
+    let refusals = check(map, plan).err()?;
+    for refusal in refusals.list() {
+        let sites = refusal.sites.iter();
+        sites.for_each(|&id| site(id, &refusal.message));
+    }
+    if refusals
+        .list()
+        .iter()
+        .all(|refusal| refusal.sites.is_empty())
+    {
+        let missing = super::check_admit::linux_missing(plan, &refusals);
+        for (key, sites) in missing.iter().flat_map(|(_, sites)| sites) {
+            sites.iter().for_each(|&id| site(id, key));
+        }
+    }
+    Some(refusals.into())
 }
 
 pub(super) fn check(
@@ -807,11 +832,13 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
 }
 
 /// Whether the running copy holds what the next one opens.
-fn keeps(app: &api::App, plan: &exact_plan::Plan) -> bool {
+fn keeps(app: &api::App, plan: &exact_plan::Plan, surfaces: Option<&surface::Library>) -> bool {
     // The store of its submissions.
     let submits =
         app.provider(plan).query_window() && api::transport(app, plan) == api::Transport::Sends;
     submits
+        // The save of each game.
+        || surfaces.is_some_and(surface::Library::plays)
         || api::keeps_pictures(app)
         || plan.root_settings_required()
         || plan.has_kept_mutations()
@@ -964,7 +991,7 @@ fn stamp(
     copy_media(root, plan, dir.path())?;
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
-    let keeps = keeps(app, plan);
+    let keeps = keeps(app, plan, surfaces.as_ref());
     if signed
         || keeps
         || app.images.photos()
@@ -1001,6 +1028,9 @@ fn stamp(
     }
     let package = release
         .map(|(version, depends)| {
+            if let Some(needed) = canvas_dependency(dir.path())? {
+                library.push_str(&format!(", {needed}"));
+            }
             let depends = format!("{depends}{library}");
             Ok((debian(dir.path(), app, version, &depends, plan)?, depends))
         })

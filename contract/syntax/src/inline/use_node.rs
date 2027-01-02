@@ -182,7 +182,10 @@ pub(super) fn inline_use(
     };
     let first_task = ctx.visit_tasks.len();
     let drawing = ctx.drawing.len();
-    let Some(prepared) = prepare_use(node, subst, group.is_some(), ctx, out) else {
+    let outer = ctx.preparing;
+    let prepared = prepare_use(node, subst, group.is_some(), ctx, out);
+    ctx.preparing = outer;
+    let Some(prepared) = prepared else {
         ctx.drop_draws(drawing);
         return;
     };
@@ -393,6 +396,7 @@ fn prepare_use<'a>(
         ctx.refuse("syntax-unknown-component", message, *span);
         return None;
     };
+    ctx.preparing = Some(index);
     let c = &ctx.file.components[index];
     owned::check_reports(c, ctx);
     if !c.exposes.is_empty() {
@@ -503,6 +507,7 @@ fn prepare_use<'a>(
     }
     ctx.instances.push(Instance {
         component: name.clone(),
+        number: n,
         parent: Some(ctx.instance),
         call: *span,
         span: ctx.capture_callers.then_some(*span),
@@ -1124,10 +1129,14 @@ fn prepare_use<'a>(
     if (visit_task || row_task) && ctx.route_entry.is_some() {
         ctx.page_task.get_or_insert(*span);
     }
-    if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
+    // Requests need a separate row at each use. As on a route screen,
+    // mount the timer in that arm even when the call expands inline.
+    let keyed = owned::keyed_mount(ctx);
+    let arm_task = visit_task || (keyed && framed);
+    if row_task || (keyed && !c.tasks.is_empty() && !framed) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
-    let lift_tasks = !c.tasks.is_empty() && !visit_task && !row_task && !owned::keyed_mount(ctx);
+    let lift_tasks = !c.tasks.is_empty() && !visit_task && !row_task && !keyed;
     let panel_work = ctx.fixed_panel() && (lift_tasks || !data_resources.is_empty());
     let state_owner = if lift_tasks || panel_work {
         Owner::Instance
@@ -1142,7 +1151,7 @@ fn prepare_use<'a>(
             c,
             n,
             &owned,
-            lifted_resources.inputs.as_deref(),
+            &lifted_resources,
             &child_subst,
             &value_names,
             *span,
@@ -1174,7 +1183,7 @@ fn prepare_use<'a>(
         for t in &c.tasks {
             let mut task = t.clone();
             (task.gate, task.key, task.timer.0) = owned::task_inputs(t, &mut child, &ctx.lets);
-            if visit_task {
+            if arm_task {
                 task.timer.1 = owned::callback(
                     &t.timer.1,
                     t.timer.2,
@@ -1196,7 +1205,7 @@ fn prepare_use<'a>(
             }
             ctx.framed_tasks.push(task);
         }
-        if visit_task {
+        if arm_task {
             ctx.visit_tasks
                 .push((owner, instance, start..ctx.framed_tasks.len()));
         }
@@ -1246,7 +1255,8 @@ fn prepare_use<'a>(
         Rc::new(Fill {
             unknown,
             local_ids,
-            draws: (!local_ids && ctx.repeats_fill(name)).then(Default::default),
+            draws: (ctx.repeats_fill(name) && (!local_ids || ctx.shares_work()))
+                .then(Default::default),
             expanded: Default::default(),
             nodes: default_nodes,
             named,
