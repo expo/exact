@@ -621,6 +621,16 @@ fn bar_space_links_only_when_a_bar_can_name_a_native_view() {
         r#"id="rows""#,
         &format!(r#"navigationKey="2" {bar}"#)
     ));
+    let visit = "-exact-scroll-content-inset=`bottom #rows-${name} 8px`";
+    for id in ["`rows-${name}`", "name", r#""rows-1""#, "`${name}-1`"] {
+        assert!(links(&format!("id={id}"), visit), "{id}");
+    }
+    for id in ["`other-${name}`", r#""other""#] {
+        assert!(!links(&format!("id={id}"), visit), "{id}");
+    }
+    let choice = visit.replace('=', "=(name == \"rows\" ? \"bottom #other\" : ") + ")";
+    assert!(links("id=`rows-${name}`", &choice));
+    assert!(!links("id=`table-${name}`", &choice));
 }
 
 #[test]

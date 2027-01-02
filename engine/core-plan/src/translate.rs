@@ -192,28 +192,35 @@ pub fn rel_search(rel: &str) -> bool {
     words.peek().is_some() && words.all(|word| word.eq_ignore_ascii_case("search"))
 }
 
+/// How many values an instruction takes to leave one, for those without a jump or a join of texts.
+pub(crate) fn operands(op: &exact_plan::bytecode::Instruction) -> Option<usize> {
+    use Opcode::{
+        Add, Bool, Call, Div, Eq, Field, Ge, Gt, Le, LoadBound, LoadDerive, LoadIndex, LoadItem,
+        LoadLocal, LoadSlot, Lt, Mul, Ne, Neg, Not, Number, Rem, Str, Sub,
+    };
+    Some(match op.op {
+        Str | Bool | Number | LoadSlot | LoadDerive | LoadItem | LoadIndex | LoadBound
+        | LoadLocal => 0,
+        Field | Not | Neg => 1,
+        Eq | Ne | Lt | Le | Gt | Ge | Add | Sub | Mul | Div | Rem => 2,
+        Call => Stdlib::from_wire(op.args[0] as u8)?.arity(),
+        _ => return None,
+    })
+}
+
 /// The literal onto which the text joins its other values.
 fn literal_start<'p>(p: &'p Plan, b: &BindingsRow) -> Option<&'p str> {
-    use Opcode::{
-        Add, Bool, Call, Concat, Div, Eq, Field, Ge, Gt, Jump, JumpIfFalse, Le, LoadBound,
-        LoadDerive, LoadIndex, LoadItem, LoadLocal, LoadSlot, Lt, Mul, Ne, Neg, Not, Number, Rem,
-        Return, Str, Sub,
-    };
+    use Opcode::{Concat, Jump, JumpIfFalse, Return, Str};
     let mut ops = instructions_of(p.code_at(b.expr)).flatten();
     let first = ops.next().filter(|op| op.op == Str)?;
     // The literal stays at the bottom of the stack until `Concat` takes it as the left side.
     let mut above = 0usize;
     for op in ops {
         let (taken, left) = match op.op {
-            Str | Bool | Number | LoadSlot | LoadDerive | LoadItem | LoadIndex | LoadBound
-            | LoadLocal => (0, 1),
-            Field | Not | Neg => (1, 1),
-            Eq | Ne | Lt | Le | Gt | Ge | Add | Sub | Mul | Div | Rem => (2, 1),
-            Call => (Stdlib::from_wire(op.args[0] as u8)?.arity(), 1),
             // The second arm of a choice leaves its value in place of the first.
             Concat | JumpIfFalse | Jump => (1, 0),
             Return => return (above == 0).then(|| p.str(StrId(first.args[0] as u32))),
-            _ => return None,
+            _ => (operands(&op)?, 1),
         };
         above = above.checked_sub(taken)? + left;
     }
