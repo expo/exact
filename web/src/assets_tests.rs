@@ -734,7 +734,7 @@ icons
 /// so an answer kept for one image must not reach another.
 #[test]
 fn images_keep_their_own_choices() {
-    use crate::projection::props::artwork::{dynamic, template, templated};
+    use crate::projection::props::artwork::{self, dynamic, template, templated};
     let compiled = contract::compile(
         r#"component App:
   view:
@@ -750,7 +750,10 @@ fn images_keep_their_own_choices() {
     plan.facts.data_symbols = true;
     let badge = template("/assets/badge.svg", (8, 8));
     let names = ["stamp", "seal"].map(|name| (name.to_owned(), badge.clone()));
-    plan.facts.templates = std::sync::Arc::new(names.into());
+    plan.facts.templates = std::sync::Arc::new(artwork::Templates {
+        names: names.into(),
+        ..Default::default()
+    });
     let images: Vec<_> = plan
         .view_nodes()
         .filter(|(_, node)| node.node_type == exact_kernel_style::NodeType::Image as u8)

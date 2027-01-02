@@ -845,7 +845,7 @@ pub(crate) fn plan_element_in(
             if super::props::artwork::dynamic(plan, node) {
                 return Ok(("img".into(), HTML));
             }
-            let symbol = |source: &str| super::props::artwork::is_symbol(plan, source);
+            let symbol = |source: &str| super::props::artwork::is_symbol(plan, node, source);
             if let Some(value) = source {
                 if symbol(&value) {
                     return Ok(("svg".into(), SVG));

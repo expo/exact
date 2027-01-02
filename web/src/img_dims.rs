@@ -267,7 +267,11 @@ pub(crate) fn resolve(plan: &Plan, site: usize, tag: &str) -> Option<ImgPolicy> 
 /// Defaults that make an inline element a row or give its image one automatic side.
 pub(crate) fn auto_css(plan: &Plan, site: usize, tag: &str) -> String {
     let row = block_row(plan, site, tag);
-    pick(row, "display:block;").to_owned() + resolve(plan, site, tag).map_or("", |p| p.auto_css)
+    let image = resolve(plan, site, tag).map_or_else(
+        || crate::projection::props::artwork::auto_css(plan, &plan.node(NodesId(site as u32))),
+        |p| p.auto_css,
+    );
+    pick(row, "display:block;").to_owned() + image
 }
 
 #[cfg(test)]
