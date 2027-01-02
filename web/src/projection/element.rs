@@ -897,7 +897,7 @@ pub(super) fn open(
             page.html.push('"');
         }
     } else if !css.is_empty() || !custom.is_empty() {
-        if share && hoist == Hoist::Site {
+        if share && (hoist == Hoist::Site || census.css_sheet.restores && custom.is_empty()) {
             page.html.push_str(&census.css_sheet.html_attr(&css));
         } else {
             let css = styles::html_css(&css, styles::HtmlCss::Attribute);

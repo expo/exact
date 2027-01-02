@@ -274,3 +274,68 @@ fn documents_resolve_a_detached_script_once_per_class_set() {
         assert!(files[file].starts_with(format!("<style>.e0{{{css}}}</style>").as_bytes()));
     }
 }
+
+/// Two pages of cards, and one of them as an edit leaves it.
+#[test]
+fn a_development_page_names_a_repeated_style_once_until_its_first_script() {
+    let publish = |other: &str| {
+        let source = format!(
+            "routes nav:\n  a \"/\" render=build\n  b \"/b\" render=build\ncomponent App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    column:\n      button `${{n}}` press=add\n      if top(nav).name == \"a\":\n        for i in range(40) key=i:\n          text `Card ${{i}}` padding=12 color=\"#1c1917\" background-color=\"#fafaf9\"\n      else:\n        for i in range(50) key=i:\n          text `Row ${{i}}` padding=12 color=\"{other}\" background-color=\"#fafaf9\"\n"
+        );
+        let (_temp, request) = fixture(&source);
+        assert!(request.development);
+        let mut site = crate::prepare(&request).unwrap();
+        ["index.html", "b/index.html"]
+            .map(|file| String::from_utf8(site.files.remove(file).unwrap()).unwrap())
+    };
+    let [page, other] = publish("#1c1917");
+    let color = "color:#1c1917ff;";
+    let (drawn, scripts) = page.split_once(Sheet::RESTORE).unwrap();
+    assert!(!drawn.contains("<script") && scripts.contains("<script"));
+    assert_eq!(drawn.matches(color).count(), 1);
+    assert_eq!(drawn.matches("class=\"e").count(), 40);
+    assert!(drawn.contains(":not(#_){"));
+    assert!(!page.contains('\x1d'));
+    // The new style of the other page changes no name here.
+    let [after, changed] = publish("#00ff00");
+    let body = |page: &str| {
+        page[page.find("<body").unwrap()..page.find(Sheet::RESTORE).unwrap()].to_owned()
+    };
+    assert_eq!(body(&page), body(&after));
+    assert_ne!(body(&other), body(&changed));
+}
+
+#[test]
+fn a_style_that_a_rule_reads_stays_in_its_development_element() {
+    let mut sheet = Sheet {
+        enabled: true,
+        restores: true,
+        mark: "&\x1d".into(),
+        slot: "&\x1dS&\x1d".into(),
+        ..Default::default()
+    };
+    let (read, free) = ("direction:rtl;padding:8px;", "color:#223344;padding:8px;");
+    let braces = "font-family:\"a}b\";padding:8px;";
+    let mut html = format!(
+        "<head><style>{}[style*='direction:rtl']{{--side:1}}</style></head><body>",
+        sheet.slot
+    );
+    for css in [read, free, braces].repeat(99) {
+        html.push_str(&format!("<p{}></p>", sheet.html_attr(css)));
+    }
+    html.push_str(&sheet.restore_slot());
+    let mut files = BTreeMap::from([("a".to_owned(), html.into_bytes())]);
+    sheet.finalize_files(
+        &BTreeSet::from(["a".to_owned()]),
+        &mut files,
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        None,
+    );
+    let html = std::str::from_utf8(&files["a"]).unwrap();
+    assert_eq!(html.matches(read).count(), 99);
+    assert_eq!(html.matches(free).count(), 1);
+    assert_eq!(html.matches("a}b").count(), 99);
+    assert!(html.ends_with(Sheet::RESTORE));
+}

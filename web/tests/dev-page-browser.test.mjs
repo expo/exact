@@ -648,6 +648,56 @@ test('a save waits for the reply of a mutation, for up to five seconds', () =>
     await stays();
   }), 60_000);
 
+const cards = {
+  'app.contract': `style Card:
+  padding=12 border="1px solid #d8dce3" border-radius=8 background-color="#ffffff" transition="none"
+  :hover:
+    background-color="#eef1f6"
+
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column gap=4:
+      button \`Count \${count}\` press=add
+      for n in range(40) key=n:
+        row class=Card testId=\`card-\${n}\`:
+          text \`Card \${n}\` color="#12161d" font-size=14 line-height=1.5
+`,
+};
+const looks = () => [...document.querySelectorAll('body *:not(script)')].map(node => {
+  const css = getComputedStyle(node);
+  return Object.fromEntries(Array.from(css, name => [name, css.getPropertyValue(name)]));
+});
+
+for (const engine of engines) test(`${engine} draws shared styles without a script and gives each element its own before the first`, () =>
+  dev(engine, cards, async ({page, save, stays}) => {
+    const own = () => page.evaluate(() => ({classes: document.querySelectorAll('[class]').length,
+      style: document.querySelector('[data-testid=card-7]').getAttribute('style')}));
+    const before = await own();
+    assert.equal(before.classes, 0);
+    assert.match(before.style, /^(?=.*padding-top:12px;)(?=.*background-color:#ffffffff;)/);
+    const source = await (await page.request.get(page.url())).text();
+    assert.ok(!source.includes(' style="padding'), source);
+    const still = await page.context().browser().newContext({javaScriptEnabled: false});
+    try {
+      const plain = await still.newPage();
+      await plain.goto(page.url());
+      assert.equal(await plain.evaluate(() => document.querySelectorAll('[class]').length), 80);
+      assert.deepEqual(await plain.evaluate(looks), await page.evaluate(looks));
+      await plain.hover('[data-testid=card-7]');
+      const color = await plain.evaluate(() => getComputedStyle(document.querySelector('[data-testid=card-7]')).backgroundColor);
+      assert.equal(color, 'rgb(238, 241, 246)');
+    } finally { await still.close(); }
+    await page.getByText('Count 0').click();
+    save('app.contract', ['padding=12', 'padding=13']);
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid=card-7]')).paddingTop === '13px');
+    await page.getByText('Count 1').waitFor();
+    assert.deepEqual(await own(), {classes: 0, style: before.style.replaceAll('12px', '13px')});
+    await stays();
+  }), 60_000);
+
 const sheets = (...names) => `"head":[${names.map(name => `{"link":{"rel":"stylesheet","href":"/assets/${name}.css"}}`).join()}]`;
 
 test('the stylesheets of the head take their new order', () =>

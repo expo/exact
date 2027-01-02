@@ -986,7 +986,9 @@ fn prepare_inner(
         options,
         census.embed.is_some(),
         census.edit_only,
-        census.paint.is_some(),
+        census.paint.is_some()
+            || options.development
+                && (uses_sdui || census.check_only || census.edit_scripts.is_some()),
     );
     let drops_documents =
         route_documents::drops_documents(&plan, options, census, standalone, snapshot.is_some());

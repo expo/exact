@@ -621,6 +621,7 @@ pub(crate) fn project_plan<'p>(
         crate::embed_build::fragment_focus(std::sync::Arc::make_mut(&mut page.activation))
             .map_err(unsupported)?;
     }
+    page.html.push_str(&context.census.css_sheet.restore_slot());
     let before = page.html.len();
     let active = !page.activation.is_empty() || page.inline_press;
     if active && live {

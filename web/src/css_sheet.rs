@@ -1,5 +1,6 @@
 //! Build-time CSS normalization, shorthand collapsing, JS style literal folding,
 //! and publication-wide static CSS class deduplication.
+use crate::control_emission::{optional, pick};
 use crate::events::Template;
 use crate::{plan::Plan, projection::styles, viewport_pointer};
 use exact_kernel_style::StyleId;
@@ -333,6 +334,8 @@ pub(crate) type Class = (String, Arc<str>);
 #[derive(Default)]
 pub(crate) struct Sheet {
     pub(crate) enabled: bool,
+    /// Development: a page shares its styles until its first script runs (`RESTORE`).
+    pub(crate) restores: bool,
     pub(crate) inline_direction: bool,
     mark: String,
     slot: String,
@@ -361,6 +364,16 @@ impl Sheet {
     // in values such as snapshot replies that never enter the plan.
     const MARKS: &str = "\x1d\x1e\x1f\x1c\x01\x02\x03\x04";
 
+    /// Gives a rule the precedence of a style attribute over the page's other rules.
+    const INLINE: &str = ":not(#_)";
+
+    /// Writes shared styles back into their elements before any script of the page reads one.
+    /// Adoption, the inspector and live edits then find the styles that they own.
+    const RESTORE: &str = r"<script>for(const sheet of document.querySelectorAll('style'))for(const [,name,css]of sheet.textContent.matchAll(/\.(e[\w-]{8}):not\(#_\)\{([^}]*)\}/g))for(const node of document.querySelectorAll('.'+name)){node.setAttribute('style',css+(node.getAttribute('style')??''));node.removeAttribute('class');}document.currentScript.remove();</script>";
+
+    /// A page that saves less keeps its styles in place.
+    const RESTORE_MIN: usize = 1024;
+
     pub(crate) fn init_for_build(
         &mut self,
         plan: &Plan,
@@ -369,14 +382,14 @@ impl Sheet {
         edit_only: bool,
         has_paint: bool,
     ) {
-        let eligible = !options.development
-            && options.fragment.is_none()
+        let eligible = options.fragment.is_none()
             && !embed
-            && !crate::expr::dataset::has_custom_properties(plan)
-            && !crate::grouped::selected(plan)
-            && !crate::routes::split::selected(plan)
             && !edit_only
-            && !has_paint;
+            && !has_paint
+            && (options.development
+                || !crate::expr::dataset::has_custom_properties(plan)
+                    && !crate::grouped::selected(plan)
+                    && !crate::routes::split::selected(plan));
         *self = Self::default();
         if !eligible {
             return;
@@ -386,6 +399,7 @@ impl Sheet {
             .find(|&c| !plan.strings.iter().any(|s| s.contains(c)))
         {
             self.enabled = true;
+            self.restores = options.development;
             self.mark = format!("&{mark}");
             self.slot = format!("{}S{}", self.mark, self.mark);
         }
@@ -399,12 +413,17 @@ impl Sheet {
         has_sites: bool,
         has_paint: bool,
     ) {
-        if covered || has_drag_style || has_sites || has_paint {
+        if !self.restores && (covered || has_drag_style || has_sites || has_paint) {
             self.enabled = false;
         }
         if self.enabled {
             layout_css.push_str(&self.slot);
         }
+    }
+
+    /// Where a development page puts its styles back.
+    pub(crate) fn restore_slot(&self) -> String {
+        optional(self.restores, || format!("{0}R{0}", self.mark))
     }
 
     pub(crate) fn classes(&self) -> impl Iterator<Item = Class> + '_ {
@@ -445,6 +464,7 @@ impl Sheet {
         let worker = self.workers.fetch_add(1, Ordering::Relaxed) + 1;
         Self {
             enabled: self.enabled,
+            restores: self.restores,
             mark: self.mark.clone(),
             slot: self.slot.clone(),
             workers: self.workers.clone(),
@@ -480,6 +500,7 @@ impl Sheet {
             || css.is_empty()
             || css.contains("revert-layer")
             || css.contains(&self.mark)
+            || self.restores && css.contains(['{', '}', '<'])
         {
             return None;
         }
@@ -662,6 +683,14 @@ impl Sheet {
         if !self.enabled || std::mem::replace(&mut self.named, true) {
             return;
         }
+        if self.restores {
+            // The name follows from the style, so an edit elsewhere leaves a document as it was.
+            for entry in &mut self.entries {
+                let digest = crate::chunk_api::digest(entry.css.as_bytes());
+                entry.class_name = Some(format!("e{}", &digest[..8]));
+            }
+            return;
+        }
         let mut candidates: Vec<(usize, usize)> = self
             .entries
             .iter()
@@ -797,8 +826,24 @@ impl Sheet {
         }
         // Brotli can copy the repeated style attribute. A lone class on a static
         // page adds a selector and a new attribute even when it saves raw bytes.
-        if allowed.len() == 1 && saved < 128 && script.is_none() && !html.contains("<script") {
+        if allowed.len() == 1 && saved < 128 && script.is_none() && !html.contains("<script")
+            || self.restores && saved < Self::RESTORE_MIN
+        {
             allowed.clear();
+        }
+        if self.restores && !allowed.is_empty() {
+            // A rule can test the text of a style. `:` asks only for some style, and the rules
+            // that do so ask for a class too.
+            let head = html.split("<body").next().unwrap_or_default();
+            let tested: BTreeSet<_> = (head.split("[style").skip(1))
+                .filter_map(|rest| rest.split(['"', '\'']).nth(1))
+                .filter(|&text| text != ":")
+                .collect();
+            allowed.retain(|&id| {
+                !tested
+                    .iter()
+                    .any(|text| self.entries[id].css.contains(text))
+            });
         }
         allowed
     }
@@ -850,6 +895,13 @@ impl Sheet {
             let rules = crate::sanitize::escape_inline_style(&self.rules_css(used));
             html.replace_range(start..start + self.slot.len(), &rules);
         }
+        if self.restores {
+            html = html.replacen(
+                &self.restore_slot(),
+                pick(!used.is_empty(), Self::RESTORE),
+                1,
+            );
+        }
         html
     }
 
@@ -874,6 +926,7 @@ impl Sheet {
         for (name, body) in self.rules_pairs(used) {
             css.push('.');
             css.push_str(name);
+            css.push_if(self.restores, Self::INLINE);
             css.push('{');
             css.push_str(styles::html_css(body, styles::HtmlCss::StyleElement).as_ref());
             css.push('}');
