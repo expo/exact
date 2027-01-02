@@ -65,6 +65,18 @@ extension ExactMacAppDelegate {
       }
     }
     let start = middle("plain-1")
+    // A modifier can rule out the operation for one update and allow it again at release.
+    let resumed = lift("plain-1")
+    resumed.draggingLocation = start
+    precondition(host.draggingUpdated(resumed) == .copy)
+    resumed.draggingLocation = middle("plain-3")
+    resumed.draggingSourceOperationMask = []
+    precondition(host.draggingUpdated(resumed).isEmpty)
+    resumed.draggingSourceOperationMask = .copy
+    precondition(host.performDragOperation(resumed), "a refused update replaced the proposal")
+    drops += "plain:3 "
+    until("the resumed drop") { text("log") == drops }
+
     for child in ["button", "text", "picture", "inner"] {
       release(over: middle(child), from: "plain", after: [start], "\(child):0")
     }

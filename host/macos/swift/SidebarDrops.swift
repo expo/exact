@@ -31,9 +31,7 @@ extension MacTabSidebar {
   func outlineView(
     _ list: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int
   ) -> Bool {
-    // Only the highlighted row can take the release.
-    macLocalTransfer(info)?.point = info.draggingLocation
-    return host.performDragOperation(info)
+    host.performDragOperation(info)
   }
 }
 

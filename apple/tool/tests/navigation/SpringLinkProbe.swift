@@ -23,7 +23,7 @@ typealias ExactSceneHeader = (session: UInt64, generation: UInt32, revision: UIn
 struct ExactSceneDropTarget {
   let node: UInt32
   var type_end: UInt32 = 12
-  let drag_enter = 0
+  var drag_enter = 0
   var drag_leave = 0
   var drag_over = 0
 }
@@ -44,7 +44,7 @@ func exact_snapshot_side_text(_ scene: Snapshot, _ table: UInt32, _ id: UInt64, 
 enum SceneFlag { static let disabled: UInt32 = 2 }
 enum Table { case href }
 struct ExactSceneNode {
-  let node: UInt32 = 9
+  var node: UInt32 = 9
   var generation: UInt32 = 1
   var flags: UInt32 = 0
 }
@@ -72,6 +72,7 @@ final class Snapshot {
   var dropBytes = Data("x-exact/test".utf8) as NSData
   func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneDropTarget? {
     dropTargetReads += 1
+    if id == 10 { return ExactSceneDropTarget(node: id, drag_enter: 1, drag_over: 1) }
     return id == 9
       ? ExactSceneDropTarget(
         node: id, drag_leave: observeDrops ? 1 : 0,
@@ -84,7 +85,7 @@ final class Snapshot {
   var covered = false
   var pressable = true
   func row(_ id: UInt32, _ table: Table) -> ExactSceneHref? { link }
-  func node(_ id: UInt32) -> ExactSceneNode? { published }
+  func node(_ id: UInt32) -> ExactSceneNode? { id == 10 ? ExactSceneNode(node: 10) : published }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
     pressable && id == published.node && generation == published.generation
   }
@@ -109,7 +110,7 @@ final class SessionView: UIView {
   func nativeInput(_ id: UInt32, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "")
     -> Bool
   {
-    precondition(id == 9)
+    precondition(id == 9 || id == 10)
     if refuseDrop && kind == .localdroppreviewed { return false }
     if refuseStart && kind == .dragstart { return false }
     lastRequest = request
@@ -750,12 +751,43 @@ enum Probe {
       host.actions.removeAll()
     }
     scene.observeDrops = true
+    let second = UIView(frame: CGRect(x: 230, y: 100, width: 90, height: 80))
+    second.tag = 10
+    host.views[10] = second
+    host.addSubview(second)
+    let target = CGPoint(x: 250, y: 140)
+    let crossing = beginDrag()
+    precondition(host.dropInteraction(destination, sessionDidUpdate: crossing).operation == .move)
+    crossing.point = target
+    host.dropInteraction(destination, performDrop: crossing)
+    precondition(
+      host.actions == [.localover, .localleave, .localenter, .localover, .localdroppreviewed],
+      "crossing to another view: \(host.actions)")
+    host.actions.removeAll()
     if #available(iOS 18, *) {
       let tabs = TabBarHost(host)
       let controller = tabs.tabController!
       defer { controller.view.removeFromSuperview() }
       let tab = UITab(title: "Deck", image: nil, identifier: "deck") { _ in UIViewController() }
       controller.tabs = [tab]
+      for moved in [false, true] {
+        let returning = beginDrag()
+        if !moved {
+          precondition(
+            host.dropInteraction(destination, sessionDidUpdate: returning).operation == .move)
+        }
+        returning.point = moved ? CGPoint(x: 75, y: 565) : target
+        precondition(
+          tabs.tabBarController(controller, tab: tab, operationForAcceptingItemsFrom: returning)
+            == .move)
+        host.actions.removeAll()
+        returning.point = target
+        host.dropInteraction(destination, performDrop: returning)
+        let expected: [SceneNativeEvent] =
+          moved ? [.localleave, .localenter, .localover, .localdroppreviewed] : [.localleave]
+        precondition(host.actions == expected, "from a tab, moved=\(moved): \(host.actions)")
+        host.actions.removeAll()
+      }
       let drag = beginDrag()
       func operation() -> UIDropOperation {
         tabs.tabBarController(controller, tab: tab, operationForAcceptingItemsFrom: drag)
@@ -766,6 +798,8 @@ enum Probe {
       precondition(host.actions == [.localover, .localleave])
       host.actions.removeAll()
     }
+    second.removeFromSuperview()
+    host.views[10] = nil
     enum Refusal { case update, exit, end, release }
     for event in [Refusal.update, .exit, .end, .release] {
       let drag = beginDrag()
