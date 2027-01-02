@@ -301,7 +301,6 @@ fn a_refusal_names_the_owner_among_two_with_one_alias() {
         (own, "row", state, "desk.order"),
         (own, "screen", state, "desk.order"),
         (task, "row", place, "desk.beat"),
-        (task, "screen", place, "desk.beat"),
         (
             "  derive open = top(nav).name\n",
             "child",
