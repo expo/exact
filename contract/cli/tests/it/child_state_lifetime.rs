@@ -4,6 +4,7 @@
 mod constant_conditions;
 mod keyed;
 mod mutations;
+mod own_calls;
 mod request_inputs;
 
 use crate::exact_runner::Kernel;

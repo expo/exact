@@ -166,15 +166,21 @@ component Card(id: number):
     }
 }
 
-/// What the element with the test ID `status` shows.
 fn status(r: &mut exact_core_engine::CoreEngine) -> String {
+    shown(r, "status")
+}
+
+/// What the element with this test ID shows.
+pub(super) fn shown(r: &mut exact_core_engine::CoreEngine, test_id: &str) -> String {
     use exact_engine_api::{Answered, Engine, Question};
-    let test_id = "status".into();
-    let Answered::Node(Some(node)) = r.sync(Question::Find { test_id }).unwrap() else {
-        panic!("missing status")
+    let find = Question::Find {
+        test_id: test_id.into(),
+    };
+    let Answered::Node(Some(node)) = r.sync(find).unwrap() else {
+        panic!("missing {test_id}")
     };
     let Answered::Texts(words) = r.sync(Question::Text { node }).unwrap() else {
-        panic!("missing status")
+        panic!("missing {test_id}")
     };
     words.join("")
 }

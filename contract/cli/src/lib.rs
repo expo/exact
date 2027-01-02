@@ -297,6 +297,10 @@ impl contract_syntax::inline::Refusal for CompileError {
     fn names(&self, id: &str) -> bool {
         self.id == id
     }
+
+    fn places(&self, id: &str, at: &mut Vec<Span>) {
+        at.extend(self.names(id).then_some(self.span));
+    }
 }
 impl CompileError {
     /// A warning (LLP 1116 D6): lowering's non-fatal diagnostic, which fails

@@ -545,6 +545,8 @@ fn prepare_use<'a>(
     };
     let owner = ctx.owner();
     let instance = ctx.instances.len() as u32;
+    ctx.sites_of_calls.resize(instance as usize, Owner::Root);
+    ctx.sites_of_calls.push(owner);
     if unknown {
         ctx.bodies.insert(instance);
     }
@@ -1234,11 +1236,16 @@ fn prepare_use<'a>(
             (state_owner, request_owner),
             ctx,
         )?;
-        ctx.requests.extend(
-            owned
-                .values()
-                .map(|r| (r.clone(), (request_owner, instance))),
-        );
+        // A read in a keyed call has the row of that call, also under a condition inside it.
+        let keyed = ctx.request_row(c).is_some().then(|| ctx.keyed_arm());
+        let reader = keyed.flatten().map_or(request_owner, |at| ctx.arms[at]);
+        ctx.requests.extend(owned.iter().map(|(name, r)| {
+            let sent = c.mutations.iter().any(|m| m.name == *name);
+            (
+                r.clone(),
+                (if sent { request_owner } else { reader }, instance),
+            )
+        }));
     }
     let mut child = Subst::new(members, records)
         .with_value_only(&value_names)

@@ -3,7 +3,8 @@ use super::{refusal, CompileError};
 use contract_syntax::{Expr, File, Node};
 
 pub(super) fn check(file: &File, families: &[String]) -> Result<(), Vec<CompileError>> {
-    let (expanded, _) = contract_syntax::inline::expand_checked_for_verification(file);
+    let expand = contract_syntax::inline::expand_checked_for_verification;
+    let (expanded, _) = contract_syntax::inline::expand_with_keys(file, expand);
     if let Some(excess) = file.excess() {
         return Err(vec![crate::budget::refusal(excess)]);
     }
