@@ -27,7 +27,7 @@ pub(crate) fn row(plan: &Plan, root: usize) -> Option<String> {
     let id = op.args[0] as usize;
     plan.str(plan.slots[id].name)
         .starts_with("#window:")
-        .then(|| format!(",local:localWindows[{id}]"))
+        .then(|| format!(",collection:localWindows[{id}]"))
 }
 
 fn index(plan: &Plan, id: &str) -> Result<usize, String> {
@@ -133,12 +133,12 @@ pub(crate) fn windows(plan: &Plan, script: &mut String) -> Result<(), String> {
     }
     script.after(
         "const onScroll=event=>{",
-        "if(row.local)localScroll(row.local,node,pitch);",
+        "if(row.collection)localScroll(row.collection,node,pitch);",
     )?;
     script.before(
         "if(state.next===rows)return;",
-        r#"if(row.local){
-        const {start=0,total=0}=row.local;
+        r#"if(row.collection){
+        const {start=0,total=0}=row.collection;
         state.rail.style.minHeight=total*pitch+'px';
         state.offsetAt=i=>(start+i)*pitch;
         state.rowAt=y=>Math.max(0,Math.floor(y/pitch)-start);
