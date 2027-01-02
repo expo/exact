@@ -6,6 +6,8 @@ import UIKit
   }
 }
 
+@inline(__always) private func syncRouteRows(_: some UIView) {}
+
 @inline(__always) private func finishSheetSelection(
   _: some UIView, blocked: @autoclosure () -> Bool
 ) {}
@@ -285,6 +287,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     for visit in Array(controllers.keys) where !liveVisits.contains(visit) {
       controllers.removeValue(forKey: visit)
     }
+    syncRouteRows(self)
   }
   func hostViewController(for view: UIView? = nil) -> UIViewController? {
     sequence(first: (view ?? self) as UIResponder, next: \.next).first { $0 is UIViewController }
@@ -598,6 +601,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
     // A displacement retries the presentation before calling onSettled.
     guard retired else { return }
+    syncRouteRows(self)
     guard modals.needsEntryReconcile else { return presentWaitingModals() }
     modals.needsEntryReconcile = false
     reconcileEntriesWithoutAnimation()

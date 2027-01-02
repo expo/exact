@@ -89,6 +89,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
         VIEW,
         &[
             "detachPointer(view)",
+            "resetRouteRow(host, view)",
             "resetRecycledVideo(host, view)",
             "resetRecycledNativeView(host, view)",
             "resetRecycledReader(host, view)",

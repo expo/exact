@@ -23,6 +23,12 @@ impl SwiftHooks {
         dynamic: bool,
         sources: &mut Vec<PathBuf>,
     ) {
+        sources.swift(
+            self.window_host
+                && self.hrefs
+                && (dynamic || selection::has_node(plan, exact_schema::NodeType::List)),
+            "list-placement/RouteRow",
+        );
         self.pinned_headers = self.appearance && (dynamic || selection::pinned_headers(plan));
         self.grouped_rows =
             self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
