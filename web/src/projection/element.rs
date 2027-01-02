@@ -234,7 +234,8 @@ pub(super) fn open(
         page.destructive_ink.include(plan, site.0 as usize);
     }
     let pressable = node.node_type == NodeType::Pressable && tag == "button";
-    interactive &= node.props.bool(PropId::Inert) != Some(true);
+    // An open modal can take input even when an ancestor is inert.
+    interactive = (interactive || tag == "dialog") && node.props.bool(PropId::Inert) != Some(true);
     let enabled = interactive
         && node.props.bool(PropId::Disabled) != Some(true)
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
@@ -1060,6 +1061,13 @@ pub(super) fn request_inputs(
             NodeType::from_wire(node.node_type),
             Some(NodeType::TextInput | NodeType::Control)
         );
+        if node.node_type == NodeType::Video as u8
+            || props::direct(plan, site, PropId::SemanticTag) == Some("summary")
+        {
+            if let Ok((tag, _)) = nodes::plan_element(plan, &node) {
+                page.cold.module_controls.include(tag.as_bytes());
+            }
+        }
         if !field && !crate::active::events::handles(plan, &node, exact_plan::EventKind::Press) {
             continue;
         }
@@ -1191,6 +1199,11 @@ fn early_controls(
         && crate::control::large_presses::presses(plan)
             .kept
             .contains(&site);
+    page.cold.invokes |= records_press
+        && !census.split_regions
+        && census.literal_window.is_none()
+        && (queued || !crate::control::admission::outside(plan))
+        && crate::control::native::invoker(plan, site, authored);
     page.cold.pressed |= queued;
     page.cold.labelled |= queued && labelled;
     page.cold.focuses |= queued && crate::control::large_presses::presses(plan).focuses;

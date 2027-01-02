@@ -671,6 +671,7 @@ pub(crate) struct Mount {
     pub(crate) embedded: bool,
     pub(crate) styled_markdown: bool,
     pub(crate) pointer_fields: String,
+    pub(crate) early_panels: bool,
 }
 
 pub(crate) fn runtime_for_plan(
@@ -724,6 +725,7 @@ pub(crate) fn runtime_for_plan(
             hover_record: hover_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
+            early_panels: mount.early_panels,
             page_events: crate::page_scroll::events(plan, false, false),
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
@@ -1140,6 +1142,12 @@ fn runtime_for(
         truncation,
         "if(row.event[1]==='Truncation'){observeCut(n,run);return;}",
     );
+    // A close listener returns here. Schedule delivery before it does, after all listeners attach.
+    out.push_if(hooks.early_panels, &hooks.early_media);
+    out.push_if(
+        hooks.early_panels,
+        "if(n._panel&&row.event[0] in n._panel)n._panel[row.event[0]]=run;",
+    );
     if kinds.contains(&EventKind::Close) {
         out.push_str("if(row.event[0]==='close'){");
         if hooks.bound_dialog {
@@ -1314,8 +1322,7 @@ fn runtime_for(
         ));
         out.push_str(ROOT_CAPTURE);
     }
-    // The attachments finish first.
-    out.push_str(&hooks.early_media);
+    out.push_if(!hooks.early_panels, &hooks.early_media);
     // The two rate setters can queue two events for one speed. Replay starts
     // at the HTML default, since the element may already reflect a later choice.
     out.push_if(
@@ -1328,11 +1335,15 @@ fn runtime_for(
     // the app. A queued toggle belongs to that opening until the next beforetoggle.
     out.push_if(
         hooks.popover_toggles,
-        "if(row.event[0]==='toggle'&&n.popover&&n.matches(':popover-open')){let initial=true;\
+        &"if(row.event[0]==='toggle'&&n.popover&&n.matches(':popover-open')){let initial=true;\
          n.addEventListener('beforetoggle',()=>initial=false,{once:true});\
          n.addEventListener('toggle',e=>{if(!initial)run(e)});\
-         queueMicrotask(()=>{if(initial&&n.matches(':popover-open'))\
-         run({target:n,oldState:'closed',newState:'open',stopPropagation(){}})});return;}",
+         queueMicrotask(()=>{if(initial/*recorded*/&&n.matches(':popover-open'))\
+         run({target:n,oldState:'closed',newState:'open',stopPropagation(){}})});return;}"
+            .replace(
+                "/*recorded*/",
+                pick(hooks.early_panels, "&&!n._panel?.toggle"),
+            ),
     );
     out.push_str("n.addEventListener(row.event[0],");
     // A short key handler stops propagation implicitly. A stopped key still

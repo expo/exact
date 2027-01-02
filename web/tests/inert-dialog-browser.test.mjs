@@ -261,7 +261,7 @@ const branches = body => ['home', 'about'].map(name => `      if top(nav).name =
 const sites = {
   split: waiting(follow, ' navigationKey=`${top(nav).id}` navigate=follow',
     branches(name => lines(45, 8, `A paragraph of ${name}, long enough for a route to get a file of its own,`)), routes),
-  // The field changes what a person types, so no part of the page records a press before its boot.
+  // Rewriting the field keeps this page outside ordered input admission.
   data: waiting(`  resource item = read(top(nav).name) when top(nav).name == "about" as shape Item else empty()
   state words = ""
   action word(value: string):
@@ -270,6 +270,57 @@ const sites = {
     + branches(name => `        text ${name === 'about' ? 'item.title' : '"Home"'}\n`),
     `${routes}type Item = {\n  title: string,\n}\nsource read(id: string) -> Item:\n  url "https://routes.example/items/{id}"\n`),
 };
+// The same actions on a page that fetches its modules at once and one that waits for input.
+const commands = source => source
+  .replace('          button "Add"', `          button "Close" testId="close" commandfor="panel" command="close"
+          button "Confirm" testId="confirm" commandfor="panel" command="close" press=add(10)
+          button "Add"`);
+sites.confirm = commands(sites.data);
+sites.inline = commands(early()).replace('      button "Ask" press=ask', '      button "Mark" press=add(100) testId="mark"')
+  .replace('text `${total} ${words}`', 'text total');
+sites.large = sites.inline.replace('      text total', '      input value=words input=word aria-label="Words"\n      text total')
+  .replace('words = value', 'words = value.trim()');
+sites.awake = commands(sites.split)
+  .replace('  action ask:', `  state closedAt = -1
+  action closed:
+    closedAt = total
+  action ask:`)
+  .replace('      text total', '      text closedAt testId="closed"\n      text total')
+  .replace('dialog id="panel"', 'dialog id="panel" close=closed');
+sites.listener = `component App:
+  state closes = 0
+  action closed:
+    closes = closes + 1
+  view:
+    column:
+      button "Open" testId="open" commandfor="panel" command="show-modal"
+      text closes testId="read"
+      dialog id="panel" close=closed aria-label="Panel":
+        button "Close" testId="close" commandfor="panel" command="close"
+${instructions}`;
+sites.modal = sites.listener
+  .replace('  action closed:', `  state toggles = ""
+  action changed(event: ToggleEvent):
+    toggles = toggles + event.newState
+  action closed:`)
+  .replace('      text closes', '      text toggles testId="changes"\n      text closes')
+  .replace('dialog id="panel"', 'dialog id="panel" popover="auto" toggle=changed');
+sites.events = sites.confirm
+  .replace('  action ask:', `  state log = ""
+  action closed:
+    log = \`\${log}!\${total}\`
+  action changed(event: ToggleEvent):
+    log = log + event.newState
+  action ask:`)
+  .replace('      button "Open"', `      text log testId="events"
+      button "Menu" testId="menu" popovertarget="options"
+      column id="options" popover="auto" toggle=changed:
+        button "Hide" testId="hide" popovertarget="options"
+      details:
+        summary "More"
+        text "Here"
+      button "Open"`)
+  .replace('dialog id="panel"', 'dialog id="panel" close=closed');
 // Every other thing a person can do, on the page and in its dialog. A person's drags reach a list, a
 // box and a target for files, and the app plays media and mounts views of its own.
 const zone = (place, indent) => `column gesture="swipe(right)" swiperight=note("swipe") testId="${place}-swipe" height=30 width=200:
@@ -616,8 +667,10 @@ for (const engine of engines) for (const mode of modes) {
 for (const engine of engines) for (const [name, door] of Object.entries(doors)) {
   test(`${engine}: a press in the dialog of a ${name} page whose script waits acts once`, async () => {
     const check = async (page, node, read, arrive, load) => {
+      if (name === 'split') await arrive();
       await node('open').click();
-      await arrive();
+      if (!await page.locator('dialog').evaluate(n => n.open)) return 'blocked';
+      if (name === 'data') await arrive();
       await press(page, node('add'));
       // This press comes from a script, so nothing refuses it. It runs last.
       await node('mark').evaluate(n => n.click());
@@ -630,6 +683,131 @@ for (const engine of engines) for (const [name, door] of Object.entries(doors)) 
     expect(text).toContain(door);
     expect(await visit(engine, text, check, '<script>', site)).toBe('101');
     expect(await visit(engine, ancestors(text), check, '<script>', site)).toBe('100');
+    const blocked = seeded(text, ',[commandfor]', '');
+    expect(await visit(engine, blocked, check, '<script>', site)).toBe('blocked');
+  }, 60000);
+}
+
+async function closePanel(page, button) {
+  await page.evaluate(() => {
+    window.closedPanel = new Promise(resolve => document.querySelector('dialog')
+      .addEventListener('close', () => resolve(true), {once: true}));
+  });
+  await press(page, button);
+  if (!await page.locator('dialog').evaluate(n => n.open)) await page.evaluate(() => closedPanel);
+}
+
+for (const engine of engines) {
+  for (const [name, door] of [['confirm', doors.data], ['awake', doors.split], ['inline', null], ['large', null]]) {
+    test(`${engine} ${name}: only the command with an action waits for the modules`, async () => {
+      const text = html[`${name} release`], site = resolve(app, name, 'release');
+      if (door) expect(text).toContain(door);
+      const check = id => async (page, node, read, arrive, load) => {
+        if (door) await arrive();
+        const open = () => page.locator('dialog').evaluate(n => n.open);
+        await page.locator('dialog').evaluate(n => {
+          window.commands = [];
+          n.addEventListener('command', e => commands.push(e.command));
+        });
+        await node('open').locator('div').click();
+        if (!await open()) return 'blocked';
+        await press(page, node('add'));
+        if (id === 'close') await closePanel(page, node(id));
+        else await press(page, node(id));
+        const before = [await open(), await read()];
+        if (door) {
+          // Scripted presses reach the recorder even behind a modal dialog.
+          await node('mark').evaluate(n => n.click());
+          load();
+          await page.waitForFunction(() => +document.querySelector('[data-testid=read]').textContent >= 100);
+        } else {
+          await arrive();
+          await node('mark').evaluate(n => n.click());
+        }
+        if (name === 'awake' && id === 'close') expect(await node('closed').textContent()).toBe('1');
+        return [...before, await open(), await read(), await page.evaluate(() => commands.join(' '))];
+      };
+      const run = (text, id) => visit(engine, text, check(id), door ? '<script>' : '<script>(()=>{', door && site);
+      expect(await run(text, 'close')).toEqual([false, '0', false, '101', 'show-modal close']);
+      expect(await run(text, 'confirm')).toEqual([true, '0', false, '111', 'show-modal close']);
+      if (door) {
+        const except = text.match(/\[commandfor\]:not\(\[data-k=n\d+\]\)/)[0];
+        // The document with a close listener also records presses before its loader arrives.
+        const bare = name === 'awake' ? seeded(text, 'r.onclick=e=>', 'r.ignored=e=>') : text;
+        expect(await run(seeded(bare, except, '[commandfor]'), 'confirm')).toEqual([false, '0', false, '101', 'show-modal close']);
+      } else {
+        const immediate = seeded(text, 'e.preventDefault();e._invoke=', 'e._invoke=');
+        expect(await run(immediate, 'confirm')).toEqual([false, '0', false, '111', 'show-modal close close']);
+      }
+    }, 60000);
+  }
+
+  test(`${engine}: the only listener adopts an open dialog and hears each close once`, async () => {
+    const check = async (page, node, read, arrive) => {
+      await node('open').click();
+      await closePanel(page, node('close'));
+      await node('open').click();
+      await arrive();
+      const current = [await read(), await page.locator('dialog').evaluate(n => n.open)];
+      await closePanel(page, node('close'));
+      return [...current, await read()];
+    };
+    const text = html['listener release'];
+    expect(await visit(engine, text, check, '<script>(()=>{')).toEqual(['1', true, '2']);
+    expect(await visit(engine, seeded(text, 'type of ["close"]', 'type of []'), check, '<script>(()=>{')).toEqual(['0', true, '1']);
+  }, 60000);
+
+  test(`${engine}: dialog toggle state agrees with the browser across startup`, async () => {
+    const check = async (page, node, read, arrive) => {
+      await page.evaluate(() => {
+        window.opened = new Promise(resolve => document.querySelector('dialog')
+          .addEventListener('toggle', e => resolve(e.newState), {once: true}));
+      });
+      await node('open').click();
+      expect(await page.evaluate(() => opened)).toBe('open');
+      await arrive();
+      const current = [await node('changes').textContent(), await page.locator('dialog').evaluate(n => n.open)];
+      await closePanel(page, node('close'));
+      await page.waitForFunction(() => document.querySelector('[data-testid=changes]').textContent.endsWith('closed'));
+      return [...current, await node('changes').textContent(), await read()];
+    };
+    const text = html['modal release'];
+    expect(await visit(engine, text, check, '<script>(()=>{')).toEqual(['open', true, 'openclosed', '1']);
+    expect(await visit(engine, seeded(text, '["close", "toggle"]', '["close"]'), check, '<script>(()=>{'))
+      .toEqual(['', true, 'closed', '1']);
+  }, 60000);
+
+  test(`${engine}: a menu and a dialog tell the app about changes before startup`, async () => {
+    const site = resolve(app, 'events', 'release');
+    const check = async (page, node, read, arrive, load) => {
+      await arrive();
+      await page.locator('summary').click();
+      expect(await page.locator('details').evaluate(n => n.open)).toBe(true);
+      const toggle = async id => {
+        await page.evaluate(() => {
+          window.changed = new Promise(resolve => document.querySelector('[popover]')
+            .addEventListener('toggle', e => resolve(e.newState), {once: true}));
+        });
+        await node(id).click();
+        if (await page.locator('[popover]').evaluate(n => n.matches(':popover-open')) !== (id === 'menu')) return 'blocked';
+        return page.evaluate(() => changed);
+      };
+      if (await toggle('menu') !== 'open') return 'blocked';
+      expect(await toggle('hide')).toBe('closed');
+      await node('open').click();
+      await press(page, node('add'));
+      await closePanel(page, node('close'));
+      await node('mark').click();
+      load();
+      await page.waitForFunction(() => +document.querySelector('[data-testid=read]').textContent >= 100);
+      return [await read(), await node('events').textContent()];
+    };
+    const run = text => visit(engine, text, check, '<script>', site);
+    const text = html['events release'];
+    expect(await run(text)).toEqual(['101', 'openclosed!1']);
+    expect(await run(seeded(text, '[popovertarget]', '[absent]'))).toBe('blocked');
+    expect(await run(seeded(text, 'r._boot?.(send)||', ''))).toEqual(['101', 'openclosed!0']);
+    expect(await run(seeded(text, '["close", "toggle"]', '[]'))).toEqual(['101', '']);
   }, 60000);
 }
 

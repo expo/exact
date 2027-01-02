@@ -231,11 +231,12 @@ pub(crate) fn read_authored(authored: impl FnOnce() -> Option<String>, script: &
     script
 }
 
-pub(crate) fn mount(plan: &Plan) -> crate::events::Mount {
+pub(crate) fn mount(plan: &Plan, cold: crate::control::ColdControls) -> crate::events::Mount {
     let options = &plan.facts.route_options;
     let fields = crate::events::optional_fields(plan, "PointerEvent");
     crate::events::Mount {
         hosted: options.hosted,
+        early_panels: cold.early.panels,
         embedded: options.embedded,
         styled_markdown: plan.facts.replies.styled_markdown(),
         pointer_fields: read_authored(|| authored(plan), &fields),

@@ -119,7 +119,14 @@ return verifiedRegion(path,i);}};"
     let boot_src = format!("export default function(r,verifiedRegion,initUrl){{{boot_body}}}");
     let boot_path = regions::chunk(files, boot_src);
     let boot_integrity = BTreeMap::from([(format!("/{boot_path}"), regions::sri_of(&boot_path))]);
-    let door = plan.facts.wake_door.get_or_init(|| build_wake_door(plan));
+    let commands = crate::control::native::Commands::new(plan, &patched[..script_start], false);
+    let door = if commands.selector.is_empty() {
+        plan.facts
+            .wake_door
+            .get_or_init(|| build_wake_door(plan, CLOSED_OR_LINK))
+    } else {
+        &build_wake_door(plan, &commands.except(CLOSED_OR_LINK))
+    };
     let door = match modal {
         true => &door.replacen(SUBMIT, &format!("{SUBMIT}{}", hold_escape("go();")), 1),
         false => door,
@@ -134,7 +141,8 @@ return verifiedRegion(path,i);}};"
         })
         .and_then(|(a, b)| Some((a, b.split_once("</script>")?.1)))
         .unwrap_or((prefix, ""));
-    let kept = crate::route_scroll::path_sites(plan);
+    let mut kept = crate::route_scroll::path_sites(plan);
+    kept.extend(commands.marked);
     push_stripped_cold_data_k(before, &kept, &mut out);
     push_stripped_cold_data_k(after, &kept, &mut out);
     out.push_str(door);
@@ -210,7 +218,7 @@ n?.formMethod||n?.form?.matches?.(f)||c(f),on=(t,k,f)=>t.addEventListener(k,e=>o
 /// Restore edits before the actions that read them. An event still on its way to a field
 /// needs no replay. A cancelled click needs the browser to run the button's command too.
 const REPLAY: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p]!==v)n[p]=v;if(n.model!==v)for(const[t,e]of k)e.eventPhase||ev(n,t);}\
-for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||/*closed*/)continue;\
+/*detach*/for(const[k,t,e]of q.splice(0)){/*panel*/if(!r.contains(t)||/*closed*/)continue;\
 /*deliver*/}";
 
 /// Whether the page that `markup` shows is a modal, so Escape has something to do on it.
@@ -232,6 +240,16 @@ pub(crate) fn hold_escape(start: &str) -> String {
     ))
 }
 
+/// A close after a held press belongs in that queue. Earlier closes are already
+/// in the document's own log when this script starts.
+pub(crate) fn hears_close(plan: &Plan) -> bool {
+    plan.view_handlers()
+        .any(|h| h.event == exact_plan::EventKind::Close)
+        && crate::control::native::panels(plan)
+}
+
+pub(crate) const HOLD_CLOSE: &str = "r._boot=send=>q.push([3,r,send]);";
+
 // Inline startup can let a click finish. Only a script that arrives later holds clicks.
 // `escape` calls the session's `routeEscape`.
 pub(crate) fn replay(plan: &Plan, held_clicks: bool, escape: &str) -> String {
@@ -249,14 +267,17 @@ pub(crate) fn replay(plan: &Plan, held_clicks: bool, escape: &str) -> String {
     } else {
         "ev(t,'submit');".into()
     };
-    let closed = Inert::for_plan(plan).closest("t", CLOSED);
+    let panel = pick(held_clicks && hears_close(plan), "if(k===3){e();continue;}");
+    let closed = Inert::for_plan(plan).held("t", CLOSED);
     REPLAY
+        .replace("/*panel*/", panel)
+        .replace("/*detach*/", pick(!panel.is_empty(), "r._boot=null;"))
         .replace("/*closed*/", &closed)
         .replace("/*deliver*/", &delivery)
 }
 
 // Waking aborts every listener here, so none needs to test whether the page is awake.
-fn build_wake_door(plan: &Plan) -> String {
+fn build_wake_door(plan: &Plan, blocked: &str) -> String {
     let script = "(()=>{const s=document.currentScript,r=s.parentElement,/*address*/s.remove();\
 async function verifiedRegion(p,i){if(!('integrity'in Request.prototype))throw Error('SRI');\
 const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\
@@ -292,7 +313,7 @@ if(u.origin!==location.origin||a?.matches('/*native-link*/'))return;/*external*/
 /*leave*/e.intercept({focusReset:'manual',scroll:/*scroll*/,async handler(){try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.reload();}}});});\
 on(nv,'currententrychange',tr);\
 }else on(self,'popstate',()=>tr({navigationType:'traverse'}));\
-/*moved*/&&go();\
+/*close*//*moved*/&&go();\
 })();";
     let script = script
         .replace("/*address*/", &crate::tx_opt::door_address(plan, true))
@@ -305,12 +326,15 @@ on(nv,'currententrychange',tr);\
                 r"/\?/.test(iu)",
             ),
         )
+        .replace(
+            "/*close*/",
+            &optional(hears_close(plan), || {
+                format!("{HOLD_CLOSE}on(r,'close',go);if(r._log?.length||r._media?.length)go();")
+            }),
+        )
         .replace("/*held*/", HELD_EDITS)
         .replace("/*listen*/", LISTEN)
-        .replace(
-            "/*closed*/",
-            &Inert::for_plan(plan).closest("t", CLOSED_OR_LINK),
-        )
+        .replace("/*closed*/", &Inert::for_plan(plan).closest("t", blocked))
         .replace("/*retry*/", regions::data_split::RETRY)
         .replace(
             "/*point*/",

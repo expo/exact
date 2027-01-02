@@ -10,6 +10,7 @@ pub(crate) fn cold_doors(
     media: &crate::media::Early,
     unread: &[u32],
     pressed: &str,
+    hold: &str,
     visit: &str,
     recorder: &str,
     active: bool,
@@ -30,6 +31,7 @@ pub(crate) fn cold_doors(
         // With only button clicks to hold, replay can check trust. There are no
         // fields whose history restoration needs the recorder's place in the tree.
         if cold.press
+            && !cold.invokes
             && root.is_none()
             && !cold.mounted
             && !cold.edits()
@@ -181,6 +183,11 @@ pub(crate) fn cold_doors(
                         "e.target.closest('[inert]')",
                         &cold.inert.blocks("e.target"),
                     )
+                    .replace(
+                        "/*control.hold*/",
+                        &format!("{}{}", pick(cold.invokes, "{"), hold),
+                    )
+                    .replace("/*control.end*/", pick(cold.invokes, "}"))
                     .replace("/*control.button*/", &button)
                     .replace("/*control.event*/", event)
                     .replace("/*control.sample*/", pick(cold.ordered(), "sample(),")),
@@ -214,6 +221,7 @@ pub(crate) fn cold_doors(
                         "/*control.focused*/",
                         pick(cold.focuses, "e.focused=document.activeElement;"),
                     )
+                    .replace("/*control.hold*/", hold)
                     .replace("/*control.pressed*/", pressed)
                     .replace(
                         "/*control.label*/",

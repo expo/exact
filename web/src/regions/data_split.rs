@@ -14,7 +14,7 @@
 //! before it runs (I8). A failed fetch refuses the presses held for it (I1). The boot fetches
 //! again by itself, and at once when the person uses the page or the browser is back online.
 use super::{below::Below, chunk, cold, data_arms::GROUP, Files};
-use crate::control::{ColdControls, Inert};
+use crate::control::{native::Commands, ColdControls, Inert};
 use crate::control_emission::{choose, optional, pick};
 use crate::projection::props::artwork::{pressed, Pressed};
 use crate::route_loading::{holding, PANES};
@@ -243,7 +243,7 @@ fn runtime(
         waits = waits,
         opens = opens,
         // The form owns the event, but its field can become disabled before replay.
-        blocked = inert.closest(
+        blocked = inert.held(
             choose(submit, "(n.localName==='form'?n.querySelector('[data-submit]')??n:n)", "n"),
             ":disabled:not(fieldset),[inert]",
         ),
@@ -363,7 +363,7 @@ pub(crate) fn tab_panel_active_expr(
 
 /// The inline boot, around the runtime's address and the document's routes, each with its
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
-/// natively; any other press is held for the activation with the values its fields held when
+/// natively. A press that needs an action waits for activation with the values its fields held when
 /// it was pressed, and a failed fetch refuses the presses held until then. Artwork can be
 /// replaced when a shared component mounts or an earlier press changes an image source.
 /// Keep its original control. An HTML element inside a drawing keeps its own press.
@@ -377,6 +377,7 @@ fn boot(
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
+    commands: &Commands,
     guarded: bool,
     texts: Option<(&str, bool)>,
 ) -> (String, String) {
@@ -399,7 +400,9 @@ fn boot(
     let open = format!(
         "{start}Promise.all([import({runtime}){imports}{load}]).then(m=>m[0].default(s,{names},d,m))"
     );
-    capture(&setup, &open, mouse, drawings, cold, markup, versioned)
+    capture(
+        &setup, &open, mouse, drawings, cold, markup, commands, versioned,
+    )
 }
 
 /// The boot asks for the texts beside the modules. The session finds the object on the root.
@@ -422,6 +425,7 @@ fn capture(
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
+    commands: &Commands,
     versioned: bool,
 ) -> (String, String) {
     let media = cold.media;
@@ -453,10 +457,18 @@ fn capture(
     // Imports wait for the answer block and the import map at the end.
     let capture = tags.click || tags.submit;
     let recorder = optional(capture, || {
+        let form = pick(tags.submit, ",form");
+        // A control inside a summary has its own default action.
+        let summary = pick(tags.summary, "e.target.closest('summary,button,input,select,textarea,label')?.matches('summary:not([data-exact-open])')||");
+        let audio = pick(tags.audio, ",audio");
+        let video = pick(tags.video, ",video");
+        let native = commands.except(&format!(
+            ":is(button,input,label{form}):not([data-k]),a[href],[inert],:disabled:not(fieldset){audio}{video}"
+        ));
         format!(
             concat!(
                 "<script>{{const s=document.currentScript,r=s.parentNode,d=r._door=e=>{{",
-                "if({closed})return;",
+                "if({summary}{closed})return;",
                 "e.preventDefault();e.stopPropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);d.go?.()}};",
                 "d.values=()=>{snapshot}{values}{end};",
                 "{take}{defer}d.held=[];{click}{submit}s.remove()}}</script>"
@@ -466,13 +478,8 @@ fn capture(
             // Activation removes a control that is not the app's, and a press held on it. Leave the press
             // to the browser, which may send a form. Each control of the app has a key.
             // The browser presses a label's control too, and that press comes here again.
-            closed = cold.inert.closest(
-                "e.target",
-                choose(tags.submit,
-                    ":is(button,input,label,form):not([data-k]),a[href],[inert],:disabled:not(fieldset)",
-                    ":is(button,input,label):not([data-k]),a[href],[inert],:disabled:not(fieldset)",
-                ),
-            ),
+            summary = summary,
+            closed = cold.inert.closest("e.target", &native),
             snapshot = pick(logged, "Object.assign("),
             end = pick(logged, ",{end:r._log.length})"),
             // The activation finds its delivery on `r._boot`, which holds the media events too.
@@ -538,6 +545,7 @@ fn shell_boot(
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
+    commands: &Commands,
     hides: bool,
     below: &Below,
     start: Option<&str>,
@@ -619,6 +627,7 @@ fn shell_boot(
         drawings,
         cold,
         markup,
+        commands,
         texts.is_some() && crate::texts::requested(plan),
     )
 }
@@ -1152,6 +1161,11 @@ pub(crate) fn split(
             let mut heads = crate::routes::requests::GUARDED_HEADS.iter();
             heads.any(|head| markup.contains(head))
         };
+        let commands = Commands::new(
+            plan,
+            std::str::from_utf8(markup).map_err(|error| error.to_string())?,
+            shell || plan.routes[index].render == exact_plan::RenderPolicy::Request,
+        );
         let (recorder, boot) = if let Some(codec) = &census.shell_codec {
             let codec = if cold.launch { LAUNCH_CODEC } else { codec };
             let start = starts.get(file.as_str()).copied().filter(|_| apart);
@@ -1168,6 +1182,7 @@ pub(crate) fn split(
                 drawings,
                 cold,
                 markup,
+                &commands,
                 guarded,
                 &below,
                 start,
@@ -1185,6 +1200,7 @@ pub(crate) fn split(
                 drawings,
                 cold,
                 markup,
+                &commands,
                 guarded,
                 object
                     .as_deref()

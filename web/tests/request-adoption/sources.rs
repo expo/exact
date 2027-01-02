@@ -307,6 +307,15 @@ pub(super) fn forms() -> String {
         input aria-label="Message" disabled=locked submit=sendName
         input aria-label="Copy" submit=copy
         input aria-label="Mixed" press=copy submit=sendName
+        if item.name != "":
+          audio controls=true
+          video controls=true
+          button "Options" popovertarget="options"
+          column id="options" popover="auto":
+            button "Dismiss" popovertarget="options" press=sendName
+          details:
+            summary "Description"
+            text item.name
         button "Snapshot" press=saveDraft
         input aria-label="Later" value=draft input=edit
         text sent testId="sent"

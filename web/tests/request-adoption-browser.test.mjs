@@ -183,6 +183,40 @@ test('a press before the next field arrives reads its initial value', () => {
   }, {session: 'shell-forms', chunk});
 }, 30000);
 
+test('native controls added by an answer work while the shell waits', () => visit(async (page, reads, resume) => {
+  // Observe whether the recorder cancelled the click, then stop any real navigation.
+  const native = await page.evaluate(() => {
+    const form = document.createElement('form');
+    form.innerHTML = '<label>Send<input type="submit"></label>';
+    document.body.append(form);
+    const probe = n => {
+      let allowed = false;
+      n.addEventListener('click', e => {
+        allowed = !e.defaultPrevented;
+        e.preventDefault();
+      }, {once: true});
+      n.click();
+      return allowed;
+    };
+    const results = ['audio', 'video', 'a[href]', 'label', 'input[type=submit]'].map(selector =>
+      probe((selector === 'label' ? form : document).querySelector(selector)));
+    form.remove();
+    return results;
+  });
+  assert.deepEqual(native, [true, true, true, true, true]);
+  await page.locator('summary').click();
+  assert.equal(await page.locator('details').evaluate(n => n.open), true);
+  const opened = () => page.locator('[popover]').evaluate(n => n.matches(':popover-open'));
+  await page.getByRole('button', {name: 'Options'}).click();
+  assert.equal(await opened(), true);
+  await page.getByRole('button', {name: 'Dismiss'}).click();
+  assert.equal(await opened(), true);
+  resume();
+  await reads('sent', 'N');
+  assert.equal(await opened(), false);
+  assert.equal(await page.locator('details').evaluate(n => n.open), true);
+}, {session: 'shell-forms'}), 30000);
+
 test('early login submits each field once even when focus moves', () => visit(async (page, reads, resume) => {
   await page.locator('form>button[hidden][type=submit]').waitFor({state: 'attached'});
   await page.getByLabel('Name', {exact: true}).press('Enter');

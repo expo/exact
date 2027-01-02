@@ -36,6 +36,13 @@ impl Inert {
         format!("({node}.closest('{others}')||{})", self.blocks(node))
     }
 
+    /// Capture already checked that the dialog was modal. Its native Close button can
+    /// run before replay. A covered route and inert parts inside the dialog still block.
+    pub(crate) fn held(self, node: &str, selector: &str) -> String {
+        self.closest(node, selector)
+            .replace("dialog:modal", "dialog")
+    }
+
     /// `script` with this rule in each `closest` whose selector names `[inert]`.
     pub(crate) fn guard(self, script: &str) -> Cow<'_, str> {
         const CALL: &str = ".closest(";

@@ -213,8 +213,9 @@ pub(super) fn hooks(
     row_hooks.pan_switch = events::pan_switch(plan);
     row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
-    let mount = crate::projection::props::idref::field::mount(plan);
+    let mount = crate::projection::props::idref::field::mount(plan, page.cold);
     row_hooks.hosted = mount.hosted;
+    row_hooks.early_panels = mount.early_panels;
     row_hooks.embedded = mount.embedded;
     row_hooks.styled_markdown = mount.styled_markdown;
     row_hooks.pointer_fields = mount.pointer_fields;

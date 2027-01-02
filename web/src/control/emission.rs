@@ -190,6 +190,7 @@ row_hooks! {
     hover_pointer: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
+    early_panels: bool = false,
     layout_pan: bool = false,
     inert: crate::control::Inert = Default::default(),
     popover_toggles: bool = false,

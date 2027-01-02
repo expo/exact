@@ -77,6 +77,7 @@ impl ColdControls {
         *self = Self {
             pressed: self.pressed,
             queued: keeps && self.pressed,
+            invokes: keeps && self.invokes,
             labelled: keeps && self.labelled,
             focuses: keeps && self.focuses,
             picked: self.picked,

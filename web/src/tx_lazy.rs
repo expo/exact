@@ -612,7 +612,9 @@ const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/
 on(r,'input',mk);on(r,'change',mk);/*escape*/";
     let modal = crate::tx_wake::opens_modal(plan, &html[..cand.script_start]);
     let escape = optional(modal, || crate::tx_wake::hold_escape(""));
-    let closed = crate::control::Inert::for_plan(plan).closest("t", crate::tx_wake::CLOSED_OR_LINK);
+    let commands = crate::control::native::Commands::new(plan, &html[..cand.script_start], false);
+    let closed = crate::control::Inert::for_plan(plan)
+        .closest("t", &commands.except(crate::tx_wake::CLOSED_OR_LINK));
     let mut door = CAPTURE
         .replace("/*press*/", cand.boot.held(&html[cand.body.clone()]))
         .replace("/*buttons*/", &buttons(cand.boot))
@@ -624,6 +626,9 @@ on(r,'input',mk);on(r,'change',mk);/*escape*/";
         )
         .replace("/*closed*/", &closed)
         .replace("/*escape*/", &escape);
+    if crate::tx_wake::hears_close(plan) {
+        door.push_str(crate::tx_wake::HOLD_CLOSE);
+    }
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
             &init["routeShape(".len()..init.len() - 1]

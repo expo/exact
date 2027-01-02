@@ -642,6 +642,7 @@ pub(crate) fn project_plan<'p>(
         &page.media,
         &page.cold_unread,
         &pressed,
+        &crate::control::native::hold(plan, page.cold),
         &visit,
         &recorder,
         active,

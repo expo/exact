@@ -372,6 +372,7 @@ fn boot_samples_only_opening_field_types() {
             Default::default(),
             cold,
             markup,
+            &Default::default(),
             false,
             None,
         );

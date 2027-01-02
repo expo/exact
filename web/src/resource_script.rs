@@ -160,7 +160,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         !plan.disabled_fieldsets().is_empty(),
         plan.popover_toggles(),
         page.cold.inert,
-        props::idref::field::mount(plan),
+        props::idref::field::mount(plan, page.cold),
     )?;
     crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut runtime)?;
     if plan

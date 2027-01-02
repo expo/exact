@@ -6,6 +6,7 @@ mod bootstrap;
 #[path = "control/facts.rs"]
 mod facts;
 mod inert;
+pub(crate) mod native;
 pub(crate) use facts::{holds_dialog, unconditional};
 #[path = "control/gesture-values.rs"]
 pub(crate) mod gesture_values;
@@ -142,36 +143,7 @@ pub(crate) struct Picks {
     pub request: bool,
 }
 
-/// Events and field values a document keeps while its route modules load.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct ModuleControls {
-    pub click: bool,
-    pub submit: bool,
-    pub input: bool,
-    pub select: bool,
-    pub textarea: bool,
-}
-
-impl ModuleControls {
-    pub fn observe(&mut self, plan: &Plan, node: &exact_plan::NodesRow) {
-        for event in plan.events(node) {
-            match event {
-                Press | Change | Input => self.click = true,
-                Submit => self.submit = true,
-                _ => {}
-            }
-        }
-    }
-
-    pub fn include(&mut self, tag: &[u8]) {
-        match tag {
-            b"input" => self.input = true,
-            b"select" => self.select = true,
-            b"textarea" => self.textarea = true,
-            _ => {}
-        }
-    }
-}
+pub(crate) use native::ModuleControls;
 
 /// What a document's recorder and drain carry. The default cuts nothing: the three facts
 /// `cut` takes are each false where the part is shipped.
@@ -180,6 +152,8 @@ pub(crate) struct ColdControls {
     pub routed: bool,
     pub fragment: bool,
     pub press: bool,
+    /// The inline recorder holds a button with both a press and a native command.
+    pub invokes: bool,
     /// A document outside admission has a button with a press.
     pub pressed: bool,
     /// That document keeps those presses for its script (`large_presses`).
@@ -377,8 +351,10 @@ impl ColdControls {
                     self.inert.closes(true)
                 ))
             });
+        let invoke = pick(self.invokes, "e._invoke?e._invoke():");
         let drain = if self.ordered() {
             include_str!("control/drain.js").replace("/*control.clear*/", &clear)
+                .replace("/*control.invoke*/", invoke)
                 .replace("/*control.staged*/", if self.single { "staged" } else { "[...staged].sort(([a],[b])=>(a===focus)-(b===focus))" })
                 .replace("/*control.declined*/", pick(self.routed, "if(refused)for(const n of readers.keys())n._declined=[n.value,n.model];"))
                 .replace("/*control.choice*/", &(pick(self.choice_reader, "if(e===0){jobs.set(entry,()=>{if(!refused)replayChoice(n,entry[2]);});continue;}").to_owned()
@@ -388,7 +364,7 @@ impl ColdControls {
             let choice = pick(self.choice_reader, "if(e===0){replayChoice(n,p);continue;}");
             let refuse = self.logged("if(refused)for(const [,e] of log)if(e.call)e(refused);");
             let send = self.logged("if(e.call){e();continue;}");
-            format!("function drain(refused){{const log=r._log||[];{clear}{refuse}if(!refused)for(const {item} of log){{{send}{choice}if(e instanceof Event&&e.isTrusted)acts.get(n)?.call(n,e);}}acts=null;}}")
+            format!("function drain(refused){{const log=r._log||[];{clear}{refuse}if(!refused)for(const {item} of log){{{send}{choice}if(e instanceof Event&&e.isTrusted){invoke}acts.get(n)?.call(n,e);}}acts=null;}}")
         };
         // Restoration can change a field without firing input after the last recorded event.
         let handoff = if self.routed && (self.reader || self.choice_reader) {

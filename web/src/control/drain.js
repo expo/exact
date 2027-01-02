@@ -21,7 +21,7 @@ function drain(refused){
       if(row)queueEdit(n,row,entry);
     }else if(e instanceof Event&&e.isTrusted){
       const action=acts.get(n);
-      if(action)jobs.set(entry,()=>{if(!refused)action.call(n,e);});
+      if(action)jobs.set(entry,()=>{if(!refused)/*control.invoke*/action.call(n,e);});
     }
   }
   if(readers.get(focus)?.last)focus._replay=true;

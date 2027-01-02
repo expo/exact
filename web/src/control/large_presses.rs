@@ -500,8 +500,8 @@ pub(crate) fn forget(cold: ColdControls) -> &'static str {
 /// changes. The number in a key (`k`) names the place in the source. After a press has run, a
 /// button in a loop or a condition can stand for something else or be gone, so its press counts
 /// only if it is the first. A press that uses the route counts only on the visit that the document
-/// showed. The browser has already run a button's own command, so this calls the action and does
-/// not click again. A person who has moved the focus since a press keeps it. A button need not take
+/// showed. Only a button whose command the recorder cancelled needs another click.
+/// A person who has moved the focus since a press keeps it. A button need not take
 /// the focus itself, for example one with `retainFocus`, so the recorder notes where it was.
 pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     let media = cold.logged("if(e.call){e(refused);continue;}");
@@ -531,14 +531,17 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
             ),
         )
     };
-    let (aim, run) = pick(
-        presses.focuses,
-        (
-            ",aim=focusById,own=document.activeElement",
-            "focusById=own===e.focused||own===document.body||n.contains(own)?aim:()=>{};try{n.onclick(e);}finally{focusById=aim;}",
-        ),
+    let aim = pick(presses.focuses, ",aim=focusById,own=document.activeElement");
+    let click = choose(
+        cold.invokes,
+        "e._invoke?e._invoke():n.onclick(e);",
+        "n.onclick(e);",
     );
-    let run = if run.is_empty() { "n.onclick(e);" } else { run };
+    let run = if presses.focuses {
+        format!("focusById=own===e.focused||own===document.body||n.contains(own)?aim:()=>{{}};try{{{click}}}finally{{focusById=aim;}}")
+    } else {
+        click.to_owned()
+    };
     // The change of an earlier press waits for the slide's capture. A live press ends that too.
     let slide = plan.facts.route_options.slide;
     let settle = pick(slide, "slideFlush();");
@@ -547,7 +550,7 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     let button = choose(cold.labelled, ":is(button:enabled,label)", "button:enabled");
     let open = match cold.inert {
         Inert::Ancestors => format!("n.matches('{button}:not([inert],[inert] *)')"),
-        inert => format!("n.matches('{button}')&&!{}", inert.blocks("n")),
+        inert => format!("n.matches('{button}')&&!{}", inert.held("n", "[inert]")),
     };
     let (declared, ran) = pick(held, ("let ran;", "ran=1;"));
     let (rest, batch, deliver, last) = pick(

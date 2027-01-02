@@ -4,7 +4,7 @@ use crate::control_emission::{choose, optional, pick};
 use crate::events::{Carried, Lowered, Template};
 use crate::{
     census::Census,
-    control::ColdControls,
+    control::{native::panels, ColdControls},
     expr::{lower, Scope},
     plan::{first_prop, Plan},
     projection::props,
@@ -320,6 +320,7 @@ pub(crate) struct Needs {
     /// One of the files of a player can change.
     listed: bool,
     pub(crate) recorded: Recorded,
+    pub(crate) panels: bool,
 }
 
 #[derive(
@@ -370,6 +371,17 @@ fn seeks(plan: &Plan, node: &NodesRow) -> bool {
 /// whether the person did later, also where no action hears that.
 fn kinds(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {
     let mut kinds = crate::active::events::media(plan, node);
+    for event in plan.events(node) {
+        match event {
+            EventKind::Close if panels(plan) => kinds.push("close"),
+            EventKind::Toggle
+                if first_prop(plan, node, PropId::Popover).is_some() && panels(plan) =>
+            {
+                kinds.push("toggle")
+            }
+            _ => {}
+        }
+    }
     kinds.extend(seeks(plan, node).then_some("seeking"));
     kinds
 }
@@ -474,6 +486,12 @@ impl ColdControls {
         self.media_log = self.media || census.shared_log.is_some();
         self.choice_reader |= census.shared_log.unwrap_or_default();
         self.early = pick(self.media, early.needs);
+        self.early.panels = (early.kinds.contains("close") || early.kinds.contains("toggle"))
+            || self.shared
+                && plan
+                    .view_handlers()
+                    .any(|h| matches!(h.event, EventKind::Close | EventKind::Toggle))
+                && panels(plan);
         self.frames = early.frames;
     }
 
@@ -573,25 +591,42 @@ impl ColdControls {
         };
         let sample = pick(self.edits(), "log.sample();");
         let push = pick(module, HELD).to_owned() + "log.push([n,send]);";
+        let log = choose(self.actions(), "_log", "_media");
+        // Only the app missed these events. Dispatching a second DOM event would
+        // tell every other listener twice. Keep the browser's original event.
+        let panels = ["close", "toggle"]
+            .into_iter()
+            .filter(|kind| types.remove(kind))
+            .collect::<Vec<_>>();
+        let panel = optional(!panels.is_empty(), || {
+            format!("for(const type of {panels:?})r.addEventListener(type,e=>{{const n=e.target,log=r.{log};\
+                if(!log||(type==='toggle'?!n.popover:n.open))return;\
+                const p=n._panel??={{}},send=refused=>{{if(!refused)p[type]?.(e)}};p[type]=null;\
+                {sample}r._boot?.(send)||log.push([n,send]);}},true);")
+        });
+        if types.is_empty() {
+            return panel;
+        }
         let source = include_str!("control/early-media.js");
         // The part for a changed address contains the one for several files.
         let source = crate::routes::select_template(source, "control.listed", early.listed);
-        crate::routes::select_template(&source, "control.sources", early.sources)
-            .replace("/*control.types*/", &format!("{:?}", Vec::from_iter(types)))
-            .replace("/*control.log*/", choose(self.actions(), "_log", "_media"))
-            .replace("/*control.read*/", &read)
-            .replace("/*control.values*/", &values)
-            .replace("/*control.load*/", load)
-            .replace("/*control.choice*/", &choice)
-            .replace("/*control.chosen*/", chosen)
-            .replace("/*control.undone*/", &undone)
-            .replace("/*control.hold*/", hold)
-            .replace(
-                "/*control.free*/",
-                pick(!hold.is_empty(), "n._early=undefined;"),
-            )
-            .replace("/*control.sample*/", sample)
-            .replace("/*control.push*/", &push)
+        panel
+            + &crate::routes::select_template(&source, "control.sources", early.sources)
+                .replace("/*control.types*/", &format!("{:?}", Vec::from_iter(types)))
+                .replace("/*control.log*/", log)
+                .replace("/*control.read*/", &read)
+                .replace("/*control.values*/", &values)
+                .replace("/*control.load*/", load)
+                .replace("/*control.choice*/", &choice)
+                .replace("/*control.chosen*/", chosen)
+                .replace("/*control.undone*/", &undone)
+                .replace("/*control.hold*/", hold)
+                .replace(
+                    "/*control.free*/",
+                    pick(!hold.is_empty(), "n._early=undefined;"),
+                )
+                .replace("/*control.sample*/", sample)
+                .replace("/*control.push*/", &push)
     }
 }
 

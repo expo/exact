@@ -511,8 +511,9 @@ impl Active {
         {
             js.extend(crate::press_keys::held(plan, false));
         }
-        let single = first
-            .filter(|_| !multiple && cold.press && !cold.reader && !cold.submit && !cold.media);
+        let single = first.filter(|_| {
+            !multiple && cold.press && !cold.invokes && !cold.reader && !cold.submit && !cold.media
+        });
         if single.is_none() {
             js.push_str(&cold.replay(plan));
         }
@@ -576,7 +577,7 @@ impl Active {
                 !plan.disabled_fieldsets().is_empty(),
                 plan.popover_toggles(),
                 cold.inert,
-                crate::projection::props::idref::field::mount(plan),
+                crate::projection::props::idref::field::mount(plan, cold),
             ));
         }
         const TEXT_WRITER: &str = "function text(n,v){if(n.data!==v)n.data=v}";
