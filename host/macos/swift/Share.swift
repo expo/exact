@@ -113,12 +113,22 @@ import AppKit
       if !request.title.isEmpty { image.accessibilityDescription = request.title }
       return image
     }
-    for id in request.pictures {
-      guard let image = picture(id) else { return false }
-      items.append(image)
-    }
     let preview = request.preview.node.flatMap(picture)
     guard request.preview.node == nil || preview != nil else { return false }
+    for (index, id) in request.pictures.enumerated() {
+      guard let image = picture(id) else { return false }
+      if request.title.isEmpty {
+        items.append(image)
+      } else {
+        guard let pixels = image.representations.first as? NSBitmapImageRep,
+          let data = pixels.representation(using: .png, properties: [:])
+        else { return false }
+        items.append(
+          NSPreviewRepresentingActivityItem(
+            item: request.png(data, index: index), title: request.title, image: preview ?? image,
+            icon: nil))
+      }
+    }
     let retire: (@MainActor () -> Void)?
     do {
       retire = try request.files.insert(into: &items, pictures: request.pictures.count, mac: true) {
@@ -128,10 +138,11 @@ import AppKit
       return false
     }
     guard !items.isEmpty else { return false }
-    if let image = preview {
+    if preview != nil || !request.title.isEmpty {
       let title = request.title.isEmpty ? nil : request.title
       items = items.map {
-        NSPreviewRepresentingActivityItem(item: $0, title: title, image: image, icon: nil)
+        $0 as? NSPreviewRepresentingActivityItem
+          ?? NSPreviewRepresentingActivityItem(item: $0, title: title, image: preview, icon: nil)
       }
     }
     // Capturing a picture can run layout. Choose the anchor after the last capture.

@@ -169,6 +169,7 @@ fn numeric_windows_index_unread_keys_and_keep_duplicate_ordinals() {
 const node={},state={keys:new Map(),slots:new Map(),rail:{style:{}},queue(){}};
 windowLists.set(node,state);
 let changes,reads=0;
+state.observer={};
 state.markKeys=indices=>{changes=indices};
 const key=v=>{reads++;return v},row=(item,id,site)=>[{text:id+'/'+site[1]}];
 function show(list,label='a'){
@@ -189,6 +190,11 @@ if(changes.join()!=='2'||state.keys.get(id)!==1)throw Error('lost sparse prefix'
 const repeated=show([-10,-9,-8,-9]);
 if(state.keys.get(repeated[3].key)!==3||repeated[3].key===id)throw Error('late duplicate');
 if(reads!==12)throw Error('repeated key evaluation');
+const gap=show([1,2,8,3,0]);
+for(let i=0;i<gap.length;i++)if(state.keys.get(gap[i].key)!==i)throw Error('gap lookup');
+if(state.keys.findItem(4)!==undefined)throw Error('invented key');
+const duplicate=show([1,2,8,3,1]);
+if(duplicate._same.index||duplicate[0].key===duplicate[4].key)throw Error('duplicate across gap');
 const edge=Number.MAX_SAFE_INTEGER;
 const large=show([edge-1,edge,edge+1]);
 if(state.keys.get(large[2].key)!==2||large._same.index)throw Error('unsafe key');
@@ -216,6 +222,101 @@ if(state.keys.get(id)!==1||state.keys.has(mixed[1].key))throw Error('stale dupli
             "const r={{addEventListener(){{}}}},qualified={qualified};{runtime}{check}"
         ));
     }
+}
+
+#[test]
+fn fixed_windows_check_mounted_keys_and_rebind_the_live_text() {
+    let runtime = super::super::runtime(
+        false,
+        (false, false),
+        false,
+        Selection {
+            element: true,
+            proven: true,
+            lazy: true,
+            recycle: true,
+            pins: true,
+            ..Selection::default()
+        },
+        false,
+        Default::default(),
+        false,
+        (false, false),
+        (false, false, false, false),
+    )
+    .unwrap();
+    let check = r#"
+const node={},state={keys:new Map(),slots:new Map(),rail:{style:{}},queue(){}};
+windowLists.set(node,state);
+function show(data){
+  const rows=windowEach(data,v=>v,()=>[],[''],'n1',2,1);
+  windowRows(node,{windowPitch:24,children:rows});
+  return rows;
+}
+const first=show([0,1,2,3,4]);
+function mount(i){
+  const slot={dataset:{},firstElementChild:{_row:first[i]},remove(){this.removed=true}};
+  state.slots.set(i,slot);
+  return slot;
+}
+const slot=mount(2),a=mount(0),b=mount(4);
+first._same.index.idAt=()=>{throw Error('rescanned the old index')};
+show([1,0,2,4,3,5]);
+if(slot.dataset.k!=='w:'+first[2].key||state.rail.style.height!=='144px')throw Error('missing key or extent');
+if(a.removed||b.removed||slot.removed)throw Error('lost a mounted key');
+show([1,0,3,4]);
+if(!slot.removed||state.slots.size!==2||state.keys.has(first[2].key))throw Error('stale slot');
+show([1,3]);
+if(!a.removed||!b.removed||state.slots.size)throw Error('missed removals');
+
+const last=8499991.5;
+const offset=windowSlotStyle(last).split(';').reduce((px,field)=>{
+  const [name,value]=field.split(':');
+  return px+(name.endsWith('top')?Math.fround(parseFloat(value)):0);
+},0);
+if(offset!==last)throw Error('lost fractional placement');
+
+const detached={data:'old'},live={nodeType:3,data:'outside'};
+const label={dataset:{},getAttributeNames:()=>[],firstChild:live,_text:detached};
+windowReuse(label,{key:'next',attrs:{},text:'fresh'});
+if(live.data!=='fresh'||label._text!==live||detached.data!=='old')throw Error('wrote detached text');
+const child={localName:'span',getAttributeNames:()=>[],dataset:{},nodeType:1};
+live.nextSibling=child;
+live.remove=()=>{label.firstChild=child};
+label.childNodes=[live,child];
+label.children=[child];
+windowReuse(label,{key:'next',attrs:{},children:[{key:'name',tag:'span',attrs:{},text:'new'}]});
+if(label.firstChild!==child||child.textContent!=='new')throw Error('lost live element');
+
+const listeners={};
+function addEventListener(name,fn){listeners[name]=fn}
+const rail={addEventListener},held=windowPresses(rail);
+a.parentElement=b.parentElement=rail;
+listeners.pointerdown({pointerId:1,target:{parentElement:a}});
+listeners.pointerdown({pointerId:2,target:b});
+if(!held(a)||!held(b)||held(slot))throw Error('recycled a press');
+listeners.pointercancel({pointerId:2});
+if(!held(a)||held(b))throw Error('cancelled the wrong press');
+listeners.pointerup({pointerId:1});
+if(held(a))throw Error('kept a released row');
+
+const text={nodeType:3,length:8,isConnected:true};
+rail.contains=n=>n===text;
+let saved;
+const selection={anchorNode:text,focusNode:text,anchorOffset:6,focusOffset:1,
+  setBaseAndExtent(...range){saved=range}};
+const restore=windowSelection(rail,selection);
+selection.anchorNode=selection.focusNode=rail;
+restore();
+if(saved[0]!==text||saved[2]!==text||saved[1]!==6||saved[3]!==1)throw Error('lost selection direction');
+text.isConnected=false;
+saved=null;
+restore();
+if(saved)throw Error('restored deleted text');
+"#;
+    crate::tests::run_js(&format!(
+        "const r={{addEventListener(){{}}}};function patch(){{}}{runtime}{check}"
+    ));
 }
 
 #[test]
@@ -329,7 +430,16 @@ const old=build('old'),updated=build('new');
 if(Object.hasOwn(updated,0))throw Error('built an unread row on a cache hit');
 if(keys!==2||updated[1].key!=='n1r2:3:1'||updated._same!==old._same)throw Error('rebuilt keys');
 if(windowResolve(null,updated[1]).text!=='3/1/new'||windowResolve(null,old[1]).text!=='3/1/old')throw Error('stale indexed site');
+if(Object.hasOwn(updated[1]._w.src,0))throw Error('retained an unread index pair');
+if(updated[1]._w.src[1]!==old[1]._w.src[1])throw Error('recreated an index pair');
 if(updated.at(-1)!==updated[1]||updated[2]||Object.hasOwn(updated,0))throw Error('wrong window bounds');
+const dense=[4,5],view=label=>windowEach(dense,key,row,['',label],'n1',2,1);
+const a=view('first'),b=view('second'),saved=a[1].key;
+windowResolve(null,a[1]);
+windowClearStub(a[1]);
+if(Object.hasOwn(a,1)||Object.hasOwn(a._same.pairs,1))throw Error('kept a row after eviction');
+if(a[1].key!==saved||windowResolve(null,a[1]).text!=='5/1/first'||
+   windowResolve(null,b[1]).text!=='5/1/second'||keys!==4)throw Error('wrong remount');
 keys=0;
 const first=commit(draft([0,1,2]),3);
 const unchanged={chain,version,previous:null,length:first.length,at(){throw Error('same version read')}};

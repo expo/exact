@@ -1163,11 +1163,8 @@ pub(super) fn item_widths(
             ..IntrinsicInput::new(HeightKnown::First)
         };
         let child = ctx.cold_child(node);
-        let sizes = cold.try_widths(s.display, input, enough, &child, 0, budget)?;
-        return Some(if widest {
-            MinMaxSizes::fixed(sizes.max_content)
-        } else {
-            sizes
+        return cold.kept_widths(node, enough, widest, |cold| {
+            cold.try_widths(s.display, input, enough, &child, 0, budget)
         });
     } else if s.leaf_sizing.is_replaced() {
         let src = tree.leaf_source(node).flatten()?;

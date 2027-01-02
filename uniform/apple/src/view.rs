@@ -667,12 +667,13 @@ impl View {
     /// Applies a revision of the scene. Fails when it is not based on the scene that is held, and
     /// then takes only a whole one.
     pub fn apply(&mut self, revision: &Revision) -> Result<(), String> {
-        self.letters(revision, true);
         // The first page need not wait for this.
         if revision.header.whole == 0 {
             self.system.learn();
         }
-        self.take(revision)
+        self.take(revision)?;
+        self.letters(revision, true);
+        Ok(())
     }
 
     fn take(&mut self, revision: &Revision) -> Result<(), String> {
@@ -799,16 +800,18 @@ impl View {
             return can_ask;
         };
         for row in &revision.glyph_lines {
-            let start = row.wire_offset as usize;
-            let wire = revision.utf8.get(start..start + row.wire_count as usize);
-            let wire = wire.and_then(|wire| std::str::from_utf8(wire).ok());
-            let Some(wire) = wire.filter(|wire| !wire.is_empty()) else {
-                continue;
+            // The host reads the applied scene, so the page can use these same
+            // lines. A worker must check the fonts before it accepts the revision.
+            let text = if can_ask {
+                self.texts.current(&self.scene, row.node)
+            } else {
+                let start = row.wire_offset as usize;
+                let wire = revision.utf8.get(start..start + row.wire_count as usize);
+                let wire = wire.and_then(|wire| std::str::from_utf8(wire).ok());
+                wire.filter(|s| !s.is_empty())
+                    .and_then(|wire| self.texts.coming(row.node, wire))
             };
-            // Applying the scene reports lines that cannot be read.
-            let Some(text) = self.texts.coming(row.node, wire) else {
-                continue;
-            };
+            let Some(text) = text else { continue };
             let lent = |face| Face::of(face).platform().is_some();
             let runs = text.lines.iter().flat_map(|line| &line.runs);
             for run in runs.filter(|run| lent(run.face_index)) {

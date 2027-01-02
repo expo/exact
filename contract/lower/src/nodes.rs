@@ -640,7 +640,7 @@ impl Lowerer<'_> {
                     if !split {
                         return err(
                             "lower-grouped-list",
-                            r#"Use `listStyle="sidebar"` on the list named by an iOS or macOS split primary's `navigationScroll`. Elsewhere use `listStyle="inset-grouped"`."#,
+                            r#"Use `listStyle="sidebar"` on the list named by the split primary's `navigationScroll` on iOS, macOS or the web. Elsewhere use `listStyle="inset-grouped"`."#,
                             *span,
                         );
                     }

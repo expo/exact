@@ -83,6 +83,13 @@ impl Texts {
         read
     }
 
+    /// The glyphs of a text in the scene last applied here, before reading its page.
+    #[cfg(exact_tier2_text)]
+    pub fn current(&self, scene: &Snapshot, node: u32) -> Option<Arc<ExglDocument>> {
+        let (_, wire) = scene.row::<exact_scene::GlyphLines>(node)?;
+        self.lines(node, wire).ok()
+    }
+
     /// The lines that a revision brings for a text, before it is applied. Reading the text then finds them.
     /// `None` if they cannot be read.
     pub fn coming(&mut self, node: u32, wire: &str) -> Option<Arc<ExglDocument>> {
@@ -216,7 +223,12 @@ mod tests {
         producer.acknowledge(&taken).unwrap();
         let next = producer.next(scene.clone()).unwrap().unwrap();
         texts.apply(&mut held, &next).unwrap();
+        // A host can ask for the fonts before it reads the page.
+        let current = texts.current(&held, 3).unwrap();
+        assert_eq!(current.source_text, "three");
+        texts.known.get_mut().get_mut(&3).unwrap().name = 0;
         let after = lines(&texts, &held);
+        assert!(Arc::ptr_eq(&current, &after[1]));
         assert!(Arc::ptr_eq(&before[0], &after[0]));
         assert_eq!(after[1].source_text, "three");
         // Lines that come are read once, and the scene has its own until then.

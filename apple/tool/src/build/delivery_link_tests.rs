@@ -528,7 +528,7 @@ fn signed_pictures_ignore_unrelated_files() {
             Ok(png.to_vec())
         });
         if computed {
-            assert!(result.unwrap_err().contains("assets/cover"));
+            assert!(result.unwrap_err().reason.contains("assets/cover"));
         } else {
             result.unwrap();
         }
@@ -649,13 +649,20 @@ fn an_ios_update_needs_the_button_symbol_reader() {
 
 #[test]
 fn a_direct_import_needs_the_installed_function_and_signature() {
-    use exact_js_api::direct::{DirectFunction, DirectReturn, DirectTrailer};
+    use exact_js_api::direct::{
+        DirectFunction, DirectReturn, DirectTrailer, TableColumn, TableScalar, TableSchema,
+    };
     let plan = contract::compile("component App:\n  resource total = price() as shape number\n  view:\n    text `${total}`\n").unwrap();
     let mut record = BuildRecord::new(
         b"release",
         None,
         LinkedValues::collect(&plan, false, true).unwrap(),
     );
+    let lacks = |checked: std::result::Result<(), PlanRefusal>| {
+        let refused = checked.unwrap_err();
+        assert!(refused.needs_binary);
+        refused.reason
+    };
     record.reads_script = true;
     record.compiled_sources = Some(vec![]);
     let text =
@@ -673,14 +680,55 @@ fn a_direct_import_needs_the_installed_function_and_signature() {
             ret: DirectReturn::Number,
         }],
     };
-    let ibc = exact_js_ibex_compile::compile_bundle("app.mjs", &input, Some(range))
-        .unwrap()
-        .with_direct_trailer(&trailer)
-        .bytes;
-    let reason = record.check_sources(&plan, Some(&ibc)).unwrap_err();
+    let module = exact_js_ibex_compile::compile_bundle("app.mjs", &input, Some(range)).unwrap();
+    let ibc = module.clone().with_direct_trailer(&trailer).bytes;
+    let tables = DirectTrailer {
+        tables: vec![TableSchema {
+            name: "Order".into(),
+            columns: vec![TableColumn {
+                name: "price".into(),
+                kind: TableScalar::F64,
+                nullable: false,
+                variants: vec![],
+            }],
+        }],
+        functions: vec![],
+    };
+    let shared = module.with_direct_trailer(&tables).bytes;
+    let reason = lacks(record.check_sources(&plan, Some(&shared)));
+    assert!(reason.contains("exact:table"), "{reason}");
+    // A damaged file is no fault of the installed app.
+    let encoded = trailer.encode();
+    let at = ibc.windows(encoded.len()).position(|part| part == encoded);
+    let mut damaged = ibc.clone();
+    damaged[at.unwrap()] = 0xff;
+    let mixed = exact_delivery::BundleManifest {
+        target: "ios-arm64".into(),
+        runtime_abi: 1,
+        plan_format: exact_plan::FORMAT_VERSION,
+        grants: Default::default(),
+        linked_capabilities: [format!(
+            "{}{}",
+            exact_delivery::IOS_APP_CODE,
+            "0".repeat(64)
+        )]
+        .into(),
+        schema: exact_delivery::Schema {
+            min_read: 1,
+            max_read: 1,
+            writes: 1,
+        },
+        assets: Default::default(),
+        plan_requirements: None,
+    };
+    let check = |code: &[u8]| check_ios_bytecode(&mixed, Some(&plan), Some(code), None);
+    check(&ibc).unwrap();
+    let reason = check(&damaged).unwrap_err();
+    assert!(reason.contains("metadata"), "{reason}");
+    let reason = lacks(record.check_sources(&plan, Some(&ibc)));
     assert!(reason.contains("cost"), "{reason}");
     record.direct_functions = Some(vec![("cost".into(), "0".repeat(64))]);
-    let reason = record.check_sources(&plan, Some(&ibc)).unwrap_err();
+    let reason = lacks(record.check_sources(&plan, Some(&ibc)));
     assert!(
         reason.contains("cost") && reason.contains("types"),
         "{reason}"

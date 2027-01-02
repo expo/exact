@@ -90,6 +90,9 @@ internal class ExactFieldHost(
     private var predictiveBackClipScratch: IntArray? = null
     private var predictiveBackClipRect: Rect? = null
     private val placement = FieldPlacement()
+    /** Makes the editors of fields that were out of sight when the first ones came, which would hold those up (LLP 1172.003 E7). */
+    private var late: Runnable? = canvasView?.let { Runnable { finishLate() } }
+    private var isLate = false
     internal val axManager = context.getSystemService(AccessibilityManager::class.java)
 
     init {
@@ -501,8 +504,15 @@ internal class ExactFieldHost(
         if (!placement.resolve(scene, node, root, density) { cv?.gestureTransform(it) }) return false
         // A box passing over a field while the keyboard moves must not dismiss the keyboard.
         if (scene.keyboardMotion.isMoving && node.id in bindings) return true
-        // What has scrolled out of view keeps its editor, and nothing can cover it.
-        if (node.id in bindings && (placement.left >= placement.right || placement.top >= placement.bottom)) return true
+        if (placement.isOutside) {
+            // What has scrolled out of view keeps its editor, and nothing can cover it.
+            if (node.id in bindings) return true
+            if (late != null && scene.autofocusRequests == null && savedFocusByScope.isEmpty()) {
+                if (!isLate) rootLayout.postDelayed(late, LATE_MS)
+                isLate = true
+                return false
+            }
+        }
         val (x, y) = placement.x to placement.y
         val farX = x + node.width * placement.scale
         val farY = y + node.height * placement.scaleY
@@ -510,6 +520,18 @@ internal class ExactFieldHost(
             node.id, minOf(x, farX), minOf(y, farY), maxOf(x, farX), maxOf(y, farY),
             cv::gestureTransform, cv.height / density, rootOverride = root, covers = covers,
         )
+    }
+
+    /** A field's editor, for what cannot wait for it. */
+    fun editor(id: Int): FieldBinding? {
+        if (id !in bindings) finishLate()
+        return bindings[id]
+    }
+
+    private fun finishLate() {
+        rootLayout.removeCallbacks(late ?: return)
+        late = null
+        sync(canvasView!!.isDarkMode)
     }
 
     /** What the fields of one pass share to find what covers them. */
@@ -638,6 +660,7 @@ internal class ExactFieldHost(
             }
         }
 
+        if (!isLate && live.isNotEmpty()) late = null
         if (DISCLOSURES && !promptOnly) closeEditors(live, canvasView)
         retireExcept(live, rootOverride, promptOnly)
         pruneStaleFocusScopes()
@@ -1371,6 +1394,8 @@ internal class ExactFieldHost(
     }
 
     fun destroy() {
+        late?.let(rootLayout::removeCallbacks)
+        late = null
         canvasView?.fieldHost = null
         clearPredictiveBackTransform()
         savedFocusByScope.clear()
@@ -1432,6 +1457,7 @@ internal class ExactFieldHost(
     }
 
     companion object {
+        private const val LATE_MS = 300L
         internal const val PLACEHOLDER_COLOURED_BIT = 1 shl 18
 
         // TextView leaves space beyond the caret even when that pushes the line out of view.

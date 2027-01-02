@@ -68,6 +68,7 @@ pub(crate) fn share_url(shells: usize, documents: usize, routes: usize) -> bool 
 pub(crate) fn eligible(plan: &Plan) -> bool {
     supports_deferred_regions(plan)
         && request_render(plan)
+        && !crate::leave::selected(plan)
         && !crate::routes::declared(plan).cover
         && !(guards_need_data_split(plan) && data_eligible(plan))
 }
@@ -133,6 +134,7 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
         "No resource's request reads the route"
     };
     holding([
+        (crate::leave::selected(plan), crate::leave::REASON),
         (!worthwhile, unshared),
         (
             !shell && crate::commands::requires_sync_activation(plan),
