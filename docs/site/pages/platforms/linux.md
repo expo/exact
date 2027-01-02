@@ -516,7 +516,7 @@ An app without an icon opens its window at login.
 
 An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, show remote images, or use native views and modules other than these:
 
-- With a collection that stays on the device, the clipboard and reminders. The app can [open more windows](#show-a-collection-in-several-windows). It cannot send network requests.
+- With a collection that stays on the device, the clipboard and reminders. The app can [open more windows](#show-a-collection-in-several-windows). It cannot send declared Contract requests; its `app.ts` can send requests only if the app uses [`dataActor`](../typescript.md#keep-a-client-on-linux).
 - With a collection that belongs to an account, the clipboard without `readImage`. The app has one window. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
