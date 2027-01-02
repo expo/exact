@@ -4,7 +4,7 @@
 //! emit `dN(...)` calls without recursively unfolding the derive's entire DAG,
 //! while value-position derives unfold on demand to prove finite literal alternatives.
 
-use super::{capture_thunk, entry, known, lower_checked, Checked, Entry, Scope};
+use super::{alternatives, capture_thunk, entry, known, lower_checked, Checked, Entry, Scope};
 use crate::plan::Plan;
 use crate::projection::styles::{disposition, Disposition, Printer};
 use exact_plan::bytecode::{instructions, Instruction};
@@ -16,9 +16,16 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Default)]
 pub(crate) struct StyleFacts {
     const_derives: OnceCell<Vec<Cell<Option<bool>>>>,
-    subjects: RefCell<HashMap<exact_plan::RegionsId, Option<StyleType>>>,
-    /// The strings that the calls of a shared component pass for each prop.
+    const_values: RefCell<BTreeMap<u32, Value>>,
+    subjects: RefCell<HashMap<exact_plan::RegionsId, Subject>>,
+    /// The values that calls of a shared component pass for each prop.
     passed: RefCell<HashMap<u32, Option<Value>>>,
+}
+
+#[derive(Clone, Default)]
+struct Subject {
+    ty: Option<StyleType>,
+    rows: Option<Value>,
 }
 
 /// A colour that can read a string from a row or state.
@@ -42,6 +49,9 @@ pub(super) enum StyleType {
     Absent,
 }
 
+/// What the derives of one probe hold, by derive and the depth of its owner.
+pub(super) type Unfolded = RefCell<HashMap<(u32, u32), Entry>>;
+
 fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
     while let Some(inner) = plan.type_(ty).elem {
         ty = inner;
@@ -56,11 +66,16 @@ fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
 }
 
 impl Scope {
-    pub(crate) fn checking_colors(mut self) -> Self {
+    pub(crate) fn typed_choices(mut self) -> Self {
         self.string_choices = true;
         self.optional_style = true;
-        self.validate_only = true;
         self
+    }
+
+    pub(crate) fn checking_colors(self) -> Self {
+        let mut scope = self.typed_choices();
+        scope.validate_only = true;
+        scope
     }
 }
 
@@ -97,7 +112,7 @@ impl Entry {
         }
     }
 
-    pub(super) fn project(self, plan: &Plan, id: u32) -> Self {
+    pub(super) fn project(self, plan: &Plan, scope: &Scope, id: u32) -> Checked<Self> {
         let js = [self.js.as_str(), "[", &id.to_string(), "]"].concat();
         let mut field = entry(js, false);
         field.projection = Some((self.js, id));
@@ -109,7 +124,27 @@ impl Entry {
             Some(StyleType::Absent) => Some(StyleType::Absent),
             _ => None,
         };
-        field
+        // A projection is closed only if every row supplies that field.
+        if self.closed
+            && matches!(
+                field.style_type,
+                Some(StyleType::Text | StyleType::Record(_))
+            )
+        {
+            if let Some(Value::List(rows)) = self.among {
+                scope.spend(rows.len() * std::mem::size_of::<Value>())?;
+                field.among = rows
+                    .iter()
+                    .map(|row| match row {
+                        Value::Record(fields) => fields.get(id as usize).cloned(),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .map(Value::list);
+                field.closed = field.among.is_some();
+            }
+        }
+        Ok(field)
     }
 
     pub(super) fn style_input(&mut self, plan: &Plan, scope: &Scope, op: &Instruction) {
@@ -123,7 +158,16 @@ impl Entry {
             O::LoadSlot => payload(plan, plan.slots[id].ty),
             O::LoadDerive => payload(plan, plan.derives[id].ty),
             O::Record => Some(StyleType::Record(TypesId(id as u32))),
-            O::LoadItem | O::LoadBound => subject_type(plan, scope, op.args[0]),
+            O::LoadItem | O::LoadBound => {
+                let subject = subject(plan, scope, op.args[0]);
+                if op.op == O::LoadItem
+                    && matches!(subject.ty, Some(StyleType::Text | StyleType::Record(_)))
+                {
+                    self.among = subject.rows;
+                    self.closed = self.among.is_some();
+                }
+                subject.ty
+            }
             O::Number
             | O::LoadIndex
             | O::CallFn
@@ -141,15 +185,21 @@ impl Entry {
             _ => return,
         };
         // An inlined alias already carries the choices of the prop it reads.
-        if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) && !self.from_prop {
+        if op.op == O::LoadDerive
+            && matches!(
+                self.style_type,
+                Some(StyleType::Text | StyleType::Record(_))
+            )
+            && !self.closed
+        {
             self.among = passed(plan, id as u32);
-            self.from_prop = self.among.is_some();
+            self.closed = self.among.is_some();
         }
     }
 }
 
-/// The strings that the calls of a shared component pass for the prop `id`, where the build knows
-/// them all. A prop that a caller passes on has the strings of the caller's own calls.
+/// The values that the calls of a shared component pass for the prop `id`, where the build knows
+/// them all. A prop that a caller passes on has the values of the caller's own calls.
 fn passed(plan: &Plan, id: u32) -> Option<Value> {
     let (def, prop) = plan.component_prop(id)?;
     if let Some(known) = plan.facts.styles.passed.borrow().get(&id) {
@@ -159,11 +209,8 @@ fn passed(plan: &Plan, id: u32) -> Option<Value> {
     let mut found = Vec::new();
     let mut calls = plan.component_uses.iter().filter(|call| call.def == def);
     let closed = calls.all(|call| {
-        let mut scope = Scope::at_use(&probe, call);
-        scope.string_choices = true;
+        let mut scope = Scope::at_use(&probe, call).typed_choices();
         scope.validate_only = true;
-        // Any style makes lowering keep the types of the values.
-        scope.numeric_style = Some(exact_kernel_style::StyleId::Height);
         let arg = plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr;
         finite_lower(
             &probe,
@@ -184,24 +231,29 @@ fn passed(plan: &Plan, id: u32) -> Option<Value> {
     known
 }
 
-fn subject_type(plan: &Plan, scope: &Scope, depth: u64) -> Option<StyleType> {
-    let region = scope.frame_region(depth)?;
+fn subject(plan: &Plan, scope: &Scope, depth: u64) -> Subject {
+    let Some(region) = scope.frame_region(depth) else {
+        return Subject::default();
+    };
     let cache = &plan.facts.styles.subjects;
-    if let Some(ty) = cache.borrow().get(&region) {
-        return *ty;
+    if let Some(subject) = cache.borrow().get(&region) {
+        return subject.clone();
     }
-    // Read the subject in its outer scope. Its helpers belong only to the
-    // real emission, and repeated reads of an outer row share this probe.
+    // Probe the outer scope without selecting helpers for the page. Cache the rows
+    // even when the first reader asks only for the type.
     let probe = plan.style_probe();
-    let mut outer = scope.clone().probe();
+    let mut outer = scope.clone().probe().unprinted().typed_choices();
     outer.shift += depth as u32 + 1;
     outer.range_reads = None;
     let code = plan.region(region).subject;
-    let ty = lower_checked(&probe, code, &outer, None, &mut false, None)
-        .ok()
-        .and_then(|v| v.selected_type());
-    cache.borrow_mut().insert(region, ty);
-    ty
+    let subject = lower_checked(&probe, code, &outer, None, &mut false, None)
+        .map(|v| Subject {
+            ty: v.selected_type(),
+            rows: v.value.filter(|v| matches!(v, Value::List(_))),
+        })
+        .unwrap_or_default();
+    cache.borrow_mut().insert(region, subject.clone());
+    subject
 }
 
 pub(super) fn concat_choices(left: &Entry, right: &Entry, scope: &Scope) -> Checked<Option<Entry>> {
@@ -280,6 +332,9 @@ impl Template {
         value
     }
 
+    /// No length has more slots than this. A chain of derives can double them at each link.
+    const SLOTS: usize = 1024;
+
     pub(super) fn join(left: &Entry, right: &Entry) -> Option<Box<Self>> {
         let part = |e: &Entry| {
             if let Some(template) = &e.template {
@@ -299,7 +354,7 @@ impl Template {
         result.shape.push_str(&next.shape);
         result.slots.extend(next.slots);
         result.untyped |= next.untyped;
-        Some(result)
+        (result.slots.len() <= Self::SLOTS).then_some(result)
     }
 
     fn percent_share(&self) -> Option<(u32, &str)> {
@@ -365,6 +420,21 @@ fn numeric_css(
     let prop = crate::projection::styles::css_name(id);
     // A page that shares its literals marks each one. This printer writes only parts of them.
     let map = &mut |value: &Value| map(value).map(|css| css.replace('\0', ""));
+    if matches!(id, GridColumn | GridRow) {
+        let number = match value.template.as_deref() {
+            None => &value.js,
+            Some(t) if t.shape == "#" => &t.slots[0],
+            _ => {
+                return Err(format!(
+                    "{prop} needs a nonzero integer or a literal placement"
+                ))
+            }
+        };
+        let limit = exact_kernel_style::style::MAX_GRID_TRACKS;
+        let domain = format!("||!Number.isInteger(v)||!v||Math.abs(v)>{limit}");
+        let line = checked_in(plan, value, number, prop, &domain);
+        return Ok(format!("('{prop}:'+{line}+';')"));
+    }
     if id == LineClamp {
         // Native hosts admit the same counts: a u32, where zero sets no limit.
         let count = checked_in(plan, value, &value.js, "line-clamp", "||v!==v>>>0");
@@ -647,6 +717,62 @@ fn is_const_derive(plan: &Plan, id: usize) -> bool {
     is_const
 }
 
+/// Say in the refusal which derives hold the alternatives that used up the budget.
+pub(super) fn name_derives(plan: &Plan, ids: impl IntoIterator<Item = u32>, why: String) -> String {
+    if why != alternatives::EXHAUSTED {
+        return why;
+    }
+    let mut names = Vec::new();
+    for id in ids {
+        // The compiler adds `#n` to the name in a copy of a component.
+        let name = plan.str(plan.derives[id as usize].name);
+        let name = name.split('#').next().unwrap();
+        let name = name.strip_prefix("@argument:").unwrap_or(name);
+        let name = format!("`{name}`");
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        return why;
+    }
+    why.replacen("this expression", &names.join(" with "), 1)
+}
+
+fn name_reads(plan: &Plan, code: Code, why: String) -> String {
+    let reads = instructions(plan.code(code)).flatten();
+    let reads = reads.filter(|op| op.op == Opcode::LoadDerive);
+    name_derives(plan, reads.map(|op| op.args[0] as u32), why)
+}
+
+/// The scalar that a constant derive always has. Its body can repeat a long chain of others.
+fn constant_scalar(plan: &Plan, id: u32) -> Option<Entry> {
+    fn evaluate(plan: &Plan, id: u32, values: &mut BTreeMap<u32, Value>) -> Option<()> {
+        let body = plan.derives[id as usize].body;
+        for op in instructions(plan.code(body)).flatten() {
+            let read = op.args[0] as u32;
+            if op.op == Opcode::LoadDerive && !values.contains_key(&read) {
+                evaluate(plan, read, values)?;
+            }
+        }
+        let value = crate::bindings::constant_among(plan, body, values)?;
+        values.insert(id, value);
+        Some(())
+    }
+    use TypeKind::{Bool, Number, String};
+    if !matches!(
+        plan.type_(plan.derives[id as usize].ty).kind,
+        Bool | Number | String
+    ) {
+        return None;
+    }
+    let values = &mut *plan.facts.styles.const_values.borrow_mut();
+    if !values.contains_key(&id) {
+        evaluate(plan, id, values)?;
+    }
+    known(values.get(&id)?.clone())
+}
+
 /// Read a derive's evidence without inlining its JavaScript.
 pub(super) fn unfold(
     plan: &Plan,
@@ -655,9 +781,7 @@ pub(super) fn unfold(
     traps: &mut bool,
 ) -> Checked<()> {
     if let Some((id, owner)) = value.lazy_derive {
-        let scope = scope.owner(plan, owner)?;
-        let body = plan.derives[id as usize].body;
-        let mut expanded = lower_checked(plan, body, &scope, None, traps, None)?;
+        let mut expanded = evidence(plan, id, owner, scope, traps)?;
         expanded.js = std::mem::take(&mut value.js);
         expanded.const_literal = value.const_literal;
         expanded
@@ -667,6 +791,29 @@ pub(super) fn unfold(
         *value = expanded;
     }
     Ok(())
+}
+
+/// The lowered body of a derive that this probe has read as a call. Every reader shares it.
+fn evidence(
+    plan: &Plan,
+    id: u32,
+    owner: Option<exact_plan::ArmsId>,
+    scope: &Scope,
+    traps: &mut bool,
+) -> Checked<Entry> {
+    let scope = scope.owner(plan, owner)?;
+    let key = (id, scope.shift());
+    let cache = scope.unfolded.as_ref();
+    if let Some(known) = cache.and_then(|c| c.borrow().get(&key).cloned()) {
+        return Ok(known);
+    }
+    let body = plan.derives[id as usize].body;
+    let value = lower_checked(plan, body, &scope, None, traps, None)
+        .map_err(|why| name_derives(plan, [id], why))?;
+    if let Some(cache) = cache {
+        cache.borrow_mut().insert(key, value.clone());
+    }
+    Ok(value)
 }
 
 /// A style can share the outer test, but each arm still supplies its own CSS.
@@ -696,7 +843,6 @@ pub(crate) fn finite_lower(
         scope: &'a Scope,
         traps: &'a mut bool,
         choice: Option<&'a mut Option<Box<StyleChoice>>>,
-        unfolded_cache: HashMap<(u32, u32), Entry>,
     }
 
     // Literal sharing marks are removed before publication.
@@ -793,17 +939,8 @@ pub(crate) fn finite_lower(
                 value.js
             ))
         } else if let Some((id, owner)) = value.lazy_derive {
-            let owner_scope = cx.scope.owner(cx.plan, owner)?;
-            let cache_key = (id, owner_scope.shift());
-            let unfolded = if let Some(cached) = cx.unfolded_cache.get(&cache_key) {
-                cached.clone()
-            } else {
-                let d = &cx.plan.derives[id as usize];
-                let mut u = lower_checked(cx.plan, d.body, &owner_scope, None, cx.traps, None)?;
-                u.option = value.option;
-                cx.unfolded_cache.insert(cache_key, u.clone());
-                u
-            };
+            let mut unfolded = evidence(cx.plan, id, owner, cx.scope, cx.traps)?;
+            unfolded.option = value.option;
             visit(&unfolded, dimension, path, cx, map)
         } else if let Some(slot) = value.slot.filter(|_| cx.scope.validate_only) {
             // No CSS is emitted, so a mutable slot needs only a check of its possible strings.
@@ -834,7 +971,7 @@ pub(crate) fn finite_lower(
             .scope
             .swatch
             .as_ref()
-            .filter(|_| !value.from_prop || value.option)
+            .filter(|_| !value.closed || value.option)
         {
             *cx.traps = true;
             let name = crate::projection::styles::css_name(*id);
@@ -864,21 +1001,26 @@ pub(crate) fn finite_lower(
                 value.js
             ))
         } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
-            if cx.scope.validate_only && value.from_prop {
+            if cx.scope.validate_only && value.closed {
                 for item in items.iter() {
                     map(item)?;
                 }
                 return Ok(String::new());
             }
-            if value.from_prop && items.len() == 1 && !*cx.traps {
+            if value.closed && items.len() == 1 && !*cx.traps {
                 return map(&items[0]);
             }
             let mut arms = String::new();
+            let mut seen = std::collections::BTreeSet::new();
             for item in items.iter() {
+                if item.as_str().is_some_and(|text| !seen.insert(text)) {
+                    continue;
+                }
                 let key = super::literal(item).ok_or("choose between literal values")?;
-                arms.push_str(&format!("if(v==={key})return {};", map(item)?));
+                let css = map(item)?;
+                cx.scope.spend(key.len() + css.len() + 16)?;
+                arms.push_str(&format!("if(v==={key})return {css};"));
             }
-            cx.scope.spend(arms.len())?;
             Ok(format!("(v=>{{{arms}}})({})", value.js))
         } else {
             Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
@@ -893,16 +1035,16 @@ pub(crate) fn finite_lower(
     scope.lazy_conditions = use_lazy;
     scope.pending_derives = (use_lazy && plan.facts.derive_cache.get()).then(Default::default);
     let mut traps = false;
-    let value = lower_checked(plan, code, &scope, None, &mut traps, None)?;
+    let value = lower_checked(plan, code, &scope, None, &mut traps, None)
+        .map_err(|why| name_reads(plan, code, why))?;
     let mut cx = VisitCx {
         plan,
         code,
         scope: &scope,
         traps: &mut traps,
         choice,
-        unfolded_cache: HashMap::new(),
     };
-    let js = if scope.string_choices {
+    let printed = if scope.string_choices {
         let mut checked = BTreeMap::<String, String>::new();
         visit(&value, true, &mut BTreeMap::new(), &mut cx, &mut |value| {
             let Some(text) = value.as_str() else {
@@ -914,10 +1056,11 @@ pub(crate) fn finite_lower(
             let css = map(value)?;
             checked.insert(text.into(), css.clone());
             Ok(css)
-        })?
+        })
     } else {
-        visit(&value, false, &mut BTreeMap::new(), &mut cx, map)?
+        visit(&value, false, &mut BTreeMap::new(), &mut cx, map)
     };
+    let js = printed.map_err(|why| name_reads(plan, code, why))?;
     if let Some(pending) = scope.pending_derives {
         crate::derive::flush_pending_in_js(plan, &pending, &js)?;
     }
@@ -973,7 +1116,7 @@ pub(super) fn lazy_derive_entry(
         return Ok(None);
     }
     if (scope.string_choices || scope.finite_items) && is_const_derive(plan, id as usize) {
-        return Ok(None);
+        return Ok(constant_scalar(plan, id));
     }
     let d = &plan.derives[id as usize];
     // A direct Boolean alias retains the condition identity of its source.
