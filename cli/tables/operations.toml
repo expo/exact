@@ -131,7 +131,8 @@ verbs = 59 # Renew an update root (LLP 1172.014 E5).
 # the list (LLP 1172.014 E5).
 # +372 covers the compiler limits on build and dev and the compile-budget refusal
 # on those commands and check. Their help grows by 378 bytes with 6 available (LLP 1243.002 D4).
-help_bytes = 54021
+# +102 covers `--jobs` on build and dev. They add 145 bytes, and 43 were available (LLP 1243.001).
+help_bytes = 54123
 
 [[flag]]
 name = "json"
@@ -2367,6 +2368,7 @@ args = [
   { name = "max-memory", type = "string", required = false, omit_if_absent = true, help = "Compiler memory, e.g. 8GiB." },
   { name = "costs", type = "string", required = false, omit_if_absent = true, help = "Component costs (JSONL)." },
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },
+  { name = "jobs", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Most web threads at once, up to 8." },
   { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "Web port (0 auto)." },
   { name = "data-dir", type = "string", required = false, omit_if_absent = true, help = "Mac provider folder." },
   { name = "preview", type = "string", required = false, help = "Mac or Simulator." },
@@ -2478,7 +2480,7 @@ args = [
   { name = "sdk", type = "string", required = false, help = "iOS SDK for dataActor." },
   { name = "profile", type = "string", required = false, help = "Distribution profile for dataActor." },
   { name = "host-pack", type = "string", required = false, help = "Required host pack." },
-  { name = "jobs", type = "integer", required = false, min = 1, max = 9223372036854775807, help = "Web threads, up to 8 with the caller." },
+  { name = "jobs", type = "integer", required = false, min = 1, max = 9223372036854775807, help = "Most web threads at once, up to 8." },
   { name = "stdin-as", type = "string", required = false, help = "Virtual path for relative imports." },
 ]
 side_effects = []
@@ -2640,6 +2642,7 @@ args = [
   { name = "max-sites", type = "string", required = false, omit_if_absent = true, help = "Sites per expansion." },
   { name = "max-memory", type = "string", required = false, omit_if_absent = true, help = "Compiler memory, e.g. 8GiB." },
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "Variant name." },
+  { name = "jobs", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Most web threads at once, up to 8." },
   { name = "abis", type = "string", required = false, help = "Android ABIs, comma-separated." },
   { name = "store-input", type = "string", required = false, help = "Play module or iOS archive." },
   { name = "expect", type = "string", required = false, help = "Approved input.json SHA-256." },

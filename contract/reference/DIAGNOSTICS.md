@@ -10734,6 +10734,13 @@ component A:
 `…` is … in … and in …. Rename one of the two bindings
 ```
 
+### `contract-members-interface`
+
+```text
+`…` declares …, and `…` declares …: declare it alike in both files, or rename one
+…: the file does not parse…
+```
+
 ### `contract-members-owner`
 
 ```text
@@ -10750,6 +10757,7 @@ component A:
 ### `contract-members-unlisted`
 
 ```text
+a `use` line reads this file, and the `members` line of `…` reads `…` in its place: end the `use` line with `by platform` too
 no `members "…"` line in `…` lists this file, so its members belong to no component: list it in the component's body
 no `members "…"` line in `…` lists this text, so its members belong to no component: compile the component's file by its path
 ```

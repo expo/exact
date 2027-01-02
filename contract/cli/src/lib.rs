@@ -866,11 +866,19 @@ pub(crate) fn source_graph_base_in(
 }
 
 /// The `.contract` files beside the root at `path` (not tests) that no
-/// `use` from it reaches: another entry, or a file nothing uses yet.
+/// `use` from it reaches on any target: another entry, or a file nothing uses yet.
 pub fn unreached(path: &Path) -> Vec<PathBuf> {
     let graph = source_graph(path);
     let root = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    sources::unreached(&root, None, |p| graph.sources.iter().any(|s| s.path == p))
+    let mut left = sources::unreached(&root, None, |p| graph.sources.iter().any(|s| s.path == p));
+    for target in MODULE_TARGETS {
+        let read_there = |p: &PathBuf| platform_readers(p).any(|reader| reader == *target);
+        if left.iter().any(read_there) {
+            let graph = CompileSession::for_target(Some(target)).source_graph(path);
+            left.retain(|p| !graph.sources.iter().any(|s| s.path == *p));
+        }
+    }
+    left
 }
 
 /// A file [`fix_uses`] wrote, and the `use` lines it wrote there.
@@ -1270,11 +1278,13 @@ mod bake_lint;
 pub(crate) use bake_lint::lint_at;
 
 mod module_targets;
+mod platform_files;
 pub use module_targets::{
     admit_saved_web_plan, binds_dialog, closes_bound_dialog, module_plan_map,
     package_admission_path, presenting_sources, reached_module_slices, saved_package_admission,
     saved_surface_calls, uses_view_prop, web_package_bindings, MODULE_TARGETS,
 };
+pub use platform_files::{platform_readers, platform_siblings};
 
 /// Check the reached package declarations for the build's target; the web
 /// target also refuses account sign-in ([`Manifest::web_account`]).

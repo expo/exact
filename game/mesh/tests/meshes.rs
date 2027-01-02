@@ -223,6 +223,22 @@ fn part(report: &LookReport, part: u32) -> Vec<&Seen> {
     report.seen.iter().filter(of).collect()
 }
 
+#[test]
+fn removing_an_owner_drops_every_part_even_with_one_model() {
+    let mut sim = Sim::new::<Shelf>(1, 1, Identity::default()).unwrap();
+    let mut renderer = Renderer::new(Capabilities::default(), 1, 1);
+    let mut meshes = Meshes::new();
+    let [model, _, _] = models();
+    meshes.model(model);
+    renderer.add(meshes);
+    renderer.advance(&mut sim, &mut [], 1, &Settings::default());
+    assert_eq!(renderer.counters().records_written, 3);
+    let owner = item(&sim, 0);
+    sim.edit(|w| w.despawn(owner));
+    renderer.advance(&mut sim, &mut [], 1, &Settings::default());
+    assert_eq!(renderer.counters().records_removed, 3);
+}
+
 // Materials are shared.
 
 fn materials_are_shared(fault: Option<MeshFault>) -> Check {

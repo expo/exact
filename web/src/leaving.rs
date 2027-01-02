@@ -33,6 +33,8 @@ pub(crate) struct Held {
     pub steps: bool,
     /// The hold can last through the whole commit of a route.
     pub routed: bool,
+    /// A list reply can mount new subtrees under a retained route.
+    reply_rows: bool,
     /// A form can own a row or surround an embedded app.
     forms: bool,
 }
@@ -122,6 +124,12 @@ pub(crate) fn held(plan: &Plan, media: bool) -> Held {
     let mut held = Held {
         steps: media || crate::head::enabled(plan) || crate::routes::split::selected(plan),
         routed: plan.router.is_some(),
+        reply_rows: !plan.facts.development
+            && plan.router.is_some()
+            && plan
+                .resources
+                .iter()
+                .any(|r| plan.type_(r.ty).kind == exact_plan::TypeKind::List),
         forms: plan.facts.route_options.hosted
             || plan.facts.mounted_refs
             || plan.facts.modules.has_views()
@@ -210,6 +218,22 @@ pub(crate) fn wire(
          for(const node of parent.children){\
          const key=node.dataset.k;if(old.get(key)===0)old.set(key,node);else gone.set(node,parent);}}",
     );
+    if held.reply_rows && !hooks.native_views && hooks.hold.is_empty() {
+        use crate::resource::range_rows::{ATTRIBUTE_KEYS, OWN_ATTRIBUTES, PRESS};
+        // A door with mount or input hooks still has work on passive rows.
+        let door = format!("if(!node._door){{{PRESS}}}");
+        if dom.contains(&door) && dom.contains(ATTRIBUTE_KEYS.0) {
+            crate::tx_patch::fresh_text(dom)?;
+            dom.patch_all(&[
+                (&door, &format!("if(row.press&&!node._door){{{PRESS}}}")),
+                (ATTRIBUTE_KEYS.0, OWN_ATTRIBUTES),
+                (
+                    "if(node.getAttribute(name)!==String(value))",
+                    "if((fresh&&!row.control)||node.getAttribute(name)!==String(value))",
+                ),
+            ])?;
+        }
+    }
     // With exits, the function that owns the live children has another name.
     let entry = if dom.contains("function patchContent(") {
         "patchContent("
