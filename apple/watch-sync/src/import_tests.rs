@@ -4,7 +4,7 @@
 //! The world is three phones, two revisions each, two selectable names, and a
 //! failure after any step. The search visits every store those reach.
 use super::import::*;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const NAMES: [&str; 2] = ["x", "y"];
 const SENDERS: [&str; 3] = ["a", "b", "c"];
@@ -22,11 +22,10 @@ struct Snapshot {
 struct World {
     meta: Meta,
     /// Each stored name, and the snapshot whose value it holds.
-    values: BTreeMap<&'static str, Snapshot>,
+    values: [Option<Snapshot>; NAMES.len()],
     /// The snapshot the record stands for.
     source: Option<Snapshot>,
     generation: u64,
-    invalidations: u64,
 }
 
 fn selection(mask: u8) -> Vec<String> {
@@ -46,22 +45,20 @@ fn incoming(snapshot: Snapshot, policy: u8) -> Incoming {
     }
 }
 
-fn name(n: &str) -> &'static str {
-    NAMES.iter().find(|k| **k == n).expect("a known name")
+fn name(n: &str) -> usize {
+    NAMES.iter().position(|k| *k == n).expect("a known name")
 }
 
-/// Perform one step as `watch_sync::perform` does, on the model store.
+/// Stop after any step to simulate an interruption.
 fn perform(world: &mut World, step: &Step, snapshot: Option<Snapshot>) {
     match step {
         Step::Journal(journal) => world.meta.journal = Some(journal.clone()),
-        Step::Invalidate => world.invalidations += 1,
+        Step::Invalidate => {}
         Step::Write(n) => {
-            world
-                .values
-                .insert(name(n), snapshot.expect("a write has a snapshot"));
+            world.values[name(n)] = Some(snapshot.expect("a write has a snapshot"));
         }
         Step::Delete(n) => {
-            world.values.remove(name(n));
+            world.values[name(n)] = None;
         }
         Step::Record(record) => {
             if let (Some(old), Some(new)) = (&world.meta.received, snapshot) {
@@ -95,10 +92,10 @@ fn assert_whole(world: &World) {
         .meta
         .received
         .as_ref()
-        .map(|r| r.names.clone())
+        .map(|r| r.names.as_slice())
         .unwrap_or_default();
     for n in NAMES {
-        let held = world.values.get(n).copied();
+        let held = world.values[name(n)];
         if listed.iter().any(|l| l == n) {
             assert_eq!(held, world.source, "{n} is not its record's: {world:?}");
         } else {
@@ -109,31 +106,19 @@ fn assert_whole(world: &World) {
 
 /// The steps keep the order readers in other processes rely on.
 fn assert_ordered(steps: &[Step]) {
-    let at = |wanted: fn(&Step) -> bool| -> Vec<usize> {
+    let [Step::Journal(_), Step::Invalidate, changes @ .., Step::Generation, Step::Invalidate, Step::Clear] =
         steps
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| wanted(s))
-            .map(|(i, _)| i)
-            .collect()
+    else {
+        panic!("unordered import: {steps:?}");
     };
-    let journal = at(|s| matches!(s, Step::Journal(_)));
-    let invalidate = at(|s| matches!(s, Step::Invalidate));
-    let values = at(|s| matches!(s, Step::Write(_) | Step::Delete(_)));
-    let record = at(|s| matches!(s, Step::Record(_)));
-    let generation = at(|s| matches!(s, Step::Generation));
-    let clear = at(|s| matches!(s, Step::Clear));
-    assert_eq!(journal, [0], "{steps:?}");
-    assert_eq!(clear, [steps.len() - 1], "{steps:?}");
-    assert_eq!(invalidate.len(), 2, "{steps:?}");
-    assert_eq!(generation.len(), 1, "{steps:?}");
-    let last_change = values.iter().chain(&record).max().copied().unwrap_or(0);
+    let values = match changes {
+        [values @ .., Step::Record(_)] => values,
+        _ => changes,
+    };
     assert!(
-        invalidate[0] < values.first().copied().unwrap_or(usize::MAX),
-        "{steps:?}"
-    );
-    assert!(
-        last_change < generation[0] && generation[0] < invalidate[1] && invalidate[1] < clear[0],
+        values
+            .iter()
+            .all(|s| matches!(s, Step::Write(_) | Step::Delete(_))),
         "{steps:?}"
     );
 }
@@ -181,51 +166,57 @@ fn decision(world: &World, m: Move) -> (Decision, Option<Snapshot>) {
     }
 }
 
-/// Every store one move reaches: the move finished, and the move failed after
-/// each of its steps.
-fn successors(world: &World, m: Move) -> Vec<World> {
-    let (decision, snapshot) = decision(world, m);
-    let Decision::Import(steps) = decision else {
-        return Vec::new();
-    };
-    assert_ordered(&steps);
-    let mut reached = Vec::new();
-    let mut next = world.clone();
-    for step in &steps {
-        reached.push(next.clone());
-        perform(&mut next, step, snapshot);
-    }
-    assert!(next.meta.journal.is_none());
-    if let Move::Apply { snapshot, policy } = m {
-        for n in selection(snapshot.carries & policy) {
-            assert_eq!(next.values.get(name(&n)), Some(&snapshot));
+/// Only the metadata decides which moves import, so stores with the same
+/// metadata can share the plan. Each still runs every step on its own values.
+fn imports(world: &World, moves: &[Move]) -> Vec<(Move, Vec<Step>, Option<Snapshot>)> {
+    let mut plans = Vec::new();
+    for &m in moves {
+        let (decision, snapshot) = decision(world, m);
+        if let Decision::Import(steps) = decision {
+            assert_ordered(&steps);
+            plans.push((m, steps, snapshot));
         }
     }
-    reached.push(next);
-    reached
+    plans
 }
 
-fn reachable() -> HashSet<World> {
-    let mut seen = HashSet::new();
+#[test]
+fn every_reachable_store_is_one_import_or_refuses_readers() {
+    let mut seen = HashSet::from([World::default()]);
     let mut queue = VecDeque::from([World::default()]);
     let moves = moves();
+    let mut plans = HashMap::new();
     while let Some(world) = queue.pop_front() {
-        // The counters only grow, and decide nothing.
-        let key = World {
-            generation: 0,
-            invalidations: 0,
-            ..world.clone()
-        };
-        if !seen.insert(key) {
-            continue;
-        }
         assert_whole(&world);
-        recovers(&world);
-        for m in &moves {
-            queue.extend(successors(&world, *m));
+        let imports = plans.entry(world.meta.clone()).or_insert_with(|| {
+            recovers(&world);
+            imports(&world, &moves)
+        });
+        for (m, steps, snapshot) in imports.iter() {
+            let mut next = world.clone();
+            for step in steps {
+                // The timeline tests the generation. These steps leave the
+                // same store for every subsequent decision.
+                if matches!(step, Step::Generation | Step::Invalidate) {
+                    continue;
+                }
+                perform(&mut next, step, *snapshot);
+                if !seen.contains(&next) {
+                    seen.insert(next.clone());
+                    queue.push_back(next.clone());
+                }
+            }
+            assert!(next.meta.journal.is_none());
+            if let Move::Apply { snapshot, policy } = *m {
+                for (i, held) in next.values.iter().enumerate() {
+                    if snapshot.carries & policy & (1 << i) != 0 {
+                        assert_eq!(*held, Some(snapshot));
+                    }
+                }
+            }
         }
     }
-    seen
+    assert_eq!(seen.len(), 32_424);
 }
 
 /// An unfinished import is finished, in one application, by the snapshot that
@@ -256,21 +247,13 @@ fn recovers(world: &World) {
                 revision,
                 carries: 0b11,
             };
-            let finished = successors(world, Move::Apply { snapshot, policy });
-            let last = finished.last().unwrap_or_else(|| {
-                panic!("{snapshot:?} cannot finish {world:?}");
-            });
-            assert!(last.meta.journal.is_none());
-            assert_whole(last);
+            let (decision, _) = decision(world, Move::Apply { snapshot, policy });
+            assert!(
+                matches!(decision, Decision::Import(_)),
+                "{snapshot:?} cannot finish {world:?}"
+            );
         }
     }
-}
-
-#[test]
-fn every_reachable_store_is_one_import_or_refuses_readers() {
-    let seen = reachable();
-    // A search that stops early proves nothing: this world reaches 32,424.
-    assert!(seen.len() > 30_000, "{} stores", seen.len());
 }
 
 /// The timeline of one or more moves: the store before each step and after the last.
@@ -340,9 +323,9 @@ fn a_read_an_import_overlaps_is_never_accepted() {
                             continue;
                         }
                         accepted += 1;
-                        let read = (states[x].values.get("x"), states[y].values.get("y"));
+                        let read = (states[x].values[0], states[y].values[1]);
                         assert_eq!(read.0, read.1, "a mixed read: {begin} {x} {y} {end}");
-                        assert_eq!(read.0, states[begin].values.get("x"));
+                        assert_eq!(read.0, states[begin].values[0]);
                         assert_whole(&states[begin]);
                     }
                 }
@@ -606,7 +589,7 @@ fn a_revision_is_never_spent_on_a_refused_send_or_handed_over_twice() {
                 });
                 // The transport refused it: the revision comes back.
                 queue.push_back(Phone {
-                    sent: release(phone.sent.as_ref().unwrap(), held.revision),
+                    sent: release(phone.sent.as_ref().unwrap(), held),
                     held: None,
                     ..phone.clone()
                 });
@@ -628,6 +611,130 @@ fn a_revision_is_never_spent_on_a_refused_send_or_handed_over_twice() {
         revision: 4,
     };
     assert_eq!(reserve(Some(&sent), &sent), None);
-    assert_eq!(release(&sent, 3), None);
-    assert_eq!(release(&sent, 4).unwrap().revision, 3);
+    let older = Sent {
+        revision: 3,
+        ..sent.clone()
+    };
+    let other = Sent {
+        sender: "other".into(),
+        ..sent.clone()
+    };
+    assert_eq!(release(&sent, &older), None);
+    assert_eq!(release(&sent, &other), None);
+    assert_eq!(release(&sent, &sent), Some(older));
+}
+
+#[test]
+fn a_local_removal_can_finish_offline_after_any_step() {
+    let start = World::default();
+    let both = Move::Apply {
+        snapshot: Snapshot {
+            sender: 0,
+            revision: 1,
+            carries: 0b11,
+        },
+        policy: 0b11,
+    };
+    let store = timeline(&start, &[(both, None)]).pop().unwrap();
+    let remove = Move::Retire { policy: 0b01 };
+    for cut in timeline(&store, &[(remove, None)]) {
+        if cut.meta.journal.is_some() {
+            // Restoring the grant cannot restore a value already deleted.
+            assert_eq!(retire(&cut.meta, &selection(0b11)), Decision::Blocked);
+        }
+        let end = timeline(&cut, &[(remove, None)]).pop().unwrap();
+        assert!(end.meta.journal.is_none(), "still pending after {cut:?}");
+        assert_eq!(end.values[0], store.values[0]);
+        assert!(end.values[1].is_none());
+        assert_whole(&end);
+    }
+}
+
+#[test]
+fn sign_out_can_skip_revisions_and_survives_a_late_delivery() {
+    let apply = |revision, carries| Move::Apply {
+        snapshot: Snapshot {
+            sender: 0,
+            revision,
+            carries,
+        },
+        policy: 0b11,
+    };
+    let states = timeline(&World::default(), &[(apply(1, 0b11), None)]);
+    let sign_out = apply(4, 0);
+    for cut in timeline(states.last().unwrap(), &[(sign_out, None)]) {
+        let end = timeline(&cut, &[(sign_out, None), (apply(3, 0b11), None)])
+            .pop()
+            .unwrap();
+        assert!(end.meta.journal.is_none());
+        assert_eq!(end.meta.received, Some(record("a", 4, &[])));
+        assert_eq!(end.values, [None, None]);
+    }
+}
+
+#[test]
+fn damaged_metadata_cannot_reset_a_revision_or_lose_a_removal() {
+    let saved = record("phone", u64::MAX, &["x", "y"]);
+    let mut json = saved.json();
+    assert_eq!(Record::read(&json).unwrap(), saved);
+    for field in ["sender", "revision", "names", "retired"] {
+        json[field] = serde_json::Value::Null;
+        assert!(Record::read(&json).is_err(), "{field}");
+        json = saved.json();
+    }
+    json["names"][1] = serde_json::json!(false);
+    assert!(Record::read(&json).is_err());
+    json["names"][1] = serde_json::json!("exact.presence.x");
+    assert!(Record::read(&json).is_err());
+    json = saved.json();
+    json["revision"] = serde_json::json!(0);
+    assert!(Record::read(&json).is_err());
+    json = saved.json();
+    for retired in [
+        vec!["phone"],
+        vec!["old", "old"],
+        vec![""],
+        vec!["old"; RETIRED + 1],
+    ] {
+        json["retired"] = serde_json::json!(retired);
+        assert!(Record::read(&json).is_err());
+    }
+    let pending = Journal {
+        sender: Some("phone".into()),
+        revision: 4,
+        names: saved.names,
+    };
+    let mut json = pending.json();
+    assert_eq!(Journal::read(&json).unwrap(), pending);
+    json["sender"] = serde_json::Value::Null;
+    assert!(Journal::read(&json).is_err());
+    let retirement = Journal {
+        sender: None,
+        revision: 0,
+        ..pending
+    };
+    assert_eq!(Journal::read(&retirement.json()).unwrap(), retirement);
+}
+
+#[test]
+fn a_phone_needs_an_identity_and_cannot_wrap_its_counter() {
+    assert_eq!(candidate(None, ""), None);
+    assert_eq!(candidate(None, &"x".repeat(65)), None);
+    let mut sent = Sent {
+        sender: "a".into(),
+        revision: u64::MAX,
+    };
+    assert_eq!(Sent::read(&sent.json()).unwrap(), sent);
+    assert_eq!(candidate(Some(&sent), "b"), None);
+    sent.revision = 0;
+    assert_eq!(Sent::read(&sent.json()).unwrap(), sent);
+    assert_eq!(
+        candidate(Some(&sent), "b").unwrap(),
+        Sent {
+            sender: "a".into(),
+            revision: 1
+        }
+    );
+    sent.sender.clear();
+    assert!(Sent::read(&sent.json()).is_err());
 }

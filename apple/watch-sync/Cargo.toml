@@ -4,10 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "The watch's import of the phone's sealed secret snapshots, and the phone's revisions, as pure decisions (LLP 1126.002 D8). The watch host performs the steps in order"
+description = "Phone revisions and journaled watch imports for sealed secret snapshots (LLP 1126.002 D8)"
 
 [lib]
 doctest = false
 
 [dependencies]
+exact-grants = { path = "../../grants" }
 serde_json = "1.0"

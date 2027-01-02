@@ -1,12 +1,10 @@
-//! The watch's import of a phone snapshot, and the phone's revisions, as pure
-//! decisions. `decide` and `retire` answer the steps of one import in order;
-//! the watch host performs them and stops at the first that fails, so every
-//! prefix is a state the next attempt, in this process or another, starts from.
+//! The watch host performs an import under one writer lease and stops at the
+//! first failure. The Keychain and the import metadata share no transaction.
+//! Readers refuse the store while a journal is pending or if the generation
+//! changes during a read.
 //!
-//! Values live in the Keychain and in preferences, with no transaction across
-//! them. The journal brackets the writes instead: a reader refuses the store
-//! while one is recorded, and the generation tells a reader that an import
-//! finished inside its read (`coherent`).
+//! Only a missing item means absent metadata. A failed read or invalid record
+//! must stop the operation, including before first unlock (LLP 1172.009.000 D4).
 use serde_json::{json, Value};
 
 /// How many replaced phones' identities are remembered.
@@ -17,9 +15,9 @@ pub const RETIRED: usize = 32;
 pub struct Record {
     pub sender: String,
     pub revision: u64,
-    /// The names it wrote, sorted: what a later import or retirement may delete.
+    /// Sorted names that a later import or retirement may delete.
     pub names: Vec<String>,
-    /// Replaced phones, oldest first. Their snapshots are never imported.
+    /// Recently replaced phones, oldest first. Ignore their delayed snapshots.
     pub retired: Vec<String>,
 }
 
@@ -38,7 +36,8 @@ pub struct Meta {
     pub journal: Option<Journal>,
 }
 
-/// A validated snapshot's identity.
+/// A complete snapshot validated for this pairing. The host checks the sender,
+/// positive revision and selected grants before offering it to the importer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Incoming {
     pub sender: String,
@@ -52,7 +51,7 @@ pub enum Step {
     Journal(Journal),
     /// Expire what other processes cached from the store (complication timelines).
     Invalidate,
-    /// Write the snapshot's value for this name; an absent value deletes it.
+    /// Write the snapshot's value for this name or delete it if absent.
     Write(String),
     /// Delete a name an earlier import wrote and this one does not carry.
     Delete(String),
@@ -70,10 +69,9 @@ pub enum Decision {
     Import(Vec<Step>),
 }
 
-/// The steps of a journalled change. Caches expire before the first value
-/// changes, so a reader in another process cannot serve the old account once any
-/// of it is gone, and again before the journal clears, so nothing cached during
-/// the import outlives it.
+/// Expire cached values before the first write so readers cannot serve the old
+/// account. Expire them again before clearing the journal so nothing cached
+/// during the import outlives it.
 fn steps(journal: Journal, values: Vec<Step>, record: Option<Record>) -> Vec<Step> {
     let mut steps = vec![Step::Journal(journal), Step::Invalidate];
     steps.extend(values);
@@ -82,15 +80,24 @@ fn steps(journal: Journal, values: Vec<Step>, record: Option<Record>) -> Vec<Ste
     steps
 }
 
-fn merged<'a>(lists: impl IntoIterator<Item = &'a Vec<String>>) -> Vec<String> {
-    let mut names: Vec<String> = lists.into_iter().flatten().cloned().collect();
+fn merged(left: &[String], right: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = left.iter().chain(right).cloned().collect();
     names.sort();
     names.dedup();
     names
 }
 
-/// What to do with a snapshot. Only a finished store answers `Current`: while a
-/// journal is recorded the answer is an import that finishes it, or `Blocked`.
+impl Meta {
+    fn known(&self) -> Vec<String> {
+        merged(
+            self.received.as_ref().map_or(&[], |r| &r.names),
+            self.journal.as_ref().map_or(&[], |j| &j.names),
+        )
+    }
+}
+
+/// Only a finished store answers `Current`. A pending journal requires an
+/// import that finishes it or a refusal.
 pub fn decide(meta: &Meta, incoming: &Incoming) -> Decision {
     let old = meta.received.as_ref();
     let journal = meta.journal.as_ref();
@@ -108,19 +115,14 @@ pub fn decide(meta: &Meta, incoming: &Incoming) -> Decision {
         return unfinished;
     }
     if let Some(r) = old.filter(|r| r.sender == incoming.sender) {
-        // The same revision is imported again when this binary selects other
-        // names of it than the last import wrote, or to finish a journal.
+        // A new binary can select different names in the same sealed snapshot.
         if r.revision > incoming.revision
             || (journal.is_none() && r.revision == incoming.revision && r.names == incoming.names)
         {
             return unfinished;
         }
     }
-    let known = merged(
-        old.map(|r| &r.names)
-            .into_iter()
-            .chain(journal.map(|j| &j.names)),
-    );
+    let known = meta.known();
     let mut values: Vec<Step> = incoming.names.iter().cloned().map(Step::Write).collect();
     values.extend(
         known
@@ -140,7 +142,7 @@ pub fn decide(meta: &Meta, incoming: &Incoming) -> Decision {
         Journal {
             sender: Some(incoming.sender.clone()),
             revision: incoming.revision,
-            names: merged([&incoming.names, &known]),
+            names: merged(&incoming.names, &known),
         },
         values,
         Some(Record {
@@ -152,24 +154,21 @@ pub fn decide(meta: &Meta, incoming: &Incoming) -> Decision {
     ))
 }
 
-/// Delete the replicas this binary no longer selects. With a selection left,
-/// an unfinished import is the next snapshot's to finish.
+/// Delete replicas this binary no longer selects. A pending deletion can finish
+/// locally unless a name it may already have deleted is selected again.
 pub fn retire(meta: &Meta, allowed: &[String]) -> Decision {
-    let known = merged(
-        meta.received
-            .as_ref()
-            .map(|r| &r.names)
-            .into_iter()
-            .chain(meta.journal.as_ref().map(|j| &j.names)),
-    );
-    let removed: Vec<String> = known
-        .iter()
-        .filter(|n| !allowed.contains(n))
-        .cloned()
-        .collect();
-    if meta.journal.is_some() && !allowed.is_empty() {
+    if !allowed.is_empty()
+        && meta.journal.as_ref().is_some_and(|j| {
+            j.sender.is_some() || j.names.iter().any(|name| allowed.contains(name))
+        })
+    {
         return Decision::Blocked;
     }
+    let removed: Vec<_> = meta
+        .known()
+        .into_iter()
+        .filter(|n| !allowed.contains(n))
+        .collect();
     if removed.is_empty() && meta.journal.is_none() {
         return Decision::Current;
     }
@@ -212,7 +211,7 @@ pub struct Sent {
 /// The identity and revision the next snapshot carries. Nothing is spent yet.
 pub fn candidate(sent: Option<&Sent>, proposed: &str) -> Option<Sent> {
     Some(Sent {
-        sender: sent.map_or(proposed, |s| &s.sender).to_owned(),
+        sender: identity(sent.map_or(proposed, |s| &s.sender)).ok()?,
         revision: sent.map_or(0, |s| s.revision).checked_add(1)?,
     })
 }
@@ -223,67 +222,94 @@ pub fn reserve(sent: Option<&Sent>, next: &Sent) -> Option<Sent> {
     (candidate(sent, &next.sender).as_ref() == Some(next)).then(|| next.clone())
 }
 
-/// Give `revision` back when the transport refused its snapshot, so no watch has
-/// seen it, and it is the last one spent.
-pub fn release(sent: &Sent, revision: u64) -> Option<Sent> {
-    (sent.revision == revision && revision > 0).then(|| Sent {
+/// Only the last reservation can be returned, and only on a definite refusal.
+pub fn release(sent: &Sent, refused: &Sent) -> Option<Sent> {
+    (sent == refused && sent.revision > 0).then(|| Sent {
         sender: sent.sender.clone(),
-        revision: revision - 1,
+        revision: sent.revision - 1,
     })
 }
 
-fn strings(value: &Value) -> Vec<String> {
-    let mut names: Vec<String> = value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidMetadata;
+
+fn identity(sender: &str) -> Result<String, InvalidMetadata> {
+    (1..=64)
+        .contains(&sender.len())
+        .then(|| sender.to_owned())
+        .ok_or(InvalidMetadata)
+}
+
+fn names(value: &Value) -> Result<Vec<String>, InvalidMetadata> {
+    let mut names = Vec::new();
+    for item in value.as_array().ok_or(InvalidMetadata)? {
+        let name = item.as_str().ok_or(InvalidMetadata)?;
+        if !exact_grants::valid_name(name) || name.starts_with(exact_grants::PRESENCE_PREFIX) {
+            return Err(InvalidMetadata);
+        }
+        names.push(name.to_owned());
+    }
     names.sort();
     names.dedup();
-    names
+    Ok(names)
 }
 
 impl Record {
-    pub fn read(value: &Value) -> Option<Record> {
-        value.is_object().then(|| Record {
-            sender: value["sender"].as_str().unwrap_or("").to_owned(),
-            revision: value["revision"].as_u64().unwrap_or(0),
-            names: strings(&value["names"]),
-            // Order is the eviction order.
-            retired: value["retired"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect(),
+    pub fn read(value: &Value) -> Result<Self, InvalidMetadata> {
+        let sent = Sent::read(value)?;
+        let previous = value["retired"].as_array().ok_or(InvalidMetadata)?;
+        if sent.revision == 0 || previous.len() > RETIRED {
+            return Err(InvalidMetadata);
+        }
+        let mut retired = Vec::new();
+        for item in previous {
+            let sender = identity(item.as_str().ok_or(InvalidMetadata)?)?;
+            if sender == sent.sender || retired.contains(&sender) {
+                return Err(InvalidMetadata);
+            }
+            retired.push(sender);
+        }
+        Ok(Self {
+            sender: sent.sender,
+            revision: sent.revision,
+            names: names(&value["names"])?,
+            retired,
         })
     }
+
     pub fn json(&self) -> Value {
         json!({"sender": self.sender, "revision": self.revision, "names": self.names, "retired": self.retired})
     }
 }
 
 impl Journal {
-    pub fn read(value: &Value) -> Option<Journal> {
-        value.is_object().then(|| Journal {
-            sender: value["sender"].as_str().map(str::to_owned),
-            revision: value["revision"].as_u64().unwrap_or(0),
-            names: strings(&value["names"]),
+    pub fn read(value: &Value) -> Result<Self, InvalidMetadata> {
+        let revision = value["revision"].as_u64().ok_or(InvalidMetadata)?;
+        let sender = match (value.get("sender"), revision) {
+            (Some(Value::Null), 0) => None,
+            (Some(Value::String(s)), 1..) => Some(identity(s)?),
+            _ => return Err(InvalidMetadata),
+        };
+        Ok(Self {
+            sender,
+            revision,
+            names: names(&value["names"])?,
         })
     }
+
     pub fn json(&self) -> Value {
         json!({"sender": self.sender, "revision": self.revision, "names": self.names})
     }
 }
 
 impl Sent {
-    pub fn read(value: &Value) -> Option<Sent> {
-        Some(Sent {
-            sender: value["sender"].as_str()?.to_owned(),
-            revision: value["revision"].as_u64()?,
+    pub fn read(value: &Value) -> Result<Self, InvalidMetadata> {
+        Ok(Self {
+            sender: identity(value["sender"].as_str().ok_or(InvalidMetadata)?)?,
+            revision: value["revision"].as_u64().ok_or(InvalidMetadata)?,
         })
     }
+
     pub fn json(&self) -> Value {
         json!({"sender": self.sender, "revision": self.revision})
     }
