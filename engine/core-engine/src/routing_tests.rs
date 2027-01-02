@@ -26,6 +26,34 @@ fn host(plan: &Plan) -> (Host, Rc<Cell<f64>>) {
     (h, last)
 }
 
+/// The log of a development host says once that the first screen stays, and how to leave it.
+#[test]
+fn a_replace_of_the_first_screen_is_logged() {
+    let plan = contract::compile(
+        r#"routes nav:
+  kana "/"
+  kanji "/kanji"
+component App:
+  action show(dest: string):
+    nav = replace(nav, dest)
+  view:
+    text top(nav).url
+"#,
+    )
+    .unwrap();
+    let (mut h, _) = host(&plan);
+    assert_eq!(h.engine.next_limit(), None);
+    for _ in 0..2 {
+        let kanji = exact_plan::value::Value::str("/kanji");
+        h.engine.act_by_name("show", &[kanji]).unwrap();
+    }
+    assert_eq!(
+        h.engine.next_limit().as_deref(),
+        Some("router replace refused: replace cannot change the tab's root route. Use `push` or `reset`.")
+    );
+    assert_eq!(h.engine.next_limit(), None);
+}
+
 /// Two completed value observations of one displayed field, the first a location the table
 /// refuses and the second one it opens, are two turns (three with launch), and each reads
 /// the clock itself: the second commits at a reading later than any the first took.
