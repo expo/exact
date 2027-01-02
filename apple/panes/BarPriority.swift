@@ -8,7 +8,7 @@ import UIKit
       case 2: .high
       default: .standard
       }
-  } else if flags & (1 << 6) == 0 {
+  } else if #available(iOS 17, *), flags & (1 << 6) == 0 {
     objc_setAssociatedObject(item, priorityKey, flags >> 21 & 3, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 }
@@ -18,9 +18,32 @@ private var priorityKey: UnsafeRawPointer {
 }
 
 @MainActor func fitBarPriorities(_ bar: UINavigationBar) {
+  fitBarPriorities(bar, bar.topItem)
+}
+
+@MainActor func resetBarPriorities(_ controller: UIViewController) {
+  guard let bar = controller.navigationController?.navigationBar,
+    let fit = objc_getAssociatedObject(bar, priorityKey) as? BarFit,
+    fit.owner === controller.navigationItem
+  else { return }
+  fit.restore()
+}
+
+// willShow can precede the change to topItem. A cancelled swipe shows the source again.
+@MainActor func fitShownBar(_ nav: UINavigationController, _ page: UIViewController) {
   if #available(iOS 27, *) { return }
+  guard #available(iOS 17, *) else { return }
+  fitBarPriorities(nav.navigationBar, page.navigationItem)
+  nav.transitionCoordinator?.animate(alongsideTransition: nil) { [weak nav] _ in
+    if let nav { fitBarPriorities(nav.navigationBar) }
+  }
+}
+
+@MainActor private func fitBarPriorities(_ bar: UINavigationBar, _ item: UINavigationItem?) {
+  if #available(iOS 27, *) { return }
+  guard #available(iOS 17, *) else { return }
   let current = objc_getAssociatedObject(bar, priorityKey) as? BarFit
-  guard let item = bar.topItem,
+  guard let item, item.style == .navigator, leadingTitleItem(item).button == nil,
     ((item.leadingButtons ?? []) + (item.trailingButtons ?? [])).contains(where: {
       (objc_getAssociatedObject($0, priorityKey) as? UInt32 ?? 0) != 0
     })
@@ -34,15 +57,13 @@ private var priorityKey: UnsafeRawPointer {
   if current == nil {
     fit.isUserInteractionEnabled = false
     fit.translatesAutoresizingMaskIntoConstraints = false
-    if #available(iOS 17, *) {
-      fit.registerForTraitChanges([
-        UITraitPreferredContentSizeCategory.self, UITraitLayoutDirection.self,
-        UITraitLegibilityWeight.self,
-      ]) {
-        (view: BarFit, _: UITraitCollection) in
-        if let bar = view.superview as? UINavigationBar, let item = bar.topItem {
-          view.measure(bar, item)
-        }
+    fit.registerForTraitChanges([
+      UITraitPreferredContentSizeCategory.self, UITraitLayoutDirection.self,
+      UITraitLegibilityWeight.self,
+    ]) {
+      (view: BarFit, _: UITraitCollection) in
+      if let bar = view.superview as? UINavigationBar, let item = bar.topItem {
+        view.measure(bar, item)
       }
     }
     bar.addSubview(fit)
@@ -68,14 +89,16 @@ private final class BarFit: UIView {
     let trailing: Bool
   }
 
-  private weak var owner: UINavigationItem?
+  weak var owner: UINavigationItem?
   private var buttons: [Button] = []
   private var titleWidth: CGFloat = 0
+  private var back: CGFloat = 0
   private var pinned: CGFloat = 0
   private var collapsed: [UIBarButtonItem] = []
   private weak var destination: UIBarButtonItem?
   private var original: UIDeferredMenuElement?
   private var provider: UIDeferredMenuElement?
+  private var appended: UIDeferredMenuElement?
 
   override func layoutSubviews() {
     super.layoutSubviews()
@@ -85,7 +108,10 @@ private final class BarFit: UIView {
   }
 
   func measure(_ bar: UINavigationBar, _ item: UINavigationItem) {
-    if owner !== item || (provider != nil && item.additionalOverflowItems !== provider) {
+    if owner !== item || (provider != nil && item.additionalOverflowItems !== provider)
+      || (appended != nil
+        && destination?.menu?.children.contains(where: { $0 === appended }) != true)
+    {
       restore()
     }
     owner = item
@@ -114,7 +140,19 @@ private final class BarFit: UIView {
       } else if face == nil {
         attributes[.font] = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traits)
       }
+      attributes.merge(item.standardAppearance?.titleTextAttributes ?? [:]) { _, value in value }
       titleWidth = ceil(((item.title ?? "") as NSString).size(withAttributes: attributes).width)
+    }
+    back = 0
+    if !item.hidesBackButton,
+      item.leftItemsSupplementBackButton || item.leadingButtons?.isEmpty != false,
+      let stack = bar.items, let index = stack.firstIndex(of: item), index > 0
+    {
+      let previous = stack[index - 1]
+      let label =
+        previous.backBarButtonItem?.title ?? previous.backButtonTitle ?? previous.title ?? ""
+      let text = previous.backButtonDisplayMode == .minimal ? "" : label
+      back = max(44, 32 + ceil((text as NSString).size(withAttributes: [.font: font]).width))
     }
     pinned = item.pinnedTrailingGroup?.barButtonItems.map(width).reduce(0, +) ?? 0
     buttons = []
@@ -139,7 +177,7 @@ private final class BarFit: UIView {
       ? buttons.first {
         $0.priority == 2 && $0.item.isEnabled && $0.item.menu != nil && $0.item.primaryAction == nil
       }?.item : nil
-    var leading: CGFloat = 0
+    var leading = back
     var trailing = pinned + (more == nil ? 0 : 44)
     for button in buttons {
       if button.trailing { trailing += button.width } else { leading += button.width }
@@ -171,7 +209,11 @@ private final class BarFit: UIView {
     collapsed = overflow
     if let menu, let base = menu.menu {
       destination = menu
-      menu.menu = base.replacingChildren(base.children + overflowCommands(overflow))
+      let commands = UIDeferredMenuElement.uncached { complete in
+        complete(overflowCommands(overflow))
+      }
+      appended = commands
+      menu.menu = base.replacingChildren(base.children + [commands])
     } else {
       original = more
       let next = UIDeferredMenuElement.uncached { complete in
@@ -186,9 +228,12 @@ private final class BarFit: UIView {
   }
 
   func restore() {
-    if let destination, let menu = destination.menu {
-      destination.menu = menu.replacingChildren(Array(menu.children.dropLast(collapsed.count)))
+    if let appended, let destination, let menu = destination.menu,
+      menu.children.contains(where: { $0 === appended })
+    {
+      destination.menu = menu.replacingChildren(menu.children.filter { $0 !== appended })
     }
+    appended = nil
     if let provider, owner?.additionalOverflowItems === provider {
       owner?.additionalOverflowItems = original
     }

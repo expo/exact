@@ -17,6 +17,10 @@ let barMenuTap: UInt32 = 1 << 30
 ) {}
 
 @MainActor @inline(__always) private func fitBarPriorities(_: some UINavigationBar) {}
+@MainActor @inline(__always) private func resetBarPriorities(_: some UIViewController) {}
+@MainActor @inline(__always) private func fitShownBar(
+  _: some UINavigationController, _: UIViewController
+) {}
 @MainActor func projectedOverflow(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
 @MainActor func projectedTitleCommands(_: some UINavigationItem) -> [UIBarButtonItem] { [] }
 @MainActor private func installTitleCommands(
@@ -663,6 +667,7 @@ extension SessionView {
     _ nav: UINavigationController, _ page: UIViewController, stack: (UInt32, [ExactSceneEntry])?,
     animated: Bool = true
   ) {
+    fitShownBar(nav, page)
     showToolbar(nav, page, animated: animated)
     // Read the destination bar from the stack that still includes the departing page.
     guard let (outlet, entries) = stack,
@@ -885,6 +890,7 @@ extension SessionView {
     guard cache.updateSignature(projecting ? sig : nil, for: controller) || title.changed else {
       return false
     }
+    resetBarPriorities(controller)
     func makeBarItem(_ item: ChromeBarItemKey) -> UIBarButtonItem? {
       let (id, generation) = (item.id, item.generation)
       if let current = cache.itemsByNode[id] as? ProjectedBarButton, current.owner === controller {
@@ -1350,7 +1356,7 @@ func syncBlankLargeTitle(_ host: SessionView, _ c: UIViewController, _ node: UIn
 @MainActor private func projectTitleSegments(
   _: some UIView, _: UIViewController, _: [UInt32], in _: Snapshot
 ) {}
-@MainActor private func leadingTitleItem(_: some UINavigationItem)
+@MainActor func leadingTitleItem(_: some UINavigationItem)
   -> (button: UIBarButtonItem?, changed: Bool)
 { (nil, false) }
 @MainActor private func leadingSubtitle(_: some UINavigationItem, _: String?) -> Bool { false }

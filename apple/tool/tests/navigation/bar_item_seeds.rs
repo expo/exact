@@ -572,3 +572,16 @@ pub(super) const SHEET_SEEDS: &[(&str, &str, &str)] = &[
         "a cancelled swipe kept the next sheet scheme",
     ),
 ];
+
+pub(super) const FIT_SEEDS: &[(&str, &str, &str)] = &[
+    (
+        "fitBarPriorities(nav.navigationBar)\n    if pending",
+        "if pending",
+        "projected Share crowded the title",
+    ),
+    (
+        "item.isHidden || projectedOverflow(owner.navigationItem)",
+        "projectedOverflow(owner.navigationItem)",
+        "hidden Share lost its anchor",
+    ),
+];
