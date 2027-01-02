@@ -580,21 +580,18 @@ pub(crate) fn min_uses(c: &Component, nested: bool) -> usize {
 /// The components with an `image` at their root, also in an arm of a root `if` or through the
 /// component that is their root.
 pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
-    fn at_root(view: &[Node], found: &BTreeSet<&str>) -> bool {
-        match view {
-            [Node::Element { tag, .. }] => tag == "image",
-            [Node::Use { name, .. }] => found.contains(name.as_str()),
-            [Node::WithStyle { body, .. }] => at_root(body, found),
-            [Node::When {
-                then, otherwise, ..
-            }] => at_root(then, found) || at_root(otherwise, found),
-            _ => false,
-        }
-    }
     let mut found = BTreeSet::new();
     loop {
         let more: Vec<_> = (components.iter())
-            .filter(|c| !found.contains(c.name.as_str()) && at_root(&c.view, &found))
+            .filter(|c| {
+                !found.contains(c.name.as_str())
+                    && find_root(&c.view, &|n| match n {
+                        Node::Element { tag, .. } => tag == "image",
+                        Node::Use { name, .. } => found.contains(name.as_str()),
+                        _ => false,
+                    })
+                    .is_some()
+            })
             .map(|c| c.name.as_str())
             .collect();
         if more.is_empty() {
@@ -602,6 +599,22 @@ pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
         }
         found.extend(more);
     }
+}
+
+/// A root choice and a style scope pass the caller's placement on to their children.
+fn find_root<'a>(view: &'a [Node], test: &impl Fn(&Node) -> bool) -> Option<&'a Node> {
+    match view {
+        [Node::WithStyle { body, .. }] => find_root(body, test),
+        [Node::When {
+            then, otherwise, ..
+        }] => find_root(then, test).or_else(|| find_root(otherwise, test)),
+        [node] if test(node) => Some(node),
+        _ => None,
+    }
+}
+
+pub(crate) fn forwards_root(c: &Component) -> bool {
+    find_root(&c.view, &|n| matches!(n, Node::Use { .. })).is_some()
 }
 
 fn root_element_tag(view: &[Node]) -> Option<&str> {
@@ -618,9 +631,10 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
         // Each arm mounts one root or none, in the region that takes the place of the root.
         Node::When {
             then, otherwise, ..
-        } if [then, otherwise]
-            .iter()
-            .all(|arm| arm.is_empty() || root_element_tag(arm).is_some_and(|tag| tag != "svg")) =>
+        } if [then, otherwise].iter().all(|arm| {
+            matches!(&arm[..], [] | [Node::Use { .. }])
+                || root_element_tag(arm).is_some_and(|tag| tag != "svg")
+        }) =>
         {
             Some("if")
         }
@@ -845,7 +859,18 @@ pub(crate) fn prune_nested_dag(
                 }
                 _ => false,
             };
-            match crate::components_empty::guards_of(c, &unkept) {
+            // A copied drawing would become a direct SVG arm, which root_element_tag excludes.
+            let drawing = if root_element_tag(&c.view) == Some("if") {
+                find_root(&c.view, &|node| match node {
+                    Node::Use { name, .. } if !keep.contains(name) => by_name
+                        .get(name.as_str())
+                        .is_some_and(|child| root_element_tag(&child.view) == Some("svg")),
+                    _ => false,
+                })
+            } else {
+                None
+            };
+            match drawing.map_or_else(|| crate::components_empty::guards_of(c, &unkept), Err) {
                 Err(node) => {
                     if let (
                         Some(trace),
@@ -1114,15 +1139,11 @@ pub(crate) fn reachable_component_uses(
 }
 
 /// Link each selectively inlined use to the same child of the same checked
-/// instance. Retaining a use can remove a whole subtree from the traversal. With `pruned`, a
-/// slot's fill can lose a use in one of its copies only, so each one left can be any of them.
-/// Places that share an instance in `full` ([`Expanded::repeats`]) each have their own in
-/// `selected`, which can be any of those that stand there.
-pub(crate) fn checked_instances(
-    full: &Expanded,
-    selected: &Expanded,
-    pruned: bool,
-) -> Vec<Vec<usize>> {
+/// instance. Retaining a use can remove a whole subtree from the traversal. Where the places
+/// differ in number, each one in `selected` can be any of those in `full`: one fill serves each
+/// place of a component, pruning can omit a use in one copy of a fill, and places that share an
+/// instance in `full` ([`Expanded::repeats`]) each have their own in `selected`.
+pub(crate) fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Vec<usize>> {
     /// Every instance but the root with its parent and its call there, in the order of these.
     fn calls(ex: &Expanded) -> Vec<((usize, &str, Span), usize)> {
         let sites = ex.instances.iter().enumerate().skip(1);
@@ -1160,12 +1181,11 @@ pub(crate) fn checked_instances(
                 places * selected.times(parent) == kept * full.times(at)
             });
         let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
-        // Projection checks that every possible owner agrees on each type.
-        let any = pruned || complete;
         for (i, &(_, child)) in siblings.iter().enumerate() {
             if paired {
                 corresponding[child].push(originals[i]);
-            } else if any {
+            } else {
+                // Projection checks that every possible owner agrees on each type.
                 corresponding[child].clone_from(&originals);
             }
         }
@@ -1231,7 +1251,7 @@ pub(crate) fn project<'a>(
     if !lifted && !surfaces {
         return Ok(types);
     }
-    let instances = checked_instances(full, selected, pruned.is_some());
+    let instances = checked_instances(full, selected);
     if surfaces {
         types.to_mut().components[0].place_surfaces(&instances);
     }
