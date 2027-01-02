@@ -209,3 +209,46 @@ component Notes:
     assert_eq!(work.len(), 1);
     assert!(!work[0].cacheable);
 }
+
+#[test]
+fn header_sealing_preserves_the_local_window_record() {
+    let mut saved = None;
+    for header in [
+        "",
+        r#"  header "Authorization" "Bearer {secret:chat.session}""#,
+    ] {
+        let source = NOTES
+            .replace(
+                "component Notes:",
+                &format!(
+                    r#"source profile() -> string:
+  url "https://chat.example.com/me"
+{header}
+component Notes:
+  resource me = profile() as shape string else empty()"#
+                ),
+            )
+            .replace("state draft = \"\"", "state draft = \"\" restore");
+        let (_dir, app) = compiled_from(&source);
+        let open = || {
+            let mut engine = Collecting::new(
+                &app.envelope,
+                7,
+                Box::new(Plain),
+                DEFAULT_VIEWPORT,
+                origin(),
+            )
+            .unwrap();
+            engine.open("/").unwrap();
+            present(&mut engine);
+            engine
+        };
+        let mut first = open();
+        first.type_from_host("draft", "room".into()).unwrap();
+        let record = first.engine.window_record().expect("local window");
+        assert_eq!(saved.get_or_insert(record.clone()), &record);
+        let mut again = open();
+        again.engine.restore_window_record(&record).unwrap();
+        assert_eq!(again.slot("draft"), Some(&Value::str("room")));
+    }
+}

@@ -584,14 +584,18 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       }
     #endif
     #if MAC_HEADER_SECRETS
+      guard admission.withLock({ live.contains(ticket) }) else {
+        exact_carrier_release(raw)
+        return false
+      }
       var secrets = HeaderSecrets(seal: seal)
       defer { if let reader = secrets.reader { exact_header_close(reader) } }
-      if let reason = secrets.fill(&hdrs, at: url) {
+      if let (reason, retryable) = secrets.fill(&hdrs, at: url) {
         postReply { [self] in
           defer { exact_carrier_release(raw) }
           guard !closed, retire(ticket) else { return }
           let kept = exact_origin_kept_write(engine!, raw)
-          finish(raw, nil, Data(), reason, kept ? 4 : 1)
+          finish(raw, nil, Data(), reason, kept && retryable ? 4 : 1)
           changed?()
         }
         return false

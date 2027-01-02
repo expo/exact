@@ -41,6 +41,7 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
       call.reader = Unmanaged.passUnretained(keychain).toOpaque()
       call.destination = api.origin + path
       call.headers = [(LentBytes("Authorization"), LentBytes("Bearer \u{1}\(handle)\u{1}"))]
+      call.preparing = keychain.preparing
       call.released = released
       let raw = Unmanaged.passRetained(call).toOpaque()
       let ticket = exact_carrier_ticket(raw)
@@ -65,8 +66,8 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
     ] {
       address = origin
       handle = token
-      let answer = send("GET", "/invalid", "first-test-value")
-      if !answer.message.contains("did not seal") || keychain.opens != 0 {
+      let answer = send("POST", "/invalid", "first-test-value")
+      if answer.kind != 1 || !answer.message.contains("did not seal") || keychain.opens != 0 {
         print(token.hasSuffix("other") ? "name" : "seal")
         exit(1)
       }
@@ -103,20 +104,28 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
     }
     let escaped = send("GET", "/escaped", "echo/value")
     let error = send("GET", "/error", "echo/value")
-    let empty = send("GET", "/empty", "")
+    let empty = send("POST", "/empty", "")
     if escaped.kind != 1 || error.kind != 1 || empty.kind != 1 {
       print("escaped=\(escaped.kind) error=\(error.kind) empty=\(empty.kind)")
       exit(1)
     }
     precondition(!String(describing: carrier.released).contains("test-value"))
-    for close in [false, true] {
+    let malformed = send("POST", "/messages", "bad\r\nvalue")
+    precondition(malformed.kind == 1)
+    keychain.unavailable = true
+    let unavailable = send("POST", "/messages", nil)
+    keychain.unavailable = false
+    precondition(unavailable.kind == 4 && unavailable.message.contains("unavailable"))
+    for (close, beforeRead) in [(false, true), (false, false), (true, false)] {
       let waiting = DispatchSemaphore(value: 0)
       let resume = DispatchSemaphore(value: 0)
       let released = DispatchSemaphore(value: 0)
-      keychain.block = {
+      let pause = {
         waiting.signal()
         resume.wait()
       }
+      keychain.preparing = beforeRead ? pause : nil
+      keychain.block = beforeRead ? nil : pause
       let ticket = start("GET", "/cancel") { released.signal() }
       precondition(waiting.wait(timeout: .now() + 10) == .success)
       owner.sync {
@@ -132,7 +141,7 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
     }
     precondition(api.requests.count == 6)
     precondition(keychain.closed.wait(timeout: .now() + 10) == .success)
-    precondition(keychain.opens == 12 && keychain.closes == 12)
+    precondition(keychain.opens == 14 && keychain.closes == 14)
     api.close()
     other.close()
   }
@@ -141,10 +150,12 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
 func headerOrigins() -> [(String, String)] { [("chat.session", "https://chat.example.com")] }
 
 final class TestKeychain {
+  var unavailable = false
   var opens = 0
   let closed = DispatchSemaphore(value: 0)
   var closes = 0
   var value: LentBytes?
+  var preparing: (() -> Void)?
   var block: (() -> Void)?
   var closing: (() -> Void)?
 }
@@ -160,6 +171,10 @@ func exact_header_read(
 ) -> UnsafePointer<UInt8>? {
   precondition(!name.isEmpty)
   let store = Unmanaged<TestKeychain>.fromOpaque(reader).takeUnretainedValue()
+  if store.unavailable {
+    n.pointee = 1
+    return nil
+  }
   store.block?()
   return store.value?.lend(n)
 }
@@ -167,7 +182,7 @@ func exact_header_close(_ reader: UnsafeMutableRawPointer) {
   let store = Unmanaged<TestKeychain>.fromOpaque(reader).takeUnretainedValue()
   store.closing?()
   store.closes += 1
-  if store.closes == 12 { store.closed.signal() }
+  if store.closes == 14 { store.closed.signal() }
 }
 
 func exact_origin_kept_write(_ engine: UnsafeMutableRawPointer, _ raw: UnsafeMutableRawPointer)

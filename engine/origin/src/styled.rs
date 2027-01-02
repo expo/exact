@@ -81,10 +81,14 @@ impl Collecting {
             // The local Mac carrier needs sealed handles even for a write-only plan.
             // It keeps the local clipboard adapter alongside the sealed request reader.
             #[cfg(any(test, feature = "local-headers"))]
-            if !exact_core_plan::secret_header_names(&plan).is_empty() {
+            if opened.account_partition().is_none()
+                && !exact_core_plan::secret_header_names(&plan).is_empty()
+            {
                 let links = exact_core_link::development(&plan, host.column, true)
                     .with_clipboard_writer(exact_core_plan::clipboard_writer_required(&plan));
-                return CoreEngine::selected(plan, session, host, links);
+                let mut engine = CoreEngine::selected(plan, session, host, links)?;
+                engine.use_local_header_seal();
+                return Ok(engine);
             }
             CoreEngine::new_origin(plan, session, host, opened.needs_account_classification())
         };
