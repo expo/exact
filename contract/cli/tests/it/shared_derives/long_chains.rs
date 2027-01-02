@@ -254,6 +254,106 @@ fn a_chain_too_large_for_an_action_is_refused_for_its_size() {
         let refusal = contract::compile(&app(&chain, 2, shown, members)).unwrap_err();
         assert_eq!(refusal.id, "syntax-derive-size", "{refusal}");
         assert!(!refusal.message.contains("under a condition"), "{refusal}");
+        // The same limit holds for a prop that a child's state reads.
+        let held = "\ncomponent Held(value: number):\n  state kept: number = value\n  view:\n    text `${kept}`\n";
+        for uses in [1, 2] {
+            let source = app(&chain, uses, "      Held(value=d999)\n", "") + held;
+            let refusal = contract::compile(&source).unwrap_err();
+            assert_eq!(refusal.id, "syntax-derive-size", "{refusal}");
+        }
+    });
+}
+
+#[test]
+fn a_state_that_reads_a_long_chain_many_times_holds_it_once() {
+    on_small_stack(|| {
+        let chain = chain(200, "n + 1", false, |d| format!("{d} + 1"));
+        let plan = |reads: usize| {
+            let sum = vec!["value"; reads].join(" + ");
+            let held = format!("\ncomponent Held(value: number, id: string):\n  state kept: number = {sum}\n  view:\n    text `${{kept}}` testId=id\n");
+            contract::compile(&(app(&chain, 1, "      Held(value=d199, id=id)\n", "") + &held))
+                .unwrap()
+        };
+        let (once, often) = (plan(1), plan(40));
+        let (once, often_code) = (once.code.len(), often.code.len());
+        // The few derives after the last link are written out at each read.
+        assert!(often_code < once * 5, "{once} and {often_code} bytes");
+        assert_eq!(text(&boot(often), "c0"), (210 * 40).to_string());
+        // Two reads in one expression, of which one is under the other.
+        let held = "\ncomponent Held(a: number, b: number, id: string):\n  state kept: number = (a > 0 ? b : 0) + a\n  view:\n    text `${kept}` testId=id\n";
+        let source = app(&chain, 1, "      Held(a=d199, b=d120, id=id)\n", "") + held;
+        let two = contract::compile(&source).unwrap();
+        assert!(
+            two.code.len() < once * 3,
+            "{once} and {} bytes",
+            two.code.len()
+        );
+        assert_eq!(text(&boot(two), "c0"), (210 + 131).to_string());
+    });
+}
+
+#[test]
+fn a_chain_that_no_view_reads_adds_no_rows() {
+    on_small_stack(|| {
+        let rows = |links: usize, shown: &str, members: &str| {
+            let last = format!("d{}", links - 1);
+            let chain = chain(links, "n + 1", false, |d| format!("{d} + 1"));
+            let (shown, members) = (shown.replace("LAST", &last), members.replace("LAST", &last));
+            let held = "\ncomponent Held(value: number):\n  state first: number = value\n  view:\n    text `${first}`\n";
+            let plan = contract::compile(&(app(&chain, 1, &shown, &members) + held)).unwrap();
+            plan.derives.len()
+        };
+        let keep = "  state kept: number = 0\n  action keep:\n    kept = LAST\n";
+        for (shown, members) in [
+            ("      button `${kept}` press=keep\n", keep),
+            ("      Held(value=LAST)\n", ""),
+        ] {
+            assert_eq!(
+                rows(1_000, shown, members),
+                rows(200, shown, members),
+                "{shown}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_merged_label_runs_a_long_chain_only_where_its_text_shows() {
+    on_small_stack(|| {
+        // `n` starts at -1, which `range` refuses, and is 1 after a press.
+        let label = |link: &dyn Fn(&str) -> String, shown: &str| {
+            let chain = chain(200, "range(n).length", false, link);
+            let source = app(&chain, 1, shown, "")
+                .replace("m * 10 + 0", "0 - m")
+                .replace("m = m + 1", "m = 0 - m")
+                .replace(
+                    "      Child(",
+                    "      column a11y-merge=true:\n        Child(",
+                );
+            let mut runner = boot(contract::compile(&source).map_err(|e| e.id.to_string())?);
+            let read = |runner: &Runner<Empty>| {
+                let nodes = runner.kernel().tree().preorder_nodes();
+                let mut labels = (nodes.into_iter())
+                    .filter_map(|n| n.props.str(PropId::AccessibilityLabel).map(str::to_owned));
+                labels.next().unwrap()
+            };
+            let before = read(&runner);
+            press(&mut runner, "more");
+            assert!(!trapped(&runner));
+            Ok::<_, String>((before, read(&runner)))
+        };
+        let plus = |d: &str| format!("{d} + 1");
+        let skips = |d: &str| match d {
+            "d99" => format!("n > 0 ? {d} + 1 : 0"),
+            _ => format!("{d} + 1"),
+        };
+        let arm = "      if n > 0:\n        text `${d199}`\n      else:\n        text \"none\"\n";
+        let both = Ok(("none".to_owned(), "200".to_owned()));
+        assert_eq!(label(&plus, arm), both);
+        // The label would run `d99` where `d100` skips it.
+        for shown in [arm, "      text `${d199}`\n"] {
+            assert_eq!(label(&skips, shown), Err("syntax-derive-depth".to_owned()));
+        }
     });
 }
 
@@ -321,4 +421,23 @@ fn lets_and_shared_components_over_long_chains_keep_to_the_calls_that_can_nest()
             "{links} links, {lets} lets"
         );
     }
+}
+
+#[test]
+fn a_long_chain_counts_the_lets_above_its_component() {
+    let under = |lets: usize| {
+        let chain = chain(200, "n + 1", false, |d| format!("{d} + 1"));
+        let mut above = String::from("    column:\n      let a0 = m\n");
+        for i in 1..=lets {
+            above += &format!("      let a{i} = a{} + 1\n", i - 1);
+        }
+        let source = app(&chain, 2, "      text `${d199}` testId=id\n", "")
+            .replacen("    column:\n", &above, 1)
+            .replace("m * 10", &format!("a{lets} * 10"));
+        on_small_stack(move || contract::compile(&source))
+    };
+    let runner = boot(under(20).unwrap());
+    assert_eq!(text(&runner, "c1"), "411");
+    let refusal = under(70).err().expect("the calls do not fit");
+    assert_eq!(refusal.id, "syntax-derive-depth", "{refusal}");
 }

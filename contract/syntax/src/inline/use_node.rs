@@ -96,7 +96,7 @@ pub(super) fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
         if derives::links::linked(name).is_some() {
             // A link runs only where something reads it.
             let held = held_link(name, expr.span(), &lets[..=at]);
-            expr = subst_values(&expr, &BTreeMap::from([(name.clone(), held)]));
+            expr = derives::bind_reads(&expr, name, &held);
         } else {
             expr = bind_let(name, value, expr);
         }
@@ -105,7 +105,7 @@ pub(super) fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
 }
 
 /// A read of the link `name`, the last of `lets`, inside those that it needs. It reads each of
-/// the earlier links on every path, or the expansion refuses it (`Ctx::open_links`).
+/// the earlier links on every path, or the expansion refuses it (`Ctx::links`).
 fn held_link(name: &str, span: crate::Span, lets: &[(String, Expr)]) -> Expr {
     let read = Expr::Ident(name.to_owned(), span);
     (lets.iter().rev()).fold(read, |held, (name, value)| {
@@ -248,7 +248,9 @@ pub(super) fn inline_use(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     let mut body = finish_use(body, ctx);
-    for (name, value) in ctx.lets.drain(lets..).rev() {
+    let read = derives::links::read_by(&body, &ctx.lets[lets..]);
+    let links = ctx.lets.drain(lets..).zip(read);
+    for ((name, value), _) in links.rev().filter(|(_, read)| *read) {
         body = vec![Node::Let {
             name,
             value,
@@ -1164,9 +1166,8 @@ fn prepare_use<'a>(
         members = Some(map);
         for link in &resolved.links {
             let name = derives::links::link_name(&link.derive.name, n);
-            if link.open {
-                ctx.open_links.insert(name.clone(), (index, link.derive));
-            }
+            ctx.links
+                .insert(name.clone(), (index, link.derive, link.open));
             let read = Expr::Ident(name, link.derive.span);
             child_subst.insert(link.derive.name.clone(), read);
         }

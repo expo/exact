@@ -125,7 +125,7 @@ impl Lowerer<'_> {
             return Err(LowerError {
                 id: "syntax-derive-depth",
                 message: format!(
-                    "`{}`{component} ends a chain of derives that is too long with the chains that its props come from: compute it in the root component and pass the result",
+                    "`{}`{component} ends a chain of derives that is too long with the values that its props come from: compute it in the root component and pass the result",
                     derive.split('#').next().unwrap_or(derive)
                 ),
                 span,
@@ -162,6 +162,8 @@ impl Lowerer<'_> {
     ) -> Result<Around, LowerError> {
         let links = &mut self.sharing.links;
         if links.around == 0 {
+            // A chain can start from it further down.
+            links.depths.insert(index, depth);
             return Ok(Around(0));
         }
         if depth > MAX_SHARED_DEPTH {

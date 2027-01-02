@@ -389,6 +389,29 @@ fn summarize(e: &Expr, indices: &HashMap<&str, usize>, summaries: &[Summary]) ->
     out
 }
 
+/// How often `e` reads `name`, where 2 stands for more, and whether it does on every path.
+pub(super) fn reads_of(e: &Expr, name: &str) -> (u8, bool) {
+    let read = summarize(e, &HashMap::from([(name, 0)]), &[]).get(0);
+    (read & READ_MASK, read & ALWAYS_BIT != 0)
+}
+
+/// `e` with `value` for its reads of `name`, bound at each smallest part that reads it twice on
+/// every path. A `let` of `name` in `e` holds the same value, which reads no `name`.
+pub(super) fn bind_reads(e: &Expr, name: &str, value: &Expr) -> Expr {
+    match reads_of(e, name) {
+        (0, _) => e.clone(),
+        (2, true) => Expr::Let {
+            name: name.to_owned(),
+            value: Box::new(value.clone()),
+            span: e.span(),
+            body: Box::new(e.clone()),
+        },
+        _ if matches!(e, Expr::Ident(..)) => value.clone(),
+        _ if matches!(e, Expr::Let { name: bound, .. } if bound == name) => e.clone(),
+        _ => map_children(e, &mut |part| bind_reads(part, name, value)),
+    }
+}
+
 fn summarize_into(
     e: &Expr,
     indices: &HashMap<&str, usize>,

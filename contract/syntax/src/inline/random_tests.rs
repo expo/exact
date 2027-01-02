@@ -432,6 +432,27 @@ fn a_link_is_evaluated_exactly_where_its_readers_evaluated_the_derive() {
     );
 }
 
+/// `i` is so deep that what it reads, `d`, becomes a link after `k` was placed. What `j` reads
+/// through `k` then ends at `d`.
+#[test]
+fn a_late_link_leaves_no_unread_binding() {
+    let deep = |last: &str| "1 + (".repeat(60) + last + &")".repeat(60);
+    let (m, i) = (deep("p"), deep("m + d"));
+    let source = format!("component A(p: number):\n  derive q = p * 2 + 1\n  derive d = q + q\n  derive k = d + 1\n  derive m = {m}\n  derive i = {i}\n  derive j = k + k\n  view:\n    text `${{i}} ${{j}}`\n");
+    let file = crate::parse(&source).unwrap();
+    let resolved = super::derives::links::link(&file.components[0], 1_000, 10_000).unwrap();
+    assert!(resolved.links.iter().any(|link| link.derive.name == "d"));
+    let (_, j) = (resolved.view.iter().find(|(d, _)| d.name == "j")).unwrap();
+    for e in j.walk() {
+        if let Expr::Let { name, body, .. } = e {
+            let read = body
+                .walk()
+                .any(|e| matches!(e, Expr::Ident(n, _) if n == name));
+            assert!(read, "`{name}` in {j:?}");
+        }
+    }
+}
+
 /// What one component of a chain derives from the record `r` and provides to the next: one of
 /// `derives` a name, and a record that an update, a condition or a `match` can surround.
 fn provider(rng: &mut Rng) -> (Vec<String>, String) {

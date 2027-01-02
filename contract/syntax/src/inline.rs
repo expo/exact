@@ -63,7 +63,10 @@ mod vnext;
 
 pub use arms::{expand_written, settled};
 use arms::{inline_match, inline_when, Expansion, Places};
-pub use derives::{links::linked, resolved_derives};
+pub use derives::{
+    links::{linked, merge_links},
+    resolved_derives,
+};
 use owned::Gate;
 pub use owned::{
     draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, window_body, Refusal,
@@ -596,7 +599,7 @@ fn expand_once<'a>(
         },
         component_index,
         resolved_derives_cache: HashMap::new(),
-        open_links: BTreeMap::new(),
+        links: BTreeMap::new(),
         placed_views: HashMap::new(),
         records: &records,
         store_calls: &store_calls,
@@ -743,8 +746,8 @@ fn expand_once<'a>(
     let mut refused = Refused::new();
     let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut refused);
     refuse_members(refused, file, &ctx.instances, &mut ctx.errors);
-    let (tasks, open) = (&ctx.framed_tasks, &ctx.open_links);
-    derives::links::refuse_skipped(&root, tasks, open, file, &mut ctx.errors);
+    let (tasks, links) = (&ctx.framed_tasks, &ctx.links);
+    derives::links::refuse_skipped(&root, tasks, links, file, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
         root,
@@ -817,9 +820,8 @@ struct Ctx<'a> {
     /// Per-component cached resolved derives so repeated uses don't re-resolve them.
     placed_views: HashMap<usize, use_node::PlacedView<'a>>,
     resolved_derives_cache: HashMap<&'a str, Rc<derives::links::Resolved<'a>>>,
-    /// The links of every instance that a read outside the view could run without needing them,
-    /// with their component and derive.
-    open_links: BTreeMap<String, (usize, &'a Binding)>,
+    /// The links of every instance (`derives::links`).
+    links: BTreeMap<String, derives::links::Origin<'a>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
     /// The calls in stores that no action of an owner takes (`File::store_function_calls`).

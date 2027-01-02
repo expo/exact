@@ -414,10 +414,11 @@ component A:
 
 ```text
 `let …` ends a chain of values that is too long with the derives that it reads: join some of the `let`s, or compute the derives in the root component and pass the result
-`…`… ends a chain of derives that is too long with the chains that its props come from: compute it in the root component and pass the result
+`…`… ends a chain of derives that is too long with the values that its props come from: compute it in the root component and pass the result
 a state, an action or a request reads `…`, whose derives in `…` nest more than … levels under a condition: read it in the view, shorten the chain or lift shared derives to the parent
 derives in `…` expand more than … levels deep: shorten the chain or lift shared derives to the parent
 the chain of derives in `…` is too long at `…`: shorten it or lift shared derives to the parent
+the label of a merged element reads `…`, whose derives nest more than … levels under a condition: shorten the chain, or compute the value in the root component and pass the result
 ```
 
 ### `syntax-derive-size`
@@ -426,6 +427,7 @@ the chain of derives in `…` is too long at `…`: shorten it or lift shared de
 a state, an action or a request reads `…`, whose derives in `…` expand past … expressions: read it in the view, shorten the chain or lift shared derives to the parent
 derives in `…` expand past … expressions: reduce repeated conditional reads or lift shared derives to the parent
 reading `…` in `…` runs the derives before it more than … times: reduce repeated conditional reads or lift shared derives to the parent
+the label of a merged element reads `…`, whose derives expand past … expressions: shorten the chain, or compute the value in the root component and pass the result
 ```
 
 ### `syntax-duplicate-attr`

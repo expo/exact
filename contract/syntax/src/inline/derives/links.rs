@@ -32,27 +32,39 @@ pub fn linked(name: &str) -> Option<&str> {
     name.strip_prefix(LINK)
 }
 
-/// Refuse what the expansion lifted out of a view and could run an open link that it skips.
+/// A link of an instance: the component that declares it, its derive, and whether its value can
+/// skip a link that it reads.
+pub(in crate::inline) type Origin<'a> = (usize, &'a Binding, bool);
+
+/// Refuse what the expansion lifted out of a view and could run a link that it skips, or takes
+/// too many expressions to hold its links.
 pub(in crate::inline) fn refuse_skipped(
     root: &Component,
     tasks: &[crate::ast::Task],
-    open: &BTreeMap<String, (usize, &Binding)>,
+    links: &BTreeMap<String, Origin<'_>>,
     file: &crate::ast::File,
     errors: &mut Vec<SyntaxError>,
 ) {
-    if open.is_empty() {
+    if links.is_empty() {
         return;
     }
     let mut check = |e: &Expr| {
-        let held = e.walk().find_map(|e| match e {
-            Expr::Let { name, .. } => open.get(name),
-            _ => None,
-        });
-        if let Some(&(c, d)) = held {
-            let refusal = skips(&file.components[c], d);
-            if !(errors.iter()).any(|e| e.id == refusal.id && e.span == refusal.span) {
-                errors.push(refusal);
-            }
+        let held = || {
+            e.walk().filter_map(|e| match e {
+                Expr::Let { name, .. } => links.get(name),
+                _ => None,
+            })
+        };
+        let refusal = if let Some(&(c, d, _)) = held().find(|(.., open)| *open) {
+            skips(&file.components[c], d)
+        } else if let Some(&(c, d, _)) = held().last().filter(|_| held_nodes(e) > MAX_DERIVE_NODES)
+        {
+            too_large(&file.components[c], d)
+        } else {
+            return;
+        };
+        if !(errors.iter()).any(|e| e.id == refusal.id && e.span == refusal.span) {
+            errors.push(refusal);
         }
     };
     root.states.iter().for_each(|b| check(&b.expr));
@@ -82,6 +94,72 @@ pub(in crate::inline) fn skips(c: &Component, d: &Binding) -> SyntaxError {
             d.name, c.name
         ),
         span: d.span,
+    }
+}
+
+/// The refusal of a read outside the view whose links take too many expressions.
+fn too_large(c: &Component, d: &Binding) -> SyntaxError {
+    SyntaxError {
+        id: "syntax-derive-size",
+        message: format!(
+            "a state, an action or a request reads `{}`, whose derives in `{}` expand past {MAX_DERIVE_NODES} expressions: read it in the view, shorten the chain or lift shared derives to the parent",
+            d.name, c.name
+        ),
+        span: d.span,
+    }
+}
+
+/// The parts of `e` that hold links.
+fn held_nodes(e: &Expr) -> usize {
+    match e {
+        Expr::Let { name, .. } if linked(name).is_some() => e.walk().count(),
+        _ => e.operands().map(held_nodes).sum(),
+    }
+}
+
+/// Which of the view `let`s `links` something in `body` reads, through later ones too.
+pub(in crate::inline) fn read_by(body: &[Node], links: &[(String, Expr)]) -> Vec<bool> {
+    let mut names = BTreeSet::new();
+    if !links.is_empty() {
+        let exprs = Node::walk(body).flat_map(Node::exprs);
+        exprs.for_each(|e| expr_reads(e, &mut names));
+    }
+    let mut read = vec![false; links.len()];
+    for (at, (name, value)) in links.iter().enumerate().rev() {
+        if names.contains(name.as_str()) {
+            read[at] = true;
+            expr_reads(value, &mut names);
+        }
+    }
+    read
+}
+
+/// The label `text` of an element around the view `let`s `links`. It reads them from outside.
+pub fn merge_links(text: Expr, links: &[(String, Expr)]) -> Result<Expr, SyntaxError> {
+    let text = crate::inline::use_node::with_lets(text, links);
+    let refuse = |id, name: &str, why: &str| {
+        let name = linked(name).unwrap_or(name);
+        let name = name.split('#').next().unwrap_or(name);
+        let message = format!("the label of a merged element reads `{name}`, whose derives {why}: shorten the chain, or compute the value in the root component and pass the result");
+        err(id, message, text.span())
+    };
+    for e in text.walk() {
+        if let Expr::Let { name, body, .. } = e {
+            if linked(name).is_some() && !reads_of(body, name).1 {
+                let why = format!("nest more than {MAX_DERIVE_DEPTH} levels under a condition");
+                return refuse("syntax-derive-depth", name, &why);
+            }
+        }
+    }
+    match links
+        .last()
+        .filter(|_| held_nodes(&text) > MAX_DERIVE_NODES)
+    {
+        Some((name, _)) => {
+            let why = format!("expand past {MAX_DERIVE_NODES} expressions");
+            refuse("syntax-derive-size", name, &why)
+        }
+        None => Ok(text),
     }
 }
 
@@ -233,6 +311,12 @@ pub(in crate::inline) fn link(
                         chain.add(d)?;
                         summaries[d] = Summary::new(n);
                     }
+                    // A value that reads one of these no longer reads what is under it.
+                    for &k in order[..rank[i]].iter().filter(|&&k| reachable[k]) {
+                        if !chain.is_link[k] {
+                            summaries[k] = summarize(&bodies[k], &chain.indices, &summaries);
+                        }
+                    }
                 }
             }
         };
@@ -368,14 +452,7 @@ impl Chain<'_> {
             needed.add(self, value, true, &mut Vec::new());
             nodes += extent(value).1 + 1;
             if nodes > MAX_DERIVE_NODES {
-                return err(
-                    "syntax-derive-size",
-                    format!(
-                        "a state, an action or a request reads `{}`, whose derives in `{}` expand past {MAX_DERIVE_NODES} expressions: read it in the view, shorten the chain or lift shared derives to the parent",
-                        d.name, self.c.name
-                    ),
-                    d.span,
-                );
+                return Err(too_large(self.c, d));
             }
             body = Expr::Let {
                 name: self.c.derives[link].name.clone(),
