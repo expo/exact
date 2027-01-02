@@ -767,8 +767,7 @@ fn compiled(
                 };
                 return Ok((app, plan, extras));
             }
-            let (mut app, folded) = ordinary(&map, &plan, dev, release)?;
-            models::note(&mut app, &plan)?;
+            let (app, folded) = ordinary(&map, &plan, dev, release)?;
             let extras = Extras {
                 surfaces: surface::library(&map, &plan, &app)?,
                 ..Default::default()
@@ -776,8 +775,7 @@ fn compiled(
             Ok((app, folded.unwrap_or(plan), extras))
         }
         contract::PortCompiled::Collection(c) => {
-            let (mut app, plan) = collection(&c.map, c.envelope, &c.plan, dev, release.is_some())?;
-            models::note(&mut app, &plan)?;
+            let (app, plan) = collection(&c.map, c.envelope, &c.plan, dev, release.is_some())?;
             let extras = Extras {
                 surfaces: surface::library(&c.map, &plan, &app)?,
                 ..Default::default()

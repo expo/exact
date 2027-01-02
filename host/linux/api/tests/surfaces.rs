@@ -275,7 +275,9 @@ fn seeded_a_page_with_models_needs_the_presenter_for_them() {
     fs::write(root.path().join("app.json"), manifest).unwrap();
     let page = |call: &str| {
         let source = format!(
-            r#"component App:
+            r#"type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
   state opened = false
   mutation model as shape bool
   action change:
@@ -289,6 +291,9 @@ fn seeded_a_page_with_models_needs_the_presenter_for_them() {
         describe(root.path(), &contract::compile(&source).unwrap(), false)
     };
     assert!(!surfaces::models(&page("opened = true").unwrap()));
+    let elsewhere = r#"if page.platform == "web":
+      send model = unloadModel("arena", "stage")"#;
+    assert!(!surfaces::models(&page(elsewhere).unwrap()));
     for call in [
         r#"send model = loadModel("arena", "stage", "https://example.org/fox.model")"#,
         r#"send model = unloadModel("arena", "stage")"#,

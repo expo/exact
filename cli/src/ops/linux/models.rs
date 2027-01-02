@@ -34,14 +34,6 @@ pub(super) fn check(root: &Path, plan: &Plan) -> Result<(), String> {
     .map(drop)
 }
 
-/// Keeps for the window and its library whether a call runs on Linux.
-pub(super) fn note(app: &mut api::App, plan: &Plan) -> Result<(), String> {
-    if let Some(surfaces) = app.surfaces.as_mut().filter(|surfaces| surfaces.models) {
-        surfaces.models = model_call(plan, "linux", |_, _| Ok(()))?.is_some();
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::{

@@ -28,8 +28,7 @@ pub struct Surfaces {
     pub names: BTreeSet<String>,
     /// The digest of [`FILE`], which the build fills in.
     pub sha256: String,
-    /// Whether the page loads or unloads a model of a game. The build clears it if no such call
-    /// runs on Linux.
+    /// Whether the page loads or unloads a model of a game on Linux.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub models: bool,
 }
@@ -51,7 +50,7 @@ impl Surfaces {
         (!names.is_empty() && !plan.surfaces.is_empty()).then(|| Self {
             names,
             sha256: String::new(),
-            models: plan.sources.iter().any(|s| loads(plan.str(s.name))),
+            models: calls(plan),
         })
     }
 
@@ -84,6 +83,18 @@ fn loads(source: &str) -> bool {
         source,
         exact_plan::LOAD_MODEL_SEND | exact_plan::UNLOAD_MODEL_SEND
     )
+}
+
+/// Whether a call runs on this host. The build refuses one that the analysis cannot read.
+#[cfg(feature = "surfaces")]
+fn calls(plan: &Plan) -> bool {
+    let call = exact_plan_analysis::arguments::model_call(plan, "linux", |_, _| Ok(()));
+    call != Ok(None)
+}
+/// [`admit`] refuses the canvas itself.
+#[cfg(not(feature = "surfaces"))]
+fn calls(_: &Plan) -> bool {
+    false
 }
 
 /// Whether the page loads or unloads the models of a game that the app brings.
