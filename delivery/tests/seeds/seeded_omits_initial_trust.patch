@@ -2,10 +2,10 @@
 +++ b/delivery/src/store.rs
 @@ -198,7 +198,7 @@
                      match store.stored_trust()? {
-                         Some(trust) if trust != store.bootstrap => return Ok((store, lock, boot)),
-                         Some(_) => {}
--                        None => store.write_trust(&store.bootstrap)?,
-+                        None => {},
+                         Some(trust) if trust == store.bootstrap => {}
+                         Some(trust) if !store.replaces(&trust) => return Ok((store, lock, boot)),
+-                        _ => store.write_trust(&store.bootstrap)?,
++                        _ => {}
                      }
                      store.write_boot(&boot)?;
                      store.commit_initialization()?;

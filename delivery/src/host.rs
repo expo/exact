@@ -225,7 +225,11 @@ impl HostSession {
         let generation = pinned.unwrap_or_else(|| store.open_generation(launch.active))?;
         let marker = CrashMarkerSlot::default();
         if let Some(id) = launch.boot_id {
-            marker.set(Some(store.crash_marker(id)?));
+            match store.crash_marker(id) {
+                // The attempt is on record. To fail now would count it as a crash.
+                Err(error) if error.is_full_disk() => {}
+                opened => marker.set(Some(opened?)),
+            }
         }
         Ok(Self {
             store,

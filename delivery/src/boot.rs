@@ -7,7 +7,7 @@ use crate::store::BinarySelection;
 use crate::{ActiveRelease, Delivery, Error, Generation, QuarantinedRelease, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::PathBuf;
 
 pub const STABILITY_MS: u64 = 30_000;
@@ -287,11 +287,25 @@ impl Delivery {
             }
             None
         };
-        if let Some(quarantine) = quarantine {
-            record::write(&self.quarantine_path(boot.quarantine), &quarantine)?;
+        if let Some(quarantine) = &quarantine {
+            record::write(&self.quarantine_path(boot.quarantine), quarantine)?;
         }
         if was_active || upgraded {
-            self.write_boot(&boot)?;
+            match self.write_boot(&boot) {
+                // A full disk takes no attempt. A release that was healthy before needs none, and
+                // the embedded one may not read what it saved.
+                Err(error)
+                    if error.is_full_disk() && boot.stable && quarantine.is_none() && !upgraded =>
+                {
+                    self.launch_owner = None;
+                    return Ok(Launch {
+                        active: boot.selection(),
+                        boot_id: None,
+                        activation_epoch: boot.activation,
+                    });
+                }
+                written => written?,
+            }
         }
         if let Some(id) = boot_id {
             if let Some(lease) = lease {
@@ -692,7 +706,11 @@ impl Delivery {
             return Ok(None);
         };
         let mut bytes = [0; 17];
-        file.read_exact(&mut bytes)?;
+        match file.read_exact(&mut bytes) {
+            // A marker that was cut names no boot, and the next one replaces it.
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => return Ok(None),
+            read => read?,
+        }
         Ok((bytes[..8] == id.0.to_le_bytes())
             .then(|| (bytes[8] == 1).then(|| u64::from_le_bytes(bytes[9..].try_into().unwrap()))))
     }

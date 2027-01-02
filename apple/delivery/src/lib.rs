@@ -2,10 +2,11 @@
 //! (LLP 1172.014 E1, E3, E4, E5; LLP 1193 D1; P9, P12).
 //!
 //! A separate static archive, linked beside whatever archive the app selected only when the
-//! app ships `delivery.json`; it holds zero process-wide mutable state. Every handle returned
-//! by [`exact_delivery_open`] owns one [`exact_delivery::host::HostSession`]. A crash-marker
-//! handle from [`exact_delivery_crash_marker_retain`] shares only the session's marker slot,
-//! so a fault handler writes it without touching the session handle.
+//! app ships `delivery.json`. Every handle returned by [`exact_delivery_open`] owns one
+//! [`exact_delivery::host::HostSession`]. A crash-marker handle from
+//! [`exact_delivery_crash_marker_retain`] shares only the session's marker slot, so a fault
+//! handler writes it without touching the session handle. The one process-wide value is what the
+//! handlers of fatal signals read (`crash.rs`).
 
 pub use exact_delivery::host::{
     BootstrapTrust, CrashMarkerSlot, HostConfig, HostSession, SignedUpdateBundle,
@@ -18,8 +19,12 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::slice;
 
+#[cfg(target_vendor = "apple")]
+mod crash;
 #[cfg(feature = "refusals")]
 mod refusals;
+#[cfg(target_vendor = "apple")]
+pub use crash::exact_delivery_catch_crashes;
 #[cfg(feature = "refusals")]
 pub use refusals::*;
 
