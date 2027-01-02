@@ -4202,8 +4202,13 @@ impl Feed {
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
 Contract cannot hold. On Android, iOS and macOS you can use a device collection alongside
-the stream. On iOS omit `dataActor` in that case. Apple account collections
-cannot read module streams in `app.ts`.
+the stream. On iOS omit `dataActor` in that case.
+
+On iOS and macOS with an [account collection](https://exact.expo.dev/docs/learn/sign-in#keep-records-per-account),
+read a Swift module stream directly in Contract. You cannot import it in
+`app.ts`. Each window starts its own reader after sign-in. Signing out or
+changing accounts cancels the previous login’s readers in every window.
+
 On Android, [a session client and a page](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise) can each open a reader. A successful `exactSignIn` or `exactSignOut` closes the client’s readers in that window.
 
 Declare the packets in `modules/link/module.contract`. List `"local/link"` in `packages` in `app.json`.

@@ -24,7 +24,7 @@ nothing.
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a local `collection`, a canvas drawer or `worlds` | Yes | Not with an account collection | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection`, a canvas drawer or `worlds` | No | Not with an account collection | No | No |
-| [`openWindow`](#open-a-window) | Yes | Yes | Yes | Yes | [Not with every window](#open-a-window) | [Except in an overlay](../docs/site/pages/platforms/windows.md#open-another-window) |
+| [`openWindow`](#open-a-window) | Yes | Yes | Yes | Yes | [With exceptions](#open-a-window) | [Except in an overlay](../docs/site/pages/platforms/windows.md#open-another-window) |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
@@ -1065,11 +1065,12 @@ component App:
   installed presenter, because `exact build linux` compiles its window with
   that feature.
 - `exact check linux` refuses `openWindow` in an app with
-  `host.linux.drawing`, live activities, server regions or a game. It also
-  refuses it with signed updates, unless the app has
+  `host.linux.drawing`, live activities, server regions or a game.
+  With [signed updates](../docs/site/pages/platforms/linux.md#signed-updates),
+  `openWindow` requires `nextLaunch` mode and either
   [`dataActor`](../docs/site/pages/typescript.md#keep-a-client-on-linux) or
-  compiled app code. There, use `nav = go(nav, path("notes"))` to open the
-  route in the same window.
+  compiled app code. To open the route in the same window, replace
+  `openWindow(path("notes"), reuse=true)` with `nav = go(nav, path("notes"))` in the example above.
 - `exact check windows` refuses `openWindow` in an app whose window
   [covers every display](../docs/site/pages/platforms/windows.md#cover-every-display).
   Remove `"kind": "overlay"` from `host.windows.window` to open another window.
