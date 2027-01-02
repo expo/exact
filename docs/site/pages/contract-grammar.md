@@ -126,10 +126,10 @@ declaration = use | type | enum | fn | data
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
             | app | routes | component | store | members | assert | preview ;
-members     = "members" NAME block( member | provision ) ;
+members     = "members" NAME [ block( member | provision ) ] ;
 ```
 
-To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component.
+To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component. With `by platform` at the end of the line, each platform can have [its own members](contract.md#give-a-platform-its-own-members).
 
 Write tests (`test`) and top-level properties (`always`, `after` and `never`) in a [test file](testing.md) beside the app. A component can also declare properties inside its body.
 
@@ -145,7 +145,7 @@ use-name = NAME [ "as" NAME ] ;
 
 `use * as shop from "./shop.contract"` lets this file call the other file's functions, record constructors and package operations as `shop.total(cart)`. Only the names that the file calls are imported. To use a component, a style or a type name, import it by name. The alias must differ from every other name in the file, including its states and parameters and the members of its component in other files (`contract-use-shadows`, `contract-use-duplicate`).
 
-With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. `parts.contract` must exist, and its path must start with `./` or `../`. Both files declare each name in the line, with the same props, callbacks, slots, parameters, results, fields and values (`contract-use-interface`). See [Use another file on one platform](contract.md#use-another-file-on-one-platform) and [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
+With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. The [order of the files](contract.md#use-another-file-on-one-platform) also has one for iOS and macOS, `parts.apple.contract`, and one for every platform except the web, `parts.native.contract`. `parts.contract` must exist, and its path must start with `./` or `../`. Both files declare each name in the line, with the same props, callbacks, slots, parameters, results, fields and values (`contract-use-interface`). See [Use another file on one platform](contract.md#use-another-file-on-one-platform) and [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
 
 ### type and enum
 
@@ -300,7 +300,9 @@ A collection is a set of records of one type, each found by its key. With `origi
 - `partition account keep-sealed` keeps each signed-in account's records apart. Only an `origin` collection takes it.
 - `title from "/meta/title"` reads a field from another place in the reply. Only a collection with `from` takes it.
 
-An `origin` collection has one string key. A served collection can use a two-field key. An app declares at most one collection, and not every host accepts one. See [Keep records in a collection](data.md#keep-records-in-a-collection).
+An `origin` collection has one string key. A web app can declare several local collections. Native apps can declare at most one. See [which hosts accept each kind](contract.md#collections).
+
+The web, iOS, macOS, Android, Linux and Windows all refuse a collection declared with `from`. To list rows from a source, read it with a `resource`.
 
 ### style
 
@@ -693,7 +695,7 @@ A `component` holds state, actions and a view. [Components and actions](#compone
 
 ```text
 store      = "store" NAME [ "(" param [ "=" expr ] { "," param [ "=" expr ] } [ "," ] ")" ] block( store-part ) ;
-store-part = state | derive | query | resource | mutation | action | task | inject | store-use | "members" STRING NL ;
+store-part = state | derive | query | resource | mutation | action | task | inject | store-use | "members" STRING [ "by" "platform" ] NL ;
 store-use  = "store" NAME "=" NAME "(" [ expr { "," expr } [ "," ] ] ")" NL ;
 ```
 
@@ -779,7 +781,7 @@ section    = "props" block( param [ "=" expr ] NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
            | "params" block( NAME ":" NAME "=" STRING { NAME "=" ( STRING | NUMBER ) } NL )
            | tool | store-use
-           | "members" STRING NL
+           | "members" STRING [ "by" "platform" ] NL
            | "requires" expr NL
            | ( "always" | "after" | "never" ) ...
            | "view" block( node ) ;
@@ -871,7 +873,7 @@ Set `EXACT_FRAMING_CENSUS=1` when you build to see which calls share a body. Loo
 ### State and derived values
 
 ```text
-state  = "state" NAME [ ":" type-expr [ where ] ] "=" expr [ "persist" | "restore" ] NL ;
+state  = "state" NAME [ ":" type-expr [ where ] ] "=" expr [ "persist" [ "key" "=" STRING ] | "restore" ] NL ;
 derive = "derive" NAME "=" expr NL ;
 query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
          [ "order" "by" expr [ "asc" | "desc" ] ] [ "limit" expr ] NL ;
@@ -882,6 +884,8 @@ query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
 Write the type of a state when its first value does not say it, as in `state items: string[] = []`. Otherwise the compiler infers it from the value and the actions that write it.
 
 `persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, a record of accepted types, or an option or list of those (`type-persist-type`).
+
+`persist key="scheme"` saves the value under that name instead of the state's own, so that [a state can move or be renamed](contract.md#move-a-saved-state-into-a-store) in an installed app. Write the key as a state's name. Dots can join several, as in `key="appearance.scheme"`. No other state, derived value, resource or mutation of the root, nor its route table, can have that name (`type-persist-key`).
 
 `restore` keeps a value [with its window or browser tab](data.md#keep-a-value-with-its-window) instead, as in `state selection = "" restore`, until a `reset` of the router. Only the root's state takes it (`type-persist-child`). A state takes `persist` or `restore`, not both (`syntax-state-storage`).
 
