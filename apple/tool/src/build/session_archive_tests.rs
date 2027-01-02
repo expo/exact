@@ -1376,7 +1376,7 @@ fn only_a_tipped_control_selects_tipkit() {
         let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
         let mut links = String::new();
         let mut hooks = crate::build::swift_hooks::SwiftHooks::default();
-        hooks.tips = archive.tips;
+        hooks.select_plan_readers(&plan, &Default::default(), false);
         hooks.emit(&mut links);
         assert_eq!(links.contains("import TipKit"), selected);
         if selected {

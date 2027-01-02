@@ -24,8 +24,9 @@ are optional. Use `symbol:<role>` or `symbol:sf/<name>` for the image.
 Setting `tipDone` to true retires the lesson permanently. Turning the filter
 off again leaves the tip retired.
 
-For an inline lesson, add `"@exact/tips"` to `packages` in `app.json`. Keep
-the view inside the platform condition so other builds omit it.
+For an inline lesson, add `"@exact/tips"` to `packages` in `app.json`.
+Set `host.ios.minimumOS` to `"17.0"` or later and `host.macos.minimumOS` to
+`"14.0"` or later. Keep the view inside the platform condition so other builds omit it.
 
 ```text
 use inline-tip from "@exact/tips"

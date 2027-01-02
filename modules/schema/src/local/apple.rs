@@ -1153,10 +1153,13 @@ pub fn apple_provider(
         .flat_map(|s| s.grants.iter().cloned())
         .collect();
     let panel = translation::panel_only(&schema);
-    if target == Target::Macos || (target == Target::Ios && panel) {
+    let inline_tip = schema.package_id == tips::PACKAGE_ID;
+    if target == Target::Macos || (target == Target::Ios && (panel || inline_tip)) {
         let host = target.as_str();
         let (platform, default) = if target == Target::Macos {
             ("macOS", "14.0")
+        } else if inline_tip {
+            ("iOS", "16.0")
         } else {
             ("iOS", "17.0")
         };
@@ -1171,7 +1174,7 @@ pub fn apple_provider(
             if let Some(required) = &support.min_os {
                 let manifest = release::read_manifest(app)?;
                 let minimum = manifest["host"][host]["minimumOS"].as_str();
-                if let Some(os) = minimum.or(panel.then_some(default)) {
+                if let Some(os) = minimum.or((panel || inline_tip).then_some(default)) {
                     if version(os) < version(required) {
                         return Err(format!("{} requires {platform} {required} or later. Raise host.{host}.minimumOS from {os} to {required} or remove the import.", schema.package_id).into());
                     }
