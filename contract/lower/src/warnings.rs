@@ -318,7 +318,7 @@ pub(crate) fn with_text_styles(
     ) {
         row_inset::check(&root.view, &checked.file.styles, &calls, &repeats, &mut out);
     }
-    untranslated::check(checked, &repeats, &mut out);
+    untranslated::check(checked, &calls, &repeats, &mut out);
     unheard_failure::check(checked, &repeats, &mut out);
     out.extend(unshown_app(checked.file));
     byte_bound::check(checked, &repeats, &mut out);

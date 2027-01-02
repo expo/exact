@@ -61,7 +61,55 @@ fn joined_words_and_every_branch_are_named_in_source_order() {
       text `${n}${n > 1 ? "!" : "?"}`
       text t("save") + "!"
 "#;
-    assert_eq!(lines(view, &["en", "de"]), [5, 6, 8, 10, 12, 13, 14]);
+    assert_eq!(lines(view, &["en", "de"]), [5, 6, 6, 8, 10, 12, 13, 14]);
+}
+
+#[test]
+fn a_picture_is_no_text_and_every_text_attribute_is_read() {
+    let view = r#"      image "https://example.com/a.png" placeholder="assets/thumb.png" alt=t("save")
+      select aria-label=t("save")
+        optgroup label="Installed"
+          option t("save") value="small"
+      button t("save") id="tip" tip="Filter stations"
+      button t("save") id="more" tip=t("save") tipMessage="Show nearby stations"
+      text t("save") title="Saves the page"
+"#;
+    assert_eq!(lines(view, &["en", "de"]), [7, 9, 10, 11]);
+}
+
+/// The type pass leaves a component with eight calls unexpanded.
+#[test]
+fn words_passed_to_a_component_are_named_at_every_call_that_shows_them() {
+    let view = |calls: usize, call: &str, body: &str| {
+        let calls = call.repeat(calls);
+        format!("{calls}\ncomponent Badge(label: string, kind: string)\n{body}\ncomponent Word(word: string)\n  view\n    text word\n")
+    };
+    let call = "      Badge(label=\"Draft\", kind=\"quiet\")\n";
+    for calls in [1, 9] {
+        let every: Vec<_> = (5..5 + calls as u32).collect();
+        for body in [
+            "  view\n    text label testId=kind\n",
+            "  view\n    row\n      text `${label}: 1` testId=kind\n",
+            "  view\n    row testId=kind\n      Word(word=label)\n",
+            "  slot\n  view\n    row testId=kind\n      text label\n      children\n",
+        ] {
+            assert_eq!(
+                lines(&view(calls, call, body), &["en", "de"]),
+                every,
+                "{body}"
+            );
+        }
+        for body in [
+            "  view\n    text t(\"save\") testId=label\n",
+            "  view\n    text label lang=\"en\"\n",
+        ] {
+            assert_eq!(
+                lines(&view(calls, call, body), &["en", "de"]),
+                [0; 0],
+                "{body}"
+            );
+        }
+    }
 }
 
 #[test]

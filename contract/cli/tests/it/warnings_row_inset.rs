@@ -70,6 +70,43 @@ fn a_row_that_a_component_draws_is_read_in_its_body() {
     }
 }
 
+/// The engine pads each side that the outermost element leaves out.
+#[test]
+fn a_row_that_writes_one_side_is_read_at_the_other() {
+    for (outer, inner, named) in [
+        ("padding-left=0", "padding=12", 1),
+        ("padding-inline-end=8", "padding=12", 1),
+        ("padding-left=0", "background-color=\"red\"", 1),
+        ("padding-left=0", "padding-left=12", 0),
+        ("padding-right=0", "padding-left=12", 1),
+        ("padding-left=0 padding-right=0", "padding=12", 0),
+        (
+            "padding-inline-start=0 padding-inline-end=0",
+            "padding=12",
+            0,
+        ),
+    ] {
+        let row = format!("        column {outer}\n          row {inner}\n            text name\n");
+        assert_eq!(warned(&row, "", Some("ios")), named, "{row}");
+    }
+}
+
+#[test]
+fn a_border_that_a_later_row_takes_back_is_no_card() {
+    let card = |rest: &str| {
+        let row =
+            format!("        column\n          column class=Card {rest}\n            text name\n");
+        let source = source(&row, "");
+        let card = "style Card\n  border=\"1px solid red\"\n\ncomponent App";
+        named(&source.replace("component App", card), Some("ios"))
+    };
+    assert_eq!(card(""), 1);
+    assert_eq!(card("border-style=\"none\""), 0);
+    assert_eq!(card("border-width=0"), 0);
+    assert_eq!(card("border-width=0 border-left=\"1px solid red\""), 1);
+    assert_eq!(card("border-width=0 background-color=\"red\""), 1);
+}
+
 #[test]
 fn a_row_that_says_its_padding_or_wants_the_inset_is_quiet() {
     assert_eq!(warned(DOUBLED, " listStyle=\"none\"", Some("ios")), 0);

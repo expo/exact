@@ -11,13 +11,20 @@ use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 
-const SIDES: &[&str] = &[
-    "padding",
-    "padding-inline",
-    "padding-left",
-    "padding-right",
-    "padding-inline-start",
-    "padding-inline-end",
+/// The attributes that write the padding at the left, and at the right.
+const SIDES: [[&str; 4]; 2] = [
+    [
+        "padding",
+        "padding-inline",
+        "padding-left",
+        "padding-inline-start",
+    ],
+    [
+        "padding",
+        "padding-inline",
+        "padding-right",
+        "padding-inline-end",
+    ],
 ];
 
 pub(super) fn check(
@@ -90,15 +97,31 @@ fn warn<'a>(
     let [Node::Element { attrs: inner, .. }] = children.as_slice() else {
         return;
     };
-    let inner = width::rows(inner, styles).unwrap_or_default();
+    let mut inner = width::rows(inner, styles).unwrap_or_default();
+    // These take back the borders written before them.
+    let borderless = |a: &&Attr| match (a.name.as_str(), &a.value) {
+        ("border-style", Expr::Str(style, _)) => matches!(style.as_str(), "none" | "hidden"),
+        ("border-width", Expr::Number(width, _)) => *width == 0.0,
+        _ => false,
+    };
+    if let Some(at) = inner.iter().rposition(borderless) {
+        let before = inner.drain(..at).collect::<Vec<_>>();
+        let kept = (before.into_iter()).filter(|a| !a.name.starts_with("border"));
+        inner = kept.chain(inner).collect();
+    }
     // The inset makes a box of a width of its own no narrower.
     let fills = width::last(&inner, "width")
         .is_none_or(|a| matches!(&a.value, Expr::Str(width, _) if width.ends_with('%')));
     let painted = |a: &&Attr| {
         paints(a) && width::last(&inner, &a.name).is_some_and(|last| std::ptr::eq(last, *a))
     };
-    let written = rows.iter().any(|a| SIDES.contains(&a.name.as_str()));
-    if fills && !written && (width::may_inset(&inner) || inner.iter().any(painted)) {
+    let painted = inner.iter().any(painted);
+    let insets = width::may_inset(&inner);
+    let doubled = |side: usize| {
+        let written = rows.iter().any(|a| SIDES[side].contains(&a.name.as_str()));
+        !written && (painted || insets[side])
+    };
+    if fills && (doubled(0) || doubled(1)) {
         out.push(warning(*span));
     }
 }
@@ -106,7 +129,7 @@ fn warn<'a>(
 fn warning(span: Span) -> LowerError {
     LowerError {
         id: "lower-row-inset",
-        message: "a native app sets this row of a `list` in by 16 points on each side, and the web does not, because the row's outermost element has no horizontal padding. Write the padding on this element, where `padding=0` makes the row as wide as the list, or write `listStyle=\"none\"` on the list".into(),
+        message: "a native app sets this row of a `list` in by 16 points at each side where the row's outermost element has no padding, and the web does not. Write the padding on this element, where `padding=0` makes the row as wide as the list, or write `listStyle=\"none\"` on the list".into(),
         span,
     }
 }
