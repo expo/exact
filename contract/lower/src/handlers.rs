@@ -138,6 +138,15 @@ impl Lowerer<'_> {
                 a.span,
             );
         }
+        if event == "panupdate"
+            && action_param_tys[args.len()..] != [Ty::Number, Ty::Number, Ty::Number, Ty::Bool]
+        {
+            return err(
+                "lower-handler-type",
+                "`panupdate` supplies dx, dy and clause as numbers, then cancelled as a bool",
+                a.span,
+            );
+        }
         if matches!(
             event,
             "pan"

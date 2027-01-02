@@ -13,6 +13,97 @@ pub(super) fn is_standalone(request: &Request, host: &str) -> bool {
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none()
 }
 
+pub(super) fn stack_height(ctx: &admit::AdmissionContext) -> Option<Diagnostic> {
+    use exact_core_plan::{
+        binding_literal_value, literal_text, native_tables::on_screen, node_bindings, BindingKey,
+    };
+    use exact_plan::{NodesId, NodesRow, RoutePresentation, Value};
+    use exact_schema::{NodeType, PropId, StyleId};
+
+    let plan = ctx.plan;
+    plan.router?;
+    if !plan.component_uses.is_empty()
+        || !plan.looks.is_empty()
+        || !plan.route_splits.is_empty()
+        || plan
+            .routes
+            .iter()
+            .any(|r| r.tab || r.presentation != RoutePresentation::Push)
+    {
+        return None;
+    }
+    let root = NodesId(0);
+    let main = plan.nodes.iter().next()?;
+    let keyed = |n: &NodesRow| node_bindings(plan, n).any(|b| b.is_prop(PropId::NavigationKey));
+    if main.parent.is_some()
+        || main.arm.is_some()
+        || literal_text(plan, &main, PropId::SemanticTag) != Some("main")
+        || !keyed(&main)
+        || !node_bindings(plan, &main).all(|b| match b.style_id() {
+            None | Some(StyleId::Width | StyleId::BackgroundColor | StyleId::FlexDirection) => true,
+            Some(StyleId::Display) => b.direct_text(plan) == Some("flex"),
+            Some(StyleId::PositionType) => b.direct_text(plan) == Some("relative"),
+            _ => false,
+        })
+    {
+        return None;
+    }
+    let sized = |n: &NodesRow| {
+        node_bindings(plan, n).any(|b| {
+            use StyleId::{AspectRatio, Height, MaxHeight, MinHeight};
+            matches!(
+                b.style_id(),
+                Some(Height | MinHeight | MaxHeight | AspectRatio)
+            )
+        })
+    };
+    let mut list = false;
+    for node in plan.nodes.iter().skip(1) {
+        let parent = plan.layout_parent(&node)?;
+        if parent == root {
+            let bindings = || node_bindings(plan, &node);
+            let style = |key| bindings().rev().find(|b| b.is_style(key));
+            if !on_screen(plan, node.arm?)
+                || !keyed(&node)
+                || sized(&node)
+                || bindings().any(|b| b.is_prop(PropId::NavigationPresentation))
+                || style(StyleId::PositionType)?.direct_text(plan) != Some("absolute")
+                || style(StyleId::Display)?.direct_text(plan) != Some("flex")
+                || style(StyleId::FlexDirection)?.direct_text(plan) != Some("column")
+            {
+                return None;
+            }
+            for edge in [StyleId::Top, StyleId::Bottom] {
+                if binding_literal_value(plan, &style(edge)?) != Some(Value::Number(0.0)) {
+                    return None;
+                }
+            }
+        } else if node.node_type == NodeType::List as u8
+            && plan.layout_parent(&plan.node(parent)) == Some(root)
+        {
+            let positive =
+                |b| matches!(binding_literal_value(plan, &b), Some(Value::Number(n)) if n > 0.0);
+            let style = |key| node_bindings(plan, &node).rev().find(|b| b.is_style(key));
+            // A list that does not shrink keeps its `flex-basis` in a screen without height.
+            if sized(&node) || style(StyleId::FlexShrink).is_some_and(|b| !positive(b)) {
+                return None;
+            }
+            list |= style(StyleId::FlexGrow).is_some_and(positive);
+        }
+    }
+    if !list {
+        return None;
+    }
+    let sites = [AdmissionSite::Node(root)].into();
+    let range = admit::refusal_ranges(ctx, None, &sites)
+        .into_iter()
+        .next()?;
+    Some(Diagnostic::new(
+        ids::CHECK_WARNING,
+        r#"Every screen is absolutely positioned, so `main` is 0 points tall. For a full-screen stack, give `main` `height="100%"`."#,
+    ).actual("navigation-root-height").range(range))
+}
+
 pub(super) fn check_standalone(
     request: &Request,
     host: &str,

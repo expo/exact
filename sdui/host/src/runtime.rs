@@ -223,7 +223,7 @@ impl WidgetHost {
         let rev = self.session.take_revision()?;
         if self.session.acknowledge(rev.epoch).is_ok() {
             self.arenas.advance_ack(rev.epoch);
-            self.session.forget_settled_outcomes();
+            self.session.forget_outcomes();
             Some(rev.epoch)
         } else {
             None
@@ -236,7 +236,7 @@ impl WidgetHost {
                 if self.session.acknowledge(rev.epoch).is_ok() {
                     self.arenas.advance_ack(rev.epoch);
                     self.arenas.bless_widget(message_id, widget_hash);
-                    self.session.forget_settled_outcomes();
+                    self.session.forget_outcomes();
                     Some(rev.epoch)
                 } else {
                     None
@@ -247,7 +247,7 @@ impl WidgetHost {
                 // bless the widget so repeated healthy remounts never trip quarantine,
                 // and prune settled journal outcomes so long sessions stay bounded.
                 self.arenas.bless_widget(message_id, widget_hash);
-                self.session.forget_settled_outcomes();
+                self.session.forget_outcomes();
                 None
             }
         }

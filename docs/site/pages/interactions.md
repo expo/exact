@@ -1433,7 +1433,8 @@ On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both
 
 On iOS, macOS and the web, `scroll-behavior="smooth"` on a `scroll` animates changes to
 `scrollLeft` and `scrollTop`. The initial position and `"auto"` apply the offset
-immediately, as Reduce Motion does on iOS and macOS.
+immediately. On all three hosts, `"smooth"` does the same when the person prefers
+reduced motion.
 
 ```contract
 component App:
@@ -1450,6 +1451,8 @@ component App:
 
 To reveal a mounted date by its id,
 call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
+When the person prefers reduced motion, `behavior="smooth"` moves immediately on
+every host.
 
 In a right-to-left layout, a sideways `scroll` starts at its right edge and continues to the left. `scrollLeft` is 0 at the start and counts down, as in a browser: `scrollLeft=(-240)` opens 240 pixels further on. A `scroll` action receives the same values. Content that arrives later leaves the reader in place.
 
@@ -3751,7 +3754,7 @@ The second button does the opposite. It fills its row, so the empty space betwee
 
 ### Track one hold
 
-On the web, iOS and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. On iOS and Android, `e.isPrimary` is therefore true in these three handlers. On the web, an action that reads `e.isPrimary` hears every finger instead, and the field is true only for the first one. Use `e.pointerId` to tell the others apart.
+On the web, iOS and Android, Exact sends `pointerdown`, `pointermove` and `pointerup` only for the primary pointer. With two fingers down, lifting the first ends the hold. The second finger doesn't take over. On iOS and Android, `e.isPrimary` is therefore true in these three handlers. On the web, an action that reads `e.isPrimary` hears every finger instead, and the field is true only for the first one. Use `e.pointerId` to tell the others apart. The web has a primary pointer for each `pointerType`, [as the specification says](https://www.w3.org/TR/pointerevents3/#the-primary-pointer): a pen that comes down while a palm rests on the element sends its own events, so keep the `pointerId` of the stroke that you draw. iOS and Android send the first contact only.
 
 On the web, iOS, macOS, Android, Linux and Windows, use `pointerdowncapture` to hear a press before the controls inside a container. The outermost listener hears it first, even when the pressed button is disabled. Each listener gets the same target and pointer ID. Its offsets start at its own padding edge. After a scroll, the target is the child under the pointer in the visible part of the list. In this example, pressing the card shows `card down`. The column records the target before the card adds ` down`.
 

@@ -9,6 +9,8 @@ use exact_plan::{asm::Asm, ArmsId, DerivesId, NodesId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{BuildHasher, Hasher};
 
+mod links;
+
 #[derive(Default, Clone, Copy)]
 pub(crate) struct FnvBuildHasher;
 
@@ -74,6 +76,7 @@ pub(super) struct Sharing<'a> {
     instances: &'a [contract_syntax::inline::Instance],
     pub regions: BTreeMap<u32, u32>,
     parents: Vec<Option<u32>>,
+    links: links::Links,
     pub(super) svg_arm_owners: BTreeSet<u32>,
     pub(super) svg_fold: SvgFold,
     #[cfg(test)]
@@ -148,6 +151,7 @@ impl<'a> Sharing<'a> {
             instances: &ex.instances,
             regions: ex.region_instances.clone(),
             parents: ex.instances.iter().map(|i| i.parent).collect(),
+            links: Default::default(),
             svg_arm_owners: ex
                 .owners
                 .iter()
@@ -499,7 +503,8 @@ impl Lowerer<'_> {
         e: &Expr,
         scope: &Scope,
     ) -> Result<Option<(DerivesId, Ty)>, LowerError> {
-        if self.sharing.active.len() >= MAX_SHARED_DEPTH || self.sharing.thunk_spans.is_empty() {
+        let deepest = self.sharing.deepest_body();
+        if self.sharing.active.len() >= deepest || self.sharing.thunk_spans.is_empty() {
             return Ok(None);
         }
         let span = e.span();
@@ -581,6 +586,9 @@ impl Lowerer<'_> {
                     if self.b.plan().frame_cut(self.sharing.arm, owner).is_none() {
                         continue;
                     }
+                    let instance = self.sharing.thunks[i].instance;
+                    let links = &self.sharing.links;
+                    let own_scope = links.scope_around(&self.sharing.parents, instance, own_scope);
                     // A callback or expression-local binder can shadow a prop's
                     // argument name. Share only where every free name resolves as
                     // it does in the instance frame.
@@ -606,7 +614,7 @@ impl Lowerer<'_> {
         if let Some((row, ty, depth)) = &self.sharing.rows[i] {
             // Previously emitted dependencies can be deeper than the budget
             // left at this call site. Inline their source in that case too.
-            if self.sharing.active.len() + depth > MAX_SHARED_DEPTH {
+            if self.sharing.active.len() + depth > self.sharing.deepest_row() {
                 return Ok(None);
             }
             if let Some(parent) = self.sharing.body_depths.last_mut() {

@@ -1074,6 +1074,14 @@ pub(super) fn check_report(
                 Err(error) => findings.push(Diagnostic::new(ids::CHECK_FINDING, error.to_string())),
             }
         }
+        if request.verb == "check"
+            && host == "ios"
+            && !is_origin
+            && standalone::is_standalone(request, host)
+            && !findings.iter().any(is_error)
+        {
+            findings.extend(standalone::stack_height(&ctx));
+        }
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");
         if warn && !findings.iter().any(is_error) {

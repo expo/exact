@@ -80,9 +80,8 @@ enum RegisteredProgram {
         id: ProgramId,
         gesture_id: GestureId,
         node: u64,
-        clause: u32,
+        report: super::commit::RecognizerReport,
         active: Option<HoldStart>,
-        release_only: bool,
     },
 }
 
@@ -265,9 +264,12 @@ impl GestureRuntime {
                             id: pid,
                             gesture_id: gid,
                             node,
-                            clause: i as u32,
                             active: None,
-                            release_only,
+                            report: super::commit::RecognizerReport {
+                                clause: i as u32,
+                                release_only,
+                                pan_updates: parsed.pan_updates,
+                            },
                         },
                     );
                     pid
@@ -455,15 +457,27 @@ impl GestureRuntime {
                 gesture_id,
                 node,
                 active,
+                #[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pan_updates)))]
+                report,
                 ..
             } => {
                 self.by_gesture.remove(&(node, gesture_id));
-                #[cfg(not(all(feature = "pinch", any(not(exact_core_product), exact_pinch))))]
+                #[cfg(not(all(
+                    feature = "pinch",
+                    any(not(exact_core_product), exact_pinch, exact_pan_updates)
+                )))]
                 let _ = self.arena.unregister(gesture_id, now_s);
-                #[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pinch)))]
+                #[cfg(all(
+                    feature = "pinch",
+                    any(not(exact_core_product), exact_pinch, exact_pan_updates)
+                ))]
                 for ev in self.arena.unregister(gesture_id, now_s) {
                     if ev.gesture_id == gesture_id {
                         super::pinch::report(&ev, out);
+                        #[cfg(any(not(exact_core_product), exact_pan_updates))]
+                        if report.pan_updates {
+                            super::commit::pan_update(report.clause, ev, out);
+                        }
                     }
                 }
                 if let Some(start) = active {
@@ -687,13 +701,8 @@ impl GestureRuntime {
                 out,
             ),
             RegisteredProgram::Recognizer {
-                release_only: true, ..
-            } if ev.kind != GestureEventKind::Ended => Ok(()),
-            RegisteredProgram::Recognizer {
-                id, clause, active, ..
-            } => {
-                super::commit::apply_recognizer_event(*id, *clause, active, ev, now_s, engine, out)
-            }
+                id, report, active, ..
+            } => super::commit::apply_recognizer_event(*id, report, active, ev, engine, out),
         }
     }
 }

@@ -1,0 +1,23 @@
+component App:
+  state log = ""
+  state moves = 0
+  action down(pad: string):
+    log = pad
+    moves = 0
+  action move:
+    moves = moves + 1
+  action end(how: string):
+    log = `${log} ${how} ${moves > 4 ? "moved" : "still"}`
+  view:
+    column padding-top=70 width=320:
+      text log testId="log" height=30
+      row height=30
+        image "symbol:star" alt=""
+        text `${moves} moves`
+      view testId="alone" height=130 touch-action="none" background-color="-exact-fill" pointerdown=down("alone") pointermove=move pointerup=end("up") pointercancel=end("cancel")
+      scroll height=480:
+        text "Top" testId="top" height=70
+        view testId="none" height=130 touch-action="none" background-color="-exact-fill" pointerdown=down("none") pointermove=move pointerup=end("up") pointercancel=end("cancel")
+        view testId="pan-y" height=130 touch-action="pan-y" background-color="-exact-separator" pointerdown=down("pan-y") pointermove=move pointerup=end("up") pointercancel=end("cancel")
+        view testId="pan-x" height=130 touch-action="pan-x" background-color="-exact-fill" pointerdown=down("pan-x") pointermove=move pointerup=end("up") pointercancel=end("cancel")
+        box height=1200
