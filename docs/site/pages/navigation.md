@@ -1591,6 +1591,103 @@ main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="1
 - While a popover or a modal `dialog` is open, Escape in a browser neither presses that control nor goes back. Even on a published `render=build` page with only links, Escape can load the route session. It returns to the history entry that opened the modal. If you opened the modal directly, Escape shows the parent in the same history entry.
 - Linux and Windows refuse the attribute.
 
+### Save and close a sheet without a discard question
+
+On iOS, iPadOS, macOS and the web, put `-exact-confirm-leave` on the routed editor's root to ask before Back throws away a draft. Keep **Cancel** separate from Back: here it means “discard my edit”, so don't name it in `navigationBack`.
+
+If **Save** writes the title and calls `back(nav)` in the same action, the router still sees the draft as dirty. It asks whether to discard the edit and rolls back the write. **Discard** repeats only the move.
+
+Instead, save in memory first. Each press raises `request` so a [`change` task](contract.md#timers) runs right after the action. It closes the sheet only if the same visit is on top and the draft matches the saved title. A blank title fails that check because `save` refuses it.
+
+```contract
+routes nav:
+  home "/" Home:
+    edit "/edit" modal Editor
+
+component App:
+  state title = "Trip"
+  provide:
+    title
+    save
+  action save(value: string):
+    if value.trim() != "":
+      title = value
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      outlet
+
+component Home:
+  inject:
+    title: string
+  view:
+    column:
+      text title testId="title"
+      link "Edit" href="/edit" testId="edit"
+
+component Editor:
+  inject:
+    title: string
+    save: action(string)
+  state draft = title
+  state visit = 0
+  state request = 0
+  derive dirty = draft != title
+  action submit:
+    save(draft)
+    closeIfSaved()
+  action cancel:
+    draft = title
+    closeIfSaved()
+  action closeIfSaved:
+    visit = top(nav).id
+    request = request + 1
+  task finish when request > 0 key=request:
+    change(leave)
+  action leave:
+    if top(nav).id == visit && !dirty:
+      nav = back(nav)
+  view:
+    column -exact-confirm-leave=dirty:
+      input bind=draft aria-label="Title" placeholder="Title" testId="draft"
+      button "Cancel" press=cancel testId="cancel"
+      button "Save" press=submit testId="save"
+```
+
+A task moves without asking. Include every edited field in `dirty` and restore them all on Cancel.
+
+For a [server write](contract.md#send-a-mutation), set `visit` when you submit. In the mutation's `then` action, update the saved values on success. Only then, if the draft still matches what you sent, raise `request`. Don't call `closeIfSaved` there: it would record whichever page is on top when the reply arrives.
+
+Save the example as `app.contract` and this test as `app.test.contract`, then run `exact test`. `clock settle` runs the task.
+
+```contract-test
+test "save, cancel and protect a rejected edit":
+  tap "edit"
+  clock settle
+  type "draft" "Weekend"
+  tap "save"
+  clock settle
+  expect tree missing "draft"
+  expect text "title" == "Weekend"
+  tap "edit"
+  clock settle
+  type "draft" "Monday"
+  tap "cancel"
+  clock settle
+  expect tree missing "draft"
+  expect text "title" == "Weekend"
+  tap "edit"
+  clock settle
+  type "draft" " "
+  tap "save"
+  clock settle
+  expect text "draft" == " "
+  back
+  clock settle
+  expect text "draft" == " "
+```
+
 ### Return a choice from a sheet
 
 A screen can open a picker and get the person's choice back. Name the action that receives it in `push`, and pass the value to `back`:

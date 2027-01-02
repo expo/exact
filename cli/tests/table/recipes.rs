@@ -486,6 +486,11 @@ fn the_guides_split_a_mail_app_and_answer_the_server_of_an_api() {
             &["web", "ios", "android", "macos", "linux", "windows"][..],
         ),
         (
+            include_str!("../../../docs/site/pages/navigation.md"),
+            "### Save and close a sheet without a discard question\n",
+            &["web", "ios", "macos"],
+        ),
+        (
             include_str!("../../../docs/site/pages/testing.md"),
             "### Answer the server of an `api`\n",
             &["web"],
