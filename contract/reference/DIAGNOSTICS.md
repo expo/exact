@@ -12126,8 +12126,8 @@ Read the full message for this ID in the compiler output for your program.
 ### `forma-contrast`
 
 ```text
-`AccentColor` is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
-`AccentColor` is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
+`AccentColor`… is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
+`AccentColor`… is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; …leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
 `…` on `…` is …:1 in… ……: below …:1, WCAG's ratio for text……
 ```
 
@@ -12620,6 +12620,7 @@ forma-resolve-batch: one resolve names at most … tokens, not …
 ### `forma-scheme-fixed`
 
 ```text
+Use `scheme=fixed` once. It requires at least one custom accent and every custom colour must stay the same in light and dark. Otherwise remove the mark.
 `scheme=…`: the one mark is `scheme=fixed`, a token one colour in every scheme
 `…` is a …: `scheme=fixed` marks a colour
 `…` is marked `scheme=fixed` but its value differs between light and dark: drop the mark, or give it one colour
@@ -12645,6 +12646,7 @@ forma-resolve-batch: one resolve names at most … tokens, not …
 `…`: a relative colour has no commas
 `…`: an export is a token's name
 `…`: an operand is missing
+`…`: give AccentColor one fixed colour, light-dark() pair or AccentColor per platform (ios, macos, web), then a fallback, without when lines
 `…`: percentages are 0–100%
 `…`: two operands need an operator between them
 `…`: … takes at least one colour

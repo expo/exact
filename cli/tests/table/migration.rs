@@ -191,7 +191,7 @@ fn migration_agrees_with_check_about_data() {
             &["ios", "macos", "linux"],
         ),
         (
-            "On Linux, the windows of an app share its local rows.",
+            "On macOS, iPad and Linux, an app can open several windows over local or account rows.",
             &plain,
             rows(
                 "routes nav:\n  home \"/\"\n",
@@ -203,7 +203,7 @@ fn migration_agrees_with_check_about_data() {
             &["web", "ios", "macos", "android", "linux"],
         ),
         (
-            "On macOS and iPad, an app can open several windows over local or account rows.",
+            "On macOS, iPad and Linux, an app can open several windows over local or account rows.",
             &auth,
             rows(
                 &format!("routes nav:\n  home \"/\"\n{account}"),
@@ -211,7 +211,7 @@ fn migration_agrees_with_check_about_data() {
                 &format!("{signed_in}  action another:\n    openWindow(path(\"home\"))\n"),
                 "      button \"Another\" press=another\n",
             ),
-            &["ios", "macos"],
+            &["ios", "macos", "linux"],
         ),
         (
             "persist: declare root settings on all six hosts.",

@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod accent;
+pub use accent::{select_accent, select_accent_for, PlatformAccent};
 mod apple_colours;
 pub use apple_colours::apple_class_colours;
 mod bound;
@@ -264,6 +266,11 @@ fn check_uncached(mut design: Design, vocab: &Vocab) -> Result<Folding, Vec<Diag
     let over = bound::preflight(&design);
     if !over.is_empty() {
         return Err(over);
+    }
+    if let Some(accent) = select_accent(&mut design, "").map_err(|d| vec![d])? {
+        if let Some(other) = accent.alternate_design(&design) {
+            check_design(other, vocab)?;
+        }
     }
     // An icon naming another is read as that one, whoever folds the design
     // (`params::laid` did this alone, so `check` and an export refused it).
@@ -717,9 +724,13 @@ pub fn white_over(folding: &Folding, role: &str) -> Option<AccentContrast> {
 pub const LABEL_CONTRAST: f64 = 3.0;
 
 fn white_over_token(design: &Design, t: &Checked) -> Option<AccentContrast> {
+    white_over_values(design, &t.values)
+}
+
+fn white_over_values(design: &Design, values: &[Value]) -> Option<AccentContrast> {
     const WHITE: Shown = Shown::Fixed([1.0, 1.0, 1.0, 1.0]);
     let mut lowest = None;
-    for v in t.values.iter().filter_map(Value::color) {
+    for v in values.iter().filter_map(Value::color) {
         let sides = match v {
             Folded::One(h) => [h, h],
             Folded::Pair(l, d) => [l, d],
@@ -736,7 +747,18 @@ fn white_over_token(design: &Design, t: &Checked) -> Option<AccentContrast> {
 /// `Canvas` or `-exact-background`, else the web's own. An accent of one colour on a page the
 /// design gives no second side is read in light alone, since its app may have no dark page. None
 /// when no token overrides the accent.
-pub fn accent_as_text(Folding { design, tokens, .. }: &Folding) -> Option<AccentContrast> {
+pub fn accent_as_text(folding: &Folding) -> Option<AccentContrast> {
+    let accent = folding
+        .tokens
+        .iter()
+        .find(|t| t.role.as_deref() == Some("AccentColor"))?;
+    text_over_page(folding, accent.values.iter())
+}
+
+fn text_over_page<'a>(
+    Folding { design, tokens, .. }: &Folding,
+    values: impl Iterator<Item = &'a Value>,
+) -> Option<AccentContrast> {
     const NIGHT: f64 = 18.0 / 255.0;
     const PAGE: [Shown; 2] = [
         Shown::Fixed([1.0; 4]),
@@ -750,7 +772,7 @@ pub fn accent_as_text(Folding { design, tokens, .. }: &Folding) -> Option<Accent
         _ => None,
     };
     let mut lowest = None;
-    for (tuple, value) in role("AccentColor")?.values.iter().enumerate() {
+    for (tuple, value) in values.enumerate() {
         let Some(ink) = sides(Some(value)) else {
             continue;
         };

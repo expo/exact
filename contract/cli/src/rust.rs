@@ -655,7 +655,7 @@ pub fn app_code_plans(
             whole_file(),
             whole_sources.clone(),
             None,
-            true,
+            cx.page_target.as_deref(),
         )
         .map_err(format_errs)?;
         let host = match host_plan {
@@ -675,7 +675,7 @@ pub fn app_code_plans(
                 file.clone(),
                 whole_sources.clone(),
                 None,
-                true,
+                cx.page_target.as_deref(),
             )
             .map_err(format_errs)?,
         };
@@ -687,7 +687,7 @@ pub fn app_code_plans(
             whole_file(),
             whole_sources.clone(),
             None,
-            true,
+            cx.page_target.as_deref(),
         )
         .map_err(format_errs)?;
         let host = match host_plan {
@@ -700,7 +700,7 @@ pub fn app_code_plans(
                     file.clone(),
                     sources,
                     target,
-                    true,
+                    cx.page_target.as_deref(),
                 )
                 .map_err(format_errs)?
             }
@@ -886,6 +886,52 @@ mod app_code_plans_tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn account_actor_types_use_the_build_host_even_without_a_cached_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/account");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(fixture.join("app.json")).unwrap()).unwrap();
+        manifest["dataActor"] = serde_json::json!({"scope":"session-reset","sources":["visit"]});
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let source = fs::read_to_string(fixture.join("app.contract"))
+            .unwrap()
+            .replace("type Note =", "type Page = { platform: string }\ntype Note =")
+            .replace(
+                "  resource account =",
+                "  resource page = exactPage() as shape Page\n  resource visits = visit() as shape number\n  resource account =",
+            )
+            .replace(
+                "    column:",
+                r#"    column:
+      text visits.toString()
+      if page.platform == "ios":
+        button "Definition" popovertarget="word"
+        column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":
+          text "Definition""#,
+            );
+        fs::write(app.join("app.contract"), source).unwrap();
+        fs::write(
+            app.join("app.rs"),
+            "exact_app::export!(direct: score);\nfn score() -> f64 { 42.0 }",
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.ts"),
+            r#"import { score } from "exact:app"
+export function visit() { return score() }"#,
+        )
+        .unwrap();
+        for host in ["ios", "macos"] {
+            app_code_plans(app, None, Some(host)).unwrap();
+        }
+        assert!(app_code_plans(app, None, Some("android"))
+            .err()
+            .unwrap()
+            .contains("/dataActor"));
     }
 
     #[test]

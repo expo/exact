@@ -111,9 +111,6 @@ pub(crate) struct Cache {
     /// Recency index (`touched` monotonic stamp -> `CanonicalKey`) so LRU victim selection is
     /// `O(log N)` per evicted entry instead of scanning all remaining entries (`O(N^2)`).
     recency: BTreeMap<u64, CanonicalKey>,
-    /// Highest `generation` (`wire_id`) published for each key so an older out-of-order flight
-    /// cannot overwrite or evict a newer flight's cache publication.
-    published_gen: BTreeMap<CanonicalKey, u64>,
     #[cfg(test)]
     eviction_steps: usize,
 }
@@ -126,7 +123,6 @@ impl Cache {
             clock_seq: 0,
             entries: BTreeMap::new(),
             recency: BTreeMap::new(),
-            published_gen: BTreeMap::new(),
             #[cfg(test)]
             eviction_steps: 0,
         }
@@ -135,7 +131,6 @@ impl Cache {
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.recency.clear();
-        self.published_gen.clear();
         self.used_bytes = 0;
     }
 
@@ -275,21 +270,11 @@ impl Cache {
         key: CanonicalKey,
         reply: &Reply,
         at: Time,
-        generation: u64,
         allow_non_cacheable_status_seed: bool,
         ignore_age_seed: bool,
         allow_vary_star_seed: bool,
         unbounded_store_seed: bool,
     ) {
-        // Ignore stale completions from flights started earlier than an already-published entry.
-        if self
-            .published_gen
-            .get(&key)
-            .is_some_and(|&published| generation < published)
-        {
-            return;
-        }
-        self.published_gen.insert(key.clone(), generation);
         self.remove(&key);
         let Reply::Response {
             status,
@@ -352,7 +337,13 @@ impl Cache {
             return;
         }
 
-        let bytes = entry_bytes(body, headers);
+        let validators = [&etag, &last_modified];
+        let bytes = validators
+            .into_iter()
+            .flatten()
+            .map(String::len)
+            .sum::<usize>()
+            + entry_bytes(&key, body, headers);
         if !unbounded_store_seed {
             if self.cap_bytes == 0 || bytes > self.cap_bytes {
                 return;
@@ -528,10 +519,19 @@ pub(crate) fn parse_directives(headers: &[(String, String)]) -> Directives {
     d
 }
 
-fn entry_bytes(body: &[u8], headers: &[(String, String)]) -> usize {
-    headers.iter().fold(body.len(), |acc, (k, v)| {
-        acc.saturating_add(k.len() + v.len())
-    })
+/// What an entry holds: its record, the answer, and its key here and in the recency index. A short
+/// answer is the smallest part of that.
+fn entry_bytes(key: &CanonicalKey, body: &[u8], headers: &[(String, String)]) -> usize {
+    let held = |headers: &[(String, String)]| {
+        headers.iter().fold(0usize, |sum, (k, v)| {
+            sum.saturating_add(size_of::<(String, String)>() + k.len() + v.len())
+        })
+    };
+    let key_bytes = (size_of::<CanonicalKey>() + key.method.len() + key.url.len())
+        .saturating_add(held(&key.headers));
+    (size_of::<Stored>() + body.len())
+        .saturating_add(held(headers))
+        .saturating_add(key_bytes.saturating_mul(2))
 }
 
 #[derive(Clone)]

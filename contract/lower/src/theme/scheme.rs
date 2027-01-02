@@ -13,8 +13,11 @@ use std::collections::{HashMap, HashSet};
 /// at a token's declaration. Folded by the crate, so a `light-dark()` over a
 /// one-colour token is two colours and an expression is its result. A
 /// profile's colour (`color(--…)`) is the plan's, not judged here.
-pub(crate) fn one_scheme_tokens(file: &File) -> Vec<(String, String, bool)> {
-    let design = match (&file.design, &file.theme) {
+pub(crate) fn one_scheme_tokens(
+    file: &File,
+    cx: &crate::cx::LowerCx,
+) -> Vec<(String, String, bool)> {
+    let mut design = match (&file.design, &file.theme) {
         (None, Some(theme)) => inline_design(theme),
         (Some(source), _) => match forma::parse(&source.text) {
             Ok(d) => d,
@@ -22,8 +25,29 @@ pub(crate) fn one_scheme_tokens(file: &File) -> Vec<(String, String, bool)> {
         },
         (None, None) => return Vec::new(),
     };
-    // Folded with its packages' tokens, which an app token may name (D11);
-    // only the app's own are judged.
+    let opaque = |v: &forma::Value| matches!(v, forma::Value::Color(forma::Folded::One(h)) if h.wide().alpha >= 1.0 - 1e-9);
+    // A single opaque branch is enough to warn at the declaration. Fold
+    // aliases with that same branch so their uses see the same colour.
+    let Ok(scoped) = forma::select_accent_for(&mut design, |accent| {
+        if let Some(host) = cx.named_host.or(cx.shortcut_platform) {
+            return host;
+        }
+        let single = |host: &&str| accent.colour(host).is_some_and(opaque);
+        if cx.targets.is_empty() {
+            return ["ios", "macos", "web"]
+                .into_iter()
+                .find(single)
+                .unwrap_or("ios");
+        }
+        cx.targets
+            .iter()
+            .map(|t| t.name.as_str())
+            .find(single)
+            .unwrap_or(&cx.targets[0].name)
+    }) else {
+        return Vec::new();
+    };
+    // Fold with the packages' tokens but judge only the app's own.
     let app = design.tokens.len();
     let Some(mut design) = packages::merge(Some(design), &file.package_designs).0 else {
         return Vec::new();
@@ -78,13 +102,17 @@ pub(crate) fn one_scheme_tokens(file: &File) -> Vec<(String, String, bool)> {
         .filter_map(|(t, declared)| {
             // Opaque only: a translucent one is an overlay, which reads over
             // either scheme's ground, and a transparent one paints nothing.
-            let one = t.values.iter().find(|v| {
-                matches!(v, forma::Value::Color(forma::Folded::One(h)) if h.wide().alpha >= 1.0 - 1e-9)
-            })?;
-            let every = t
-                .values
-                .iter()
-                .all(|v| matches!(v, forma::Value::Color(forma::Folded::One(_))));
+            let one = t.values.iter().find(|v| opaque(v))?;
+            let every = if let Some(accent) = scoped
+                .as_ref()
+                .filter(|_| declared.name.value.eq_ignore_ascii_case("AccentColor"))
+            {
+                accent.can_mark_fixed()
+            } else {
+                t.values
+                    .iter()
+                    .all(|v| matches!(v, forma::Value::Color(forma::Folded::One(_))))
+            };
             Some((declared.name.value.clone(), one.css(), every))
         })
         .collect()
