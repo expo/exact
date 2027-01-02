@@ -248,9 +248,8 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let parts = parts.chain(models).chain(context);
     #[cfg(feature = "popover-commands")]
     let parts = parts.chain([api::POPOVERS]);
-    // An account has one window.
-    let windows = cfg!(feature = "collection-windows")
-        && provider.is_some_and(|p| p.base() == api::Provider::Origin);
+    let windows =
+        cfg!(feature = "collection-windows") && provider.is_some_and(api::Provider::collection);
     let linked: String = parts
         .chain(windows.then_some(api::COLLECTION_WINDOWS))
         .chain(sidebar)

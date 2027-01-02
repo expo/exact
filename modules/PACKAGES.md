@@ -335,8 +335,8 @@ A package can be for some platforms only. List it in `packages` once, and
 
 If the entry file has another name or none of those hosts is configured,
 plain `exact check` can miss a required grant. Name the target you plan
-to build. With no target, `exact check --strict` also checks the preview
-used by `exact open` and `exact test`.
+to build. If you name no target and none of those hosts is configured,
+`exact check --strict` also checks the preview used by `exact open`.
 
 | Diagnostic | Cause |
 |---|---|
@@ -3631,10 +3631,12 @@ with reminders omit `rust.module.package`, and keep secrets only in the
 
 Every Linux app with reminders omits `app.ibc`, `host.linux.updates`,
 `host.linux.drawing` and live activity calls such as `startActivity`.
-Linux reminder windows also exclude remote images, native views,
-network requests other than those from an `app.ts` with `dataActor` and, with a
-collection, `exactPage` and `openWindow`. The
-only other native modules they can use are the [clipboard](#exactclipboard)
+Linux reminder windows also exclude remote images and native views. Only
+`app.ts` with `dataActor` can send network requests. With a collection,
+omit `exactPage()`. Several windows can [share a local collection](../docs/site/pages/platforms/linux.md#show-a-collection-in-several-windows)
+if no route has a guard.
+
+The only other native modules these windows can use are the [clipboard](#exactclipboard)
 and [`@exact/login-item`](#exactlogin-item). They can also use
 [`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer
 events and controls such as `select` and checkboxes.
@@ -4042,12 +4044,21 @@ gives `e.id` of `"gate"`, `e.title` of `"Visitor"` and `e.data` of `"{}"`.
 The body defaults to an empty string, as do `action` and `reply` on Android.
 
 On Linux a click presents the window, even a hidden one, and gives the
-handler the same values. It counts as a user action, so the handler can
-call `copyText`. The copy needs the focus. The handler waits up to one
-second for the desktop to give it, then runs without copying. Install the Debian
-package, with xdg-desktop-portal 1.20 or later, for a click to start the app
-after exit. The action runs once the first page is up. A second click on
-the same reminder, or one after seven days, runs nothing and logs one line.
+handler the same values. A second click on the same reminder, or one after
+seven days, runs nothing and logs one line.
+
+In a Linux app with
+[several windows](../docs/site/pages/platforms/linux.md#show-reminders-from-several-windows),
+the click goes to the window that the person used last. Only that window runs
+the handler.
+
+A click that runs the handler on Linux counts as a user action, so the handler
+can call `copyText`. The copy needs the focus. The handler waits up to one
+second for the desktop to give it. Without the focus, the handler still runs
+but copies nothing.
+
+For a click to start a Linux app after exit, install the Debian package, with
+xdg-desktop-portal 1.20 or later. The action runs once the first page is up.
 
 In iOS, macOS, Linux and Windows apps, import `ReminderAction` from
 `@exact/notifications` to add up to four buttons with distinct action IDs.

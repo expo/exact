@@ -243,6 +243,8 @@ text "Label" class=(size == "sm" ? Small : size == "md" ? Medium : none)
 
 A choice can have up to 16 arms, including repeated names and `none`. The compiler checks every style name, even when a literal prop determines the choice at build time. If a style sets a prop such as `buttonStyle`, set it in every possible style or on the element itself.
 
+A style can also read a field of a record that a function builds from state, as in `background-color=look.paper`. On the web, every outcome of the function must give that field a literal value.
+
 Use `style=[Badge(urgent)]` to pass state to a parameterized style. iOS, Android, macOS and Linux accept both forms. On the web, run `exact check web` to see which rows can change with state.
 
 ### Set the height of a line
@@ -683,7 +685,7 @@ component App:
       text "Hello"
 ```
 
-An iOS build reads `styles.ios.contract`, and every other build reads `styles.contract`. The suffix is `ios`, `macos`, `tvos`, `android`, `web`, `linux` or `windows`. Both files must declare each name in the line, and a style takes the same parameters in both. Any declaration that a `use` line can name works in the same way: a component, a `fn`, a `type`, an `enum`, `data` or `keyframes`. A `fn` can have another body, and `data` other content.
+An iOS build reads `styles.ios.contract`, and every other build reads `styles.contract`. To share the styles of iOS and macOS, name the file `styles.apple.contract`. [The order of the files](contract.md#use-another-file-on-one-platform) has one for every platform except the web too. Both files must declare each name in the line, and a style takes the same parameters in both. Any declaration that a `use` line can name works in the same way: a component, a `fn`, a `type`, an `enum`, `data` or `keyframes`. A `fn` can have another body, and `data` other content.
 
 A platform's file can also `use` a package that the other files do not. List the package in `packages` in `app.json`. A build links it only if its own files use it.
 
@@ -1341,7 +1343,7 @@ row align-items="baseline" gap=6:
 
 Each sample keeps its width and baseline while staying out of the accessibility tree. The [numeric readout](../../@main/contract/reference/docs/recipes/numeric-readout.md#show-a-loading-placeholder) replaces both samples with readable text.
 
-On Linux with the default renderer, some parts of an app rule out `visibility`, such as an action that calls `copyText`. [Animate a change with `transition`](motion.md#animate-a-change-with-transition) lists them. In such an app, use `progress aria-label="Loading distance"` in the loading branch.
+On Linux with the default renderer, some parts of an app rule out `visibility`, such as live activities. [Animate a change with `transition`](motion.md#animate-a-change-with-transition) lists them. In such an app, use `progress aria-label="Loading distance"` in the loading branch.
 
 ### Keep a button as wide as its longest title
 

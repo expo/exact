@@ -87,18 +87,13 @@ impl CompileMode {
     }
 
     /// The platform whose files the engine runs.
-    pub(crate) fn platform(self) -> Option<&'static str> {
+    pub fn platform(self) -> Option<&'static str> {
         match self {
             Self::DevelopmentFor(platform)
             | Self::AuthoredFor(platform)
             | Self::VerificationFor(platform) => Some(platform),
             _ => None,
         }
-    }
-
-    /// The platform whose steps a test runs: the web without a target, as `exactPage()` says.
-    pub fn runs_as(self) -> &'static str {
-        self.platform().unwrap_or("web")
     }
 
     pub(crate) fn is_verification(self) -> bool {
@@ -310,7 +305,7 @@ pub fn start_replay(
 }
 
 pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl>, String> {
-    let tests = contract::app_tests(source, &entry(app), mode.runs_as())
+    let tests = contract::app_tests(source, &entry(app), mode.platform())
         .map_err(|error| error.to_string())?;
     check_calls(&tests, app, mode, None)?;
     Ok(tests)
