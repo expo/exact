@@ -5,7 +5,7 @@ pub(super) fn check_ios_update(
     plan: &exact_plan::Plan,
     manifest: &exact_delivery::BundleManifest,
 ) -> std::result::Result<(), String> {
-    check_prepared_ios_update(prior, plan, manifest, &|_| Ok(Vec::new()))
+    check_prepared_ios_update(prior, plan, manifest, &|_| Ok(Vec::new())).map_err(String::from)
 }
 
 use ring::signature::{Ed25519KeyPair, KeyPair};

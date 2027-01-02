@@ -218,13 +218,27 @@ impl Output {
         })
     }
 
-    fn commit(self, root: &Path, index: &Index, at: u64, until: u64) -> Result<()> {
+    fn commit(mut self, root: &Path, index: &Index, at: u64, until: u64) -> Result<()> {
         let bytes = serde_json::to_vec(index)?;
         if bytes.len() > BUNDLE_JSON_LIMIT {
             return Err(invalid("release history exceeds 64 MiB"));
         }
-        persist(&self.temp.path().join("index.json"), &bytes)?;
         let index_hash = digest(&bytes);
+        let dir = self
+            .temp
+            .path()
+            .file_name()
+            .ok_or_else(|| invalid("missing snapshot name"))?;
+        // A generation keeps this link until `current` takes it. An index without
+        // the link was therefore published.
+        let link = self.temp.path().join("switch");
+        symlink(Path::new(dir).join(&index_hash), &link)?;
+        persist(&self.temp.path().join("index.json"), &bytes)?;
+        record::sync_dir(self.temp.path())?;
+        // After a failed first publication, the link is the only sign that no release was lost.
+        if root.join("current").symlink_metadata().is_err() {
+            self.temp.disable_cleanup(true);
+        }
         let serving = self.temp.path().join(&index_hash);
         fs::create_dir(&serving)?;
         for source in [&self.archive, &self.blobs] {
@@ -259,13 +273,6 @@ impl Output {
         }
         symlink("../../blobs", serving.join("blobs"))?;
         record::sync_dir(&serving)?;
-        let link = self.temp.path().join("switch");
-        let dir = self
-            .temp
-            .path()
-            .file_name()
-            .ok_or_else(|| invalid("missing snapshot name"))?;
-        symlink(Path::new(dir).join(index_hash), &link)?;
         record::sync_dir(self.temp.path())?;
         record::sync_dir(root)?;
         File::open(self.temp.path().join("index.json"))?.sync_all()?;

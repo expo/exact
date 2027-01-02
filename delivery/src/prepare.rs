@@ -47,6 +47,58 @@ pub struct Comparison {
     pub root: String,
 }
 
+/// Why a plan check refuses an update.
+#[derive(Debug)]
+pub struct PlanRefusal {
+    pub reason: String,
+    /// Only a new build of this app can take the update. Other builds still can.
+    pub needs_binary: bool,
+}
+
+impl PlanRefusal {
+    pub fn binary(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            needs_binary: true,
+        }
+    }
+}
+
+impl From<String> for PlanRefusal {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            needs_binary: false,
+        }
+    }
+}
+
+impl From<&str> for PlanRefusal {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
+}
+
+impl From<PlanRefusal> for String {
+    fn from(refusal: PlanRefusal) -> Self {
+        refusal.reason
+    }
+}
+
+impl std::fmt::Display for PlanRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for PlanRefusal {}
+
+impl From<PlanRefusal> for Error {
+    fn from(refusal: PlanRefusal) -> Self {
+        Self::Io(io::Error::new(io::ErrorKind::InvalidData, refusal))
+    }
+}
+
 /// The record digest binds the operator's approval to the build whose
 /// evaluator accepts the verified candidate bytes.
 pub trait PlanCheck {
@@ -59,7 +111,7 @@ pub trait PlanCheck {
         prior: &[u8],
         plan: (&str, &[u8]),
         script: Option<&[u8]>,
-    ) -> std::result::Result<(), String>;
+    ) -> std::result::Result<(), PlanRefusal>;
 }
 
 /// Read the start of a candidate file only when the plan needs to identify its format.
@@ -79,7 +131,7 @@ pub struct PlanNeeds {
         Option<&[u8]>,
         Option<&[u8]>,
         &AssetPrefix<'_>,
-    ) -> std::result::Result<bool, String>,
+    ) -> std::result::Result<bool, PlanRefusal>,
     pub persisted: fn(&[u8], &[u8], Option<&[u8]>) -> std::result::Result<bool, String>,
 }
 
@@ -174,9 +226,7 @@ fn check_plan_needs(
         let latest = newest.map(read).transpose()?.flatten();
         let plan = next.plan(name)?;
         if let Some((build, base, route)) = build {
-            build
-                .verify(route, base, &old, (name, &plan), ibc.as_deref())
-                .map_err(invalid)?;
+            build.verify(route, base, &old, (name, &plan), ibc.as_deref())?;
         }
         read_all &= (needs.installed)(
             next.manifest,
@@ -192,8 +242,7 @@ fn check_plan_needs(
                     .map_err(|e| e.to_string())?;
                 Ok(prefix)
             },
-        )
-        .map_err(invalid)?;
+        )?;
     }
     if plans.is_empty() && ibc.is_some() {
         (needs.installed)(
@@ -203,8 +252,7 @@ fn check_plan_needs(
             ibc.as_deref(),
             None,
             &|_| Ok(Vec::new()),
-        )
-        .map_err(invalid)?;
+        )?;
     }
     Ok((check_saved_states(prior, next, newest, needs)?, read_all))
 }

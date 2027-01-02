@@ -864,9 +864,9 @@ digests can therefore differ by app. Identical blobs are stored once.
 without signing or writing. To pin that selection, pass `--expect` with
 `result.comparison` on the push. A damaged input, a changed approval or
 incompatible saved data stops publication for everyone. A failed signing
-job can consume sequence numbers. Retry with the same inputs. If `current`
-is missing from an existing origin, restore the last published snapshot
-first. To revert, approve the previous payload again. Its new head must
+job can consume sequence numbers. Retry with the same inputs, also after an
+interrupted first push. If `current` is missing from an origin that served
+a release, restore the last published snapshot first. To revert, approve the previous payload again. Its new head must
 still pass every recovery check.
 
 A retry skips an unchanged head while its signatures are fresh. It does

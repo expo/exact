@@ -53,7 +53,8 @@ pub struct Receipt {
 }
 
 pub trait ChannelBuild: PlanCheck {
-    fn missing_links(&self) -> std::result::Result<bool, String>;
+    /// Refuse if the record leaves out a link that the last comparison needed.
+    fn confirm_links(&self) -> std::result::Result<(), String>;
 }
 
 pub struct Signing<'a> {
@@ -124,17 +125,34 @@ impl Candidate {
         })
     }
 
+    /// Compare the update with itself. What fails here fails for every build.
+    fn reads_itself(&self, manifest: &BundleManifest, needs: PlanNeeds) -> Result<bool> {
+        let next = Proposal::from_files(&self.src, manifest);
+        Ok(check_plan_needs((&self.src, manifest), next, needs, None, None)?.1)
+    }
+
     fn for_app(
         &self,
         app: &DeliveryBootstrap,
         history: &History<'_>,
+        needs: PlanNeeds,
         bind: BindPlan,
     ) -> Result<Bound> {
         let mut manifest = self.manifest.clone();
-        let adjusted = retain_picture_readers(app, &mut manifest.linked_capabilities);
+        let mut adjusted = retain_picture_readers(app, &mut manifest.linked_capabilities);
+        if adjusted {
+            // An update that brings a picture still needs its reader. Keep the
+            // name so that the build without the reader is held for it.
+            if self.reads_itself(&manifest, needs).is_err() {
+                manifest = self.manifest.clone();
+                adjusted = false;
+            }
+        }
         let mut files = PlanFiles::new();
-        if crate::check_needs(&manifest, &history.envelope).is_ok() {
-            let (dir, initial) = &history.embedded;
+        let (dir, initial) = &history.embedded;
+        if crate::check_needs(&manifest, &history.envelope).is_ok()
+            && initial.manifest.assets.contains_key(self.plan)
+        {
             let installed = asset(dir, &initial.manifest, self.plan)?;
             files = bind(self.plan, &self.files, &installed).map_err(invalid)?;
             for (&name, bytes) in &files {
@@ -181,10 +199,9 @@ impl Candidate {
         route: &str,
     ) -> Result<Option<String>> {
         let manifest = &bound.manifest;
-        match crate::check_needs(manifest, &history.envelope) {
+        let lacks = match crate::check_needs(manifest, &history.envelope) {
             Err(Error::Envelope(reason)) => {
-                history.each(|dir, p, _| content(dir, &p.manifest, None).map(|_| ()))?;
-                let reason = if manifest.runtime_abi != history.envelope.runtime_abi {
+                Some(if manifest.runtime_abi != history.envelope.runtime_abi {
                     format!(
                         "{reason} required, installed ABI {}",
                         history.envelope.runtime_abi
@@ -196,10 +213,18 @@ impl Candidate {
                     )
                 } else {
                     reason
-                };
-                return Ok(Some(reason));
+                })
             }
-            other => other?,
+            other => {
+                other?;
+                let installed = &history.embedded.1.manifest.assets;
+                (!installed.contains_key(self.plan))
+                    .then(|| format!("the installed build does not open {}", self.plan))
+            }
+        };
+        if lacks.is_some() {
+            history.each(|dir, p, _| content(dir, &p.manifest, None).map(|_| ()))?;
+            return Ok(lacks);
         }
         check_envelope(manifest, &history.envelope)?;
         let ios = build.map(|b| (b as &dyn PlanCheck, bootstrap, Some(route)));
@@ -209,12 +234,17 @@ impl Candidate {
             bound: Some(bound.files.get(self.plan).unwrap_or(&self.files[self.plan])),
         };
         let comparison = history.compare(next, None, needs, ios);
-        let missing = build
-            .map(ChannelBuild::missing_links)
+        build
+            .map(ChannelBuild::confirm_links)
             .transpose()
             .map_err(invalid)?;
+        let held = |e: &io::Error| {
+            e.get_ref()
+                .and_then(|e| e.downcast_ref::<PlanRefusal>())
+                .is_some_and(|refusal| refusal.needs_binary)
+        };
         match comparison {
-            Err(Error::Io(e)) if missing == Some(true) => Ok(Some(e.to_string())),
+            Err(Error::Io(e)) if held(&e) => Ok(Some(e.to_string())),
             Err(e) => Err(e),
             Ok((true, read)) if build.is_none() || read => Ok(None),
             Ok(_) => Err(invalid(
@@ -268,6 +298,24 @@ impl Enrollment {
     }
 }
 
+/// An interrupted first publication leaves its objects and a generation that still
+/// has its `switch`. Without either a generation or `current`, the history is lost.
+fn interrupted(root: &Path) -> Result<bool> {
+    let mut found = false;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_name().to_string_lossy().starts_with("release-") {
+            continue;
+        }
+        if entry.path().join("switch").symlink_metadata().is_ok() {
+            found = true;
+        } else if entry.path().join("index.json").try_exists()? {
+            return Ok(false);
+        }
+    }
+    Ok(found)
+}
+
 fn check_origin(root: &Path, snapshot: Option<&Path>) -> Result<()> {
     if !root.try_exists()? {
         return Ok(());
@@ -279,9 +327,9 @@ fn check_origin(root: &Path, snapshot: Option<&Path>) -> Result<()> {
             .map_err(|e| invalid(format!("origin/{name}: {e}")))?
             .is_some();
         match (snapshot, exists) {
-            (None, true) => {
+            (None, true) if !interrupted(root)? => {
                 return Err(invalid(
-                    "missing current pointer; restore the channel history before publishing",
+                    "missing current pointer; restore the channel history before publishing, or move archive and blobs away if this origin never served a release",
                 ))
             }
             (Some(_), false) => return Err(invalid(format!("missing origin/{name}"))),
@@ -289,6 +337,13 @@ fn check_origin(root: &Path, snapshot: Option<&Path>) -> Result<()> {
         }
     }
     if let Some(link) = snapshot {
+        let mut at = dir;
+        for name in link {
+            at = at
+                .child(name)
+                .map_err(|e| invalid(format!("origin/{}: {e}", link.display())))?
+                .ok_or_else(|| invalid("incomplete origin snapshot"))?;
+        }
         if fs::read_link(root.join(link).join("blobs"))? != Path::new("../../blobs") {
             return Err(invalid(
                 "the serving directory does not point to the channel's blobs",
@@ -331,6 +386,14 @@ impl Channel<'_> {
         for (target, pin) in &approved.manifests {
             let path = self.directory.join(target).join("manifest.json");
             let candidate = Candidate::load(&path, target, pin)
+                .and_then(|candidate| {
+                    let read = candidate.reads_itself(&candidate.manifest, self.needs)?;
+                    // No check here reads an Android plan. Binding it to an app decodes it.
+                    if !read && target == "ios-arm64" {
+                        return Err(invalid(format!("cannot read {}", candidate.plan)));
+                    }
+                    Ok(candidate)
+                })
                 .map_err(|e| invalid(format!("release.json: {e}")))?;
             candidates.insert(target, candidate);
         }
@@ -371,7 +434,7 @@ impl Channel<'_> {
                 if (app.target == "ios-arm64") != build.is_some() {
                     return Err(invalid("each iOS app needs its own archived build"));
                 }
-                let bound = candidate.for_app(&app, &history, self.bind)?;
+                let bound = candidate.for_app(&app, &history, self.needs, self.bind)?;
                 let reason = candidate.blocked(
                     &bound,
                     &history,
@@ -465,7 +528,7 @@ impl Channel<'_> {
                 let route = index.routes.get_mut(name).unwrap();
                 let history = History::open(&root, route, &app, &member.recovery, &initial, now)?;
                 let last = &history.newest.as_ref().unwrap_or(&history.embedded).1;
-                let bound = candidate.for_app(&app, &history, self.bind)?;
+                let bound = candidate.for_app(&app, &history, self.needs, self.bind)?;
                 let manifest = bound.text;
                 if digest(manifest.as_bytes()) != approved_manifest {
                     return Err(Error::CompatibilityReceipt);
@@ -511,4 +574,16 @@ impl Channel<'_> {
         output.commit(&root, &index, now, until)?;
         Ok(receipt)
     }
+}
+
+#[test]
+fn a_failed_first_publication_can_run_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let output = Output::new(root).unwrap();
+    output.stage_head(b"head").unwrap();
+    // The set expires after its objects moved into the origin.
+    assert!(output.commit(root, &Index::default(), 0, 1).is_err());
+    assert!(root.join("archive").exists());
+    check_origin(root, None).unwrap();
 }

@@ -3,7 +3,9 @@ use super::{
     blob, common::schema, encode_hex, now, release_record, HostSession, PriorTermination, STATE,
 };
 use exact_apple_tool::build::delivery::{record, NO_VECTORS};
-use exact_delivery::{BundleManifest, ANDROID_HOST, FEATURE_HOSTS};
+use exact_delivery::{
+    host::SignedUpdateMetadata, prepare::IOS_PICTURES, BundleManifest, ANDROID_HOST, FEATURE_HOSTS,
+};
 use exact_op::{Envelope, Verdict};
 use serde_json::{json, Value};
 use std::fs;
@@ -12,6 +14,7 @@ use std::path::{Path, PathBuf};
 enum Product<'a> {
     Android,
     Ios,
+    Pictures,
     Fixed,
     Script(&'a [u8], Option<bool>),
 }
@@ -142,8 +145,14 @@ fn build(
     } else {
         "ios-arm64"
     };
+    let readers = if matches!(product, Product::Pictures) {
+        vec![IOS_PICTURES]
+    } else {
+        vec![]
+    };
     let config = json!({
         "domain":format!("org.example.{name}"), "channel":channel,
+        "linked_capabilities":readers,
         "origin":format!("https://updates.example/{channel}/{name}.json"),
         "target":target, "runtime_abi":abi,
         "plan_format":exact_plan::FORMAT_VERSION, "schema_version":1
@@ -155,6 +164,9 @@ fn build(
     let boot = fs::read(home.join("delivery.json")).unwrap();
     let initial = home.join("initial");
     let mut manifest = manifest(&initial, embedded, abi, target);
+    manifest
+        .linked_capabilities
+        .extend(readers.into_iter().map(String::from));
     let script = if let Product::Script(bytes, _) = product {
         add_script(&initial, &mut manifest, bytes);
         Some(bytes)
@@ -480,6 +492,14 @@ fn a_script_update_holds_only_builds_without_the_needed_native_links() {
     assert!(reason.starts_with("app.ibc needs exact:http"), "{reason}");
     assert_eq!(sequence(&dir.join("apps/local")), "1");
     assert_eq!(sequence(&dir.join("apps/network")), "2");
+    // The new field also needs a control that neither build has.
+    let field = contract::compile(
+        "component App:\n  state words = \"\"\n  action edit(value: string):\n    words = value\n  \
+         view:\n    input value=words input=edit aria-label=\"Words\"\n",
+    );
+    let payload = manifest(&ios, &field.unwrap().encode(), 1, "ios-arm64");
+    approve(dir, "forgotten", &[payload]);
+    refused(dir, PUSH, "include it in the update");
     release("offline", &plain);
     assert_eq!(pass(dir, PUSH).result["changed"], 2);
     let older = enroll(dir, "older", "production", 1);
@@ -493,6 +513,129 @@ fn a_script_update_holds_only_builds_without_the_needed_native_links() {
     release("online", &http);
     refused(dir, PUSH, "cannot confirm");
     assert_eq!(sequence(&dir.join("apps/network")), "3");
+}
+
+#[test]
+fn a_build_waits_for_a_reader_that_only_a_new_binary_brings() {
+    let scratch = Scratch::new(&[]);
+    let dir = &scratch.0;
+    let page = |cart: &str| {
+        contract::compile(&format!(
+            "type Cart = {{ id: string{cart} }}\n\ncomponent App:\n  state cart = Cart(id=\"a\")\n  \
+             view:\n    column:\n      image \"assets/banner.png\" alt=\"\"\n      text cart.id\n"
+        ))
+        .unwrap()
+        .encode()
+    };
+    let (plain, rated) = (page(""), page(", stars: number = 0"));
+    for (name, embedded, product) in [
+        ("older", &plain, Product::Ios),
+        ("newer", &rated, Product::Pictures),
+    ] {
+        let (_, job) = build(dir, name, "production", 1, embedded, product);
+        pass(dir, &job);
+    }
+    let ios = dir.join(CHANNEL).join("ios-arm64");
+    let release = |commit: &str, plan: &[u8], assets: &[(&str, &[u8])]| {
+        let mut payload = manifest(&ios, plan, 1, "ios-arm64");
+        payload.linked_capabilities.insert(IOS_PICTURES.into());
+        for (name, data) in assets {
+            fs::write(ios.join("blobs").join(digest(data)), data).unwrap();
+            payload.assets.insert((*name).into(), blob(data));
+        }
+        approve(dir, commit, &[payload]);
+    };
+    let older_waits = |reason: &str| {
+        let result = pass(dir, PUSH).result;
+        assert_eq!(result["changed"], 1, "{reason}");
+        assert_eq!(result["requires_binary"], 1, "{reason}");
+        assert_eq!(result["blocked"][0]["route"], "older");
+        let why = result["blocked"][0]["reason"].as_str().unwrap();
+        assert!(why.contains(reason), "{why}");
+    };
+    release(
+        "picture",
+        &plain,
+        &[("assets/banner.png", b"\x89PNG\r\n\x1a\n")],
+    );
+    older_waits(IOS_PICTURES);
+    release("default", &rated, &[]);
+    older_waits("table.field_defaults");
+    release("words", &plain, &[]);
+    assert_eq!(pass(dir, PUSH).result["changed"], 2);
+    let collections = |plan: &[u8]| {
+        let mut payload = manifest(&ios, plan, 1, "ios-arm64");
+        payload.assets.remove("hello.plan").unwrap();
+        payload.assets.insert("origin.plan".into(), blob(plan));
+        approve(dir, "collections", &[payload]);
+    };
+    collections(b"not a plan");
+    refused(dir, PUSH, "cannot read origin.plan");
+    collections(&plain);
+    let result = pass(dir, PUSH).result;
+    assert_eq!(result["requires_binary"], 2);
+    let why = result["blocked"][0]["reason"].as_str().unwrap();
+    assert!(why.contains("does not open origin.plan"), "{why}");
+}
+
+/// Sign the head of `name` again so that it expires at once, as if the channel had been idle.
+fn expire(dir: &Path, name: &str) {
+    use exact_trust::{parse_targets, parse_timestamp, serialize_targets, serialize_timestamp};
+    let origin = dir.join(ORIGIN);
+    let current = origin.join("current");
+    let bytes = fs::read(current.join(format!("{name}.json"))).unwrap();
+    let mut head: SignedUpdateMetadata = serde_json::from_slice(&bytes).unwrap();
+    let sign = |role: &str, text: &str| {
+        let key = dir.join(format!("apps/{name}/release/{role}.pk8"));
+        let key = ring::signature::Ed25519KeyPair::from_pkcs8(&fs::read(key).unwrap()).unwrap();
+        super::common::sign_with(&key, text)
+    };
+    let mut targets = parse_targets(head.targets.as_bytes()).unwrap().1;
+    let expired = targets.issued_at + 1;
+    targets.expires_at = expired;
+    let signed = sign("targets", &serialize_targets(&targets));
+    let old = head.timestamp.unwrap();
+    let mut timestamp = parse_timestamp(old.as_bytes()).unwrap().1;
+    timestamp.expires_at = expired;
+    timestamp.targets_sha256 = blob(&signed).sha256;
+    let fresh = sign("timestamp", &serialize_timestamp(&timestamp));
+    head.timestamp = Some(String::from_utf8(fresh).unwrap());
+    head.targets = String::from_utf8(signed).unwrap();
+    let aged = serde_json::to_vec(&head).unwrap();
+    fs::write(origin.join("archive").join(digest(&aged)), &aged).unwrap();
+
+    let link = fs::read_link(&current).unwrap();
+    let generation = origin.join(link.parent().unwrap());
+    let index = fs::read_to_string(generation.join("index.json")).unwrap();
+    let index = index.replace(&digest(&bytes), &digest(&aged));
+    fs::write(generation.join("index.json"), &index).unwrap();
+    let serving = link.with_file_name(digest(index.as_bytes()));
+    fs::rename(origin.join(&link), origin.join(&serving)).unwrap();
+    let served = origin.join(&serving).join(format!("{name}.json"));
+    fs::remove_file(&served).unwrap();
+    fs::write(served, aged).unwrap();
+    fs::remove_file(&current).unwrap();
+    std::os::unix::fs::symlink(serving, current).unwrap();
+    while now() <= expired {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn another_push_replaces_an_expired_head_and_keeps_the_fresh_ones() {
+    let scratch = Scratch::new(&[]);
+    let dir = &scratch.0;
+    let north = enroll(dir, "north", "production", 1);
+    let south = enroll(dir, "south", "production", 1);
+    candidate(dir, "first");
+    assert_eq!(pass(dir, PUSH).result["changed"], 2);
+    expire(dir, "north");
+    assert_eq!(pass(dir, PUSH).result["changed"], 1);
+    assert_eq!(sequence(&north), "3");
+    assert_eq!(sequence(&south), "2");
+    let current = dir.join(ORIGIN).join("current");
+    activate(&north, &current, "north", "south", "first");
+    assert_eq!(pass(dir, PUSH).result["state"], "unchanged");
 }
 
 #[test]
@@ -695,11 +838,35 @@ fn a_channel_will_not_reset_history_or_serve_a_redirected_blob_pool() {
     candidate(dir, "second");
     refused(dir, PUSH, "missing current");
     std::os::unix::fs::symlink(&link, &current).unwrap();
+    let generation = origin.join(link.parent().unwrap());
+    fs::rename(&generation, dir.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(dir.join("elsewhere"), &generation).unwrap();
+    refused(dir, PUSH, "origin/release-");
+    fs::remove_file(&generation).unwrap();
+    fs::rename(dir.join("elsewhere"), &generation).unwrap();
     fs::rename(origin.join("blobs"), dir.join("pool")).unwrap();
     std::os::unix::fs::symlink(home.join("release"), origin.join("blobs")).unwrap();
     refused(dir, PUSH, "blobs");
     assert_eq!(sequence(&home), "2");
     assert_eq!(fs::read_link(&current).unwrap(), link);
+}
+
+#[test]
+fn a_first_push_that_stopped_before_its_switch_can_run_again() {
+    let scratch = Scratch::new(&[]);
+    let dir = &scratch.0;
+    let home = enroll(dir, "north", "production", 1);
+    enroll(dir, "south", "production", 1);
+    candidate(dir, "first");
+    pass(dir, PUSH);
+    let origin = dir.join(ORIGIN);
+    let current = origin.join("current");
+    let link = fs::read_link(&current).unwrap();
+    // The state after the objects moved into the origin and before the switch.
+    let switch = origin.join(link.with_file_name("switch"));
+    fs::rename(&current, switch).unwrap();
+    assert_eq!(pass(dir, PUSH).result["state"], "published");
+    activate(&home, &current, "north", "south", "first");
 }
 
 #[test]
