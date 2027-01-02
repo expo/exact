@@ -1300,26 +1300,57 @@ component App:
     let with_timer = clock_fixture(&short_source.replace(
         "  view:",
         r#"  state fired = false
+  state early = false
   action tick
     fired = true
+    early = failed(items)
   task wait when !fired key=fired
     after(1490, tick)
   view:"#,
     ));
     let directory = tempfile::tempdir().unwrap();
-    let good = r#"[{"id":1,"title":"Tea"}]"#;
-    let late = r#"[{"id":2,"title":"Coffee"}]"#;
-    for (id, (app, limit, status, body)) in [
-        (&default, 0, 200, good),
-        (&long, 60000, 200, "{}"),
-        (&with_timer, 1500, 200, late),
-        (&short, 1500, 206, "[]"),
-        (&short, 1500, 200, late),
-        (&short, 1500, 200, "[]"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    let tea = r#"[{"id":1,"title":"Tea"}]"#;
+    let coffee = r#"[{"id":2,"title":"Coffee"}]"#;
+    let moved = Some(54_000.);
+    type Wakes<'a> = &'a [(f64, Option<f64>)];
+    // Each wake names the deadline it leaves. A reply after the limit has no status.
+    let cases: [(_, u32, Wakes, f64, Option<u16>, &str); 11] = [
+        (&default, 0, &[], 50_000., Some(200), tea),
+        (&long, 60000, &[], 50_000., Some(200), "{}"),
+        // The limit, met a little late, and after an earlier timer of the same wake.
+        (
+            &with_timer,
+            1500,
+            &[(51_490., Some(51_500.)), (51_500., None)],
+            53_000.,
+            None,
+            coffee,
+        ),
+        (&with_timer, 1500, &[(51_510., None)], 51_520., None, coffee),
+        (&with_timer, 1500, &[], 51_510., None, coffee),
+        (
+            &short,
+            1500,
+            &[(51_499., Some(51_500.))],
+            51_550.,
+            None,
+            coffee,
+        ),
+        // A stopped app gets one more second, once.
+        (
+            &short,
+            1500,
+            &[(53_000., moved), (55_500., None)],
+            55_600.,
+            None,
+            coffee,
+        ),
+        (&short, 1500, &[(53_000., moved)], 53_900., Some(200), tea),
+        (&short, 1500, &[], 53_000., Some(200), tea),
+        (&short, 1500, &[], 50_000., Some(206), "[]"),
+        (&short, 1500, &[], 50_000., Some(200), "[]"),
+    ];
+    for (id, (app, limit, turns, arrives, status, body)) in cases.into_iter().enumerate() {
         let mut carrier = Carrier::default();
         let (raw, wakes) = mount_in(app, directory.path(), id as u64 + 1);
         host_clock!(now, 50_000., 50_000.);
@@ -1353,28 +1384,23 @@ component App:
             let request = carrier.sent.pop().unwrap();
             assert_eq!(request.1.url, "https://products.example/items");
             assert_eq!(carrier.limits, [limit]);
-            let due = (limit != 0).then_some(50_000. + f64::from(limit));
-            if id == 2 {
+            if ptr::eq(app, &with_timer) {
                 // Coalescing the earlier timer must not defer cancellation.
                 let (at, leeway) = deadline(raw, now()).unwrap();
                 assert_eq!(at, 51_490.);
                 assert!(at + leeway <= 51_500., "{at} + {leeway}");
-                assert!(exact_origin_view_wake(raw, at));
-            }
-            assert_eq!(deadline(raw, now()).map(|d| d.0), due);
-            if body == late {
-                assert!(exact_origin_view_wake(raw, 51_499.));
+            } else {
+                let due = (limit != 0).then_some(50_000. + f64::from(limit));
                 assert_eq!(deadline(raw, now()).map(|d| d.0), due);
-                if id == 2 {
-                    assert!(exact_origin_view_wake(raw, 51_500.));
-                    exact_carrier_poll(raw, context, start, abort);
-                    assert_eq!(carrier.aborted, [request.1.capability.info().ticket]);
-                }
-                // The reply can get to the main queue before the wake.
-                set_host!(53_000.);
             }
+            for &(at, next) in turns {
+                set_host!(at);
+                assert!(exact_origin_view_wake(raw, at));
+                assert_eq!(deadline(raw, at).map(|d| d.0), next, "case {id} at {at}");
+            }
+            set_host!(arrives);
             let reply = Reply::Response {
-                status,
+                status: status.unwrap_or(200),
                 headers: vec![],
                 body: body.as_bytes().to_vec(),
             };
@@ -1385,28 +1411,33 @@ component App:
                 Box::into_raw(Box::new(reply)).cast(),
                 &mut len,
             );
+            let cancelled = slice::from_raw_parts(verdict, len) == b"Cancelled";
+            assert_eq!(cancelled, status.is_none(), "case {id}");
             assert_eq!(deadline(raw, now()), None);
-            if body == late {
-                assert_eq!(slice::from_raw_parts(verdict, len), b"Cancelled");
-                exact_carrier_poll(raw, context, start, abort);
-                assert_eq!(carrier.aborted, [request.1.capability.info().ticket]);
-            } else {
-                assert!(carrier.aborted.is_empty());
-            }
-            if status == 206 || body == "{}" || body == late {
-                let failure = || slot(raw, "#collection:failure:items");
+            exact_carrier_poll(raw, context, start, abort);
+            let ticket = request.1.capability.info().ticket;
+            assert_eq!(carrier.aborted, Vec::from_iter(cancelled.then_some(ticket)));
+            let failure = || slot(raw, "#collection:failure:items");
+            if cancelled || status == Some(206) || body == "{}" {
                 while !matches!(failure(), Some(Value::Option(Some(_)))) {
                     wait();
                 }
-                if body == late {
-                    assert!(matches!(failure(), Some(Value::Option(Some(record)))
-                        if matches!(&*record, Value::Record(fields) if fields[0].as_str() == Some("timeout"))));
-                }
+                let timed = matches!(failure(), Some(Value::Option(Some(record)))
+                    if matches!(&*record, Value::Record(fields) if fields[0].as_str() == Some("timeout")));
+                assert_eq!(timed, cancelled, "case {id}");
                 assert!(tea_saved());
-            } else if body == good {
+                assert!(
+                    !matches!(slot(raw, "early"), Some(Value::Bool(true))),
+                    "case {id}"
+                );
+            } else if body == tea {
                 while !tea_saved() {
                     wait();
                 }
+                assert!(
+                    !matches!(failure(), Some(Value::Option(Some(_)))),
+                    "case {id}"
+                );
             } else {
                 while !matches!(slot(raw,"items"), Some(Value::List(rows)) if rows.is_empty()) {
                     wait();

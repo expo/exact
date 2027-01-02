@@ -10,7 +10,7 @@ use exact_loader::{faults::Faults, Exchange, Loader};
 struct ServedDeadline {
     source: exact_engine_origin::SourceCapability,
     limit: u32,
-    at: f64,
+    due: exact_engine_origin::RequestDeadline,
 }
 
 pub(super) struct Requests {
@@ -72,16 +72,20 @@ impl Presentation {
                 .map(|(source, limit)| ServedDeadline {
                     source,
                     limit,
-                    at: engine.now_ms() + f64::from(limit),
+                    due: exact_engine_origin::RequestDeadline::new(
+                        engine.now_ms() + f64::from(limit),
+                    ),
                 });
     }
 
     pub(super) fn served_deadline(&self) -> Option<f64> {
-        self.requests.served.as_ref().map(|d| d.at)
+        self.requests.served.as_ref().map(|d| d.due.at)
     }
 
+    /// End the request whose limit `now` has reached, or extend it if the app was stopped.
     pub(super) fn expire_served(&mut self, now: f64) -> bool {
-        let Some(due) = self.requests.served.take_if(|d| now >= d.at) else {
+        let running = self.clock.now.is_some();
+        let Some(due) = (self.requests.served).take_if(|d| d.due.ends(now, running)) else {
             return true;
         };
         let ran = self.verdict(
@@ -150,8 +154,10 @@ entry!(exact_carrier_deliver(s, request: *const c_void, reply: *mut c_void, len:
     #[cfg(any(test, feature = "served-timeout"))]
     if matches!(s.requests.loader.asker(&request.1.capability), Some(Capability::Source(_))) {
         // A reply can reach the main queue ahead of an overdue wake.
-        if let Some(now) = s.arrival() {
-            s.expire_served(now);
+        if let (Some(now), Some(due)) = (s.arrival(), s.served_deadline()) {
+            if due <= now {
+                s.reach(now);
+            }
         }
         s.requests.served = None;
     }

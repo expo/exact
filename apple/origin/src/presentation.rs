@@ -200,6 +200,13 @@ impl Presentation {
         settled
     }
 
+    /// The clock reaches `now` behind the arrivals that still wait.
+    #[cfg(any(feature = "served-timeout", all(test, feature = "requests")))]
+    pub(super) fn reach(&mut self, now: f64) -> bool {
+        self.clock.waiting.push_back(Arrival::Wake(now));
+        self.settle()
+    }
+
     /// The clock reaches the arrival, then its input runs. A refused timer turn keeps its
     /// error, and the input behind it still runs.
     #[cfg(any(test, feature = "timer"))]
@@ -243,9 +250,19 @@ impl Presentation {
     #[cfg(any(test, feature = "timer"))]
     fn clock_to(&mut self, elapsed: f64) -> bool {
         #[cfg(any(feature = "served-timeout", all(test, feature = "requests")))]
-        if !self.expire_served(elapsed) {
-            return false;
+        if let Some(due) = self.served_deadline().filter(|due| *due <= elapsed) {
+            // A timer due by the limit runs before the request ends.
+            let ran = self.run_timers(due);
+            let refused = (!ran).then(|| std::mem::take(&mut self.error));
+            let rest = self.expire_served(elapsed) & self.run_timers(elapsed);
+            self.error = refused.unwrap_or_else(|| std::mem::take(&mut self.error));
+            return ran && rest;
         }
+        self.run_timers(elapsed)
+    }
+
+    #[cfg(any(test, feature = "timer"))]
+    fn run_timers(&mut self, elapsed: f64) -> bool {
         let engine = &self.started.engine.0;
         let due = engine
             .is_open()

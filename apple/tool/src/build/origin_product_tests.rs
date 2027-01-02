@@ -79,11 +79,10 @@ fn origin_links_only_the_reply_and_text_readers_its_plan_uses() -> Result<()> {
             ("rust-native", "shown"),
             (false, archive, &Default::default()),
         )?;
-        assert_eq!(
-            args.iter()
-                .any(|arg| arg.contains("exact_local_collection")),
-            app.plan.declaration().served.is_none()
-        );
+        let selects = |name| args.iter().any(|arg| arg.contains(name));
+        let served = app.plan.declaration().served.is_some();
+        assert_eq!(selects("exact_local_collection"), !served);
+        assert_eq!(selects("served-timeout"), app.plan.plan().has_timeouts());
         let directory = &args.windows(2).find(|a| a[0] == "--target-dir").unwrap()[1];
         for (flag, suffix, enabled) in [
             ("exact_apple_markdown", "-markdown", runs),

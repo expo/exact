@@ -94,10 +94,10 @@ mod pages;
 pub mod polls;
 pub mod terminal_reload;
 pub mod terminal_surface;
-#[cfg(exact_timeouts)]
 mod timeouts;
 pub mod viewport;
 pub use book::{Book, MutationEffects, ResourceRows};
+pub use timeouts::RequestDeadline;
 pub use exact_core_eval::{same, Demand};
 pub use http::*;
 pub use link::{
