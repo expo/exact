@@ -108,9 +108,10 @@ internal fun pictureName(title: String, index: Int): String {
         }
         stem.appendCodePoint(c)
         if (bytes > 220) {
-            val clusters = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
-            clusters.setText(stem.toString())
-            stem.setLength(clusters.preceding(stem.length))
+            val clusters = java.util.regex.Pattern.compile("\\X").matcher(stem)
+            var last = 0
+            while (clusters.find()) last = clusters.start()
+            stem.setLength(last)
             break
         }
     }

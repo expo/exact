@@ -158,6 +158,8 @@ public final class ShareTest {
     public static void main(String[] args) throws Exception {
         var prefix = "a".repeat(209);
         assert SharePicturesKt.pictureName(prefix + "🧑🏽‍🎓", 0).equals(prefix + ".png");
+        var full = "a".repeat(205) + "🧑🏽‍🎓";
+        assert SharePicturesKt.pictureName(full + "b", 0).equals(full + ".png");
         assert SharePicturesKt.pictureName("..\u202e/", 0).equals("Image.png");
         assert SharePicturesKt.pictureName("a\u2066b", 0).equals("ab.png");
         var app = new ExactActivity();
