@@ -3,7 +3,7 @@
 
 pub mod dag;
 
-use contract_syntax::{BinOp, Expanded, Expr, File, Stmt, TemplatePart, UnOp};
+use contract_syntax::{BinOp, Component, Expanded, Expr, File, Stmt, TemplatePart, UnOp};
 use dag::{BodyObs, DagArena, DagNode, EffectObs, NodeId};
 use exact_plan::{bytes::Reader, Code, Opcode, Plan, Stdlib, StrId, TypeKind, TypesId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,14 +103,21 @@ struct PlanIdx<'a> {
 }
 
 impl<'f> PlanIdx<'f> {
-    fn new(file: &'f File, plan: &'f Plan, platform: Platform<'f>) -> Self {
+    fn new(file: &'f File, root: &Component, plan: &'f Plan, platform: Platform<'f>) -> Self {
         fn index<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<String, u32> {
             names.map(str::to_owned).zip(0..).collect()
         }
+        let mut slots = index(plan.slots.iter().map(|s| plan.str(s.name)));
+        // The plan names a state by its `key`, and expressions by the name it was declared with.
+        let keyed = root.persist.iter().filter(|p| p.key.is_some());
+        let keyed =
+            keyed.filter_map(|p| Some((p.name.clone(), *slots.get(root.saved_name(&p.name))?)));
+        let keyed: Vec<_> = keyed.collect();
+        slots.extend(keyed);
         Self {
             plan,
             fns: file.fns.iter().map(|f| f.name.as_str()).collect(),
-            slots: index(plan.slots.iter().map(|s| plan.str(s.name))),
+            slots,
             derives: index(plan.derives.iter().map(|d| plan.str(d.name))),
             resources: index(plan.resources.iter().map(|r| plan.str(r.name))),
             mutations: index(plan.mutations.iter().map(|m| plan.str(m.name))),
@@ -138,7 +145,7 @@ fn validate(
     platform: Platform<'_>,
 ) -> PlanValidationReport {
     let (root, empty) = (&expanded.root, BTreeSet::new());
-    let px = PlanIdx::new(file, plan, platform);
+    let px = PlanIdx::new(file, root, plan, platform);
     let mut verdicts = Vec::new();
     for d in &root.derives {
         let Some(&did) = px.derives.get(&d.name) else {

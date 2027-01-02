@@ -665,12 +665,14 @@ impl Component {
         format!("`{}` needs {missing}", self.name)
     }
 }
-/// `state name = expr persist` (LLP 1116 D5): a root state the host keeps
-/// across launches; the state's name, and where `persist` is written.
+/// `state name = expr persist key="scheme"` (LLP 1116 D5): a root state the
+/// host keeps across launches.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Persist {
     /// The state's name.
     pub name: String,
+    /// The name that the host saves it under, when that is not its own.
+    pub key: Option<String>,
     /// Whether the window owns this value.
     pub restore: bool,
     /// Where the modifier is written.
@@ -680,6 +682,12 @@ impl Component {
     /// Whether the state `name` says `persist`.
     pub fn persists(&self, name: &str) -> bool {
         self.persist.iter().any(|p| !p.restore && p.name == name)
+    }
+
+    /// The name that the plan gives the state `name`, which every host saves it under.
+    pub fn saved_name<'a>(&'a self, name: &'a str) -> &'a str {
+        let kept = self.persist.iter().find(|p| p.name == name);
+        kept.and_then(|p| p.key.as_deref()).unwrap_or(name)
     }
 }
 /// `name = expr`.

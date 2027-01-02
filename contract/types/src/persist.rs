@@ -7,7 +7,7 @@
 //! repair.
 
 use crate::{Shapes, Sink, Ty, TypeError, Types};
-use contract_syntax::{Expanded, File, Owner, Persist};
+use contract_syntax::{Binding, Component, Expanded, File, Owner, Persist};
 
 /// The first type inside `t` that a launch cannot keep, with the field that holds it.
 fn unkept<'a>(
@@ -98,6 +98,7 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
             ));
         }
     }
+    saved_apart(&expanded.root, sink);
     let Some(ct) = types.components.first() else {
         return;
     };
@@ -112,6 +113,52 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
             check_type(p, t, &types.shapes, sink);
         }
     }
+}
+
+/// Refuse a `key` that is also the name of another member. A saved value has one owner, and
+/// `web_settings`, tests and logs know the state by its key.
+fn saved_apart(root: &Component, sink: &mut Sink) {
+    for (i, p) in root.persist.iter().enumerate() {
+        let Some(key) = &p.key else { continue };
+        let refused = |why: String| TypeError::new("type-persist-key", why, p.span);
+        let same = |other: &&Persist| other.name != p.name && root.saved_name(&other.name) == key;
+        if let Some(other) = root.persist.iter().find(same) {
+            // Two states with one `key` are refused once, at the second.
+            if other.key.is_some() && !root.persist[..i].iter().any(|q| q.name == other.name) {
+                continue;
+            }
+            let remedy = match other.span == p.span {
+                true => "A store whose state has a `key` can be made once. Remove the `key`, or declare another store for the second instance",
+                false => "Give each state a `key` of its own",
+            };
+            sink.push(refused(format!(
+                "`{}` and `{}` would share the saved value `{key}`. {remedy}",
+                p.name, other.name
+            )));
+            continue;
+        }
+        let kinds = [
+            ("state", names(&root.states)),
+            ("derive", names(&root.derives)),
+            ("resource", root.resources.iter().map(|r| &r.name).collect()),
+            ("mutation", root.mutations.iter().map(|m| &m.name).collect()),
+        ];
+        let kept = |name: &String| root.persist.iter().any(|p| p.name == *name);
+        let taken = kinds
+            .iter()
+            .find(|(_, names)| (names.iter()).any(|name| *name == key && !kept(name)));
+        if let Some((kind, _)) = taken {
+            sink.push(refused(format!(
+                "`{}` is saved as `{key}`, which is also the name of a {kind}, and tests and logs \
+                 know both by that name. Rename the {kind}",
+                p.name
+            )));
+        }
+    }
+}
+
+fn names(bindings: &[Binding]) -> Vec<&String> {
+    bindings.iter().map(|b| &b.name).collect()
 }
 
 /// Refuse the kept state `p` if a launch cannot keep its type `t`.

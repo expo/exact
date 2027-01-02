@@ -201,9 +201,9 @@ impl Parser<'_> {
         text
     }
 
-    /// `persist` after a state's initializer (LLP 1116 D5): where it is
-    /// written. A derive has nothing of its own to keep.
-    pub(super) fn persist_word(&mut self, w: &str, name: &str) -> R<Option<Span>> {
+    /// `persist`, `persist key="scheme"` or `restore` after a state's initializer
+    /// (LLP 1116 D5). A derive has nothing of its own to keep.
+    pub(super) fn persist_word(&mut self, w: &str, name: &str) -> R<Option<Persist>> {
         if self.at_ident("restore") && w != "state" {
             return self.err(
                 "syntax-persist-derive",
@@ -238,7 +238,46 @@ impl Parser<'_> {
                 "Choose one modifier. Use `persist` for shared state or `restore` for this window.",
             );
         }
-        Ok(Some(span))
+        let key = match self.at_ident("key") {
+            true => Some(self.persist_key(restore)?),
+            false => None,
+        };
+        Ok(Some(Persist {
+            name: name.to_owned(),
+            key,
+            restore,
+            span,
+        }))
+    }
+
+    /// `key="scheme"` after `persist`. A key is the name that a state has or had, so each host
+    /// can store it as it stores a name.
+    fn persist_key(&mut self, restore: bool) -> R<String> {
+        if restore {
+            return self.err(
+                "syntax-state-storage",
+                "`key` names a value that `persist` saves. Remove it: `restore` keeps the value \
+                 only as long as its window",
+            );
+        }
+        self.next();
+        self.expect_punct("=")?;
+        let at = self.peek().span;
+        let key = self.str_lit("the name of the saved value")?;
+        let named = |part: &str| {
+            part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && (part.bytes()).all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        };
+        if !key.split('.').all(named) {
+            return Err(SyntaxError {
+                id: "syntax-state-storage",
+                message: "Write the key as the name of a state, such as `key=\"scheme\"` or \
+                          `key=\"appearance.scheme\"`"
+                    .into(),
+                span: at,
+            });
+        }
+        Ok(key)
     }
 
     /// A name a binder introduces, or one that refers to a binder's name: any

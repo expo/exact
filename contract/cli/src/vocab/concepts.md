@@ -598,6 +598,7 @@ component App
   New fields use their default, `none` for options or `[]` for lists. Unreadable values
   use the declared state. JSON over 256 KiB (web: 64 KiB) is not saved; the log says so.
   A `reload` keeps it, as does a drive with `--storage s1` (web: `--keep-storage` too).
+- `persist key="old"` reads a renamed state by its old name.
 - `forget units` in an action clears it.
 - `state open = false restore` keeps it with its window or tab; `forget` works there.
 

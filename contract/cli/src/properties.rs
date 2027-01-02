@@ -109,7 +109,39 @@ pub fn app_tests(src: &str, entry: &Path, platform: &str) -> Result<Vec<TestDecl
     }
     // A skipped step may name a setting that the app has on another platform only.
     crate::sources::resolve_test_addresses(&mut file, &root)?;
+    resolve_saved_names(&mut file, entry, &root);
     Ok(launched(file))
+}
+
+/// The plan names a state by its `key`. Let the steps of `file` name it as the app's source does.
+fn resolve_saved_names(file: &mut contract_syntax::File, entry: &Path, root: &Path) {
+    let tests = file.tests.iter_mut().flat_map(|test| &mut test.steps);
+    let mut paths = Vec::new();
+    for step in file.launch.iter_mut().chain(tests) {
+        step.state_paths_mut(&mut |path| paths.push(std::mem::take(path)));
+    }
+    if paths.is_empty() {
+        return;
+    }
+    // The compile for the tests reports an app that does not load.
+    let app = crate::read_source(entry).ok();
+    let app = app.and_then(|source| crate::sources::load(entry, &source, root).ok());
+    let keyed: Vec<_> = (app.iter().flat_map(|(app, _)| app.components.first()))
+        .flat_map(|c| &c.persist)
+        .filter_map(|p| Some((p.name.as_str(), p.key.as_deref()?)))
+        .collect();
+    for path in &mut paths {
+        let found = keyed.iter().find_map(|(name, key)| {
+            let rest = path.strip_prefix(name)?;
+            (rest.is_empty() || rest.starts_with('.')).then(|| format!("{key}{rest}"))
+        });
+        *path = found.unwrap_or_else(|| std::mem::take(path));
+    }
+    let mut paths = paths.into_iter();
+    let tests = file.tests.iter_mut().flat_map(|test| &mut test.steps);
+    for step in file.launch.iter_mut().chain(tests) {
+        step.state_paths_mut(&mut |path| *path = paths.next().unwrap_or_default());
+    }
 }
 
 fn launched(file: contract_syntax::File) -> Vec<TestDecl> {

@@ -917,3 +917,48 @@ test "stored":
     let rows = failures(&out);
     assert!(rows[5].1[0].contains("signed-in account"), "{rows:?}");
 }
+
+/// Three versions of one app: a root state, a store that holds it, and the store under another
+/// alias. Each test names the state as the source of its version does.
+#[test]
+fn a_keyed_state_keeps_its_value_in_a_store_and_under_another_alias() {
+    let root = include_str!("../../../engine/core-plan/tests/fixtures/scheme-root.contract");
+    let store = include_str!("../../../engine/core-plan/tests/fixtures/scheme-store.contract");
+    let renamed = store.replace("appearance", "look");
+    for (app, name) in [
+        (root, "scheme"),
+        (store, "appearance.scheme"),
+        (&renamed, "look.scheme"),
+    ] {
+        // The value is the one that the first version saved.
+        let test = format!(
+            r#"
+test "upgrade":
+  stored scheme "dark"
+  expect state {name} == "dark"
+  tap "light"
+  clock until state {name} == "light" within 1000
+  reload
+  expect state {name} == "light"
+  expect state {name} == state {name}
+
+test "the source's name":
+  stored {name} "dark"
+  expect text "shown" == "dark"
+
+test "fresh install":
+  expect state {name} == "system"
+"#
+        );
+        let out = run_inline(&format!("{app}{test}"));
+        assert_eq!(out.text, "3 tests, 0 failed", "{name}: {:?}", out.findings);
+    }
+    // Without the key the store starts from its declared value.
+    let plain = store.replace(" key=\"scheme\"", "");
+    let test =
+        "\ntest \"upgrade\":\n  stored scheme \"dark\"\n  expect text \"shown\" == \"dark\"\n";
+    assert_ne!(
+        run_inline(&format!("{plain}{test}")).text,
+        "1 tests, 0 failed"
+    );
+}
