@@ -49,7 +49,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - The symbol inside the button is hidden, because the button already has a name.
 - The status text is always on the page and starts empty. [Announce a result](#announce-a-result) explains why.
 
-When a short list has no visible heading, give the list a name. On iOS, VoiceOver reads “Files” before “First” and “Second”. Leave the rows unnamed so each button speaks once.
+When a short list has no visible heading, give the list a name. On iOS, VoiceOver reads “Files” before “First” and “Second”. Leave the rows unnamed so each button speaks once: VoiceOver does not stop at a list or a row without a name.
 
 ```contract
 component App:

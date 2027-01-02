@@ -3,6 +3,7 @@
 //! relative` lowering adds where a box is one on every host. Split from
 //! `tags.rs`, whose attribute table it reads.
 use crate::tags::{attr, AttrTarget, Tag};
+use contract_syntax::{Attr, Expr};
 use exact_kernel_style::{NodeType, PositionType, StyleId, StyleValue};
 
 /// The rows that make a box the containing block of its absolutely
@@ -70,7 +71,6 @@ pub(crate) fn positioned(
     host_transform: bool,
     holds_nothing: impl FnOnce() -> bool,
 ) -> Result<Option<Vec<contract_syntax::Attr>>, crate::LowerError> {
-    use contract_syntax::Expr;
     let literal =
         |a: &contract_syntax::Attr, v: &str| matches!(&a.value, Expr::Str(s, _) if s == v);
     let contains = !in_svg
@@ -147,11 +147,32 @@ pub(crate) fn positioned(
         }
     }
 }
+
+/// UIKit draws a tab accessory in a capsule over the page, so the row takes no space there and has
+/// the capsule's width: 21 points from each side of an upright iPhone, and 20 of an iPad. Without a
+/// native tab bar there is no capsule, and the row stands in the page as written.
+pub(crate) fn tab_accessory(attrs: &[Attr], beside_bar: bool) -> Option<Vec<Attr>> {
+    let row = attrs
+        .iter()
+        .find(|a| a.name == "navigationTabAccessory" && matches!(a.value, Expr::Bool(true, _)))?;
+    if !beside_bar || attrs.iter().any(|a| a.name == "position") {
+        return None;
+    }
+    let place = |name: &str, value| Attr {
+        name: name.into(),
+        value,
+        written: crate::IMPLIED,
+        ..row.clone()
+    };
+    let position = place("position", Expr::Str("absolute".into(), row.span));
+    let [left, right] = ["left", "right"].map(|side| place(side, Expr::Number(21., row.span)));
+    Some([attrs, &[position, left, right]].concat())
+}
+
 /// Whether every value a `position` expression can take is positioned: a
 /// `relative`, `absolute`, `sticky` or `fixed` literal, or a choice between such. A
 /// value from run time (a state, a field, a call) is not.
 fn always_positioned(value: &contract_syntax::Expr) -> bool {
-    use contract_syntax::Expr;
     match value {
         Expr::Str(v, _) => matches!(v.as_str(), "relative" | "absolute" | "sticky" | "fixed"),
         Expr::Ternary(_, a, b, _) => always_positioned(a) && always_positioned(b),

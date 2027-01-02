@@ -59,7 +59,7 @@ mod stale_answer;
 mod states;
 mod surfaces;
 mod svg;
-mod tabs;
+pub(crate) mod tabs;
 mod text_styles;
 mod title;
 mod transform;

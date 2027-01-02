@@ -368,6 +368,14 @@ struct TabSwitchMain {
       guard let wrapper = tabs.bottomAccessory?.contentView else {
         fatalError("missing accessory")
       }
+      // The session lists the row itself. VoiceOver goes round for ever through a row listed twice.
+      let chrome = session.tabBarAccessibleViews()
+      window.check(
+        !chrome.contains { wrapper.isDescendant(of: $0) || $0.isDescendant(of: wrapper) },
+        "the tab bar listed the accessory too")
+      window.check(
+        chrome.filter { tabs.tabBar.isDescendant(of: $0) }.count == 1,
+        "the accessory hid the tabs from VoiceOver")
       window.makeKey()
       window.check(play.becomeFirstResponder(), "Play could not take focus")
       let scroll = UIScrollView(frame: nav.view.bounds)

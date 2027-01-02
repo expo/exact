@@ -167,3 +167,85 @@ fn a_series_of_scrolls_ends_once() {
     assert_eq!(window.send(&refused.to_string()), reason);
     window.close();
 }
+
+const PAGES: &str = r#"routes nav:
+  home "/":
+    story "/story"
+component Pages:
+  state heard = ""
+  state note = ""
+  action open:
+    nav = push(nav, "/story")
+  action hear(name: string):
+    heard = heard + name + " "
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          text `heard=${heard}`
+          if e.name == "home":
+            button "Story" press=open focus=hear("on") blur=hear("off") testId="story"
+            input bind=note focus=hear("focus") blur=hear("blur") aria-label="Note" testId="note"
+          else:
+            button "Listen" press=hear("") testId="listen"
+"#;
+
+#[test]
+#[ignore = "runs scripts over two pages in a hidden development window"]
+fn back_returns_the_keyboard_focus_to_the_control_that_had_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.contract"), PAGES).unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"name":"Pages","id":"org.example.pages"}}"#,
+    )
+    .unwrap();
+    let pages = executable(dir.path());
+    let report = dir.path().join("report.json");
+    let run = |script| crate::run_with_probe_and_script(&pages, &report, Some(script));
+
+    let back = run("focus:story;press:story;wait-for:listen:5000;focus:listen;back;wait:300");
+    assert_eq!(back["script"]["missed"], json!([]), "{back}");
+    assert_eq!(back["focused_test_id"], "story", "{back}");
+    // A covered button keeps its visit. A field hears `focus` on each return.
+    assert_eq!(back["texts"][0], "heard=on ", "{back}");
+    let field = run("focus:note;press:story;wait-for:listen:5000;back;wait:300");
+    assert_eq!(field["focused_test_id"], "note", "{field}");
+    assert_eq!(field["texts"][0], "heard=focus focus ", "{field}");
+}
+
+const FILES: &str = r#"component Files:
+  state name = ""
+  state size = 0
+  action picked(files: Picked[]):
+    name = files.at(0)?.name ?? ""
+    size = files.at(0)?.size ?? 0
+  view:
+    column:
+      input type="file" change=picked display="none" aria-label="Sound" testId="sound"
+      if name != "":
+        text `${name} ${size}` testId="picked"
+"#;
+
+#[test]
+#[ignore = "runs a script over a file input in a hidden development window"]
+fn a_script_gives_a_file_to_a_file_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(app.join("app.contract"), FILES).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"name":"Files","id":"org.example.files"}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.join("tone.wav"), b"RIFF").unwrap();
+    let absent = format!("select:sound:{}", app.join("absent.wav").display());
+    let tone = format!("select:sound:{}", app.join("tone.wav").display());
+    let ran = crate::run_with_probe_and_script(
+        &executable(app),
+        &app.join("report.json"),
+        Some(&format!("{absent};{tone};wait-for:picked:5000")),
+    );
+    assert_eq!(ran["script"]["missed"], json!([absent]), "{ran}");
+    assert_eq!(ran["texts"], json!(["tone.wav 4"]), "{ran}");
+}

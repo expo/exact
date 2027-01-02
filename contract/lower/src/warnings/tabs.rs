@@ -3,7 +3,8 @@
 
 use super::{computed, has, kids, literal, styled_attrs};
 use crate::LowerError;
-use contract_syntax::{Node, StyleDecl};
+use contract_syntax::{Node, Span, StyleDecl};
+use std::collections::BTreeSet;
 
 /// `lower-single-tab`: a root tab bar (a `role="tablist"` whose tabs name
 /// their panels with `aria-controls`) with fewer than two tabs (LLP 1116
@@ -94,7 +95,7 @@ pub(super) fn search_tab(tablist: &Node, out: &mut Vec<LowerError>) {
 /// `lower-row-above-tabs`: a box between the pages and a tab bar that iOS draws. UIKit's tab bar
 /// controller fills the screen, so it covers the box, whose space stays empty.
 pub(super) fn above_tabs(level: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
-    let Some(bar) = level.iter().position(native_bar) else {
+    let Some(bar) = level.iter().position(|n| native_bar(n, styles)) else {
         return;
     };
     let Some(pages) = level[..bar]
@@ -150,11 +151,47 @@ fn any(node: &Node, test: &dyn Fn(&Node) -> bool) -> bool {
 }
 
 /// A horizontal tablist whose tabs have pictures: the shape of UIKit's tab bar.
-fn native_bar(node: &Node) -> bool {
+fn native_bar(node: &Node, styles: &[StyleDecl]) -> bool {
     let has_role = |n: &Node, role| attrs(n).is_some_and(|a| literal(a, "role") == Some(role));
-    let own = attrs(node).is_some_and(|a| {
-        has(a, "appearance") || literal(a, "aria-orientation") == Some("vertical")
-    });
+    let own = || {
+        let Node::Element { tag, attrs, .. } = node else {
+            return false;
+        };
+        let styled = styled_attrs(tag, attrs, styles);
+        has(styled.as_deref().unwrap_or(attrs), "appearance")
+            || literal(attrs, "aria-orientation") == Some("vertical")
+    };
     let picture = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "image");
-    has_role(node, "tablist") && !own && any(node, &|n| has_role(n, "tab") && any(n, &picture))
+    has_role(node, "tablist") && !own() && any(node, &|n| has_role(n, "tab") && any(n, &picture))
+}
+
+/// The elements of a view that never stand without a native tab bar in the same box. `bar` says
+/// that the box has one outside the conditions around `level`.
+pub(crate) fn beside_bar(
+    level: &[Node],
+    styles: &[StyleDecl],
+    bar: bool,
+    out: &mut BTreeSet<(Span, u32)>,
+) {
+    let bar = bar || level.iter().any(|n| native_bar(n, styles));
+    for node in level {
+        match node {
+            Node::Element {
+                children,
+                span,
+                instance,
+                ..
+            } => {
+                if bar {
+                    out.insert((*span, *instance));
+                }
+                beside_bar(children, styles, false, out);
+            }
+            // The component decides where its slot stands.
+            Node::Use { .. } => {}
+            _ => node
+                .child_lists()
+                .for_each(|list| beside_bar(list, styles, bar, out)),
+        }
+    }
 }

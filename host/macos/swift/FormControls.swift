@@ -551,8 +551,11 @@ final class SceneRangeView: MacFormView, MacRangeControl {
 }
 
 @MainActor func scriptMacSelectControl(_ view: NSView, _ value: String) -> Bool {
-  (view as? SceneSelectView)?.selectValueFromScript(value) ?? false
+  (view as? SceneSelectView)?.selectValueFromScript(value) ?? scriptMacFile(view, value)
 }
+
+// FilePicker.swift has the one for a file input.
+private func scriptMacFile(_: some NSView, _: String) -> Bool { false }
 
 @MainActor func scriptMacToggleControl(_ view: NSView) -> Bool {
   guard (view as? MacFormView)?.control.refusesFirstResponder == false else { return false }

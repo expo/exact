@@ -804,8 +804,13 @@ extension SessionView {
     var at = Int64(id)
     while let key = UInt32(exactly: at) {
       if routeRoots.hides(key) { return 2 }
-      // A native bar or menu can show a command that the page does not.
-      if snapshot.displayNone(key), !hasCommandLayout(node, in: snapshot) { return 2 }
+      // A native bar or menu can show a command that the page does not, and a button can open the
+      // picker of a file input that is not displayed.
+      if snapshot.displayNone(key), node.kind != SceneKind.file.rawValue,
+        !hasCommandLayout(node, in: snapshot)
+      {
+        return 2
+      }
       if macosHasDialogs, isClosedAppDialog(self, key, snapshot) { reach = 1 }
       at = snapshot.parent(key)
     }

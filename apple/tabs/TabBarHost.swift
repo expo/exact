@@ -239,7 +239,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
     if let selected = tbc.selectedViewController as? UINavigationController,
       selected === tbc.moreNavigationController
     {
-      return [tbc.view]
+      return withoutAccessory(tbc.view)
     }
     guard let root = tbc.viewIfLoaded,
       var branch = activeContainerController(in: tbc)?.viewIfLoaded,
@@ -257,7 +257,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
         }
         if hidden && sibling === tbc.tabBar { continue }
         if !pages.contains(where: { $0.isDescendant(of: sibling) }) {
-          chrome.append(sibling)
+          chrome += withoutAccessory(sibling)
         }
       }
       branch = parent
