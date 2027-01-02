@@ -1013,7 +1013,8 @@ component Card:
     );
     let detail = "node_modules/details/detail.contract";
     write(detail, "component Detail:\n  view:\n    text \"First\"\n");
-    write("app.ts", "import { suffix } from 'suffix';\nexport const shout = (word: string): string => word + suffix;\n");
+    write("helper.ts", "export { suffix } from 'suffix';");
+    write("app.ts", "import { suffix } from './helper';\nexport const shout = (word: string): string => word + suffix;\n");
     write(
         "../node_modules/suffix/package.json",
         r#"{"name":"suffix","version":"1.0.0","main":"index.ts"}"#,
@@ -1062,7 +1063,10 @@ component Card:
     assert_ne!(third, second, "missed iOS-only Contract package");
     assert_eq!(current, edited, "iOS-only edit reloaded the browser");
     write(suffix, "export const suffix = '!!!!';\n");
-    assert_ne!(publish(false).1, third, "missed hoisted TypeScript package");
+    let fourth = publish(false).1;
+    assert_ne!(fourth, third, "missed hoisted TypeScript package");
+    write("helper.ts", "export const suffix = '?';");
+    assert_ne!(publish(false).1, fourth, "missed local TypeScript import");
 }
 
 /// The release preview splits the routes that the published site does. Seeds: the development
@@ -1203,11 +1207,11 @@ fn seeded_a_newer_save_keeps_the_published_site() {
             let only = changed.first().filter(|_| changed.len() == 1).cloned();
             let newer = then.take();
             let held = newer.is_some();
-            let built = server.publish(false, only.as_deref(), || {
+            let built = server.publish(false, only.as_deref(), |paths| {
                 if let Some((path, text)) = newer {
                     write(path, text);
                 }
-                inputs.superseded()
+                inputs.superseded_by(paths)
             });
             assert_eq!(built.superseded, held, "{}", built.summary);
             let now = request(&server, "GET", "/__exact_dev/version?", "").2;
