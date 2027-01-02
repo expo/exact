@@ -15,10 +15,14 @@ in landscape can show a sidebar. Omit the placement to keep the tab bar.
 
 The starter puts Save in the detail page's first `header`. The button has an
 `aria-label` and a bookmark symbol in both states, so it can move to the side.
-On iOS 26 or later, saving or removing a place offers Undo for eight seconds,
-even if you switch tabs. Put this kind of shared action in one
-`row navigationTabAccessory=true` beside the `tablist`. `contract vocab duo`
-shows a smaller example with no data source.
+On iOS 26 or later and Android, saving or removing a place offers Undo even
+if you switch tabs. Put this shared action in one
+`row navigationTabAccessory=true` beside the `tablist`. Give the message
+`role="status"` so VoiceOver and TalkBack announce it. Undo expires after
+eight seconds when iOS reports VoiceOver is off. With VoiceOver on, or on
+Android where `screenReader` is `"unknown"`, Undo stays until you use it,
+dismiss it or change another bookmark. Run `contract vocab duo` for a smaller
+example.
 
 The Mac also draws the starter's row as written, because its tabs have
 symbols. A tab row in the page becomes a segmented control there only
