@@ -64,6 +64,12 @@ impl Graph {
                                 {
                                     v.id.get_binding_identifier()?
                                 }
+                                // A default export without a name of its own.
+                                AstKind::ExportDefaultDeclaration(export)
+                                    if runs_nothing(&export.declaration) =>
+                                {
+                                    return Some("default".into())
+                                }
                                 _ => return None,
                             };
                             let symbol = id.symbol_id.get()?;
@@ -154,6 +160,21 @@ impl Graph {
             }
             Some(())
         })
+    }
+}
+
+/// Whether the module only names or defines its default export, and calls nothing for it.
+fn runs_nothing(default: &ExportDefaultDeclarationKind) -> bool {
+    match default {
+        ExportDefaultDeclarationKind::FunctionDeclaration(_) => true,
+        default => default.as_expression().is_some_and(|value| {
+            matches!(
+                value.get_inner_expression(),
+                Expression::ArrowFunctionExpression(_)
+                    | Expression::FunctionExpression(_)
+                    | Expression::Identifier(_)
+            )
+        }),
     }
 }
 

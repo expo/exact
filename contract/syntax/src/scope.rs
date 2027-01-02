@@ -12,6 +12,7 @@ mod calls;
 mod dials;
 pub(crate) mod local_ids;
 mod motion;
+mod reads;
 mod stores;
 mod styles;
 mod summary;
@@ -256,9 +257,9 @@ pub fn calls(file: &mut File) -> HashSet<String> {
     collect(file).called
 }
 
-/// Every name that an expression of `file` reads.
-pub(crate) fn reads(file: &mut File) -> HashSet<String> {
-    collect(file).read
+/// What the components of `file` read.
+pub(crate) fn reads(file: &mut File) -> reads::Reads {
+    collect(file).reads
 }
 
 /// Each source and the first construct that uses it in the scope walk.
@@ -292,7 +293,7 @@ struct Seen {
     bound: HashSet<String>,
     called: HashSet<String>,
     typed: HashSet<String>,
-    read: HashSet<String>,
+    reads: reads::Reads,
     sources: HashMap<String, Span>,
 }
 
@@ -412,8 +413,11 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
         r.unbind(mark);
     }
     r.place(dials::Place::Root);
-    // A guard reads the root's stores.
-    let root = r.enter_stores(components.first().map(|c| c.name.as_str()));
+    // A guard reads the root's resources and stores.
+    let first = components.first().map(|c| c.name.as_str());
+    let app = names.vnext.as_deref().and_then(|v| v.app.as_ref());
+    r.reads_in(app.map(|app| app.root.as_str()).or(first).unwrap_or(""));
+    let root = r.enter_stores(first);
     let root = r.bind(root);
     if let Some(routes) = routes {
         for row in &mut routes.rows {
@@ -426,6 +430,9 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
                 .filter(|_| r.defaults.is_some() || r.dials.is_some() || r.stores.is_some())
             {
                 r.expr(&mut guard.condition)?;
+            }
+            if let Some(guard) = row.guard.as_ref().filter(|_| r.seen.is_some()) {
+                r.reads_guard(&guard.condition);
             }
             for field in &mut row.fields {
                 // `pages=source(args)` names an external data source ONLY when `source`
@@ -565,6 +572,7 @@ impl<'a> Rewriter<'a> {
             self.scope.rename(Kind::Component, name, *span)?;
         }
         let mark = self.locals.len();
+        self.reads_in(orig_name);
         self.bind_callable(members.props.iter().cloned());
         self.bind_callable(props.iter().chain(injects.iter()).map(|p| p.name.clone()));
         self.params(props)?;
@@ -602,6 +610,7 @@ impl<'a> Rewriter<'a> {
                 .chain(mutations.iter().map(|m| m.name.clone())),
         );
         self.bind_callable(actions.iter().map(|a| a.name.clone()));
+        self.reads_in(orig_name);
         for used in stores.lines_mut() {
             self.scope
                 .rename(Kind::Component, &mut used.store, used.span)?;
@@ -664,6 +673,9 @@ impl<'a> Rewriter<'a> {
             }
             if let Some(close) = &m.closes {
                 self.source(&close.source, close.span);
+            }
+            for (name, _) in &m.refreshes {
+                self.reads(name);
             }
             if self.stores.is_some() {
                 self.store_refreshes(&m.refreshes)?;
@@ -741,6 +753,7 @@ impl<'a> Rewriter<'a> {
             }
         }
         self.unbind(mark);
+        self.reads_in("");
         Ok(())
     }
 
@@ -1063,7 +1076,9 @@ impl<'a> Rewriter<'a> {
                         self.expr(key)?;
                     }
                 }
-                Stmt::Refresh { .. } | Stmt::More { .. } | Stmt::Retry { .. } => {}
+                Stmt::Refresh { target, .. }
+                | Stmt::More { target, .. }
+                | Stmt::Retry { target, .. } => self.reads(target),
                 Stmt::If {
                     cond,
                     then,
@@ -1334,9 +1349,7 @@ impl<'a> Rewriter<'a> {
         }
         match e {
             Expr::Ident(name, span) => {
-                if let Some(seen) = self.seen.as_deref_mut() {
-                    seen.read.insert(name.clone());
-                }
+                self.reads(name);
                 if !self.local(name) {
                     if self.data.is_some_and(|data| data.contains(name)) {
                         name.push('@');

@@ -1188,3 +1188,144 @@ export const shared = () => 'everywhere';
         assert!(names(host).contains(&"status".to_owned()), "{host}");
     }
 }
+
+/// A desktop's plan keeps `exactPage()` only where something of the component that declares it
+/// reads it, and then still leaves out the function for iPhones.
+#[test]
+fn a_desktop_plan_keeps_a_page_that_its_own_component_names() {
+    let page = "  resource page = exactPage() as shape Page\n";
+    let root = |members: &str, view: &str| {
+        format!("component App:\n{page}{members}  view:\n    main:\n      if page.platform == \"ios\":\n        Phone()\n{view}")
+    };
+    let named = |rest: &str| {
+        let note = "      Note(page=\"two\")\n";
+        format!("{}component Note(page: string):\n{rest}", root("", note))
+    };
+    let store = |view: &str| {
+        format!("store Device:\n{page}component App:\n  store device = Device()\n  view:\n    main:\n      if device.page.platform == \"ios\":\n        Phone()\n{view}")
+    };
+    let routed = |guard: &str| {
+        format!("routes nav:\n  home \"/\" Home\n    {guard}\n  login \"/login\" Login\n{}component Home:\n  view:\n    text \"Home\"\ncomponent Login:\n  view:\n    text \"Login\"\n", root("", "      outlet\n"))
+    };
+    let again = "      button \"Again\" press=again\n";
+    let sends = "  mutation saved as shape string\n    refreshes page\n  action again:\n    send saved = shared()\n";
+    let mut wrong = Vec::new();
+    for (program, kept) in [
+        (root("", "      text \"hi\"\n"), false),
+        (root("  action again:\n    refresh page\n", again), true),
+        (root("  action again:\n    retry page\n", again), true),
+        (root(sends, again), true),
+        (routed("when page.hasFocus else redirect login"), true),
+        (routed(""), false),
+        // Another component's parameter and a local of the root have the name too.
+        (named("  view:\n    text page\n"), false),
+        (
+            root(
+                "",
+                "      for page in [\"a\", \"b\"] key=page:\n        text page\n",
+            ),
+            false,
+        ),
+        // The component below reads its own resource, and the root none.
+        (
+            format!(
+                "{}component Note:\n{page}  view:\n    text (page.hasFocus ? \"on\" : \"off\")\n",
+                root("", "      Note()\n")
+            ),
+            true,
+        ),
+        (
+            store("      text (device.page.hasFocus ? \"on\" : \"off\")\n"),
+            true,
+        ),
+        (
+            store("      text \"hi\"\n").replace(
+                "  view:",
+                "  mutation saved as shape string\n    refreshes device.page\n  action again:\n    send saved = shared()\n  view:",
+            ) + again,
+            true,
+        ),
+        // A preview binds its own names, outside every component.
+        (
+            format!(
+                "{}component Note(size: number = 1 + 1):\n  view:\n    text `${{size}}`\npreview \"Note\":\n  Note(size=[1, 2].map(page => page + 1).length)\n",
+                root("", "      Note()\n")
+            ),
+            false,
+        ),
+        // The root is not the first component.
+        (
+            format!(
+                "app App uses [routes]\n{}",
+                routed("when page.hasFocus else redirect login").replace(
+                    "component App:",
+                    "component First:\n  view:\n    text \"First\"\ncomponent App:",
+                )
+            ),
+            true,
+        ),
+        (store("      text \"hi\"\n"), false),
+    ] {
+        let app = scripted("ios", json!([]), json!([]));
+        let program = format!("type Page = {{ platform: string, hasFocus: bool }}\n{program}component Phone:\n  resource label = phone() as shape string\n  view:\n    text label\n");
+        app.write("app.contract", &program);
+        app.write(
+            "app.ts",
+            &format!("export async function phone() {{ return 'x'; }}\n{SHARED_TS}"),
+        );
+        for host in ["linux", "windows"] {
+            let path = app.0.join("app.contract");
+            let built = contract::compile_path_ported_for_target(&path, host);
+            let contract::PortCompiled::Ordinary(plan, _) = built.unwrap() else {
+                panic!("unexpected collection")
+            };
+            let has = |name: &str| plan.resources.iter().any(|r| plan.str(r.source) == name);
+            if has("phone") || has("exactPage") != kept {
+                wrong.push(format!("{host}, exactPage kept: {kept}\n{program}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_default_export_without_a_name_makes_its_own_calls() {
+    let packages = json!(["@exact/notifications"]);
+    let app = scripted("ios", packages, json!(["notifications.deliver"]));
+    let call = "{ await setAppBadge({ count: 1 }); return 'x'; }";
+    let mut wrong = Vec::new();
+    for (probe, runs) in [
+        (
+            format!("export default async function badge() {call}"),
+            false,
+        ),
+        (format!("export default async function () {call}"), false),
+        (format!("export default async () => {call};"), false),
+        (format!("export default (async function () {call});"), false),
+        (
+            format!("const badge = async () => {call};\nexport default badge;"),
+            false,
+        ),
+        // The module itself calls this one.
+        (
+            format!("export default await (async () => {call})();"),
+            true,
+        ),
+    ] {
+        app.write(
+            "probe.ts",
+            &format!("import {{ setAppBadge }} from '@exact/notifications';\n{probe}\n"),
+        );
+        let phone = "import probe from './probe';\nexport async function phone() { return String(probe); }\n";
+        app.write("app.ts", &format!("{phone}{SHARED_TS}"));
+        let expected = if runs { vec![UNSUPPORTED] } else { vec![] };
+        if desktop(&app) != expected {
+            wrong.push(probe.clone());
+        }
+        // Every platform reads it.
+        let shared = SHARED_TS.replace("'everywhere'", "String(probe)");
+        app.write("app.ts", &format!("{phone}{shared}"));
+        assert_eq!(desktop(&app), [UNSUPPORTED], "{probe}");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

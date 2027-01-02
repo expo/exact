@@ -26,12 +26,14 @@ pub fn reads_device(r: &ResourceDecl) -> bool {
 
 /// Remove each `exactPage` resource that nothing in `file` reads.
 pub fn drop_unread_pages(file: &mut File) {
-    let read = crate::scope::reads(file);
-    for component in &mut file.components {
-        let unread = |r: &ResourceDecl| r.source == "exactPage" && !read.contains(&r.name);
-        component
-            .resources
-            .retain(|r| !(unread(r) && reads_device(r)));
+    let reads = crate::scope::reads(file);
+    for Component {
+        name, resources, ..
+    } in &mut file.components
+    {
+        resources.retain(|r| {
+            r.source != "exactPage" || !reads_device(r) || reads.resource(name, &r.name)
+        });
     }
 }
 
