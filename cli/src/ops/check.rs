@@ -354,7 +354,7 @@ const CHECK_TOO: &str =
 const HOSTS: [&str; 7] = ["ios", "macos", "android", "web", "linux", "windows", "tvos"];
 
 /// The hosts that a check without a host includes.
-fn hosts(manifest: &contract::Manifest) -> Vec<&'static str> {
+pub(super) fn hosts(manifest: &contract::Manifest) -> Vec<&'static str> {
     let named = |host: &&str| manifest.json["host"][*host].is_object();
     let mut hosts: Vec<_> = HOSTS.into_iter().filter(named).collect();
     if hosts.is_empty()

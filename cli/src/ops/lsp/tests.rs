@@ -576,3 +576,72 @@ fn a_file_of_some_targets_is_checked_and_read_in_its_app() {
     let message = files[&part][0]["message"].as_str().unwrap();
     assert!(message.contains("`missing`"), "{message}");
 }
+
+/// A change in a file of some targets can break the app where the app reads it.
+#[test]
+fn what_a_file_of_some_targets_breaks_in_its_app_is_shown_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().canonicalize().unwrap();
+    let app = cwd.join("app.contract");
+    let source = r#"use Badge from "./badge.contract" by platform
+component App:
+  members "./part.contract" by platform
+  view:
+    column:
+      text title
+      Badge(name=title)
+"#;
+    let badge = "component Badge(name: string):\n  view:\n    text name\n";
+    let part = "members App:\n  state title = \"Web\"\n";
+    for (name, text) in [
+        ("app.contract", source),
+        (
+            "app.json",
+            r#"{"app":{"id":"dev.exact.parts","name":"Parts"},"host":{"android":{}}}"#,
+        ),
+        ("badge.contract", badge),
+        ("part.contract", part),
+    ] {
+        std::fs::write(cwd.join(name), text).unwrap();
+    }
+    let mut server = Server::default();
+    server.edit(&message("didOpen", &app, 1, source)).unwrap();
+    let request = request(&cwd);
+    let native = cwd.join("part.native.contract");
+    let other_badge = cwd.join("badge.native.contract");
+    for (file, good, wrong, says) in [
+        (
+            &native,
+            part,
+            "members App:\n  state other = \"A\"\n",
+            "`title`",
+        ),
+        (
+            &native,
+            part,
+            "members App:\n  state title = true\n",
+            "`name` expects `string`",
+        ),
+        (
+            &other_badge,
+            badge,
+            "component Badge(name: number):\n  view:\n    text `${name}`\n",
+            "badge.native.contract",
+        ),
+    ] {
+        std::fs::write(file, good).unwrap();
+        server.edit(&message("didOpen", file, 1, good)).unwrap();
+        let files = server.check(&request, &app);
+        assert!(files.values().all(Vec::is_empty), "{files:?}");
+        server.edit(&message("didChange", file, 2, wrong)).unwrap();
+        let files = server.check(&request, &app);
+        let messages = files[&app].iter().map(|d| d["message"].as_str().unwrap());
+        // The app is for Android, so its check words the error.
+        let shown = messages
+            .clone()
+            .any(|m| m.starts_with("[android]") && m.contains(says));
+        assert!(shown, "{says}: {files:?}");
+        server.edit(&message("didClose", file, 3, "")).unwrap();
+        std::fs::remove_file(file).unwrap();
+    }
+}

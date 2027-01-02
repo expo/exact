@@ -59,6 +59,17 @@ fn editable(sources: &Sources, unit: usize, root: &Path) -> bool {
             .starts_with(root)
 }
 
+/// `path` as a refusal shows it: from the app's root.
+pub(crate) fn shown_path(app_root: &Path, path: &Path) -> String {
+    let short = |path: &Path| path.strip_prefix(app_root).map(Path::to_path_buf).ok();
+    // The app's own file keeps the path it was given, which may lead through a link.
+    short(path)
+        .or_else(|| short(&path.canonicalize().ok()?))
+        .unwrap_or_else(|| path.to_path_buf())
+        .display()
+        .to_string()
+}
+
 impl Loader<'_, '_> {
     /// The module name for data code alone (`"contract": false`, LLP
     /// 1133.011 D12) that a `use` would bring, if one of `found` is.
@@ -266,17 +277,7 @@ impl Loader<'_, '_> {
 
     /// A unit's path as a refusal shows it: from the app's root.
     pub(super) fn shown(&self, unit: usize) -> String {
-        self.shown_path(&self.sources.paths[unit])
-    }
-
-    pub(super) fn shown_path(&self, path: &Path) -> String {
-        let short = |path: &Path| path.strip_prefix(self.app_root).map(Path::to_path_buf).ok();
-        // The app's own file keeps the path it was given, which may lead through a link.
-        short(path)
-            .or_else(|| short(&path.canonicalize().ok()?))
-            .unwrap_or_else(|| path.to_path_buf())
-            .display()
-            .to_string()
+        shown_path(self.app_root, &self.sources.paths[unit])
     }
 
     /// The specifier that brings unit `to` into unit `from`.

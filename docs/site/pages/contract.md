@@ -317,7 +317,7 @@ members App:
 ```
 
 - Each file holds one `members App` block. A platform that needs none of the members has the line `members App:` alone. The files can have different members, but a name that the rest of the component reads must be in the file of each platform that reads it. The error names the platform and the file that lacks it.
-- A name that a platform's file shares with `panes.contract` is an action in both, with the same parameter types, or a value in both (`contract-members-interface`).
+- A name that a platform's file shares with `panes.contract` is an action in both, with as many parameters and the same types where both files write them, or a value in both (`contract-members-interface`).
 - If another file names a component or function of `panes.contract` in a `use` line, end that line with `by platform` too.
 
 ## Values and types

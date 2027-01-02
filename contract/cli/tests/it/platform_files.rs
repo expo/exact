@@ -409,3 +409,185 @@ fn a_new_file_of_a_narrower_group_replaces_the_wider_one() {
         assert!(holds(&plan.encode(), source), "{source}");
     }
 }
+
+/// What each part of an app with stores lacks is told where it is read.
+#[test]
+fn a_member_that_a_store_lacks_names_the_file() {
+    let source = |read: &str| {
+        format!(
+            "store Desk:
+  members \"./part.contract\" by platform
+  derive twice = title + title
+store Other:
+  state name = \"\"
+component App:
+  store desk = Desk()
+  members \"./app-part.contract\"
+  provide:
+    desk
+  view:
+    column:
+      text desk.twice
+      Child()
+component Child:
+  inject:
+    desk: Desk
+  view:
+    text {read}
+component Unrelated:
+  store desk = Other()
+  view:
+    text desk.name
+"
+        )
+    };
+    let dir = Folder::new();
+    let part = "members Desk:\n  state title = \"a\"\n  state note = \"b\"\n  action go:\n    note = \"c\"\n";
+    let own = "members App:\n  action press:\n    desk.go()\n";
+    let says = |source: &str, own: &str, apple: &str| {
+        write(&dir, "app.contract", source);
+        write(&dir, "app-part.contract", own);
+        write(&dir, "part.contract", part);
+        write(&dir, "part.apple.contract", apple);
+        compiled(&dir, Some("web")).unwrap();
+        compiled(&dir, Some("ios")).unwrap_err()
+    };
+    let wanted = "`part.apple.contract`, which ios reads, does not declare it, and `part.contract` does. Declare it in `part.apple.contract` too";
+    let none = "members App:\n  state unused = 1\n";
+    for (read, own, apple, name) in [
+        // In the store itself, in a component that injects it, and in a file of its owner.
+        (
+            "desk.note",
+            none,
+            part.replace("state title = \"a\"", "state other = \"a\""),
+            "title",
+        ),
+        (
+            "desk.note",
+            none,
+            "members Desk:\n  state title = \"a\"\n".to_owned(),
+            "note",
+        ),
+        (
+            "desk.title",
+            own,
+            "members Desk:\n  state title = \"a\"\n".to_owned(),
+            "go",
+        ),
+    ] {
+        let errors = says(&source(read), own, &apple);
+        let error = errors.iter().find(|e| e.message.contains(wanted));
+        let error = error.unwrap_or_else(|| panic!("{name}: {errors:?}"));
+        assert!(error.message.contains(&format!("`{name}`")), "{errors:?}");
+    }
+    // Another store with the same alias has nothing to do with these files.
+    let source = source("desk.title").replace("text desk.name", "text desk.title");
+    write(&dir, "app.contract", &source);
+    write(&dir, "app-part.contract", none);
+    write(
+        &dir,
+        "part.apple.contract",
+        "members Desk:\n  state title = \"a\"\n",
+    );
+    write(&dir, "part.web.contract", part);
+    let errors = compiled(&dir, Some("ios")).unwrap_err();
+    assert!(
+        errors[0].message.contains("has no member `title`"),
+        "{errors:?}"
+    );
+    assert!(!errors[0].message.contains("part."), "{errors:?}");
+}
+
+/// The files of other targets are read for the words of an error alone.
+#[test]
+fn a_program_does_not_read_the_files_of_other_targets() {
+    let dir = Folder::new();
+    let source = "component App:\n  members \"./a.contract\" by platform\n  members \"./b.contract\" by platform\n  view:\n    text a\n";
+    write(&dir, "app.contract", source);
+    write(&dir, "a.contract", "members App:\n  state a = \"a\"\n");
+    let b = format!("members App:\n  state b = \"{}\"\n", "b".repeat(200));
+    write(&dir, "b.contract", &b);
+    let long = format!("members App:\n  state a = \"{}\"\n", "a".repeat(900));
+    write(&dir, "a.web.contract", &long);
+    write(&dir, "a.ios.contract", &long);
+    let policy = contract::WorkspacePolicy::new(&*dir, 1_000, 1_000).unwrap();
+    let entry = dir.join("app.contract").canonicalize().unwrap();
+    let report = contract::edits::check_path_source_with_policy(&entry, source, &policy);
+    assert!(report.ok, "{:?}", report.diagnostics);
+}
+
+#[test]
+fn an_error_about_something_else_gets_no_word_about_the_platforms() {
+    let without = "members App:\n  state other = 1\n";
+    for (source, id) in [
+        // A property, and a value of another component, have the name of a member.
+        ("component App:\n  members \"./surface.contract\" by platform\n  view:\n    column label=1:\n      text `${other}`\n", ""),
+        // `App` is not above the use of `Child`.
+        ("component App:\n  members \"./surface.contract\" by platform\n  view:\n    column:\n      text `${other}`\n      Side()\ncomponent Side:\n  view:\n    Child()\ncomponent Child:\n  inject:\n    label: string\n  view:\n    text label\n", "above"),
+    ] {
+        let dir = app(&[("surface.contract", "members App:\n  state other = 1\n  state label = \"a\"\n  provide:\n    label\n"), ("surface.apple.contract", without)]);
+        write(&dir, "app.contract", source);
+        let errors = compiled(&dir, Some("ios")).unwrap_err();
+        assert_eq!(errors[0].message.contains("surface."), id == "above", "{errors:?}");
+    }
+    let dir = app(&[
+        (
+            "surface.contract",
+            "members Part:\n  state label = \"a\"\n  provide:\n    label\n",
+        ),
+        ("surface.apple.contract", "members Part:\n"),
+    ]);
+    write(&dir, "app.contract", "component App:\n  view:\n    column:\n      Part()\n      Child()\ncomponent Part:\n  members \"./surface.contract\" by platform\n  view:\n    text \"part\"\ncomponent Child:\n  inject:\n    label: string\n  view:\n    text label\n");
+    let errors = compiled(&dir, Some("ios")).unwrap_err();
+    assert_eq!(errors[0].id, "syntax-missing-provide", "{errors:?}");
+    assert!(!errors[0].message.contains("surface."), "{errors:?}");
+}
+
+#[test]
+fn actions_can_name_their_parameters_differently() {
+    let go = |params: &str| {
+        format!(
+            "members App:\n  state label = \"A\"\n  action go({params}):\n    label = `${{1}}`\n"
+        )
+    };
+    for (named, apple, alike) in [
+        ("id", "item", true),
+        ("id", "item: string", true),
+        ("id", "item, more", false),
+        ("id: number", "id: string", false),
+    ] {
+        let dir = app(&[
+            ("surface.contract", &go(named)),
+            ("surface.apple.contract", &go(apple)),
+        ]);
+        write(
+            &dir,
+            "app.contract",
+            &APP.replace("press=go", "press=go(\"a\")"),
+        );
+        let errors = compiled(&dir, Some("ios")).err().unwrap_or_default();
+        let refused = errors.iter().any(|e| e.id == "contract-members-interface");
+        assert_eq!(refused, !alike, "{named} and {apple}: {errors:?}");
+    }
+}
+
+/// The report of a check holds the text of the named file, which an error points into.
+#[test]
+fn a_member_that_differs_is_shown_in_both_files() {
+    let other = SHARED.replace("  action go:\n    label = \"Gone\"\n", "  state go = 1\n");
+    let dir = app(&[
+        ("surface.contract", SHARED),
+        ("surface.ios.contract", &other),
+    ]);
+    let mut files = Default::default();
+    let errors = CompileSession::new()
+        .check_target(&dir.join("app.contract"), Some("ios"), &mut files)
+        .map(drop)
+        .unwrap_err();
+    let related = errors[0].related[0].file.as_ref().unwrap();
+    assert_eq!(files[&*related.to_string_lossy()], SHARED);
+    // So is the refusal of a named file that cannot be compared.
+    write(&dir, "surface.contract", "members App:\n  state = 1\n");
+    let errors = compiled(&dir, Some("ios")).unwrap_err();
+    assert_eq!(errors[0].id, "contract-members-interface", "{errors:?}");
+}

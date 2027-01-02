@@ -522,8 +522,14 @@ impl Server {
             let (mut findings, read) = self.findings(request, root, &self.hosts.clone());
             // The app does not use its tests, other entries or a component without a `use`.
             for file in files.keys().filter(|f| *f != root && !read.contains(f)) {
-                // Nor a file that a `by platform` line chooses for some targets only.
-                let in_app = contract::platform_readers(file).find_map(|target| {
+                // Nor a file that a `by platform` line chooses for some targets only. Check the app
+                // for one of these, if possible one that app.json names.
+                let app = root.parent().map(contract::Manifest::read);
+                let named = app.and_then(Result::ok).map(|app| check::hosts(&app));
+                let named = named.unwrap_or_default();
+                let mut readers: Vec<_> = contract::platform_readers(file).collect();
+                readers.sort_by_key(|target| !named.contains(target));
+                let in_app = readers.into_iter().find_map(|target| {
                     let (found, read) = self.findings(request, root, &[target]);
                     read.contains(file).then_some(found)
                 });
@@ -531,7 +537,11 @@ impl Server {
                     found.retain(|d| {
                         let at = d.range.as_ref();
                         let at = at.and_then(|r| self.reported_file(root, &request.cwd, &r.file));
-                        at.as_deref() == Some(file) && !findings.contains(d)
+                        // The file can break the app in another file that reads what it declares.
+                        let source = at.as_ref().and_then(|at| at.extension());
+                        let breaks = d.severity == Severity::Error
+                            && source.is_some_and(|e| e == "contract");
+                        (at.as_deref() == Some(file) || breaks) && !findings.contains(d)
                     });
                     findings.append(&mut found);
                     continue;

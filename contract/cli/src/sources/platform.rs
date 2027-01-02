@@ -24,6 +24,7 @@ pub(super) struct Line<'l> {
     /// The line as a refusal names it.
     pub(super) described: String,
     pub(super) span: Span,
+    members: bool,
 }
 
 impl<'l> Line<'l> {
@@ -33,6 +34,7 @@ impl<'l> Line<'l> {
             by_platform: u.by_platform,
             described: described(u),
             span: u.span,
+            members: false,
         }
     }
 
@@ -42,6 +44,7 @@ impl<'l> Line<'l> {
             by_platform: line.by_platform,
             described: format!("`members \"{}\"`", line.path),
             span: line.span,
+            members: true,
         }
     }
 }
@@ -501,6 +504,10 @@ impl Loader<'_, '_> {
         };
         // Its text is an input of this program: a link's target is watched too.
         self.sources.consulted.push(interface.key.clone());
+        // No source of the program has it, and an error can point into it.
+        if let Some(sources) = &mut self.cx.diagnostic_sources {
+            sources.insert(interface.key.clone(), text.as_str().into());
+        }
         let parsed = match self
             .cx
             .try_parse_cached(&mut self.file_load, &interface.key, &text, 0)
@@ -512,10 +519,16 @@ impl Loader<'_, '_> {
             let first = partial.errors.first().map_or_else(String::new, |e| {
                 format!(" at {}:{}: {}", e.span.line, e.span.col, e.message)
             });
-            refuse(
-                "contract-use-interface",
-                format!("the file does not parse{first}"),
-            )
+            match line.members {
+                true => refuse(
+                    "contract-members-interface",
+                    format!("the file does not parse{first}"),
+                ),
+                false => refuse(
+                    "contract-use-interface",
+                    format!("the file does not parse{first}"),
+                ),
+            }
         })
     }
 }

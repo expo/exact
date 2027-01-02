@@ -129,9 +129,9 @@ fn every_app_and_corpus_compiles_and_the_button_migration_is_complete() {
     let of_a_platform = |path: &Path| {
         let name = path.file_name().unwrap().to_string_lossy();
         contract::platform_readers(path).next().is_some()
-            && name.split_once('.').is_some_and(|(stem, _)| {
-                imported.contains(&path.with_file_name(format!("{stem}.contract")))
-            })
+            && (name.strip_suffix(".contract").unwrap().rsplit_once('.')).is_some_and(
+                |(stem, _)| imported.contains(&path.with_file_name(format!("{stem}.contract"))),
+            )
     };
     let roots = |path: &&PathBuf| !imported.contains(*path) && !of_a_platform(path);
     for path in paths.iter().filter(roots) {

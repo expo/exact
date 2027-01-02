@@ -10734,6 +10734,7 @@ component A:
 
 ```text
 `…` declares …, and `…` declares …: declare it alike in both files, or rename one
+…: the file does not parse…
 ```
 
 ### `contract-members-owner`

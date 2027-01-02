@@ -4,11 +4,11 @@
 
 use super::platform::{Line, Selected};
 use super::{name_error, Loader};
-use crate::platform_files::{platform_words, PlatformMembers, Version};
-use crate::resolve::{resolve_reading_in, Origin, ResolveInputs, Resolved};
+use crate::platform_files::{PlatformMembers, Versions};
+use crate::resolve::{Origin, Resolved};
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::members::{declared, splice_line, MembersLine};
-use contract_syntax::{Component, File, Span};
+use contract_syntax::{Component, File, Param, Span};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
@@ -96,9 +96,20 @@ impl Loader<'_, '_> {
                 named,
                 target: self.cx.page_target.clone(),
                 read: self.shown(unit),
-                others: self.versions(&written.path, dir, from, unit),
+                versions: Versions {
+                    path: written.path.clone(),
+                    dir: dir.to_path_buf(),
+                    from: from.clone(),
+                    app_root: self.app_root.to_path_buf(),
+                    bounded: self.declaration_files.boundary.is_some(),
+                    policy: self.cx.policy.clone(),
+                    overlays: self.cx.contract_overlays.clone(),
+                    read: self.sources.paths[unit].clone(),
+                },
                 declared: HashSet::new(),
                 places: Vec::new(),
+                readers: Vec::new(),
+                below: None,
             };
             self.sources.platform_members.push(line);
         }
@@ -106,51 +117,6 @@ impl Loader<'_, '_> {
             Some(interface) => self.check_members(&written, unit, &interface),
             None => Ok(()),
         }
-    }
-
-    /// What each file that other targets read for the line that names `path` gives the component.
-    /// They only word an error of this target, so they are no inputs of its program, and one that
-    /// cannot be read is left out.
-    fn versions(&mut self, path: &str, dir: &Path, from: &Origin, read: usize) -> Vec<Version> {
-        let stem = path.strip_suffix(".contract").unwrap_or(path);
-        let siblings = platform_words().map(|word| format!("{stem}.{word}.contract"));
-        let mut versions = Vec::new();
-        for spec in std::iter::once(path.to_owned()).chain(siblings) {
-            let found = resolve_reading_in(
-                ResolveInputs {
-                    policy: self.cx.policy.as_mut(),
-                    contract_overlays: Some(&self.cx.contract_overlays),
-                },
-                &spec,
-                dir,
-                from,
-                self.app_root,
-                &mut Vec::new(),
-                self.declaration_files.boundary.is_some(),
-                &mut None,
-            );
-            let Some(found) = found.ok().filter(|f| f.key != self.sources.paths[read]) else {
-                continue;
-            };
-            let text = match self.cx.held_contract_text(&found.key) {
-                Some(text) => Ok(text),
-                None => found.read_in(self.cx.policy.as_mut(), self.app_root),
-            };
-            let file = text.ok().and_then(|text| {
-                match contract_syntax::parse_source_partial_raw(&text, 0) {
-                    Ok(file) => Some(file),
-                    Err(partial) => partial.file.map(|file| *file),
-                }
-            });
-            if let Some(block) = file.and_then(|file| file.members) {
-                versions.push(Version {
-                    shown: self.shown_path(&found.key),
-                    members: declared(&block).map(|(n, ..)| n.to_owned()).collect(),
-                    provides: block.provides.iter().map(|b| b.name.clone()).collect(),
-                });
-            }
-        }
-        versions
     }
 
     /// Refuse a member that the target's file, `unit`, and the file that `line` names declare so
@@ -172,14 +138,14 @@ impl Loader<'_, '_> {
         };
         let shown = self.shown(unit);
         let wanted: HashMap<_, _> = (declared(want))
-            .map(|(name, _, span)| (name, (member(want, name), span)))
+            .map(|(name, _, span)| (name, span))
             .collect();
         let mut errors = Vec::new();
         for (name, _, span) in declared(have) {
-            let have = member(have, name);
-            let Some((want, at)) = wanted.get(name).filter(|(want, _)| *want != have) else {
+            let Some(at) = wanted.get(name).filter(|_| !alike(have, want, name)) else {
                 continue;
             };
+            let (have, want) = (member(have, name), member(want, name));
             let message = format!(
                 "`{shown}` declares {have}, and `{}` declares {want}: declare it alike in both files, or rename one",
                 line.path
@@ -484,7 +450,24 @@ impl Loader<'_, '_> {
     }
 }
 
-/// How the other files of a component use its member `name`, as written.
+/// Whether the other files of a component can use its member `name` alike in `have` and in `want`.
+/// The check of each target infers the type of a parameter that has none.
+fn alike(have: &Component, want: &Component, name: &str) -> bool {
+    let action = |c: &Component| c.actions.iter().position(|a| a.name == name);
+    match (action(have), action(want)) {
+        (Some(h), Some(w)) => {
+            let (have, want) = (&have.actions[h].params, &want.actions[w].params);
+            let differ = |(h, w): (&Param, &Param)| match (&h.ty, &w.ty) {
+                (Some(h), Some(w)) => h.to_string() != w.to_string(),
+                _ => false,
+            };
+            have.len() == want.len() && !have.iter().zip(want).any(differ)
+        }
+        (have, want) => have.is_some() == want.is_some(),
+    }
+}
+
+/// The member `name` as a refusal names it.
 fn member(c: &Component, name: &str) -> String {
     let Some(action) = c.actions.iter().find(|a| a.name == name) else {
         return format!("the value `{name}`");

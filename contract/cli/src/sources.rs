@@ -36,9 +36,11 @@ pub(crate) use tail::graph_base_from_compiled;
 mod unique_names;
 mod uses;
 pub use tail::GraphBase;
-pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, UseLine};
+pub(crate) use uses::{
+    apply as apply_use_lines, shown_path, use_fixes as collect_use_fixes, UseLine,
+};
 
-pub(crate) use refused::Refused;
+pub(crate) use refused::{caused, Refused};
 
 use crate::cx::CompileCx;
 use crate::platform_files::PlatformMembers;
@@ -402,6 +404,9 @@ impl Loader<'_, '_> {
                     .then(|| crate::previews::store_source(&file))
                     .flatten();
                 self.sources.store_lines = Arc::new(crate::store_lines::StoreLines::of(&file));
+                for line in &mut self.sources.platform_members {
+                    line.find_uses(&file, &self.sources.member_owners);
+                }
                 let vars = self.vars.as_ref();
                 let mut fallbacks =
                     stores::lift(&mut file, vars).map_err(|all| resolve(&self.sources, all))?;
