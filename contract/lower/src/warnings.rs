@@ -46,6 +46,7 @@ mod required_header;
 pub(crate) mod roles;
 mod root_replace;
 mod routeless_header;
+mod row_inset;
 mod row_motion;
 mod rows;
 mod saved_size;
@@ -66,6 +67,7 @@ mod transform_drag;
 mod unheard_failure;
 mod unshown_app;
 pub use unshown_app::unshown_app;
+mod untranslated;
 pub(crate) mod visits;
 mod width;
 use required_header::Spot;
@@ -310,6 +312,13 @@ pub(crate) fn with_text_styles(
     first_page::check(checked, &repeats, &mut out);
     saved_size::check(checked, &mut out);
     row_motion::check(&root.view, &checked.file.styles, &repeats, &mut out);
+    if matches!(
+        cx.named_host,
+        Some("ios" | "macos" | "android" | "linux" | "windows")
+    ) {
+        row_inset::check(&root.view, &checked.file.styles, &calls, &repeats, &mut out);
+    }
+    untranslated::check(checked, &calls, &repeats, &mut out);
     unheard_failure::check(checked, &repeats, &mut out);
     out.extend(unshown_app(checked.file));
     byte_bound::check(checked, &repeats, &mut out);
@@ -322,8 +331,14 @@ pub(crate) fn with_text_styles(
     width::width_padding(&root.view, &styles, &calls, &repeats, &mut out);
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &repeats, &mut out);
     let hosts = crate::icons::shipped(cx);
-    let ios = !hosts.is_empty() && hosts.iter().all(|t| t.name == "ios");
-    container::flex_on_block(&root.view, &checked.file.styles, ios, &repeats, &mut out);
+    let host = cx.named_host.or_else(|| {
+        let first = hosts.first()?;
+        hosts
+            .iter()
+            .all(|t| t.name == first.name)
+            .then_some(first.name.as_str())
+    });
+    container::flex_on_block(&root.view, &checked.file.styles, host, &repeats, &mut out);
     width::text_px_width(&root.view, &styles, &calls, lowered, &repeats, &mut out);
     svg::use_foreign_object(&root.view, &repeats, &mut out);
     borders::check(&root.view, &checked.file.styles, &repeats, &mut out);
@@ -351,7 +366,12 @@ pub(crate) fn with_text_styles(
             ));
         }
     }
-    crate::warning_rank::keep_first(&mut out);
+    let left = crate::warning_rank::keep_first(&mut out);
+    // One that stands for others is not counted at each of them yet. Kept, it makes the caller
+    // read the view again with these calls apart.
+    let shared = checked.expanded.shared_calls();
+    let stands = |w: &LowerError| shared.standing(w.span, &w.message).next().is_some();
+    out.extend(left.into_iter().filter(stands));
     out.extend(platform);
     crate::control_roles::unreachable(cx, &root.view, &checked.file.styles, &repeats, &mut out);
     crate::style_hosts::undrawn(cx, &root.view, &checked.file.styles, &mut out);

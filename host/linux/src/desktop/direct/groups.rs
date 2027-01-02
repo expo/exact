@@ -2,7 +2,7 @@
 
 use super::interaction::{END, HOME};
 use super::*;
-use exact_scene::choices::Choice;
+use crate::focus_group::Move;
 use std::collections::HashSet;
 
 /// The `KeyboardEvent.key` of a key without a letter.
@@ -14,6 +14,8 @@ fn named(symbol: u32) -> Option<&'static str> {
         0xff53 => "ArrowRight",
         0xff54 => "ArrowDown",
         END => "End",
+        0xff55 => "PageUp",
+        0xff56 => "PageDown",
         0xff0d | 0xff8d => "Enter",
         _ => return None,
     })
@@ -42,7 +44,7 @@ impl Model {
             if at(controls, *group).is_none() {
                 return false;
             }
-            let shows = |i: usize| controls[i].enabled && !controls[i].hidden;
+            let shows = |i: usize| !recovery::passed(&controls[i]);
             if at(controls, *stop).is_some_and(shows) && !off.contains(stop) {
                 return true;
             }
@@ -52,11 +54,12 @@ impl Model {
         });
     }
 
-    /// The group members that Tab passes over.
-    pub(super) fn passed(&self) -> HashSet<Target> {
-        let mut passed = HashSet::new();
+    /// The group members that Tab passes over, and the groups where it has to ask the engine for
+    /// an item.
+    pub(super) fn passed(&self) -> [HashSet<Target>; 2] {
+        let (mut passed, mut elsewhere) = (HashSet::new(), HashSet::new());
         let Some(controls) = self.grouped() else {
-            return passed;
+            return [passed, elsewhere];
         };
         for owner in controls.iter().filter(|c| c.keys.is_some()) {
             let group = recovery::read_direct(controls, owner);
@@ -69,8 +72,12 @@ impl Model {
                 .unwrap_or(0);
             let others = group.stops.iter().enumerate().filter(|(i, _)| *i != stop);
             passed.extend(others.map(|(_, t)| t).chain(&group.hidden));
+            let more = owner.items.as_ref().is_some_and(|items| items.more());
+            if more && group.stops.is_empty() && !self.empty.contains(&owner.target) {
+                elsewhere.insert(owner.target);
+            }
         }
-        passed
+        [passed, elsewhere]
     }
 
     /// Whether the focused control is in a group that has the arrow keys.
@@ -96,15 +103,27 @@ impl Model {
             return false;
         };
         let stops = recovery::read_direct(&self.frame.controls, owner).stops;
+        let owner = owner.target;
+        if let Some((text, typing)) = items.window_key(node(focused), key, k.shift, &mut self.typed)
+        {
+            self.keyboard_focus = true;
+            let _ = self.input.send(Action::Choice(focused, text, typing, None));
+            return true;
+        }
         let at = stops.iter().map(|&t| node(t));
         let choice = items.press(at, node(focused), key, k.shift, &mut self.typed);
         let next = match choice {
-            Choice::Ignore => return false,
-            Choice::Focus(next) => stops.iter().find(|t| t.node == next),
+            Move::Ignore => return false,
+            Move::Focus(next) => stops.iter().find(|t| t.node == next),
             // A key that stays down opens a branch once.
-            Choice::Press if repeat => None,
-            Choice::Press => {
+            Move::Press if repeat => None,
+            Move::Press => {
                 self.activate(Hit::Control(focused));
+                None
+            }
+            Move::Reach(stops, reach) => {
+                let reach = Action::Reach(owner, focused.node, stops, reach, None);
+                let _ = self.input.send(reach);
                 None
             }
         };

@@ -8,6 +8,9 @@ mod actor;
 #[cfg(all(feature = "clipboard", feature = "clipboard-rich"))]
 #[path = "origin_tests/clipboard.rs"]
 pub(in crate::desktop) mod clipboard;
+#[cfg(feature = "script")]
+#[path = "origin_tests/fades.rs"]
+mod fades;
 #[path = "origin_tests/intersect.rs"]
 mod intersect;
 #[cfg(any(feature = "clipboard-rich", feature = "login-item"))]
@@ -93,6 +96,7 @@ pub(in crate::desktop) fn channels(
         #[cfg(feature = "event-streams")]
         streams: String::new(),
         settings: None,
+        record: None,
         seen: Default::default(),
         turns: None,
         entry,
@@ -136,7 +140,19 @@ pub(in crate::desktop) fn compiled(
     let provider = app.provider(&plan);
     #[cfg(feature = "script-http")]
     if provider.app_http() {
-        return admitted(api::origin::decode_sending(&bytes).unwrap(), provider).unwrap();
+        return admitted(
+            api::origin::decode_sending::<false>(&bytes).unwrap(),
+            provider,
+        )
+        .unwrap();
+    }
+    #[cfg(feature = "script")]
+    if matches!(app.payload, Some(api::Payload::DeviceScript(..))) {
+        return admitted(
+            api::origin::decode_script::<false>(&bytes).unwrap(),
+            provider,
+        )
+        .unwrap();
     }
     decode(&bytes, provider).unwrap()
 }
@@ -160,10 +176,11 @@ fn module(root: &std::path::Path, source: &str) -> Vec<u8> {
 fn connected(_app: &mut api::App, _plan: &exact_plan::Plan) -> Option<script::Connect> {
     #[cfg(feature = "script-http")]
     if _app.provider(_plan).app_http() {
-        return script::connect::<std::sync::Arc<crate::app_files::AppFiles>>(_app);
+        return script::connect::<std::sync::Arc<crate::app_files::AppFiles>>(_app)
+            .map(|open| open as script::Connect);
     }
     #[cfg(feature = "script")]
-    return script::connect::<()>(_app);
+    return script::connect::<()>(_app).map(|open| open as script::Connect);
     #[cfg(not(feature = "script"))]
     None
 }

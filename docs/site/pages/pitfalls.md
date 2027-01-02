@@ -220,7 +220,7 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### Back ignores the Cancel button
 
-`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be enabled and in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
+`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. While the control is disabled, Back does nothing and the page stays open. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
 
 ### A box with `role="dialog"` doesn't open as a sheet
 
@@ -515,16 +515,100 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
+If a long chain of `derive` declarations in a child hits `syntax-derive-depth`, compute the chain in the root component and pass the result as a prop. This also works when a web style reports too many alternatives for a chain of optional values. Apply the fallback once, where the child needs a number.
+
+```contract
+component App:
+  state shop = false
+  derive preferred = shop ? some(120) : none
+  derive tabWidth = (preferred ?? 0) > 160 ? some(160) : preferred
+  action toggle:
+    shop = !shop
+  view:
+    column:
+      button "Toggle" press=toggle
+      Tab(size=tabWidth ?? 80)
+
+component Tab(size: number):
+  view:
+    view width=size height=10
+```
+
 Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check can hold such a view once for all its places. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body.
+
+When a view starts with an `if` or a `match`, Exact normally needs four uses to share the body. One call in a fill can count several times when the wrapper draws it in different arms. Each arm or case can hold one direct component call, one supported element or nothing. A `with style` around an arm’s call prevents sharing. Here four calls share one `Panel` body without an extra `column` around the `if`. Press a counter and only its own count changes.
+
+```contract
+component App:
+  state wide = true
+  action flip:
+    wide = !wide
+  view:
+    column:
+      button "Flip" press=flip
+      Panel(wide=wide)
+      Panel(wide=!wide)
+      Panel(wide=wide)
+      Panel(wide=!wide)
+
+component Panel(wide: bool):
+  view:
+    if wide:
+      Counter(label="Wide")
+    else:
+      Counter(label="Narrow")
+
+component Counter(label: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      button press=tap appearance="none":
+        text `${label} ${taps}`
+```
+
+An arm can also hold one element or be empty. Calls that need their parent's placement, such as a call in a popover, can still expand separately. Run `contract check app.contract --progress` and look for `nodes`, `definitions` and `component_uses` on the line with `"ended":"lower"`.
 
 The type check and those passes still copy `children` into each place in cases such as these:
 
 - The places can show at the same time, as two `children` in one `column` do.
 - A `for` stands between the place and the `if` or `match`.
-- `children` contains a component with a `resource` or a `task`, or calls `localId`.
+- The root runs a `resource` or a `task` from `children`, and a `match` chooses between the places. Some `if` conditions also require separate copies, as described below.
 - The app declares a `collection`.
 
-On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance` or a status read of a prop such as `pending(data)`, directly or in a component that it calls.
+The passes that choose which components share a body also copy `children` that contain a `resource`, a `mutation` or a `task`, or that call `localId`.
+
+On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. If the calls pass `children`, these must come from the same lines of the source and read equal values. To get that for a control that you repeat, write its `children` in a component:
+
+```contract
+component App
+  state saved = false
+  action save
+    saved = true
+  view
+    column
+      SaveButton(name="photo", save=save)
+      SaveButton(name="photo", save=save)
+      text (saved ? "Saved" : "Not saved")
+
+component SaveButton(name: string, save: action)
+  view
+    Tap(label=`Save ${name}`, go=save)
+      row gap=8
+        text "Save"
+        text name
+
+component Tap(label: string, go: action)
+  slot
+  view
+    button appearance="none" press=go aria-label=label
+      children
+```
+
+On a large page, both calls of `SaveButton` are read once. If you write `Tap` and the row under it at two places in `App`, each is read on its own.
+
+The type check still copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance`, an `aria-level` without a `role` or a status read of a prop such as `pending(data)`, directly, in its `children` or in a component that it calls. A `resource` that only reads `exactPage()`, `exactViewport()` or `exactTime()`, without a `when`, does not count. If a small component that you repeat loads data, load it once in the screen and pass the value.
 
 To stop a compile before a machine or job runs out of memory, set either or both limits. Leave room below the external limit.
 
@@ -535,12 +619,12 @@ exact build web --max-memory 8GiB
 exact dev web --max-sites 400000 --max-memory 8GiB
 ```
 
-Both limits are off by default. To share them across builds, add `"compiler": {"maxSites": 400000, "maxMemory": "8GiB"}` to `app.json`. Each command-line flag overrides its own setting.
+Both limits are off by default. A third always applies: a value that a component receives can hold at most 4,194,304 expressions. To share them across builds, add `"compiler": {"maxSites": 400000, "maxMemory": "8GiB"}` to `app.json`. Each command-line flag overrides its own setting.
 
 - `--max-sites` limits one expansion at a time. Use the `sites` count from `--progress`. A shared component can serve many calls with one body. A repeated `children` fill counts at each placement. The count starts over for the next expansion.
 - `--max-memory` takes a positive whole number of bytes, optionally followed by `B`, `KiB`, `MiB` or `GiB`. It measures the compiler process on the machine running the build. On macOS it reads physical footprint, which can differ from the RSS in `--progress`. On Linux it reads resident memory and on Windows private bytes. Exact samples during expansion, on each selection pass and during lowering. Memory can cross the limit between samples. A reading can be unavailable, and other processes have their own memory use. Keep the external guard.
 
-A `compile-budget` error leaves the previous plan untouched. In `exact dev`, the terminal shows the error and the last good page stays open. Save a smaller edit to try again. With `--json`, the diagnostic's `budget` gives the phase, the latest selection pass (zero before selection), the metric, observed value, limit and unit, and up to five components with the most call sites so far.
+A `compile-budget` error leaves the previous plan untouched. In `exact dev`, the terminal shows the error and the last good page stays open. Save a smaller edit to try again. With `--json`, the diagnostic's `budget` gives the phase, the latest selection pass (zero before selection), the metric, observed value, limit and unit, and up to five components with the most call sites so far. If a large value caused it, `related` lists the values it was built from in order, each with its place and the number of expressions it holds. A value that grows by a fixed amount is fine. Where each holds at least twice the one before, [put the condition around the whole record](contract.md#provide-and-inject).
 
 Use `--costs` to find out which calls share a body and how much space each component takes in the plan.
 
@@ -556,8 +640,67 @@ Match `component` declarations to `call` sites by `id`. Both give the name, file
 
 - For `single-use`, a copy avoids the cost of a separate body. For `insufficient-context-uses`, too few calls have the same placement. Leave these alone unless many copies come from a parent.
 - For `literal-input`, check the named attribute and argument. For example, if all the widths are in pixels, try a `number` input and pass `width=8` in place of a string such as `width="8px"`.
+- For `repeated-id` on the web, the call gives its element a literal `id` that another element also has, and an action such as `focus("search")` names an element by a literal `id`. Each of these calls keeps its own copy so that the action finds the element in its own row or page. Give each element a different `id`, or leave it out where nothing needs it. In a loop over `stack(nav)` every literal `id` counts as repeated, because two visits of one screen can be open together. An `id` from an `inject`, a `data` constant or a condition on a prop can equal any literal, so beside one each call with such an `id` or a literal one is a copy. Calls without an `id` share.
+- For `tainted`, something around the call changes how its component is laid out or drawn, so the call needs its own copy. `blocker` names the nearest such element with its file and line, and its `attribute` where one causes it. An `attribute` without a line is one that the element lacks: a `list` without `listStyle="none"` and a `button` without `appearance="none"` have the look of the platform. Set it if you draw that look yourself. Otherwise leave the copy, or write the component once inside a `for` over the data. A `blocker` of kind `call` is a component that puts its `children` in such a place. Without a `blocker`, the call has no element around it in the page.
+- For `forwarded-root-placement`, the view of the component is only a call, or a choice with a call in an arm, and the call stands directly in the popover or the paragraph that `blocker` names. Put a `column` or a `row` around it there.
+- For `missing-a11y-template`, the element in `blocker` has `a11y-merge=true` and the compiler cannot build its label from a shared body, for example because the component has a button or state.
+- For `ambiguous-use-span`, one line of the source stands in several kinds of place, such as inside and outside an `a11y-merge=true`. The most frequent kind shares, and these calls are the others.
+- For `children-own-state`, the `children` of the call hold a copied component with its own state, or work such as a `mutation`. That state belongs to the place that draws it. If that component can share its body, this call can too.
+- For `disallowed-view-root`, the view of the component has several nodes, or starts with one that a shared body cannot start with, such as a `for` or an `input`. `blocker` gives the first node. Put the view in one `column` or `row`. A choice shares as it is when each arm holds one element other than an `svg`, one call or nothing.
 - For `has-host-or-ambient-decls`, the named declaration needs its caller's scope. Keep the declaration where it belongs. If most of the cost is in a repeated view, try putting that view in a child that takes its data as arguments.
 - For `nested-dag-pruned`, follow the child in `blocker` and its own `reason`. A child may share at a direct call even when its parent must be copied. A `local-provider` can change an injected value by caller. With `provider-not-state`, the root provider cannot supply a matching state slot. If the dependency is local, try passing the value explicitly.
+
+A call inside a copied component is looked at on its own, in each copy. Its `blocker` is then an element around the copy, which can be in another file. If the copies have different causes, `reason` and `blocker` give the most frequent one, and `causes` lists each with its number of `calls`.
+
+Here `Panel` only forwards to `Core`. The two calls in the `column` share both bodies. The call in the `list` copies both, and the report names that `list` and its missing `listStyle` for `Panel` and for `Core`. With `list listStyle="none":` all three share.
+
+```contract
+component App:
+  view:
+    column:
+      Panel(label="Mail"):
+        text "3 new"
+      Panel(label="Files"):
+        text "12 files"
+      list:
+        Panel(label="Trash"):
+          text "Empty"
+
+component Panel(label: string):
+  slot
+  view:
+    Core(label=label):
+      children
+
+component Core(label: string):
+  slot
+  view:
+    row gap=8:
+      text label
+      children
+```
+
+In this app the `Field` in each row has the id that `find` names, so it is a copy with the reason `repeated-id`. The other two share a body.
+
+```contract
+component App:
+  action find:
+    focus("search")
+  view:
+    column:
+      for panel in ["Mail", "Files"] key=panel:
+        column:
+          button `Find in ${panel}` press=find
+          Field(label=panel, id="search")
+      Field(label="Name")
+      Field(label="City")
+
+component Field(label: string, id: string = ""):
+  view:
+    column:
+      text label
+      input id=id aria-label=label
+```
 
 Each `size` line gives the nodes and bytes stored for a root, shared body or set of copies. Shared bodies count once. Their `bytes` include `call_bytes` for call records and arguments. The terminal summary can charge the same code at several uses. Here, code and arguments shared between components, pooled strings, headers and other common data go in `overhead`. So does all the code of a large app in `exact dev` for a native host, which stores repeated code once. Add the `bytes` of all `size` lines and `overhead` to get the size of the encoded plan in `total`.
 
@@ -579,7 +722,7 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"check","ms":94,"nodes":100,"
 - `routes` counts the rows of `routes`, and `screens` counts those that open a component. `arms` is how many copies of screens the `outlet` holds. Routes that open one screen in the same way share an arm.
 - `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that several branches share count once in `nodes`, and so does what equal calls share. After `lower`, every copy in the plan counts.
 
-The phases come in this order. `inputs` and `select` run inside `admit`. A phase can be missing or come more than once.
+The phases come in this order. `inputs` and `select` run inside `admit`, and `apart` runs inside `warnings`. A phase can be missing or come more than once.
 
 | Phase | Work |
 | --- | --- |
@@ -590,14 +733,30 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `rewrite` | Changes the view for `chrome`, `a11y-merge` or a `var(--token)` that a component passes on. |
 | `admit` | Decides which components share one body. |
 | `inputs` | Checks the values that each call passes. |
-| `select` | Leaves out the shared bodies and reuses unchanged children of elements from the checked view. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
+| `select` | Leaves out the shared bodies and reuses unchanged children from the checked view. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
 | `lower` | Writes the plan. |
 | `warnings` | Looks for warnings in the full view. `kept` is how many nodes of the last `select` stay in memory for the compile after `prune`. It is 0 when there are more than 16,384. |
+| `apart` | Copies the calls that share a warning about an argument, so that each place gets its own. |
 | `prune` | Leaves out branches that a constant rules out, and compiles again. |
-| `finish` | Checks the plan against `app.json` and the host. |
+| `finish` | Checks the plan against `app.json` and the host and builds the source map. |
+| `svg_images` | Finds bundled SVG files that images can display. The source map records each path once. |
 | `typescript` | Checks and bundles `app.ts`. |
 | `encode` | Writes the files. |
 | `selected` | Compiles the app for one platform when that waits for the whole app. It contains the phases from `check` to `finish`. |
+
+If `select` runs more than once, compare `retained` and `reused`. A pass with `"reused":1` keeps the previous root and checks the shared bodies again. For example, a card may now contain its status label inline while the page still calls the same card. A change to which calls the page keeps requires a fresh root.
+
+A file extension in a text filter can bring up `svg_images` inside `finish`. This app reports `"trace":0` because it has no image to trace.
+
+```contract
+fn suffix() -> string = ".svg"
+
+component App:
+  view:
+    text suffix()
+```
+
+With `"trace":1`, look for `expanded` inside `svg_images` to see how many sites the search holds. It follows image arguments and assignments, so a path can come from a button that changes a picture. The ending line gives the number of distinct `paths` found. A trace can find zero paths, for example when the image URL comes from a server.
 
 To include the web publisher, run this in the app directory.
 
@@ -606,7 +765,64 @@ EXACT_FRAMING_CENSUS=progress exact dev web --once --no-interactive 2> progress.
 grep '"boundary":"web_publish"' progress.txt
 ```
 
-If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. To see the memory of both steps, run this.
+
+```sh
+grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt
+```
+
+On a large site, you can start fixing errors while the check runs. In a terminal, `exact check web` shows the number found so far and the latest error. Use `--progress` to keep a record on standard error, even with `--json`.
+
+```sh
+exact check web --progress 2> progress.txt
+grep -E '"finding"|"web_recheck"' progress.txt
+grep '"web_views"' progress.txt
+```
+
+The first pair of `web_views` lines measures the release projection. If it passes, the check also tries the development build. Compare `views` and `ms` on the ending lines. For memory, compare `rss_mib` at entry and exit. If `peak_rss_mib` is already high at entry, look earlier in the log for the first phase that reached that peak.
+
+On a large site `web_views` can take minutes. A `running` line tells how many pages are finished after each tenth of them, and more often when pages are slow:
+
+```text
+{"running":"web_views","finished":52,"documents":520,…}
+```
+
+The publisher projects pages on several threads, called workers. To see how many, and why not more, run this on a build or a check.
+
+```sh
+exact check web --progress 2>&1 >/dev/null | grep -E '"limited_by"|"ended":"web_views"'
+```
+
+```text
+EXACT_FRAMING_PROGRESS {"provisional":true,"workers":8,"limited_by":"maximum","document_mib":42,"free_mib":148383,"rss_mib":120}
+EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"web_views","ms":795,"views":56,"activations":0,"bytes":9772683,"workers":8,"scripts":2,"script_ms":541,"script_wait_ms":1906,"script_memory_wait_ms":0,"rss_mib":208}
+```
+
+`limited_by` names what kept `workers` from being higher:
+
+- `processors`, `maximum` and `jobs`: the processors of the machine, the publisher's limit of eight and your `--jobs`.
+- `pages`: a site with fewer than 16 pages uses one worker, and a larger one at most one for every four pages.
+- `memory`: the plan has more than 16,384 nodes. A release is published by two workers. A check or a development build adds to these two the workers that together need at most a quarter of the free memory. `free_mib` is that memory and `document_mib` what it counts for each worker. A development build measures its first page for it. To use less memory, pass `--jobs` to `exact check web`.
+- Any other word names a feature whose pages must be projected one after another, such as `drawings`, `data_regions` or `snapshot`.
+
+Pages with the same script share it. `scripts` counts the scripts that were made and `script_ms` the time to make them. `script_wait_ms` is the time workers waited for a script that another worker was making. In the example, more workers would mostly wait longer. `script_memory_wait_ms` is the time a check held workers back to limit the memory of scripts made at once. Each time is a sum over all workers, so it can exceed `ms`.
+
+Each `finding` gives the error ID and message. Look for `file` and `line` when the error has a source location. A page error also names the first `page` that reported it. A width the publisher cannot compute can appear before it checks any page. The `exact dev web` command above writes the same records when you set `EXACT_FRAMING_CENSUS=progress`.
+
+One run names the mistakes of every page, whatever `--jobs` is, and every missing image. Each page is checked even if an earlier one has an error. An error that stops a page hides the later errors of that page until you fix it.
+
+These errors are provisional. A second check can clear an error that depends on state inside a constant condition such as `if true`, for example a colour that reads the first item of a list in state. The `web_recheck` phase starts with the pages that had errors and stops if one still fails. When the second check passes, the terminal clears the notice and the ending record has `"cleared":1`. Use the command's final result to tell whether the app passed.
+
+In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. The publisher counts the bytes of the documents at this step. A script shared by several routes can still be waiting to be split into modules, outside those documents. The check keeps its pages if the app uses server-driven screens. In a release it also keeps them if the build splits a page or a client shell into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+
+`rss_mib` includes pages that the compiler has freed but the allocator still holds. A phase can start with a high reading and need little of that memory. For plans over 16,384 nodes, `exact check web` and the build ask the allocator on macOS and Linux with glibc to return unused pages before the publisher starts work. To see when the process sets a new high, follow `peak_rss_mib`.
+
+```sh
+EXACT_FRAMING_CENSUS=progress exact check web 2> progress.txt
+grep -E '"(phase|ended)":' progress.txt | grep -oE '"(phase|ended)":"[a-z_]+"|"peak_rss_mib":[0-9]+' | paste - -
+```
+
+Each row has the start or the end of a phase and the peak so far. If the peak is the same at both ends of `apart`, an earlier phase set it.
 
 Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
 
@@ -641,6 +857,138 @@ component Frame(wide: bool):
       children
 ```
 
-For example, if a call passes `Choice(on=true)` and its view branches on `if on:`, the compiler checks both arms. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
+When each call chooses a layout, you can keep a separate class for each look. Here the first pass expands the Help link once, under `Small`. The compiler still checks the other classes at the lines where you wrote them. On the progress line, `sites` counts the link in every arm and `held` counts it once.
+
+```contract
+style Small:
+  padding=4
+style Wide:
+  padding=12
+style Standard:
+  padding=8
+
+component App:
+  view:
+    column:
+      Tabs(variant="scrollable", compact=true):
+        link href="/help":
+          text "Help"
+
+component Tabs(variant: string, compact: bool):
+  slot
+  view:
+    if variant == "scrollable" && compact:
+      view class=Small:
+        children
+    elif variant == "scrollable":
+      view class=Wide:
+        children
+    else:
+      view class=Standard:
+        children
+```
+
+When the two controls do different jobs, let each call say which one it needs. Here the first call draws a button and the second draws a link. Even in an app with `routes`, the first pass can expand each label once and still check the link’s destination.
+
+```contract
+component App:
+  state count = 0
+  action tap:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+      Control(href=none, onPress=tap):
+        text "Add one"
+      Control(href=some("/help"), onPress=tap):
+        text "Help"
+
+component Control(href: string?, onPress: action()):
+  slot
+  view:
+    if href != none:
+      link href=(href ?? "/"):
+        children
+    else:
+      button press=onPress:
+        children
+```
+
+The label can also be a component, with parameters or state of its own. Its view is expanded once for each call of `Control`, even when a third component forwards `children` to it:
+
+```contract
+component App:
+  state count = 0
+  action tap:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+      Toolbar(mode="icon"):
+        button press=tap:
+          Label(name="Add one")
+
+component Toolbar(mode: string):
+  slot
+  view:
+    Look(mode=mode):
+      children
+
+component Look(mode: string):
+  slot
+  view:
+    if mode == "text":
+      row gap=4:
+        children
+    elif mode == "icon":
+      row gap=8:
+        children
+    else:
+      column gap=12:
+        children
+
+component Label(name: string):
+  view:
+    text name
+```
+
+The label can also load data, send a `mutation`, run a `task` or call `localId`. The type check expands this badge once for both arms, and the app still makes a request for the arm that shows:
+
+```contract
+type Inbox = {
+  unread: number,
+}
+source inbox(name: string) -> Inbox:
+  url "https://example.com/inbox/{name}"
+
+component App:
+  view:
+    column:
+      Frame(compact=true):
+        Badge(name="home")
+
+component Frame(compact: bool):
+  slot
+  view:
+    if compact:
+      row gap=4:
+        children
+    else:
+      column gap=12:
+        children
+
+component Badge(name: string):
+  resource inbox = inbox(name) as shape Inbox
+  view:
+    text `${inbox.unread} unread`
+```
+
+When the root runs a `resource` or a `task` for a child, it needs to know which arm is showing. The type check can share the child if the `if` conditions around both places read the same names and call no functions. The later place must also repeat each `==` or `!=` comparison between names at the first place. A `match` requires a separate check in each arm. These restrictions do not apply to a task that runs in its own component instance, such as a timer in a keyed row.
+
+A label that contains another such wrapper is expanded once for the arms with a box and once for those with a link or a button, because the inner wrapper follows different rules in each.
+
+When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many can show either arm as the app runs or still needed a copy for each arm in this pass. A call can count in both groups. A branch with zero `kept` drops out of the list. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
+
+For other constant branches, the compiler checks both arms first. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 
 A build for one platform compiles the app twice if the app has conditions on `exactPage().platform`: the whole app, and the app for that platform. The two run at the same time while the view is small, and the lines of the second then have `"program":"selected"`. When the view has more than 16,384 nodes, with `children` counted in every branch that draws them, the second waits until the first has given its memory back. It also waits under `--max-sites`, `--max-memory` or their `app.json` settings. The `nodes` after `check` can be far fewer, because they count such `children` once. Its lines then stand between the `phase` and the `ended` of `selected`.

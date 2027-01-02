@@ -1,6 +1,5 @@
 //! App-owned packages (LLP 1172.008.003 D2–D5).
 use super::calls::{at_class, declares_controller, swift_errors};
-use super::library::Library;
 use super::sdk::captures_source_location;
 use crate::build::swift_link::{self, SimulatorJobs};
 pub use crate::build::widgets::own::Files as WidgetFiles;
@@ -31,6 +30,8 @@ pub(in crate::build) use editor::publish as publish_commands;
 #[path = "provider_inputs.rs"]
 mod provider_inputs;
 pub use provider_inputs::fixture;
+#[path = "frame_health.rs"]
+mod frame_health;
 
 #[path = "local_mac.rs"]
 mod mac;
@@ -113,8 +114,6 @@ pub(super) struct Provider {
     pub(super) module: String,
     directory: PathBuf,
     pub(super) sources: Vec<PathBuf>,
-    /// A provider written in Rust has this and no Swift sources.
-    library: Option<Library>,
 }
 
 impl Provider {
@@ -635,14 +634,15 @@ impl Packages {
             .any(|op| op.module == "ExactClipboard" && op.name == local::clipboard::WRITE_IMAGE)
     }
 
-    pub(in crate::build) fn only_call_providers(&self, plan: &Plan) -> bool {
-        self.call_transport.as_deref().is_some_and(|transport| {
-            !has_views(plan)
-                && calls(plan).all(|row| {
-                    let id = local::provider_interface(plan.str(row.package));
-                    id == local::calls::PACKAGE_ID || id == transport
-                })
-        })
+    pub(in crate::build) fn collection_providers(&self, plan: &Plan) -> bool {
+        !has_views(plan)
+            && calls(plan).all(|row| {
+                row.live
+                    || self.call_transport.as_deref().is_some_and(|transport| {
+                        let id = local::provider_interface(plan.str(row.package));
+                        id == local::calls::PACKAGE_ID || id == transport
+                    })
+            })
     }
 
     pub(in crate::build) fn has_module(&self, name: &str) -> bool {
@@ -657,10 +657,11 @@ impl Packages {
     }
 
     /// The inputs of the link, by a name that a person can look for, or why each build links.
-    pub(in crate::build) fn simulator_inputs(
+    pub(in crate::build) fn link_inputs(
         &mut self,
         app: &Path,
         work: &Path,
+        sdk: &str,
     ) -> crate::Result<Result<Vec<(String, String)>, String>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
         let named = |path: &Path| path.strip_prefix(app).unwrap_or(path).display().to_string();
@@ -678,11 +679,6 @@ impl Packages {
             return Ok(Err(format!("{} is a Metal shader", named(shader))));
         }
         for provider in &self.providers {
-            // Decide for the whole graph before redirecting any source to the snapshot. Only the
-            // complete build checks what Cargo reads for a Rust provider.
-            if provider.library.is_some() {
-                return Ok(Err(format!("{} is written in Rust", provider.package)));
-            }
             let mut files = provider.sources.iter().chain([&provider.directory]);
             if files.any(|path| place(path).is_err()) {
                 let package = &provider.package;
@@ -692,13 +688,6 @@ impl Packages {
                 return Ok(Err(format!(
                     "{} uses C headers outside the Swift snapshot",
                     provider.package
-                )));
-            }
-            let frameworks = provider.directory.join("Frameworks");
-            if frameworks.is_symlink() || frameworks.try_exists()? {
-                return Ok(Err(format!(
-                    "{} has frameworks",
-                    named(&provider.directory)
                 )));
             }
         }
@@ -739,6 +728,9 @@ impl Packages {
             }
         }
         for provider in &mut self.providers {
+            super::sdk::stage_frameworks(&provider.directory, sdk, &mut |path| {
+                stage(path, &mut inputs).map(drop)
+            })?;
             let declaration = provider.directory.with_file_name("module.contract");
             if declaration.is_file() {
                 stage(&declaration, &mut inputs)?;
@@ -848,12 +840,6 @@ impl Packages {
         packages.any(|name| name == local::sensors::PACKAGE_ID)
     }
 
-    pub fn rust_streams(&self) -> bool {
-        self.providers
-            .iter()
-            .any(|provider| provider.library.as_ref().is_some_and(Library::has_streams))
-    }
-
     pub(in crate::build) fn may_embed_controller(&self) -> bool {
         self.may_supply(declares_controller)
     }
@@ -901,11 +887,8 @@ impl Packages {
     /// Name a toolchain provider by package because its sources live outside the app.
     pub(in crate::build) fn first_ios_provider(&self, app: &Path) -> Option<String> {
         self.providers.first().map(|p| {
-            let entry = p.directory.with_file_name("rust").join("lib.rs");
-            let library = p.library.as_ref().map(|_| entry);
             p.sources
                 .iter()
-                .chain(&library)
                 .filter(|path| path.starts_with(app))
                 .min_by_key(|path| (!path.starts_with(&p.directory), *path))
                 .and_then(|path| path.strip_prefix(app).ok())
@@ -928,12 +911,7 @@ impl Packages {
         if self.share_claim
             && !calls(plan).any(|row| {
                 let id = plan.str(row.package);
-                row.send
-                    && local::app_owned(id)
-                    && self
-                        .providers
-                        .iter()
-                        .any(|p| p.package == id && p.library.is_none())
+                row.send && local::app_owned(id) && self.providers.iter().any(|p| p.package == id)
             })
         {
             return Err("For share_target.claim, send the save to an app-owned Swift provider or remove claim.".into());
@@ -1030,7 +1008,7 @@ impl Packages {
     pub(in crate::build) fn local_swift(&self) -> impl Iterator<Item = (&str, &[PathBuf])> {
         self.providers
             .iter()
-            .filter(|p| local::app_owned(&p.package) && p.library.is_none())
+            .filter(|p| local::app_owned(&p.package))
             .map(|p| (p.module.as_str(), p.sources.as_slice()))
     }
 
@@ -1090,13 +1068,6 @@ impl Packages {
         let deps = ctx;
         let (paths, plugins) = graph.build(deps, &self.lock, &mut libs).map_err(readable)?;
         search.extend(paths);
-        for provider in &self.providers {
-            if let Some(library) = &provider.library {
-                let built = library.build(&provider.module, deps)?;
-                search.extend(["-I".into(), built.interface.display().to_string()]);
-                libs.extend(built.link);
-            }
-        }
         let mut frameworks = vec![];
         graph.link(ctx.resources, ctx.triple, &mut frameworks)?;
         graph.shade(ctx.resources, ctx.sdk_name, ctx.triple)?;
@@ -1366,8 +1337,10 @@ impl Packages {
                 sdk.join("ExactSDK.swift"),
                 sdk.join("UnsafeInteger.swift"),
             ];
-            // The published SDK must support later grants, independent of the
-            // example app. Each service checks the current call and manifest.
+            if self.reads_frame_health() {
+                frame_health::sources(ctx.sdk_name, &mut runtime);
+            }
+            // The published SDK supports later grants. Each service checks the call and manifest.
             if self.has_module("ExactVision") {
                 runtime.push(sdk.join("ExactImageFiles.swift"));
                 if self
@@ -1468,6 +1441,7 @@ impl Packages {
         {
             registry.push_str("@MainActor func prepareProviderPreview(_ host: AppModuleHost, _ context: ExactModuleContext, _ type: ExactModule.Type) { prepareRegisteredPreview(host, context, type) }\n");
         }
+        self.mac_frame_health(ctx, &mut registry)?;
         if self.has_module("ExactLoginItem") {
             registry.push_str(
                 r#"

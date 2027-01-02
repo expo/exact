@@ -8,6 +8,7 @@ pub use crate::test_steps::{
 };
 use crate::{Nodes, Span};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 pub mod vnext;
 pub use vnext::*;
@@ -51,8 +52,9 @@ pub struct NameSpans {
     pub(crate) vnext: Option<Box<VNextSyntax>>,
 }
 
+/// The copies of a file share the ranges of a source.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub(crate) struct ExpressionRanges(pub(crate) HashMap<u32, Vec<(Span, Span)>>);
+pub(crate) struct ExpressionRanges(pub(crate) HashMap<u32, Arc<[(Span, Span)]>>);
 
 impl NameSpans {
     /// The complete authored extent, including operators and parentheses.
@@ -210,7 +212,7 @@ pub struct File {
     pub sources: Vec<SourceDecl>,
     /// Native modules' sources and sends, read from packages (LLP 1133.001).
     pub modules: Vec<crate::ModuleDecl>,
-    /// Events declared by app-local views, keyed by the resolved tag.
+    /// Events declared by native views, keyed by the resolved tag.
     pub view_events: BTreeMap<String, ViewEvents>,
     /// `test` declarations, in order (LLP 1017 P7) — normally in a file of
     /// their own beside the app, `app.test.contract`.
@@ -248,6 +250,10 @@ impl File {
     /// Describe an unknown component and the merged declarations in source order.
     /// Only refusal paths call this; valid uses allocate no diagnostic list.
     pub fn unknown_component_message(&self, name: &str) -> String {
+        if self.stores().iter().any(|c| c.name == name) {
+            let name = self.store_name(name);
+            return format!("`{name}` is a store, which shows nothing. Write `store alias = {name}(…)` in a component, and read its members there or below it with `inject:`");
+        }
         let names = self
             .components
             .iter()
@@ -404,6 +410,36 @@ pub struct StyleDecl {
     pub media: Vec<Attr>,
     /// Where.
     pub span: Span,
+}
+
+impl StyleDecl {
+    /// The rows of `@media` blocks that no element applies, as written in the block.
+    /// Normalization moves the others into `attrs`.
+    pub fn unapplied_media(&self) -> impl Iterator<Item = Attr> + '_ {
+        self.media.iter().map(|row| {
+            let name = row.name.strip_prefix(crate::normalize_vnext::WIDTH_PREFIX);
+            let Expr::Ternary(_, value, ..) = &row.value else {
+                unreachable!("the parser guards every media row")
+            };
+            Attr {
+                name: name.unwrap_or(&row.name).to_owned(),
+                value: (**value).clone(),
+                ..*row
+            }
+        })
+    }
+
+    /// What the refusal of an unknown name in a row says after the style's name.
+    pub fn reads(&self) -> String {
+        let listed: Vec<_> = (self.params.iter())
+            .map(|p| format!("`{}`", p.name))
+            .collect();
+        if listed.is_empty() {
+            ", which takes no parameters".to_owned()
+        } else {
+            format!(": a bare name here is a parameter ({})", listed.join(", "))
+        }
+    }
 }
 /// `keyframes Name`: CSS `@keyframes` (LLP 1055 D5).
 #[derive(Debug, Clone, PartialEq)]
@@ -589,6 +625,8 @@ pub struct Component {
     pub anatomy: crate::anatomy::Anatomy,
     /// Its `members` lines (LLP 1091.002).
     pub members: crate::members::Members,
+    /// Its `store` lines, or that it is a `store` itself (LLP 1035.005.004).
+    pub stores: crate::stores::Stores,
     /// Where.
     pub span: Span,
 }
@@ -687,8 +725,6 @@ pub struct ResourceDecl {
     pub keep: bool,
     /// `when cond` (LLP 1161.002): asked only while `cond` holds.
     pub gate: Option<Expr>,
-    /// Normalizing `is Idle` erases the resource name before placement is known.
-    pub tests_idle: bool,
     /// Where.
     pub span: Span,
 }
@@ -1285,6 +1321,27 @@ impl Node {
     /// A singleton keyed region has no author-visible row variable. Expansion
     /// can append a fresh suffix to the binder when it renames a child's view.
     pub(crate) const USE_BINDER: &str = "@componentKey";
+
+    /// The `children` of the retained call at `span` in a region that always shows. Its arm owns
+    /// the state that they declare, so each place that mounts them starts that state afresh.
+    pub(crate) fn owning_fill(tag: u32, children: Vec<Node>, span: Span) -> Node {
+        Node::When {
+            tag,
+            cond: Expr::Bool(true, span),
+            then: children.into(),
+            otherwise: Nodes::new(),
+            span,
+        }
+    }
+
+    /// The `children` of the call at `span` as written, without the region that an expansion
+    /// puts around those that declare state.
+    pub fn fill_of(children: &[Node], span: Span) -> &[Node] {
+        match children {
+            [Node::When { then, span: at, .. }] if *at == span => then,
+            _ => children,
+        }
+    }
 
     /// Whether this region gives one component call an explicit identity.
     pub fn is_keyed_use(&self) -> bool {

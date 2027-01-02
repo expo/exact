@@ -98,6 +98,9 @@ struct CachedEntry {
 pub(crate) struct CallGate {
     pub(crate) sends: Arc<[(Option<String>, String)]>,
     pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the running source has called `fetch`, which blocks the turn until the
+    /// request ends.
+    pub(crate) waited: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) secrets: Option<Arc<dyn capsec_secrets::Watch>>,
 }
 
@@ -323,6 +326,13 @@ impl IbexEngine {
             self.cached = None;
             self.release_idle_vm();
         }
+    }
+
+    /// Send the console lines of this engine where those of `app` go.
+    #[cfg(feature = "test-zone")]
+    pub(crate) fn share_console_of(&self, app: &Self) {
+        let sink = app.host_state.borrow().console_sink.clone();
+        self.host_state.borrow_mut().console_sink = sink;
     }
 
     /// Install the `__exact_turn_host` capability in every realm this engine makes, for calls
@@ -706,8 +716,8 @@ impl IbexEngine {
             }
             (verified.grants, Some(verified.ibc))
         };
-        let fixed = self.clock.fixed();
-        let callbacks = prelude_callbacks(host_state.clone(), grants, move || fixed);
+        let system_clock = matches!(self.clock, clock::Clock::System);
+        let callbacks = prelude_callbacks(host_state.clone(), grants, move || system_clock);
         if let Some(CachedModule::Template {
             template,
             prelude_slots,

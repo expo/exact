@@ -8,7 +8,12 @@ use std::{
     time::Duration,
 };
 
-const FIXTURE: &str = include_str!("request-adoption/app.contract");
+#[path = "request-adoption/fixtures.rs"]
+mod fixtures;
+#[path = "request-adoption/sources.rs"]
+mod sources;
+use sources::*;
+
 const LIMITS: request::Limits = request::Limits {
     requests: 8,
     waves: 4,
@@ -19,344 +24,6 @@ const LIMITS: request::Limits = request::Limits {
 };
 /// Text that would end the data or start a comment, and a line separator.
 const TEXT: &str = "a</script><!--<script>\u{2028}b & \"c\" \\ d";
-
-fn replace(source: &str, edits: &[(&str, &str)]) -> String {
-    edits.iter().fold(source.to_owned(), |source, (from, to)| {
-        assert_eq!(source.matches(from).count(), 1, "{from}");
-        source.replacen(from, to, 1)
-    })
-}
-
-const LIST: &str = r#"        for one in more key=one.name:
-          text one.name testId=`more-${one.name}`
-        text current(item) ? "current" : "stale" testId="current"
-"#;
-const GATE: &str = r#"source gate() -> Access:
-  url "https://shop.example/api/access/now"
-"#;
-
-/// A guard that waits for an answer.
-fn guard(source: &str) -> String {
-    let access = "  resource access = gate() as shape Access else empty()\n";
-    let guarded = "render=request:\n      when access.open else redirect shop\n";
-    replace(
-        source,
-        &[
-            ("render=request\n", guarded),
-            (
-                "type Stock",
-                "type Access = {\n  open: bool,\n}\ntype Stock",
-            ),
-            ("source stock", &format!("{GATE}source stock")),
-            ("  resource item", &format!("{access}  resource item")),
-        ],
-    )
-}
-
-/// A keyed family and a reader of `current` behind the guard.
-fn guarded_list() -> String {
-    let more =
-        "  resource more = product(id) for id in (open ? [\"1\", \"2\"] : []) as shape Product\n";
-    replace(
-        &guard(FIXTURE),
-        &[
-            ("  action again", &format!("{more}  action again")),
-            (
-                "        SaveButton()\n",
-                &format!("{LIST}        SaveButton()\n"),
-            ),
-        ],
-    )
-}
-
-/// Enough view for a script that loads by itself.
-fn lazy() -> String {
-    let part = |i| {
-        format!("        column gap=4:\n          text \"Part {i}\" font-size={}\n          text item.name\n", 12 + i % 5)
-    };
-    let parts: String = (0..360).map(part).collect();
-    let back = "        link href=\"/\" testId=\"back\"";
-    replace(&root_state(), &[(back, &format!("{parts}{back}"))])
-}
-
-const ADD: &str = r#"source add(id: string) -> Cart:
-  url "https://shop.example/api/cart/{id}"
-  method "POST"
-  body json
-"#;
-
-/// A mutation, and a button on each page. The pages load what they share from files.
-fn mutation(source: &str) -> String {
-    let buy = "  state bag = 0
-  mutation added as shape Cart then counted
-  action buy:
-    send added = add(route.params.id)
-  action counted:
-    match added:
-      case some(cart):
-        bag = cart.count
-      case none:
-        bag = bag
-  state seen = 0
-  action see:
-    seen = seen + 1
-";
-    let button = "        text `No. ${route.params.id}` testId=\"id\"
-        button press=buy testId=\"buy\":
-          text `Bag ${bag}`
-";
-    let back = "        link href=\"/\" testId=\"back\"";
-    let see = "        button press=see testId=\"see\":\n          text `Seen ${seen}`\n";
-    let open = "        link href=\"/products/7\"";
-    replace(
-        source,
-        &[
-            (
-                "type Stock",
-                "type Cart = {\n  count: number,\n}\ntype Stock",
-            ),
-            ("source stock", &format!("{ADD}source stock")),
-            ("  action follow", &format!("{buy}  action follow")),
-            (back, &format!("{button}{back}")),
-            (open, &format!("{see}{open}")),
-        ],
-    )
-}
-
-/// The metadata and the reason of a failure, which the page and the client both show.
-fn told() -> String {
-    let left = r#"text failed(shelf) ? "Ask in the shop" : `${shelf.left} left`"#;
-    let why = r#"text (match failure(shelf) { case some(f) => `${f.code}:${f.reason}`, case none => `${shelf.left} left` })"#;
-    let head = "      if open:\n        head title=item.name description=`About ${item.name}`\n";
-    replace(FIXTURE, &[(left, why), ("      if open:\n", head)])
-}
-
-/// The stock is asked with a number that is not finite.
-fn numbered(source: &str) -> String {
-    replace(
-        source,
-        &[
-            ("source stock(id: string)", "source stock(id: number)"),
-            ("stock(route.params.id)", "stock(0 / 0)"),
-        ],
-    )
-}
-
-/// A press asks the stock with a number that is not finite.
-fn numbered_later() -> String {
-    replace(
-        &paged(),
-        &[
-            ("source stock(id: string)", "source stock(id: number)"),
-            ("stock(route.params.id)", "stock(odd ? 0 / 0 : 1)"),
-            (
-                "  action again:\n",
-                "  state odd = false\n  action again:\n    odd = true\n",
-            ),
-        ],
-    )
-}
-
-/// The list is asked with a number that is not finite.
-fn numbered_pages() -> String {
-    replace(
-        &paged(),
-        &[
-            ("reviews(id: string,", "reviews(id: number,"),
-            ("reviews(route.params.id,", "reviews(0 / 0,"),
-            (
-                "text `${shown.length} reviews`",
-                "text failed(feed) ? \"No reviews\" : `${shown.length} reviews`",
-            ),
-        ],
-    )
-}
-
-/// The browser stores the answer for its next visit.
-fn kept() -> String {
-    let item = "as shape Product else empty()";
-    replace(FIXTURE, &[(item, &format!("{item} keep"))])
-}
-
-/// A list whose later pages the reader asks for.
-fn paged() -> String {
-    let types = "type Review = {\n  text: string,\n}\ntype Reviews = {\n  items: Review[],\n  next: string?,\n}\ntype Stock";
-    let source = r#"source reviews(id: string, cursor: string) -> Reviews:
-  url "https://shop.example/api/reviews/{id}/{cursor}"
-source stock"#;
-    let feed = r#"  resource feed = reviews(route.params.id, cursor ?? "first")
-    pages cursor: string
-    next page => page.next
-    limit 3
-    when open
-  derive shown = feed.map(page => page.items).flat()
-  action further:
-    more feed
-  action again"#;
-    let rows = r#"        for one in shown key=one.text:
-          text one.text
-        text `${shown.length} reviews` testId="count"
-        button press=further testId="more":
-          text hasMore(feed) ? "More" : "End"
-        SaveButton()
-"#;
-    replace(
-        FIXTURE,
-        &[
-            ("type Stock", types),
-            ("source stock", source),
-            ("  action again", feed),
-            ("        SaveButton()\n", rows),
-        ],
-    )
-}
-
-/// The stock asks again by itself.
-fn live() -> String {
-    let stock = "  url \"https://shop.example/api/stock/{id}\"\n";
-    replace(FIXTURE, &[(stock, &format!("{stock}  live\n"))])
-}
-
-/// The name is also Markdown, which the page reads itself.
-fn markdown() -> String {
-    let marked =
-        "        text item.name markup=\"markdown\" testId=\"marked\"\n        SaveButton()\n";
-    replace(FIXTURE, &[("        SaveButton()\n", marked)])
-}
-
-/// The answer chooses one image and gives the address of another.
-fn hero() -> String {
-    let images = r#"        if item.price > 0:
-          image "https://shop.example/sale.png" alt="Sale" fetchpriority="high"
-        else:
-          image "https://shop.example/draft.png" alt="Draft" fetchpriority="high"
-        image `https://shop.example/photo-${item.price}.png` alt="Photo" fetchpriority="high"
-        SaveButton()
-"#;
-    replace(FIXTURE, &[("        SaveButton()\n", images)])
-}
-
-/// The same pages with one published document between them.
-fn client(source: &str) -> String {
-    replace(source, &[("render=build", "render=client")])
-}
-
-/// Enough view on the other route for a page to load that view by itself.
-fn split() -> String {
-    let rows: String = (0..90)
-        .map(|i| format!("        text \"Offer {i}\"\n"))
-        .collect();
-    let open = "        link href=\"/products/7\"";
-    replace(
-        &mutation(&root_state()),
-        &[
-            (open, &format!("{rows}{open}")),
-            ("      if open:", "      if top(nav).name == \"product\":"),
-            ("      else:", "      if top(nav).name == \"shop\":"),
-        ],
-    )
-}
-
-fn drafts(source: &str, persist: &str) -> String {
-    let state = format!(
-        r#"  state draft = ""{persist}
-  state kept = ""
-  action edit(value: string):
-    draft = value
-  action keep:
-    kept = draft
-  action follow"#
-    );
-    let view = r#"        if item.name != "":
-          input aria-label="Draft" value=draft input=edit
-          button "Keep" press=keep
-          text `${draft}/${kept}` testId="draft"
-        link href="/""#;
-    replace(
-        source,
-        &[
-            ("  action follow", &state),
-            (r#"        link href="/""#, view),
-        ],
-    )
-}
-
-fn controls() -> String {
-    let state = r#"  state draft = ""
-  state presses = 0
-  action count:
-    presses = presses + 1
-  state always = false
-  state available = false
-  action toggle(value: bool):
-    always = value
-  action mark(value: bool):
-    available = value
-  state checked = false
-  state choice = "a"
-  state failures = 0
-  state loads = 0
-  action edit(value: string):
-    draft = value
-  action tick(value: bool):
-    checked = value
-  action choose(value: string):
-    choice = value
-  action fail(message: string):
-    failures = failures + 1
-  action loaded:
-    loads = loads + 1
-  action again"#;
-    let view = r#"        if item.name != "":
-          input aria-label="Search" value=draft input=edit
-          input type="checkbox" checked=checked change=tick aria-label="Ready"
-          select value=choice change=choose aria-label="Choice":
-            option "Alpha" value="a"
-            option "Beta" value="b"
-          details:
-            summary "More"
-            text "Extra"
-          scroll height=40 overflow="auto" testId="pane":
-            column height=300 flex-shrink=0:
-              text "Tall"
-          image "/missing.png" loading="eager" alt="Missing" error=fail
-          image "/picture.svg" loading="eager" alt="Picture" load=loaded
-          text `${draft} ${checked} ${choice} ${failures} ${loads}` testId="result"
-        if item.name != "Hidden":
-          input type="checkbox" checked=available change=mark aria-label="Available"
-          text `Available ${available}` testId="available"
-        SaveButton()"#;
-    let tail = r#"          text "Product 7"
-      button "Count" press=count
-      text `Count ${presses}` testId="count"
-      input type="checkbox" checked=always change=toggle aria-label="Always"
-      text `Always ${always}` testId="always""#;
-    replace(
-        FIXTURE,
-        &[
-            ("  action again", state),
-            ("        SaveButton()", view),
-            ("          text \"Product 7\"", tail),
-        ],
-    )
-}
-
-/// The state of the root, which makes a session of another kind.
-fn root_state() -> String {
-    let source = replace(
-        FIXTURE,
-        &[
-            ("  action again:\n    refresh item\n", "  state saved = false\n  action save:\n    saved = !saved\n"),
-            ("        SaveButton()\n", "        button press=save testId=\"save\":\n          text saved ? \"Saved\" : \"Save\"\n"),
-            ("        button press=again testId=\"again\":\n          text \"Refresh\"\n", ""),
-        ],
-    );
-    source
-        .split_once("\ncomponent SaveButton")
-        .unwrap()
-        .0
-        .to_owned()
-}
 
 fn body(url: &str, name: &str) -> String {
     match url.rsplit('/').nth(1).unwrap() {
@@ -455,6 +122,24 @@ fn write_policies(out: &Path, name: &str, result: &serde_json::Value) {
     .unwrap();
 }
 
+fn check_drawers(site: &Path, private: &Path) {
+    let archive: serde_json::Value = serde_json::from_slice(&fs::read(private).unwrap()).unwrap();
+    let drawings = &archive["drawings"];
+    let stem = drawings["carrier"].as_str().unwrap();
+    let script = fs::read_to_string(site.join(format!("{stem}.js"))).unwrap();
+    let mut layouts = String::from("drawLayouts=[");
+    for (index, (name, pixels)) in [("bar", false), ("pixels", true)].into_iter().enumerate() {
+        let drawer = &drawings["by_name"][name];
+        assert_eq!(drawer["index"], index);
+        assert_eq!(drawer["pixels"], pixels);
+        assert!(site.join(format!("{stem}{index}.wasm")).is_file());
+        let layout = drawer["layout"].as_str().unwrap();
+        let mode = if pixels { ",true" } else { "" };
+        layouts.push_str(&format!(r#"["{name}",{layout}{mode}],"#));
+    }
+    assert!(script.contains(&layouts));
+}
+
 #[test]
 fn publish_request_adoption() {
     let temp = tempfile::tempdir().unwrap();
@@ -463,21 +148,65 @@ fn publish_request_adoption() {
     let origin = std::env::var("EXACT_REQUEST_ADOPTION_ORIGIN");
     let origin = origin.unwrap_or_else(|_| "https://shop.example".into());
     let long = "long ".repeat(110_000);
+    let submitted = |source: &str| source.replace("input=edit", "input=edit submit=keep");
+    let draft = |source: &str| drafts(source, "").replace("kept = draft", "kept = kept + draft");
+    let pending = replace(
+        &draft(FIXTURE),
+        &[
+            ("  state draft", "  state note = \"\"\n  state draft"),
+            (
+                r#"        SaveButton()
+        button press=again testId="again":
+          text "Refresh""#,
+                r#"        input bind=note aria-label="Note"
+        text note testId="note""#,
+            ),
+            ("if item.name != \"\":", "if !pending(item):"),
+        ],
+    );
     for (name, source) in [
         ("component", FIXTURE.to_owned()),
+        ("words", FIXTURE.to_owned()),
+        ("shell-words", client(&split())),
+        ("linked-words", fixtures::linked()),
         (
             "scroll",
             include_str!("request-adoption/scroll.contract").to_owned(),
         ),
+        (
+            "commands",
+            include_str!("request-adoption/commands.contract").to_owned(),
+        ),
+        (
+            "stateless",
+            include_str!("request-adoption/stateless.contract").to_owned(),
+        ),
         ("root", root_state()),
         ("controls", controls()),
-        ("shared-edits", drafts(&mutation(FIXTURE), "")),
+        ("pending", submitted(&pending)),
+        (
+            "disabled",
+            replace(
+                &submitted(&pending),
+                &[
+                    ("if !pending(item):", "column:"),
+                    ("submit=keep", "submit=keep disabled=pending(item)"),
+                    ("press=keep", "press=keep disabled=pending(item)"),
+                ],
+            ),
+        ),
+        (
+            "shared-edits",
+            submitted(&draft(&mutation(FIXTURE)))
+                .replace(r#"button press=see testId="see":"#, "column:"),
+        ),
         ("stored", drafts(FIXTURE, " persist")),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
         ("lazy-controls", drafts(&lazy(), "")),
         ("shared", mutation(FIXTURE)),
         ("split", split()),
+        ("split-list", split_list()),
         ("told", told()),
         ("numbered", numbered(FIXTURE)),
         (
@@ -498,8 +227,10 @@ fn publish_request_adoption() {
         ("live", live()),
         ("markdown", markdown()),
         ("hero", hero()),
+        ("drawing", drawing()),
         ("shell", client(FIXTURE)),
         ("shell-split", client(&split())),
+        ("shell-forms", forms()),
         ("shell-paged", client(&paged())),
         ("shell-live", client(&live())),
         ("shell-guarded", client(&guarded_list())),
@@ -512,21 +243,46 @@ fn publish_request_adoption() {
         let app = temp.path().join(name);
         fs::create_dir(&app).unwrap();
         let source = source.replace("https://shop.example", &origin);
+        let words = name.ends_with("words");
+        let source = if words {
+            fixtures::translate(&app, &source)
+        } else {
+            source
+        };
         fs::write(app.join("app.contract"), source).unwrap();
         let mut manifest: serde_json::Value =
             serde_json::from_str(include_str!("request-adoption/app.json")).unwrap();
         manifest["host"]["web"]["csp"] = json!({"connect-src":[origin]});
+        if name == "shell-forms" {
+            manifest["grants"] = json!(["clipboard.write"]);
+        }
+        if name == "drawing" {
+            use super::commit_window_drawing::{drawer, PIXELS};
+            for (key, draw) in [("bar", BAR), ("pixels", PIXELS)] {
+                let file = format!("{key}.wasm");
+                manifest["web_drawers"][key] = json!({"wasm":file,"memory_pages":1});
+                fs::write(app.join(file), drawer(draw)).unwrap();
+            }
+        }
         if name == "markdown" {
             manifest["web_live_markdown"] = json!(true);
+        }
+        if name == "commands" {
+            fixtures::commands(&app, &mut manifest);
         }
         if name.starts_with("shell") {
             manifest["web_routes"] = json!({"client_shell":true});
         }
         fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         let site = out.join(name);
+        let drawing = name == "drawing";
         let options = Build {
             app: app.clone(),
-            out: site.clone(),
+            out: if drawing {
+                temp.path().join("published")
+            } else {
+                site.clone()
+            },
             development: false,
             fragment: None,
         };
@@ -537,29 +293,46 @@ fn publish_request_adoption() {
                 | "shared"
                 | "shared-edits"
                 | "split"
+                | "split-list"
                 | "shell-split"
+                | "shell-forms"
+                | "shell-words"
+                | "linked-words"
                 | "shell-guarded-split"
         );
-        let built = if files {
+        let export = files || words || drawing;
+        let built = if export {
             request::build_public(&options, None, &[])
         } else {
             build(&options)
         };
         assert_eq!(built.exit_code, 0, "{name} {:?}", built.findings);
+        if name == "linked-words" {
+            assert_eq!(built.result["regions"]["single_session"], true);
+        }
         write_policies(&out, name, &built.result);
-        let server = if files {
+        let server = if export {
             let archive = &built.result["request_server"];
-            request::load_public(
-                &site,
-                archive["path"].as_str().unwrap().as_ref(),
-                archive["sha256"].as_str().unwrap(),
-                &[],
-            )
-            .unwrap()
+            let mut private = PathBuf::from(archive["path"].as_str().unwrap());
+            if drawing {
+                fs::rename(&options.out, &site).unwrap();
+                let moved = out.join("private.json");
+                fs::rename(private, &moved).unwrap();
+                private = moved;
+                check_drawers(&site, &private);
+            }
+            request::load_public(&site, &private, archive["sha256"].as_str().unwrap(), &[]).unwrap()
         } else {
             request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"))
         };
         assert_eq!(site.join("regions").is_dir(), files, "{name}");
+        if name == "shared-edits" {
+            let home = fs::read_to_string(site.join("index.html")).unwrap();
+            assert!(
+                !home.contains("d.held=[]"),
+                "the list has no press or submit"
+            );
+        }
         for (page, value, left_out) in [
             ("answered", "Lamp 7", 0),
             ("text", TEXT, 0),
@@ -571,15 +344,25 @@ fn publish_request_adoption() {
             ("linked", "Lamp 7", 0),
             ("bare", "Lamp 7", 0),
         ] {
-            if name == "scroll" && page != "answered" {
+            if words && !matches!(page, "answered" | "bare")
+                || matches!(
+                    name,
+                    "scroll" | "commands" | "stateless" | "shell-forms" | "drawing"
+                ) && page != "answered"
+            {
                 continue;
             }
             let url = match page {
                 "linked" => "/products/7?utm_source=mail",
-                "bare" => "/products/7?",
+                "bare" if !words => "/products/7?",
                 _ => "/products/7",
             };
-            let answer = request::render_interactive(&server, url, LIMITS, |get| {
+            let localized = words && page == "answered";
+            let target = request::Target {
+                url,
+                languages: if localized { &["de-AT"] } else { &[] },
+            };
+            let fetch = |get: request::Get<'_>| {
                 let (status, body) = match page {
                     "failed" if get.url.ends_with("/stock/7") => {
                         (503, json!({"reason": "Sold out"}).to_string())
@@ -603,18 +386,194 @@ fn publish_request_adoption() {
                     headers,
                     body: Cursor::new(body.into_bytes()),
                 })
-            })
-            .unwrap();
+            };
+            let answer = request::render_interactive(&server, target, LIMITS, fetch).unwrap();
             assert_eq!((answer.status, &answer.refusal), (200, &None), "{name}");
+            if drawing {
+                let prepared = request::prepare(&app).unwrap();
+                let original = request::render_interactive(&prepared, url, LIMITS, fetch).unwrap();
+                assert_eq!(answer.html, original.html);
+            }
             // The browser asks for the three resources that depend on the window.
             assert_eq!(
                 answer.left_out.len(),
                 left_out + 3 * usize::from(name == "platform")
             );
+            if localized {
+                assert!(answer.html.contains("Deutscher Text"));
+                assert!(!answer.html.contains("English label"));
+            }
             assert!(!answer.html.contains("internal detail"));
             fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
         }
     }
+}
+
+fn scrolling_details(offsets: &str) -> String {
+    let source = include_str!("request-public/app.contract");
+    let (app, rest) = source.split_once(" gap=12 padding=16:\n").unwrap();
+    let (body, button) = rest.split_once("\ncomponent SaveButton").unwrap();
+    let body = body
+        .lines()
+        .map(|line| format!("  {line}\n"))
+        .collect::<String>();
+    format!("{app}:\n      scroll document height=\"100dvh\" id=\"page\" scroll-restoration=\"auto\" {offsets}:\n{body}\ncomponent SaveButton{button}")
+}
+
+#[test]
+fn request_document_offsets() {
+    let lookup = &["lookup"][..];
+    for (offset, state, public, accepted) in [
+        ("scrollTop=0", "", lookup, true),
+        ("scrollLeft=24", "", lookup, true),
+        ("scrollTop=position", "  state position = 0\n", lookup, true),
+        (
+            "scrollLeft=position",
+            "  state position = 0 persist\n",
+            lookup,
+            false,
+        ),
+        (
+            "scrollTop=(item.title == \"Seven\" ? 80 : 0)",
+            "",
+            &[],
+            false,
+        ),
+    ] {
+        let source = scrolling_details(offset)
+            .replace("component App:\n", &format!("component App:\n{state}"));
+        check_offset(&source, offset, public, accepted);
+    }
+}
+
+fn check_offset(source: &str, offset: &str, public: &[&str], accepted: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let site = request_site(&temp, source);
+    fs::write(
+        site.app.join("app.ts"),
+        include_str!("request-public/app.ts"),
+    )
+    .unwrap();
+    let built = request::build_public(&site, None, public);
+    assert_eq!(
+        built.exit_code == 0,
+        accepted,
+        "{offset} {:?}",
+        built.findings
+    );
+    if !accepted {
+        let message = &built.findings[0].message;
+        let axis = offset.split_once('=').unwrap().0;
+        let line = source
+            .lines()
+            .position(|line| line.contains(offset))
+            .unwrap()
+            + 1;
+        assert!(
+            message.contains(axis) && message.contains(&format!("app.contract:{line}")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn document_offset_in_match() {
+    let source = scrolling_details("scrollTop=position");
+    let (main, _) = source.split_once("      scroll document").unwrap();
+    let source = format!(
+        r#"{main}      match [window.width].at(0):
+        some(value):
+          Page(position=value)
+        none:
+          text "Missing"
+
+component Page(position: number):
+  view:
+    scroll document height="100dvh" scrollTop=position:
+      text "Page"
+"#
+    );
+    check_offset(
+        &source.replace("window.width", "24"),
+        "scrollTop=position",
+        &["lookup"],
+        true,
+    );
+    check_offset(
+        &with_window(&source),
+        "scrollTop=position",
+        &["lookup"],
+        false,
+    );
+}
+
+fn with_window(source: &str) -> String {
+    source.replace("component App:", "type Window = { width: number }\ncomponent App:\n  resource window = exactViewport() as shape Window")
+}
+
+#[test]
+fn document_offset_from_viewport() {
+    let offset = "scrollLeft=window.width";
+    check_offset(
+        &with_window(&scrolling_details(offset)),
+        offset,
+        &["lookup"],
+        false,
+    );
+}
+
+#[test]
+fn document_offset_from_image() {
+    let offset = "scrollTop=cover.height";
+    let source = scrolling_details(offset).replace(
+        "component App:",
+        r#"source thumb() -> Image:
+  url "https://shop.example/cover"
+component App:
+  resource cover = thumb()"#,
+    );
+    check_offset(&source, offset, &["lookup"], false);
+}
+
+#[test]
+fn document_offset_from_fragment() {
+    for field in ["top(nav).fragment", "route.fragment", "fragment(route)"] {
+        let offset = format!(r#"scrollTop=({field} == "top" ? 0 : 15)"#);
+        check_offset(&scrolling_details(&offset), &offset, &["lookup"], false);
+    }
+}
+
+#[test]
+fn document_offset_in_stack() {
+    let app = include_str!("request-public/app.contract");
+    let (head, _) = app.split_once("    main navigationKey").unwrap();
+    let source = format!(
+        r#"{head}    column height="100%" navigationKey=`${{top(nav).id}}` navigate=follow:
+      for e in stack(nav) key=e.id:
+        if e.name == "list":
+          column navigationKey=`${{e.id}}` position="absolute" inset=0:
+            scroll document flex=1 min-height=0 scrollTop=position:
+              link "Detail" href="/details/7"
+        if e.name == "detail":
+          column navigationKey=`${{e.id}}` position="absolute" inset=0:
+            scroll document flex=1 min-height=0 scrollTop=(item.title == "Seven" ? 80 : 0):
+              text item.title
+"#
+    )
+    .replace(
+        "component App:",
+        "component App:\n  state position = 0 persist",
+    );
+    check_offset(
+        &source.replace(
+            "scrollTop=(item.title == \"Seven\" ? 80 : 0)",
+            "scrollLeft=position",
+        ),
+        "scrollLeft=position",
+        &["lookup"],
+        false,
+    );
+    check_offset(&source, "scrollTop=position", &["lookup"], true);
 }
 
 /// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
@@ -755,8 +714,11 @@ fn publish_public_sources() {
         r#"{"dataActor":{"scope":"session-reset","sources":["lookup"]},"#,
         1,
     );
+    let scrolling = scrolling_details(
+        r#"min-height=2400 scrollLeft=24 scrollTop=(item.title == "Host 7" ? 120 : 0)"#,
+    );
     for (name, source, app_ts, manifest, public) in [
-        ("public", source, app, manifest, &["lookup"][..]),
+        ("public", scrolling.as_str(), app, manifest, &["lookup"][..]),
         (
             "public-mixed",
             &notifications,
@@ -847,6 +809,27 @@ fn publish_public_sources() {
         let archive = &built.result["request_server"];
         let pin = archive["sha256"].as_str().unwrap();
         let file = archive["path"].as_str().unwrap();
+        if name == "public" {
+            let server = request::load_public(&options.out, file.as_ref(), pin, public).unwrap();
+            let answer = request::render_public::<std::io::Empty>(
+                &server,
+                "/details/7",
+                LIMITS,
+                |_| panic!(),
+                |_| Ok(json!({"title": format!("Host 7{}", "x".repeat(524288))})),
+            )
+            .unwrap();
+            assert!(answer.left_out.is_empty(), "{:?}", answer.left_out);
+            assert!(answer.html.contains("Host 7"));
+            let narrowed = request::load_public(&options.out, file.as_ref(), pin, &[]).unwrap();
+            let page = request::render_interactive::<std::io::Empty>(
+                &narrowed,
+                "/details/7",
+                LIMITS,
+                |_| panic!("expected the published shell"),
+            );
+            assert!(page.is_none());
+        }
         if name == "public-part" {
             // The same app admits both names when built as public-keyed.
             let wider =
@@ -985,6 +968,68 @@ fn request_site(temp: &tempfile::TempDir, source: &str) -> Build {
     )
     .unwrap();
     options
+}
+
+#[test]
+fn request_actions_respect_fixed_ancestors() {
+    let source = r#"routes nav:
+  home "/" render=build:
+    item "/items/:id" render=request
+source read(id: string) -> string:
+  url "https://shop.example/api/read/{id}"
+component App:
+  resource item = read(top(nav).params.id) as shape string else empty()
+  state draft = ""
+  state kept = ""
+  action keep:
+    kept = draft
+  view:
+    main:
+      fieldset disabled=true:
+        button "Keep" press=keep
+      column inert=true:
+        input bind=draft submit=keep aria-label="Draft"
+      text item
+      text kept
+"#;
+    for (closed, value) in [(true, "true"), (false, "pending(item)")] {
+        let temp = tempfile::tempdir().unwrap();
+        let options = request_site(&temp, &source.replace("=true", &format!("={value}")));
+        let built = build(&options);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let html = fs::read_to_string(options.out.join("routes/1.html")).unwrap();
+        assert_eq!(html.contains("r.onclick="), !closed, "{value}");
+        assert_eq!(html.contains("r.onsubmit="), !closed, "{value}");
+    }
+}
+
+#[test]
+fn a_waiting_label_in_place_of_a_button_needs_no_extra_adoption() {
+    let temp = tempfile::tempdir().unwrap();
+    let options = request_site(
+        &temp,
+        r#"source read() -> string:
+  url "https://shop.example/api/read"
+component App:
+  resource item = read() as shape string else empty()
+  state draft = ""
+  state kept = ""
+  action keep:
+    kept = draft
+  view:
+    main:
+      input bind=draft aria-label="Draft"
+      if pending(item):
+        text "Waiting"
+      else:
+        button "Keep" press=keep
+      text kept
+"#,
+    );
+    let built = build(&options);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let html = fs::read_to_string(options.out.join("index.html")).unwrap();
+    assert!(html.contains("adopt(r,view());"));
 }
 
 fn compare_request_markup(source: &str, marker: &str) {
@@ -1189,4 +1234,40 @@ fn a_request_page_of_a_client_shell_has_the_guard_script_of_the_shell() {
     let published = |file: &str| fs::read_to_string(options.out.join(file)).unwrap();
     assert!(published("index.html").contains(&script), "{script}");
     assert!(!published("head/1.html").contains(&script));
+}
+
+#[test]
+fn local_collection_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = format!(
+        "routes nav:\n  home \"/book\" render=build\n  detail \"/book/note/7\" render=build\n  entry \"/book/entry/:id\" render=request\n  notfound render=build\n\n{}",
+        include_str!("../../apps/notes/fixtures/local/app.contract")
+            .replace("component Notebook:", r#"source heading() -> Note:
+  url "https://feed.example/heading"
+
+component Notebook:
+  resource banner = heading() as shape Note else empty()"#)
+            .replace("      if failed(notes):", "      text banner.title\n      if failed(notes):")
+    );
+    let site = request_site(&temp, &source);
+    fs::write(
+        site.app.join("app.json"),
+        include_str!("../../apps/notes/fixtures/local/app.json"),
+    )
+    .unwrap();
+    let server = request::prepare(&site.app).unwrap();
+    let answer = request::render_interactive(&server, "/book/entry/7", LIMITS, |_| {
+        Ok(request::Upstream {
+            status: 200,
+            headers: vec![],
+            body: Cursor::new(br#"{"id":"title","title":"On this device","updatedAt":0}"#),
+        })
+    })
+    .unwrap();
+    assert_eq!(answer.status, 200, "{}", answer.html);
+    assert!(answer.html.contains("On this device"));
+    assert!(answer.html.contains("localBase=\"/book/\""));
+    if let Some(file) = std::env::var_os("EXACT_LOCAL_REQUEST") {
+        fs::write(file, answer.html).unwrap();
+    }
 }

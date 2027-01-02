@@ -123,6 +123,16 @@ const CORNERS: Sheet = &[
     ("dynamic", &[]),
 ];
 
+/// Where a caption narrower than its button stands, by `text-align`.
+const SIDES: Sheet = &[
+    ("start", &[("justify-content", "start")]),
+    ("left", &[("justify-content", "start")]),
+    ("justify", &[("justify-content", "start")]),
+    ("end", &[("justify-content", "end")]),
+    ("right", &[("justify-content", "end")]),
+    ("center", &[("justify-content", "center")]),
+];
+
 /// `buttonStyle` by the look its row in the schema names.
 const LOOKS: Sheet = &[
     (
@@ -393,7 +403,7 @@ fn add(
                         span,
                     );
                     let this = Box::new(of(Some(word)));
-                    Expr::Ternary(Box::new(same), this, Box::new(other), span)
+                    Expr::choice(same, this, other, span)
                 }),
             };
             Ok(())
@@ -401,6 +411,37 @@ fn add(
         if chosen {
             out.push(row(name, value));
         }
+    }
+    Ok(())
+}
+
+/// Moves what is in the button to the side that `align` names: along a row, and across a column.
+fn to_side(
+    rows: &mut Vec<Attr>,
+    align: &Attr,
+    direction: Option<&Attr>,
+    span: Span,
+) -> Result<(), LowerError> {
+    let mut side = Vec::new();
+    add(&mut side, SIDES, Some(align), |word| word, span)?;
+    let Some(side) = side.pop() else {
+        return Ok(());
+    };
+    for (name, is_column) in [("justify-content", false), ("align-items", true)] {
+        let of = |column| match column == is_column {
+            true => side.value.clone(),
+            false => literal_value("center", span),
+        };
+        let mut value = direction.map_or(Expr::None(span), |a| a.value.clone());
+        result_arms(&mut value, true, &mut |arm| {
+            *arm = match &*arm {
+                Expr::Str(word, _) => of(word.starts_with("column")),
+                _ => of(false),
+            };
+            Ok(())
+        })?;
+        rows.retain(|a| a.name != name);
+        rows.push(row(name, value));
     }
     Ok(())
 }
@@ -442,6 +483,12 @@ fn clear(style: &str) -> &str {
     } else {
         ""
     }
+}
+
+/// Whether a button is only a command of a selection's menu or a keyboard shortcut.
+pub(crate) fn takes_no_box(a: &Attr) -> bool {
+    let only = |place: &str| matches!(place, "selection only" | "shortcut only");
+    a.name == "-exact-menu" && matches!(&a.value, Expr::Str(place, _) if only(place))
 }
 
 /// Whether a text is the second line of a button, which is not a label.
@@ -517,6 +564,9 @@ impl Lowerer<'_> {
         self.follow_text_size(&mut rows, span)?;
         if let Some(corner) = said("-exact-corner-style") {
             add(&mut rows, CORNERS, Some(corner), |corner| corner, span)?;
+        }
+        if let Some(align) = said("text-align") {
+            to_side(&mut rows, align, said("flex-direction"), span)?;
         }
         let style = said("buttonStyle");
         // The app has a menu's items drawn by the platform.

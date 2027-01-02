@@ -317,6 +317,28 @@ fn formatting_work(n: usize, seed: Seed) -> Result<(usize, usize), String> {
     Ok((plan.encode().len(), formatting - output))
 }
 
+/// The warnings are read again when places are apart. Only their text is made again.
+#[test]
+fn warnings_that_are_read_again_estimate_the_plan_once() {
+    let file = contract_syntax::parse(REPLY).unwrap();
+    let checked = contract_types::check(&file, crate::tags::style).unwrap();
+    let plan = compile(REPLY);
+    let analysis = Pass::new(&plan).run().1.total;
+    let (result, estimates) = (Ok((plan, None)), Estimates::default());
+    let total = || estimates.0.get().unwrap().1.borrow().total;
+    let mut first = Vec::new();
+    append_warnings(&result, &checked, &estimates, &mut first);
+    let text = total() - analysis;
+    let mut again = Vec::new();
+    append_warnings(&result, &checked, &estimates, &mut again);
+    assert_eq!(total(), analysis + 2 * text);
+    let read = |found: &[crate::LowerError]| -> Vec<_> {
+        found.iter().map(|e| (e.span, e.message.clone())).collect()
+    };
+    assert!(!first.is_empty() && analysis > 0);
+    assert_eq!(read(&first), read(&again));
+}
+
 #[test]
 fn shared_warning_names_are_recovered_once_within_the_visit_budget() {
     let readings: Vec<_> = [4, 32, 256]
@@ -925,4 +947,29 @@ fn a_part_of_a_calendar_day_is_text() {
 "#,
     );
     assert_eq!(plan_warnings(&plan).len(), 0, "{:?}", plan_warnings(&plan));
+}
+
+#[test]
+fn nodes_in_one_loop_share_the_enclosing_frames() {
+    let plan = compile(
+        r#"component App:
+  view:
+    column:
+      for i in range(4) key=i:
+        column:
+          text "first"
+          text "second"
+"#,
+    );
+    let mut pass = Pass::new(&plan);
+    pass.render();
+    let buffers: Vec<_> = pass
+        .scopes
+        .iter()
+        .flatten()
+        .filter(|scope| !scope.frames().is_empty())
+        .map(|scope| scope.frames().as_ptr())
+        .collect();
+    assert_eq!(buffers.len(), 4);
+    assert!(buffers.iter().all(|&buffer| buffer == buffers[0]));
 }

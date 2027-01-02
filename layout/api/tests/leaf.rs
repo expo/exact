@@ -792,6 +792,33 @@ fn unwrapped_text_is_checked_even_on_a_one_unit_poll() {
     }
 }
 
+/// The size of a text with a ratio counts its scrollbar, but the text has only the room beside it.
+#[test]
+fn a_text_with_a_ratio_is_measured_beside_its_scrollbar() {
+    struct Words(Rc<Cell<Option<LayoutUnit>>>);
+    impl MeasureLeaf for Words {
+        fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+            self.0.set(known[0]);
+            LeafMetrics::fixed([px(40), px(16)]).measure(known)
+        }
+    }
+    let mut style = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        overflow: [Overflow::Hidden, Overflow::Scroll],
+        ..Default::default()
+    };
+    style.size[0] = LengthValue::Px(92.);
+    style.scrollbar_gutter.right = px(12);
+    let asked = Rc::new(Cell::new(None));
+    let mut tree = SimpleTree::default();
+    let node = tree.insert(None, style);
+    post(&mut tree, node, Rc::new(Words(asked.clone())));
+    let releases = LayoutReleases::default();
+    let mut job = releases.job(1, 1, tree, registry());
+    assert_eq!(width(&mut job, node), px(92));
+    assert_eq!(asked.get(), Some(px(80)));
+}
+
 #[test]
 fn width_reuse_preserves_the_uncapped_baseline_and_intrinsic_width() {
     struct Label(Cell<usize>);
@@ -851,7 +878,7 @@ fn width_reuse_preserves_the_uncapped_baseline_and_intrinsic_width() {
 #[test]
 fn a_source_without_a_ratio_measures_as_its_natural_size_but_for_a_given_one() {
     let style = BoxStyle::default();
-    let measure = |source: LeafMetrics, known| measure_image(&style, &source, known);
+    let measure = |source: LeafMetrics, known| measure_image(&style, &source, known, [px(0); 2]);
     let empty = LeafMetrics::fixed([px(0); 2]);
     assert_eq!(measure(empty, [None; 2]), Some([px(0); 2]));
     assert_eq!(measure(empty, [Some(px(30)), None]), Some([px(30), px(0)]));
@@ -871,7 +898,10 @@ fn a_source_without_a_ratio_measures_as_its_natural_size_but_for_a_given_one() {
             Ok(LeafMetrics::fixed([px(300), px(-150)]))
         }
     }
-    assert_eq!(measure_image(&style, &Negative, [Some(px(30)), None]), None);
+    assert_eq!(
+        measure_image(&style, &Negative, [Some(px(30)), None], [px(0); 2]),
+        None
+    );
     let video = LeafMetrics::fixed([px(300), px(150)]);
     assert_eq!(
         measure(video, [Some(px(30)), None]),

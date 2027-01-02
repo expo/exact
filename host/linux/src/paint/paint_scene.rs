@@ -113,6 +113,7 @@ fn lift<const HARDWARE: bool>(
 }
 
 /// The visible part of the rectangle that an action named in its source, or where it last showed.
+/// A range of text that left the view has no place.
 pub fn part_of_source(
     command: &exact_core_engine::terminal_menus::Command,
     source: Rect,
@@ -127,7 +128,10 @@ pub fn part_of_source(
         Rect::snap(left, top, (x + w).ceil() - left, (y + h).ceil() - top),
     ];
     let mut parts = parts.into_iter().map(|part| part.intersect(visible));
-    let last = || command.shown.map(|[x, y, w, h]| Rect::new(x, y, w, h));
+    let last = || {
+        let shown = command.shown.filter(|_| command.range.is_none());
+        shown.map(|[x, y, w, h]| Rect::new(x, y, w, h))
+    };
     parts.find(|part| !part.is_empty()).or_else(last)
 }
 
@@ -194,6 +198,34 @@ impl Painted {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowTarget {
+    Bitmap,
+    Quads,
+    Composed,
+}
+
+pub(crate) fn paint_static<const HARDWARE: bool>(
+    view: &View<'_>,
+    sampling: crate::frame::Sampling,
+    navigation: &Navigation,
+    palette: Palette,
+    pixels: Vec<u32>,
+    quads: Option<&mut Vec<Quad>>,
+    previous: Option<&Painted>,
+) -> Painted {
+    paint_rows::<HARDWARE>(
+        view,
+        sampling,
+        navigation,
+        palette,
+        pixels,
+        &mut |_, _, _| false,
+        quads,
+        previous,
+    )
+}
+
 pub(crate) fn paint_with<const HARDWARE: bool>(
     view: &View<'_>,
     sampling: crate::frame::Sampling,
@@ -257,6 +289,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     let whole = Inherited {
         sampling,
         palette,
+        #[cfg(feature = "line-looks")]
+        page: palette,
         surface: presentation,
         moving: native.composes(),
         #[cfg(feature = "poses")]

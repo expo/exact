@@ -540,9 +540,29 @@ console.log(String(total));
 
 #[test]
 fn multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render() {
-    use exact_library_build::{test_compiler, Language};
+    use exact_library_build::{test_web_compiler, Language};
 
     let cases: &[(Language, &str, &str)] = &[
+        (
+            Language::Kotlin,
+            r#"import exact.app.*
+class Hero {
+    fun hero(): String = "kotlin-hero"
+}
+val exactApp = exactExport(::Hero, "hero")
+"#,
+            "kotlin-hero",
+        ),
+        (
+            Language::Swift,
+            r#"import ExactApp
+final class Hero {
+  func hero() -> String { "swift-hero" }
+}
+let exactApp = exactExport(Hero.self, "hero")
+"#,
+            "swift-hero",
+        ),
         (
             Language::Cpp,
             r#"#include "exact_types.hpp"
@@ -642,7 +662,7 @@ component App:
     let delivery = signed_web_delivery_json();
 
     for &(lang, code, expected_hero) in cases {
-        if !test_compiler(lang) {
+        if !test_web_compiler(lang) {
             continue;
         }
         // 1. delivery.json + modules: ["app-sources"] + canvas + mixed render=build / render=client.
@@ -680,6 +700,35 @@ component App:
             "{}: render=build HTML must contain {expected_hero}: {html}",
             lang.file_name()
         );
+
+        if matches!(lang, Language::Kotlin | Language::Swift) {
+            let closed = temp.path().join("closed");
+            fs::create_dir(&closed).unwrap();
+            fs::write(closed.join(lang.file_name()), code).unwrap();
+            fs::write(
+                closed.join("app.json"),
+                json!({
+                    "app": { "id": "dev.exact.closed", "name": "Closed" },
+                    "web": { "url_states": ["/"], "snapshots": {} }
+                })
+                .to_string(),
+            )
+            .unwrap();
+            fs::write(closed.join("app.contract"), "routes nav:\n  home \"/\" render=build\ncomponent App:\n  resource title = hero() as shape string\n  view:\n    text title\n").unwrap();
+            let site = temp.path().join("closed-site");
+            let baked = crate::build(&Build {
+                app: closed,
+                out: site.clone(),
+                development: false,
+                fragment: None,
+            });
+            assert_eq!(baked.verdict, Verdict::Pass, "{baked:?}");
+            let html = fs::read_to_string(site.join("index.html")).unwrap();
+            assert!(
+                html.contains(expected_hero) && !html.contains(".wasm"),
+                "{html}"
+            );
+        }
 
         // 2. dataActor in app.ts beside compiled app code + canvas.
         let actor_app = temp.path().join("actor");
@@ -976,4 +1025,148 @@ mod['exact:close']();
         !leaked_swift,
         "P9 violated: exact-swift adapter leaked into non-Swift web app"
     );
+}
+
+#[test]
+fn only_blocking_libraries_without_direct_calls_load_a_worker() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    fs::write(app.join("app.json"), "{}").unwrap();
+    let names = ["greeting".to_owned()];
+    for (suffix, worker) in [
+        ("// blocking()", false),
+        ("fn pause() { blocking(|| 7); }", true),
+        (
+            "fn pause() { blocking(|| 7); }\nfn twice(x: f64) -> f64 { x+x }",
+            false,
+        ),
+    ] {
+        let mut code = format!("{SIMPLE_APP_RS}\n{suffix}");
+        if suffix.contains("twice") {
+            code = code.replace("Simple: greeting", "Simple: greeting; twice");
+        }
+        fs::write(app.join("app.rs"), code).unwrap();
+        let module = build_code_module(
+            Some(app),
+            &contract::compile(SIMPLE_CONTRACT).unwrap(),
+            &names,
+            &names,
+            CompiledCode::Plain(vec![]),
+            Turns::select(
+                app,
+                Language::Rust,
+                !exact_library_build::direct::inspect(app, exact_library_build::Host::Web)
+                    .unwrap()
+                    .functions
+                    .is_empty(),
+            ),
+            &parse_fetch_grants(&json!({})).unwrap(),
+            false,
+            "app",
+            "app",
+        )
+        .unwrap();
+        assert_eq!(
+            module
+                .assets
+                .keys()
+                .any(|p| p.starts_with("assets/exact-turn.")),
+            worker,
+            "{suffix}"
+        );
+    }
+}
+
+#[test]
+fn client_routes_leave_compiled_answers_in_wasm() {
+    use exact_library_build::{test_web_compiler, Language};
+    let mut frozen = Vec::new();
+    for (language, file, code) in [
+        (
+            Language::Kotlin,
+            "app.kt",
+            SIMPLE_APP_KT.replace(
+                "hello from kotlin",
+                "day ${kotlin.time.Clock.System.now().epochSeconds / 86400}",
+            ),
+        ),
+        (
+            Language::Swift,
+            "app.swift",
+            r#"import Foundation
+import ExactApp
+final class Greeting {
+  func greeting() -> String { "year \(Calendar.current.component(.year, from: Date()))" }
+}
+let exactApp = exactExport(Greeting.self, "greeting")
+"#
+            .to_owned(),
+        ),
+        (Language::Rust, "app.rs", SIMPLE_APP_RS.to_owned()),
+    ] {
+        if !test_web_compiler(language) {
+            continue;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("app");
+        let out = temp.path().join("site");
+        write_app(
+            &app,
+            SIMPLE_MANIFEST,
+            r#"routes nav:
+  home "/" render=client
+component App:
+  state seen = false
+  resource greeting = greeting() as shape string
+  action tap:
+    seen = true
+  view:
+    column:
+      text greeting
+      button "Read" press=tap
+      if seen:
+        text "Read"
+"#,
+            None,
+            None,
+        );
+        fs::write(app.join(file), code).unwrap();
+        let built = crate::build(&Build {
+            app,
+            out: out.clone(),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(built.verdict, Verdict::Pass, "{file}: {built:?}");
+        if !fs::read_dir(out.join("assets"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| e.path().extension().is_some_and(|s| s == "wasm"))
+        {
+            frozen.push(file);
+        }
+    }
+    assert!(
+        frozen.is_empty(),
+        "client sources frozen at build time: {frozen:?}"
+    );
+}
+
+#[test]
+fn module_build_directories_include_the_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut paths = Vec::new();
+    for scope in ["modules", "packages"] {
+        let app = root.join(scope).join("deck");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(
+            app.join("module.contract"),
+            "module:\n  read deal() -> string\n",
+        )
+        .unwrap();
+        paths.push(library_dir(root, &app, Language::C));
+    }
+    assert_ne!(paths[0], paths[1]);
 }

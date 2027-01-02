@@ -15,8 +15,12 @@
 //! their seeds run in the blocking tier, with the build's selection of the app: Notebook signed
 //! in is an account product, its link takes the account-origin archive alone, and Hello, Notes
 //! and Notebook select none of it (P9).
+#[path = "account_simulator/actor_release.rs"]
+mod actor_release;
 #[path = "account_simulator/cover.rs"]
 mod cover;
+#[path = "account_simulator/deadlines.rs"]
+mod deadlines;
 #[path = "account_origin/link.rs"]
 mod link;
 #[path = "account_simulator/links.rs"]
@@ -658,7 +662,9 @@ fn seeded_missing_account_app_sources_are_refused_before_linking() {
         let [finding] = refusal.findings.as_slice() else {
             panic!("{:?}", refusal.findings);
         };
-        assert!(finding.message.contains("app.ibc") && finding.message.contains(name));
+        assert!(finding
+            .message
+            .starts_with(&format!("No app code answers `{name}`.")));
         let remedy = format!("export `{name}` from `app.ts`");
         assert!(finding.message.contains(&remedy));
         assert!(finding.fixes[0].title.contains(&remedy));

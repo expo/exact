@@ -85,6 +85,10 @@ component App
         let load = format!("import(\"./{url}\")");
         assert!(html.contains(&load), "{load}: {html}");
     }
+    let host = std::fs::read_to_string(addressed(&out, scripts[0]).unwrap()).unwrap();
+    for unused in ["mountView", "viewProps", "mounted.decode"] {
+        assert!(!host.contains(unused), "viewless host included {unused}");
+    }
     let clipboard = std::fs::read_to_string(addressed(&out, scripts[2]).unwrap()).unwrap();
     assert!(clipboard.contains("writeText"));
     for unused in [
@@ -101,6 +105,70 @@ component App
         "ObjectURL",
     ] {
         assert!(!clipboard.contains(unused), "{unused}: {clipboard}");
+    }
+}
+
+#[test]
+fn a_page_allows_the_blobs_that_its_picture_calls_load() {
+    let temp = tempfile::tempdir().unwrap();
+    use exact_module_schema::local::{clipboard, vision};
+    let (vision, clipboard) = (vision::PACKAGE_ID, clipboard::PACKAGE_ID);
+    let crop = "cropImage(image=photo, crop=VisionBox(x=0, y=0, width=1, height=1))";
+    let resize = "resizeImage(image=photo)";
+    for (package, names, shape, call, fetches, shows) in [
+        (vision, "cropImage, VisionBox", "string", crop, true, false),
+        (
+            vision,
+            "resizeImage, ResizedImage",
+            "ResizedImage",
+            resize,
+            true,
+            true,
+        ),
+        (
+            clipboard,
+            "writeImage",
+            "unit",
+            "writeImage(source=photo)",
+            true,
+            false,
+        ),
+        (
+            clipboard,
+            "readImage, ClipboardImage",
+            "ClipboardImage",
+            "readImage()",
+            false,
+            true,
+        ),
+    ] {
+        let name = &call[..call.find('(').unwrap()];
+        let (app, out) = (temp.path().join(name), temp.path().join("site").join(name));
+        std::fs::create_dir(&app).unwrap();
+        let contract = format!(
+            "use {names} from \"{package}\"\n\ncomponent App:\n  state photo = \"\"\n  mutation done as shape {shape}\n  action run:\n    send done = {call}\n  view:\n    button \"Run\" press=run\n"
+        );
+        std::fs::write(app.join("app.contract"), contract).unwrap();
+        let manifest = serde_json::json!({
+            "app": {"id": "org.exact.fixture.blobs", "name": "Blobs"},
+            "packages": [package],
+            "grants": ["clipboard.read", "clipboard.write"],
+            "host": {"web": {"csp": {
+                "connect-src": ["https://example.com"],
+                "img-src": ["https://example.com"],
+            }}},
+        });
+        std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let built = crate::build(&crate::tests::options(&app, &out));
+        let built = serde_json::to_string(&built).unwrap();
+        for (policy, blobs) in [
+            ("connect-src 'self' https://example.com", fetches),
+            ("img-src 'self' data: https://example.com", shows),
+        ] {
+            assert!(built.contains(policy), "{name}: {built}");
+            let allowed = built.contains(&format!("{policy} blob:"));
+            assert_eq!(allowed, blobs, "{name}: {policy}");
+        }
     }
 }
 
@@ -242,6 +310,8 @@ fn app_owned_native_view_bundles_modules_web_and_refuses_missing_module() {
     let html = crate::tests::publish(&app, &out);
     let host = addressed(&out, "exact-modules.*.mjs").unwrap();
     let host = std::fs::read_to_string(host).unwrap();
+    assert!(host.contains("mounted.mountView"));
+    assert!(host.contains("mounted.decode"));
     // The host loads once the session script has left the stack.
     assert!(
         html.contains("$modReady=Promise.resolve().then(()=>import("),
@@ -362,5 +432,54 @@ fn pages_sharing_a_reader_check_their_own_inline_imports() {
     for (i, (_, file)) in docs.iter().enumerate() {
         let page = std::str::from_utf8(&files[file]).unwrap();
         assert_eq!(page.contains(preload), i == 0 || i == 3);
+    }
+}
+
+#[test]
+fn the_first_resource_requests_its_host_and_provider_together() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    std::fs::create_dir_all(app.join("modules/web")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"name":"Label","app":{"id":"dev.exact.label","name":"Label"},"modules":["app-sources"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("modules/web/index.mjs"),
+        "export function label() { return 'ready' }",
+    )
+    .unwrap();
+    for (name, gate) in [("open", ""), ("later", " when show")] {
+        std::fs::write(
+            app.join("app.contract"),
+            format!(
+                r#"component App:
+  state show = false
+  resource copy = label(){gate} as shape string else empty()
+  action reveal
+    show = true
+  view:
+    button press=reveal:
+      text copy
+"#
+            ),
+        )
+        .unwrap();
+        let out = temp.path().join(name);
+        let html = crate::tests::publish(&app, &out);
+        let head = html.split_once("</head>").unwrap().0;
+        for prefix in ["exact-modules.", "exact-app-modules/"] {
+            let link = format!(r#"rel="modulepreload" href="./{prefix}"#);
+            assert_eq!(
+                head.matches(&link).count(),
+                usize::from(gate.is_empty()),
+                "{name}: {prefix}"
+            );
+            assert!(
+                html.contains(&format!(r#"import("./{prefix}"#)),
+                "{name}: {prefix}"
+            );
+        }
     }
 }

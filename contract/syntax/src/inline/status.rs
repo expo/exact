@@ -36,12 +36,13 @@ pub(super) type Inputs = BTreeMap<String, Request>;
 
 pub(super) fn root(file: &File, source: &Component) -> subst::Resources {
     let mut resources = subst::Resources::default();
-    if file
-        .components
-        .iter()
-        .flat_map(|c| &c.injects)
-        .any(|p| p.name.starts_with(PREFIX))
-    {
+    if file.components.iter().any(|c| {
+        c.injects.iter().any(|p| p.name.starts_with(PREFIX))
+            || c.mutations
+                .iter()
+                .flat_map(|m| &m.refreshes)
+                .any(|(target, _)| c.props.iter().chain(&c.injects).any(|p| &p.name == target))
+    }) {
         resources.inputs = Some(Box::default());
         owned(&mut resources, source, true);
     }
@@ -53,14 +54,18 @@ pub(super) fn owned(resources: &mut subst::Resources, c: &Component, root: bool)
         return;
     };
     for r in &c.resources {
-        let name = r.name.strip_suffix("@first").unwrap_or(&r.name);
         let target = if !root && reads_device(r) {
             hoisted(&c.name, &r.name)
         } else {
             resources.names.get(&r.name).unwrap_or(&r.name).clone()
         };
         let key = resources.visits.get(&r.name).cloned();
-        inputs.insert(name.into(), Request::Read(target, key));
+        let request = Request::Read(target, key);
+        if let Some(name) = r.name.strip_suffix("@first") {
+            inputs.insert(name.into(), request.clone());
+        }
+        // A reader of a store refreshes the first of two sources by its own name.
+        inputs.insert(r.name.clone(), request);
     }
 }
 
@@ -93,15 +98,7 @@ pub(super) fn read(
     let (input, _) = input.split_once(':')?;
     let request = inputs.and_then(|inputs| inputs.get(input));
     if let Some(Request::Read(name, key)) = request {
-        let mut args = vec![Expr::Ident(name.clone(), p.span)];
-        if let Some(key) = key {
-            args.push(Expr::Call(
-                crate::ast::VISIT.into(),
-                vec![key.clone()].into(),
-                p.span,
-            ));
-        }
-        return Some(Expr::Call(call.into(), args.into(), p.span));
+        return Some(status_call(call, name, key.as_ref(), p.span));
     }
     let (value, at) = match request {
         Some(Request::Value(value, at)) => (value.as_str(), *at),
@@ -122,4 +119,16 @@ pub(super) fn read(
         at,
     );
     Some(absent(span))
+}
+
+pub(super) fn status_call(call: &str, name: &str, key: Option<&Expr>, span: Span) -> Expr {
+    let mut args = vec![Expr::Ident(name.into(), span)];
+    if let Some(key) = key {
+        args.push(Expr::Call(
+            crate::ast::VISIT.into(),
+            vec![key.clone()].into(),
+            span,
+        ));
+    }
+    Expr::Call(call.into(), args.into(), span)
 }

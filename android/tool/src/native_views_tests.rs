@@ -6,7 +6,6 @@ use crate::hybrid_verify::{
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, MockTools};
 use crate::link_fixture::{link_process, links, passed};
 use crate::native_views::{sdk_tests::linked_manifest, stage_android_native_views};
-use crate::native_views_library_tests::build_for_java;
 use crate::tests::elf;
 use crate::PAGE;
 use std::ffi::OsString;
@@ -469,6 +468,19 @@ fn account_plan_stages_a_browser_session_and_checks_the_provider() {
     // Only an app with `restore` states tells the session whose they are.
     let subject = "\"exactAccount\" -> {\n                out.text(result.subject)\n";
     assert!(!calls.contains(subject));
+    let logout = "\"exactSignOut\" -> {\n                out.boolean(result.ok)\n";
+    let login = "\"exactSignIn\" -> {\n                out.boolean(result.ok)\n";
+    assert!(!calls.contains(login) && !calls.contains(logout));
+    let actor = app.replacen(
+        '{',
+        r#"{"dataActor":{"scope":"session-reset","sources":["notes"]},"#,
+        1,
+    );
+    std::fs::write(root.join("app.json"), actor).unwrap();
+    let staged = dir.path().join("actor");
+    stage_android_native_views(&plan, &root, &staged).unwrap();
+    let actor_calls = std::fs::read_to_string(staged.join("calls.kt")).unwrap();
+    assert!(actor_calls.contains(login) && actor_calls.contains(logout));
     let restores = source.replacen(
         "component App:\n",
         "component App:\n  state tab = 0 restore\n",
@@ -964,6 +976,8 @@ fn passkeys_signal_through_generated_calls() {
     run_generated_calls("passkeys", "details", "exact.android.DetailsTestKt");
 }
 
+#[path = "../../../modules/registry/tests/betapkg_s1/artifact.rs"]
+mod artifact;
 #[path = "native_views/sign_in_tests.rs"]
 mod sign_in;
 
@@ -1164,8 +1178,8 @@ fn only_an_iframe_with_a_tab_setting_links_webkit() {
 
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
-fn rust_through_generated_calls() {
-    run_generated_calls("../android-runtime", "notes", "exact.android.RustTestKt");
+fn clock_through_generated_calls() {
+    run_generated_calls("../android-runtime", "notes", "exact.android.ClockTestKt");
     a_swapped_id_does_not_compile();
 }
 
@@ -1222,8 +1236,23 @@ fn run_with_doubles(package: &str, app: &str, main: &str, doubles: &[&str]) {
         .join("tests");
     let staged = dir.path().join(app.replace('/', "-"));
     let app = fixtures.join(app);
-    stage_package(&app, &staged);
-    build_for_java(&android_plan(&app), &app, dir.path());
+    let plan = android_plan(&app);
+    stage_android_native_views(&plan, &app, &staged).unwrap();
+    let libraries = dir.path().join("libraries");
+    std::fs::create_dir(&libraries).unwrap();
+    let sanitizes = |call| exact_module_schema::local::sanitizes_clipboard(&plan, call);
+    if sanitizes(exact_pkg_clipboard::WRITE_HTML) || sanitizes(exact_pkg_clipboard::WRITE_PNG) {
+        let library = artifact::reported_artifact(
+            std::process::Command::new(env!("CARGO"))
+                .args(["rustc", "--locked", "--lib", "-p", "exact-pkg-clipboard"])
+                .args(["--features", "jni", "--crate-type", "cdylib"])
+                .arg("--message-format=json-render-diagnostics"),
+            "exact_pkg_clipboard",
+            std::env::consts::DLL_EXTENSION,
+        )
+        .unwrap();
+        std::fs::copy(&library, libraries.join(library.file_name().unwrap())).unwrap();
+    }
     let doubles: Vec<_> = doubles.iter().map(|name| fixtures.join(name)).collect();
     run_staged(&staged, main, &doubles);
 }

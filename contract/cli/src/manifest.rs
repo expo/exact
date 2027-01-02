@@ -153,6 +153,14 @@ impl Manifest {
         exact_module_schema::local::approves(&self.json, exact_module_schema::local::SPOTLIGHT)
     }
 
+    /// Whether a Swift provider can claim an iOS background URLSession wake.
+    pub fn handles_background_url_sessions(&self) -> bool {
+        exact_module_schema::local::approves(
+            &self.json,
+            exact_module_schema::local::BACKGROUND_URL_SESSION,
+        )
+    }
+
     /// The module SDK can run launch callbacks but lacks the background task coordinator.
     pub fn launch_needs_standalone(&self) -> bool {
         self.runs_at_launch() && self.json["background_tasks"].get(0).is_some()
@@ -181,6 +189,7 @@ impl Manifest {
                             || m.json["live_activities"].get(0).is_some()
                             || m.json.pointer("/host/ios/widgetBundle").is_some()
                             || m.launch_needs_standalone()
+                            || m.handles_background_url_sessions()
                             || m.maps_spotlight()))
             }
             Err(errors) => errors.iter().any(|d| d.pointer.starts_with("/dataActor")),
@@ -231,7 +240,7 @@ impl Manifest {
         supported_profile: bool,
     ) -> Result<(), String> {
         if !self.data_actor().is_empty() && !(standalone && supported_profile) {
-            return Err("app.json/dataActor requires the web, Linux, a standalone Android APK, standalone macOS or a standalone development build for iOS. Omit host packs. On a Mac with Xcode, run `exact build macos`, `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` for a phone and sign separately. iOS release builds await testing on a physical iPhone. Remove dataActor for other products.".into());
+            return Err("app.json/dataActor requires the web, Linux, a standalone Android APK, standalone macOS or standalone iOS. Omit host packs. On a Mac with Xcode, run `exact build macos`, `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` for a phone and sign separately. Remove dataActor for other products.".into());
         }
         Ok(())
     }
@@ -240,8 +249,6 @@ impl Manifest {
     /// Check the declaration in that case and before a standalone Contract build.
     #[cfg(feature = "ts-imports")]
     pub fn admit_release_sockets(module: &Path, mut lines: Vec<String>) -> Result<(), String> {
-        use exact_grants::{Grant, GrantSet};
-
         if lines.is_empty() {
             let source = std::fs::read_to_string(module)
                 .map_err(|e| format!("{}: {e}", module.display()))?;
@@ -251,6 +258,12 @@ impl Manifest {
             };
             lines = export.sockets;
         }
+        Self::require_secure_sockets(&lines)
+    }
+
+    /// Check socket grants from either the declaration or the compiled module.
+    pub fn require_secure_sockets(lines: &[String]) -> Result<(), String> {
+        use exact_grants::{Grant, GrantSet};
         let grants = GrantSet::parse(&lines.join("\n"))?;
         if grants.iter().any(|grant| match grant {
             Grant::WebSocket(origin) | Grant::WebSocketSubdomains(origin) => origin.scheme != "wss",
@@ -683,6 +696,31 @@ impl Manifest {
         }
         if let Err(message) = manifest.auth() {
             issues.add("manifest-value", "/auth", message);
+        }
+        if diagnostics.is_empty() && app_dir.join("data/Cargo.toml").is_file() {
+            let entries = ["logic/src/lib.rs", "data/src/lib.rs", "module.rs"].map(|file| {
+                let path = app_dir.join(file);
+                let exports = exact_library_build::code_config::data_exports(&path);
+                (path, exports)
+            });
+            const ALLOW_DRAWERS: bool = true;
+            let draws = entries.iter().any(|(_, e)| e.draws)
+                || manifest.json["host"]["linux"]["drawing"]["drawers"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+                || manifest.json["web_drawers"]
+                    .as_object()
+                    .is_some_and(|o| !o.is_empty());
+            if let Some((file, _)) = entries
+                .iter()
+                .find(|(_, e)| (e.queries || e.draws) && !(ALLOW_DRAWERS && draws))
+            {
+                crate::preflight::Issues::new(file, &mut diagnostics).add(
+                    "manifest-data-crate",
+                    "",
+                    "Move the data crate's queries to async methods in app.rs beside app.contract. Replace exact_logic_abi::export! with exact_app::export!(App: sourceName). See https://exact.expo.dev/docs/learn/rust-data",
+                );
+            }
         }
         (
             manifest,

@@ -265,11 +265,7 @@ pub(super) fn edit_key(bundle: &Path, live: bool) -> Option<String> {
 pub(super) fn authorize_live(dir: &Path, bundle: &Path, origin: &str) -> Result<()> {
     let digest =
         |name| std::fs::read(bundle.join(name)).map(|bytes| exact_toolchain::digest(&bytes));
-    let ibc = match digest("app.ibc") {
-        Ok(value) => Some(value),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-        Err(err) => return Err(err.into()),
-    };
+    let ibc = bytecode(bundle)?.map(|bytes| exact_toolchain::digest(&bytes));
     let approval = serde_json::json!({
         "origin": origin, "plan": digest("hello.plan")?, "sites": digest("hello.sites")?, "ibc": ibc
     });
@@ -278,6 +274,13 @@ pub(super) fn authorize_live(dir: &Path, bundle: &Path, origin: &str) -> Result<
     file.persist(dir.join("live.json"))
         .map_err(|err| err.error)?;
     Ok(())
+}
+
+fn bytecode(bundle: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(bundle.join("app.ibc")) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        read => read.map(Some),
+    }
 }
 
 pub(super) fn publish_linked(dir: &Path, bundle: &Path, live: Option<&str>) -> Result<()> {
@@ -356,7 +359,8 @@ pub(super) fn needs_restart(current: Option<Bundle<'_>>, next: Option<Bundle<'_>
 /// What `app.rs` was compiled from in the last build, for the host that this run keeps or for an
 /// app that was linked `whole`.
 pub(super) fn code_files(app: &Path, run_root: &Path, whole: bool) -> Vec<PathBuf> {
-    let Some(manifest) = app_code::file(app).and_then(|_| contract::Manifest::read(app).ok())
+    let Some(manifest) = app_code::file(app, exact_library_build::Host::Ios)
+        .and_then(|_| contract::Manifest::read(app).ok())
     else {
         return Vec::new();
     };
@@ -392,7 +396,62 @@ pub(super) fn replace_dylib(compiled: &Path, bundle: &Path) -> Result<()> {
     Ok(replaced?)
 }
 
-/// Reads the running session's current URL from the edit socket before an `app.rs` restart.
+#[derive(serde::Deserialize, Debug)]
+pub(super) struct LiveReport {
+    pid: u32,
+    pub applied: Option<String>,
+    pub refused: Option<String>,
+    reason: Option<String>,
+}
+
+impl IosRunner {
+    pub(super) fn report_live(&mut self) -> Option<LiveReport> {
+        self.edit_key.as_ref()?;
+        let dir = self.listener.as_ref()?.path();
+        let path = dir.join("live.json.status");
+        if !path.is_file() {
+            return None;
+        }
+        // Claim one complete report. A newer one can arrive while we read it.
+        let claimed = dir.join("reported");
+        std::fs::rename(path, &claimed).ok()?;
+        let report: LiveReport =
+            serde_json::from_reader(std::fs::File::open(claimed).ok()?).ok()?;
+        let pid = report.pid;
+        if self.launched_pid != Some(pid) {
+            // An external launch can resume this installation.
+            if !super::pid_alive(pid) {
+                return None;
+            }
+            self.launched_pid = Some(pid);
+            if self.logs_enabled {
+                if let Err(why) = self.restart_logs() {
+                    eprintln!("exact dev (iOS): {why}");
+                }
+            }
+        }
+        if report.applied.is_none() && report.refused.is_none() {
+            return None;
+        }
+        let shown = report.applied.as_deref().unwrap_or("the installed bundle");
+        if let Some(id) = &report.refused {
+            let why = report
+                .reason
+                .as_deref()
+                .unwrap_or("could not open the current page");
+            eprintln!("exact dev (iOS): refused revision {id} ({why}). Still showing {shown}. Retrying [pid {pid}]");
+        } else {
+            eprintln!("exact dev (iOS): applied revision {shown} [pid {pid}]");
+        }
+        Some(report)
+    }
+}
+
+pub(super) fn saved_url(dir: &Path) -> Option<String> {
+    launch_url(&std::fs::read_to_string(dir.join("url")).ok()?)
+}
+
+/// A running socket host can answer even before it has presented the page.
 #[cfg(unix)]
 pub(super) fn current_url(dir: &Path) -> Option<String> {
     use std::{
@@ -407,17 +466,18 @@ pub(super) fn current_url(dir: &Path) -> Option<String> {
     socket.write_all(&0u32.to_be_bytes()).ok()?;
     let mut reply = String::new();
     BufReader::new(socket).read_line(&mut reply).ok()?;
-    let raw = serde_json::from_str::<serde_json::Value>(&reply).ok()?["url"]
-        .as_str()?
-        .trim()
-        .to_owned();
+    launch_url(serde_json::from_str::<serde_json::Value>(&reply).ok()?["url"].as_str()?)
+}
+
+fn launch_url(raw: &str) -> Option<String> {
+    let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
     if raw.starts_with('/') {
         Some(format!("exact3://{raw}"))
     } else if raw.contains("://") {
-        Some(raw)
+        Some(raw.to_owned())
     } else {
         Some(format!("exact3:///{raw}"))
     }
@@ -466,12 +526,28 @@ pub(super) fn edit(bundle: &Path, selections: bool) -> Result<Vec<u8>> {
         if name == "hello.plan" && part.len() > 2_097_152 {
             return Err("The plan exceeds the 2 MiB live edit limit.".into());
         }
-        if save.len() + part.len() + 4 >= 1 << 24 {
-            return Err("The plan and its tables exceed the 16 MiB live edit limit.".into());
-        }
-        save.extend((part.len() as u32).to_be_bytes());
-        save.extend(part);
+        append(&mut save, &part)?;
     }
+    Ok(save)
+}
+
+fn append(save: &mut Vec<u8>, part: &[u8]) -> Result<()> {
+    if save.len() + part.len() + 4 >= 1 << 24 {
+        return Err("The save exceeds the 16 MiB live edit limit.".into());
+    }
+    save.extend((part.len() as u32).to_be_bytes());
+    save.extend(part);
+    Ok(())
+}
+
+/// The plan, source table and bytecode of a save, for a host that opens them as one revision. An
+/// app without `app.ts` sends an empty bytecode.
+pub(super) fn revision(bundle: &Path) -> Result<Vec<u8>> {
+    let mut save = Vec::new();
+    for name in ["hello.plan", "hello.sites"] {
+        append(&mut save, &std::fs::read(bundle.join(name))?)?;
+    }
+    append(&mut save, &bytecode(bundle)?.unwrap_or_default())?;
     Ok(save)
 }
 
@@ -769,8 +845,14 @@ fn linked_saves_authorize_only_complete_revisions_and_keep_native_inputs_in_the_
     let read = || serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap();
     assert!(read()["ibc"].is_null());
     let previous = fs::File::open(&path).unwrap();
+    let phone = |ibc: &[u8]| {
+        let parts = [b"plan", &b"sites"[..], ibc];
+        parts.map(|part| [&(part.len() as u32).to_be_bytes(), part].concat())
+    };
+    assert_eq!(revision(bundle).unwrap(), phone(b"").concat());
     write("app.ibc", "code");
     assert_eq!(edit_key(bundle, true).unwrap(), key);
+    assert_eq!(revision(bundle).unwrap(), phone(b"code").concat());
     assert_ne!(edit_key(bundle, false).unwrap(), socket_key);
     publish_linked(dir, bundle, Some(origin)).unwrap();
     assert!(serde_json::from_reader::<_, serde_json::Value>(previous).unwrap()["ibc"].is_null());

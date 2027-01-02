@@ -59,7 +59,7 @@ pub(crate) struct KotlinConfig {
 }
 
 /// One unpacked JAR or AAR artifact with all of its Android/JVM contributions preserved.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct StagedArtifact {
     pub(crate) coordinate: String,
     pub(crate) group: String,
@@ -196,14 +196,14 @@ pub(crate) fn load_kotlin_config(app: &Path, target: &str) -> Result<KotlinConfi
     if author_manifest.is_file() {
         cfg.watch.push(author_manifest);
     }
-    let manifest_path = app_canon.join("app.json");
+    let manifest_path = crate::code_config::manifest_path(&app_canon);
     if !manifest_path.is_file() {
         return Ok(cfg);
     }
     let text = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
-    let json: Value =
-        serde_json::from_str(&text).map_err(|e| format!("app.json could not be parsed: {e}"))?;
+    let json: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("{} could not be parsed: {e}", manifest_path.display()))?;
     let Some(section) = json.pointer("/code/kotlin") else {
         return Ok(cfg);
     };
@@ -614,11 +614,11 @@ pub(crate) fn resolve_dependencies(
     } else if release {
         if lock_path.is_file() {
             return Err(format!(
-                "kotlin.lock.json does not match code.kotlin.dependencies ({target_key}) in app.json; run `exact check android` to update {LOCK_FILE} before a release build."
+                "kotlin.lock.json does not match code.kotlin.dependencies ({target_key}) in app.json. Run `exact dev android` to update {LOCK_FILE} before a release build."
             ));
         }
         return Err(format!(
-            "Release builds with code.kotlin.dependencies require {LOCK_FILE} beside app.kt; run `exact check android` to generate it."
+            "Release builds with code.kotlin.dependencies require {LOCK_FILE} in the app directory. Run `exact dev android` to generate it."
         ));
     } else {
         let resolved = resolve_maven_graph(&cfg.dependencies, &repos, &cache_root, gradle_target)?;

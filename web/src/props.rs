@@ -6,7 +6,7 @@ use crate::events::Template;
 use crate::expr::Scope;
 use crate::plan::Plan;
 use crate::sanitize::UrlSink;
-use exact_kernel_style::{NodeType, PropId, PropValue};
+use exact_kernel_style::{NodeType, PropId, PropValue, StyleId};
 use std::fmt::{Display, Write};
 
 #[path = "destructive.rs"]
@@ -36,6 +36,7 @@ pub(crate) enum Disposition {
     Attribute(&'static str, Printer, Target),
     List(&'static str, Printer),
     GroupedRow,
+    SwipeRow,
     Text,
     Element,
     Route,
@@ -242,7 +243,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationKey => Route,
         P::NavigationSelectedDetent | P::NavigationDetentRequest | P::NavigationGrabber => Inert("the browser has no native sheet detents or grabber"),
         P::NavigationFullSizeContent => Inert("the browser has no status bar over a sheet"),
-        P::NavigationBack => Inert("browser history owns Back; the native bar hint emits no element"),
+        P::NavigationBack => Inert("browser history owns Back; the native bar hint emits no element, and Escape on a modal page reads its name"),
         P::FocusGuide => Inert("browser focus and activation own the web path; the native focus guide emits no element"),
         P::FontShorthand => Elsewhere("the compiler expands font shorthand into its style rows"),
         P::HeadCanonical | P::HeadDescription | P::HeadEdited | P::HeadImage | P::HeadRobots |
@@ -311,9 +312,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ContextMagnify => Behaviour("contextMagnify needs native preview gesture ownership; use authored dialog content"),
         P::ToolbarPlacement => Inert("the browser lays out the authored toolbar row where it is written"),
         P::BackgroundMaterial => Behaviour("backgroundMaterial needs material and backdrop compositing; use an authored background-color"),
-        P::SwipeContent => Elsewhere("the content of a swipe is the first child of its scroll"),
-        P::SwipeLeading => Behaviour("swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"),
-        P::SwipeTrailing => Attribute(crate::swipes::ATTRIBUTE, Printer::String, Target::Any),
+        P::SwipeContent => SwipeRow,
+        P::SwipeLeading | P::SwipeTrailing => Elsewhere("the attribute of `swipeContent` says where the actions are"),
         P::SharedElement => Attribute("data-exact-shared", Printer::String, Target::Any),
         P::MenuRemove => Behaviour("menuRemove needs a menu controller; use authored dialog buttons"),
         P::MenuKeys => Behaviour("menuKeys needs a menu keyboard controller; use authored dialog buttons"),
@@ -335,11 +335,12 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
         P::Wakelock => Attribute(crate::wakelock::ATTRIBUTE, Printer::String, Target::Any),
-        P::ReturnPresses => Inert("Return already activates the focused control"),
+        P::ReturnPresses => Elsewhere("the preferred alert button takes Return from its prompt"),
         P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
         P::ImagePlaceholder => Attribute(crate::image_fade::STAND_IN, Printer::Image, Target::Image),
         P::FadeDuration => Attribute(crate::image_fade::FADE, Printer::Number, Target::Image),
         P::MaxZoom => Attribute(crate::scroll_zoom::ATTRIBUTE, Printer::Number, Target::Any),
+        P::InitialZoom | P::ZoomCenterX | P::ZoomCenterY => Inert("host admission refuses saving scroll zoom in a browser"),
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
@@ -413,8 +414,8 @@ pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 #[path = "paint_parts.rs"]
 mod paint_parts;
 pub(crate) use paint_parts::{
-    fills_slider, install_rules, part_rule, pressable_reset, range_min, slider_paint,
-    stepped_range, surface_paint, SCRIPT_ROOT,
+    bar_action, fills_slider, install_rules, menu_row, part_rule, pressable_reset, range_min,
+    slider_paint, stepped_range, surface_paint, SCRIPT_ROOT,
 };
 
 pub(crate) fn omitted(plan: &Plan, site: usize, id: PropId, value: &str) -> bool {
@@ -477,8 +478,7 @@ pub(crate) fn fixed_markup(
     inert_binding(binding)
         || dataset(binding)
         || crate::bindings::fixed_style(plan, binding)
-        || state_attribute(node, binding)
-            && !crate::active::reads_changing_state(plan, binding.expr)
+        || state_attribute(node, binding) && !crate::active::outgrows_markup(plan, binding.expr)
 }
 
 pub(crate) fn live(plan: &Plan) -> bool {
@@ -493,7 +493,7 @@ pub(crate) fn live(plan: &Plan) -> bool {
                         )
                         && crate::active::reads_state(plan, b.expr))
                         || state_attribute(&node, &b)
-                            && crate::active::reads_changing_state(plan, b.expr)
+                            && crate::active::outgrows_markup(plan, b.expr)
                         || (dataset(&b) && crate::active::depends(plan, b.expr))
                 })
         })
@@ -827,6 +827,19 @@ pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option
     crate::plan::literal_string(plan, binding(plan, site, id)?.expr)
 }
 
+/// Whether the element is a checkbox that HTML's `switch` attribute makes a switch. The author draws
+/// one whose `appearance` is or can become `none`: a thumb of ours could not be removed.
+pub(crate) fn switches(plan: &Plan, site: usize) -> bool {
+    direct(plan, site, PropId::Type) == Some("checkbox")
+        && direct(plan, site, PropId::AccessibilityRole) == Some("switch")
+        && crate::mode::style(
+            plan,
+            &plan.node(exact_plan::NodesId(site as u32)),
+            StyleId::Appearance,
+        )
+        .is_none_or(|b| crate::plan::literal_string(plan, b.expr) == Some("auto"))
+}
+
 /// The attribute that a write to the property changes on this element.
 pub(crate) fn written(plan: &Plan, site: usize, id: PropId) -> Option<(&'static str, Printer)> {
     if id == PropId::Placeholder && crate::hint_fit::choices(plan, site) {
@@ -953,8 +966,8 @@ pub(crate) fn expression_scoped(
             format!("'{}':{expr}", id.name())
         });
     }
-    if matches!(disposition(id), Disposition::GroupedRow) {
-        let (name, text) = crate::grouped::row(plan, site, value.parse().ok())?;
+    if let Some(row) = crate::grouped::of_site(plan, site, id, || value.parse().ok()) {
+        let (name, text) = row?;
         return Ok(format!("'{name}':{}", crate::resource::quote(&text)));
     }
     if paint_parts::MATERIAL.contains(&id) {
@@ -1266,6 +1279,9 @@ pub(crate) fn attribute_at(
     {
         return Err(super::nodes::FILE_INPUT.into());
     }
+    if id == PropId::ReturnPresses && tag == "button" && value.as_str() == Some("default") {
+        return Ok(crate::press_keys::ALERT_DEFAULT.attribute.into());
+    }
     if id == PropId::Atoms {
         return Ok(pick(tag == "textarea", " data-exact-atoms data-exact-editor").into());
     }
@@ -1283,8 +1299,8 @@ pub(crate) fn attribute_at(
         let fonts = crate::decorations::change_letters(plan, site);
         return Ok(pick(fonts, " data-exact-fonts").into());
     }
-    if matches!(disposition(id), Disposition::GroupedRow) {
-        let (name, text) = crate::grouped::row(plan, site, value.as_bool())?;
+    if let Some(row) = crate::grouped::of_site(plan, site, id, || value.as_bool()) {
+        let (name, text) = row?;
         return Ok(html_attribute(name, &text));
     }
     if id == PropId::ImageSource && node.style.mask.has(exact_kernel_style::StyleId::TintColor) {
@@ -1303,7 +1319,7 @@ pub(crate) fn attribute_at(
     let shared = !plan.component_defs.is_empty() && !plan.facts.mounted_refs;
     let mut reference = |target, name: &str| -> Result<String, String> {
         let resolved = target_id(target, name)?;
-        if shared {
+        if shared || !plan.facts.mounted_refs && resolved != name {
             ids.references.push((resolved.clone(), source, id));
         }
         Ok(idref::field::published(plan, target, &resolved))
@@ -1371,7 +1387,7 @@ pub(crate) fn attribute_at(
             }
         };
         let attr = html_attribute("id", &idref::field::published(plan, site, &name));
-        ids.declare(plan, name, source, id);
+        ids.declare(plan, name, node.id, id);
         return Ok(attr);
     }
     if id == PropId::AccessibilityLabel
@@ -1485,7 +1501,7 @@ mod viewport;
 pub(crate) use artwork::symbol;
 pub(crate) use viewport::{settle_fits, viewport_meta};
 
-pub(crate) const RASTER_TINT: &str = "style tint_color on browser images needs a template image mask; use a symbol or inline SVG with currentColor";
+pub(crate) const RASTER_TINT: &str = "style tint_color on browser images needs a template image mask; name a PNG or a sized SVG under assets/ in the image itself, or use a symbol or inline SVG with currentColor";
 
 #[cfg(test)]
 #[path = "image_hint_tests.rs"]

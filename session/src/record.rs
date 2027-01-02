@@ -272,8 +272,11 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::Module { event, .. }) => Input::Other {
                 kind: format!("module event {event}"),
             },
-            Cause::Event(Event::Pan { node, by }) => Input::Other {
+            Cause::Event(Event::Pan { node, by } | Event::Drag { node, by }) => Input::Other {
                 kind: format!("drag {} {by:?}", label(*node)),
+            },
+            Cause::Event(Event::Drop { onto, .. }) => Input::Other {
+                kind: format!("drop on {}", label(*onto)),
             },
             Cause::Event(Event::Reveal { node, .. }) => Input::Reveal {
                 target: label(*node),
@@ -293,10 +296,12 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::Press { node } | Event::MousePress { node, .. }) => Input::Press {
                 target: label(*node),
             },
-            Cause::Event(Event::Text { node, text }) => Input::Type {
-                target: label(*node),
-                text: recorded(text),
-            },
+            Cause::Event(Event::Text { node, text } | Event::Append { node, text }) => {
+                Input::Type {
+                    target: label(*node),
+                    text: recorded(text),
+                }
+            }
             Cause::Event(Event::Paste { node, text }) => Input::Paste {
                 target: label(*node),
                 text: recorded(text),

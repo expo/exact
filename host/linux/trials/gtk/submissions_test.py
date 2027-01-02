@@ -14,6 +14,7 @@ from pathlib import Path
 from gi.repository import GLib
 
 from desktop_test import interaction, spi, until
+from focus import give_focus
 
 
 @contextmanager
@@ -83,7 +84,7 @@ def focus(app, send, width=540):
     wid = subprocess.check_output([
         "xdotool", "search", "--onlyvisible", "--all", "--pid", str(app.pid), "--name", "."
     ], text=True, timeout=5).splitlines()[0]
-    send("windowfocus", "--sync", wid)
+    give_focus(wid)
     send("windowsize", "--sync", wid, width, 780)
 
 
@@ -312,7 +313,7 @@ def badge(cli, folder):
                 "xdotool", "search", "--onlyvisible", "--all", "--pid", str(app.pid),
                 "--name", f"^{title}$",
             ], text=True, timeout=5).strip()
-            send("windowfocus", "--sync", wid)
+            give_focus(wid)
             frame = get(title, spi.ROLE_FRAME)
             until(app, title, lambda: frame.getState().contains(spi.STATE_ACTIVE))
 
@@ -394,7 +395,7 @@ def stocktake(cli, folder):
     with window(executable) as (_, get, _, _):
         assert get("All counts").queryAction().doAction(0)
         get("LIME-42  ·  1")
-    path = folder / "exact/apps/dev.exact.stocktake/modules/stock/stock-v1"
+    path = folder / "exact/apps/dev.exact.stocktake/modules/stock/stock-v2"
     path.write_text("damaged\n")
     with window(executable) as (_, get, _, _):
         assert get("Try LIME-42").queryAction().doAction(0)

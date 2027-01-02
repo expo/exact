@@ -56,6 +56,7 @@ mod share;
 mod spans;
 mod stack;
 pub mod state;
+pub mod stores;
 mod tap;
 mod test_steps;
 pub mod tool;
@@ -75,7 +76,7 @@ pub use inline::{
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
-pub use nodes::{Args, Nodes};
+pub use nodes::{Args, Nodes, Part};
 pub use normalize_vnext::fallback::{authored_message, copied_source, is_source_copy, other_copy};
 pub use normalize_vnext::sizing::{check_style_name, sized_components};
 pub use normalize_vnext::{
@@ -86,7 +87,7 @@ pub use normalize_vnext::{
 pub use notfound::implicit_notfound;
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
-    parse_source_partial_raw, same_launch, Partial, SyntaxError,
+    parse_source_partial_raw, parse_source_without_stores, same_launch, Partial, SyntaxError,
 };
 pub use platform_arms::{
     compares_platform, constant_call, platform_closes, platform_view, select_platform,

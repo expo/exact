@@ -223,12 +223,18 @@ impl TurnCounters {
     }
 }
 
+/// Hears each console line as the script writes it, before the check for kept secrets.
+#[cfg(feature = "test-zone")]
+pub type ConsoleSink = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// State shared by a turn's prelude, clock and entropy callbacks.
 pub(crate) struct CallHostState {
     crypto: Arc<Mutex<SessionCrypto>>,
     pub(crate) counters: Arc<TurnCounters>,
     pub(crate) console_lines: Vec<String>,
     console_left: Option<usize>,
+    #[cfg(feature = "test-zone")]
+    pub(crate) console_sink: Option<ConsoleSink>,
 }
 
 impl CallHostState {
@@ -238,6 +244,8 @@ impl CallHostState {
             counters,
             console_lines: Vec::new(),
             console_left: Some(CONSOLE_BYTES_PER_CALL - CONSOLE_TRUNCATED.len()),
+            #[cfg(feature = "test-zone")]
+            console_sink: None,
         }
     }
 
@@ -282,8 +290,15 @@ impl CallHostState {
         let line_bytes = level.len().max(3).saturating_add(msg_len).saturating_add(3);
         self.console_left = left.checked_sub(line_bytes);
         if self.console_left.is_none() {
-            self.console_lines.push(CONSOLE_TRUNCATED.into());
-            return;
+            return self.push_console_line(CONSOLE_TRUNCATED.into());
+        }
+        self.push_console_line(line);
+    }
+
+    fn push_console_line(&mut self, line: String) {
+        #[cfg(feature = "test-zone")]
+        if let Some(hear) = &self.console_sink {
+            hear(&line);
         }
         self.console_lines.push(line);
     }
@@ -298,7 +313,7 @@ impl CallHostState {
     /// `record_console` does for a line too long to keep.
     fn console_overflow(&mut self) {
         if self.console_left.take().is_some() {
-            self.console_lines.push(CONSOLE_TRUNCATED.into());
+            self.push_console_line(CONSOLE_TRUNCATED.into());
         }
     }
 }
@@ -574,10 +589,10 @@ fn make_subtle_digest_cb() -> CapCallback {
 pub(crate) fn prelude_callbacks(
     state: Rc<RefCell<CallHostState>>,
     grants: StatelessGrants,
-    fixed: impl Fn() -> Option<i64> + 'static,
+    system_clock: impl Fn() -> bool + 'static,
 ) -> [CapCallback; PRELUDE_CAP_COUNT] {
     let deny = || -> CapCallback { Box::new(|vm, _, _| Err(vm.make_type_error(RANDOM_DENIED))) };
-    let now = crate::clock::now(grants.clock, fixed, state.borrow().counters.clone());
+    let now = crate::clock::now(grants.clock, system_clock, state.borrow().counters.clone());
     let [values, uuid, digest] = if grants.crypto_random {
         [
             make_get_random_values_cb(state.clone()),

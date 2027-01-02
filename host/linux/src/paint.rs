@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "artwork")]
 pub(crate) mod artwork;
+mod caption;
 #[cfg(feature = "dialogs")]
 mod card;
 mod extent;
@@ -29,11 +30,13 @@ mod face;
 mod fields;
 mod fixed;
 mod inline;
+#[cfg(any(feature = "line-looks", feature = "desktop"))]
+mod lines;
 mod native;
 mod palette;
 pub use inline::{fill_inline, Run};
 #[cfg(any(feature = "line-looks", feature = "desktop"))]
-pub use palette::LineLook;
+pub use lines::{Around, LineLook, Lined, Underline};
 pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
@@ -54,6 +57,7 @@ pub(crate) use video::video_keys;
 #[cfg(feature = "desktop-video")]
 pub use video::VideoBox;
 mod words;
+use caption::caption;
 use face::{destination, face};
 #[cfg(feature = "native-fields")]
 pub use fields::{bullets, field_content};
@@ -77,7 +81,7 @@ use solid::{boxed, corners, has_own_box, solid};
 pub(crate) use words::field_value;
 #[cfg(test)]
 use words::wrapped_for_paint;
-pub use words::{button_symbol, label, named_apart, read_apart, single_caption};
+pub use words::{button_symbol, label, read_apart, single_caption};
 use words::{field_tail, lines, text_scale};
 
 /// The display's ground and ink, and the pair a disabled control is drawn in.
@@ -97,7 +101,10 @@ const FIELD_PAD: i32 = 3;
 
 pub(crate) fn text_action(kind: Kind, meta: Option<&TerminalNodeMeta>) -> bool {
     matches!(kind, Kind::Text | Kind::Box)
-        && meta.is_some_and(|m| m.has_press || cfg!(feature = "text-links") && m.href.is_some())
+        && meta.is_some_and(|m| {
+            let links = cfg!(any(feature = "text-links", feature = "desktop"));
+            m.has_press || links && m.href.is_some()
+        })
 }
 
 #[cfg(feature = "app-surfaces")]
@@ -133,7 +140,12 @@ impl Control {
 
     /// Whether pointer input at a point of the frame reaches this control.
     pub fn covers(&self, x: i32, y: i32) -> bool {
-        !self.pointer_ignored && self.rect.intersect(self.clip).contains(x, y)
+        !self.pointer_ignored && self.holds(x, y)
+    }
+
+    /// Whether its visible part holds a point of the frame.
+    pub(crate) fn holds(&self, x: i32, y: i32) -> bool {
+        self.rect.intersect(self.clip).contains(x, y)
     }
 }
 
@@ -277,7 +289,7 @@ pub struct Painted {
 struct RowRun {
     revision: u64,
     palette: Palette,
-    bitmap: bool,
+    target: RowTarget,
     rows: ScrollRows,
     /// The control list of an earlier frame, kept for its allocation.
     spare: Mutex<Vec<Control>>,
@@ -365,17 +377,26 @@ impl Painted {
     }
 }
 
-pub(crate) fn paint_static<const HARDWARE: bool>(
+/// A static page whose presenter keeps the controls of rows outside the clip.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_rows<const HARDWARE: bool>(
     view: &View<'_>,
     sampling: crate::frame::Sampling,
     navigation: &Navigation,
     palette: Palette,
     pixels: Vec<u32>,
+    native: &mut impl Native,
     quads: Option<&mut Vec<Quad>>,
     previous: Option<&Painted>,
 ) -> Painted {
-    let bitmap = quads.is_none();
-    let eligible = (HARDWARE || bitmap)
+    let target = if native.composes() {
+        RowTarget::Composed
+    } else if quads.is_none() {
+        RowTarget::Bitmap
+    } else {
+        RowTarget::Quads
+    };
+    let eligible = (HARDWARE || target != RowTarget::Quads)
         && view.pictures.is_empty()
         && view.menus.is_none_or(|m| m.layers().next().is_none())
         && view.focus.is_none()
@@ -386,14 +407,17 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     #[cfg(feature = "custom-sidebar")]
     let eligible =
         eligible && (view.sidebar_host.is_none() || view.companion.custom_sidebar().is_none());
+    #[cfg(feature = "places")]
+    let eligible = eligible && (target != RowTarget::Composed || !view.places);
+    let bounds = Rect::new(0, 0, view.size.0 as i32, view.size.1 as i32);
     let reuse = previous.filter(|old| {
         eligible
             && old.rows.as_ref().is_some_and(|run| {
                 run.revision == view.companion.revision
                     && run.palette == palette
-                    && run.bitmap == bitmap
+                    && run.target == target
             })
-            && (old.frame.width, old.frame.height) == view.size
+            && old.frame.bounds() == native.grid().rect(bounds)
             && old.scrollers.len() == 1
     });
     let mut painted = paint_with::<HARDWARE>(
@@ -403,7 +427,7 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         palette,
         None,
         pixels,
-        &mut |_, _, _| false,
+        native,
         quads,
         &|_| Effect::default(),
         #[cfg(feature = "motion-ends")]
@@ -433,13 +457,31 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         }) {
             return painted;
         }
+        // A compositor draws the text from the retained scene. A floating box can
+        // still cover another row or take input when its own row is offscreen.
+        if target == RowTarget::Composed {
+            #[cfg(feature = "toggles")]
+            if !painted.labels.is_empty() {
+                return painted;
+            }
+            if !navigation.fixed.is_empty()
+                || view.companion.nodes.values().any(|meta| {
+                    meta.sticky || meta.href.is_some() || meta.text_decoration_line != 0
+                })
+            {
+                return painted;
+            }
+        }
         let port = painted.scrollers[0].node;
-        let bounds = |n: &exact_scene::Node, _| extent::bounds(view, n);
-        painted.rows = ScrollRows::read(view.snapshot, port, bounds).map(|rows| {
+        let rows = match target {
+            RowTarget::Composed => ScrollRows::composed(view.snapshot, port),
+            _ => ScrollRows::read(view.snapshot, port, |node, _| extent::bounds(view, node)),
+        };
+        painted.rows = rows.map(|rows| {
             Arc::new(RowRun {
                 revision: view.companion.revision,
                 palette,
-                bitmap,
+                target,
                 rows,
                 spare: Mutex::default(),
             })
@@ -524,6 +566,9 @@ pub(crate) fn veil(view: &View<'_>, id: u32, own: Palette, blur: impl FnOnce(f32
 struct Inherited {
     sampling: crate::frame::Sampling,
     palette: Palette,
+    /// The palette of the whole scene.
+    #[cfg(feature = "line-looks")]
+    page: Palette,
     surface: Option<Surface>,
     moving: bool,
     #[cfg(feature = "poses")]
@@ -731,6 +776,12 @@ fn node<'scene, const HARDWARE: bool>(
     out.visited += 1;
     let record = item.node;
     let (change, fill) = sample(id);
+    #[cfg(feature = "motion-ends")]
+    let leaving = exits.iter().any(|l| l.parent == id);
+    #[cfg(not(feature = "motion-ends"))]
+    let leaving = false;
+    let contents = leaving || !item.children.is_empty() || record.flags & flag::SCROLLS != 0;
+    let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     #[cfg(feature = "poses")]
     let mut from = from;
     #[cfg(feature = "poses")]
@@ -743,7 +794,14 @@ fn node<'scene, const HARDWARE: bool>(
                 native.turn(&mut out.frame);
             }
         }
-        posed::open(pose, &record, &mut from, out, native)
+        // Children and focus marks can extend past the box. A sticky or displaced box
+        // can be painted somewhere other than the origin of its pose.
+        let leaf = kind == Kind::Box
+            && !contents
+            && view.focus != Some(id)
+            && (change.dx, change.dy) == (0, 0)
+            && !meta.is_some_and(|m| m.sticky);
+        posed::open(pose, &record, leaf, &mut from, out, native)
     });
     #[cfg(feature = "motion")]
     let blank = Paint::default();
@@ -769,7 +827,6 @@ fn node<'scene, const HARDWARE: bool>(
         _ => y,
     };
     let rect = Rect::snap(x, y, w, h);
-    let kind = Kind::of(record.kind).unwrap_or(Kind::Box);
     let flags = record.flags;
     let palette = from.palette.enter(view.companion, id);
     #[cfg(feature = "contrast")]
@@ -1100,7 +1157,7 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(feature = "drawn-elsewhere")]
     let hovers = hovers || native.hovers(id);
     #[cfg(feature = "pointing")]
-    if !ignored && (hovers || !out.hovers.is_empty()) {
+    if hovers || !ignored && !out.hovers.is_empty() {
         let mut hit = target();
         hit.cover_only = !hovers;
         // A pose can move a box over a listener when its layer closes.
@@ -1143,7 +1200,7 @@ fn node<'scene, const HARDWARE: bool>(
         let own = palette.window && flags & flag::FIELDBARE != 0;
         let field = (idle && (own || from.surface.is_some())).then(|| (palette, label_ink()));
         radii = face::<HARDWARE>(
-            view, out, id, kind, rect, from.clip, alpha, flags, field, palette, batch, native,
+            view, out, id, kind, rect, &from, alpha, flags, field, palette, batch, native,
         );
     } else if kind == Kind::Text && !delegated {
         let shapes = native.shapes();
@@ -1172,7 +1229,7 @@ fn node<'scene, const HARDWARE: bool>(
             composed = joined.is_some() || shapes && !item.children.is_empty();
             #[cfg(feature = "line-looks")]
             if let Some(text) = flat.filter(|_| shapes) {
-                let colours = (palette, faded(label_ink(), alpha));
+                let colours = (from.page, palette, faded(label_ink(), alpha), alpha);
                 joined = inline::inked(view, id, text, white_space, colours);
             }
             if let Some(text) = joined.as_ref().map(|p| p.text.as_str()).or(flat) {
@@ -1215,14 +1272,7 @@ fn node<'scene, const HARDWARE: bool>(
             }
         }
     }
-    #[cfg(feature = "motion-ends")]
-    let leaving = exits.iter().any(|l| l.parent == id);
-    #[cfg(not(feature = "motion-ends"))]
-    let leaving = false;
-    if !kind.drawn_by_role()
-        && !composed
-        && (leaving || !item.children.is_empty() || record.flags & flag::SCROLLS != 0)
-    {
+    if !kind.drawn_by_role() && !composed && contents {
         let mut below = Inherited {
             palette,
             moving,
@@ -1438,56 +1488,6 @@ fn shows(paint: &Paint) -> bool {
     paint.background_light & 255 != 0
         || paint.background_dark & 255 != 0
         || [paint.top, paint.right, paint.bottom, paint.left] != [0.; 4]
-}
-
-fn caption<const HARDWARE: bool>(
-    frame: &mut Frame,
-    batch: &mut Option<&mut Vec<Quad>>,
-    line: &str,
-    (x, y): (i32, i32),
-    scale: u32,
-    clip: Clip,
-    rgba: u32,
-) {
-    if let Some(quads) = batch.as_mut().filter(|_| HARDWARE) {
-        let start = quads.len();
-        if clip.round.is_none()
-            && rgba & 255 == 255
-            && scale <= MAX_EDGE as u32 / font::LINE.max(u16::BITS)
-        {
-            let (w, h) = (u16::BITS * scale, font::LINE * scale);
-            let mut cell = Rect::new(x, y, w as i32, h as i32);
-            if clip.rect.is_empty() || y >= clip.rect.y + clip.rect.h || y + cell.h <= clip.rect.y {
-                return;
-            }
-            for ch in line.chars().filter(|&ch| !font::invisible(ch)) {
-                if cell.x >= clip.rect.x + clip.rect.w {
-                    break;
-                }
-                let index = font::glyph_index(ch);
-                let seen = cell.intersect(clip.rect);
-                if !seen.is_empty() && ch != ' ' {
-                    if quads.len() >= MAX_QUADS || index > u8::MAX as usize {
-                        // Replay earlier lines exactly once, then paint this whole line.
-                        quads.truncate(start);
-                        flush::<HARDWARE>(frame, batch);
-                        return frame.text(line, x, y, scale, clip, rgba);
-                    }
-                    quads.push(Quad {
-                        rect: cell,
-                        clip: seen,
-                        rgba,
-                        radius: 0,
-                        glyph: Some(index as u8),
-                    });
-                }
-                cell.x += i32::from(font::GLYPHS[index].0) * scale as i32;
-            }
-            return;
-        }
-        flush::<HARDWARE>(frame, batch);
-    }
-    frame.text(line, x, y, scale, clip, rgba);
 }
 
 #[cfg(test)]

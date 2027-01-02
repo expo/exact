@@ -61,7 +61,7 @@ pub(super) fn manifest_id(
     let declared = exact_apple_stamp::plist::declared_bundle_id(manifest);
     let id = match (action, declared) {
         (_, Some(id)) if action.uses_app_id() => id,
-        (BuildAction::SignPath { .. }, None) => {
+        (BuildAction::SignPath { .. } | BuildAction::LinkPhone { .. }, None) => {
             return Err(Failure::check(
                 "Set app.id to sign the app and its extensions.",
             ));
@@ -103,12 +103,13 @@ pub(super) fn identifier(
     id
 }
 
-pub(super) fn add_launch_sources(
+pub(super) fn launch_sources(
     sources: &mut Vec<PathBuf>,
     out: &Path,
     options: Options,
     launch_marks: bool,
-    audit_launch: Option<&Path>,
+    hooks: &swift_hooks::SwiftHooks,
+    action: &BuildAction<'_>,
 ) -> Result<()> {
     if options.reference {
         let hooks = swift_hooks::launch_hooks(false, false, false, false, options.simulator)
@@ -119,9 +120,11 @@ pub(super) fn add_launch_sources(
     if launch_marks {
         sources.push(root().join("apple/development/LaunchObservation.swift"));
     }
-    if let Some(audit) = audit_launch {
-        reject_if!(!launch_marks =>
-            "a launch audit requires a development app with transport");
+    if let BuildAction::LinkWithLaunchAudit(audit) = action {
+        // A collection simulator observes the mount through its scene delegate.
+        let scene_audit = hooks.local_collection && options.simulator;
+        reject_if!(!launch_marks && !scene_audit =>
+            "a launch audit requires a development app with transport or a collection simulator");
         sources.push(audit.to_path_buf());
     }
     Ok(())
@@ -685,6 +688,11 @@ pub(super) fn record_product(
     staged: &extensions::Staged,
 ) -> Result<Product> {
     let record = bundle.with_file_name("product.json");
+    // A staged bundle is published after this record, so `out` can still hold the last build.
+    let nested_code = match device {
+        Some(_) => exact_apple_stamp::stamp::nested_code(&bundle).map_err(|e| e.message)?,
+        None => Vec::new(),
+    };
     let mut product = measure_product(out, bundle, executable, identifier)?;
     product.bundle = out.join(product.bundle.file_name().ok_or("missing bundle name")?);
     product.executable = product.bundle.join(
@@ -703,8 +711,6 @@ pub(super) fn record_product(
         receipt["extension_products"] = serde_json::to_value(staged)?;
     }
     if let Some((entitlements, manifest, share_reads_secrets)) = device {
-        let nested_code =
-            exact_apple_stamp::stamp::nested_code(&product.bundle).map_err(|e| e.message)?;
         fs::write(out.join("entitlements.plist"), entitlements.plist(false))?;
         let extensions = signing_inputs(
             &product.bundle,

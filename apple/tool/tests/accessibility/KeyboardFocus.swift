@@ -1,30 +1,8 @@
 import UIKit
 
-private final class RightArrow: UIKey {
-  override var keyCode: UIKeyboardHIDUsage { .keyboardRightArrow }
-  override var characters: String { UIKeyCommand.inputRightArrow }
-  override var charactersIgnoringModifiers: String { characters }
-  override var modifierFlags: UIKeyModifierFlags { [] }
-}
-
-private final class Letter: UIKey {
-  var text = ""
-  override var characters: String { text }
-  override var charactersIgnoringModifiers: String { text }
-  override var modifierFlags: UIKeyModifierFlags { [] }
-}
-
-private final class GridPress: UIPress {
-  var letter: Letter?
-  var origin: UIResponder?
-  override var phase: UIPress.Phase { .began }
-  override var key: UIKey? { letter ?? RightArrow() }
-  override var responder: UIResponder? { origin }
-}
-
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
-    if step == 34 {
+    if step == 44 {
       guard let titles = MainActor.assumeIsolated({ OpenMenu.of(host)?.items.map(\.title) })
       else { return poll() }
       if titles != ["Add"] { failures.append("Expected the Add menu") }
@@ -96,13 +74,27 @@ extension AccessibilityChecks {
       send(input, flags)
       expect(target)
     }
-    func typeLetter(_ letter: String, _ target: String) {
+    func typeLetter(_ letter: String, _ target: String? = nil) {
       let input = GridPress()
       input.letter = Letter()
       input.letter?.text = letter
       input.origin = system.focusedItem as? UIResponder
       input.origin?.pressesBegan([input], with: nil)
-      expect(target)
+      if let target { expect(target) }
+    }
+    func page(_ input: String, _ code: UIKeyboardHIDUsage) {
+      guard let keys = window as? KeyWindow,
+        let screen = window.rootViewController as? ScreenController
+      else { return finish() }
+      let press = GridPress()
+      press.letter = Letter()
+      press.letter?.text = input
+      press.letter?.code = code
+      press.origin = system.focusedItem as? UIResponder
+      waitingFor = scene.header.revision
+      keys.sendPresses([press], on: screen) { send(input) }
+      step += 1
+      poll()
     }
     func expectLeft(_ left: String, of right: String) {
       guard let a = control(left), let b = control(right),
@@ -174,18 +166,7 @@ extension AccessibilityChecks {
     switch step {
     case 0:
       guard control("Underline") != nil else { return poll() }
-      // Simulate keyboard focus already in use on a headless iPad without a preceding Tab.
-      if #available(iOS 18, *) {
-        let mode: @convention(block) (UIView) -> Int = { _ in
-          UIFocusItemDeferralMode.never.rawValue
-        }
-        let implementation = imp_implementationWithBlock(mode)
-        for case let view as UIControl in host.views.values {
-          class_addMethod(
-            type(of: view), NSSelectorFromString("focusItemDeferralMode"),
-            implementation, "q@:")
-        }
-      }
+      enableKeyboardFocus(host)
       // The delegate may first report the end of an already active edit.
       if let field = control("Search") as? TextInputView {
         host.textInputFocus(field, focused: false)
@@ -682,8 +663,75 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputLeftArrow, "Middle")
       move(UIKeyCommand.inputRightArrow, "East")
       press("East")
-    default:
+    case 33:
       expect("West")
+      guard focus("Item 0"), control("Zoom") == nil else {
+        failures.append("Missing first row or mounted the whole tree")
+        return finish()
+      }
+      page(UIKeyCommand.inputPageDown, .keyboardPageDown)
+    case 34:
+      guard let down = scene.all.map({ scene.text($0) }).first(where: { $0.hasPrefix("PageDown") })
+      else { return poll() }
+      expect("Item 2")
+      if down != "PageDownfile-2" { failures.append("Page Down heard \(down)") }
+      page(UIKeyCommand.inputPageUp, .keyboardPageUp)
+    case 35:
+      guard let up = scene.all.map({ scene.text($0) }).first(where: { $0.hasPrefix("PageUp") })
+      else { return poll() }
+      expect("Item 0")
+      if up != "PageUpfile-0" { failures.append("Page Up heard \(up)") }
+      send(UIKeyCommand.inputEnd)
+      step += 1
+      poll()
+    case 36:
+      guard control("Item 998") != nil else { return poll() }
+      expect("Item 998")
+      paint("Item 998", [0, 255, 0])
+      send(UIKeyCommand.inputUpArrow)
+      step += 1
+      poll()
+    case 37:
+      guard control("Zebra") != nil else { return poll() }
+      expect("Zebra")
+      send(UIKeyCommand.inputDownArrow)
+      step += 1
+      poll()
+    case 38:
+      guard control("Item 998") != nil else { return poll() }
+      expect("Item 998")
+      send(UIKeyCommand.inputHome)
+      step += 1
+      poll()
+    case 39:
+      guard control("Item 0") != nil else { return poll() }
+      expect("Item 0")
+      typeLetter("z")
+      step += 1
+      poll()
+    case 40:
+      guard control("Zoom") != nil else { return poll() }
+      expect("Zoom")
+      paint("Zoom", [0, 255, 0])
+      typeLetter("e")
+      step += 1
+      poll()
+    case 41:
+      guard system.focusedItem === control("Zebra") else { return poll() }
+      expect("Zebra")
+      if scene.all.contains(where: { scene.text($0) == "File 402" }) {
+        failures.append("Focus selected Zebra")
+      }
+      press("Zebra", key: " ")
+    case 42:
+      guard scene.all.contains(where: { scene.text($0) == "File 402" }) else { return poll() }
+      guard focus("Move 0") else {
+        failures.append("Could not focus the controlled menu item")
+        return finish()
+      }
+      press("Keep")
+    default:
+      expect("Move 1")
       if control("Child")?.focusGroupIdentifier?.hasPrefix("exact.") != true
         || !individualStop("Tea")
       {

@@ -18,7 +18,7 @@ use exact_engine_api::{
     Acknowledgement, Engine, Event, FieldAction, ScrollMotion, ShownIdentity, ShownInputs, Verdict,
 };
 use exact_engine_origin::{Collecting, CollectionCapability, CollectionLinks, Origin};
-use exact_origin_start::{CloseProgress, Collection, ProductLinks, Progress, Started};
+use exact_origin_start::{Collection, ProductLinks, Progress, Started};
 use exact_origin_state::{
     time::{launching_with, WallPoll},
     Draws,
@@ -30,11 +30,21 @@ use exact_store_file_host::{collection_partition, NativeDirectory};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+mod close;
 #[cfg(feature = "commands")]
 pub(super) mod links;
+mod local;
 #[cfg(feature = "popover-commands")]
 mod popovers;
+mod scrolls;
+#[cfg(feature = "collection-windows")]
+pub(super) mod several;
 pub(super) mod startup;
+#[cfg(feature = "collection-windows")]
+use close::closed;
+pub(super) use close::drain;
+pub(super) use local::open_collecting;
+use local::Local;
 
 /// The program of a collection beside compiled code calls this, whatever else the build links.
 #[cfg(feature = "app-code")]
@@ -78,16 +88,21 @@ pub fn run_product<const MOTION: bool>(commands: bool) -> Result<(), String> {
 }
 
 #[cfg(feature = "script")]
-pub fn run_script_product<S: crate::worker::Requests + Default>() -> Result<(), String> {
-    let provider = match S::HTTP {
-        true => api::Provider::OriginScriptHttp,
-        false => api::Provider::OriginScript,
+pub fn run_script_product<const MOTION: bool, S: crate::worker::Requests + Default>(
+) -> Result<(), String> {
+    let window = match S::HTTP {
+        true => api::MotionWindow::OriginScriptHttp,
+        false => api::MotionWindow::OriginScript,
     };
-    let read = |bytes: &[u8]| match S::HTTP {
-        true => admitted(api::origin::decode_sending(bytes)?, provider),
-        false => decode(bytes, provider),
+    let provider = window.presenter(MOTION);
+    let read = |bytes: &[u8]| {
+        let opened = match S::HTTP {
+            true => api::origin::decode_sending::<MOTION>(bytes)?,
+            false => api::origin::decode_script::<MOTION>(bytes)?,
+        };
+        admitted(opened, provider)
     };
-    run_presenter::<false>(provider, true, read, script::connect::<S>)
+    run_presenter::<MOTION>(provider, true, read, script::connect::<S>)
 }
 
 pub(super) fn run_presenter<const MOTION: bool>(
@@ -95,7 +110,7 @@ pub(super) fn run_presenter<const MOTION: bool>(
     commands: bool,
     read: impl Fn(&[u8]) -> Result<Opened, String> + Sync,
     #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
-    connect: impl FnOnce(&mut api::App) -> Option<script::Connect>,
+    connect: impl FnOnce(&mut api::App) -> Option<script::Connections>,
 ) -> Result<(), String> {
     let Some((bundle, dev, entry)) = package_for::<MOTION>(provider)? else {
         return Ok(());
@@ -119,13 +134,51 @@ pub(super) fn run_presenter<const MOTION: bool>(
     let Some(entry) = entry.first(plan.plan(), dev)? else {
         return Ok(());
     };
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+    let calls = connect(&mut app);
+    present::<MOTION>(
+        app,
+        plan,
+        entry,
+        dev,
+        commands,
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+        calls,
+    )
+}
+
+/// The windows of an opened app.
+pub(super) fn present<const MOTION: bool>(
+    app: api::App,
+    plan: exact_plan::collection::CollectionPlan,
+    entry: LaunchUrl,
+    dev: bool,
+    commands: bool,
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))] calls: Option<
+        script::Connections,
+    >,
+) -> Result<(), String> {
     let catalogue = vector::decode(&app)?;
+    #[cfg(feature = "collection-windows")]
+    if api::opens_windows(plan.plan()) {
+        return several::run::<MOTION>(
+            data_dir(&app)?,
+            app,
+            plan.plan(),
+            catalogue,
+            entry,
+            dev,
+            #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+            |_, _| calls.as_ref().map(|open| open.again()),
+        );
+    }
     let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
     #[cfg(feature = "wayland-desktop")]
-    if !commands && provider == api::Provider::Origin && direct::forced() {
+    if !commands && app.provider(plan.plan()) == api::Provider::Origin && direct::forced() {
         options.prepare_direct(plan.plan(), &app.id);
     }
     options.entry = entry;
+    options = options.returning(plan.plan(), || data_dir(&app));
     options.hint_delays = app.hint_delays;
     if MOTION {
         options.play(plan.plan());
@@ -135,7 +188,7 @@ pub(super) fn run_presenter<const MOTION: bool>(
         options.surfaces = surface::App::new(&app);
     }
     #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
-    let calls = connect(&mut app);
+    let calls = calls.map(|open| open as script::Connect);
     window(app.name.clone(), options, move |font, channels| {
         run::<MOTION>(
             data_dir(&app)?,
@@ -155,15 +208,13 @@ type Opened = (api::App, exact_plan::collection::CollectionPlan);
 
 pub(super) fn decode(bytes: &[u8], provider: api::Provider) -> Result<Opened, String> {
     let opened = match provider {
-        #[cfg(feature = "script")]
-        api::Provider::OriginScript => api::origin::decode_script(bytes)?,
         api::Provider::MotionWindow(_) => api::origin::decode_moving(bytes)?,
         _ => api::origin::decode(bytes)?,
     };
     admitted(opened, provider)
 }
 
-fn admitted((app, plan): Opened, provider: api::Provider) -> Result<Opened, String> {
+pub(super) fn admitted((app, plan): Opened, provider: api::Provider) -> Result<Opened, String> {
     if app.provider(plan.plan()) != provider {
         return Err("wrong Linux collection presenter".into());
     }
@@ -171,70 +222,6 @@ fn admitted((app, plan): Opened, provider: api::Provider) -> Result<Opened, Stri
 }
 
 const LIMIT: Duration = Duration::from_secs(10);
-struct Local(Collecting);
-impl Collection for Local {
-    type Capability = CollectionCapability;
-    fn opening(&mut self) -> Option<CollectionWork<CollectionCapability>> {
-        self.0.opening()
-    }
-    fn take_collection_work(&mut self) -> Vec<CollectionWork<CollectionCapability>> {
-        self.0.take_collection_work()
-    }
-    fn deliver_collection(
-        &mut self,
-        capability: &CollectionCapability,
-        reply: CollectionReply,
-    ) -> Verdict {
-        self.0.deliver_collection(capability, reply)
-    }
-    fn close_served(&mut self) {
-        self.0.close_served()
-    }
-    fn unsaved(&self) -> usize {
-        self.0.unsaved()
-    }
-    fn unconfirmed(&self) -> usize {
-        self.0.unconfirmed()
-    }
-    fn rollbacks_owed(&self) -> usize {
-        self.0.rollbacks_owed()
-    }
-    fn unstored_replies(&self) -> usize {
-        self.0.unstored_replies()
-    }
-    fn unshown_refusals(&self) -> usize {
-        self.0.unshown_refusals()
-    }
-}
-
-pub(super) fn open_collecting(
-    selection: exact_engine_origin::SelectedCollection,
-    font: &text::Font,
-    size: (u32, u32),
-    links: exact_core_plan::Links,
-    launch: exact_origin_start::Launched,
-    #[cfg(test)] inspect: impl FnOnce(&text::Measurer),
-) -> Result<Collecting, String> {
-    let measure = font.for_plan(selection.plan().plan());
-    #[cfg(test)]
-    inspect(&measure);
-    let mut engine = Collecting::from_styled_selection(
-        selection,
-        1,
-        Box::new(measure),
-        viewport(size),
-        links,
-        Origin {
-            app_id: launch.app_id,
-            epoch: launch.epoch,
-            draws: Draws::Live(Box::new(draw)),
-        },
-    )?;
-    engine.engine_mut().deliver_list_seeks();
-    #[cfg(feature = "uniform")]
-    uniform::measure(engine.engine_mut());
-    Ok(engine)
-}
 
 pub(super) fn draw() -> [u8; 16] {
     let mut bytes = [0; 16];
@@ -254,13 +241,13 @@ pub(super) fn clock(engine: &mut Collecting, start: Instant) -> Result<bool, Str
 /// No controls are mounted yet. The desktop can report preferences before the first size.
 pub(super) fn first_size(
     events: &Receiver<Action>,
-    seen: &mut appearance::Seen,
+    mut hear: impl FnMut(&Action),
 ) -> Result<Option<(u32, u32)>, String> {
     loop {
         match events.recv() {
             Ok(Action::Size(w, h)) => return worker::dimensions(w, h).map(Some),
             Ok(Action::End) | Err(_) => return Ok(None),
-            Ok(action) => seen.hear(&action),
+            Ok(action) => hear(&action),
         }
     }
 }
@@ -277,7 +264,7 @@ pub(super) fn run<const MOTION: bool>(
         script::Connect,
     >,
 ) -> Result<(), String> {
-    let Some(size) = first_size(&channels.events, &mut channels.seen)? else {
+    let Some(size) = first_size(&channels.events, |action| channels.seen.hear(action))? else {
         return Ok(());
     };
     channels.follow_turns(envelope.plan());
@@ -293,6 +280,9 @@ pub(super) fn run<const MOTION: bool>(
         .transpose()?;
     let size = startup.size;
     channels.seen = startup.seen;
+    // This build has one kind of window, whichever thread has its store.
+    #[cfg(feature = "collection-windows")]
+    let session = session.with_door(several::Way::Writer);
     serve::<MOTION, _>(
         session,
         size,
@@ -330,6 +320,9 @@ fn serve<const MOTION: bool, D: Store>(
         view: Display::showing(!catalogue.is_empty() || !images.empty()),
     };
     host.settle()?;
+    // A sibling can send this window to another page before it shows one.
+    #[cfg(feature = "collection-windows")]
+    let mut asked = None;
     // The engine refuses a write until its first read is answered, so no control shows before.
     while host.awaits_records() {
         let action = channels.events.recv().unwrap_or(Action::End);
@@ -341,6 +334,19 @@ fn serve<const MOTION: bool, D: Store>(
             );
         }
         channels.seen.hear(&action);
+        #[cfg(feature = "collection-windows")]
+        if matches!(action, Action::Open(..)) {
+            asked = Some(action);
+            continue;
+        }
+        host.input(action)?;
+    }
+    #[cfg(feature = "collection-windows")]
+    if let Some(action) = asked {
+        // That page goes before what the window had.
+        if let Some(record) = &mut channels.record {
+            record.take();
+        }
         host.input(action)?;
     }
     host.follow_hours(channels.seen.system.hours)?;
@@ -438,8 +444,19 @@ struct Device<D> {
 }
 
 impl<D: Store> Backend for Device<D> {
+    fn reopen(&mut self, record: &[u8]) -> Result<(), String> {
+        self.view.reopen(&mut self.session.engine.0, record);
+        self.settle()
+    }
+
     fn surface(&self) -> Surface<'_> {
         self.view.surface(&self.session.engine.0, self.size)
+    }
+
+    #[cfg(feature = "collection-windows")]
+    fn report(&mut self, port: &mut super::windows::Port) {
+        let engine = self.session.engine.0.engine_mut();
+        port.report(engine.url(), engine.take_window_intents());
     }
 
     fn provider(&self) -> &impl Http {
@@ -467,6 +484,13 @@ impl<D: Store> Backend for Device<D> {
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.view.messages)
+    }
+    #[cfg(feature = "surface-models")]
+    fn models(&mut self, turn: &mut super::backend::ModelTurn) -> Result<(), String> {
+        match turn(self.session.engine.0.engine_mut())? {
+            true => self.settle(),
+            false => Ok(()),
+        }
     }
     #[cfg(feature = "videos")]
     fn take_seeks(&mut self) -> Vec<(u32, f64)> {
@@ -555,6 +579,12 @@ impl<D: Store> Backend for Device<D> {
     fn input(&mut self, action: Action) -> Result<(), String> {
         #[cfg(feature = "providers")]
         let press = action.presses();
+        #[cfg(feature = "collection-windows")]
+        if let Action::Open(_, url) = &action {
+            let engine = &mut self.session.engine.0;
+            engine.open(url).map_err(|e| format!("{e:?}"))?;
+            return self.settle();
+        }
         self.view
             .input(&mut self.session.engine.0, &mut self.size, action)?;
         #[cfg(feature = "providers")]
@@ -657,35 +687,6 @@ fn turn(session: &mut Started<Local, impl Store>) {
     session.post_released();
 }
 
-pub(super) fn drain<
-    E: Collection,
-    D: exact_origin_start::Door<E::Capability> + exact_origin_start::AsyncClose,
->(
-    mut closing: exact_origin_start::Closing<E, D>,
-    events: &Receiver<Action>,
-) -> Result<(), String> {
-    let deadline = Instant::now() + LIMIT;
-    loop {
-        closing = match closing.pump() {
-            CloseProgress::Closing(next) => next,
-            CloseProgress::Closed(outcome) => {
-                if outcome.unsaved > 0 || outcome.unconfirmed > 0 {
-                    return Err(format!("Some edits may be missing ({} unsaved, {} unconfirmed). Reopen the app and check your changes.",outcome.unsaved,outcome.unconfirmed));
-                }
-                return if outcome.store_close.is_some() {
-                    Err("Could not close the collection. Reopen the app to recover it.".into())
-                } else {
-                    Ok(())
-                };
-            }
-        };
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() || events.recv_timeout(remaining).is_err() {
-            return Err("Closing timed out. Reopen the app and check your changes.".into());
-        }
-    }
-}
-
 /// Whether the shown input for `node` was accepted in a turn since `from`.
 #[cfg(feature = "context-menus")]
 fn accepted(engine: &Collecting, node: u32, from: u64) -> bool {
@@ -702,11 +703,6 @@ fn accepted(engine: &Collecting, node: u32, from: u64) -> bool {
         };
         turn.verdict == Verdict::Accepted && *at == node
     })
-}
-
-/// Whether a command scrolls a list to the row with a key.
-fn keyed(name: &str, args: &[Value]) -> bool {
-    name == "scrollIntoView" && args.len() == 7
 }
 
 impl Display {
@@ -762,22 +758,36 @@ impl Display {
         }
     }
 
+    /// The engine publishes its next page once the last one that the view took is over.
+    fn acknowledge(&mut self, engine: &mut Collecting) -> Option<Acknowledgement> {
+        let shown = Acknowledgement {
+            session: self.scene.header.session,
+            generation: self.scene.header.generation,
+            revision: self.revision.take()?,
+        };
+        engine.acknowledge(shown);
+        Some(shown)
+    }
+
+    /// Put what `record` has in the page before a frame shows it. The caller settles after it.
+    pub(super) fn reopen(&mut self, engine: &mut Collecting, record: &[u8]) {
+        self.acknowledge(engine);
+        let before = engine.next_turn_index();
+        if let Err(why) = engine.engine_mut().restore_nav_snapshot(record) {
+            crate::returns::refused(&why);
+        }
+        engine.settle(before);
+    }
+
     pub(super) fn present(&mut self, engine: &mut Collecting, painted: Painted) {
         self.presented = Some(painted);
         self.held = false;
-        if let Some(revision) = self.revision.take() {
-            let shown = Acknowledgement {
-                session: self.scene.header.session,
-                generation: self.scene.header.generation,
-                revision,
-            };
-            engine.acknowledge(shown);
-            // A command on something that this scene was the first to show.
-            #[cfg(feature = "commands")]
-            {
-                let commands = engine.take_host_commands(Some(shown));
-                self.obey(engine.engine(), commands);
-            }
+        let _shown = self.acknowledge(engine);
+        // A command on something that this scene was the first to show.
+        #[cfg(feature = "commands")]
+        if let Some(shown) = _shown {
+            let commands = engine.take_host_commands(Some(shown));
+            self.obey(engine.engine(), commands);
         }
     }
     /// Read the status items of the applied revision.
@@ -849,37 +859,12 @@ impl Display {
         }
     }
 
-    /// Hand the scroll commands of the last turns to the window, which owns the offsets.
-    fn scroll(
-        &mut self,
-        engine: &exact_core_engine::CoreEngine,
-        commands: Vec<(String, Vec<Value>)>,
-    ) {
-        let inert = |node| {
-            self.nav.covered(&self.scene, node)
-                || self.nav.inert(&self.scene, &self.companion, node)
-                || self.menus.hidden(&self.scene, &self.companion, node)
-        };
-        for (name, args) in commands {
-            let aim = if keyed(&name, &args) {
-                reveal::row_aim(engine, &args).map(|(list, aim)| (list, Aimed::ScrollWithin(aim)))
-            } else if name == "scrollIntoView" {
-                let id = args.first().and_then(Value::as_str);
-                let node = id.and_then(|id| reveal::named(&self.companion, id, inert));
-                node.map(|node| (node, Aimed::Reveal(Align::read(&args[1..]))))
-            } else {
-                reveal::scroll_by(&args).and_then(|(id, delta)| {
-                    let (companion, scene) = (&self.companion, &self.scene);
-                    let node = reveal::scroller_in_front(engine, companion, scene, &id, inert)?;
-                    Some((node, Aimed::ScrollBy(delta)))
-                })
-            };
-            self.dirty |= aim.is_some();
-            self.aim.extend(aim);
-        }
-    }
-
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
+        // No display of this host has a motion sensor.
+        #[cfg(feature = "motion-answer")]
+        while engine.engine().motion_target().is_some() {
+            engine.engine_mut().answer_motion(Some(false));
+        }
         #[cfg(feature = "sounds")]
         {
             let now = engine.engine().now_ms();
@@ -900,7 +885,10 @@ impl Display {
             }
             let scrolls = engine.take_scroll_commands();
             // Mounted now, a row is in the revision that the scrolls after it read.
-            for (_, args) in scrolls.iter().filter(|(name, args)| keyed(name, args)) {
+            for (_, args) in scrolls
+                .iter()
+                .filter(|(name, args)| scrolls::keyed(name, args))
+            {
                 engine.engine_mut().mount_list_row(args);
             }
             if let Some((delta, companion)) =
@@ -1190,12 +1178,37 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
+            Action::Choice(target, text, typing, found) => {
+                let core = engine.engine_mut();
+                let node = groups::seek(core, target, &text, typing);
+                groups::tell(found, node, target.node);
+                if let Some(node) = node {
+                    self.aim.extend(groups::destination(core, node));
+                    self.dirty = true;
+                }
+                return Ok(());
+            }
             Action::Hint(opener) => {
                 self.menus.hint = opener.and_then(|t| {
                     self.companion
                         .hint_binding(&self.scene, t.node, |n| self.nav.covered(&self.scene, n))
                         .map(Box::new)
                 });
+                self.dirty = true;
+                return Ok(());
+            }
+            Action::Reach(owner, focused, stops, reach, found) => {
+                let core = engine.engine_mut();
+                let item = core.reach_item(owner.node, focused, &stops, &reach);
+                groups::tell(found, item.map(|(item, _)| item), focused);
+                self.dirty |= item.is_some();
+                let aims = item.map(|(item, _)| reveal::item_aims(item));
+                self.aim.extend(aims.into_iter().flatten());
+                return Ok(());
+            }
+            Action::Enter(owner, back) => {
+                let aims = reveal::entry_aims(engine.engine_mut(), owner.node, back);
+                self.aim.extend(aims);
                 self.dirty = true;
                 return Ok(());
             }
@@ -1257,7 +1270,7 @@ impl Display {
                     .companion
                     .nodes
                     .get(&t.node)
-                    .is_some_and(|m| m.has_hover && !m.pointer_ignored) =>
+                    .is_some_and(|m| m.has_hover) =>
             {
                 return self.field(engine, t, FieldAction::Hover(bounds, mouse));
             }

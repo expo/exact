@@ -1,4 +1,13 @@
 use super::*;
+
+pub(super) fn check_ios_update(
+    prior: Option<&exact_plan::Plan>,
+    plan: &exact_plan::Plan,
+    manifest: &exact_delivery::BundleManifest,
+) -> std::result::Result<(), String> {
+    check_prepared_ios_update(prior, plan, manifest, &|_| Ok(Vec::new()))
+}
+
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
 #[test]
@@ -192,10 +201,37 @@ component App:
     button "Check" press=check
 "#,
     ));
+    let panel = compile(&format!(
+        r#"use presentTranslation from "{PACKAGE_ID}"
+component App:
+  mutation shown as shape bool
+  action anchored:
+    send shown = presentTranslation(text="Bonjour", element="sentence")
+  action unanchored:
+    send shown = presentTranslation(text="Bonjour")
+  view:
+    column:
+      text "Bonjour" id="sentence"
+      button "Translate here" press=anchored
+      button "Translate" press=unanchored
+"#,
+    ));
     let full = compile(&fs::read_to_string(reader.join("app.contract")).unwrap());
     let candidate = check_signed_update(app, &status, &full);
     let subset =
         native_views::local::inspect(app, &status, exact_module_schema::Target::Ios).unwrap();
+    let inspect_panel =
+        || native_views::local::inspect(app, &panel, exact_module_schema::Target::Ios);
+    assert!(inspect_panel().is_err());
+    let manifest = app.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["host"]["ios"]["minimumOS"] = "17.4".into();
+    fs::write(manifest, json.to_string()).unwrap();
+    let panel = inspect_panel().unwrap();
+    assert_eq!(panel.surface.entries.len(), 1);
+    assert!(candidate.check(&panel).unwrap_err().contains(PACKAGE_ID));
+    assert!(panel.check(&subset).unwrap_err().contains(PACKAGE_ID));
     let entries = &subset.surface.entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries.first().unwrap().symbol_name, "translationStatus");
@@ -612,6 +648,7 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
         b"envelope",
         None,
         None,
+        None,
     )
     .unwrap();
     let assets: BTreeMap<String, exact_delivery::Blob> =
@@ -625,66 +662,12 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
     assert_eq!(assets["vectors.bin"], blob(b"shapes"));
 
     let mut args = vec!["libexact_apple_session.a".to_string()];
-    link(&mut args, false, true, false).unwrap();
+    link(&mut args, None, true, false).unwrap();
     assert_eq!(
         args,
         ["libexact_apple_session.a"],
         "no delivery, no link unit"
     );
-}
-
-#[test]
-fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
-    use core_product::{Own, Selected};
-    let plan =
-        contract::compile("component App:\n  state n = 1\n  view:\n    text \"Count\" padding-top=\"env(safe-area-inset-top)\"\n").unwrap();
-    let mut linked = Selected::of(&BuildAction::LinkOwn(Own::Core));
-    linked
-        .register(
-            &plan,
-            None,
-            false,
-            false,
-            false,
-            false,
-            &mut String::new(),
-            &mut String::new(),
-        )
-        .unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let bundle = dir.path().join("App.app");
-    fs::create_dir(&bundle).unwrap();
-    let executable = bundle.join("App");
-    fs::write(&executable, b"release").unwrap();
-    let product = Product {
-        bundle,
-        executable,
-        identifier: "app".into(),
-        executable_bytes: 7,
-        bundle_bytes: 7,
-        ledger: BTreeMap::new(),
-    };
-    let path = dir.path().join(EXPRESSION_RECORD);
-    fs::hard_link(&product.executable, &path).unwrap();
-    record_links(&product, Some(b"bootstrap"), linked.delivery.as_ref()).unwrap();
-    let record: BuildRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert!(!record.links.bodies.is_empty());
-    assert!(!record.links.styles.is_empty());
-    record
-        .each_missing_style(&plan, |name, _| panic!("missing {name}"))
-        .unwrap();
-    assert_eq!(
-        record.executable_sha256,
-        format!("{:x}", Sha256::digest(b"release"))
-    );
-    assert_eq!(
-        record.bootstrap_sha256.unwrap(),
-        format!("{:x}", Sha256::digest(b"bootstrap"))
-    );
-    assert_eq!(fs::read(&product.executable).unwrap(), b"release");
-    assert!(!product.bundle.join(EXPRESSION_RECORD).exists());
-    record_links(&product, None, None).unwrap();
-    assert!(!path.exists());
 }
 
 #[test]
@@ -1421,7 +1404,7 @@ fn a_release_brings_every_file_that_a_plan_points_into() {
     let mut delivered = std::collections::BTreeSet::new();
     for plan in ["hello.plan", "origin.plan", "plan.bin"] {
         let (ibc, exls) = (Some(&b"code"[..]), Some(&b"requests"[..]));
-        record(bundle.path(), Some(b"{}"), plan, b"plan", ibc, exls).unwrap();
+        record(bundle.path(), Some(b"{}"), plan, b"plan", ibc, exls, None).unwrap();
         let assets = fs::read(bundle.path().join("delivery-assets.json")).unwrap();
         let assets: BTreeMap<String, exact_delivery::Blob> =
             serde_json::from_slice(&assets).unwrap();

@@ -143,7 +143,7 @@ The web, Android and Linux draw the header in the page as you wrote it. Before a
 
 On these hosts the `header` is an ordinary box, so its title and buttons stand under each other until you lay them out. Write `display="flex" align-items="center"` on the `header` and `flex=1` on the title to put them in one row, as this app does. To keep a subtitle under the title, put both in a `column` with `flex=1`. With `viewport-fit="cover"` on the root, give the `header` `padding-top="var(--exact-safe-area-inset-top)"` to keep it clear of the status bar. On a screen that does not scroll, put this padding [on the route](pitfalls.md#a-safe-area-inset-is-zero-inside-a-route) instead, so that the content also starts below the bar on iOS.
 
-- On iOS, tapping the selected segment in the title runs that tab’s `press` again. Check whether the tab is already selected in your action to scroll its list back to the top.
+- Activating the selected tab in a header runs its `press` again, including in the title’s segmented control on iOS and macOS. Check whether the tab is already selected in your action to scroll its list back to the top.
 - `exact check` warns [`lower-header-unplaced`](#warnings-and-refusals) for anything else in the header, such as a second search field. iOS leaves it out.
 - On iOS, a large title shrinks into the bar as the page scrolls. In an app with `viewport-fit="cover"`, iOS finds the scroller by itself if one vertical `scroll` or `list` starts at the top of the page. Otherwise, set `navigationScroll` on the route's outer element to the `id` of the scroller. Without it, the large title stays in place, and in a `cover` app the content shows through behind it.
 - For a small title on iOS and a level 1 heading elsewhere, choose the level by platform: `aria-level=(page.platform == "ios" ? 2 : 1)`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
@@ -152,6 +152,32 @@ On these hosts the `header` is an ordinary box, so its title and buttons stand u
 - To be told when a refactor takes the bar away, add `requires="navigation-bar"` to the `header`, for example in a component that your screens share. `exact check` then refuses the header with the reason, such as a view that comes before it. The attribute adds nothing to the app.
 - On iOS and macOS, a pushed screen with no `header` still gets a bar with a Back button. The first screen of a stack gets none.
 - A `header` in the navigation root, beside the screens, is no bar. Every host draws it as you wrote it, and it stays when the screen changes. On iOS, it starts below the navigation bar of the current screen. With `viewport-fit="cover"` on the root, or `navigationBar="transparent"` on that screen, the bar takes no space from the root, so a header at the top overlaps it. It also overlaps the bar if the header itself reads `var(--exact-safe-area-inset-top)`, which starts it at the top of the window. To show only the shared header, set `navigationBar="none"` on the screens.
+
+To keep a label above the current screen, put it before the `outlet` and give it a higher `z-index` so the page background cannot cover it. On iOS, open Detail and turn the phone. The label and the page move together below the Back button. Go back to Home and the label returns to the top of the safe area. Leave out any padding for the bar.
+
+```contract
+routes nav:
+  home "/" Home
+  detail "/detail" Detail
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow position="relative" display="flex" flex-direction="column":
+      text "Reading list" position="relative" z-index=1
+      outlet
+
+component Home:
+  view:
+    column:
+      link "Open Detail" href=path("detail")
+
+component Detail:
+  view:
+    column background-color="Canvas":
+      text "Chapter one"
+```
 
 ### Rename the title on iOS
 
@@ -277,7 +303,7 @@ On macOS, a button in the `header` shows only in that menu, and a button in the 
 
 ### Put actions and search at the bottom
 
-In a native header on macOS or iOS, write `button "Undo" -exact-visibility-priority="high" press=undo` to keep Undo visible longer as space shrinks. The system moves `low` items into overflow before `standard` items (the default), then `high` items. This preference preserves the order of the buttons. It also applies to the iOS bottom toolbar. Before iOS 27, UIKit uses its default order.
+In a native header on macOS or iOS, write `button "Undo" -exact-visibility-priority="high" press=undo` to keep Undo visible longer as space shrinks. The system moves `low` items into overflow before `standard` items (the default), then `high` items. On iOS 17 through 26, Exact applies these priorities in a header with a centered inline title or segmented control. It moves lower-priority buttons into a high-priority menu or More and returns them to their places when the pane widens. UIKit handles priority on iOS 27 and later, including in the bottom toolbar.
 
 On iPadOS 16 and later, set `toolbarPlacement="editor"` on the route header to keep the title at the leading edge and show only the chevron for the system Back button. Use `toolbarPlacement="browser"` for the same layout with history navigation. Both styles show the title inline, even with an `h1`, and omit the wordmark image. Put `toolbarPlacement="center"` on each action button you want in the middle, directly inside the header. UIKit decides which actions fit as the window narrows.
 
@@ -940,6 +966,8 @@ In Feed, use `nav = replace(nav, "/feed/new")` to change the filter and `nav = r
 
 The first tab's path must be `/`, or the app needs a `notfound` route.
 
+On the web, a link can open a page over a different tab. In the mail app, `/message/1` opens over Mail. To open it over Search, add the encoded path of that tab as `_context`. At `/message/1?_context=%2Fsearch`, `top(nav).tab` is `"search"` and `depth(nav)` is `2`.
+
 A tab bar is native on iOS and on macOS, but each asks for different content:
 
 | Host | When it draws its own control |
@@ -970,7 +998,7 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - For `compact-in`, both tabs need unique literal `id`s in the same horizontal `tablist`, and the named tab takes no `toolbarPlacement` of its own. The web, Android, macOS, Linux and Windows refuse it, and every host refuses a value chosen by a condition. In a shared app, write the History button twice: with the placement under `if page.platform == "ios":`, and without the placement and the `id` under `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
 - To hide a tab, set `display="none"` on it. An `if` around it changes which tabs exist.
 
-On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each have a symbol or bundled PNG out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#three-ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
+On macOS, `toolbarPlacement="sidebar-adaptable"` moves a tab bar whose tabs each have a symbol or bundled PNG out of the page and into the sidebar of the window, with their images, badges and order. The page gets the rest of the width. The arrow keys choose a tab. The button in the toolbar, **View > Show Sidebar** and Control-Command-S hide the sidebar and show it again. The main window and each [named window](windows.md#ways-to-open-one) remember the width of their sidebar and whether it was hidden. A page that hides the `tablist` hides the sidebar with it, and the button too.
 
 On a Mac, if any tab has an `https://` photo, the whole bar stays in the page.
 
@@ -1618,7 +1646,8 @@ component App:
 - The `header` must be the navigation bar of a route in `routes`. If the compiler cannot confirm that, it refuses the role as `lower-route-bar` and says why, for example a second heading or a condition before the `header`.
 - The role changes no behaviour. Your `press` or command still closes the sheet, asks or saves.
 - Write the role as one of the three words. When it depends on state, put one button in each arm of an `if`, as above.
-- The web, Android, Linux and Windows have no words of their own for these buttons and refuse a role without a title. To keep one source, add `-exact-fallback-title="Done"`: those hosts show it as the button's title, and iOS and macOS ignore it. `button press=save -exact-button-role="confirm" -exact-fallback-title="Done"` is a checkmark on an iPhone and a button that says "Done" in a browser test. An `aria-label` does not become a visible title.
+- The web, Android, Linux and Windows require a title or `-exact-fallback-title`. Android, Linux and Windows show the fallback on an ordinary button. iOS and macOS ignore it.
+- On the web, `button press=save -exact-button-role="confirm" -exact-fallback-title="Done"` shows **Done** in the accent color. Cancel uses the same tint at regular weight. Close shows an × with the fallback title as its accessible name. An explicit title replaces the symbol. You can override the defaults with a class or inline styles.
 
 ## Test it
 

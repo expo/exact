@@ -132,7 +132,9 @@ fn run_with(
     }
 
     if once {
-        return run_once(request);
+        let mut out = run_once(request);
+        super::check::declaration_notice(&app, request.flag("strict"), &mut out);
+        return out;
     }
 
     let mut ios = IosRunner::new(app.clone());
@@ -253,6 +255,7 @@ fn run_with(
                 .min(Duration::from_millis(200))
         };
         let (input, now) = tick(&wait, delay);
+        ios.report_live();
         let due = input.scan_due(last_poll, interval);
         if input == Input::Timeout && !due {
             continue;
@@ -582,8 +585,11 @@ struct InstalledAppCode {
     code: String,
 }
 
-pub(super) fn direct_fingerprint(app: &Path) -> Result<Vec<(String, String)>, String> {
-    let mut sigs: Vec<_> = app_code::direct::inspect(app)?
+pub(super) fn direct_fingerprint(
+    app: &Path,
+    host: exact_library_build::Host,
+) -> Result<Vec<(String, String)>, String> {
+    let mut sigs: Vec<_> = app_code::direct::inspect(app, host)?
         .functions
         .into_iter()
         .map(|f| {
@@ -775,17 +781,20 @@ impl IosRunner {
         let changed = inputs.changed()?;
         let (sim, installed) = (self.active_sim.clone()?, self.installed.as_ref()?);
         let only_code = changed.iter().all(|path| self.code_files.contains(path));
-        if !only_code || changed.is_empty() || app_code::file(&self.app).is_none() {
+        if !only_code
+            || changed.is_empty()
+            || app_code::file(&self.app, exact_library_build::Host::Ios).is_none()
+        {
             return None;
         }
         self.launched_pid.filter(|pid| pid_alive(*pid))?;
         let refused = |why| Some(Err(exact_apple_tool::Failure::check(why)));
-        match app_code::sources(&self.app) {
+        match app_code::sources(&self.app, exact_library_build::Host::Ios) {
             Ok(sources) if sources == installed.sources => {}
             Ok(_) => return None,
             Err(why) => return refused(why),
         }
-        match direct_fingerprint(&self.app) {
+        match direct_fingerprint(&self.app, exact_library_build::Host::Ios) {
             Ok(direct) if direct == installed.direct => {}
             Ok(_) => return None,
             Err(why) => return refused(why),
@@ -916,6 +925,8 @@ impl IosRunner {
         } else {
             bundle_digest(&bundle)
         };
+        // The app can have been started again from the Home Screen during the build.
+        self.report_live();
         let open = self.launched_pid.filter(|pid| pid_alive(*pid));
         // A test can have started the app again itself. A save that changes nothing leaves it alone.
         if candidate.is_none()
@@ -1054,7 +1065,13 @@ impl IosRunner {
             (launch?, false)
         } else {
             let (default_url, accepts_edits) = interactive::launch_details(&self.app, &bundle)?;
-            let url = restart_url.unwrap_or(default_url);
+            let url = restart_url
+                .or_else(|| {
+                    self.listener
+                        .as_ref()
+                        .and_then(|dir| ios::saved_url(dir.path()))
+                })
+                .unwrap_or(default_url);
             let pid =
                 interactive::launch_with_edits(&sim, &bundle, &identifier, &url, edits.as_deref())?;
             (pid, accepts_edits)
@@ -1073,8 +1090,8 @@ impl IosRunner {
             .filter(|_| bundle.join(app_code::IOS_BUNDLED).is_file())
             .and_then(|pub_| {
                 let container = interactive::app_container(&sim, &identifier).ok()?;
-                let sources = app_code::sources(&self.app).ok()?;
-                let direct = direct_fingerprint(&self.app).ok()?;
+                let sources = app_code::sources(&self.app, exact_library_build::Host::Ios).ok()?;
+                let direct = direct_fingerprint(&self.app, exact_library_build::Host::Ios).ok()?;
                 let code = fs::read(bundle.join(app_code::IOS_BUNDLED)).ok()?;
                 Some(InstalledAppCode {
                     container,
@@ -1280,6 +1297,11 @@ fn ios_refusals(request: &Request, mut error: exact_apple_tool::Failure) -> Vec<
         Admission, DevelopmentHost, Environment, ResidentSwift, Usage,
     };
     let app = &request.cwd;
+    // A check can validate the proposed secret list even though no host can send it.
+    if matches!(&error, exact_apple_tool::Failure::Check(reason) if reason == contract::Manifest::WATCH_SECRETS_UNAVAILABLE)
+    {
+        return vec![launch_refusal(app, error)];
+    }
     // A second compile could miss a transient memory excess in the first.
     if let Admission(found) | DevelopmentHost(found) = &mut error {
         found.iter_mut().for_each(contract::budget::from_host);

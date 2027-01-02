@@ -43,6 +43,11 @@ pub mod bars;
 pub mod data_actor;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub mod desktop;
+#[cfg(any(
+    feature = "key-releases",
+    all(target_os = "linux", feature = "desktop")
+))]
+mod downs;
 #[cfg(feature = "event-streams")]
 pub mod event_streams;
 #[cfg(any(
@@ -121,6 +126,8 @@ pub mod place;
 ))]
 pub mod record;
 pub mod remote;
+#[cfg(any(feature = "app-windows", all(target_os = "linux", feature = "desktop")))]
+pub mod returns;
 #[cfg(all(target_os = "linux", feature = "region-provider"))]
 pub mod samples;
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]

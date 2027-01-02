@@ -62,6 +62,22 @@ impl Loader<'_, '_> {
         uses.any(|u| u.by_platform)
     }
 
+    /// `file` with only what the target shows and runs, if that leaves out something.
+    pub(super) fn selected_entry(&self, file: &File) -> Option<File> {
+        // A session without a host or a target answers `exactPage().platform` as the web.
+        let hostless = self.cx.hostless.then_some("web");
+        let target = self.cx.page_target.as_deref().or(hostless)?;
+        let manifest = self.sources.manifest.as_ref();
+        let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
+        let known = &exact_plan::page::PLATFORMS;
+        let mut selected = contract_syntax::select_platform(file, target, known, &started)?;
+        // A desktop links a provider for each source of the plan, read or not.
+        if super::data::selects_scripts(Some(target)) {
+            contract_syntax::inline::drop_unread_pages(&mut selected);
+        }
+        Some(selected)
+    }
+
     /// Remove from `unused` each package that `entry` uses on another target. Only
     /// sources are loaded. If the files of a target do not load, what they use is
     /// unknown, so no package stays: the check of that target reports the error.
@@ -159,9 +175,10 @@ impl Loader<'_, '_> {
             return;
         }
         refused.retain(|issue| {
+            // A page refuses a package at its import, in place of app.json.
             let same = |other: &PreflightDiagnostic| {
-                (&issue.code, &issue.pointer, &issue.name)
-                    == (&other.code, &other.pointer, &other.name)
+                (&issue.code, &issue.name) == (&other.code, &other.name)
+                    && (issue.call_span().is_some() || issue.pointer == other.pointer)
             };
             of_manifest(issue) && diagnostics.iter().any(same)
         });
@@ -202,11 +219,11 @@ impl Loader<'_, '_> {
             let owner = &mut files[host].components[part.component];
             let within = |span: Span| span.source_id as usize == part.unit;
             owner.resources.retain(|resource| !within(resource.span));
-            let actions = std::mem::take(&mut owner.actions);
-            let (block, own) = actions.into_iter().partition(|a| within(a.span));
-            owner.actions = own;
+            let actions = owner.actions.extract_if(.., |a| within(a.span)).collect();
+            let provides = owner.provides.extract_if(.., |b| within(b.span)).collect();
             if let Some(members) = &mut files[part.unit].members {
-                members.actions = block;
+                members.actions = actions;
+                members.provides = provides;
             }
         }
         for &(unit, index) in whole {
@@ -670,8 +687,68 @@ fn differences(
 }
 
 #[cfg(test)]
-mod resolve_cache_tests {
+mod tests {
     use std::fs;
+
+    #[test]
+    fn a_selected_provide_uses_the_imports_of_its_members_file() {
+        use contract_syntax::Expr;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("app.contract");
+        let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  members "./more.contract"
+  view:
+    Child()
+component Child:
+  inject:
+    title: string
+  view:
+    text title
+"#;
+        fs::write(&path, source).unwrap();
+        fs::write(
+            root.join("label.contract"),
+            "fn label() -> string = \"Phone only\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("more.contract"),
+            r#"use label from "./label.contract"
+members App:
+  provide:
+    title = page.platform == "ios" ? label() : "Web only"
+"#,
+        )
+        .unwrap();
+        let mut cx = crate::cx::CompileCx::empty();
+        let mut loader = super::super::load::read_units(&mut cx, &path, source, &root);
+        let (_, scopes) = loader.import_scopes().unwrap();
+        for target in ["ios", "web"] {
+            let built =
+                crate::compile_path_for_build(&path, contract_lower::Profile::Web, Some(target))
+                    .unwrap();
+            let (plan, _) = built.compiled.0.unwrap();
+            let has = |text: &str| plan.strings.iter().any(|s| s == text);
+            assert_eq!(has("Phone only"), target == "ios");
+            assert_eq!(has("Web only"), target == "web");
+
+            // Admission visits each file separately before the compiler joins them.
+            let files = loader
+                .selected_components(target, &Default::default(), &[], &scopes)
+                .unwrap();
+            assert!(files[0].0[0].provides.is_empty());
+            let block = files.iter().find_map(|(_, block)| block.as_ref()).unwrap();
+            let expr = &block.provides[0].expr;
+            match target {
+                "ios" => assert!(matches!(expr, Expr::Call(name, ..) if name == "label")),
+                _ => assert!(matches!(expr, Expr::Str(text, _) if text == "Web only")),
+            }
+        }
+    }
 
     #[test]
     fn repeated_use_specifiers_in_same_directory_resolve_once() {

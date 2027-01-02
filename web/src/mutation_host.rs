@@ -7,6 +7,7 @@ use crate::routes::select_template;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::sync::Arc;
 const MEMBER_TARGET: &str = "hostTargets[0][e.resource]";
 pub(super) fn mutation_sends(plan: &Plan) -> Checked<(bool, bool)> {
     use exact_plan::{bytecode::instructions, SlotsId, StrId};
@@ -209,7 +210,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         runtime.push_str(include_str!("host-mode-stamp-end.js"));
         runtime.push_str(include_str!("host-mode-trace.js"));
         let tuple = pick(
-            census.sites.iter().any(|s| s.patch.tuple.is_some()),
+            census.sites.iter().any(|s| s.tuple().is_some()),
             "hostSites[node.dataset.site].tuple??",
         );
         let _ = writeln!(runtime, "    const node=nodes[row.node], tuple={tuple}(node.closest('[data-exact-mode]')??r.host)?.dataset.exactMode;");
@@ -407,6 +408,20 @@ pub(super) fn page_request_template(
         );
         template.push_str(&crate::events::compact_script(&script));
     }
+    if writes && sources::fences_sends(plan) {
+        let choices = [
+            ("refresh", !plan.mutation_refreshes.is_empty()),
+            ("kept", !plan.kept_mutations.is_empty()),
+            ("shares", crate::commands::sends_share(plan)),
+            ("owners", owners),
+            ("keys", keys),
+            ("handlers", handlers),
+            ("queues", !newest),
+        ];
+        let share = format!("'{}'", exact_plan::SHARE_SEND);
+        let fence = include_str!("mutation-fence.js").replace("/*share*/", &share);
+        template.push_str(&crate::events::compact_script(&select(&fence, &choices)));
+    }
     super::kept::select(plan, &template)
 }
 
@@ -545,11 +560,9 @@ pub(super) fn transaction_with_requests(
 
 const LARGE_TABLE: usize = 128 * 1024;
 
-/// The tables of a page whose views load apart. A row brings its fixed style. The positions in the
-/// source shift with almost every edit, so they are a file of their own, which the page reads when
-/// something first asks for one. The readers are synchronous.
-const SPLIT_TABLES: &str = concat!(
-    "const hostStyles={},hostStyle=(site,css)=>{hostStyles[site]??=css;return '';};",
+/// The inspector reads positions synchronously. Replace the lazy table on a save
+/// so that a moved declaration changes neither the page script nor its state.
+const LAZY_SITES: &str = concat!(
     "const hostLazySites=()=>{let rows;const read=()=>{if(rows)return rows;",
     "const path='/'+r.exactViews.paths.$sites,file=new XMLHttpRequest();",
     "file.open('GET',path,false);file.send();",
@@ -562,15 +575,31 @@ const SPLIT_TABLES: &str = concat!(
 #[derive(Clone)]
 pub(crate) struct Inspector {
     declarations: String,
-    asset: Option<String>,
+    asset: Option<Arc<InspectorAsset>>,
+}
+
+#[derive(Clone)]
+enum InspectorAsset {
+    Script(String),
+    Positions { path: String, bytes: Vec<u8> },
 }
 
 pub(super) fn install_inspector(
     census: &mut Census,
     js: &mut String,
     inline: usize,
+    stateful: bool,
 ) -> Option<std::ops::Range<usize>> {
     let inspector = census.inspector.get_or_insert_with(|| {
+        if stateful
+            && !census.unpublished
+            && census.dev_site.is_some()
+            && !census.data_regions
+            && !census.edit_only
+            && census.inspector_documents != 0
+        {
+            return Inspector::watched(&census.sites, &census.styles);
+        }
         Inspector::new(
             &census.sites,
             &census.styles,
@@ -580,24 +609,60 @@ pub(super) fn install_inspector(
         )
     });
     // A failed fetch must disable the session surface after its hooks are installed.
-    let at = if inspector.asset.is_some() {
+    let at = if matches!(inspector.asset.as_deref(), Some(InspectorAsset::Script(_))) {
         js.len()
     } else {
         inline
     };
-    js.insert_str(at, &inspector.declarations);
-    census
-        .edit_scripts
-        .as_ref()
-        .map(|_| at..at + inspector.declarations.len())
+    let len = inspector.declarations.len();
+    if census.inspector_documents == 1 && len >= LARGE_TABLE && inspector.asset.is_none() {
+        // The only document can use the table's buffer for its entire script.
+        let mut script = census.inspector.take().unwrap().declarations;
+        script.reserve(js.len());
+        script.insert_str(0, &js[..at]);
+        script.push_str(&js[at..]);
+        *js = script;
+    } else {
+        js.insert_str(at, &inspector.declarations);
+    }
+    census.edit_scripts.as_ref().map(|_| at..at + len)
 }
 
 impl Inspector {
+    fn watched(sites: &[crate::provenance::Site], styles: &BTreeMap<usize, String>) -> Self {
+        let bytes = serde_json::to_vec(sites).unwrap();
+        let path = format!("regions/{}.sites.json", crate::chunk_api::digest(&bytes));
+        let styles = crate::sanitize::escape_inline_script(&serde_json::to_string(styles).unwrap());
+        let declarations = format!(
+            "const hostStyles={styles};\
+             r.exactViews={{paths:{{$sites:document.head.querySelector('meta[name=exact-sites]').content}},\
+             loads:{{}},take(paths){{this.paths=paths;this.renewed();}}}};{LAZY_SITES}"
+        );
+        Self {
+            declarations,
+            asset: Some(Arc::new(InspectorAsset::Positions { path, bytes })),
+        }
+    }
+
+    pub(crate) fn positions(&self) -> Option<&str> {
+        match self.asset.as_deref()? {
+            InspectorAsset::Positions { path, .. } => Some(path),
+            InspectorAsset::Script(_) => None,
+        }
+    }
+
+    /// For a check, which shows no page: the sites record no styles and no table is written.
+    pub(crate) fn unread() -> Self {
+        Self {
+            declarations: String::new(),
+            asset: None,
+        }
+    }
+
     pub(crate) fn publish(
         self,
         files: &mut BTreeMap<String, Vec<u8>>,
-        scripts: BTreeMap<std::sync::Arc<String>, Vec<String>>,
-        reader: bool,
+        scripts: BTreeMap<Arc<String>, Vec<String>>,
     ) {
         fn asset(files: &mut BTreeMap<String, Vec<u8>>, tag: &str, js: String) -> String {
             let path = format!("regions/{}.js", crate::chunk_api::digest(js.as_bytes()));
@@ -605,10 +670,14 @@ impl Inspector {
             files.insert(path.clone(), js.into_bytes());
             format!(r#"{tag} src="/{path}" integrity="{sri}"></script>"#)
         }
-        let table = self
-            .asset
-            .map(|js| asset(files, "<script data-exact-inspector", js))
-            .unwrap_or_default();
+        let table = match self.asset.map(Arc::unwrap_or_clone) {
+            Some(InspectorAsset::Script(js)) => asset(files, "<script data-exact-inspector", js),
+            Some(InspectorAsset::Positions { path, bytes }) => {
+                files.insert(path, bytes);
+                String::new()
+            }
+            None => String::new(),
+        };
         const RETRY: &str = include_str!("development-retry.js");
         let mut recovery = None;
         for (script, documents) in scripts {
@@ -619,9 +688,7 @@ impl Inspector {
                 .and_then(|s| s.split_once('>'))
                 .filter(|(tag, _)| matches!(*tag, "<script" | "<script data-exact-route-requests"))
             {
-                // The standalone reader policy requires an inline script digest.
-                let share =
-                    !reader && body.len().saturating_mul(documents.len() - 1) >= LARGE_TABLE;
+                let share = body.len().saturating_mul(documents.len() - 1) >= LARGE_TABLE;
                 if share || !table.is_empty() {
                     let body = if table.is_empty() {
                         body.to_owned()
@@ -657,7 +724,9 @@ impl Inspector {
     ) -> Self {
         if split {
             return Self {
-                declarations: SPLIT_TABLES.into(),
+                declarations: format!(
+                    "const hostStyles={{}},hostStyle=(site,css)=>{{hostStyles[site]??=css;return '';}};{LAZY_SITES}"
+                ),
                 asset: None,
             };
         }
@@ -667,13 +736,41 @@ impl Inspector {
                 asset: None,
             };
         }
-        let sites = crate::sanitize::escape_inline_script(&serde_json::to_string(sites).unwrap());
+        Self::tables(sites, styles, documents)
+    }
+
+    fn tables(
+        sites: &[impl serde::Serialize],
+        styles: &BTreeMap<usize, String>,
+        documents: usize,
+    ) -> Self {
+        // The first batch either contains the whole table or already meets both size thresholds.
+        let mut chunks = site_chunks(sites);
+        let first = chunks.next().unwrap();
         let styles = crate::sanitize::escape_inline_script(&serde_json::to_string(styles).unwrap());
-        // Bound the extra copies in a publication, including many small documents.
-        let repeated = (sites.len() + styles.len()).saturating_mul(documents.saturating_sub(1));
-        let sites = inspector_sites(sites);
-        if repeated >= LARGE_TABLE {
-            let script = format!("document.currentScript.parentElement.exactInspector={{sites:{sites},styles:{styles}}};document.currentScript.remove();");
+        let share =
+            (first.len() + styles.len()).saturating_mul(documents.saturating_sub(1)) >= LARGE_TABLE;
+        let mut script = String::from(if share {
+            "document.currentScript.parentElement.exactInspector={sites:"
+        } else {
+            "let hostSites="
+        });
+        if first.len() >= LARGE_TABLE {
+            script.push_str("JSON.parse('");
+            quote_sites(&mut script, &first);
+            for part in chunks {
+                quote_sites(&mut script, &part);
+            }
+            script.push_str("')");
+        } else {
+            script.push_str(&first);
+        }
+        if share {
+            write!(
+                script,
+                ",styles:{styles}}};document.currentScript.remove();"
+            )
+            .unwrap();
             Self {
                 declarations: concat!(
                     "let hostSites=r.exactInspector?.sites;const hostStyles=r.exactInspector?.styles;",
@@ -681,25 +778,45 @@ impl Inspector {
                     "if(!hostStyles){delete r.sessionHost;",
                     "hostBindStyle=(node,site,suffix)=>{if(suffix)node.style.cssText=suffix;};}",
                 ).into(),
-                asset: Some(script),
+                asset: Some(Arc::new(InspectorAsset::Script(script))),
             }
         } else {
+            write!(script, ";const hostStyles={styles};").unwrap();
             Self {
-                declarations: format!("let hostSites={sites};const hostStyles={styles};"),
+                declarations: script,
                 asset: None,
             }
         }
     }
 }
 
-/// Large development pages load the site table as data. The compact JSON
-/// has already been escaped for an inline script, including line separators.
-pub(super) fn inspector_sites(json: String) -> String {
-    if json.len() < LARGE_TABLE {
-        return json;
-    }
-    let mut out = String::with_capacity(json.len() + 16);
-    out.push_str("JSON.parse('");
+fn site_chunks(sites: &[impl serde::Serialize]) -> impl Iterator<Item = String> + '_ {
+    // Stop at row boundaries so no UTF-8 or inline escape crosses a chunk.
+    let mut rows = sites.iter().enumerate();
+    let mut raw = vec![b'['];
+    std::iter::from_fn(move || {
+        if raw.is_empty() && rows.len() == 0 {
+            return None;
+        }
+        for (index, row) in rows.by_ref() {
+            if index != 0 {
+                raw.push(b',');
+            }
+            serde_json::to_writer(&mut raw, row).unwrap();
+            if raw.len() >= LARGE_TABLE {
+                break;
+            }
+        }
+        if rows.len() == 0 {
+            raw.push(b']');
+        }
+        let escaped = crate::sanitize::escape_inline_script(std::str::from_utf8(&raw).unwrap());
+        raw.clear();
+        Some(escaped)
+    })
+}
+
+fn quote_sites(out: &mut String, json: &str) {
     let mut start = 0;
     for (at, _) in json.match_indices(['\\', '\'']) {
         out.push_str(&json[start..at]);
@@ -707,8 +824,6 @@ pub(super) fn inspector_sites(json: String) -> String {
         start = at;
     }
     out.push_str(&json[start..]);
-    out.push_str("')");
-    out
 }
 
 pub(super) fn route_turn(
@@ -728,6 +843,11 @@ pub(super) fn route_turn(
     );
     if plan.facts.route_options.slide {
         runtime.before("const saved=snapshot();", "slideFlush();")?;
+        for check in ["const entry=book.get(capability);", "pumping=true;"] {
+            if runtime.contains(check) {
+                runtime.before(check, crate::routes::slide::settle(plan))?;
+            }
+        }
     }
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");

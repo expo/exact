@@ -95,7 +95,7 @@ pub(super) fn solve_simple_flex(
     let a = usize::from(s.flex_direction.is_column());
     let b = 1 - a;
 
-    let allowed = support::allowed_solvers(cold);
+    let allowed = children::allowed_solvers(cold);
     let (in_order, reordered) = (OnceCell::new(), OnceCell::new());
     let (mut info, mut allowed, mut again) = (info, allowed, cold.recording_obs());
     let valid = loop {
@@ -143,10 +143,6 @@ pub(super) fn solve_simple_flex(
         }
         return res;
     }
-    // With both sizes given, the ratio says nothing more.
-    if s.uses_ratio() && space.fixed.contains(&None) {
-        return None;
-    }
 
     let calc = tree.calc_table();
     let mut bounds = SimpleBox::default();
@@ -178,6 +174,17 @@ pub(super) fn solve_simple_flex(
                 c_inner[0] = Some(bounds.clamp(0, offer) - c_edges[0]);
                 c_definite[0] = true;
             }
+        }
+    }
+    let mut rises = false;
+    if s.aspect_ratio.is_some() {
+        let height;
+        (height, rises) = over_ratio::height_by_ratio(node, space, &bounds, c_inner[0], ctx)?;
+        if height.is_some() {
+            (c_inner[1], c_definite[1]) = (height, true);
+        }
+        if rises && a == 1 {
+            sole_flex = None;
         }
     }
     let height = c_inner[1].map(|_| Definite(c_definite[1]));
@@ -247,6 +254,7 @@ pub(super) fn solve_simple_flex(
         reads_height: info.hints.intrinsic_depends_on_block != 0,
         has_image,
         lines_break,
+        rises,
     };
     let obs_mark = cold.obs_mark();
     macro_rules! run_buf {

@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 
 mod bytes;
 mod standard;
-pub use standard::other_declaration;
+pub use standard::{other_declaration, package_hosts};
 
-pub(super) use standard::{generated, written};
+pub(super) use standard::{generated, hosted, written};
 
 const BRIDGE: &str = "node_modules/local/_bridge.ts";
 /// The bundle exports it only if a call to a module is left in the code.
@@ -104,8 +104,7 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
     }
     if runtime {
         for op in schema.operations.iter().filter(|op| !op.read_only) {
-            let (withheld, mut offered): (Vec<_>, Vec<_>) =
-                (op.args.iter().cloned()).partition(|f| standard::contract_only(id, &f.name));
+            let mut offered = op.args.clone();
             let args = if op.args.is_empty() {
                 String::new()
             } else {
@@ -117,10 +116,6 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
                 (false, false) => "options".to_owned(),
                 _ => codec.args(&offered),
             };
-            // The wire names every option.
-            let options = withheld.iter().fold(options, |options, f| {
-                format!("{{...{options},{}:null}}", f.name)
-            });
             let call = if codec.carries(op) {
                 format!("$exchange('{id}#{name}',()=>({options}))")
             } else {
@@ -246,7 +241,7 @@ export function exchange(op:string, args:()=>unknown, sent?:(id:string)=>void):P
 export function stream(op:string, args:()=>unknown, decode:(value:any)=>unknown):AsyncIterable<any> {
     return { [Symbol.asyncIterator]() {
         let opened="", asked="", ended=false;
-        let last:Promise<any>=Promise.resolve();
+        let last:Promise<any> | undefined;
         const close=() => {
             if (ended) return;
             ended=true;
@@ -269,7 +264,8 @@ export function stream(op:string, args:()=>unknown, decode:(value:any)=>unknown)
             }
         };
         return {
-            next: () => last=last.then(step,step),
+            // Open while the source still owns this turn. Queue later pulls behind the first.
+            next: () => last=last ? last.then(step,step) : step(),
             return: async (value?:any) => { close(); return {done:true,value}; },
         };
     } };

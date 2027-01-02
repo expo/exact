@@ -57,11 +57,6 @@ impl LaunchUrl {
         Ok((Self::at(path), &[]))
     }
 
-    #[cfg(any(
-        feature = "signed-updates",
-        feature = "notifications",
-        feature = "tray"
-    ))]
     pub fn explicit(&self) -> bool {
         self.path.is_some()
     }
@@ -226,6 +221,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let turns = cfg!(feature = "orientation").then_some(api::ORIENTATION);
     let pulls = cfg!(feature = "gtk-refresh").then_some(api::REFRESH);
     let surface = cfg!(feature = "surfaces").then_some(api::surfaces::PART);
+    let models = cfg!(feature = "surface-models").then_some(api::surfaces::MODELS);
     let video = cfg!(feature = "videos").then_some(api::videos::PART);
     let sounds = cfg!(feature = "sounds").then_some(api::sounds::PART);
     let streams = cfg!(feature = "event-streams").then_some(api::STREAMS);
@@ -248,10 +244,15 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let files = None::<&str>;
     let kept = cfg!(feature = "picture-cache").then_some(api::PICTURES);
     let sidebar = cfg!(feature = "custom-sidebar").then_some(api::SIDEBAR);
-    let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
+    let parts = tray.into_iter().chain(reader).chain(surface);
+    let parts = parts.chain(models).chain(context);
     #[cfg(feature = "popover-commands")]
     let parts = parts.chain([api::POPOVERS]);
+    // An account has one window.
+    let windows = cfg!(feature = "collection-windows")
+        && provider.is_some_and(|p| p.base() == api::Provider::Origin);
     let linked: String = parts
+        .chain(windows.then_some(api::COLLECTION_WINDOWS))
         .chain(sidebar)
         .chain(links)
         .chain(turns)
@@ -320,6 +321,8 @@ fn verify_queries(
     let (app, _plan) = api::live::decode(bytes, worker, provider)?;
     #[cfg(all(feature = "query-clock", feature = "commands"))]
     super::start::linked_transport(&app, &_plan)?;
+    #[cfg(feature = "app-code")]
+    super::app_code::verify_at(&app, worker.with_file_name(api::app_code::FILE))?;
     check_surfaces(&app)
 }
 
@@ -358,8 +361,9 @@ fn package_at<const MOTION: bool>(
             #[cfg(feature = "script-http")]
             p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),
             #[cfg(feature = "origin")]
-            p if p.base() == api::Provider::Origin => {
-                check_surfaces(&super::origin::decode(&bytes, p)?.0)?
+            // A pattern, unlike `==`, lets the compiler drop the arms below from these programs.
+            p if matches!(p.base(), api::Provider::Origin) => {
+                return Ok(Some((Package(bytes), false, entry)));
             }
             #[cfg(all(feature = "activities", feature = "app-code"))]
             api::Provider::Activities => return Ok(Some((Package(bytes), false, entry))),
@@ -371,7 +375,7 @@ fn package_at<const MOTION: bool>(
                     .map(drop)?
             }
             #[cfg(feature = "facts")]
-            p if p.is_facts() => api::delivery::decode_for(&bytes, p).map(drop)?,
+            p if p.is_facts() => api::delivery::decode_for::<MOTION>(&bytes, p).map(drop)?,
             #[cfg(feature = "queries")]
             api::Provider::Queries => queries()?,
             #[cfg(feature = "query-clock")]
@@ -487,11 +491,13 @@ pub(super) fn try_headless_background() -> Result<bool, String> {
 mod tests;
 
 pub(super) fn new_window(name: &str) -> gtk4::Window {
-    gtk4::Window::builder()
+    let window = gtk4::Window::builder()
         .title(name)
         .default_width(540)
         .default_height(480)
-        .build()
+        .build();
+    super::clicks::keep(&window);
+    window
 }
 
 // GTK needs the title bar before the window is realized. A later route

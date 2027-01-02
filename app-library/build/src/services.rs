@@ -474,6 +474,22 @@ fn uses_secrets_code(code: &[CodeText]) -> bool {
     .in_code(code)
 }
 
+/// Only turns can cross a browser worker boundary. Direct calls are synchronous.
+pub fn uses_blocking(folder: &Path, language: Language) -> bool {
+    let code = crate::code_text::library_code(
+        &folder.join(language.file_name()),
+        language,
+        "wasm32-unknown-unknown",
+    );
+    Names {
+        any: &["blocking", "exact_blocking", "exact_app_blocking"],
+        cpp: &["blocking"],
+        zig: &["blocking"],
+        flat: &["blocking"],
+    }
+    .in_code(&code)
+}
+
 fn uses_files_code(code: &[CodeText]) -> bool {
     Names {
         any: &[
@@ -670,14 +686,18 @@ fn schedules_background_tasks(code: &[CodeText]) -> bool {
     .in_code(code)
 }
 
-fn exports_manifest_background_handler(app: &Path, manifest: &serde_json::Value) -> bool {
+fn exports_manifest_background_handler(
+    app: &Path,
+    manifest: &serde_json::Value,
+    host: Host,
+) -> bool {
     let Some(rows) = manifest["background_tasks"].as_array() else {
         return false;
     };
     if rows.is_empty() {
         return false;
     }
-    let Ok(exported) = sources(app) else {
+    let Ok(exported) = sources(app, host) else {
         return false;
     };
     rows.iter().any(|row| {
@@ -728,19 +748,47 @@ fn uses_keychain_access_group(code: &[CodeText]) -> bool {
     .in_code(code)
 }
 
+const DIRS: [&str; 4] = [
+    "files::dirs(",
+    "Files.dirs(",
+    "EXACT_FILE_DIRS",
+    "files.dirs(",
+];
+
 fn uses_shared_app_group_dir(code: &[CodeText]) -> bool {
     code.iter().any(|code| {
-        let reads_dirs = [
-            "files::dirs(",
-            "Files.dirs(",
-            "EXACT_FILE_DIRS",
-            "files.dirs(",
-        ]
-        .iter()
-        .any(|name| has_code_pattern(&code.text, name));
-        let shared = code.text.contains(".shared") || code.text.contains("EXACT_FILE_DIRS_SHARED");
-        reads_dirs && shared
+        code.text.contains("EXACT_FILE_DIRS_SHARED")
+            || (code.text.match_indices(".shared"))
+                .any(|(at, field)| reads_shared_dir(&code.text, at, at + field.len()))
     })
+}
+
+/// Whether the field `shared` between `at` and `end` is one of the answer of `dirs()`, and not of
+/// a value of the app's own: it follows the call, a name that the call is assigned to, or `dirs`.
+fn reads_shared_dir(text: &str, at: usize, end: usize) -> bool {
+    if text[end..].starts_with(|c: char| c == '_' || c.is_alphanumeric()) {
+        return false;
+    }
+    let calls = |text: &str| DIRS.iter().any(|call| has_code_pattern(text, call));
+    let before = text[..at].trim_end();
+    if before
+        .rsplit([';', '{', '}', '='])
+        .next()
+        .is_some_and(calls)
+    {
+        return true;
+    }
+    let name = before
+        .trim_end_matches(['?', '!'])
+        .rsplit(|c: char| c != '_' && !c.is_alphanumeric())
+        .next()
+        .unwrap_or("");
+    let assigned = |part: &str| {
+        let sides: Vec<_> = part.split('=').collect();
+        let names = |side: &str| has_code_pattern(side.lines().last().unwrap_or(""), name);
+        (sides.windows(2)).any(|pair| names(pair[0]) && calls(pair[1]))
+    };
+    name.to_ascii_lowercase().ends_with("dirs") || text.split([';', '{', '}']).any(assigned)
 }
 
 fn has_background_grant(manifest: &serde_json::Value) -> bool {
@@ -769,27 +817,135 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 
 /// Detects Step 5a host services needed by compiled app code in `app` with `manifest`.
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
-pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
-    let code = compiled_code(app);
+pub fn services_need(app: &Path, manifest: &serde_json::Value, host: Host) -> ServicesNeed {
+    let code = compiled_code(app, host, Some(manifest));
+    service_flags(app, manifest, host, &code, uses_streams_code(&code))
+}
+
+/// Only methods in the host dispatch plan open typed streams. Callback libraries
+/// open streams explicitly, so their own service calls still select the adapter.
+pub fn services_for_plan(
+    app: &Path,
+    manifest: &serde_json::Value,
+    plan: &exact_plan::Plan,
+    target: &str,
+) -> Result<ServicesNeed, String> {
+    let host = Host::from_triple(target);
+    let code = compiled_code(app, host, Some(manifest));
+    let (typed, fallback) = delivery(app, plan, target, &code)?;
+    let streams = typed.is_some()
+        || fallback
+        || code.iter().any(|file| {
+            matches!(
+                file.language,
+                Language::C | Language::Zig | Language::Laser | Language::Blood
+            ) && uses_streams_code(std::slice::from_ref(file))
+        });
+    Ok(service_flags(app, manifest, host, &code, streams))
+}
+
+/// Name the first typed stream the target dispatches. A callback source can
+/// choose to open a stream at run time, so its signature cannot answer this.
+pub fn active_stream<'a>(
+    app: &Path,
+    plan: &'a exact_plan::Plan,
+    target: &str,
+) -> Result<Option<&'a str>, String> {
+    Ok(delivery(
+        app,
+        plan,
+        target,
+        &compiled_code(app, Host::from_triple(target), None),
+    )?
+    .0)
+}
+
+// Only a named sender justifies refusing an account collection. When lookup
+// fails, keep frame delivery for any stream operation in the library.
+fn delivery<'a>(
+    app: &Path,
+    plan: &'a exact_plan::Plan,
+    target: &str,
+    code: &[CodeText],
+) -> Result<(Option<&'a str>, bool), String> {
+    let mut fallback = false;
+    for (lang, path) in crate::detect_for_target(app, target)? {
+        let Some(decl) = crate::streams::typed_exports(&path, lang, target)? else {
+            continue;
+        };
+        for row in plan.app_sources() {
+            let name = plan.str(row.name);
+            if !decl.sources.iter().any(|s| s == name) {
+                continue;
+            }
+            match decl.stream_sources.get(name) {
+                Some(Some(_)) => return Ok((Some(name), true)),
+                Some(None) => continue,
+                None => {}
+            }
+            let local = name.rsplit('.').next().unwrap();
+            let method = match lang {
+                Language::Cpp => crate::codegen_cpp::cpp_ident(local),
+                Language::Rust => crate::rust_naming::field_name(local),
+                _ => local.to_owned(),
+            };
+            for file in code
+                .iter()
+                .filter(|f| f.language == lang && Some(f.folder.as_path()) == path.parent())
+            {
+                fallback |= uses_streams_code(std::slice::from_ref(file));
+                for (i, _) in file.text.match_indices(&method) {
+                    if i > 0 && is_ident_byte(file.text.as_bytes()[i - 1]) {
+                        continue;
+                    }
+                    let Some(args) = file.text[i + method.len()..].trim_start().strip_prefix('(')
+                    else {
+                        continue;
+                    };
+                    let Some((args, _)) = args.split_once(')') else {
+                        continue;
+                    };
+                    if args
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .any(|word| matches!(word, "Stream" | "EveryStream"))
+                    {
+                        return Ok((Some(name), true));
+                    }
+                    // A C++ abbreviated template can accept the sender without naming it.
+                    fallback |= lang == Language::Cpp && has_code_pattern(args, "auto");
+                }
+            }
+        }
+    }
+    Ok((None, fallback))
+}
+
+fn service_flags(
+    app: &Path,
+    manifest: &serde_json::Value,
+    host: Host,
+    code: &[CodeText],
+    streams: bool,
+) -> ServicesNeed {
     if code.is_empty() {
         return ServicesNeed::default();
     }
     let background =
-        uses_background_api(&code) || exports_manifest_background_handler(app, manifest);
-    let packages = uses_packages_code(&code)
-        || !crate::codegen_packages::scan_compiled_package_refs(app).is_empty();
+        uses_background_api(code) || exports_manifest_background_handler(app, manifest, host);
+    let packages =
+        uses_packages_code(code) || !crate::codegen_packages::package_refs(code).is_empty();
     ServicesNeed {
-        timers: uses_timers_code(&code),
-        life: uses_life_code(&code),
-        secrets: uses_secrets_code(&code),
-        files: uses_files_code(&code),
+        timers: uses_timers_code(code),
+        life: uses_life_code(code),
+        secrets: uses_secrets_code(code),
+        files: uses_files_code(code),
         background,
         packages,
-        platform: uses_platform_code(&code),
-        streams: uses_streams_code(&code),
-        refresh: uses_refresh_code(&code),
-        sockets: uses_sockets_code(&code),
-        transfers: uses_background_transfer_code(&code),
+        platform: uses_platform_code(code),
+        streams,
+        refresh: uses_refresh_code(code),
+        sockets: uses_sockets_code(code),
+        transfers: uses_background_transfer_code(code),
     }
 }
 
@@ -798,9 +954,9 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
 pub fn check_service_grants(
     app: &Path,
     manifest: &serde_json::Value,
-    host: Option<Host>,
+    host: Host,
 ) -> Result<(), String> {
-    let code = compiled_code(app);
+    let code = compiled_code(app, host, Some(manifest));
 
     if uses_http_code(&code) && !sends(manifest) {
         return Err(
@@ -826,7 +982,7 @@ pub fn check_service_grants(
                     .into(),
             );
         }
-        if host == Some(Host::Ios)
+        if host == Host::Ios
             && uses_biometric_unlock(&code)
             && !has_non_empty_string(manifest, "/apple/permissions/NSFaceIDUsageDescription")
         {
@@ -835,7 +991,7 @@ pub fn check_service_grants(
                     .into(),
             );
         }
-        if host == Some(Host::Ios)
+        if host == Host::Ios
             && uses_keychain_access_group(&code)
             && !has_non_empty_array(manifest, "/host/ios/keychainGroups")
         {
@@ -847,13 +1003,13 @@ pub fn check_service_grants(
     }
 
     if uses_shared_app_group_dir(&code) {
-        if host == Some(Host::Ios) && !has_non_empty_array(manifest, "/host/ios/appGroups") {
+        if host == Host::Ios && !has_non_empty_array(manifest, "/host/ios/appGroups") {
             return Err(
                 "Compiled app code reads `dirs.shared` on iOS, which requires `host.ios.appGroups` in app.json."
                     .into(),
             );
         }
-        if host == Some(Host::Macos) && !has_non_empty_array(manifest, "/host/macos/appGroups") {
+        if host == Host::Macos && !has_non_empty_array(manifest, "/host/macos/appGroups") {
             return Err(
                 "Compiled app code reads `dirs.shared` on macOS, which requires `host.macos.appGroups` in app.json."
                     .into(),
@@ -869,7 +1025,7 @@ pub fn check_service_grants(
                     .into(),
             );
         }
-        if matches!(host, Some(Host::Ios | Host::Android))
+        if matches!(host, Host::Ios | Host::Android)
             && schedules_background_tasks(&code)
             && !has_non_empty_array(manifest, "/background_tasks")
         {

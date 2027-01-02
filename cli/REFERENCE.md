@@ -140,8 +140,8 @@ exact help: Print help for exact or for one verb.
 
 Usage: exact help [verb]
 
-Lists verbs, hosts and global flags. With a verb, describes it, as
-`exact <verb> --help` does.
+Lists verbs, hosts and global flags. Try `exact help keys renew`
+or `exact keys renew --help`.
 
 Hosts: none; it takes no host.
 Target: <verb>, optional. The verb to describe.
@@ -239,10 +239,9 @@ exact ops: Print the operation table and each operation's schemas.
 
 Usage: exact ops [verb]
 
-Prints every row of the operation table, or one verb's: its hosts, target,
-flags, side effects, progress, cancellation and refusals, with the JSON schema
-of its input and of the envelope it returns. With --json, the schemas are data
-for a tool to read.
+Lists each verb's hosts, target, flags, side effects, progress, cancellation,
+refusals and schemas for its input and result envelope. For one row as JSON,
+try `exact ops studio tick --json`.
 
 Hosts: none; it takes no host.
 Target: <verb>, optional. Print only this verb's row.
@@ -1007,15 +1006,15 @@ Usage: exact update [--trust-root <path>] [--check] [--releases] [--all-pages]
 
 Uses the HTTPS origin in EXACT_TOOLCHAIN_ORIGIN; for a directory, run exact-bootstrap
 APP DIRECTORY CACHE --airgapped-origin -- update. Verifies the pack before changing
-app.json. A check reads no pack.
+the pin. A check reads no pack.
 
 Hosts: none; it takes no host.
 Target: none.
 Optional arguments:
   --trust-root <path>  Root trust file or enrolled directory for read-only --releases verification.
 Flags:
-  --check      Report the qualified pin without changing app.json.
-  --releases   With --check, verify and list the releases of the signed catalog.
+  --check      Report the qualified pin without changing the app's. May record the verification in app.json and .exact/trust-state.json.
+  --releases   With --check, verify and list the releases of the signed catalog; writes nothing.
   --all-pages  Walk hash-chained catalog history pages back to sequence 1 (requires --releases).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1325,11 +1324,11 @@ Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
 iOS alarms, scenes, watch-pulse
 watchOS watch-workout
-iOS/Android face-tracking, gallery
+iOS/Android face-tracking, gallery, image-cache
 Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, process-speech, shortcut-holds, system-audio
+Mac desktop-accessibility, files, process-speech, shortcut-holds, system-audio
 Mac/Windows desktop-window, global-pointer, window-capture
 Desktop login-item
 Apple/Android documents, storage
@@ -1452,7 +1451,7 @@ Its result, when it passes:
 ```text
 exact check: Check Contract and hosts.
 
-Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
+Usage: exact check [host] [path] [--variant <string>] [--sdk <string>] [--profile <string>] [--host-pack <string>] [--jobs <integer>] [--stdin-as <string>] [--release] [--progress] [--unsigned] [--stdin] [--overlays-stdin] [--grammar-textmate] [--grammar-treesitter]
 
 Preview with --strict. Check buffers with --stdin --stdin-as.
 
@@ -1467,6 +1466,7 @@ Optional arguments:
   --stdin-as <string>  Virtual path for relative imports.
 Flags:
   --release             Check release providers, streams and packaging. Compile app.ts for release.
+  --progress            Write compiler progress and provisional web findings to stderr.
   --unsigned            Unsigned device build.
   --stdin               Contract on stdin.
   --overlays-stdin      Web buffers as JSON on stdin.
@@ -4987,7 +4987,8 @@ exact test: Run Contract tests in fresh sessions.
 
 Usage: exact test [host] [file]... [--target <string>]...
 
-iOS needs a Mac with Xcode.
+iOS needs a Mac with Xcode. Web runs Chromium sandboxed by default.
+Only for trusted tests in isolated CI, `CHROME_NO_SANDBOX=1` disables the sandbox.
 
 Hosts: web, ios, windows; optional (with none, runs hostless).
 Target: <file>, optional. Test or component files or folders (default app.test.contract).
@@ -5057,6 +5058,13 @@ Its result, when it passes:
               "string",
               "null"
             ]
+          },
+          "console": {
+            "description": "What app.ts wrote to its console in a hostless test that did not pass.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "failures": {
             "items": {
@@ -5617,6 +5625,16 @@ Its result, when it passes:
       ]
     },
     "host": {
+      "properties": {
+        "basis": {
+          "description": "Source of iOS host capabilities for stamping or module linking. The value 'explicit' means Exact checked the supplied host template.",
+          "enum": [
+            "default",
+            "toolchain",
+            "explicit"
+          ]
+        }
+      },
       "type": [
         "object",
         "null"
@@ -5699,13 +5717,17 @@ Its result, when it passes:
         "path": {
           "type": "string"
         },
+        "places": {
+          "type": "string"
+        },
         "sha256": {
           "type": "string"
         }
       },
       "required": [
         "path",
-        "sha256"
+        "sha256",
+        "places"
       ],
       "type": "object"
     },
@@ -6075,6 +6097,13 @@ Its result, when it passes:
     "bootstrap": {
       "type": "string"
     },
+    "next_sequence": {
+      "description": "The first sequence of a release under new release keys. It assumes that the signing machine signed none above release/sequence in the keys folder. Null if the keys stay, if the root opens none above theirs, or if release/sequence is not above the targets_seq_floor in delivery.json, as before the first release.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "release_files": {
       "items": {
         "type": "string"
@@ -6088,7 +6117,8 @@ Its result, when it passes:
   "required": [
     "bootstrap",
     "root_version",
-    "release_files"
+    "release_files",
+    "next_sequence"
   ],
   "type": "object"
 }
@@ -6099,7 +6129,7 @@ Its result, when it passes:
 ```text
 exact sign: Sign an update manifest offline.
 
-Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> --sequence <integer> --commit <string>
+Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> [--sequence <integer>] --commit <string>
 
 Reserve the sequence. Write update.json beside the manifest.
 
@@ -6109,7 +6139,7 @@ Arguments:
   --keys <string>  required. Release keys folder.
   --bootstrap <path>  required. Bundled delivery.json.
   --sha256 <string>  required. Approved SHA-256 in lowercase hex.
-  --sequence <integer>  required. Above the last signed value.
+  --sequence <integer>  optional. Default: the next one.
   --commit <string>  required. Source revision.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -6153,7 +6183,7 @@ Target: none.
 Optional arguments:
   --against <string>  iOS --check RECORD_SHA256:EXECUTABLE or Mac .app.
   --keys <string>  Release keys folder.
-  --sequence <integer>  Next sequence.
+  --sequence <integer>  Default: the next.
   --commit <string>  Source revision.
   --set <path>  Release set JSON.
   --ios-build <string>  Prepared iOS update. Use RECORD_SHA256:EXECUTABLE.
@@ -6261,11 +6291,53 @@ Its result, when it passes:
     "fleet_sha256": {
       "type": "string"
     },
+    "ios_compiled": {
+      "description": "An older record cannot establish which functions the installed library supplies.",
+      "properties": {
+        "routes": {
+          "description": "Routes whose compiled functions the record cannot confirm.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
     "ios_expressions": {
       "properties": {
         "status": {
           "enum": [
             "checked",
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "ios_http": {
+      "description": "An older record cannot establish whether this build supplies exact:http.",
+      "properties": {
+        "routes": {
+          "description": "Routes whose HTTP transport the record cannot confirm.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
             "not checked"
           ]
         }
@@ -6301,6 +6373,13 @@ Its result, when it passes:
             "partial",
             "not checked"
           ]
+        },
+        "unrecorded": {
+          "description": "Styles the record cannot confirm, with their route in a release set.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

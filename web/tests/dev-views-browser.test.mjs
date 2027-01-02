@@ -121,9 +121,9 @@ afterAll(async () => {
 });
 
 // Opens `path` and runs `check` with the page, the files that it asked for and its page loads.
-async function open(engine, {origin}, path, check) {
+async function open(engine, {origin}, path, check, locale) {
   const browser = await suiteBrowser(engine);
-  const context = await browser.newContext();
+  const context = await browser.newContext({locale});
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
@@ -232,6 +232,15 @@ component App:
           assert.deepEqual(seen.tables, ['/exact-texts/en.json']);
           await inspectCold(page, 'Published');
         });
+        await open(engine, server, '/', async (page, seen) => {
+          await shows(page, 'Veröffentlicht');
+          const german = '/exact-texts/de.json';
+          assert.deepEqual(seen.tables, [german]);
+          writeFileSync(join(server.app, 'strings/de.json'), JSON.stringify({title: 'Gespeichert'}));
+          await shows(page, 'Gespeichert');
+          assert.deepEqual(seen.tables, [german, german]);
+          assert.equal(seen.loads, 1);
+        }, 'de-DE');
       } finally {
         await server.stop();
       }
@@ -270,11 +279,18 @@ component App:
           dispatchEvent(new Event('languagechange'));
         });
         await shows(page, 'Ab 3');
+        // This base edit leaves the German file unchanged.
+        await page.evaluate(() => {
+          window.notice = new Promise(done => addEventListener('exact-texts', () => done(), {once: true}));
+        });
+        en.title = 'Limit {n}';
+        save();
+        await page.evaluate(() => window.notice);
         en.rows = en.rows.replace('rows', 'results');
         save();
         await shows(page, '3 results');
         assert.equal(await field.inputValue(), 'keep me');
-        assert.deepEqual(seen.tables, [base, base, '/exact-texts/de.json', base]);
+        assert.deepEqual(seen.tables, [base, base, '/exact-texts/de.json', '/exact-texts/de.json']);
         assert.deepEqual(seen.scripts, scripts);
         await press(page, 'Page 2');
         await shows(page, 'Detail 2.1');
@@ -311,6 +327,57 @@ component App:
         assert.equal(await page.getByText('1 items').isVisible(), false);
         gate.resolve();
         await shows(page, '1 results');
+      });
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+
+  test(`${engine} keeps a page without separate views when a provided binding moves to another file`, async () => {
+    const app = join(work, 'provide-' + engine);
+    mkdirSync(app);
+    const members = `members App:
+  state count = 0
+  action add:
+    count = count + 1
+  provide:
+    add
+`;
+    const text = `component App:
+  members "./counter.contract"
+  view:
+    Counter()
+
+component Counter:
+  inject:
+    count: number
+    add: action
+  view:
+    button \`Count \${count}\` press=add testId="count"
+`;
+    writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'test.dev.provide', name: 'Provide'}}));
+    writeFileSync(join(app, 'app.contract'), text);
+    writeFileSync(join(app, 'counter.contract'), members + '    count\n');
+    writeFileSync(join(app, 'bare.contract'), members);
+    // One save moves the binding: the root names the file without it and provides it itself.
+    const moved = swap(text, '"./counter.contract"\n', '"./bare.contract"\n  provide:\n    count\n');
+    const server = await start(app);
+    try {
+      await open(engine, server, '/', async (page, seen) => {
+        const position = () => page.evaluate(() => document.body.sessionHost.inspect('count').site.source.start);
+        await press(page, 'Count 0');
+        await shows(page, 'Count 1');
+        assert.equal(await position(), text.indexOf('button'));
+        const before = await address(page, '$sites');
+        await server.save(moved);
+        await taken(page, '$sites', before);
+        assert.equal(await position(), moved.indexOf('button'));
+        await press(page, 'Count 1');
+        await shows(page, 'Count 2');
+        assert.equal(seen.loads, 1);
+        await server.save(swap(moved, '    count\n  view', '    count = count + 3\n  view'));
+        await shows(page, 'Count 3');
+        assert.equal(seen.loads, 2);
       });
     } finally {
       await server.stop();
@@ -407,6 +474,40 @@ component App:
       await press(page, 'Page 7');
       await shows(page, 'Page 7 panel 1: 1 matching');
       assert.equal(seen.loads, 1);
+    });
+  }, 60_000);
+
+  test(`${engine} keeps a later view open through edits around a nested route flag`, async () => {
+    const server = servers.get(7);
+    // First also has its own opening document. A sixteenth detail would
+    // outgrow a separate set of rows for the flag.
+    const details = Array.from({length: 15}, (_, i) => `                text "Extra ${i}"\n`).join('');
+    const flag = '              if flag:\n' + details;
+    const panel = '              text `First 2';
+    const text = swap(source(7), panel, flag + panel)
+      .replace('  state min', '  derive flag = page == "first"\n  state min');
+    await server.save(text);
+    await open(engine, server, '/', async (page, seen) => {
+      await press(page, 'Min 0');
+      await press(page, 'Page 7');
+      await shows(page, 'Page 7 panel 1: 2 matching');
+      await press(page, 'Second');
+      await shows(page, 'Second 1 3');
+      const added = '              text "More"\n';
+      for (const change of [added + flag, flag + '  ' + added, flag + added]) {
+        for (const saved of [swap(text, flag, change), text]) {
+          const before = await address(page, 'first');
+          await server.save(saved);
+          await taken(page, 'first', before);
+          assert.equal(seen.loads, 1);
+          await shows(page, 'Second 1 3');
+        }
+      }
+      await press(page, 'Page 7');
+      await shows(page, 'Page 7 panel 1: 2 matching');
+      await press(page, 'First');
+      await shows(page, 'Extra 14');
+      assert.equal(await page.getByText('More', {exact: true}).count(), 0);
     });
   }, 60_000);
 

@@ -29,6 +29,27 @@ pub(crate) fn record_visit(counter: &std::cell::Cell<usize>) {
     counter.set(counter.get() + 1);
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RouteResults {
+    #[default]
+    InOrder,
+    /// The last worker reports first.
+    Reversed,
+    /// The last worker reports nothing.
+    LastLost,
+}
+
+impl RouteResults {
+    pub(crate) fn of<T>(self, mut results: Vec<T>) -> Vec<T> {
+        match self {
+            Self::InOrder => {}
+            Self::Reversed => results.reverse(),
+            Self::LastLost => _ = results.pop(),
+        }
+        results
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct PublicationWork {
     pub(crate) asset_indexes: std::cell::Cell<usize>,
@@ -72,8 +93,11 @@ pub(crate) struct PublicationWork {
     pub(crate) route_binding_visits: std::cell::Cell<usize>,
     pub(crate) url_subject_visits: std::cell::Cell<usize>,
     pub(crate) viewport_analyses: std::cell::Cell<usize>,
+    pub(crate) decoded_locks: std::cell::Cell<usize>,
     pub(crate) input_body_decodes: std::cell::Cell<usize>,
     pub(crate) input_verdicts: std::cell::Cell<usize>,
+    /// The nodes, action bodies and records read for what the pages share.
+    pub(crate) shared_visits: std::cell::Cell<usize>,
     /// Steps from an arm to the one around it.
     pub(crate) arm_visits: std::cell::Cell<usize>,
     pub(crate) reach_walks: std::cell::Cell<usize>,
@@ -81,6 +105,13 @@ pub(crate) struct PublicationWork {
     pub(crate) arm_emissions: std::cell::Cell<usize>,
     pub(crate) row_label_scans: std::cell::Cell<usize>,
     pub(crate) timer_guard_reads: std::cell::RefCell<std::collections::BTreeMap<String, usize>>,
+    pub(crate) data_plans: std::cell::Cell<usize>,
+    /// The plans prepared for pages that select data of their own.
+    pub(crate) data_pages: std::cell::Cell<usize>,
+    /// Scans that read the nodes, or the code, of all pages.
+    pub(crate) whole_walks: std::cell::Cell<usize>,
+    pub(crate) press_sorts: std::cell::Cell<usize>,
+    pub(crate) route_modules: std::cell::Cell<usize>,
     pub(crate) activation_bytes: std::cell::Cell<usize>,
     pub(crate) url_bytes: std::cell::Cell<usize>,
     pub(crate) url_writes: std::cell::Cell<usize>,
@@ -100,6 +131,15 @@ pub(crate) struct PublicationWork {
     /// Seed: disable ActivationCache to verify byte-identical cached vs uncached parity.
     pub(crate) disable_activation_cache: bool,
     pub(crate) available_threads: Option<usize>,
+    /// Seed: what becomes of the results of the route workers.
+    pub(crate) route_results: RouteResults,
+    /// Apply the worker and memory limits of a plan over `LARGE_PLAN` nodes.
+    pub(crate) large_plan: bool,
+    /// The free memory of the machine, in bytes.
+    pub(crate) free_memory: Option<u64>,
+    /// Each step of a preparation, and whether `omitted` was still in memory.
+    pub(crate) preparation: std::cell::RefCell<Vec<(&'static str, bool)>>,
+    pub(crate) omitted: std::sync::Weak<crate::build_prepare::Compiled>,
     pub(crate) projection_threads:
         std::cell::RefCell<std::collections::HashSet<std::thread::ThreadId>>,
     /// Seed: the data split admits a read whose request reads only local state.
@@ -183,7 +223,7 @@ fn every_admitted_plan_accounts_for_every_item() {
                 admitted += 1;
                 println!("admitted: {name}");
                 for classes in census.emitted.values() {
-                    for class in classes {
+                    for class in classes.iter() {
                         *kinds.entry(class.to_string()).or_default() += 1;
                     }
                 }
@@ -231,6 +271,14 @@ fn seeded_emitter_omissions_fail_the_same_census() {
             .remove(0);
         assert!(refusal.message.contains("Unaccounted"), "{refusal:?}");
         assert!(refusal.message.contains(key), "{refusal:?}");
+        let at = refusal.range.as_ref().expect("a line in the app");
+        match key {
+            "property 2:href" => assert_eq!(at.line, 28),
+            "resource 0" => assert_eq!(at.line, 11),
+            _ => assert!(at.line > 0),
+        }
+        let fix = &refusal.fixes[0].title;
+        assert!(fix.contains("report") || fix.contains("=="), "{refusal:?}");
         println!("seed refused: {}", refusal.message);
     }
 }
@@ -382,6 +430,94 @@ component Card:
     }
 }
 
+#[test]
+fn passing_an_action_without_calling_it_keeps_the_page_static() {
+    let cards = r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      text n.toString()
+      Card(label="One", pick=add)
+      Card(label="Two", pick=add)
+component Card(label: string, pick: action):
+  view:
+    column padding=12:
+      text label font-size=18
+"#;
+    let forwarded = cards.replace(
+        "    column padding=12:",
+        r#"    Label(label=label, pick=pick)
+component Label(label: string, pick: action):
+  view:
+    column padding=12:"#,
+    );
+    let slots = cards
+        .replace("pick=add)", "pick=add):\n        text n.toString()")
+        .replace("pick: action):", "pick: action):\n  slot")
+        + "      children\n";
+    let condition = cards
+        .replace("  action add:", "  derive initial = n == 0\n  action add:")
+        .replace(
+            "text n.toString()",
+            "if initial:\n        text n.toString()",
+        );
+    let command = cards
+        .replace("    n = n + 1", "    n = n + 1\n    showModal(\"prompt\")")
+        .replace(
+            "      text n.toString()",
+            "      dialog id=\"prompt\" aria-label=\"Prompt\":\n        text \"Hello\"\n      text n.toString()",
+        );
+    for source in [cards, &forwarded, &slots, &condition, &command] {
+        let (_temp, request) = crate::regressions_tests::fixture(source);
+        let html = crate::tests::publish(&request.app, &request.out);
+        for text in [">0<", ">One<", ">Two<"] {
+            assert!(html.contains(text), "{html}");
+        }
+        if source == slots {
+            assert_eq!(html.matches(">0<").count(), 3);
+        }
+        assert!(!html.contains("<script"), "{source}");
+    }
+}
+
+#[test]
+fn a_handler_reaches_only_the_action_prop_it_calls_through_a_wrapper() {
+    let raw = contract::compile(
+        r#"component App:
+  state n = 0
+  state m = 0
+  action add:
+    n = n + 1
+  action other:
+    m = m + 1
+  view:
+    column:
+      text `${n} ${m}`
+      Card(pick=add, skip=other)
+      Card(pick=add, skip=other)
+component Card(pick: action, skip: action):
+  view:
+    Choice(accept=pick, cancel=skip)
+component Choice(accept: action, cancel: action):
+  action choose:
+    accept()
+  view:
+    button "Pick" press=choose
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    assert!(!plan.component_use_actions.is_empty());
+    let written = crate::active::writable(&plan);
+    let names: Vec<_> = written
+        .iter()
+        .map(|&id| plan.str(plan.slots[id as usize].name))
+        .collect();
+    assert_eq!(names, ["n"]);
+}
+
 /// Each page of this app has a document of its own, which starts from the first values.
 #[test]
 fn a_page_shows_a_state_that_only_another_page_writes() {
@@ -470,7 +606,7 @@ component App:
             .map(|(url, file)| (url.to_owned(), file.to_owned()));
         let mut census = Census::default();
         prepare_recorded(&request, &mut census).unwrap();
-        census.emitted.remove(&key);
+        census.emitted.remove(key.as_str());
         let lost = census.finish(&plan, true, &documents, &map, &request.app);
         assert_eq!(lost.is_err(), refused, "{own} {development} {lost:?}");
         if !refused {

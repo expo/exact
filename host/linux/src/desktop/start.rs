@@ -72,7 +72,7 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
 }
 
 #[cfg(all(feature = "query-clock", feature = "commands"))]
-const QUERY_MOTION: bool = cfg!(feature = "query-motion");
+pub(super) const QUERY_MOTION: bool = cfg!(feature = "query-motion");
 
 /// Opens the windows of an app with Rust queries that needs commands. Each window has a session of
 /// its own, and so a worker.
@@ -95,38 +95,43 @@ pub fn run_query_windows() -> Result<(), String> {
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
-    query_windows(app, plan, entry, dev, file)
+    query_windows(app, plan, entry, dev, file, |queries, _| Ok(queries))
 }
 
+/// `beside` adds what else answers the calls of a window.
 #[cfg(all(feature = "query-clock", feature = "commands"))]
-pub(super) fn query_windows(
+pub(super) fn query_windows<C: crate::Calls + 'static>(
     mut app: api::App,
     plan: exact_plan::Plan,
     entry: LaunchUrl,
     dev: bool,
     file: std::path::PathBuf,
+    beside: impl Fn(crate::live::Queries, &exact_plan::Plan) -> Result<C, String>
+        + Clone
+        + Send
+        + Sync
+        + 'static,
 ) -> Result<(), String> {
     let transport = linked_transport(&app, &plan)?;
     let workers = QueryWorkers::new(&mut app, file);
+    let open = {
+        let workers = workers.clone();
+        move |plan: &_| beside(workers.start(crate::live::Queries::start)?, plan)
+    };
     let result = match transport {
-        api::Transport::Offline => {
-            let workers = workers.clone();
-            windows::run::<QUERY_MOTION, _>(app, plan, entry, dev, move |_| {
-                workers.start(crate::live::Queries::start)
-            })
-        }
+        api::Transport::Offline => windows::run::<QUERY_MOTION, _>(app, plan, entry, dev, open),
         #[cfg(feature = "reads")]
         api::Transport::Reads => {
-            data::read_windows::<QUERY_MOTION, _, _>(&app, plan, entry, dev, |_| {
-                let workers = workers.clone();
-                move |_: &_, _: &mut _| workers.start(crate::live::Queries::start)
+            data::read_windows::<QUERY_MOTION, _, _>(&app, plan, entry, dev, move |_| {
+                let open = open.clone();
+                move |plan: &_, _: &mut _| open(plan)
             })
         }
         #[cfg(feature = "sends")]
         api::Transport::Sends => {
-            data::send_windows::<QUERY_MOTION, _, _>(&app, plan, entry, dev, |_| {
-                let workers = workers.clone();
-                move |_: &_, _: &mut _| workers.start(crate::live::Queries::start)
+            data::send_windows::<QUERY_MOTION, _, _>(&app, plan, entry, dev, move |_| {
+                let open = open.clone();
+                move |plan: &_, _: &mut _| open(plan)
             })
         }
         #[cfg(not(feature = "sends"))]
@@ -207,7 +212,10 @@ pub(super) fn linked_transport(
 }
 
 #[cfg(feature = "query-files")]
-fn query_pictures(mut app: api::App, plan: &exact_plan::Plan) -> Result<api::App, String> {
+pub(super) fn query_pictures(
+    mut app: api::App,
+    plan: &exact_plan::Plan,
+) -> Result<api::App, String> {
     if api::live::keeps_files(&app) {
         let folder = data_dir(&app)?;
         api::live::open_pictures(&mut app, plan, Some(folder));
@@ -299,7 +307,7 @@ fn packaged(
 pub fn run_provider_windows(
     identity: [u8; 32],
     release: &[u8],
-    packages: fn() -> Result<Vec<crate::providers::Package>, String>,
+    packages: impl Fn() -> Result<Vec<crate::providers::Package>, String>,
     factories: &[views::Bindings],
 ) -> Result<(), String> {
     if super::try_headless_background()? {
@@ -458,6 +466,9 @@ pub(super) fn admit(
     #[cfg(not(feature = "queries"))]
     app.images.open_saved(plan, data);
     entry.check(plan)?;
+    if !LINKED_MOTION && api::moves(plan) {
+        return Err("This program plays no transition, animation, transform or gesture. Link it with the `package-motion` feature.".into());
+    }
     if dev && !app.dev {
         return Err("wrong Linux module launch mode".into());
     }
@@ -577,6 +588,7 @@ impl Answers {
         _plan: &exact_plan::Plan,
         _nav: Option<std::path::PathBuf>,
         _collected: bool,
+        _images: &mut api::Images,
     ) -> Result<Collected, String> {
         #[cfg_attr(not(feature = "script-actor"), allow(unused_mut))]
         let mut _kept = Collected::default();
@@ -590,6 +602,9 @@ impl Answers {
                 code.identity,
             )?
             .with_dev_nav(_nav);
+            if let Some(files) = &mut _images.folder {
+                app_code.add_decoders(&mut files.decoders);
+            }
             #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
             if let Some(client) = self.client {
                 let keep = app_code.lending(client.keep());
@@ -634,7 +649,7 @@ pub(super) fn show_providers(
     } = launch;
     admit(&mut app, &plan, &entry, dev)?;
     if api::opens_windows(&plan) {
-        return Err("This program shows one window of the app. Remove `openWindow` from its Linux entry, or open the app that `exact build linux` makes.".into());
+        return Err("This program shows one window of the app. Remove `openWindow`, and `window` and `target` on links to its pages, from its Linux entry. Or open the app that `exact build linux` makes.".into());
     }
     let catalogue = vector::decode(&app)?;
     #[cfg(feature = "queries")]
@@ -655,7 +670,6 @@ pub(super) fn show_providers(
         views,
         editors,
     } = connect(&app, &plan, linked)?;
-    calls.install_decoders(&mut app.images);
     let module_commands = api::module_commands(&app, &plan);
     let row = api::providers::WindowServices::for_app(&app, &plan);
     let row_commands = row.is_some_and(|row| row.commands());
@@ -676,23 +690,9 @@ pub(super) fn show_providers(
         return Ok(());
     };
     #[cfg(feature = "notifications")]
-    let (receiver, entry) = {
-        let mut entry = entry;
-        let service = flag.is_some_and(|flag| flag == "--dbus");
-        let receiver = if exact_module_schema::local::answers_reminders(&plan) {
-            let Some(receiver) = reminders::Receiver::register(&app, &plan, &mut entry, service)?
-            else {
-                return Ok(());
-            };
-            Some(receiver)
-        } else if service {
-            return Err(
-                "D-Bus activation requires a reminder with tapUrl or notificationclick.".into(),
-            );
-        } else {
-            None
-        };
-        (receiver, entry)
+    let Some((clicks, entry)) = register_clicks(&app, &plan, entry, flag)?
+    else {
+        return Ok(());
     };
     #[cfg(any(feature = "origin", feature = "commands"))]
     let commands = module_commands || row_commands;
@@ -707,7 +707,7 @@ pub(super) fn show_providers(
         .then(|| data_dir(&app).ok())
         .flatten();
     #[cfg_attr(not(feature = "script-actor"), allow(unused_variables))]
-    let actor = answers.link(&mut calls, &plan, dev_nav, collected)?;
+    let actor = answers.link(&mut calls, &plan, dev_nav, collected, &mut app.images)?;
     // All text of the process sees the fonts, so they enter it after the last refusal. GTK
     // refuses without a display.
     let fonts = || open_fonts(&plan, folder);
@@ -715,7 +715,11 @@ pub(super) fn show_providers(
     if let Some(envelope) = api::origin::collection(&app)? {
         fonts()?;
         let mut options = Options::collection(&app.id, commands, &plan, dev);
+        if LINKED_MOTION {
+            options.play(&plan);
+        }
         options.entry = entry;
+        options = options.returning(&plan, || data_dir(&app));
         options.size = size;
         options.hint_delays = app.hint_delays;
         #[cfg(feature = "surfaces")]
@@ -725,14 +729,14 @@ pub(super) fn show_providers(
         options.editors = editors;
         #[cfg(feature = "notifications")]
         {
-            options.reminders = receiver;
+            options.reminders = clicks;
         }
         #[cfg(all(feature = "notifications", feature = "tray"))]
         {
             options.badges = badges;
         }
         return window(app.name.clone(), options, move |font, channels| {
-            origin::run::<false>(
+            origin::run::<LINKED_MOTION>(
                 data_dir(&app)?,
                 app,
                 envelope,
@@ -764,7 +768,7 @@ pub(super) fn show_providers(
     let options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
         #[cfg(feature = "notifications")]
-        reminders: receiver,
+        reminders: clicks,
         #[cfg(all(feature = "notifications", feature = "tray"))]
         badges,
         #[cfg(feature = "commands")]
@@ -784,6 +788,7 @@ pub(super) fn show_providers(
         hint_delays: app.hint_delays,
         ..Options::of(&plan)
     }
+    .returning(&plan, || data_dir(&app))
     .linked_motion(&plan);
     let reorder = options.reorder;
     #[cfg(feature = "queries")]
@@ -820,6 +825,28 @@ pub(super) fn show_providers(
     result
 }
 
+/// What hears the clicks on the app's reminders, if it answers any, and where the app opens. `None`
+/// if a running copy has taken over.
+#[cfg(feature = "notifications")]
+fn register_clicks(
+    app: &api::App,
+    plan: &exact_plan::Plan,
+    mut entry: LaunchUrl,
+    flag: Option<std::ffi::OsString>,
+) -> Result<Option<(Option<reminders::Clicks>, LaunchUrl)>, String> {
+    let service = flag.is_some_and(|flag| flag == "--dbus");
+    if exact_module_schema::local::answers_reminders(plan) {
+        let receiver = reminders::Receiver::register(app, plan, &mut entry, service)?;
+        return Ok(receiver.map(|receiver| (Some(reminders::Clicks::new(receiver)), entry)));
+    }
+    if service {
+        return Err(
+            "D-Bus activation requires a reminder with tapUrl or notificationclick.".into(),
+        );
+    }
+    Ok(Some((None, entry)))
+}
+
 /// Opens the windows of an app with packages. `linked` makes what each of them links.
 #[cfg(all(feature = "providers", feature = "commands"))]
 pub(super) fn provider_windows<'a>(
@@ -854,32 +881,93 @@ pub(super) fn provider_windows<'a>(
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
+    #[cfg(feature = "notifications")]
+    let Some((clicks, entry)) = register_clicks(&app, &plan, entry, flag)?
+    else {
+        return Ok(());
+    };
     let answers = Answers::take(
         &mut app,
         #[cfg(feature = "app-code")]
         code,
     )?;
     open_fonts(&plan, folder)?;
-    // A development run returns to the place of its first window. The others open at their URL.
-    let nav = Cell::new(dev.then(|| data_dir(&app).ok()).flatten());
+    let nav = dev.then(|| data_dir(&app).ok()).flatten();
+    #[cfg(feature = "notifications")]
+    let clicked = reminders::Windows::new(clicks);
+    // The status item belongs to the first window and shows the number that any window sets.
+    #[cfg(all(feature = "notifications", feature = "tray"))]
+    let (badge, badges) = {
+        let (badge, badges) = unbounded();
+        (badge, Cell::new(Some(badges)))
+    };
     let first = Cell::new(Some(connected));
-    let prepare = |options: &mut Options| {
+    let connected = |options: &mut Options| {
         let connected = first.take().map_or_else(
             || linked().and_then(|linked| connect(&app, &plan, linked)),
             Ok,
         );
-        let calls = connected.map(|connected| {
+        #[cfg(feature = "notifications")]
+        {
+            options.reminders = clicked.next(|| {
+                let again = register_clicks(&app, &plan, LaunchUrl::default(), None);
+                let again = again.inspect_err(|e| eprintln!("Reminders cannot open the app. {e}"));
+                again.ok()??.0
+            });
+        }
+        #[cfg(all(feature = "notifications", feature = "tray"))]
+        {
+            options.badges = badges.take();
+        }
+        connected.map(|connected| {
             options.views = connected.views;
             options.editors = connected.editors;
-            connected.calls
-        });
-        let (answers, nav) = (answers.clone(), nav.take());
+            #[cfg_attr(
+                not(all(feature = "notifications", feature = "tray")),
+                allow(unused_mut)
+            )]
+            let mut calls = connected.calls;
+            #[cfg(all(feature = "notifications", feature = "tray"))]
+            calls.tell_badges(badge.clone());
+            calls
+        })
+    };
+    #[cfg(feature = "collection-windows")]
+    if api::origin::collection(&app)?.is_some() {
+        return origin::several::run::<LINKED_MOTION>(
+            data_dir(&app)?,
+            app.clone(),
+            &plan,
+            vector::decode(&app)?,
+            entry,
+            dev,
+            |options, images| {
+                let calls = connected(options);
+                if let Ok(calls) = &calls {
+                    calls.install_decoders(images);
+                }
+                let (answers, nav) = (answers.clone(), nav.clone());
+                Some(Box::new(move |plan, input| {
+                    let mut calls = calls?;
+                    let _actor = answers.link(&mut calls, plan, nav, true)?;
+                    let calls = script::CollectionCalls::linked(calls, input);
+                    #[cfg(feature = "script-actor")]
+                    if let Some(actor) = _actor {
+                        return Ok(calls.keeping(actor));
+                    }
+                    Ok(calls)
+                }))
+            },
+        );
+    }
+    let prepare = |options: &mut Options| {
+        let calls = connected(options);
+        let (answers, nav) = (answers.clone(), nav.clone());
         #[cfg(feature = "queries")]
         let workers = workers.clone();
         move |plan: &exact_plan::Plan, images: &mut api::Images| {
             let mut calls = calls?;
-            calls.install_decoders(images);
-            let _ = answers.link(&mut calls, plan, nav, false)?;
+            let _ = answers.link(&mut calls, plan, nav, false, images)?;
             #[cfg(feature = "queries")]
             if let Some(workers) = workers {
                 workers.start(|file, needs| Ok(((), calls.run_queries(file, needs)?)))?;

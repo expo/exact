@@ -559,7 +559,7 @@ whatever
 ```
 
 ```text
-4:1 [syntax-expected-declaration] expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, or `members`, found `whatever`
+4:1 [syntax-expected-declaration] expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, `store`, or `members`, found `whatever`
 ```
 
 ### `syntax-expected-expression`
@@ -1007,12 +1007,14 @@ component App:
 ```contract
 members App:
   state step = 1
+  provide:
+    step
   view:
     text "x"
 ```
 
 ```text
-3:3 [syntax-members-section] a `members` block holds `state`, `derive`, `resource`, `mutation`, `action`, `task` and `sequence`; write `view` in the component's own body
+5:3 [syntax-members-section] a `members` block can hold only `state`, `derive`, `query`, `resource`, `mutation`, `action`, `task`, `sequence`, `provide`. Write `view` in the component's own body
 ```
 
 ### `syntax-method-call`
@@ -1336,7 +1338,7 @@ always "p":
 ```
 
 ```text
-2:17 [syntax-property-name] a property names a state or a derive by its bare name; fields are stage 2
+2:17 [syntax-property-name] Name a state or derive, such as `count` or `desk.count`. To check a field or list item, give it a derive.
 ```
 
 ### `syntax-property-old`
@@ -1788,6 +1790,205 @@ component App:
 
 ```text
 statements nest more than … levels deep
+```
+
+### `syntax-store-access`
+
+```contract
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    input bind=desk.draft aria-label="Title"
+```
+
+```text
+17:21 [syntax-store-access] `bind=desk.draft` changes a member of the store `desk`, which only the store's own actions can do. Write an action such as `setValue(value: string)` in the store, and pass `value=desk.draft` and `input=desk.setValue` here
+```
+
+### `syntax-store-arguments`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk()
+  view:
+    text desk.draft
+```
+
+```text
+5:3 [syntax-store-arguments] `Desk` needs a value for `id`
+```
+
+### `syntax-store-cycle`
+
+```contract
+store Cart():
+  store prices = Prices()
+  state dishes = 0
+
+store Prices():
+  store cart = Cart()
+  derive total = 10
+
+component App:
+  store cart = Cart()
+  view:
+    text `${cart.dishes}`
+```
+
+```text
+6:3 [syntax-store-cycle] `Cart` owns `Prices` and `Prices` owns `Cart`, so none of them can be made first. Move what they share into a store of its own, or pass values as arguments
+```
+
+### `syntax-store-inject`
+
+```contract
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    text desk.draft
+```
+
+```text
+9:5 [syntax-store-inject] `Editor` injects `desk: Desk`, and no component above this use provides one. Write `store desk = Desk(…)` and `provide: desk` in the component above it that should own it
+```
+
+### `syntax-store-member`
+
+```contract
+store Counter():
+  state count = 0
+  provide:
+    count
+
+component App:
+  store counter = Counter()
+  view:
+    text `${counter.count}`
+```
+
+```text
+3:3 [syntax-store-member] a store cannot have `provide`. Provide the store from the component that owns it
+```
+
+### `syntax-store-name`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  state desk = "Oak"
+  store desk = Desk("7")
+  view:
+    text "Desk"
+```
+
+```text
+6:3 [syntax-store-name] `App` already has a `desk`. Give the store another name
+```
+
+### `syntax-store-size`
+
+```contract
+store S0():
+  state count = 0
+
+store S1():
+  store left = S0()
+  store right = S0()
+
+store S2():
+  store left = S1()
+  store right = S1()
+
+store S3():
+  store left = S2()
+  store right = S2()
+
+store S4():
+  store left = S3()
+  store right = S3()
+
+store S5():
+  store left = S4()
+  store right = S4()
+
+store S6():
+  store left = S5()
+  store right = S5()
+
+store S7():
+  store left = S6()
+  store right = S6()
+
+store S8():
+  store left = S7()
+  store right = S7()
+
+store S9():
+  store left = S8()
+  store right = S8()
+
+store S10():
+  store left = S9()
+  store right = S9()
+
+store S11():
+  store left = S10()
+  store right = S10()
+
+store S12():
+  store left = S11()
+  store right = S11()
+
+component App:
+  store top = S12()
+  view:
+    text "a"
+```
+
+```text
+46:3 [syntax-store-size] `S11` would have 6142 members of stores with this `S10`, and 4096 is the most. Each `store` line makes all the members again, also those of the stores inside. Own `S10` once, above its readers, and take it with `inject:`
+```
+
+### `syntax-store-unknown`
+
+```contract
+component App:
+  store desk = Desk("7")
+  view:
+    text "Desk"
+```
+
+```text
+2:3 [syntax-store-unknown] `Desk` is not a store that this file declares or imports. A `store` line names a declaration that begins `store Name:`
 ```
 
 ### `syntax-stray-keyword`
@@ -3207,6 +3408,7 @@ Use a string or an option of a string after `for`.
 ### `type-keep-owner-required`
 
 ```text
+A kept write to `…` uses a secret header. Write `for some(userId)` after the duration, where `userId` identifies the signed-in user.
 This app has sign-in. Add `for` with the account's string identity to `keep`.
 ```
 
@@ -3218,9 +3420,7 @@ Remove `parallel` from a kept mutation; use `queue` for ordered sends.
 
 ### `type-keep-root`
 
-```text
-Move this kept mutation to the root component and pass its action to the child.
-```
+Read the full message for this ID in the compiler output for your program.
 
 ### `type-keep-source`
 
@@ -3962,7 +4162,7 @@ component App:
 ```
 
 ```text
-4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length.
+4:5 [type-popover-command] Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start <= end <= text length. Equal offsets point at the caret on Windows, and iOS and macOS need start < end.
 ```
 
 ### `type-post-message`
@@ -4519,9 +4719,7 @@ component A:
 
 ### `type-route-resource-keep`
 
-```text
-route resource `…` is visit-owned and cannot declare `keep`
-```
+Read the full message for this ID in the compiler output for your program.
 
 ### `type-row-slot`
 
@@ -4816,6 +5014,22 @@ component A:
 
 ```text
 6:7 [type-stop-propagation] `stopPropagation()` takes no arguments: it stops the event that ran this action (a key, focus, the pointer's down or up, a wheel) at this handler, so no ancestor's handler hears it
+```
+
+### `type-store-argument`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk(7)
+  view:
+    text desk.draft
+```
+
+```text
+5:21 [type-store-argument] `id` of the store `Desk` is `string`, and this passes `number`
 ```
 
 ### `type-strings-argument`
@@ -7063,6 +7277,7 @@ serve `…` from a named GraphQL root member, as in `pointer "/data/items"`
 
 ```text
 this target cannot open the origin collection `…`
+this target cannot open the origin collection `…` with an account or source. On the web use local collections without a partition or source.
 ```
 
 ### `lower-collection-refresh`
@@ -7108,8 +7323,15 @@ the first collection is `…` at …; keep it and remove `…`
 ### `lower-collection-template`
 
 ```text
+A virtualized list needs one direct `for`. Put conditional content inside a row or move it outside the list.
+Beside a virtualized loop use an empty `view` with a positive numeric height, optionally with `intersect`, `testId` and `background-color`. Move other content into a row.
+Fixed views beside a virtualized loop do not support …. Remove `…` or move the view outside the list.
+Fixed views beside a virtualized loop need listStyle="none". In a grouped list put the header or footer in its section.
+For a fixed view beside the loop, use a vertical list with `height` and `listStyle="none"`. Remove class, display, scroll snapping, selection, refresh, reordering and role, or put the view outside the list.
+The terminal cannot place a fixed view beside a virtualized loop. Remove the view and use `reachstart` or `reachend` on the list to load rows.
+Use a literal `…` on a fixed view beside the loop, or put the view in a row.
 a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)
-a virtualized list holds exactly one direct `for` and nothing beside it; a header, footer, loading or streaming row is a row of that `for`'s collection, appended by a derive (`contract vocab long-lists`)
+tvOS cannot show a virtualized list with a fixed view. Use a root canvas with text and buttons in rows or columns.
 ```
 
 ### `lower-collection-unbounded`
@@ -7133,6 +7355,7 @@ component App:
 ### `lower-collection-window`
 
 ```text
+Place one direct repeat over collection `…` under a virtualized list with literal estimated-item-height.
 place one direct collection repeat under a virtualized list with literal estimated-item-height
 ```
 
@@ -7197,13 +7420,10 @@ component App:
     column:
       Card() key=1
 component Card:
-  state shown = false
-  action show:
-    shown = true
-  task hint mount:
-    after(3000, show, wait=idle)
+  state note = "Long text"
   view:
-    text (shown ? "Hint" : "Hidden")
+    scroll:
+      text note
 ```
 
 ```text
@@ -7372,6 +7592,12 @@ The `border-radius` of `decoration …` takes one nonnegative length in points. 
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
 `…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android, Linux or Windows.
 `…` cannot style a decoration. Use `color`, `background-color`, `border-radius`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
+```
+
+### `lower-decoration-unseen`
+
+```text
+`…` has no `decoration`, so this field draws none of its spans. `…` declares `…`. Import each one that the spans name, as in `use { … } from` the path of that file, or declare it in `…`
 ```
 
 ### `lower-default-surface`
@@ -8161,8 +8387,21 @@ Read the full message for this ID in the compiler output for your program.
 
 ### `lower-keep-gated-by-pending`
 
+```contract
+type Reply = { title: string }
+source item() -> Reply:
+  url "https://example.org/item"
+component App:
+  resource product = item() as shape Reply else empty() keep
+  derive ready = !pending(product)
+  view:
+    column:
+      if ready:
+        text product.title
+```
+
 ```text
-`…` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending(…)` or `… is Ok` hides the kept first frame until the network replies. Render from `…`'s value directly (or check `current(…)` only for a refreshing indicator)
+9:10 warning [lower-keep-gated-by-pending] `product` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending(product)` or `product is Ok` hides the kept first frame until the network replies. Render from `product`'s value directly (or check `current(product)` only for a refreshing indicator)
 ```
 
 ### `lower-keep-plan`
@@ -9274,6 +9513,12 @@ component App:
 14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS, macOS and Android offer it as a swipe; the web, Linux and Windows refuse `delete` (`contract vocab list-rows`)
 ```
 
+### `lower-row-inset`
+
+```text
+a native app sets this row of a `list` in by 16 points at each side where the row's outermost element has no padding, and the web does not. Write the padding on this element, where `padding=0` makes the row as wide as the list, or write `listStyle="none"` on the list
+```
+
 ### `lower-row-lookup`
 
 ```contract
@@ -9974,6 +10219,13 @@ A password field gives no `TextRange`, because the range would lead back to the 
 `TextRange` requires the web, iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
 ```
 
+### `lower-text-untranslated`
+
+```text
+the view shows no screen for an unknown address, so the app gets one with the English words "Page not found" and "Go Home" in every language. … a screen for `notfound` with texts from `t("key")`
+these words stay as written in every language of this app's `strings` tables. Put them in the tables and write `t("key")`. If they are the same in every language, as a name is, give the element the `lang` they are in. `head` takes no `lang`: put them in the base table alone, which every other language falls back to
+```
+
 ### `lower-theme-name`
 
 ```text
@@ -10385,7 +10637,7 @@ component App:
 ### `lower-window-restore`
 
 ```text
-`restore` requires the web, macOS, iOS, iPadOS, Android or Linux. Use ordinary `state` for local values on this host.
+`restore` requires the web, macOS, iOS, iPadOS, Android, Linux or Windows. Use ordinary `state` for local values on this host.
 ```
 
 ### `lower-zero-size`
@@ -10475,7 +10727,7 @@ component A:
 ### `contract-members-duplicate`
 
 ```text
-`…` is declared in … and in …: a component's members are one set of names across its files; rename one
+`…` is … in … and in …. Rename one of the two bindings
 ```
 
 ### `contract-members-owner`
@@ -10572,8 +10824,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without collections.
-To read the stream `…` from `…` on Android, use a Contract resource or remove dataActor from app.json.
+To read the stream `…` from `…` in app.ts on …, use a device collection or an app without collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
@@ -10653,7 +10904,9 @@ Remove actions from scheduleLocal on …. iOS, macOS, Linux and Windows support 
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.
+Remove notificationclick from the macOS collection app. Pass tapUrl to scheduleLocal to open a route in a local collection.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
+Remove notificationshow from the macOS collection app or use a standalone app without collections.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
@@ -11332,11 +11585,10 @@ Read the full message for this ID in the compiler output for your program.
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
-/dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
-/dataActor: This target cannot use dataActor beside this collection. On iOS and macOS the collection must belong to an account, and on Linux it must stay on the device. Remove dataActor or the collection.
+/dataActor: This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux or Android keep the collection on the device. Remove dataActor or the collection.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
-Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
+This target cannot draw with the uniform renderer. Remove `renderer` from app.json.
 Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 
@@ -11416,6 +11668,12 @@ saved plan names app `…` but the selected manifest names `…`; select its app
 ```text
 Set `…` for `…` to a nonempty string.
 Set packages["…"]["…"]["…"] to ….
+```
+
+### `manifest-data-crate`
+
+```text
+Move the data crate's queries to async methods in app.rs beside app.contract. Replace exact_logic_abi::export! with exact_app::export!(App: sourceName). See https://exact.expo.dev/docs/learn/rust-data
 ```
 
 ### `manifest-duplicate`
@@ -11612,7 +11870,8 @@ Read the full message for this ID in the compiler output for your program.
 ### `android-svg-image`
 
 ```text
-Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
+Android cannot draw `…` (…). Add a readable static SVG under assets/ or use a PNG.
+Android widgets and live activities cannot draw `…`. Use a PNG asset.
 ```
 
 ### `character-range-target`
@@ -11768,6 +12027,8 @@ app.json auth.kind `password` is not yet supported on `…`. It signs in on iOS,
 Android cannot fill `…` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {secret:…}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin. Use an ASCII DNS name (Punycode for international names) or a canonical IP address on both.
 The `…` host cannot fill the kept secret `…` for this app. Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json.
 The web host cannot fill this app's source secret header with the kept secret `…`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.
+To send `…` from a local Mac collection, set app.id, declare `secret.keep …` without user presence in app.ts and use a non-streaming HTTPS source with a fixed origin.
+`…` is the token of this app's account. To send it from a local Mac collection, add `partition account keep-sealed` to the collection.
 ```
 
 ### `unbounded-render-rows`

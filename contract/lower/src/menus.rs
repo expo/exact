@@ -708,13 +708,13 @@ pub(crate) fn menu_only(
                 );
             }
             Expr::Str(..) => *word("selection"),
-            shown => Expr::Ternary(
-                Box::new(Expr::Binary(
+            shown => Expr::choice(
+                Expr::Binary(
                     BinOp::Eq,
                     Box::new(shown.clone()),
                     word("none"),
                     display.span,
-                )),
+                ),
                 word("selection"),
                 word("selection only"),
                 display.span,
@@ -1231,8 +1231,8 @@ impl Lowerer<'_> {
             }
         }
         // How it hides this one: the popover's `popovertarget` with
-        // `popovertargetaction="hide"`, the dialog's `commandfor` with
-        // `command="close"`. `None` when a value is not a literal.
+        // `popovertargetaction="hide"` in any case of letters, the dialog's
+        // `commandfor` with `command="close"`. `None` without a literal.
         let (target, action, hide) = if dialog {
             ("commandfor", "command", "close")
         } else {
@@ -1249,7 +1249,7 @@ impl Lowerer<'_> {
             } else {
                 "toggle"
             };
-            Some(to == id && how == hide)
+            Some(to == id && (how == hide || !dialog && how.eq_ignore_ascii_case(hide)))
         };
         let how = format!("`{target}=\"{id}\" {action}=\"{hide}\"`");
         let refuse = |row: &Row, why: String| {

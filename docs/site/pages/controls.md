@@ -106,7 +106,7 @@ On the web, call `showPicker` in the press handler and supply [`pickFiles` in a 
 
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
 
-A default button that is wider than its caption centers it. On the web, iOS, macOS, Android and Windows, `text-align` on the button moves the caption to a side: `button "Continue" press=next width="100%" text-align="start"`. A symbol beside the caption moves with it, except on macOS and Windows, where it stays at the button's edge.
+A default button that is wider than its caption centers it. On the web, iOS, macOS, Android and Windows, `text-align` on the button moves the caption to a side: `button "Continue" press=next width="100%" text-align="start"`. A symbol beside the caption moves with it, except on macOS and Windows, where it stays at the button's edge. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) both move on every native host.
 
 A plain box lays out its children as a CSS block does, on every host. Its text is centered on a line of its own, so an `svg` or `image` before it stands above it, at the left edge on the native hosts. To put an icon beside a label, make the button a flex container:
 
@@ -146,6 +146,32 @@ component App:
 This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. "Add one" and "Reset" use the host's buttons, and "Add five" is a plain box.
 
 `destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. For example, a plain iOS button outside a list can keep its accent color when the role changes. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
+
+In a native iOS or macOS toolbar, name an icon button with `aria-label`. If its only child is a fixed symbol such as `image "symbol:ellipsis"`, you can mark the image `aria-hidden=true`. To request a point size, give `width` and `height` the same positive number, as in `width=24 height=24`. Omit both when you set `font-size` or want the system size. The bar still sets the tap target.
+
+This iOS header button opens a menu. Put `press` on the menu action and `popovertargetaction="show"` on the opener.
+
+```contract
+routes nav:
+  home "/"
+component App:
+  state favorite = false
+  action toggleFavorite:
+    favorite = !favorite
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header:
+            h2 "Event"
+            button popovertarget="event-detail-menu" popovertargetaction="show" aria-label="More":
+              image "symbol:ellipsis" width=24 height=24 aria-hidden=true
+          column id="event-detail-menu" popover="auto" role="menu" aria-label="Event actions":
+            button role="menuitem" press=toggleFavorite popovertarget="event-detail-menu" popovertargetaction="hide":
+              text (favorite ? "Remove from favorites" : "Add to favorites")
+          if favorite:
+            text "Favorite"
+```
 
 Set [`-exact-control-size`](#set-the-size-of-a-control) on a button or a group of controls.
 
@@ -408,7 +434,7 @@ component App:
       input bind=name placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
 ```
 
-Give a fixed single-line `input` a list of hints in order of preference. Put the longest first. On Android, iOS, macOS and the web, the field shows the first hint that fits, or the last if none fits. Android measures the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. The initial HTML uses the last hint until the browser measures the field.
+Give a fixed single-line `input` a list of hints in order of preference. Put the longest first. On Android, iOS, Linux, macOS, Windows and the web, the field shows the first hint that fits, or the last if none fits. Android, Linux and Windows measure the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. Without a `font-size`, an `input` in a GTK window has the font and size of the system’s theme, and the field chooses for that font. Screen readers get the hint that the field shows. The initial HTML uses the last hint until the browser measures the field.
 
 ```contract
 component App:
@@ -420,7 +446,7 @@ component Search(name: string, longHint: string, shortHint: string):
     input type="search" aria-label=name placeholder=[longHint, shortHint]
 ```
 
-On hosts without fitting, including Linux, Windows and the terminal, the same component shows the last nonempty hint. If the translation of `shortHint` is empty, the field shows `longHint`. If both are empty, the hint disappears.
+On hosts without fitting, such as the terminal, the same component shows the last nonempty hint. If the translation of `shortHint` is empty, the field shows `longHint`. If both are empty, the hint disappears.
 
 You can pass translations or other string expressions to `Search` or write `placeholder=[t("long"), t("short")]` directly. The field chooses again when its width or font changes and when the language changes at the same width. On macOS it measures inside the field’s insets. In a tokenized search field it also leaves room for tokens and search buttons. It keeps the text and selection. The hint appears when the field is empty. Each line break becomes a space. Use a nonempty list and nonempty string literals. The field skips empty translations and computed strings and shows no hint if all are empty.
 
@@ -428,9 +454,7 @@ Use one string for a `textarea`, a field with `field-sizing="content"` or a fiel
 
 Put a form in a `scroll`. When the keyboard opens on iOS, the page ends at its top edge, also in a `modal` route, so a row of buttons below the `scroll` stands just above the keys. In an app that reads `keyboardHeight` from `exactViewport()`, a `modal` route keeps its height, and you make that room yourself. The `scroll` moves the focused field up to the middle of the space that is left, or until the form ends. The next field and the button after it then show above the keys, as they do in a phone's browser. In a sheet that grows when its keyboard opens, the field takes its place in the larger space. On Android the `scroll` moves only until the field itself shows, so give the field a `scroll-margin-bottom` as tall as what must stay in view below it. Outside a `scroll`, content that does not fit above the keyboard stays covered.
 
-On iOS, give each editing role a stable name so UIKit can remember the keyboard the user chose. For example, use `input -exact-keyboard-context="word"` and `textarea -exact-keyboard-context="definition"` on every card. Use a nonempty string literal. Keep card text out of the name. Omit the attribute to use the system default. Only text editors on the page can supply a role. Leave it off controls such as date pickers, alert prompts and search fields in system bars.
-
-You can share the same field between iOS and the web. The web build omits the keyboard role from the page and its scripts. For Android, macOS, Linux and Windows, write the field with the attribute under `if page.platform == "ios":` and one without it in the `else:`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
+Give each editing role a stable name in shared fields so iOS can remember the keyboard the user chose for it. Other hosts validate the role and omit it. For example, use `input -exact-keyboard-context="word"` and `textarea -exact-keyboard-context="definition"` on every card. Use a nonempty string literal. Keep card text out of the name. Omit the attribute to use the system default. Only text editors on the page can supply a role. Leave it off controls such as date pickers, alert prompts and search fields in system bars.
 
 On iOS, write `-exact-keyboard-accessory="done"` on a `textarea` to put a Done button above the keyboard. Return still inserts a line break. Done ends editing. With `keyboardDismissMode="interactive"`, the button follows the keyboard as you drag and stays if you reverse the drag. A field without the attribute does not inherit the button.
 
@@ -518,7 +542,7 @@ Tap Find or focus the note and press ⌘F. Type `match`. With several editors on
 
 `-exact-find` takes a literal `true` or `false` and defaults to `false`. Omit it on the web, Android, Linux and Windows.
 
-With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. Set `line-height` to reserve the same height for every line.
+With `field-sizing="content"`, an emoji can make a line taller if the font that draws it needs more room. A letter of a taller script does the same. Set `line-height` to reserve the same height for every line. It also sets the lines of a text area with a fixed height.
 
 On iOS and macOS, leave out `line-height` in a plain text area to give stacked marks room above or below a letter. This works with the system font and with a font you load. Only the line with the marks needs extra room.
 
@@ -783,7 +807,44 @@ On Windows, you can also use `input type="radio"`. Give all choices in a group t
 
 On iOS, a source build sizes `input type="checkbox" bind=done aria-label="Done"` to the system button with a square symbol. Checking it leaves its size unchanged. Omit `width` and `height` to let it grow with Dynamic Type. Tapping the surrounding `label` or activating the checkbox with VoiceOver also runs its `press` handler once. The embedded UIKit session builder has no checkbox presenter. Use a standalone app for this control.
 
+To make the whole [list row](interactions.md#long-and-grouped-lists) toggle a setting on iOS, use a `label` as the row. Its `text` names the control. An `aria-label` alone gives the control a name but does not make adjacent text tappable. In a grouped list, iOS presents a checkbox inside a `label` as a switch. Add `role="checkbox"` to the `input` to keep the square checkbox.
+
+```contract
+type Task = { id: number, title: string, done: bool }
+
+component App:
+  state tasks: Task[12] = [Task(id=7, title="Read", done=true), Task(id=24, title="Write", done=false)]
+  state pending = false
+  state editing = false
+  derive visible = tasks.filter(t => !pending || !t.done)
+  action mark(id: number, value: bool):
+    tasks = tasks.map(t => t.id == id ? t with { done: value } : t)
+  action remove(id: number):
+    tasks = tasks.filter(t => t.id != id)
+  action edit:
+    editing = !editing
+  view:
+    column height="100%":
+      button (editing ? "Done" : "Edit") press=edit
+      label:
+        text "Pending only"
+        input type="checkbox" switch bind=pending
+      list listStyle="plain" flex=1:
+        section:
+          for task in visible key=task.id:
+            if editing:
+              button `Delete ${task.title}` press=remove(task.id) destructive=true
+            else:
+              label delete=remove(task.id) width="100%" min-height=52 display="flex" flex-direction="row" align-items="center":
+                input type="checkbox" checked=task.done change=mark(task.id)
+                text task.title.slice(0, 80) flex=1
+```
+
+The checkbox supplies the second argument to `mark`. Update the task by ID, not by its position in the filtered list. Use only `change` for the update. On iOS, macOS and Android, `delete` adds swipe to delete. Edit shows a [visible alternative](accessibility.md#actions-beyond-a-press) for anyone who cannot swipe.
+
 On iOS and macOS a switch takes the size that the system draws, which is wider than on the web: 63 by 28 on iOS 27 and 54 by 24 on macOS 27. Leave its `width` out, so the text beside it starts after it. On Android a switch is 52 by 32 and a checkbox 18 by 18, the sizes of Material 3, unless you give it a size of its own. When it is on, it is drawn in the nearest `accent-color`. A tap on the `label` around it, or in the 48 by 48 area around its middle, changes it as well. On Android 11 and later, TalkBack says its state in the same words as for a system control.
+
+On the web, Safari 17.5 and later draws its own switch. In other browsers, Exact draws one of 38 by 22 pixels in the nearest `accent-color`, or else in the browser's accent. It follows the writing direction, forced colours and reduced motion. On a touch screen, a tap in the 44 by 44 pixels around its middle also changes it. Your own styles, such as `width`, `height` and `background-color`, replace the defaults, but forced colours replace a `background-color`. To draw the whole control yourself, write `appearance="none"`.
 
 ```contract
 component App:
@@ -1114,9 +1175,10 @@ This app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows
 - On the web, Windows and Linux, the radio buttons in a `role="radiogroup"` share one Tab stop. On the web, put the buttons directly inside the group.
   - Tab enters at the checked button if it is enabled. Otherwise Windows and Linux start at the first enabled button. The web starts there too, but remembers the last focused button on return if it is still enabled.
   - The arrow keys focus and press the next or previous enabled button, wrapping at the ends. Left and Right follow the writing direction.
-  - If you handle `keydown`, `keyup` or `keycapture` on the group or a radio button, you supply the navigation. On Windows and Linux this also applies to other elements in the group except text fields. Windows refuses `keyup`.
+  - If you handle `keydown`, `keyup` or `keycapture` on the group or a radio button, you supply the navigation. On Windows and Linux this also applies to other elements in the group except text fields.
 - On Android, the arrow keys move focus between the tabs of a `tablist`, without pressing them. [Toolbars and grids](#toolbars-and-grids) describes these keys.
-- On iOS, a `row role="radiogroup"` of two or more plain native `radio` buttons is a segmented control. A tap on the selected segment runs its `press` again, for example to scroll the shown list back to its start.
+- Each activation of a `radio` or `tab` button runs its `press`, even when it is already selected. To scroll the current list back to the top, check for that choice in the action before setting the selection.
+- On iOS, a `row role="radiogroup"` of two or more plain native `radio` buttons is a segmented control.
 - On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, one of them is selected, and they stand in one row with no gap between them. With `direction="rtl"` the first segment is at the right, and the arrow keys still move to the side they point to. A `radio` button can instead hold a single `symbol:` image, and its `aria-label` then names the segment. Neither the group nor its buttons have a background or border of their own, the buttons have no key or hover action, and a symbol has no tint. Each group counts for itself: one with a `tab` or `radio` button of your own drawing, or with `appearance="none"`, stays a row of single buttons beside others that are segmented controls.
 
 On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
@@ -1139,9 +1201,31 @@ component App:
 
 Keep at least two plain radio buttons side by side with no gap and one choice checked. Let all the buttons size themselves or give them the same height. Use one text label per button. On macOS, each button needs a `press` action and can use one untinted symbol with an `aria-label` instead of text. On iOS, an empty, absolutely positioned `box` with `pointer-events="none"` can draw a divider.
 
-You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns once when they split. Omit `requires` for custom groups and on other hosts.
+You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns once when they split. Omit `requires` for custom groups.
 
-On the web, macOS, Linux and Windows, and on iPad and Android with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Except on the web, make each item a `button`, or a `row`, `column` or `box` with a `press` action, so it can take keyboard focus. On Linux, Windows and Android, a `text` with a `press` works too. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. On Android, use `disabled` for an item that the keys must skip, because they still stop at one with `aria-disabled`. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
+Other hosts have no such control, so `exact check` refuses `requires="segmented-control"` on a row that they can show. In a file that they share, put the row in a branch for iOS and macOS. A check for another host leaves that branch out:
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state latest = false
+  action choose(value: bool):
+    latest = value
+  view:
+    column:
+      if page.platform == "ios" || page.platform == "macos":
+        row role="radiogroup" aria-label="Filter" requires="segmented-control":
+          button "Featured" role="radio" aria-checked=(!latest) press=choose(false)
+          button "Latest" role="radio" aria-checked=latest press=choose(true)
+      else:
+        row role="radiogroup" aria-label="Filter" gap=8:
+          button "Featured" role="radio" aria-checked=(!latest) press=choose(false)
+          button "Latest" role="radio" aria-checked=latest press=choose(true)
+```
+
+On the web, macOS, Linux and Windows, and on iPad and Android with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Except on the web, make each item a `button`, or a `row`, `column` or `box` with a `press` action, so it can take keyboard focus. On Linux, Windows and Android, a `text` with a `press` works too. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. On the web, Linux and Windows, the keys also move past an item with `aria-disabled` or `visibility="hidden"`, and the focus moves on from an item that gets `aria-disabled`. On Android, use `disabled` for an item that the keys must skip, because they still stop at one with `aria-disabled`. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
 
 ```contract
 component App:
@@ -1175,7 +1259,66 @@ component App:
 
 On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
-Write the keys yourself for virtualized lists on native hosts and for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
+For a native listbox, put `role="listbox"` on a `list` with `virtualized=true`. Give the loop one root element, a focusable button or pressable box with `role="option"`. For a tree, use `role="tree"` and `role="treeitem"`. On Android, a choice nested inside another box participates only while mounted.
+
+With this row structure, Home and End reach the first and last available choices. On macOS and iPad, an arrow can cross a run of disabled rows even when the next available item is outside the window. Where supported, Page Up and Page Down move by one viewport with a row of overlap. These keys and typing skip disabled rows and rows with a different role, even outside the window. The list scrolls the destination into view and gives it keyboard focus.
+
+For choices at the row root, typing starts at the next row and wraps once. The next letter of a longer prefix checks the current match first. The search by row index checks at most 4,096 rows per letter and stops at the first match. Use `aria-label`, a plain title or a single unconditional text child. Give conditional or compound titles an explicit label. The search skips a name it cannot read without mounting the row.
+
+On macOS, iPad, Linux and Windows, arrows, Home, End and typing can also reach nested items outside the window. For example, put options inside a column with `role="group"`, or put a `list` with `role="group"` inside a tree. Use one virtualized list in the group. In a list with sections, the keys reach only the mounted items. Put the item at the same depth in every row: when some rows have it at the root and others inside a column, End can miss the nested ones. The search for nested items can check the whole list. It also handles a second letter that arrives before the window shows the first match.
+
+```contract
+component App:
+  state town = "Town 1"
+  action pick(name: string):
+    town = name
+  derive towns = range(1000).map(n => n == 700 ? "Zurich" : `Town ${n}`)
+  view:
+    list role="listbox" aria-label="Towns" virtualized=true height=240 estimated-item-height=32:
+      for name, n in towns key=n:
+        column role="group" height=32:
+          button name role="option" tabindex=0 height=32 disabled=(n > 700 && n < 999) aria-selected=(town == name) press=pick(name)
+```
+
+On macOS or iPad, press End to focus Town 999. Up skips the disabled rows and focuses Zurich. Typing Z from Town 999 reaches Zurich too. Press Space to select it.
+
+On the web, Linux and Windows, Tab also enters a virtualized list whose mounted rows are all disabled. It goes to the first available item and shows it.
+
+Use `aria-disabled` for a choice that a person can still click to learn why it is unavailable. The keys skip it, and the action checks the state:
+
+```contract
+component App:
+  state note = "Pick a seat"
+  action pick(seat: string, taken: bool):
+    note = taken ? `${seat} is taken` : `You have ${seat}`
+  view:
+    column:
+      column role="listbox" aria-label="Seats":
+        for seat in ["1A", "1B", "1C"] key=seat:
+          button seat role="option" aria-disabled=(seat == "1B") press=pick(seat, seat == "1B")
+      text note
+```
+
+To handle a key before the group does, put a `keydown` action on an element around the group and call `preventDefault()`. The action runs before the focus moves. An action on the group or an item replaces the group's keys.
+
+On macOS and iPad, a virtualized menu uses Up and Down. A virtualized tab list uses Left and Right in the writing direction, or Up and Down with `aria-orientation="vertical"`. The arrows wrap at both ends and skip disabled buttons. Space and Return activate the focused button. For example, press Up on Section 0 to focus Section 499, then Return to select it.
+
+```contract
+component App:
+  state section = 0
+  action show(n: number):
+    section = n
+  view:
+    column:
+      list role="tablist" aria-label="Sections" aria-orientation="vertical" virtualized=true height=160 estimated-item-height=32:
+        for n in range(500) key=n:
+          button `Section ${n}` role="tab" tabindex=0 height=32 aria-selected=(section == n) press=show(n)
+      text `Showing section ${section}`
+```
+
+For a menu, use `role="menu"` on the list and `role="menuitem"` on each row’s button. On iOS, that `button` must be the root of the row: `exact check` refuses a menu item inside a column or on another element. On macOS and iPad, type the start of a menu item’s name to focus it. On the web, letters move no focus in a menu.
+
+Write the keys yourself for virtualized trees on the web and for a flat tree that uses `aria-level` to describe its branches. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
 ## Toolbars and grids
 
@@ -1212,7 +1355,7 @@ component App:
 - Left and Right follow the writing direction. Disabled and hidden controls are passed over. If the focused control is removed or disabled, the nearest one takes the focus.
 - A text field, a `select`, a slider, and a group inside with its own role each keep their keys and their own Tab stop.
 
-A `keydown`, `keycapture` or `keyup` action on the group supplies its own navigation. The same holds for an action inside the group, except on a text field or, on Android, a pressable member of the group. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too. On Windows and Android, that outer action hears an arrow before the focus moves, and `preventDefault()` keeps the focus where it is. On Linux, `keycapture` and `keydown` hear an arrow after the focus has moved. Windows refuses `keyup`.
+A `keydown`, `keycapture` or `keyup` action on the group supplies its own navigation. The same holds for an action inside the group, except on a text field or, on Android, a pressable member of the group. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too. On Linux, Windows and Android, an outer `keydown` or `keycapture` action hears an arrow before the focus moves, and `preventDefault()` in it keeps the focus where it is.
 
 On iPad, the Days grid above starts each row on the right. From day 2, Left moves to day 3 and Right returns to day 2. Home reaches day 1. Set `direction="rtl"` on the grid or on a column around it. If your language picker [changes the layout direction](styles.md#spacing-that-follows-text-direction), the next arrow follows the new order.
 
@@ -1325,9 +1468,9 @@ component App:
             text name
 ```
 
-This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and on Linux also with `row` and `gridcell`. On Linux, Space does not press a `link` or an `a` with `href`. A `button` inside the box keeps its own press. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
+This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and with `row` and `gridcell` in a grid. As in a browser, Space does not press an `a` with `href`, or a box or text with `role="link"`. It presses a `button` with that role. A `button` inside the box [keeps its own press](#press-one-control-inside-another), and a screen reader finds it as a control of its own. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
 
-A tree item can hold other items. Put them in a `role="group"`, and a screen reader reads each one by itself. The name of the outer item leaves the group out, so the first item here is "Verbs".
+A tree item can hold other items. Put them in a `role="group"`, and a screen reader reads each one by itself. On every host the name of the outer item leaves the group out, so the first item here is "Verbs".
 
 ```contract
 component App:
@@ -1342,6 +1485,69 @@ component App:
           text "Present" role="treeitem" aria-selected=(chosen == "Present") press=pick("Present")
           text "Past" role="treeitem" aria-selected=(chosen == "Past") press=pick("Past")
 ```
+
+## Press one control inside another
+
+A press runs one action: that of the innermost element with `press` under the pointer. The elements around it do not hear the press, so a button in a pressed card needs no `stopPropagation()`. On the web and Windows, a button without an action leaves the press to the card.
+
+A word in a text can have a `press` of its own. Put it in a nested `text`, and give it `role="link"` if it goes somewhere or `role="button"` if it does something. Here "Share" and "terms" each act alone, and a press anywhere else in the card opens it:
+
+```contract
+component App:
+  state last = "Nothing yet"
+  action run(name: string):
+    last = name
+  view:
+    column gap=12 padding=16:
+      column role="button" aria-label="Open the song" press=run("Opened") gap=8 padding=12:
+        text "Evening Song"
+        button "Share" press=run("Shared")
+        text:
+          text "Read the "
+          text "terms" role="link" press=run("Terms") text-decoration="underline"
+          text " before you share it."
+      text last
+```
+
+In a GTK window on Linux, Tab stops at the word, also when it wraps over two lines, and the focus ring goes around each part. Enter runs its action, and Space does too if its role is `button`. Orca finds the word by its role and its name, which is its `aria-label` or else its text. With `aria-hidden=true` on the word or on an element around it, Tab and a screen reader pass over the word, and a click still presses it. A word inside a `button` is part of that button and has no press of its own there.
+
+A word with an `href` goes to its address and is a link without a `role`. Here Tab stops at "rules" and passes over "chess", which a click still opens. A right click on "rules" opens a menu, and so does Shift+F10 while the word has the focus:
+
+```contract
+routes nav:
+  home "/" Home
+  rules "/rules" Rules
+  chess "/chess" Chess
+
+component App:
+  view:
+    column:
+      outlet
+
+component Home:
+  action copy:
+    copyText("The rules of chess")
+  view:
+    column gap=12 padding=16:
+      text:
+        text "Read the "
+        text "rules" href="/rules" aria-describedby="about" contextPopover="word-menu"
+        text " of "
+        text "chess" href="/chess" tabindex=-1
+      text "Opens the rule book" id="about"
+      column id="word-menu" popover="auto" role="menu":
+        button "Copy title" role="menuitem" press=copy popovertarget="word-menu" popovertargetaction="hide"
+
+component Rules:
+  view:
+    text "The rules"
+
+component Chess:
+  view:
+    text "About chess"
+```
+
+On Linux, a word also hears `contextmenu` and the [pointer actions](interactions.md#gestures-and-pointer-events), such as `pointerdown`, with or without a `press`. The arrow keys of a [toolbar](#toolbars-and-grids) move to the words of its texts that have a `press` or an `href`. `popovertarget` belongs on a `button`, as in HTML, and the compiler refuses it on a `text`. To open a [panel](platforms/linux.md#open-a-panel-from-an-action) from a word, give the word an `id` and call `showPopover("panel", source="word")` in its `press`.
 
 ## Sliders and progress
 
@@ -1495,7 +1701,7 @@ On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch 
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. Neither does a button directly in a route's `header` with `-exact-button-role="close"`, `"cancel"` or `"confirm"`, because [iOS and macOS name it](navigation.md#close-cancel-and-done-with-the-systems-words). The other hosts need a title there, or an `-exact-fallback-title`. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 
-Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current`, `aria-required` and `aria-disabled`, and `aria-valuetext` except on a [spinbutton of your own](accessibility.md#build-a-stepper). Both accept `aria-describedby`, which describes a control with the text of the elements whose `id`s it lists. On Linux, that works on a button, link, checkbox, switch, slider or text field. Both accept `aria-activedescendant`, which [names the active option](accessibility.md#name-the-active-option-while-a-field-keeps-the-focus) of a combobox. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
+Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current` and `aria-required`, and `aria-valuetext` except on a [spinbutton of your own](accessibility.md#build-a-stepper). Both accept `aria-describedby`, which describes a control with the text of the elements whose `id`s it lists. On Linux, that works on a button, link, checkbox, switch, slider or text field. Both accept `aria-activedescendant`, which [names the active option](accessibility.md#name-the-active-option-while-a-field-keeps-the-focus) of a combobox. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
 
 A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `role="buton"` (`lower-unknown-role`). iOS and macOS refuse some roles:
 
@@ -1503,7 +1709,7 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 | --- | --- |
 | `banner`, `contentinfo`, `figure`, `form`, `region`, `slider`, `timer`, and `spinbutton` unless it [takes the arrow keys](accessibility.md#build-a-stepper) | iOS and macOS |
 | `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
-| `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
+| `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) or a virtualized list of menu buttons | iOS |
 | `combobox`, except on a `select` or a single-line `input` with `type="text"` or no `type` | iOS and macOS |
 | `img` and `image`, except on a button, a link, an `image` or a box that does not scroll | macOS |
 
@@ -1538,7 +1744,7 @@ On Linux and Windows, painted checkboxes, radio buttons, switches, sliders, prog
 
 The text cursor takes the accent on iOS only. Elsewhere, set `caret-color`, described below.
 
-When a host keeps its own accent on a control, `exact check` warns `forma-unreachable`. It checks the hosts listed under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
+When a host keeps its own accent on a control, `exact check` warns `forma-unreachable`. It checks the hosts listed under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning: a check with `--strict` does not give it. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
 
 Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. On Linux and Windows, a box whose design sets `AccentColor` keeps the design’s colour inside a local `accent-color`. Without an accent from the app, text, fills, borders and symbols follow changes to the desktop accent. Unless the design sets `AccentColorText`, the painter chooses black or white for contrast with the accent. On Linux and Windows, `exact check` refuses `AccentColor` in an SVG.
 

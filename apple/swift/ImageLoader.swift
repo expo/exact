@@ -1,5 +1,9 @@
 import UIKit
 
+@inline(__always) private func releasePictureReader<T>(_ loader: T, _ name: String)
+  -> (() throws -> (Data, CGFloat)?)?
+{ nil }
+
 final class LoadedImage {
   let image: UIImage
   let natural: CGSize
@@ -61,6 +65,7 @@ final class ImageLoader {
   var activeNetworkFetches = 0
   var pendingNetworkFetches: [(URL, Flight, ImageDiskCache.CachedEntry?)] = []
   let maxConcurrentNetworkFetches = 24
+  let connectionsPerHost: Int
   let maxConcurrentLookaheadFetches: Int
   private struct AssetFlight {
     let jobId: UUID
@@ -199,7 +204,8 @@ final class ImageLoader {
     config.timeoutIntervalForResource = 60
     config.httpMaximumConnectionsPerHost = 12
     // Reserve a quarter of the connections for visible images.
-    maxConcurrentLookaheadFetches = config.httpMaximumConnectionsPerHost * 3 / 4
+    connectionsPerHost = config.httpMaximumConnectionsPerHost
+    maxConcurrentLookaheadFetches = connectionsPerHost * 3 / 4
     session = URLSession(configuration: config, delegate: del, delegateQueue: nil)
     memoryObserver = NotificationCenter.default.addObserver(
       forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -244,9 +250,6 @@ final class ImageLoader {
         done(.failure(NSError(domain: "image backoff (\(Int(ceil(wait)))s)", code: 503)))
       }
       return ticket
-    }
-    if priority >= .visible {
-      evictDetachedFlightIfNeeded()
     }
     let flight = Flight()
     flight.trackedPriority = priority
@@ -474,11 +477,14 @@ final class ImageLoader {
       scheduler.updatePriority(existing.jobId, to: priority)
       return (flightKey, ticket)
     }
+    let release = releasePictureReader(self, name)
     let traits = UITraitCollection.current
     scheduler.enqueue(id: ticket, priority: priority) { [weak self] in
       let result: Result<LoadedImage, Error> = Result {
+        let file = try release?()
         if let loaded = try ImageDiskCache.decodeAsset(
-          name, appFile: appFile, thumbnail: thumbnail, picture: pictures.read(name))
+          name, appFile: appFile, thumbnail: thumbnail, picture: file?.0 ?? pictures.read(name),
+          pictureScale: file?.1 ?? 1)
         {
           return loaded
         }

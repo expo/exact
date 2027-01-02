@@ -51,6 +51,7 @@ struct PreemitItem {
     root_height: bool,
     local_insets: u32,
     sides: crate::projection::styles::Sides,
+    shadow_sides: std::collections::BTreeMap<usize, crate::projection::styles::Sides>,
     delta: crate::census::WorkerCensusDelta,
 }
 
@@ -149,13 +150,7 @@ pub(crate) fn parallel_preemit_defs(
     split: bool,
     emit_body: fn(&Plan, exact_plan::ArmsId, &mut Census, &Scope, bool) -> Result<String, String>,
 ) -> Result<(), String> {
-    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    #[cfg(test)]
-    let available = census
-        .publication_work
-        .available_threads
-        .unwrap_or(available);
-    let threads = census.jobs.workers(available);
+    let threads = census.projection_workers(plan.nodes.len()).count;
     if threads <= 1 {
         return Ok(());
     }
@@ -296,6 +291,7 @@ pub(crate) fn parallel_preemit_defs(
                             let root_height = std::mem::take(&mut local_census.root_height);
                             let local_insets = std::mem::take(&mut local_census.local_insets);
                             let sides = std::mem::take(&mut local_census.sides);
+                            let shadow_sides = std::mem::take(&mut local_census.shadow_sides);
                             let delta =
                                 local_census.take_worker_delta(initial_mixed, &base_control_paint);
                             let facts = local_plan.facts.take_view_worker_delta();
@@ -311,6 +307,7 @@ pub(crate) fn parallel_preemit_defs(
                                     root_height,
                                     local_insets,
                                     sides,
+                                    shadow_sides,
                                     delta,
                                 },
                             ));
@@ -343,6 +340,7 @@ pub(crate) fn parallel_preemit_defs(
         census.root_height |= item.root_height;
         census.local_insets |= item.local_insets;
         census.sides |= item.sides;
+        census.shadow_sides.extend(item.shadow_sides);
         census.merge_worker(item.delta, 0);
     }
     Ok(())
@@ -364,8 +362,8 @@ pub(crate) fn prop_tint(
     let Some((Opcode::LoadDerive, prop)) = crate::bindings::stops::direct_read(plan, b.expr) else {
         return Ok(None);
     };
-    if !(start..start + len).contains(&prop)
-        || plan.type_(plan.derive(DerivesId(prop)).ty).kind != TypeKind::String
+    let ty = plan.type_(plan.derive(DerivesId(prop)).ty);
+    if !(start..start + len).contains(&prop) || ty.kind != TypeKind::String || !ty.fields.is_empty()
     {
         return Ok(None);
     }
@@ -641,7 +639,8 @@ fn emit_action_prop_arg(
 }
 
 /// The fill reads state in its caller. Replace the innermost use with the outlet so that
-/// state lookup finds the caller and repeated outlets still have distinct keys.
+/// state lookup finds the caller and repeated outlets still have distinct keys. The outlet
+/// step holds the steps from the use to the outlet, so each fill adds one step to a path.
 pub(crate) fn fill_key(plan: &Plan, census: &mut Census, scope: &Scope, slot: usize) -> String {
     if !plan.keyed_fills().contains(&plan.component_slots[slot].def) {
         return String::new();
@@ -651,7 +650,7 @@ pub(crate) fn fill_key(plan: &Plan, census: &mut Census, scope: &Scope, slot: us
     }
     let fill = census.view_functions.declare(
         "k,i",
-        "const p=JSON.parse(k);p[p.findLastIndex(s=>s[0]==='u')]=['s',i];return JSON.stringify(p)",
+        "const p=JSON.parse(k),s=p.splice(p.findLastIndex(s=>s[0]==='u'));return JSON.stringify([...p,['s',i,...s.slice(1)]])",
     );
     format!("{fill}(k,{slot})")
 }
@@ -676,12 +675,13 @@ fn qualified_step(plan: &Plan, step: SsrOccurrence<'_>) -> Option<String> {
             .keyed_fills()
             .contains(&plan.component_slot(slot).def)
             .then(|| {
-                let outlet = format!(r#"["s",{}]"#, slot.0);
-                let tail = shown
+                let outlet = slot.0.to_string();
+                let inner = shown
                     .into_iter()
                     .skip(1)
                     .filter_map(|s| qualified_step(plan, s));
-                crate::resource::comma(std::iter::once(outlet).chain(tail))
+                let step = crate::resource::comma(std::iter::once(outlet).chain(inner));
+                format!(r#"["s",{step}]"#)
             }),
     }
 }
@@ -841,11 +841,11 @@ pub(crate) fn emit_use_call(
                 for window in crate::list_window::filled(plan, Some(slot_arm)) {
                     census.list_windows.include(window);
                     pitch = pitch.or(window.call_pitch());
-                    measured |= window.measured;
+                    measured |= window.measured && !window.project_sections;
                 }
-                if measured && plan.keyed_fills().contains(&u.def) {
-                    // An edge action on a sibling can redraw the call during a jump
-                    // to the last row. Keep the rows until their inputs change.
+                if measured {
+                    // The call makes a fresh slot function even when its rows have not changed.
+                    // Keep the array in the caller, where only the fill's inputs can change it.
                     slot_body = crate::bindings::kept_children(
                         plan,
                         &format!("'w{id}'"),

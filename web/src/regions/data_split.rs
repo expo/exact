@@ -3,11 +3,11 @@
 //! carrying its whole activation inline.
 //!
 //! A document keeps an import map and a small inline boot where its activation was. The boot
-//! fetches the shared runtime module and the modules of its document's routes at once, holds
-//! the presses that arrive before activation, and leaves typing to the fields, whose text the
-//! activation adopts (LLP 1177.022 I2). A media event that follows a held press is held with
-//! it, and so is a submit in a document that records such events. The route manifest starts
-//! the runtime, or the boot in a client shell where the browser selects the opening route.
+//! fetches the shared runtime and route modules at once. Before the controls, a listener
+//! holds presses and submissions with the values at each event. Activation adopts the
+//! fields (LLP 1177.022 I2). Media events join the queue after the first press or submit.
+//! The route manifest starts the runtime, or the boot in a client shell where the browser
+//! selects the opening route.
 //! The runtime runs the document's, and delivers the held presses in order, once, to the
 //! controls still present. A navigation fetches any missing views of its route, including
 //! shared views (`data_arms`). Every module is authenticated by the import map's integrity
@@ -23,6 +23,7 @@ use exact_kernel_style::PropId;
 use exact_plan::RoutesRow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Default)]
 struct Mouse {
@@ -58,6 +59,7 @@ fn runtime(
     mouse: Mouse,
     drawings: Pressed,
     checkbox: bool,
+    controls: crate::control::ModuleControls,
     media: bool,
     groups: &BTreeMap<&str, Vec<&str>>,
     cooperative: bool,
@@ -72,6 +74,7 @@ fn runtime(
     // The texts of each view by file, for a page whose boot loads texts.
     texts: Option<&str>,
 ) -> String {
+    let submit = controls.submit;
     let guarded = guards.is_some();
     // With guards the session names the views (`GUARDED_START`).
     let restore = optional(!groups.is_empty(), || {
@@ -184,7 +187,7 @@ fn runtime(
         let [press, submit, others] = late;
         let why = "exact: a press from before the page was ready did nothing. Its command needs a more recent press.";
         (
-            format!("late=n=>{{const at=(e,sites)=>e&&sites&&RegExp(`^[nf]?(${{sites}})(?!\\d)`).test(e._k??e.dataset.k??e.dataset.x);for(let e=n;e&&e!==r;e=e.parentElement){{const form=e.type==='submit'&&e.form,late=at(e,'{press}')||at(form,'{submit}');if(late||e.onclick||form||at(e,'{others}'))return late&&!navigator.userActivation?.isActive&&!console.warn('{why}');}}}},"),
+            format!("late=n=>{{const at=(e,sites)=>e&&sites&&RegExp(`^[nf]?(${{sites}})(?!\\d)`).test(e._k??e.dataset.k??e.dataset.x);for(let e=n;e&&e!==r;e=e.parentElement){{const form=e.localName==='form'?e:e.type==='submit'&&e.form,late=e!==form&&at(e,'{press}')||at(form,'{submit}');if(late||e.onclick||form||at(e,'{others}'))return late&&!navigator.userActivation?.isActive&&!console.warn('{why}');}}}},"),
             "&&!late(n)",
         )
     };
@@ -215,9 +218,9 @@ fn runtime(
             "now=door.values(),{late}{opens}put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
             "if({present}(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
             "{change}}}}};",
-            "r.removeEventListener('click',door,true);door.held=null;{press}",
-            "{rewind}{after}{redrawn}{early}",
-            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!{blocked}{waits}){arrow}n.{click};}}",
+            "r.removeEventListener('click',door,true);{unsubmit}door.held=null;{press}",
+            "{complete}{rewind}{after}{redrawn}{early}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n)&&!{blocked}{waits}){submit}{arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         // A view is there once its texts are. The failure names the file that did not arrive.
@@ -236,7 +239,11 @@ fn runtime(
         late = late,
         waits = waits,
         opens = opens,
-        blocked = inert.closest("n", ":disabled:not(fieldset),[inert]"),
+        // The form owns the event, but its field can become disabled before replay.
+        blocked = inert.closest(
+            choose(submit, "(n.localName==='form'?n.querySelector('[data-submit]')??n:n)", "n"),
+            ":disabled:not(fieldset),[inert]",
+        ),
         present = pick(!media, "n.isConnected&&"),
         change = change,
         early = pick(
@@ -246,6 +253,8 @@ fn runtime(
         event = pick(mouse.event || media || !arrow.is_empty(), ",e"),
         press = press,
         arrow = arrow,
+        unsubmit = pick(submit, "r.removeEventListener('submit',door,true);"),
+        submit = pick(submit, "if(n.localName==='form')n.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));else "),
         // The activation can draw an icon again, under the same parent. The new icon has the
         // printed one's key with a prefix.
         // Find it before a media event or a press can change the image again.
@@ -256,6 +265,14 @@ fn runtime(
         send = pick(media, "if(e?.call)e();else "),
         // The first snapshot was restored before activation. Keep any writes its actions made.
         initial = pick(media, "=first"),
+        // A press can precede the markup for some fields. Their later edits
+        // belong only to snapshots taken after those fields arrived.
+        complete = optional(controls.input || controls.textarea || controls.select, || {
+            let select = pick(controls.select,
+                "n.options?([...n.options].find(o=>o.defaultSelected)??n.options[0])?.value??'':");
+            let check = pick(checkbox, "n.type==='checkbox'?n.value:");
+            format!("for(const[,values]of held)while(values.length<now.length){{const[n]=now[values.length];values.push([n,{select}{check}n.defaultValue,n.defaultChecked])}}")
+        }),
         rewind = rewind,
         unclicked = pick(!media, unclicked),
         closed = pick(
@@ -358,8 +375,8 @@ fn boot(
     cold: ColdControls,
     markup: &[u8],
     guarded: bool,
-    texts: Option<&str>,
-) -> String {
+    texts: Option<(&str, bool)>,
+) -> (String, String) {
     let imports: String = routes
         .iter()
         .map(|(_, path)| format!(",import({})", resource::quote(path)))
@@ -368,14 +385,18 @@ fn boot(
     let names = serde_json::to_string(&names).unwrap();
     let runtime = resource::quote(runtime);
     let start = pick(guarded, "document.body.exactStart=");
-    let (setup, load) = match texts {
-        Some(texts) => (hold_texts(texts), format!(",texts.open({names})")),
+    let (setup, load, versioned) = match texts {
+        Some((texts, versioned)) => (
+            hold_texts(texts),
+            format!(",texts.open({names})"),
+            versioned,
+        ),
         None => Default::default(),
     };
     let open = format!(
         "{start}Promise.all([import({runtime}){imports}{load}]).then(([m])=>m.default(s,{names},d))"
     );
-    capture(&setup, &open, mouse, drawings, cold, markup)
+    capture(&setup, &open, mouse, drawings, cold, markup, versioned)
 }
 
 /// The boot asks for the texts beside the modules. The session finds the object on the root.
@@ -398,11 +419,12 @@ fn capture(
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
-) -> String {
+    versioned: bool,
+) -> (String, String) {
     let media = cold.media;
     let logged = cold.media_log && cold.edits();
     // A request answer can add fields to the published markup before the boot runs.
-    let mut tags = cold.request_fields;
+    let mut tags = cold.module_controls;
     for tag in markup.split(|&b| b == b'<').skip(1) {
         tags.include(
             tag.split(|&b| b == b' ' || b == b'>')
@@ -419,59 +441,73 @@ fn capture(
         .into_iter()
         .filter_map(|(present, selector)| present.then_some(selector)),
     );
-    let named = media || cold.deferred || !setup.is_empty() || !fields.is_empty();
     let values = if fields.is_empty() {
         "[]".to_owned()
     } else {
         format!("[...r.querySelectorAll('{fields}')].map(n=>[n,n.value,n.checked])")
     };
-    format!(
+    // The listener can run while the parser is still reading the controls.
+    // Imports wait for the answer block and the import map at the end.
+    let capture = tags.click || tags.submit;
+    let recorder = optional(capture, || {
+        format!(
+            concat!(
+                "<script>{{const s=document.currentScript,r=s.parentNode,d=r._door=e=>{{",
+                "if({closed})return;",
+                "e.preventDefault();e.stopPropagation();{icon}{point}d.held.push([{pressed},d.values(){event}]);d.go?.()}};",
+                "d.values=()=>{snapshot}{values}{end};",
+                "{take}{defer}d.held=[];{click}{submit}s.remove()}}</script>"
+            ),
+            click = pick(tags.click, "r.addEventListener('click',d,1);"),
+            submit = pick(tags.submit, "r.addEventListener('submit',d,1);"),
+            // Activation removes a control that is not the app's, and a press held on it. Leave the press
+            // to the browser, which may send a form. Each control of the app has a key.
+            // The browser presses a label's control too, and that press comes here again.
+            closed = cold.inert.closest(
+                "e.target",
+                choose(tags.submit,
+                    ":is(button,input,label,form):not([data-k]),a[href],[inert],:disabled:not(fieldset)",
+                    ":is(button,input,label):not([data-k]),a[href],[inert],:disabled:not(fieldset)",
+                ),
+            ),
+            snapshot = pick(logged, "Object.assign("),
+            end = pick(logged, ",{end:r._log.length})"),
+            // The activation finds its delivery on `r._boot`, which holds the media events too.
+            defer = pick(cold.deferred, choose(media, "d.defer=true;", "d.defer=r._boot={};")),
+            take = pick(media, "r._boot=send=>d.held?.[0]&&d.held.push([r,d.values(),send]);"),
+            icon = pick(
+                drawings.fallback,
+                "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
+            ),
+            point = crate::active::events::hold_point(mouse.offsets),
+            pressed = if drawings.fallback { "n" } else { "e.target" },
+            event = match (drawings.redrawn, mouse.event) {
+                (true, _) => ",e,n.parentNode",
+                (_, true) => ",e",
+                _ => "",
+            },
+            values = values,
+        )
+    });
+    let door = choose(capture, "r._door", "{held:[],values:()=>[]}");
+    let boot = format!(
         concat!(
-            "<script>{{{setup}let s=document.currentScript,{named}w,o,t,d=e=>{{",
-            "if(e){{if({closed})return;",
-            "e.preventDefault();e.stopPropagation();{icon}{point}d.held.push([{pressed},d.values(){event}])}}",
-            "o||={open}.catch(e=>{{{refuse};console.error(e);if(s.isConnected)o=0,{retry}",
-            "['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}})}},",
-            "go=e=>{{if(e)w=250;d()}};",
-            "d.values=()=>{snapshot}{values}{end};",
-            "{take}{defer}d.held=[];{root}.addEventListener('click',d,1);go(1)}}",
-            "</script>"
+            "<script>{{{setup}let s=document.currentScript,r=s.parentNode,d={door},w,o,t,",
+            "go={wake}e=>{{if(e)w=250;o||={open}.catch(e=>{{{refuse}console.error(e);",
+            "{gone}if(s.isConnected)o=0,{retry}['online','keydown','pointerdown','input'].map(n=>addEventListener(n,go,{{once:1}}))}})}};",
+            "{clear}{defer}go(1)}}</script>"
         ),
-        named = pick(named, "r=s.parentNode,"),
-        root = choose(named, "r", "s.parentNode"),
-        // Activation removes a control that is not the app's, and a press held on it. Leave the press
-        // to the browser, which may send a form. Each control of the app has a key.
-        // The browser presses a label's control too, and that press comes here again.
-        closed = cold.inert.closest(
-            "e.target",
-            ":is(button,input,label):not([data-k]),a[href],[inert],:disabled:not(fieldset)",
-        ),
-        refuse = if media {
-            "d.held&&=d.held.filter(x=>x[2]?.call)"
-        } else {
-            "d.held=[]"
-        },
-        retry = RETRY,
-        snapshot = pick(logged, "Object.assign("),
-        end = pick(logged, ",{end:r._log.length})"),
-        // The activation finds its delivery on `r._boot`, which holds the media events too.
-        defer = pick(cold.deferred, choose(media, "d.defer=true;", "d.defer=r._boot={};")),
-        take = pick(media, "r._boot=send=>d.held?.[0]&&d.held.push([r,d.values(),send]);"),
-        icon = pick(
-            drawings.fallback,
-            "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
-        ),
-        point = crate::active::events::hold_point(mouse.offsets),
-        pressed = if drawings.fallback { "n" } else { "e.target" },
-        event = match (drawings.redrawn, mouse.event) {
-            (true, _) => ",e,n.parentNode",
-            (_, true) => ",e",
-            _ => "",
-        },
         setup = setup,
+        door = door,
         open = open,
-        values = values,
-    )
+        wake = pick(capture, "d.go="),
+        clear = pick(capture, "delete r._door;"),
+        defer = pick(!capture && cold.deferred, "d.defer=r._boot={};"),
+        refuse = pick(capture, choose(media, "d.held&&=d.held.filter(x=>x[2]?.call);", "d.held=[];")),
+        gone = pick(versioned, "if(e.gone){document.querySelector('style[data-exact-texts]')?.remove();r.removeEventListener('click',d,1);r.removeEventListener('submit',d,1);return}"),
+        retry = RETRY,
+    );
+    (recorder, boot)
 }
 
 const LAUNCH_CODEC: &str = "document.currentScript.parentElement.exactLaunchScript.exactLaunch";
@@ -503,7 +539,7 @@ fn shell_boot(
     below: &Below,
     start: Option<&str>,
     texts: Option<&str>,
-) -> String {
+) -> (String, String) {
     let continuation = super::continuation_declaration(runtime);
     let manifest = crate::sanitize::escape_inline_script(manifest);
     let mut setup = format!("{continuation}const regionPaths={manifest};const codec={codec};");
@@ -554,20 +590,22 @@ fn shell_boot(
     let load = if let Some(texts) = texts {
         setup.push_str(&hold_texts(texts));
         ",texts.open(names)".to_owned()
-    } else if crate::texts::base_file(plan, census) {
+    } else if crate::texts::separate(plan, census) {
         inspect = crate::texts::COLD_PREVIEW;
-        let read = crate::texts::fetch_base(plan);
-        format!(",{read}.then(table=>r.exactBase=table)")
+        let read =
+            crate::texts::fetch_opening(plan, census).expect("the session admitted its picker");
+        format!(",{read}")
     } else {
         String::new()
     };
     let open = format!(
         concat!(
             "Promise.resolve().then(()=>{{{inspect}let names;try{{names=opening()}}",
-            "catch(e){{r.removeEventListener('click',d,1);r.textContent=JSON.stringify(e);return}}",
+            "catch(e){{r.removeEventListener('click',d,1);{unsubmit}r.textContent=JSON.stringify(e);return}}",
             "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n])){load}])",
             ".then(([m])=>m.default(s,names,d,regionPaths))}})"
         ),
+        unsubmit = pick(cold.module_controls.submit, "r.removeEventListener('submit',d,1);"),
         inspect = inspect,
         load = load,
     );
@@ -578,6 +616,7 @@ fn shell_boot(
         drawings,
         cold,
         markup,
+        texts.is_some() && crate::texts::requested(plan),
     )
 }
 
@@ -660,15 +699,29 @@ pub(crate) fn holds_view(module: &[u8]) -> bool {
     module.windows(export.len()).any(|at| at == export)
 }
 
-fn activation_body<'a>(html: &'a [u8], range: Range<usize>, file: &str) -> Result<&'a str, String> {
-    html.get(range)
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+/// The place of each document's script in the document, and the scripts that stand outside it.
+pub(crate) type Scripts<'a> = (
+    &'a BTreeMap<String, Range<usize>>,
+    &'a crate::route_documents::Modules,
+);
+
+fn activation_body<'a>(
+    html: &'a [u8],
+    range: Range<usize>,
+    outside: Option<&'a Arc<String>>,
+    file: &str,
+) -> Result<&'a str, String> {
+    let inside = || std::str::from_utf8(html.get(range)?).ok();
+    (outside.map(|script| script.as_str()))
+        .or_else(inside)
         .and_then(|activation| activation.strip_prefix(crate::expr::SCRIPT_START))
         .and_then(|rest| rest.strip_suffix(SCRIPT_END))
         .ok_or_else(|| format!("Expected one emitted script for the activation in {file}"))
 }
 
 fn route_module(body: &str, _census: &Census) -> String {
+    #[cfg(test)]
+    crate::census::record_visit(&_census.publication_work.route_modules);
     #[cfg(test)]
     if _census.publication_work.evaluate_in_data_module {
         return format!("export default function(r){{{body}eval('0');}}");
@@ -746,14 +799,14 @@ fn select_parts<'a>(
 pub(crate) fn split(
     plan: &Plan,
     documents: &[(String, String)],
-    activations: &BTreeMap<String, Range<usize>>,
+    (activations, outside): Scripts<'_>,
     files: &mut Files,
     census: &mut Census,
     import_map: &mut crate::chunk_api::ImportMap,
 ) -> Result<crate::native_route::SplitOutcome, String> {
     let mut outcome = crate::native_route::SplitOutcome::default();
     let fallback = plan.route_index().fallback();
-    let mut routes: BTreeMap<&str, (Option<String>, bool)> = BTreeMap::new();
+    let mut routes: BTreeMap<&str, (Option<Arc<String>>, bool)> = BTreeMap::new();
     let mut placed = Vec::new();
     let shell = census.shell_codec.is_some();
     // The documents of a shell share a start, unless only one of them sends a request at once.
@@ -761,6 +814,7 @@ pub(crate) fn split(
         .map(|i| format!("{START}{i}"))
         .collect();
     let mut starts = BTreeMap::new();
+    let mut read = BTreeMap::new();
     for (url, file) in documents {
         let Some(range) = activations.get(file) else {
             continue;
@@ -770,23 +824,37 @@ pub(crate) fn split(
             .or(fallback)
             .ok_or_else(|| format!("{file} serves no route"))?;
         let route = plan.str(plan.routes[index].name);
-        let html = files.get(file).ok_or("Missing data split document")?;
-        let module = route_module(activation_body(html, range.clone(), file)?, census);
-        let key = if shell {
-            let mut known = routes.iter();
-            let same = known.find(|(_, row)| row.0.as_ref() == Some(&module));
-            let key = same.map_or(names[routes.len()].as_str(), |(key, _)| *key);
-            starts.insert(file.as_str(), key);
-            key
+        let script = outside.get(file);
+        let address = script.map(Arc::as_ptr);
+        let (module, key) = if let Some((module, key)) = address.and_then(|id| read.get(&id)) {
+            (Arc::clone(module), if shell { *key } else { route })
         } else {
-            route
+            let html = files.get(file).ok_or("Missing data split document")?;
+            let body = activation_body(html, range.clone(), script, file)?;
+            let module = Arc::new(route_module(body, census));
+            let key = if shell {
+                let same = routes
+                    .iter()
+                    .find(|(_, row)| row.0.as_ref() == Some(&module));
+                same.map_or(names[routes.len()].as_str(), |(key, _)| *key)
+            } else {
+                route
+            };
+            if let Some(id) = address {
+                read.insert(id, (module.clone(), key));
+            }
+            (module, key)
         };
+        if shell {
+            starts.insert(file.as_str(), key);
+        }
         let (shared, agrees) = routes.entry(key).or_insert((None, true));
         *agrees &= shared.as_ref().is_none_or(|first| *first == module);
         shared.get_or_insert(module);
         placed.push((file.clone(), index, range.clone()));
     }
-    let mut modules: BTreeMap<&str, String> = routes
+    drop(read);
+    let modules: BTreeMap<_, _> = routes
         .into_iter()
         .filter_map(|(route, (module, agrees))| Some((route, module.filter(|_| agrees)?)))
         .collect();
@@ -809,9 +877,8 @@ pub(crate) fn split(
         }
     }
     census.kept_split = kept;
-    let library = match shared {
-        Some((library, rest)) => {
-            modules = rest;
+    let (library, mut modules) = match shared {
+        Some((library, mut modules)) => {
             let mut library = split.unwrap_or(library);
             if !views.is_empty() {
                 share_start(&mut library, &mut modules)?;
@@ -820,9 +887,15 @@ pub(crate) fn split(
             if census.publication_work.duplicate_data_runtime {
                 modules.values_mut().for_each(|m| m.push_str(&library));
             }
-            Some(library)
+            (Some(library), modules)
         }
-        None => None,
+        None => (
+            None,
+            modules
+                .into_iter()
+                .map(|(name, module)| (name, Arc::unwrap_or_clone(module)))
+                .collect(),
+        ),
     };
     let moved = !views.is_empty();
     let guarded = shell && !plan.route_guards.is_empty();
@@ -854,12 +927,20 @@ pub(crate) fn split(
         modules.extend(views);
     }
     let mut media = false;
+    let mut controls = crate::control::ModuleControls::default();
     let mut sources = false;
     let mut deferred = false;
     for (file, index, _) in &placed {
         if modules.contains_key(plan.str(plan.routes[*index].name)) {
             if let Some(cold) = census.cold_documents.get(file) {
                 media |= cold.media;
+                let page = cold.module_controls;
+                if page.click || page.submit {
+                    controls.submit |= page.submit;
+                    controls.input |= page.input;
+                    controls.select |= page.select;
+                    controls.textarea |= page.textarea;
+                }
                 deferred |= cold.deferred;
                 sources |= cold.early.sources;
             }
@@ -967,6 +1048,7 @@ pub(crate) fn split(
         mouse,
         drawings,
         checkbox,
+        controls,
         media,
         &groups,
         cooperative,
@@ -1007,10 +1089,17 @@ pub(crate) fn split(
             // Give the inline activation the same root as the module.
             let mut parts = crate::media::parts(cold.media, true, cold.early.sources).to_vec();
             parts.extend(view_texts::parts(false));
-            let body = activation_body(html, range.clone(), &file)?;
+            let body = activation_body(html, range.clone(), outside.get(&file), &file)?;
+            let (start, open) = if texts.is_some() {
+                ("<script>(async()=>{", crate::texts::open(plan, census)?)
+            } else {
+                (
+                    crate::expr::SCRIPT_START,
+                    "document.currentScript.remove();".into(),
+                )
+            };
             let inline = format!(
-                "{}const r=document.currentScript.parentElement;document.currentScript.remove();{press}{}{}",
-                crate::expr::SCRIPT_START,
+                "{start}const r=document.currentScript.parentElement;{open}{press}{}{}",
                 select_parts(body, false, &parts, None)?,
                 SCRIPT_END
             );
@@ -1057,7 +1146,7 @@ pub(crate) fn split(
             let mut heads = crate::routes::requests::GUARDED_HEADS.iter();
             heads.any(|head| markup.contains(head))
         };
-        let boot = if let Some(codec) = &census.shell_codec {
+        let (recorder, boot) = if let Some(codec) = &census.shell_codec {
             let codec = if cold.launch { LAUNCH_CODEC } else { codec };
             let start = starts.get(file.as_str()).copied().filter(|_| apart);
             let names = texts.iter().flat_map(|t| t.ids.keys().map(String::as_str));
@@ -1091,11 +1180,32 @@ pub(crate) fn split(
                 cold,
                 markup,
                 guarded,
-                object.as_deref(),
+                object
+                    .as_deref()
+                    .map(|js| (js, crate::texts::requested(plan))),
             )
         };
-        map.attach(import_map, &file, range.start);
+        map.attach(import_map, &file, range.start + recorder.len());
+        let position = if recorder.is_empty() {
+            None
+        } else {
+            let text = std::str::from_utf8(markup).map_err(|error| error.to_string())?;
+            let (_, body) = text
+                .split_once("</head><body")
+                .ok_or("Missing document body")?;
+            let (_, mut content) = body.split_once('>').ok_or("Missing document content")?;
+            // The login listener must route an implicit click before we record the submit.
+            while let Some(script) = content.strip_prefix("<script") {
+                (_, content) = script
+                    .split_once("</script>")
+                    .ok_or("Unclosed control script")?;
+            }
+            Some(markup.len() - content.len())
+        };
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
+        if let Some(start) = position {
+            html.splice(start..start, recorder.bytes());
+        }
         entries.insert(
             file.clone(),
             serde_json::json!({"template": format!("/{template}"), "press": false, "route": route}),
@@ -1160,8 +1270,10 @@ const START: &str = "$start:";
 const SHARED_START: &str = "regionLibrary.start=function";
 
 /// The declarations of a start that act on the page: they import the module host, open the channels
-/// between windows, start the worker that signs in, and watch the clock.
-const ACTING: [&str; 5] = [
+/// between windows, start the worker that signs in, open the sends that outlast the page, and watch
+/// the clock.
+const ACTING: [&str; 6] = [
+    "const keptMutationAdapters",
     "const $modReady=",
     "let routeWinBc=",
     "const accountChannel=",
@@ -1172,7 +1284,9 @@ const ACTING: [&str; 5] = [
 /// Moves what the start in `source` runs before its question (`route_requests::OPENING`) to after
 /// it, so that a start that is only asked attaches no listener, claims no request and changes no
 /// page. The declarations that the question can read stay, and so do the loops and the `try` that
-/// fill them.
+/// fill them. `turn.listen` still runs before the moved listeners: an arrival must end the old wait
+/// for a view before the router's listener begins a new one, and Chromium calls the listeners of
+/// `navigation` in the order they were added, capturing or not.
 fn ask_first(source: &str) -> Result<String, String> {
     use oxc_ast::ast::{ExportDefaultDeclarationKind as Default, Expression, Statement};
     use oxc_span::GetSpan;
@@ -1197,11 +1311,17 @@ fn ask_first(source: &str) -> Result<String, String> {
             _ => None,
         });
     let (mut cuts, mut late) = (Vec::new(), String::new());
+    let mut asked = false;
     for statement in &body.ok_or("A guarded shell has no start")?.statements {
         let span = statement.span();
         let range = span.start as usize..span.end as usize;
         let text = &source[range.clone()];
         if text.starts_with(crate::routes::requests::OPENING) {
+            asked = true;
+            continue;
+        }
+        // The statement after the question is `turn.listen()`.
+        if asked {
             let points = [(range.end, late)];
             return Ok(super::data_library::splice(
                 source,

@@ -23,7 +23,8 @@ use std::{
 pub(crate) const WRAPPER: &str = "position:relative;isolation:isolate;";
 const STYLE: &str = "position:absolute;z-index:-1;pointer-events:none;border-radius:inherit;";
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Drawer {
     index: usize,
     layout: String,
@@ -36,7 +37,8 @@ pub(crate) enum Transport {
     PageTrial,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Drawings {
     by_name: BTreeMap<String, Drawer>,
     carrier: String,
@@ -45,7 +47,7 @@ pub(crate) struct Drawings {
 impl Drawings {
     pub(crate) fn read(
         manifest: Option<&Value>,
-        plan: &exact_plan::Plan,
+        plan: &Plan,
         map: &contract::SourceMap,
         app: &Path,
         inputs: &mut BTreeMap<String, Vec<u8>>,
@@ -129,7 +131,15 @@ impl Drawings {
             }
         };
         carrier.push_str(adapter);
-        carrier.push_str(&select(include_str!("drawing.js")));
+        let embedded = plan.facts.route_options.embedded;
+        let drawing =
+            crate::routes::select_template(include_str!("drawing.js"), "embedded", embedded);
+        let drawing = select(&drawing);
+        if embedded {
+            carrier.push_str(&crate::embed_build::of_host_window(&drawing)?);
+        } else {
+            carrier.push_str(&drawing);
+        }
         let mut hash = Sha256::new();
         hash.update(Sha256::digest(carrier.as_bytes()));
         for module in modules.values() {

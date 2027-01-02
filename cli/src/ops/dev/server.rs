@@ -7,7 +7,7 @@ use rustix::event::{poll, PollFd, PollFlags};
 use std::{
     collections::BTreeSet,
     fs::{self, OpenOptions},
-    io::{self, BufRead, BufReader, Cursor, ErrorKind, Read, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, Cursor, ErrorKind, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Component, Path, PathBuf},
     sync::{
@@ -326,7 +326,18 @@ impl DevServer {
         self.generation
     }
 
+    fn report_generation(&self, trigger: &str) {
+        let generation = self.generation + 1;
+        let trigger = serde_json::json!(trigger);
+        contract_syntax::progress::write(&format!(
+            r#""boundary":"web_generation","generation":{generation},"trigger":{trigger}"#
+        ));
+    }
+
     pub fn initial_build(&mut self) -> BuildOutcome {
+        if contract_syntax::progress::asked() {
+            self.report_generation("initial");
+        }
         let mut first = self.refresh();
         self.advance_ios(true);
         first.repeated = false;
@@ -348,6 +359,9 @@ impl DevServer {
     /// Refresh after a save, or rebuild if a person asked for it. The site stays as it is if a
     /// newer save has replaced this one.
     pub fn refresh_inputs(&mut self, inputs: &mut InputWatch) -> BuildOutcome {
+        if contract_syntax::progress::asked() {
+            self.report_generation(&inputs.trigger());
+        }
         let only = inputs
             .changed()
             .filter(|paths| paths.len() == 1)
@@ -379,16 +393,14 @@ impl DevServer {
             })
             .and_then(|path| {
                 let old = active.retained.last()?;
-                let (tag, paths) = self.session.publish_translation(old, &out, path)?;
-                let file = format!("exact-texts/{tag}.json");
-                let same =
-                    same_file::is_same_file(old.join(&file), out.join(&file)).unwrap_or(false);
-                let (translation, summary) = if same {
+                let (tags, paths) = self.session.publish_translation_files(old, &out, path)?;
+                let (translation, summary) = if tags.is_empty() {
                     // Keep the previous notification for a page that has yet to take it.
                     revision.clone_from(&active.revision);
                     (active.translation.clone(), "Updated provenance.json".into())
                 } else {
-                    let change = Some(Box::new((active.revision.clone(), tag)));
+                    let change = Some(Box::new((active.revision.clone(), tags.join(","))));
+                    let file = format!("exact-texts/{}.json", path.file_stem()?.to_str()?);
                     (change, format!("Updated {file}"))
                 };
                 Some((paths, translation, summary))
@@ -543,7 +555,11 @@ impl DevServer {
                 let shown = active.retained.last().filter(|_| !force);
                 if let (Some(shown), Some(before), Some(views)) = (shown, &active.views, &mut views)
                 {
-                    views.follow(before, shown, &out);
+                    if active.policies == policies
+                        || !views.only_sites() && same_split_policy(&active.policies, &policies)
+                    {
+                        views.follow(before, shown, &out);
+                    }
                 }
                 next.views = views;
                 next.retained.push(out);
@@ -600,6 +616,32 @@ impl Drop for DevServer {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// A view edit changes the digest of the import map. Views::follow compares the
+/// scripts themselves. A change to the allowed origins still needs a new header.
+fn same_split_policy(before: &runs::Policies, after: &runs::Policies) -> bool {
+    let (Some(before), Some(after)) = (before, after) else {
+        return false;
+    };
+    fn script(policy: &str) -> Option<(&str, &str)> {
+        policy.strip_prefix("script-src ")?.split_once(';')
+    }
+    fn sources(script: &str) -> impl Iterator<Item = &str> {
+        script
+            .split_ascii_whitespace()
+            .filter(|word| !word.starts_with("'sha256-"))
+    }
+    before.len() == after.len()
+        && before.iter().all(|(file, old)| {
+            let Some(new) = after.get(file) else {
+                return false;
+            };
+            match (script(old), script(new)) {
+                (Some((a, rest)), Some((b, other))) => rest == other && sources(a).eq(sources(b)),
+                _ => old == new,
+            }
+        })
 }
 
 /// Whether two folders hold the same files with the same bytes.
@@ -709,7 +751,6 @@ fn serve_loop(
                 if !accepts_peer(bound, peer.ip()) {
                     continue;
                 }
-                let _ = stream.set_nonblocking(false);
                 let state = Arc::clone(&state);
                 let editors = editors.clone();
                 let _ = thread::Builder::new().spawn(move || {
@@ -819,6 +860,7 @@ struct Request {
     target: String,
     head: bool,
     range: Option<String>,
+    if_none_match: Option<String>,
 }
 
 fn parse_request(
@@ -855,6 +897,7 @@ fn parse_request(
     let mut fetch_site: Option<String> = None;
     let mut framed = false;
     let mut range = None;
+    let mut if_none_match = None;
     let mut allow_range = method == "GET";
     let mut headers = 0usize;
     let mut buf = Vec::new();
@@ -905,8 +948,13 @@ fn parse_request(
         } else if k.eq_ignore_ascii_case("range") {
             allow_range &= range.is_none();
             range = Some(val.to_owned());
+        } else if k.eq_ignore_ascii_case("if-none-match") {
+            let tags = if_none_match.get_or_insert_with(String::new);
+            if !tags.is_empty() {
+                tags.push(',');
+            }
+            tags.push_str(val);
         } else if k.eq_ignore_ascii_case("if-range") {
-            // Development responses carry no validators.
             allow_range = false;
         }
     }
@@ -939,30 +987,65 @@ fn parse_request(
         target: target.to_owned(),
         head: method == "HEAD",
         range: range.filter(|_| allow_range),
+        if_none_match,
     })
 }
 
 fn handle_connection(
-    mut stream: TcpStream,
+    stream: TcpStream,
     bound: SocketAddr,
     state: &Publication,
     editors: Option<&str>,
 ) {
     let previews = editors.is_some();
     let deadline = Instant::now() + IO_TIMEOUT;
-    let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
+    if let Err(error) = stream.set_nonblocking(false) {
+        eprintln!(
+            "exact dev: cannot configure preview connection ({:?})",
+            error.kind()
+        );
+        return;
+    }
     let mut reader = BufReader::new(&stream);
     // Even an oversized request line can identify HEAD.
     let mut line = Vec::new();
     let request = read_bounded_line(&mut reader, &mut line, MAX_HEADER_LINE, deadline)
         .and_then(|line| parse_request(reader, line, bound, previews, deadline));
-    let request = match request {
-        Ok(parsed) => parsed,
+    // Browsers can drop a speculative connection before sending a request.
+    if line.is_empty() && matches!(request, Err((400 | 408, _))) {
+        return;
+    }
+    if let Err(error) = stream.set_write_timeout(Some(IO_TIMEOUT)) {
+        eprintln!(
+            "exact dev: cannot bound response writes ({:?})",
+            error.kind()
+        );
+        return;
+    }
+    let mut stream = response::Response::new(stream);
+    let (target, head, result) = match &request {
+        Ok(request) => (
+            request.target.as_str(),
+            request.head,
+            respond(&mut stream, request, state, editors),
+        ),
         Err((status, msg)) => {
-            return write_text(&mut stream, status, msg, line.starts_with(b"HEAD "))
+            let head = line.starts_with(b"HEAD ");
+            ("", head, write_text(&mut stream, *status, msg, head))
         }
     };
+    if let Some(message) = stream.failure(target, head, result) {
+        eprintln!("{message}");
+    }
+}
+
+fn respond(
+    stream: &mut response::Response<TcpStream>,
+    request: &Request,
+    state: &Publication,
+    editors: Option<&str>,
+) -> io::Result<()> {
+    let previews = editors.is_some();
     let head = request.head;
     let raw_target = request.target.as_str();
     let (path, previous) = raw_target.split_once('?').unwrap_or((raw_target, ""));
@@ -994,7 +1077,7 @@ fn handle_connection(
             if let Some(edit) = &state.translation {
                 if edit.0 == previous {
                     return write_text(
-                        &mut stream,
+                        stream,
                         200,
                         &format!("{} {}", state.revision, edit.1),
                         head,
@@ -1002,13 +1085,11 @@ fn handle_connection(
                 }
             }
         }
-        return write_text(&mut stream, 200, state.version(ios), head);
+        return write_text(stream, 200, state.version(ios), head);
     }
     if path == "/__exact_dev/views" {
-        return match state.views.as_ref().and_then(|v| v.answer(previous)) {
-            Some(answer) => write_text(&mut stream, 200, &answer, head),
-            None => write_text(&mut stream, 404, "Not Found", head),
-        };
+        let update = state.views.as_ref().and_then(|v| v.answer(previous));
+        return write_text(stream, 200, update.as_deref().unwrap_or("null"), head);
     }
     let mut resolved = resolve_request(&state, raw_target);
     let mut policy = match &mut resolved {
@@ -1022,22 +1103,22 @@ fn handle_connection(
         }
     }
     let page = (state.revision.as_str(), policy.as_deref());
-    let _ = match resolved {
+    match resolved {
         Resolved::Redirect { status, location } => {
             if location.bytes().any(|b| b < 0x20 || b == 0x7f) {
-                return write_text(&mut stream, 500, "Invalid redirect location", head);
+                return write_text(stream, 500, "Invalid redirect location", head);
             }
             let extra = format!("Location: {location}\r\n");
-            write_headers(&mut stream, status, TEXT, 0, &extra)
+            write_headers(stream, status, TEXT, 0, &extra)
         }
         Resolved::File(status, kind, file, size, _) => {
-            request.send(&mut stream, page, status, kind, file, size)
+            request.send(stream, page, status, kind, file, size)
         }
         Resolved::Inline(status, kind, bytes) => {
             let size = bytes.len() as u64;
-            request.send(&mut stream, page, status, kind, Cursor::new(bytes), size)
+            request.send(stream, page, status, kind, Cursor::new(bytes), size)
         }
-    };
+    }
 }
 
 enum Resolved {
@@ -1115,10 +1196,14 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
         return resolve_ios_revision(&state.ios_revisions, raw_path)
             .unwrap_or_else(|| Resolved::Inline(404, TEXT, b"Not Found".to_vec()));
     }
-    // A document can reach its development scripts after a rebuild. Only immutable
-    // scripts named by their own digest can come from a previous publication.
-    let retained_script = |dirs: &[PathBuf]| {
-        let hash = raw_path.strip_prefix("/regions/")?.strip_suffix(".js")?;
+    // A document can reach its scripts and inspector table after a rebuild.
+    // Only files named by their own digest can come from a previous publication.
+    let retained_asset = |dirs: &[PathBuf]| {
+        let name = raw_path.strip_prefix("/regions/")?;
+        let hash = name
+            .strip_suffix(".js")
+            .or_else(|| name.strip_suffix(".sites.json"))?;
+        let kind = content_type_for(Path::new(name));
         if hash.len() != 43
             || !hash
                 .bytes()
@@ -1128,18 +1213,18 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
         }
         dirs.iter().rev().find_map(|dir| {
             let (file, size) = open_confined_file(dir, &raw_path[1..])?;
-            // Only a retained script needs a verified snapshot before sending.
+            // Only a retained asset needs a verified snapshot before sending.
             if size > MAX_RETAINED_SCRIPT_BYTES {
                 return None;
             }
             let mut body = Vec::new();
             file.take(size).read_to_end(&mut body).ok()?;
             (exact_static_web::chunk_api::digest(&body) == hash)
-                .then_some(Resolved::Inline(200, JAVASCRIPT, body))
+                .then_some(Resolved::Inline(200, kind, body))
         })
     };
     if let Some(html) = &state.error_html {
-        return retained_script(&state.retained)
+        return retained_asset(&state.retained)
             .unwrap_or_else(|| Resolved::Inline(500, HTML, html.as_bytes().to_vec()));
     }
     let Some((dir, previous)) = state.retained.split_last() else {
@@ -1172,7 +1257,7 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     let rel = if path.is_empty() { "index.html" } else { &path };
     let ext = Path::new(rel).extension().unwrap_or_default();
     let html = ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm");
-    let direct = || file(rel, 200).or_else(|| retained_script(previous));
+    let direct = || file(rel, 200).or_else(|| retained_asset(previous));
     let pattern = || match_pattern(routes, raw_path).and_then(serve);
     // As in static publication, an escaped slash belongs to the parameter.
     if html || raw_path.contains("%2F") || raw_path.contains("%2f") {
@@ -1352,136 +1437,9 @@ const TEXT: &str = "text/plain; charset=utf-8";
 const HTML: &str = "text/html; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 
-fn write_text(stream: &mut TcpStream, status: u16, body: &str, head: bool) {
-    if write_headers(stream, status, TEXT, body.len() as u64, "").is_ok() && !head {
-        let _ = stream.write_all(body.as_bytes());
-    }
-}
-
-fn write_headers(
-    stream: &mut TcpStream,
-    status: u16,
-    kind: &str,
-    len: u64,
-    extra: &str,
-) -> io::Result<()> {
-    let reason = reason_phrase(status);
-    let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\nConnection: close\r\n{extra}\r\n"
-    );
-    stream.write_all(header.as_bytes())
-}
-
-// Ignore malformed and multipart ranges. An empty span is unsatisfiable.
-fn byte_range(value: &str, size: u64) -> Option<std::ops::Range<u64>> {
-    let (unit, bounds) = value.split_once('=')?;
-    let (first, last) = bounds.split_once('-')?;
-    if !unit.eq_ignore_ascii_case("bytes") {
-        return None;
-    }
-    // A decimal beyond u64 is past the end of any file.
-    let number = |s: &str| {
-        s.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| s.parse::<u64>().unwrap_or(u64::MAX))
-    };
-    Some(match (first, last) {
-        ("", "") => return None,
-        ("", suffix) => size.saturating_sub(number(suffix)?)..size,
-        (start, "") => number(start)?..size,
-        (start, end) => number(start)?..size.min(number(end)?.saturating_add(1)),
-    })
-}
-
-impl Request {
-    fn send(
-        &self,
-        stream: &mut TcpStream,
-        (revision, policy): (&str, Option<&str>),
-        status: u16,
-        kind: &str,
-        mut body: impl Read + Seek,
-        size: u64,
-    ) -> io::Result<()> {
-        if kind == HTML {
-            let script = reload_script(revision);
-            let mut headers = String::new();
-            if let Some(policy) = policy {
-                let body = script
-                    .strip_prefix("<script>")
-                    .unwrap()
-                    .strip_suffix("</script>")
-                    .unwrap();
-                let hash = exact_static_web::chunk_api::inline_digest(body.as_bytes());
-                let policy =
-                    policy.replacen("script-src ", &format!("script-src 'sha256-{hash}' "), 1);
-                if policy.contains(['\r', '\n']) {
-                    return Err(io::Error::other("Invalid document policy"));
-                }
-                headers = format!("Content-Security-Policy: {policy}\r\n");
-            }
-            write_headers(stream, status, kind, size + script.len() as u64, &headers)?;
-            if !self.head {
-                inject_reload(stream, body, size, &script)?;
-            }
-            return Ok(());
-        }
-        let range = self
-            .range
-            .as_deref()
-            .filter(|_| status == 200)
-            .and_then(|v| byte_range(v, size));
-        let accept = if status == 200 {
-            "Accept-Ranges: bytes\r\n"
-        } else {
-            ""
-        };
-        let len = if let Some(span) = range {
-            if span.is_empty() {
-                let headers = format!("{accept}Content-Range: bytes */{size}\r\n");
-                return write_headers(stream, 416, kind, 0, &headers);
-            }
-            let len = span.end - span.start;
-            let headers = format!(
-                "{accept}Content-Range: bytes {}-{}/{size}\r\n",
-                span.start,
-                span.end - 1
-            );
-            body.seek(SeekFrom::Start(span.start))?;
-            write_headers(stream, 206, kind, len, &headers)?;
-            len
-        } else {
-            write_headers(stream, status, kind, size, accept)?;
-            size
-        };
-        if !self.head {
-            io::copy(&mut body.take(len), stream)?;
-        }
-        Ok(())
-    }
-}
-
-fn inject_reload(
-    stream: &mut TcpStream,
-    mut body: impl Read,
-    size: u64,
-    script: &str,
-) -> io::Result<()> {
-    // Generated pages end in </body></html>. Only the final buffer needs editing.
-    let mut tail = [0; 8192];
-    let prefix = size.saturating_sub(tail.len() as u64);
-    io::copy(&mut body.by_ref().take(prefix), stream)?;
-    let tail = &mut tail[..(size - prefix) as usize];
-    body.read_exact(tail)?;
-    let tag = b"</body>";
-    let at = tail
-        .windows(tag.len())
-        .rposition(|w| w == tag)
-        .unwrap_or(tail.len());
-    stream.write_all(&tail[..at])?;
-    stream.write_all(script.as_bytes())?;
-    stream.write_all(&tail[at..])
-}
+#[path = "server_response.rs"]
+mod response;
+use response::{write_headers, write_text};
 
 #[path = "origins.rs"]
 mod origins;

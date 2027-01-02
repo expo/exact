@@ -58,7 +58,7 @@ impl Align {
         smooth: false,
     };
     #[cfg(feature = "list-seek")]
-    const NEAREST: Self = Self {
+    pub(crate) const NEAREST: Self = Self {
         block: Edge::Nearest,
         ..Self::FRAGMENT
     };
@@ -94,6 +94,13 @@ pub struct RowAim {
     pub around: Align,
 }
 
+/// A row that waits for its list to be measured.
+#[cfg(feature = "list-seek")]
+pub(super) struct Correction {
+    pub list: (u32, u32),
+    pub focus_from: Option<(Option<u32>, bool)>,
+}
+
 /// The list of a keyed `scrollIntoView`, and where its row goes.
 #[cfg(feature = "list-seek")]
 pub(crate) fn row_aim<const D: bool, const E: bool, const R: bool, const S: u32>(
@@ -110,9 +117,28 @@ pub(crate) fn row_aim<const D: bool, const E: bool, const R: bool, const S: u32>
         smooth: false,
         ..Align::read(options)
     };
+    place(engine, (node, row, edges), align, offset.as_number())
+}
+
+/// The list and the place of the row that holds `item`, to show the row with the least movement.
+#[cfg(feature = "list-seek")]
+pub(crate) fn choice_aim<const D: bool, const E: bool, const R: bool, const S: u32>(
+    engine: &CoreEngine<D, E, R, S>,
+    item: u32,
+) -> Option<(u32, RowAim)> {
+    place(engine, engine.display_choice(item)?, Align::NEAREST, None)
+}
+
+#[cfg(feature = "list-seek")]
+fn place<const D: bool, const E: bool, const R: bool, const S: u32>(
+    engine: &CoreEngine<D, E, R, S>,
+    (node, row, edges): (u32, [f64; 2], [f64; 2]),
+    align: Align,
+    offset: Option<f64>,
+) -> Option<(u32, RowAim)> {
     let across = engine.reports_scroll_x(node);
     let edge = if across { align.inline } else { align.block };
-    let (mut within, around) = match offset.as_number() {
+    let (mut within, around) = match offset {
         Some(offset) => ([row[0] + offset; 2], Align::NEAREST),
         None => (edge.span(edges), align),
     };
@@ -130,6 +156,25 @@ pub(crate) fn row_aim<const D: bool, const E: bool, const R: bool, const S: u32>
             around,
         },
     ))
+}
+
+/// What a window does for an item that a key reached.
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+pub(crate) fn item_aims(item: u32) -> [(u32, Aimed); 2] {
+    [(item, Aimed::Focus), (item, Aimed::Reveal(Align::NEAREST))]
+}
+
+/// What a window does for Tab into a group whose mounted rows have no item for it.
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+pub(crate) fn entry_aims<const D: bool, const E: bool, const R: bool, const S: u32>(
+    engine: &mut exact_core_engine::CoreEngine<D, E, R, S>,
+    group: u32,
+    back: bool,
+) -> Vec<(u32, Aimed)> {
+    match engine.reach_item(group, group, &[], &exact_core_engine::Reach::First) {
+        Some((item, _)) => item_aims(item).into(),
+        None => vec![(group, Aimed::TabOn(back))],
+    }
 }
 
 /// The element that a command names. A screen under the open one stays mounted, and its elements
@@ -179,4 +224,36 @@ pub(crate) fn scroll_by(arguments: &[Value]) -> Option<(String, [u32; 2])> {
     let distances = &arguments[usize::from(id.is_some())..];
     let delta = exact_core_engine::scroll_delta(distances)?;
     (id != Some("")).then(|| (id.unwrap_or_default().into(), delta))
+}
+
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
+    Host<C, H, D, E, R, S>
+{
+    /// Hand the item where Tab enters a group to the window.
+    pub(crate) fn enter_native(&mut self, group: u32, back: bool) -> Result<(), String> {
+        let aims = reveal::entry_aims(&mut self.engine, group, back);
+        self.settle()?;
+        self.native_aim.get_or_insert_default().extend(aims);
+        self.stale = true;
+        Ok(())
+    }
+
+    /// Hand the item that a key reaches to the window.
+    pub(crate) fn reach_native(
+        &mut self,
+        group: u32,
+        focused: u32,
+        stops: &[exact_core_engine::Stop],
+        reach: &exact_core_engine::Reach,
+    ) -> Result<Option<u32>, String> {
+        let reached = self.engine.reach_item(group, focused, stops, reach);
+        self.settle()?;
+        if let Some((item, _)) = reached {
+            let requests = self.native_aim.get_or_insert_default();
+            requests.extend(reveal::item_aims(item));
+            self.stale = true;
+        }
+        Ok(reached.map(|(item, _)| item))
+    }
 }

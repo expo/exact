@@ -137,7 +137,9 @@ use appearance::slider_thumbless;
 use appearance::supplied_appearance;
 use appearance::THUMBLESS;
 pub(super) use appearance::*;
-pub(super) use checks::{check_gesture_offset, check_layout_pan, check_owner_clearance};
+pub(super) use checks::{
+    check_gesture_offset, check_layout_pan, check_owner_clearance, names_scroll_target,
+};
 
 // Inlining leaves a typed `none` where an optional prop was omitted. Emit
 // the literal fallback alone for `??` and for a match that clears the row.
@@ -541,10 +543,10 @@ impl Lowerer<'_> {
                                 a.span,
                             );
                         }
-                        Expr::Ternary(
-                            Box::new(other.clone()),
-                            Box::new(Expr::Str("tab-accessory".into(), a.span)),
-                            Box::new(Expr::Str(String::new(), a.span)),
+                        Expr::choice(
+                            other.clone(),
+                            Expr::Str("tab-accessory".into(), a.span),
+                            Expr::Str(String::new(), a.span),
                             a.span,
                         )
                     }
@@ -713,10 +715,10 @@ impl Lowerer<'_> {
             if prop == exact_kernel_style::PropId::ScrollContentInset
                 && matches!(tag, "column" | "row" | "view")
             {
-                if !checks::names_scroll_target(&a.value) {
+                if !names_scroll_target(&a.value) {
                     return err(
                         "lower-attr-value",
-                        r##"On a bottom bar, use `-exact-scroll-content-inset="bottom #books 8px"` with a unique ID on a list, scroll or native view under the bar’s parent and an optional nonnegative px gap."##,
+                        r##"On a bottom bar, use `-exact-scroll-content-inset="bottom #books 8px"` with a unique ID on a list, scroll or native view under the bar’s parent and an optional nonnegative px gap. Only the ID can vary at runtime, as in `bottom #books-${visit} 8px`."##,
                         a.span,
                     );
                 }
@@ -915,12 +917,7 @@ impl Lowerer<'_> {
                         let word = |b: bool| Expr::Str(b.to_string(), a.span);
                         let value = match a.value {
                             Expr::Bool(b, _) => word(b),
-                            _ => Expr::Ternary(
-                                Box::new(a.value.clone()),
-                                Box::new(word(true)),
-                                Box::new(word(false)),
-                                a.span,
-                            ),
+                            _ => Expr::choice(a.value.clone(), word(true), word(false), a.span),
                         };
                         Some(vec![Attr { value, ..a.clone() }])
                     }
@@ -1023,19 +1020,9 @@ impl Lowerer<'_> {
                     return Ok(());
                 }
                 if prop == PropId::KeyboardContext {
-                    if !matches!(tag, "input" | "textarea") {
-                        return err(
-                            "lower-attr-tag",
-                            "`-exact-keyboard-context` belongs on an `input` or `textarea`",
-                            a.span,
-                        );
-                    }
-                    if !matches!(&a.value, Expr::Str(value, _) if !value.trim().is_empty()) {
-                        return err(
-                            "lower-attr-value",
-                            r#"`-exact-keyboard-context` needs a nonempty literal role such as "word""#,
-                            a.span,
-                        );
+                    checks::keyboard_context(tag, a)?;
+                    if matches!(self.cx.named_host, Some(host) if host != "ios" && host != "web") {
+                        return Ok(());
                     }
                 }
                 if prop == PropId::KeyboardAccessory {
@@ -1382,7 +1369,7 @@ impl Lowerer<'_> {
                 if prop == PropId::NavigationDetent
                     && matches!(value, Expr::Str(s, _) if s == "auto")
                 {
-                    if self.cx.named_host.is_some_and(|host| host != "ios")
+                    if self.cx.refusing_host().is_some_and(|host| host != "ios")
                         || !siblings.iter().any(|other| other.name == "popover")
                     {
                         return err(
@@ -1412,7 +1399,7 @@ impl Lowerer<'_> {
                 // words.
                 if let (Ty::Bool, Some((yes, no))) = (&ty, values::bool_words(prop)) {
                     let word = |w: &str| Box::new(Expr::Str(w.into(), a.span));
-                    let words = Expr::Ternary(Box::new(value.clone()), word(yes), word(no), a.span);
+                    let words = Expr::choice(value.clone(), word(yes), word(no), a.span);
                     (asm, depth) = (Asm::new(), locals);
                     expr::compile(self, &mut asm, &words, scope, &mut depth)?;
                 }

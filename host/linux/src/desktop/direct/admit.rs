@@ -81,6 +81,8 @@ pub(super) fn supports(p: &Plan) -> bool {
         && !exact_core_plan::focus_looks(p)
         && !shows_presses(p)
         && !entry::may_show_dialog(p)
+        // Only a GTK paragraph makes a control of a word.
+        && !exact_core_plan::any_run(p, |n| exact_core_plan::has_press_action(p, n))
         && !exact_core_plan::lists::uses_strip(p)
         && !exact_core_plan::any_command(p, |name, _| {
             matches!(
@@ -191,6 +193,7 @@ fn binding(p: &Plan, kind: Option<NodeType>, b: &Binding) -> bool {
                 | AccessibilityChecked
                 | AccessibilityPressed
                 | AccessibilityBusy
+                | AccessibilityDisabled
                 | AccessibilityControls
                 | AccessibilityElementsHidden
                 | AccessibilityOrientation

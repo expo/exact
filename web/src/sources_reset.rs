@@ -21,6 +21,11 @@ pub(crate) fn may_reset(plan: &Plan) -> bool {
     crate::routes::declared(plan).reset || crate::routes::refusable_tabs(plan)
 }
 
+/// Whether the sends of this tab end when another tab calls `reset` (LLP 1212.000).
+pub(crate) fn fences_sends(plan: &Plan) -> bool {
+    !plan.route_guards.is_empty() && !plan.mutations.is_empty() && may_reset(plan)
+}
+
 /// Whether this tab drops its answers in the turn of its own `reset`, or a field that takes the
 /// `reset` back has to restore those that the fence dropped.
 pub(crate) fn resets_rows(plan: &Plan) -> Checked<bool> {
@@ -36,9 +41,11 @@ fn notes_reset(plan: &Plan) -> Checked<bool> {
     Ok(client && crate::app_data::client::resets(plan) || resets_rows(plan)?)
 }
 
-/// Mark the `reset` in the route session, and drop the answers that resources share there.
+/// Mark the `reset` in the route session. There a tab also ends its sends and the answers that
+/// resources share.
 pub(crate) fn mark_reset(plan: &Plan, source: &str) -> Checked<String> {
     let source = select_template(source, "answers", drops_answers(plan));
+    let source = select_template(&source, "fence-sends", fences_sends(plan));
     Ok(select_template(&source, "reset-rows", notes_reset(plan)?))
 }
 
@@ -84,14 +91,17 @@ pub(super) fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
     if resets_rows(plan)? || hears && !first.is_empty() {
         let source = include_str!("drop-rows.js").replace("/*first*/", &first);
         let source = source.replace("/*gates*/", gate_call(&runtime));
-        code += &select_template(&source, "drops", drops_answers(plan));
+        let source = select_template(&source, "drops", drops_answers(plan));
+        let refreshes = crate::routes::requests::refreshable(plan);
+        code += &select_template(&source, "refresh", refreshes);
         if hears {
             // The first accepted turn has shown the answers that the page started from.
             runtime.after(
                 "function release(){",
                 "if(!$started){$started=true;queueMicrotask($hearReset);}",
             )?;
-            code += include_str!("reset-answers.js");
+            let saves = crate::web_persist::fences(plan);
+            code += &select_template(include_str!("reset-answers.js"), "saves", saves);
         }
     }
     Ok(runtime + &crate::events::compact_script(&code))

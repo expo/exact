@@ -320,6 +320,16 @@ impl Port {
 
     pub(super) unsafe fn field_key(&self, msg: &super::MSG) -> Result<bool> {
         #[cfg(feature = "forms")]
+        if self.targets.keys.releases && matches!(msg.message, WM_KEYUP | WM_SYSKEYUP) {
+            let held = super::message_keys();
+            let key =
+                super::keys::before_field(msg.wParam as u16, crate::Held { locks: 0, ..held });
+            let modifier = self.targets.modifier(msg.wParam, msg.lParam, held);
+            let held = modifier.map_or(held, |(_, held)| held);
+            let code = crate::key_code(msg.wParam, msg.lParam);
+            self.post_field(self.targets.capture(crate::Input::Release(code, key, held)))?;
+        }
+        #[cfg(feature = "forms")]
         if let Some(editor) = &self.children.forms {
             return editor.key(self, msg);
         }
@@ -413,7 +423,7 @@ impl FieldHost for Port {
         self.post_field(self.targets.field_focus(self.sender(hwnd)?, true))
     }
 
-    unsafe fn traverse(&self, hwnd: HWND, back: bool) -> Result<()> {
+    unsafe fn traverse(&self, hwnd: HWND, back: bool, _: LPARAM) -> Result<()> {
         self.post_field(self.targets.field_tab(self.sender(hwnd)?, back))
     }
 
@@ -503,6 +513,7 @@ impl Control {
         if clipped || recolor {
             self.invalidate(WM_SIZE)?;
         }
+        self.set_hint(face.placeholder.as_ref())?;
         Ok(())
     }
 }

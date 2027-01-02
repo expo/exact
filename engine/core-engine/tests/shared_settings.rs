@@ -320,6 +320,33 @@ fn a_forgotten_value_is_the_initial_one_in_every_window_and_stays_out_of_the_sto
     assert_eq!(store.text("draft"), "B");
 }
 
+/// A store in the root keeps its state under the name that readers use.
+#[test]
+fn a_store_gets_its_persisted_state_back() {
+    let plan = contract::compile(
+        r#"store Desk:
+  state draft = "" persist
+  action write(value: string):
+    draft = value
+component App:
+  store desk = Desk()
+  view:
+    column:
+      text desk.draft testId="saved"
+      button "Write" testId="write" press=desk.write("no salt")
+"#,
+    )
+    .unwrap();
+    let store = Arc::new(Store::default());
+    let open = || Window::open(&ExactApp::new(plan.clone()), &store, 1);
+    let mut first = open();
+    assert_eq!(first.saved(), "");
+    first.press("write");
+    assert_eq!(store.text("desk.draft"), "no salt");
+    drop(first);
+    assert_eq!(open().saved(), "no salt");
+}
+
 #[test]
 fn a_refused_turn_keeps_the_local_draft_until_the_next_save() {
     let plan = contract::compile(
@@ -595,6 +622,65 @@ fn a_window_that_slept_through_a_sign_out_drops_the_first_persons_rows() {
         // Nothing that the second window does on the way moves the next person.
         first.wake();
         assert_eq!(first.saved(), "home bo: Fir", "{guard} {enters}");
+    }
+}
+
+/// A reset mounts the guarded screen again in the sleeping window, before or after the window
+/// reads the next token. The screen asks for its rows with the next token only.
+#[test]
+fn a_sleeping_windows_screen_asks_nothing_for_the_person_who_left() {
+    let source = r#"routes nav:
+  home "/" Home:
+    when token != "" else redirect login
+  login "/login" Login
+source list(token: string) -> string:
+  url "https://rows.example/list"
+  header "Authorization" "Bearer {token}"
+component App:
+  state token = "" persist
+  action enter(who: string):
+    token = who
+    nav = reset(nav, "/")
+  action leave:
+    token = ""
+    nav = reset(nav, "/login")
+  provide:
+    token = token
+  view:
+    column:
+      button "Ann" press=enter("ann") testId="ann"
+      button "Bo" press=enter("bo") testId="bo"
+      button "Leave" press=leave testId="leave"
+      outlet
+component Home:
+  inject:
+    token: string
+  resource rows = list(token) when token != ""
+  view:
+    text `${token}: ${rows}` testId="saved"
+component Login:
+  view:
+    text "signed out" testId="saved"
+"#;
+    let asked = |window: &mut Window| -> Vec<String> {
+        let work = window.engine.take_work();
+        work.into_iter().map(|w| w.headers[0].1.clone()).collect()
+    };
+    for (press, shown, asks) in [
+        ("bo", "bo: ", &["Bearer bo"][..]),
+        ("leave", "signed out", &[]),
+    ] {
+        let app = ExactApp::new(contract::compile(source).unwrap());
+        let store = Arc::new(Store::default());
+        let mut first = Window::open(&app, &store, 1);
+        first.press("ann");
+        let mut second = Window::open(&app, &store, 2);
+        assert_eq!(asked(&mut second), ["Bearer ann"]);
+
+        first.press(press);
+        second.wake();
+        assert_eq!(second.saved(), shown);
+        assert_eq!(asked(&mut second), asks);
     }
 }
 

@@ -37,7 +37,7 @@ component App
     assert_eq!(ids, ["web.control-readonly"]);
 }
 
-const PIXELS: &str = r#"(func (export "draw_rgba") (param $input i32) (param i32) (param $out i32) (param $bytes i32) (result i32)
+pub(super) const PIXELS: &str = r#"(func (export "draw_rgba") (param $input i32) (param i32) (param $out i32) (param $bytes i32) (result i32)
     (local $at i32) (local $param i32)
     (local.set $param (i32.trunc_f64_u (f64.load offset=24 (local.get $input))))
     (loop $next
@@ -58,15 +58,8 @@ fn publish_pixel_drawer() {
     );
 }
 
-fn publish(output: &Path, source: &str, draw: &str) -> [exact_op::Envelope; 2] {
-    let app = output.join("app");
-    fs::create_dir_all(&app).unwrap();
-    fs::write(
-        app.join("app.json"),
-        include_str!("commit-windows/drawing/app.json"),
-    )
-    .unwrap();
-    fs::write(app.join("app.contract"), source).unwrap();
+/// The module of a drawer whose surface takes one number.
+pub(super) fn drawer(draw: &str) -> Vec<u8> {
     let signature = r#"{"version":3,"args":[{"Scalar":"Number"}]}"#;
     let mut hash = Sha256::new();
     hash.update(b"exact-rectangle-drawer\0");
@@ -76,7 +69,7 @@ fn publish(output: &Path, source: &str, draw: &str) -> [exact_op::Envelope; 2] {
         .bytes()
         .map(|byte| format!("\\{byte:02x}"))
         .collect::<String>();
-    let wasm = wat::parse_str(format!(
+    wat::parse_str(format!(
         r#"(module
             (@custom "exact.drawer.layout" "{signature}")
             (memory (export "memory") 1 1)
@@ -84,8 +77,19 @@ fn publish(output: &Path, source: &str, draw: &str) -> [exact_op::Envelope; 2] {
             (func (export "draw_layout") (result i32) i32.const {id})
             {draw})"#
     ))
+    .unwrap()
+}
+
+fn publish(output: &Path, source: &str, draw: &str) -> [exact_op::Envelope; 2] {
+    let app = output.join("app");
+    fs::create_dir_all(&app).unwrap();
+    fs::write(
+        app.join("app.json"),
+        include_str!("commit-windows/drawing/app.json"),
+    )
     .unwrap();
-    fs::write(app.join("paint.wasm"), wasm).unwrap();
+    fs::write(app.join("app.contract"), source).unwrap();
+    fs::write(app.join("paint.wasm"), drawer(draw)).unwrap();
     [("release", false), ("development", true)].map(|(mode, development)| {
         let result = exact_static_web::build(&exact_static_web::Build {
             app: app.clone(),

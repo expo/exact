@@ -12,8 +12,9 @@ mod sheets;
 mod storage;
 use sheets::sheet_rows;
 pub(crate) use sheets::{
-    has_sheet_preferences, limits_stops, owns_stops, presents_declared, sheet_notes, sheet_runtime,
-    sheet_selector, sheet_style,
+    back_script, cold_escape, continued_back, has_sheet_preferences, limits_stops, modal_input,
+    modal_session, names_back, owns_stops, presents_declared, sheet_notes, sheet_runtime,
+    sheet_selector, sheet_style, BackLoads,
 };
 
 const SPLIT_MINIMUM_PX: u16 = 900;
@@ -337,12 +338,8 @@ pub(crate) fn keep_rails(dom: &mut String, viewport_lists: bool) -> Result<(), S
     Ok(())
 }
 
-pub(crate) fn changes_pages(plan: &Plan) -> bool {
-    compact_sheets(plan) || stacked_sheets(plan)
-}
-
-/// Give a page a new element when a resize or restored stack changes its presentation. Its contents move
-/// into it, and keep the focus and their scroll positions where the browser has `moveBefore`.
+/// A keyed column can serve both the page and the sheet it opens. Move its children
+/// when the element changes so `moveBefore` can preserve their focus and scroll.
 pub(crate) fn change_pages(dom: &mut String) -> Result<(), String> {
     dom.patch(
         "if(!node){node=document.createElement(row.tag);",
@@ -352,7 +349,10 @@ if(was)[node,cursor]=routeSheetMove(was,node,cursor);",
 }
 
 fn has_declaration(plan: &Plan) -> bool {
-    crate::plan::has_prop(plan.bindings.iter(), PropId::NavigationSplit)
+    *plan.facts.view.split_declaration.get_or_init(|| {
+        plan.count_shared_visits(plan.bindings.len());
+        crate::plan::has_prop(plan.bindings.iter(), PropId::NavigationSplit)
+    })
 }
 
 pub(crate) fn unwitnessed(
@@ -405,7 +405,7 @@ pub(crate) fn owns_modal_presentation(plan: &Plan, site: usize) -> bool {
 
 /// True when any route pane in `plan` authors `navigationPresentation`.
 pub(crate) fn has_route_modal(plan: &Plan) -> bool {
-    plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
+    plan.router.is_some() && presentations(plan).next().is_some()
 }
 
 /// Whether a page that asks for its presentation or its own column names its visit. A repeated sound
@@ -423,11 +423,8 @@ fn can_open_fullscreen(plan: &Plan) -> bool {
     plan.routes
         .iter()
         .any(|r| r.presentation == RoutePresentation::FullScreen)
-        || (0..plan.nodes.len()).any(|site| {
-            owns_modal_presentation(plan, site)
-                && props::binding(plan, site, PropId::NavigationPresentation)
-                    .is_some_and(|b| literal_value(plan, b.expr).is_none_or(|v| v == "fullscreen"))
-        })
+        || presentations(plan)
+            .any(|(_, code)| literal_value(plan, code).is_none_or(|v| v == "fullscreen"))
 }
 
 /// Whether a declared route opens as anything other than a pushed page.
@@ -451,19 +448,45 @@ pub(crate) fn compact_sheet(route: &exact_plan::RoutesRow) -> bool {
     route.presentation == exact_plan::RoutePresentation::ModalOnCompact
 }
 
+/// An embed has no sheet dialogs, but narrowing its split can uncover a cached presenter.
+pub(crate) fn compact_presenter(plan: &Plan) -> bool {
+    (declared_sheets(plan) || plan.facts.route_options.embedded && watched(plan))
+        && plan.routes.iter().any(|route| compact_sheet(&route))
+}
+
 /// Whether the width of the window can make a declared route a sheet.
 pub(crate) fn compact_sheets(plan: &Plan) -> bool {
     declared_sheets(plan) && plan.routes.iter().any(|route| compact_sheet(&route))
 }
 
+/// A bound presentation can change when a link opens the page.
+fn presentations<'a>(plan: &'a Plan) -> impl Iterator<Item = (usize, exact_plan::Code)> + 'a {
+    let panes = plan.facts.view.pane_presentations.get_or_init(|| {
+        (0..plan.nodes.len())
+            .filter_map(|site| {
+                let binding = props::binding(plan, site, PropId::NavigationPresentation)?;
+                pane(plan, site).then_some((site, binding.expr))
+            })
+            .collect()
+    });
+    panes.iter().copied()
+}
+
+pub(crate) fn asks_modal(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && presentations(plan).any(|(_, code)| literal_value(plan, code).is_none_or(modal_value))
+}
+
+fn modal_value(value: &str) -> bool {
+    matches!(value, "modal" | "sheet" | "fullscreen")
+}
+
 /// The pages that can ask to open over the page below, which then still shows.
 fn overlay_sites<'a>(plan: &'a Plan) -> impl Iterator<Item = usize> + 'a {
-    (0..plan.nodes.len()).filter(|&site| {
-        plan.router.is_some()
-            && owns_modal_presentation(plan, site)
-            && props::binding(plan, site, PropId::NavigationPresentation).is_some_and(|b| {
-                literal_value(plan, b.expr).is_none_or(|v| matches!(v, "modal" | "sheet"))
-            })
+    presentations(plan).filter_map(|(site, code)| {
+        let value = literal_value(plan, code);
+        (plan.router.is_some() && value.is_none_or(|v| matches!(v, "modal" | "sheet")))
+            .then_some(site)
     })
 }
 
@@ -619,17 +642,6 @@ pub(crate) fn modal_attrs(value: &str, key: &str, role: bool, sizing: &str) -> S
     format!("...(({mode},m={mode}==='modal'||{mode}==='sheet'||{mode}==='fullscreen')=>({{navigationpresentation:{mode},'data-route-modal':m?{key}:null{dialog}{sizing}}}))({value})")
 }
 
-/// Compact Escape-key dismissal runtime for modal route panes (`LLP 1245`, P9: 0 B when unused).
-pub(crate) fn modal_escape_js(plan: &Plan) -> String {
-    let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
-    let back = "turn(()=>{nav=routeMove('back',nav);})";
-    let back = match plan.facts.route_options.slide {
-        true => format!("routeSlide(()=>{back})"),
-        false => back.into(),
-    };
-    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();{back};}}}});")
-}
-
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).
 pub(crate) fn append_cold_modal_attrs(
     plan: &Plan,
@@ -639,12 +651,7 @@ pub(crate) fn append_cold_modal_attrs(
     visit: Option<&str>,
     attrs: &mut String,
 ) {
-    if owns_modal_presentation(plan, site)
-        && node
-            .props
-            .str(PropId::NavigationPresentation)
-            .is_some_and(|v| matches!(v, "modal" | "sheet" | "fullscreen"))
-    {
+    if sheets::modal_pane(plan, site, node) {
         attrs.push_str(" data-route-modal=\"\"");
         if let Some(key) = node.props.str(PropId::NavigationKey).filter(|_| {
             node.props.str(PropId::NavigationPresentation) == Some("modal")
@@ -1365,6 +1372,7 @@ pub(crate) fn runtime_for(
     let decl_split = !plan.route_splits.is_empty();
     let resizable = decl_split && has_resizable(plan);
     let fold_enabled = decl_split && !embed;
+    let compact = decl_split && compact_presenter(plan);
     let mut js = format!("const routeSplitMedia=matchMedia('{}');", min_query(plan));
     if decl_split {
         let mut splits = serde_json::Map::new();
@@ -1454,7 +1462,8 @@ pub(crate) fn runtime_for(
         ("split-late", asks_overlay(plan)),
         ("split-under", decl_split && has_modal && watched(plan)),
         ("split-over", has_modal && !decl_split),
-        ("split-compact", decl_split && compact_sheets(plan)),
+        ("compact-embed", compact && embed),
+        ("split-compact", compact),
         ("split-tabs", super::tab_contexts(plan)),
         // `Number` reads `0x10`, `0o10` and `0b10`. Rust, and so the engine, does not.
         ("split-width", asks || bound(plan)),

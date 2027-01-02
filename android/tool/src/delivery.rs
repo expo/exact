@@ -117,7 +117,48 @@ pub fn stage_assets(app: &Path, stage: &Path) -> Result<()> {
         io(fs::create_dir_all(to.parent().unwrap()), "stage assets")?;
         io(fs::copy(app.join(&name), to), "stage assets")?;
     }
-    manifest.omit_assets(app, "android", stage, &Default::default())
+    manifest.omit_assets(app, "android", stage, &Default::default())?;
+    let map = stage.join("app.plan.map.json");
+    if io(map.try_exists(), "check the plan map")? {
+        let bytes = io(fs::read(map), "read the plan map")?;
+        let doc: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if let Some(images) = doc.get("svgImages") {
+            let plan = io(fs::read(stage.join("app.plan")), "read the Android plan")?;
+            if doc["digest"] != contract::plan_digest(&plan) {
+                return Err("The SVG image list is for another plan. Rebuild the app.".into());
+            }
+            let paths: Vec<String> =
+                serde_json::from_value(images.clone()).map_err(|e| e.to_string())?;
+            let plan = exact_plan::Plan::decode(&plan)
+                .map_err(|e| format!("decode Android plan for SVG images: {e}"))?;
+            stage_drawings(app, stage, &plan, &paths)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn stage_drawings(
+    app: &Path,
+    stage: &Path,
+    plan: &exact_plan::Plan,
+    paths: &[String],
+) -> Result<()> {
+    let load_sizes = !paths.is_empty() && exact_core_plan::load_sizes(plan);
+    for path in paths {
+        let png = contract::android_svg(app, path, load_sizes)
+            .and_then(|drawing| drawing.png(false))
+            .map_err(|e| format!("Cannot draw {path} ({e}). Use a static SVG or PNG."))?;
+        let name = path
+            .strip_prefix("assets/")
+            .ok_or("expected an asset path")?;
+        let output = stage.join("ExactImages").join(format!("{name}.png"));
+        io(
+            fs::create_dir_all(output.parent().unwrap()),
+            "stage SVG images",
+        )?;
+        io(fs::write(output, png), "write SVG image")?;
+    }
+    Ok(())
 }
 
 /// Writes what a hybrid APK holds for signed updates (LLP 1030.006): `delivery.json`, checked
@@ -213,8 +254,13 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
         let plan = exact_plan::Plan::decode(&plan_bytes)
             .map_err(|e| format!("decode app.plan for delivery digest: {e:?}"))?;
         let config = crate::hybrid_verify::app_config(app)?;
-        let digest = exact_library_build::delivery_digest(app, &plan, &config)?
-            .ok_or("Android delivery marked app-code=1 without compiled app code")?;
+        let digest = exact_library_build::delivery_digest(
+            app,
+            exact_library_build::Host::Android,
+            &plan,
+            &config,
+        )?
+        .ok_or("Android delivery marked app-code=1 without compiled app code")?;
         linked.insert(format!("{}{digest}", exact_delivery::ANDROID_APP_CODE));
     }
     linked.extend(feature_host().plan_files(&embedded));
@@ -224,10 +270,14 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
         "{ANDROID_HOST}.schema:{:016x}{:016x}",
         schema.0, schema.1
     ));
-    linked.extend(features(assets, &facts, modules)?);
+    linked.extend(features(app, stage, &facts, modules)?);
     let mut packaged = BTreeMap::new();
     for (folder, prefix) in [("assets", "assets/"), ("lib", "lib/"), ("dex", "")] {
         for (name, path) in files(&stage.join(folder))? {
+            // The first pass precedes drawing the images and discarding the map.
+            if folder == "assets" && name == "app.plan.map.json" {
+                continue;
+            }
             let bytes = io(fs::read(path), "read a packaged file")?;
             packaged.insert(format!("{prefix}{name}"), Sha256::digest(bytes).into());
         }
@@ -254,7 +304,8 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
 /// the value the build compiled in if it has one, the manifest, the sources generated for
 /// the app's modules, account and links, and each bundled image, font and video.
 fn features(
-    assets: &Path,
+    app: &Path,
+    stage: &Path,
     facts: &BTreeMap<&str, &str>,
     modules: &Path,
 ) -> Result<BTreeSet<String>> {
@@ -274,12 +325,38 @@ fn features(
     let digest = |path: &PathBuf| -> Result<String> {
         io(fs::read(path), "read a packaged file").map(|bytes| short(&bytes))
     };
+    let assets = stage.join("assets");
     let mut sources = files(modules)?;
+    let merged = stage.join("kotlin-aars/AndroidManifest.xml");
+    if merged.is_file() {
+        sources.insert("AndroidManifest.xml".into(), merged);
+    }
     // Without one the host's own manifest is packaged, which grants less.
-    let manifest = match sources.remove("AndroidManifest.xml") {
+    let mut manifest = match sources.remove("AndroidManifest.xml") {
         Some(manifest) => digest(&manifest)?,
         None => "none".into(),
     };
+    // The first pass runs before dependency resolution can write the lock file.
+    // Pin the archives on the final pass, including apps that link no app code.
+    if stage.join("kotlin-aars").is_dir() {
+        let mut archives = Sha256::new();
+        let inputs = exact_library_build::android_dependency_inputs(app)?;
+        if !inputs.is_empty() {
+            let root = io(app.canonicalize(), "locate app directory")?;
+            for input in inputs {
+                let relative = exact_library_build::delivery::display_rel(&root, &input);
+                if relative == "kotlin.lock.json" && !input.is_file() {
+                    return Err("Missing kotlin.lock.json. Run `exact dev android` to resolve Android dependencies.".into());
+                }
+                archives.update(relative.as_bytes());
+                archives.update([0]);
+                let bytes = io(fs::read(&input), &format!("read {}", input.display()))?;
+                archives.update(Sha256::digest(bytes));
+            }
+            manifest.push('#');
+            manifest.push_str(&encode_hex(archives.finalize().into()));
+        }
+    }
     linked.insert(format!("{ANDROID_HOST}.manifest:{manifest}"));
     sources.retain(|name, _| [".kt", ".json"].iter().any(|kind| name.ends_with(kind)));
     let code: Result<String> = sources
@@ -297,6 +374,12 @@ fn features(
     let stacks = assets.join("font-stacks.json");
     if stacks.is_file() {
         bundled.insert("font-stacks.json".into(), stacks);
+    }
+    for (name, path) in files(&assets.join("ExactImages"))? {
+        linked.insert(format!(
+            "{ANDROID_HOST}.file:ExactImages/{name}#{}",
+            digest(&path)?
+        ));
     }
     for (name, path) in bundled {
         linked.insert(format!(

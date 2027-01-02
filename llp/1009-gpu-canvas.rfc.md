@@ -435,6 +435,30 @@ it loads the file. The window and the library meet at a versioned C interface, a
 1231.000 D11). The surface draws on a Vulkan device of its own, on its own thread, and hands the window
 a copy of the pixels in the canvas's physical size. A surface at rest hands over nothing.
 
+The app's own games are in the same library: each name under `worlds`, unless `world` alone names a
+game of the toolchain (LLP 1231.000 D14). The library has only the types and games that a canvas of
+the Linux entry names. The build bakes a game's shaders and assets with the game's
+own `bake_shaders` example, as for iOS and Android, and the library makes each game through the
+`hosted_world` function that those hosts call. A message of the page is a recorded input, and the
+game's record goes to `exactSurface`. A game gets pointer, wheel, key and focus inputs, and a hidden
+canvas suspends it. At rest it draws nothing until an input. It cannot capture the pointer.
+
+A page whose entry calls `loadModel` or `unloadModel` has a library that also exports each game's
+`places`, and it needs a presenter with the `surface-models` feature. Other apps link no HTTP client for
+it. The build refuses a call to a game that does not set `models = true`. The window downloads a model by
+the rules of LLP 1183.007 L6 and passes it with the next turn of the canvas. The library hands its game
+one change before a frame and answers after the frame that shows it. A canvas that leaves or fails answers
+every request that its library still has.
+
+The library links ALSA only if one of its games depends on `exact-game-audio-player`, and the Debian package
+then depends on it. A silent game asks nothing more of the machine. A game is heard while its canvas is shown.
+The window names a folder in the data of the app, where the library keeps one save for each name of a canvas
+by the rules of LLP 1187.000 A14, with the store of the Apple hosts. It saves when the canvas loses the focus,
+hides or leaves. The window waits up to five seconds for that at its close, and a new canvas of a name waits
+for the former one of that name, also one of another window of the launch. A second canvas that shows the
+same game at the same time keeps nothing. The window itself answers a request for the motion sensor with
+`"unavailable"`.
+
 An app may have such canvases beside its live Rust queries (LLP 1231.000 D28), its own modules (LLP
 1231.000 D29) or a device-local collection. A change to the collection's rows leaves the surfaces as they
 are: each lives as long as its canvas. An account's collection has none yet, because its window shows

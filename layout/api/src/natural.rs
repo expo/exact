@@ -195,7 +195,9 @@ fn reads_percent_within(
     // content. Neither changes where the box around it keeps its size. Widths are left out: to
     // count one as read costs at most a second layout.
     let ends = axis == 1 && !col_flex && matches!(node_s.display, Display::Block | Display::Flex);
-    let sole_grower = || children.iter().filter(|&&c| grows(tree, c)).count() == 1;
+    // A `contents` box can hold another that grows.
+    let may_grow = |c| grows(tree, c) || tree.style(c).display == Display::Contents;
+    let sole_grower = || children.iter().filter(|&&c| may_grow(c)).count() == 1;
     for &ch in children {
         // Without a reader in the summary, only the basis of a column's item can read a height.
         // It is then counted as a width.
@@ -214,6 +216,10 @@ fn reads_percent_within(
             || matches!(cs.position, Position::Absolute | Position::Fixed)
         {
             continue;
+        }
+        // Its children are `node`'s own, and the search would not look at them as such.
+        if cs.display == Display::Contents {
+            return true;
         }
         let basis = col_flex && (cs.flex_basis.reads_basis(calc) || cs.flex_basis.is_stretch());
         let fills = basis && keeps_height && fills_column(cs, calc) && sole_grower();
@@ -281,8 +287,7 @@ fn reads_percent_within(
         let keeps_widths = || {
             ends && cs.display != Display::Inline
                 && !stretches_a_ratio(tree, arena, node, true)
-                && !holds_wrapping_column(tree, arena, node)
-                && !may_change_at_content_height(tree, arena, node)
+                && keep_that_none_changes(tree, arena, &Asked::default(), node)
         };
         if (levels == 0
             || reads_percent_within(tree, arena, (ch, &info), axis, same_height, levels - 1))
@@ -1059,10 +1064,10 @@ pub(crate) struct Asked {
     inward: Cell<bool>,
 }
 
-/// Looks once for what [`breaks_at_content_height`] and [`may_change_at_content_height`] would
-/// each look for in `node`, which is in the flow of its parent, and if there is none of it keeps
-/// that as the answer of both. The search passes over a box of which it is kept, so boxes asked
-/// from the inside out are each looked into once. So are those asked from the outside in: what is
+/// Looks once for what [`breaks_at_content_height`] and [`may_change_at_content_height`] would each
+/// look for in `node`, and if there is none of it keeps that as the answer of both. The search
+/// passes over a box of which it is kept, so boxes asked from the inside out are each looked into
+/// once. So are those asked from the outside in, each displayed in the flow of its parent: what is
 /// kept of the parent answers for them. In a first layout, keeping the answers of every box costs
 /// more than it saves. Returns whether there is none.
 pub(crate) fn keep_that_none_changes(
@@ -1077,14 +1082,27 @@ pub(crate) fn keep_that_none_changes(
     fn is_kept(arena: &FragmentArena, gen: u64, node: NodeKey) -> bool {
         arena.natural_bits(node, gen) & (NONE | NONE << 1) == NONE
     }
-    fn none(tree: &dyn LayoutTree, arena: &FragmentArena, gen: u64, node: NodeKey) -> bool {
+    /// Whether `node` is in the flow of `asked`, with every box around it displayed. The searches
+    /// for a wrapping column find no other.
+    fn flows(tree: &dyn LayoutTree, node: NodeKey, asked: NodeKey) -> bool {
+        let style = tree.style(node);
+        let around = || (tree.parent(node)).is_some_and(|node| flows(tree, node, asked));
+        style.display != Display::None && (node == asked || in_flow(style) && around())
+    }
+    /// `of` is the asked box and the generation.
+    fn none(
+        tree: &dyn LayoutTree,
+        arena: &FragmentArena,
+        of: &(NodeKey, u64),
+        node: NodeKey,
+    ) -> bool {
         // The hints include all that is looked for.
         let hints = tree.hints(node);
         if hints.unproven_natural_height == 0 && hints.intrinsic_depends_on_block == 0 {
             return true;
         }
         let info = tree.node_info(node);
-        if !info.children.is_empty() && is_kept(arena, gen, node) {
+        if !info.children.is_empty() && is_kept(arena, of.1, node) {
             // Each compares what is kept with a new search.
             debug_assert!(
                 !holds_wrapping_column(tree, arena, node)
@@ -1093,19 +1111,19 @@ pub(crate) fn keep_that_none_changes(
             );
             return true;
         }
-        !wraps_as_column(info.style)
+        !(wraps_as_column(info.style) && flows(tree, node, of.0))
             && stays_at_its_height(info.style, info.deps)
             && tree.text_style(node).properties.is_none()
-            && (info.children.iter()).all(|&child| none(tree, arena, gen, child))
+            && (info.children.iter()).all(|&child| none(tree, arena, of, child))
     }
-    debug_assert!(in_flow(tree.style(node)));
     let gen = tree.natural_gen().filter(|&gen| {
         let parent = tree.parent(node);
         let follows = parent == asked.last.replace(Some(node));
         let inward = follows || asked.inward.get();
         let covered = inward && parent.is_some_and(|parent| is_kept(arena, gen, parent));
         asked.inward.set(covered);
-        covered || none(tree, arena, gen, node)
+        debug_assert!(!covered || parent.is_some_and(|parent| flows(tree, node, parent)));
+        covered || none(tree, arena, &(node, gen), node)
     });
     if let Some(gen) = gen {
         arena.set_natural_bits(node, gen, NONE, false);

@@ -827,18 +827,7 @@ impl Layout {
     fn border_size(&self) -> LayoutSize {
         let c = &self.c;
         let inner = self.inner();
-        let axes = [0, 1].map(|a| {
-            // If an explicit fixed border size was handed in by the parent (e.g. a
-            // flex item whose CSS height is smaller than its reserved scrollbar
-            // gutter), keep the fixed border size rather than expanding to `edges`.
-            if let Some((fixed, _)) = self.space.fixed[a] {
-                if c.inner[a] == Some(inner[a]) && fixed < c.metrics.edges[a] {
-                    return fixed;
-                }
-            }
-            inner[a] + c.metrics.edges[a]
-        });
-        physical_size(c.writing, axes)
+        physical_size(c.writing, [0, 1].map(|a| inner[a] + c.metrics.edges[a]))
     }
     /// A flex scroll container's reversed physical axes.
     fn scroll_axes(&self) -> [bool; 2] {
@@ -1271,7 +1260,7 @@ impl Layout {
                         let item = &self.items[self.i];
                         let target = self.targets[self.i].size + item.metrics.edges[item.axis];
                         let style = ctx.tree.style(item.node);
-                        if !natural_fragment_matches(ctx.arena, natural, a, target, style) {
+                        if !natural_fragment_matches(ctx.arena, natural, a, target, style, false) {
                             let old = self.take_final(self.i).unwrap();
                             ctx.arena.release(old);
                             self.items[self.i].natural_cross = false;
@@ -1315,9 +1304,16 @@ impl Layout {
                     }
                     if self.items[self.i].natural_cross {
                         let keep = self.items[self.i].final_id.is_some_and(|id| {
-                            let style = ctx.tree.style(self.items[self.i].node);
-                            let target = self.items[self.i].stretched(style, &self.c, line_cross);
-                            natural_fragment_matches(ctx.arena, id, b, target, style)
+                            let item = &self.items[self.i];
+                            let style = ctx.tree.style(item.node);
+                            let target = item.stretched(style, &self.c, line_cross);
+                            // An item that only holds ratios needs the proof: browsers can lay it out
+                            // again at the same height.
+                            let reads_lines = wraps_as_column(style)
+                                || style.gap[1].reads_basis(ctx.tree.calc_table());
+                            let keeps = reads_lines
+                                && item.keeps_ratio_layout(style, &self.c, ctx, &self.space);
+                            natural_fragment_matches(ctx.arena, id, b, target, style, keeps)
                         });
                         if !keep {
                             if let Some(old) = self.take_final(self.i) {

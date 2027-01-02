@@ -118,35 +118,20 @@ fn mount_with(cache: &native::Mounts, c: &Control) -> Native {
     native
 }
 
-/// Gives the shown `window` the keyboard focus and waits for a frame with it. Wayland can map a
-/// window before it gives it the focus. An X display without a window manager gives a new window
-/// none once a test has moved the focus.
+/// Gives the shown `window` the keyboard and waits for a frame with it.
 pub(in crate::desktop) fn wait_for_focus(window: &Window) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let given = glib::MainContext::default().block_on(crate::desktop::focus::give(window));
+    given.unwrap();
     composition::wait_for_editor_frame(window);
-    let mut focus = None::<std::process::Child>;
-    if !window.is_active() && WidgetExt::display(window).backend().is_x11() {
-        let title = format!("Focus-{}-{:p}", std::process::id(), window.as_ptr());
-        window.set_title(Some(&title));
-        let search = ["search", "--sync", "--onlyvisible", "--name", &title];
-        let mut xdotool = std::process::Command::new("xdotool");
-        focus = Some(xdotool.args(search).arg("windowfocus").spawn().unwrap());
-    }
-    loop {
-        let ended = focus.as_mut().map(|x| x.try_wait().unwrap());
-        if let Some(Some(status)) = ended {
-            assert!(status.success(), "xdotool: {status}");
-        }
-        if ended != Some(None) && window.is_active() {
-            break;
-        }
-        if std::time::Instant::now() >= deadline {
-            // It waits forever for a window that does not show.
-            focus.map(|mut x| x.kill());
-            panic!("window did not activate");
-        }
-        composition::wait_for_editor_frame(window);
-    }
+}
+
+/// Whether a screen reader hears that the widget is unavailable, or not if `off` is false.
+pub fn says_off(widget: &Widget, off: bool) -> bool {
+    let widget = widget.upcast_ref::<gtk4::Accessible>().as_ptr();
+    let disabled = gtk4::ffi::GTK_ACCESSIBLE_STATE_DISABLED;
+    // SAFETY: the widget lives, and this state takes a boolean. GTK returns what differs.
+    unsafe { gtk4::ffi::gtk_test_accessible_check_state(widget, disabled, i32::from(off)) }
+        .is_null()
 }
 
 #[gtk4::test]
@@ -243,6 +228,11 @@ fn seeded_desktop_roles_reuse_clears_stale_semantics() {
     item.state = 0;
     native.apply(item, 0, &mut Default::default());
     assert!(!gtk4::test_accessible_has_state(&native.widget, expanded));
+    for off in [false, true, false] {
+        item.state = if off { state::ARIADISABLED } else { 0 };
+        native.apply(item, 0, &mut Default::default());
+        assert!(says_off(&native.widget, off), "aria-disabled={off}");
+    }
 }
 
 #[gtk4::test]
@@ -1212,7 +1202,7 @@ pub(in crate::desktop) fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "tray")]
         tray: None,
         gesture: None,
-        groups: crate::desktop::groups::Keys::attach(&window, &root),
+        groups: crate::desktop::groups::Keys::attach(&window, &root, input.clone()),
         motion: None,
         reorder: None,
         receipt: Rc::default(),
@@ -1235,6 +1225,7 @@ pub(in crate::desktop) fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "custom-sidebar")]
         sidebar: None,
         card: Rc::new(native::DialogSlot::new(&root)),
+        page_ink: Default::default(),
         card_background: Default::default(),
         veil: Default::default(),
         mounts: Default::default(),
@@ -1257,13 +1248,26 @@ pub(in crate::desktop) fn button_window(input: Sender<Action>) -> WindowState {
 }
 
 pub(super) fn label_matches(widget: &Widget, expected: &std::ffi::CStr) -> bool {
+    matches(widget, gtk4::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL, expected)
+}
+
+pub(super) fn description_matches(widget: &Widget, expected: &std::ffi::CStr) -> bool {
+    let property = gtk4::ffi::GTK_ACCESSIBLE_PROPERTY_DESCRIPTION;
+    matches(widget, property, expected)
+}
+
+fn matches(
+    widget: &Widget,
+    property: gtk4::ffi::GtkAccessibleProperty,
+    expected: &std::ffi::CStr,
+) -> bool {
     use gtk4::ffi;
-    // GTK's variadic label check takes a C string and returns an owned mismatch.
+    // GTK's variadic check of a text takes a C string and returns an owned mismatch.
     unsafe {
         let mismatch: Option<glib::GString> =
             glib::translate::from_glib_full(ffi::gtk_test_accessible_check_property(
                 widget.upcast_ref::<gtk4::Accessible>().as_ptr(),
-                ffi::GTK_ACCESSIBLE_PROPERTY_LABEL,
+                property,
                 expected.as_ptr(),
             ));
         mismatch.is_none()

@@ -383,6 +383,13 @@ fn has_pins(host: AdmissionHost, links: &crate::Links) -> bool {
 /// Whether this build can window a horizontal list.
 pub const ACROSS: bool = exact_list_index::GAPS;
 
+/// Fixed views are the only direct elements in a windowed list. Its rows belong to an arm.
+pub fn uses_marks(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|node| node.parent.is_some_and(|id| enabled(p, id)))
+}
+
 pub fn uses_strip(p: &Plan) -> bool {
     (0..p.nodes.len() as u32)
         .map(NodesId)
@@ -1301,7 +1308,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input`, a `textarea` or a `text` with `user-select=\"text\"`. On Android and Linux it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own. On Linux the `text` is also outside a button and any other `text`, and has no other handler"),
         #[cfg(not(exact_core_product))]
-        ("handlers.pointer-source", "Android, iOS and Linux send no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For `pointerdowncapture`, put the listener on the container. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
+        ("handlers.pointer-source", "Android, iOS and Linux send no pointer events from a text field, an `iframe` or a native view. Android and iOS send none from a `text` inside another `text`. For `pointerdowncapture`, put the listener on the container. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
         #[cfg(not(exact_core_product))]
         (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for iOS or macOS"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
@@ -1332,7 +1339,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS, Linux and Windows or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
-        ("list.estimate", "Give the row estimate a positive number. A vertical list also accepts a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state or use `fit(3)` for three equal cards on native hosts"),
+        ("list.estimate", "Give the row estimate a positive number. Set `estimated-item-height` to a literal such as `40` or a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state or use `fit(3)` for three equal cards on native hosts"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
         ("list.initial-count", "Use a literal initial row count from 1 through 64"),
         ("list.reach-margin", "Use one or two nonnegative px or percent lengths"),

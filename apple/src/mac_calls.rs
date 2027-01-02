@@ -228,6 +228,8 @@ mod modules;
 mod library;
 #[cfg(exact_app_library)]
 mod library_exports;
+#[cfg(all(exact_app_library, any(test, exact_app_streams)))]
+mod stream_ops;
 #[cfg(exact_app_library)]
 pub use library_exports::*;
 
@@ -236,7 +238,12 @@ pub(crate) mod actor;
 #[cfg(all(feature = "data-actor", any(exact_app_socket, test)))]
 use crate::actor_sockets as sockets;
 
+#[cfg(exact_phone_revisions)]
+mod phone;
+
 enum Request {
+    #[cfg(exact_phone_revisions)]
+    Opened(mpsc::Sender<bool>),
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     Configure(url_session::Sender<Ticket>),
     #[cfg(exact_app_direct)]
@@ -268,6 +275,8 @@ enum Request {
 mod save;
 
 struct Worker {
+    #[cfg(exact_phone_revisions)]
+    opening: phone::Opening,
     #[cfg(any(test, exact_mac_save))]
     save: Option<Box<save::Save>>,
     #[cfg(exact_app_secrets)]
@@ -301,6 +310,27 @@ struct Worker {
     nested: mpsc::Receiver<modules::Dispatch>,
 }
 
+/// Both Mac workers can collect calls before a sibling changes the login.
+#[doc(hidden)]
+pub fn retain_window_calls(engine: &Interim, calls: &mut Batch) {
+    calls.retain(|call| engine.accepts_reply(&call.capability));
+}
+
+/// Applies a login change that another window made, before an answer to the earlier login is read.
+fn fence<T>(
+    state: &mut T,
+    engine: impl Fn(&mut T) -> &mut Interim,
+    settle: impl Fn(&mut T, u64),
+) -> (bool, bool) {
+    let before = engine(state).next_turn_index();
+    let fenced = engine(state).sync_auth_fence();
+    let settled = before != engine(state).next_turn_index();
+    if settled {
+        settle(state, before);
+    }
+    (fenced, settled)
+}
+
 impl Worker {
     fn start(
         plan: impl Into<WorkerPlan>,
@@ -321,6 +351,8 @@ impl Worker {
         let scope = actor::Scope::default();
         #[cfg(feature = "data-actor")]
         let initial = scope.clone();
+        #[cfg(feature = "data-actor")]
+        let worker_sources = sources.clone();
         #[cfg(feature = "data-actor")]
         let resume = requests.clone();
         #[cfg(exact_app_secrets)]
@@ -356,7 +388,7 @@ impl Worker {
             .name("exact.mac.calls".into())
             .spawn(move || {
                 #[cfg(feature = "data-actor")]
-                let Ok(actor) = actor::Actor::new(sources, initial, &bytecode, resume) else {
+                let Ok(actor) = actor::Actor::new(worker_sources, initial, &bytecode, resume) else {
                     wake.post(true);
                     return;
                 };
@@ -396,6 +428,11 @@ impl Worker {
                     #[cfg(feature = "data-actor")]
                     let mut wake_empty = true;
                     let answers = match request {
+                        #[cfg(exact_phone_revisions)]
+                        Request::Opened(done) => {
+                            let _ = done.send(!scripted || runtime.ibex.is_ok());
+                            continue;
+                        }
                         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
                         Request::Configure(sender) => {
                             #[cfg(feature = "data-actor")]
@@ -522,6 +559,8 @@ impl Worker {
             download: None,
             #[cfg(any(test, exact_mac_save))]
             save: None,
+            #[cfg(exact_phone_revisions)]
+            opening: Default::default(),
             waiting: 0,
             #[cfg(feature = "script-streams")]
             readers: Default::default(),
@@ -610,8 +649,6 @@ impl Worker {
             let mut awaited = self.awaited.lock().unwrap();
             awaited.insert(ticket, call.capability.clone());
         }
-        #[cfg(feature = "data-actor")]
-        self.issued.record(&calls, self.scope.epoch);
         if !calls.is_empty() {
             self.waiting += calls.len();
             self.requests
@@ -668,23 +705,72 @@ impl Worker {
         self.waiting == live
     }
 
+    fn answers<T>(
+        &mut self,
+        state: &mut T,
+        engine: impl Fn(&mut T) -> &mut Interim,
+        settle: impl Fn(&mut T, u64),
+        answers: Answers,
+    ) -> Result<(), String> {
+        for (ticket, reply) in answers {
+            #[cfg(feature = "data-actor")]
+            self.sync_actor(state, &engine, &settle, &mut Vec::new())?;
+            let core = engine(state);
+            let before = core.next_turn_index();
+            #[cfg(feature = "data-actor")]
+            let reply = self.issued.answer(core, &ticket, reply);
+            #[cfg(not(feature = "data-actor"))]
+            let reply = Some(reply);
+            if let Some(reply) = reply {
+                core.deliver(&ticket, reply);
+            }
+            if before != core.next_turn_index() {
+                settle(state, before);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_batch<T>(
+        &mut self,
+        state: &mut T,
+        engine: impl Fn(&mut T) -> &mut Interim,
+        settle: impl Fn(&mut T, u64),
+        calls: &mut Batch,
+    ) {
+        if Interim::FENCED_SENDS {
+            let (_fenced, _) = fence(state, &engine, settle);
+            #[cfg(exact_app_library)]
+            self.sync_library(engine(state), _fenced);
+            #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+            {
+                let current = engine(state);
+                self.http.retain(|cap| current.accepts_reply(cap));
+            }
+        }
+        retain_window_calls(engine(state), calls);
+    }
+
     fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
+        #[cfg(exact_phone_revisions)]
+        self.opening.begin(&self.requests);
+        let (turns, hook) = (session.turns, session.settle);
+        let _fenced = if const {
+            Interim::FENCED_SENDS || cfg!(any(feature = "data-actor", exact_app_library))
+        } {
+            fence(
+                session.engine()?,
+                |s| &mut s.engine,
+                |s, _| turns.settle(s, hook),
+            )
+            .0
+        } else {
+            false
+        };
         #[cfg(exact_app_library)]
         {
             let engine = &mut session.engine()?.engine;
-            let fenced = engine.sync_auth_fence();
-            if !self.libraries.has_plan() {
-                self.libraries.set_plan(engine.plan());
-                self.libraries
-                    .init_account(engine.navigation_epoch(), engine.account_seal());
-            } else {
-                self.libraries.sync_account(
-                    engine.navigation_epoch(),
-                    engine.account_seal(),
-                    fenced,
-                );
-            }
-            self.libraries.retain(|cap| engine.accepts_reply(cap));
+            self.sync_library(engine, _fenced);
         }
         #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
         {
@@ -718,75 +804,13 @@ impl Worker {
             }
         }
         #[cfg(all(exact_app_library, any(test, exact_app_streams)))]
-        {
-            enum StreamOp {
-                Opened(Ticket, bool),
-                Sample(Ticket, u64, exact_library_session::StreamSampleData),
-                Ended(Ticket),
-                Failed(Ticket, CallFailure),
-            }
-            let mut ops = Vec::new();
-            self.libraries.drain_streams(flush_latest, |notice| {
-                ops.push(match notice {
-                    exact_library_session::StreamNotice::Opened { cap, lossless } => {
-                        StreamOp::Opened(cap.clone(), lossless)
-                    }
-                    exact_library_session::StreamNotice::Sample {
-                        cap,
-                        sequence,
-                        sample,
-                    } => StreamOp::Sample(cap.clone(), sequence, sample),
-                    exact_library_session::StreamNotice::Ended { cap } => StreamOp::Ended(cap),
-                    exact_library_session::StreamNotice::Failed { cap, failure } => {
-                        StreamOp::Failed(cap, failure)
-                    }
-                });
-            });
-            for op in ops {
-                let settle = session.settler();
-                let loaded = session.engine()?;
-                let before = loaded.engine.next_turn_index();
-                match op {
-                    StreamOp::Opened(cap, lossless) => {
-                        if loaded.engine.open_stream_read(&cap, lossless)
-                            == exact_engine_api::Verdict::AppRefused
-                        {
-                            let rejected = Interim::info(&cap).ticket;
-                            self.libraries
-                                .retain(|live| Interim::info(live).ticket != rejected);
-                            let _ = loaded.engine.deliver(
-                                &cap,
-                                Reply::Called(Err(CallFailure::new(
-                                    CallFailureKind::Unavailable,
-                                    "compiled source opened a stream, which this caller cannot receive",
-                                ))),
-                            );
-                        }
-                    }
-                    StreamOp::Sample(cap, seq, sample) => {
-                        use exact_library_session::StreamSampleData;
-                        match sample {
-                            StreamSampleData::Bytes(b) => {
-                                let _ = loaded.engine.publish_stream_value_bytes(&cap, seq, &b);
-                            }
-                            StreamSampleData::Table(t) => {
-                                let _ = loaded.engine.publish_stream_table(&cap, seq, &t);
-                            }
-                            StreamSampleData::RawBytes(b) => {
-                                let _ = loaded.engine.publish_stream_bytes(&cap, seq, &b);
-                            }
-                        }
-                    }
-                    StreamOp::Ended(cap) => {
-                        let _ = loaded.engine.finish_actor_read(&cap);
-                    }
-                    StreamOp::Failed(cap, failure) => {
-                        let _ = loaded.engine.deliver(&cap, Reply::Called(Err(failure)));
-                    }
-                }
-                if before != loaded.engine.next_turn_index() {
-                    settle(loaded);
-                }
+        for op in self.libraries.stream_ops(flush_latest) {
+            let settle = session.settler();
+            let loaded = session.engine()?;
+            let before = loaded.engine.next_turn_index();
+            op.deliver(&mut loaded.engine, &mut self.libraries);
+            if before != loaded.engine.next_turn_index() {
+                settle(loaded);
             }
         }
         #[cfg(feature = "data-actor")]
@@ -806,55 +830,18 @@ impl Worker {
             }
         }
         self.exchange(|_worker, answers| {
-            for (ticket, reply) in answers {
-                // Only the engine can decide whether a reply still applies after navigation.
-                let settle = session.settler();
-                let loaded = session.engine()?;
-                let before = loaded.engine.next_turn_index();
-                #[cfg(feature = "data-actor")]
-                let retry = _worker
-                    .issued
-                    .stale(ticket.info().ticket, loaded.engine.navigation_epoch())
-                    && loaded.engine.retry_actor_read(&ticket);
-                #[cfg(feature = "data-actor")]
-                let reply = _worker.issued.settle(
-                    ticket.info().ticket,
-                    loaded.engine.navigation_epoch(),
-                    reply,
-                );
-                #[cfg(not(feature = "data-actor"))]
-                let retry = false;
-                if !retry {
-                    let _ = loaded.engine.deliver(&ticket, reply);
-                }
-                if before != loaded.engine.next_turn_index() {
-                    settle(loaded);
-                }
-            }
+            let (turns, hook) = (session.turns, session.settle);
+            _worker.answers(
+                session.engine()?,
+                |s| &mut s.engine,
+                |s, _| turns.settle(s, hook),
+                answers,
+            )?;
             #[cfg(exact_app_library)]
             {
-                let engine = &mut session.engine()?.engine;
-                let fenced = engine.sync_auth_fence();
-                _worker.libraries.sync_account(
-                    engine.navigation_epoch(),
-                    engine.account_seal(),
-                    fenced,
-                );
-            }
-            #[cfg(feature = "data-actor")]
-            {
-                // A reply handler can itself reset navigation before issuing the next call.
-                let engine = &mut session.engine()?.engine;
-                engine.sync_auth_fence();
-                _worker.issued.cancel_left(engine, &_worker.requests)?;
-                let epoch = engine.navigation_epoch();
-                if epoch != _worker.scope.epoch {
-                    _worker.scope.advance(epoch);
-                    _worker
-                        .requests
-                        .send(Request::Reset(_worker.scope.clone()))
-                        .map_err(|_| "actor worker closed")?;
-                }
+                let loaded = session.engine()?;
+                let (fenced, _) = fence(loaded, |s| &mut s.engine, |s, _| turns.settle(s, hook));
+                _worker.sync_library(&loaded.engine, fenced);
             }
             // With no query out, a source that wakes faster than it answers still gets its answers
             // shown.
@@ -889,13 +876,21 @@ impl Worker {
             if loaded.engine.take_adopted_settings() {
                 settle(loaded);
             }
-            #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
+            #[cfg(not(feature = "data-actor"))]
             let mut calls = session.ordinary_calls()?;
-            #[cfg(exact_live_queries)]
-            {
-                let engine = &session.engine()?.engine;
-                calls.retain(|call| engine.accepts_reply(&call.capability));
-            }
+            #[cfg(feature = "data-actor")]
+            let mut calls = _worker.actor_calls(
+                session,
+                |s| &mut s.engine.as_mut().unwrap().engine,
+                |s, _| turns.settle(s.engine.as_mut().unwrap(), hook),
+                actor::session_calls,
+            )?;
+            _worker.check_batch(
+                session.engine()?,
+                |s| &mut s.engine,
+                |s, _| turns.settle(s, hook),
+                &mut calls,
+            );
             Ok(calls)
         })
     }
@@ -1085,23 +1080,63 @@ pub unsafe extern "C" fn exact_actor_socket_install(
 #[cfg(any(feature = "ibex-carrier", exact_app_library))]
 pub unsafe fn exchange_origin_calls<T>(
     raw: *mut c_void,
-    plan: &exact_plan::Plan,
     state: &mut T,
-    live: impl Fn(&T, &Ticket) -> bool,
-    next: impl FnOnce(&mut T, Answers) -> Result<Batch, String>,
+    flush_latest: bool,
+    engine: impl Fn(&mut T) -> &mut Interim,
+    settle: impl Fn(&mut T, u64),
+    next: impl FnMut(&mut T) -> Result<Batch, String>,
 ) -> Result<(), String> {
     let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
+    let _fenced = if const { Interim::FENCED_SENDS || cfg!(feature = "data-actor") } {
+        fence(state, &engine, &settle).0
+    } else {
+        false
+    };
+    let current = &*engine(state);
     #[cfg(exact_app_library)]
-    {
+    if Interim::FENCED_SENDS {
+        worker.sync_library(current, _fenced);
+    } else {
         if !worker.libraries.has_plan() {
-            worker.libraries.set_plan(plan);
+            worker.libraries.set_plan(current.plan());
         }
-        worker.libraries.retain(|cap| live(state, cap));
+        worker.libraries.retain(|cap| current.accepts_reply(cap));
     }
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
-    worker.http.retain(|cap| live(state, cap));
-    let _ = (plan, live);
-    worker.exchange(|_, answers| next(state, answers))
+    worker.http.retain(|cap| current.accepts_reply(cap));
+    let _ = (current, flush_latest);
+    #[cfg(all(exact_app_library, any(test, exact_app_streams)))]
+    for op in worker.libraries.stream_ops(flush_latest) {
+        let current = engine(state);
+        let before = current.next_turn_index();
+        op.deliver(current, &mut worker.libraries);
+        settle(state, before);
+    }
+    #[cfg(feature = "data-actor")]
+    for update in worker.issued.reads.try_iter().collect::<Vec<_>>() {
+        let before = engine(state).next_turn_index();
+        if worker
+            .issued
+            .publish(engine(state), update, &worker.requests)?
+        {
+            worker.waiting -= 1;
+        }
+        if before != engine(state).next_turn_index() {
+            settle(state, before);
+        }
+    }
+    worker.exchange(|worker, answers| {
+        worker.answers(state, &engine, &settle, answers)?;
+        #[cfg(feature = "data-actor")]
+        let mut calls = worker.actor_calls(state, &engine, &settle, next)?;
+        #[cfg(not(feature = "data-actor"))]
+        let mut calls = {
+            let mut next = next;
+            next(state)?
+        };
+        worker.check_batch(state, engine, settle, &mut calls);
+        Ok(calls)
+    })
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
@@ -1280,7 +1315,7 @@ pub unsafe fn start_with_plan(
         library,
         wake,
         #[cfg(feature = "data-actor")]
-        actor::Sources(option_env!("EXACT_DATA_ACTOR").unwrap_or("")),
+        actor::Sources::new(option_env!("EXACT_DATA_ACTOR").unwrap_or("")),
     )
     .map_or(std::ptr::null_mut(), |worker| {
         Box::into_raw(Box::new(worker)).cast()
@@ -1406,17 +1441,8 @@ pub unsafe extern "C" fn exact_mac_calls_close(raw: *mut c_void) {
     }
 }
 
-#[cfg(feature = "data-actor")]
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.scope.invalidate();
-        // Provider callbacks can still own senders after the window closes.
-        let _ = self.requests.send(Request::Close);
-    }
-}
-
 #[cfg(all(test, feature = "data-actor"))]
-mod actor_tests;
+pub(crate) mod actor_tests;
 
 #[cfg(exact_app_secrets)]
 mod secret_unlocks;
@@ -1458,3 +1484,12 @@ fn worker_uses_the_windows_decode_and_checks_replacement_bytes() {
         body.to_bytes()
     );
 }
+
+#[cfg(all(
+    test,
+    feature = "ibex-carrier",
+    feature = "app-modules",
+    not(feature = "data-actor"),
+    not(exact_app_library)
+))]
+mod ordinary_tests;

@@ -185,7 +185,15 @@ fn a_read_of_the_host_counts_against_every_limit() {
         ),
         (Limits { waves: 0, ..LIMITS }, 502),
     ] {
-        assert_eq!(ask(&server, limits, answer).status, status);
+        let page = ask(&server, limits, answer);
+        assert_eq!(page.status, status);
+        if status == 502 {
+            let line = page.log.unwrap();
+            assert!(
+                line.contains("resource item") && line.contains("app.contract:"),
+                "{line}"
+            );
+        }
     }
     let long = ask(&server, LIMITS, |_| {
         Ok(json!({"title": "x".repeat(600_000)}))
@@ -281,6 +289,37 @@ fn a_source_that_the_host_does_not_name_stays_with_the_browser() {
     .unwrap();
     assert_eq!((page.status, page.left_out.len()), (200, 0), "{page:?}");
     assert!(page.html.contains(">40.5 3<"), "{page:?}");
+}
+
+#[test]
+fn a_chain_of_fixed_sources_stays_on_the_server() {
+    let mut source = String::from("source item(id: string) -> string:\n  url \"https://shop.example/{id}\"\ncomponent App:\n  state v0 = \"start\"\n");
+    for i in 1..=40 {
+        source.push_str(&format!(
+            "  resource v{i} = item(v{}) else empty()\n",
+            i - 1
+        ));
+    }
+    source.push_str("  view:\n    text v40\n");
+    let raw = contract::compile(&source).unwrap();
+    let plan = Plan::new(&raw);
+    assert!(!needs_browser(&plan, &plan.resources[39], &BTreeSet::new()));
+}
+
+/// A visitor must not choose the address that the server asks.
+#[test]
+fn a_source_whose_server_is_an_argument_stays_with_the_browser() {
+    let source = edit(&[
+        ("component App:", "type Stock = {\n  left: number,\n}\nsource stock(server: string) -> Stock:\n  url \"{server}/stock\"\nsource price(left: number) -> Stock:\n  url \"https://shop.example/price/{left}\"\ncomponent App:"),
+        ("  action again", "  resource shelf = stock(`https://${route.params.id}.example`) when open as shape Stock else empty()\n  resource asked = price(shelf.left) when open as shape Stock else empty()\n  resource later = price(asked.left) when open as shape Stock else empty()\n  action again"),
+        ("        SaveButton()", "        text `${shelf.left} ${asked.left} ${later.left}`\n        SaveButton()"),
+    ]);
+    let page = ask(&server(&source), LIMITS, |_| Ok(json!({"title": "Lamp"})));
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    assert_eq!(
+        page.left_out,
+        ["shelf", "asked", "later"].map(str::to_owned).into()
+    );
 }
 
 #[test]
@@ -452,8 +491,9 @@ fn preparation_refuses_what_app_ts_does_not_answer_with_one_value() {
 fn preparation_refuses_a_function_that_can_return_an_iterator() {
     let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.web.stream","name":"Stream"},"packages":["local/link"]}"#;
     let live = edit(&[("render=build", "render=client")]);
-    let answer = |manifest: &str, lookup: &str| {
-        let app = format!("import {{ titles }} from \"local/link\";\n{lookup}");
+    let import = "import { titles } from \"local/link\";";
+    let answer = |manifest: &str, titles: &str, lookup: &str| {
+        let app = format!("{titles}\n{lookup}");
         let files = [
             ("app.ts", app.as_str()),
             (
@@ -473,14 +513,15 @@ fn preparation_refuses_a_function_that_can_return_an_iterator() {
 
     let one = format!("export async function lookup(id: string): Promise<{{title: string}}> {{ {each} return {{ title }}; return {{ title: id }}; }}\n");
     let owned = manifest.replacen('{', r#"{"modules":["app-sources"],"#, 1);
-    for (manifest, why) in [
-        (manifest, "only a function of app.ts"),
-        (&owned, "async iterator"),
+    let own = "async function* titles() { yield 'Lamp'; }";
+    for (manifest, titles, why) in [
+        (manifest, import, "only a function of app.ts"),
+        (&owned, own, "async iterator"),
     ] {
-        let error = answer(manifest, &many).unwrap_err();
+        let error = answer(manifest, titles, &many).unwrap_err();
         assert!(error.contains(why), "{error}");
     }
-    assert_eq!(answer(manifest, &one), Ok(()));
+    assert_eq!(answer(manifest, import, &one), Ok(()));
 }
 
 #[test]
@@ -601,16 +642,48 @@ fn documents_and_fragments_both_check_source_arguments() {
 }
 
 #[test]
+fn preparation_refusal_keeps_the_reason_in_the_server_log() {
+    let answer = |log: &mut dyn io::Write| {
+        let mut page = Answer::refused("private/file");
+        Places::default().explain(&mut page, "/details/:id", true, None, 0);
+        let page = page.logged(log);
+        assert_eq!(page.status, 500);
+        assert!(page.html.contains("This route cannot be served"));
+        assert!(!page.html.contains("private/file"));
+    };
+    let mut log = Vec::new();
+    answer(&mut log);
+    assert_eq!(
+        log,
+        b"Cannot serve /details/:id: web.static-required: private/file\n"
+    );
+
+    let (reader, mut writer) = io::pipe().unwrap();
+    drop(reader);
+    answer(&mut writer);
+}
+
+#[test]
 fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
     for (manifest, source, file) in [
         (MANIFEST, FIXTURE.to_owned(), ("app.rs", RUST)),
         (OWNED, live(), ("modules/web/index.mjs", MODULE)),
     ] {
-        let server = prepared_with(manifest, &source, &[file], &[]).unwrap();
-        let page = render_interactive(&server, "/details/7", LIMITS, no_get).unwrap();
+        let manifest = manifest.replacen('{', r#"{"lang":"fr-CA","#, 1);
+        let server = prepared_with(&manifest, &source, &[file], &[]).unwrap();
+        let target = Target {
+            url: "/details/7",
+            languages: &["ja"],
+        };
+        let page = render_interactive(&server, target, LIMITS, no_get).unwrap();
         assert_eq!(page.status, 500, "{page:?}");
+        assert!(page.html.contains("<title>500</title>"));
+        assert!(page.html.contains("Page indisponible"));
+        assert!(!page.html.contains("lookup"));
         let why = page.refusal.unwrap();
         assert_eq!(why, "Serve the published shell for lookup()");
+        let refused: Vec<_> = server.refusals().collect();
+        assert_eq!(refused, [("/details/:id", why.as_str())]);
     }
 }
 
@@ -679,8 +752,16 @@ fn app_source_active_package_names_the_read_and_route() {
     let refused = |server: &Server, url: &str, route: &str| {
         let page =
             render_public(server, url, LIMITS, no_get, |_| panic!("unexpected call")).unwrap();
-        assert!(page.html.is_empty());
+        assert_eq!(page.status, 500);
+        assert!(page.html.contains("This route cannot be served"));
+        assert!(!page.html.contains("notificationStatus"));
         let why = page.refusal.unwrap();
+        // Only the build's reason is known to hold nothing of the request.
+        let prepared = server.refusals().next().is_some();
+        let log = page.log.unwrap();
+        let place = log.split_once("app.contract:").expect("a place").1;
+        assert!(place.contains(": web.static-required"), "{log}");
+        assert_eq!(log.contains(&why), prepared, "{log}");
         let needs = format!("{route} needs notificationStatus()");
         assert!(why.starts_with(&needs) && why.contains("package"), "{why}");
     };
@@ -700,6 +781,10 @@ fn app_source_active_package_names_the_read_and_route() {
         refused(&server, url, route);
         if others {
             seven(&server);
+            // The other gate depends on the address, which only a request has.
+            let refusals: Vec<_> = server.refusals().map(|(path, _)| path).collect();
+            let expected = (route == "settings").then_some("/settings");
+            assert_eq!(refusals, Vec::from_iter(expected));
         }
     }
     let server = prepared_with(PACKAGES, PACKAGE, &[], &[]).unwrap();
@@ -713,7 +798,19 @@ fn app_source_reply_opens_a_package_read() {
     let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Eight" })));
     assert_eq!((page.status, page.refusal), (200, None));
     let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Seven" })));
-    assert!(page.html.is_empty());
+    assert!(page.html.contains("This route cannot be served"));
+    let log = page.log.unwrap();
+    let line = source.lines().position(|l| l.contains("resource status"));
+    let place = format!("app.contract:{}:", line.unwrap() + 1);
+    assert!(log.starts_with("Cannot serve /details/:id: "), "{log}");
+    assert!(
+        log.contains(&place) && log.ends_with(": web.static-required"),
+        "{log}"
+    );
+    assert!(
+        !log.contains("Seven") && !log.contains("/details/7"),
+        "{log}"
+    );
     let why = page.refusal.unwrap();
     assert!(
         why.starts_with("/details/7 needs notificationStatus()"),
@@ -917,369 +1014,8 @@ fn a_private_server_belongs_to_one_publication_and_can_only_narrow_its_sources()
     assert!(load(&[]).err().unwrap().contains("missing"));
 }
 
-#[test]
-fn request_export_refuses_a_scalar_split_and_a_cached_only_publication() {
-    let source = r#"routes nav:
-  home "/"
-  second "/second/:id" render=request
-component App:
-  state n = 0
-  action step:
-    n = n + 1
-  view:
-    column:
-      if top(nav).name == "home":
-        link "Second" href="/second/item"
-      if top(nav).name == "second":
-        link "Home" href="/"
-      button `Step ${n}` press=step
-"#;
-    let cached = FIXTURE.replace("render=request", "render=cached");
-    for (source, word) in [(source, "regions"), (cached.as_str(), "render=cached")] {
-        let app = app_of(MANIFEST, source, &[("app.ts", APP)]);
-        let site = release_at(app.path(), app.path().join("site"));
-        let result = build_public(&site, None, &[]);
-        assert_ne!(result.exit_code, 0);
-        assert!(
-            result.findings[0].message.contains(word),
-            "{:?}",
-            result.findings
-        );
-        assert!(!site.out.exists());
-    }
-}
+#[path = "request_export_tests.rs"]
+mod export;
 
-#[test]
-fn request_export_names_unsupported_features_before_publishing() {
-    let source = include_str!("../tests/request-adoption/app.contract");
-    let surface = r#"canvas surface=meter() height=80 aria-label="Meter""#;
-    let cases = [
-        (
-            "text fields with atoms",
-            json!({}),
-            r#"textarea bind=draft atoms="mention" aria-label="Draft""#,
-        ),
-        (
-            "live Markdown",
-            json!({"web_live_markdown":true}),
-            r#"text item.name markup="markdown""#,
-        ),
-        (
-            "server-driven surfaces",
-            json!({}),
-            "remote-surface:\n          text \"Slot\"",
-        ),
-        (
-            "game surfaces",
-            json!({"surfaces":{"meter":"m::Meter"}}),
-            surface,
-        ),
-        (
-            "drawing surfaces",
-            json!({"web_drawers":{"meter":{"wasm":"drawer.wasm","memory_pages":1}}}),
-            surface,
-        ),
-    ];
-    for (name, mut manifest, view) in cases {
-        manifest["app"] = json!({"id":"dev.exact.web.export","name":"Export"});
-        let source = source.replace(
-            "        SaveButton()",
-            &format!("        {view}\n        SaveButton()"),
-        );
-        let source = if name == "text fields with atoms" {
-            source.replace(
-                "component App:",
-                "atom mention prefix=\"@\"\ncomponent App:\n  state draft = \"\"",
-            )
-        } else {
-            source
-        };
-        let app = app_of(&manifest.to_string(), &source, &[]);
-        if name == "drawing surfaces" {
-            let drawer = wat::parse_str(
-                r#"(module
-                (@custom "exact.drawer.layout" "{\"version\":3,\"args\":[]}")
-                (memory (export "memory") 1 1)
-                (global (export "__heap_base") i32 (i32.const 8))
-                (func (export "draw_layout") (result i32) i32.const 1826105702)
-                (func (export "draw_run") (param i32 i32 i32) (result i32) i32.const 0))"#,
-            )
-            .unwrap();
-            std::fs::write(app.path().join("drawer.wasm"), drawer).unwrap();
-        }
-        let site = release_at(app.path(), app.path().join("site"));
-        let recording = crate::build_record::Recording {
-            toolchain: "test",
-            previous: None,
-            app_source_maps: false,
-            surfaces: Some(|_, _, _, _| crate::SurfaceModule {
-                files: Ok([("surface.wasm".into(), b"compiled".to_vec())].into()),
-                sources: Vec::new(),
-            }),
-        };
-        let result = build_public(&site, Some(&recording), &[]);
-        assert_ne!(result.exit_code, 0, "{name}");
-        assert_eq!(
-            result.findings[0].message,
-            format!("--request-server cannot export {name}")
-        );
-        assert!(!site.out.exists());
-        assert!(app.path().read_dir().unwrap().all(|entry| {
-            !entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("exact-request-")
-        }));
-    }
-}
-
-#[test]
-fn request_export_refuses_event_streams_without_markdown() {
-    // A router that replaces the page refuses streams before export sees them.
-    let source = r#"routes nav:
-  stock "/" render=build
-source updates() -> number:
-  url "https://shop.example/updates"
-component App:
-  state count = 0
-  resource shelf = updates()
-  action record:
-    count = shelf
-  view:
-    text count.toString()
-"#;
-    let manifest = json!({
-        "app":{"id":"dev.exact.web.export","name":"Export"},
-        "event_streams":{"shelf":{"on_event":"record"}}
-    });
-    let app = app_of(&manifest.to_string(), source, &[]);
-    let parent = tempfile::tempdir().unwrap();
-    let site = release_at(app.path(), parent.path().join("dist"));
-    let result = build_public(&site, None, &[]);
-    assert_ne!(result.exit_code, 0);
-    assert_eq!(
-        result.findings[0].message,
-        "--request-server cannot export event streams"
-    );
-    assert_eq!(parent.path().read_dir().unwrap().count(), 0);
-}
-
-#[cfg(unix)]
-#[test]
-fn request_export_refuses_non_utf8_paths_before_publishing() {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-    let app = app_of(MANIFEST, FIXTURE, &[("app.ts", APP)]);
-    let temp = tempfile::tempdir().unwrap();
-    let invalid = temp.path().join(OsStr::from_bytes(b"build-\xff"));
-    for site in [
-        release_at(app.path(), invalid.join("dist")),
-        release_at(app.path(), invalid.clone()),
-        release_at(&invalid, temp.path().join("dist")),
-    ] {
-        let result = build_public(&site, None, &["lookup"]);
-        assert_ne!(result.exit_code, 0);
-        assert_eq!(result.findings[0].id, "web.usage");
-        assert!(
-            result.findings[0].message.contains("UTF-8"),
-            "{:?}",
-            result.findings
-        );
-        assert_eq!(temp.path().read_dir().unwrap().count(), 0);
-    }
-}
-
-#[cfg(unix)]
-#[test]
-fn request_export_rollback_leaves_a_completed_sibling_loadable() {
-    use sha2::{Digest, Sha256};
-    let app = app_of(MANIFEST, FIXTURE, &[("app.ts", APP)]);
-    let parent = tempfile::tempdir().unwrap();
-    let site = |name: &str| release_at(app.path(), parent.path().join(name));
-    let first = site("blocked");
-    let second = site("dist");
-    std::os::unix::fs::symlink("absent", &first.out).unwrap();
-
-    // Pause the first build after staging its private file, before the directory rename.
-    let mut census = Census::default();
-    census.offline = true;
-    census.prepare_requests = Some(Preparation::for_export(&["lookup"]));
-    let prepared = crate::prepare_recorded(&first, &mut census).unwrap();
-    let digests = prepared
-        .files
-        .iter()
-        .map(|(name, data)| (name.clone(), format!("{:x}", Sha256::digest(data))))
-        .collect();
-    let archive = prepared
-        .server
-        .unwrap()
-        .archive(&census, &prepared.plan)
-        .unwrap();
-    let pending = archive.stage(parent.path(), &digests).unwrap();
-    let built = build_public(&second, None, &["lookup"]);
-    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    let error = output::publish_with_measure(&first.out, prepared.files, crate::Measure::RawOnly)
-        .err()
-        .unwrap();
-    assert!(
-        error.message.contains("publish staging directory"),
-        "{error:?}"
-    );
-    drop(pending);
-
-    let private = &built.result["request_server"];
-    let file = Path::new(private["path"].as_str().unwrap());
-    let pin = private["sha256"].as_str().unwrap();
-    seven(&load_public(&second.out, file, pin, &["lookup"]).unwrap());
-    assert_eq!(parent.path().read_dir().unwrap().count(), 3);
-}
-
-#[cfg(unix)]
-#[test]
-fn request_export_removes_only_its_own_private_file_on_failure() {
-    use std::{
-        fs,
-        os::unix::fs::{symlink, PermissionsExt},
-    };
-    let app = app_of(MANIFEST, FIXTURE, &[("app.ts", APP)]);
-    let temp = tempfile::tempdir().unwrap();
-    let publish = |out| {
-        build_public(
-            &release_at(app.path(), temp.path().join(out)),
-            None,
-            &["lookup"],
-        )
-    };
-    // The destination appears absent until rename tries to replace a link with a directory.
-    symlink("absent", temp.path().join("blocked")).unwrap();
-    let failed = || {
-        let result = publish("blocked");
-        assert_ne!(result.exit_code, 0);
-        assert!(
-            result.findings[0]
-                .message
-                .contains("publish staging directory"),
-            "{:?}",
-            result.findings
-        );
-    };
-    failed();
-    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
-
-    let built = publish("dist");
-    let private = Path::new(built.result["request_server"]["path"].as_str().unwrap());
-    let bytes = fs::read(private).unwrap();
-    failed();
-    assert_eq!(fs::read(private).unwrap(), bytes);
-    fs::set_permissions(private, fs::Permissions::from_mode(0o644)).unwrap();
-    let again = publish("second");
-    assert_eq!(again.exit_code, 0, "{:?}", again.findings);
-    let other = Path::new(again.result["request_server"]["path"].as_str().unwrap());
-    assert_ne!(other, private);
-    assert_eq!(
-        again.result["request_server"]["sha256"],
-        built.result["request_server"]["sha256"]
-    );
-    assert_eq!(fs::read(other).unwrap(), bytes);
-    assert_eq!(
-        fs::metadata(other).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-}
-
-#[test]
-fn request_export_restores_the_file_picker_and_managed_frame_display() {
-    let picker = format!("{APP}\nexport function pickFiles(files: File[]) {{ return []; }}");
-    let frames = MANIFEST.replacen(
-        '{',
-        r#"{"web_previews":{"origin":"https://preview.example"},"#,
-        1,
-    );
-    let frame = edit(&[
-        (
-            "  derive route",
-            "  state url = \"https://preview.example/view\"\n  derive route",
-        ),
-        (
-            "        SaveButton()",
-            r#"        SaveButton()
-        iframe src=url sandbox="" frame-sizing="content-height" display="block" max-height=240"#,
-        ),
-    ]);
-    let file = edit(&[(
-        "        SaveButton()",
-        r#"        input type="file" aria-label="Import""#,
-    )]);
-    for (manifest, source, ts) in [
-        (OWNED, file, picker.as_str()),
-        (frames.as_str(), frame, APP),
-    ] {
-        let app = app_of(manifest, &source, &[("app.ts", ts)]);
-        check_answered_markup(app.path());
-    }
-}
-
-#[test]
-fn request_export_keeps_the_published_element_and_its_styles() {
-    let cases = [
-        (
-            "media players",
-            json!({}),
-            r#"video src="/movie.mp4" aria-label="Movie""#,
-        ),
-        (
-            "module views",
-            json!({"modules":["map-view"]}),
-            "map-view width=200 height=120",
-        ),
-        (
-            "pointer",
-            json!({}),
-            r#"text "Touch" padding=(device.pointer == "coarse" ? 20 : 10)"#,
-        ),
-        (
-            "size",
-            json!({}),
-            r#"text "Size" padding=(device.width >= 840 ? 20 : 10)"#,
-        ),
-    ];
-    for (name, mut manifest, view) in cases {
-        manifest["app"] = json!({"id":"dev.exact.web.export","name":"Export"});
-        let mut source = FIXTURE.replace(
-            "        SaveButton()",
-            &format!("        {view}\n        SaveButton()"),
-        );
-        let mut files = vec![("app.ts", APP)];
-        match name {
-            "module views" => files.push(("modules/web/index.js", r#"
-                export const abi = 1;
-                export const roster = {'map-view': {}};
-                export function create() {}
-                export function setProps() {}
-                export function destroy() {}
-            "#)),
-            "pointer" | "size" => source = source.replace(
-                "component App:",
-                "type Device = { pointer: string, width: number }\ncomponent App:\n  resource device = exactViewport() as shape Device",
-            ),
-            _ => {}
-        }
-        let app = app_of(&manifest.to_string(), &source, &files);
-        check_answered_markup(app.path());
-    }
-}
-
-fn check_answered_markup(app: &Path) {
-    let site = release_at(app, app.join("dist"));
-    let resolve = |s: &Server| ask(s, LIMITS, |_| Ok(json!({"title":"Seven"})));
-    let expected = resolve(&prepare_public(app, &["lookup"]).unwrap());
-    assert_eq!(expected.status, 200, "{:?}", expected.refusal);
-    let built = build_public(&site, None, &["lookup"]);
-    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    let private = &built.result["request_server"];
-    let file = Path::new(private["path"].as_str().unwrap());
-    let pin = private["sha256"].as_str().unwrap();
-    let answer = resolve(&load_public(&site.out, file, pin, &["lookup"]).unwrap());
-    assert_eq!(answer.status, 200, "{:?}", answer.refusal);
-    assert_eq!(answer.html, expected.html);
-}
+#[path = "request_properties_tests.rs"]
+mod properties;

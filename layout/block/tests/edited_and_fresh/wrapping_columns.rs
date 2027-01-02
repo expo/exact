@@ -1019,3 +1019,128 @@ fn a_row_that_stretches_a_column_breaks_a_wrapping_column_in_it() {
     let widths = [180., 320.].map(|width| Edit::Style(0, row(width)));
     assert_fresh(node(row(320.), vec![item]), &widths);
 }
+
+/// A maximum height around gives the middle column a height, but no definite one. That shrinks the
+/// wrapping column, which then breaks and is as wide as its lines.
+#[test]
+fn a_height_that_is_not_definite_breaks_a_column_that_it_shrinks() {
+    let limited = |max| BoxStyle {
+        max_size: [LengthValue::Auto, px(max)],
+        ..column()
+    };
+    let wraps = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        align_self: AlignSelf::FlexStart,
+        min_size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        ..column()
+    };
+    let page = |max, middle, items| {
+        let inside = node(middle, vec![node(wraps.clone(), items)]);
+        node(
+            style(Display::Block),
+            vec![node(limited(max), vec![inside])],
+        )
+    };
+    let low = BoxStyle {
+        min_size: [LengthValue::Auto, px(0.)],
+        ..column()
+    };
+    let none = BoxStyle {
+        size: [LengthValue::Auto, px(0.)],
+        flex_basis: LengthValue::Percent(0.),
+        ..column()
+    };
+    let pages = [
+        page(30., low, vec![rigid(55., 20.), rigid(40., 20.)]),
+        page(0., none, vec![rigid(40., 0.), rigid(55., 20.)]),
+    ];
+    for page in pages {
+        assert_fresh(page.clone(), &[Edit::Window(300)]);
+        let width = turns(&in_width(320), &page, &[], Lay::Fresh).0[0][3]
+            .2
+            .width;
+        assert_eq!(width, units(95));
+    }
+}
+
+/// The rows of a grid at its maximum height shrink around a wrapping column only if that holds a
+/// box, which can be positioned. Chromium's heights; Firefox's are the same around an empty one.
+#[test]
+fn an_empty_wrapping_column_shrinks_no_row() {
+    let mut wrapping = column();
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Auto; 2];
+    grid.max_size[1] = px(6.);
+    let mut clips = style(Display::Block);
+    clips.overflow = [Overflow::Hidden; 2];
+    let mut positioned = style(Display::Block);
+    positioned.position = Position::Absolute;
+    let high = node(sized(px(5.), px(20.)), vec![]);
+    for nested in [false, true] {
+        let page = |inside: &[BoxStyle]| {
+            let inside = inside.iter().map(|s| node(s.clone(), vec![])).collect();
+            let mut item = node(wrapping.clone(), inside);
+            if nested {
+                item = node(flex(FlexDirection::Row), vec![item]);
+            }
+            let beside = node(clips.clone(), vec![high.clone()]);
+            node(
+                style(Display::Block),
+                vec![node(grid.clone(), vec![beside, item])],
+            )
+        };
+        // The boxes are the page, the grid, the one beside, its content, the item.
+        let at = 4 + usize::from(nested);
+        let height = |inside: &[BoxStyle], edits: &[Edit]| {
+            let after = turns(&in_width(320), &page(inside), edits, Lay::Edited).0;
+            after.last().unwrap()[2].2.height
+        };
+        for shown in [style(Display::Block), positioned.clone()] {
+            assert_eq!(height(&[], &[]), units(20));
+            assert_eq!(height(&[style(Display::None)], &[]), units(20));
+            assert_eq!(height(core::slice::from_ref(&shown), &[]), units(6));
+            let (add, remove) = (Edit::Add(at, shown.clone()), Edit::Remove(at + 1));
+            assert_fresh(page(&[]), &[add, remove]);
+            let turns = [style(Display::None), shown.clone()].map(|s| Edit::Style(at + 1, s));
+            assert_fresh(page(&[shown.clone()]), &turns);
+            let moves = [Edit::Move(at + 1, 0, 0), Edit::Move(at + 1, at, 0)];
+            assert_fresh(page(&[shown.clone()]), &moves);
+            let hidden = page(&[style(Display::None), shown]);
+            let turns =
+                [style(Display::None), style(Display::Block)].map(|s| Edit::Style(at + 2, s));
+            assert_fresh(hidden, &turns);
+        }
+    }
+}
+
+/// The column is as wide as the image at its written height. The image shrinks to the height of its
+/// source and stretches over its share of the width. The sizes are Chromium's.
+#[test]
+fn an_image_in_a_column_that_wraps_is_measured_at_the_height_of_the_column() {
+    for height in [100, 60] {
+        let mut list = flex(FlexDirection::Column);
+        list.flex_wrap = FlexWrap::Wrap;
+        list.size = [
+            LengthValue::Keyword(SizeKeyword::FitContent),
+            px(height as f32),
+        ];
+        let mut image = sized(LengthValue::Auto, px(200.));
+        image.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        let image = Node(image, images::loaded(40, 10), vec![]);
+        let texts = [2, 3].map(|n| text(style(Display::Block), n));
+        let list = node(list, std::iter::once(image).chain(texts).collect());
+        let tree = block(vec![list]);
+        let (boxes, _) = turns(&in_width(4000), &tree, &[], Lay::Fresh);
+        let size = |at: usize| boxes[0][at].2;
+        let pixels = |width, height| LayoutSize {
+            width: LayoutUnit::from_raw(64 * width),
+            height: LayoutUnit::from_raw(64 * height),
+        };
+        assert_eq!(size(2), pixels(600, 100), "{height}");
+        assert_eq!(size(1), pixels(920, height), "{height}");
+        assert_fresh(tree, &[Edit::Text(3, 6), Edit::Text(4, 1)]);
+    }
+}

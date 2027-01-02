@@ -222,7 +222,7 @@ pub(crate) fn live_select_role(
     implicit: &str,
     scope: &crate::expr::Scope,
 ) -> Result<String, String> {
-    let mut scope = scope.clone();
+    let mut scope = scope.clone().typed_choices();
     scope.finite_items = true;
     let (role, _) = crate::expr::finite(plan, code, &scope, &mut |v| match v.as_str() {
         Some(role) if role == implicit => Ok("null".into()),
@@ -498,11 +498,15 @@ pub(crate) fn unread_control(plan: &crate::plan::Plan, site: usize, node: &Nodes
 
 pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
     plan.view_nodes().any(|(site, n)| {
+        let names = crate::grouped::part(plan, site).label == Some(("id", site));
+        if names && crate::grouped::by_call(plan, site) {
+            return true;
+        }
         plan.repeated(n.arm)
             && (matches!(
                 super::props::literal(plan, site, PropId::AlertPart).as_deref(),
                 Some("title" | "message")
-            ) || crate::grouped::part(plan, site).label == Some(("id", site))
+            ) || names
                 || super::props::has_prop(plan, site, PropId::Id)
                     && super::props::idref::repeated_id(plan, site).is_some())
     })
@@ -841,7 +845,7 @@ pub(crate) fn plan_element_in(
             if super::props::artwork::dynamic(plan, node) {
                 return Ok(("img".into(), HTML));
             }
-            let symbol = |source: &str| super::props::artwork::is_symbol(plan, source);
+            let symbol = |source: &str| super::props::artwork::is_symbol(plan, node, source);
             if let Some(value) = source {
                 if symbol(&value) {
                     return Ok(("svg".into(), SVG));
@@ -888,9 +892,7 @@ pub(crate) fn plan_element_in(
     {
         return Err(FILE_INPUT.into());
     }
-    if kind == NodeType::Image
-        && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
-    {
+    if super::props::artwork::tinted(plan, node) {
         return Err(super::props::RASTER_TINT.into());
     }
     if crate::media::jumps(plan, node) {

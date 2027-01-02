@@ -54,7 +54,36 @@ pub(crate) fn surface_paint(
     Ok(())
 }
 
+fn bar_actions() -> String {
+    use exact_kernel_style::{gradient::color_css, style::roles, ColorValue};
+    let ink = |name| {
+        let mut css = String::new();
+        color_css(&mut css, ColorValue::Role(roles::role(name).unwrap()));
+        css
+    };
+    let accent = ink("AccentColor");
+    let secondary = ink("-exact-secondary-label");
+    let key = contract_lower::dataset::BAR_ACTION_KEY;
+    let symbol = contract_lower::dataset::BAR_ACTION_SYMBOL;
+    let action = format!("[data-{key}]");
+    format!(
+        ":where({action}){{appearance:none;border:0;background:transparent;padding:0 8px;min-height:36px;min-width:36px;font:inherit;font-weight:400;color:{accent};cursor:pointer;align-items:center;justify-content:center}}\
+         :where([data-{key}=confirm]){{font-weight:600}}\
+         :where([data-{key}=close],[data-{key}={symbol}]){{color:{secondary}}}\
+         :where([data-{key}={symbol}]){{font-size:1.5em}}\
+         @media(pointer:coarse){{:where({action}){{min-height:44px;min-width:44px}}}}\
+         :where({action}:focus-visible){{outline:2px solid currentColor;outline-offset:-2px}}\
+         @media(hover:hover){{:where({action}:enabled:hover){{background-color:color-mix(in srgb,currentColor 8%,transparent)}}}}\
+         :where({action}:enabled:active){{background-color:color-mix(in srgb,currentColor 16%,transparent)}}\
+         :where({action}:disabled){{cursor:default}}"
+    )
+}
+
 pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), String> {
+    if name.strip_prefix("data-") == Some(contract_lower::dataset::BAR_ACTION_KEY) {
+        plan.facts.part_rules.borrow_mut().insert(bar_actions());
+        return Ok(());
+    }
     let Some(&(part, _, property)) = contract_lower::dataset::PAINT_PARTS
         .iter()
         .find(|&&(_, key, _)| name.strip_prefix("data-") == Some(key))
@@ -273,7 +302,7 @@ pub(super) fn live_material(
     };
     let name = match crate::bindings::fixed_value(plan, code) {
         Some(value) => print(&value)?,
-        None => crate::expr::finite(plan, code, scope, &mut print)?.0,
+        None => crate::expr::finite(plan, code, &scope.clone().typed_choices(), &mut print)?.0,
     };
     // Live attributes must clear the previous material when its branch stops matching.
     Ok(if paints {
@@ -337,9 +366,43 @@ pub(crate) fn install_rules(plan: &Plan) -> String {
     })
 }
 
+/// Whether the menu layer draws this button: each place that draws it is directly in a menu or
+/// its section.
+pub(crate) fn menu_row(plan: &Plan, site: usize) -> bool {
+    let row = plan.node(exact_plan::NodesId(site as u32));
+    row_places(plan, &row, true)
+}
+
+fn row_places(plan: &Plan, node: &exact_plan::NodesRow, sections: bool) -> bool {
+    let places = crate::native_caption::around(plan, node);
+    !places.is_empty()
+        && places.into_iter().all(|place| {
+            let Some(id) = place else {
+                return false;
+            };
+            let at = id as usize;
+            let role = super::direct(plan, at, PropId::AccessibilityRole);
+            if super::has_prop(plan, at, PropId::Popover) {
+                role == Some("menu")
+            } else {
+                sections
+                    && role == Some("group")
+                    && row_places(plan, &plan.node(exact_plan::NodesId(id)), false)
+            }
+        })
+}
+
+/// Whether the page's sheet draws this button as an action of its header.
+pub(crate) fn bar_action(plan: &Plan, site: usize) -> bool {
+    crate::expr::dataset::has_key(plan, site, contract_lower::dataset::BAR_ACTION_KEY) == Ok(true)
+}
+
 /// A pressable drops its browser look. Its own property keeps an outer material's tint out.
 pub(crate) fn pressable_reset(plan: &Plan, site: usize) -> String {
     use crate::projection::{props, RESET};
+    if bar_action(plan, site) {
+        return String::new();
+    }
     let id = exact_kernel_style::PropId::BackgroundMaterial;
     let unpainted = props::binding(plan, site, id).is_none_or(|row| {
         let fixed = crate::bindings::fixed_value(plan, row.expr);
@@ -347,6 +410,9 @@ pub(crate) fn pressable_reset(plan: &Plan, site: usize) -> String {
             || props::literal(plan, site, id).as_deref() == Some("none")
     });
     if unpainted {
+        if menu_row(plan, site) {
+            return String::new();
+        }
         return RESET.into();
     }
     let tint = "--exact-tint:initial;background:var(--exact-tint,none)";

@@ -6,10 +6,10 @@
 use super::*;
 use crate::cx::CompileCx;
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
-use contract_syntax::{progress, ModuleKind};
+use contract_syntax::{progress, ModuleKind, Span};
 use exact_module_schema::local::{bind_provider, clipboard};
 use exact_plan::collection::{Admission, CollectionPlan, SERVED_PAGED_DIGEST};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub(crate) mod costs;
@@ -19,8 +19,8 @@ mod selected;
 pub(crate) use host_checks::word;
 use host_checks::{alternates, multiple_selects, selection_actions, serving_origin, sidebar_tabs};
 use loaded::compile_loaded_once;
-use selected::{compile_loaded_lowered_with_holes, declare_inferred_types};
-pub(crate) use selected::{infer_selected_types, CheckedSelection};
+use selected::declare_inferred_types;
+pub(crate) use selected::{compile_loaded_lowered, infer_selected_types, CheckedSelection};
 
 type FinalizeAccount<'a> = dyn FnMut(&mut Plan) -> Result<(), contract_lower::LowerError> + 'a;
 
@@ -163,7 +163,7 @@ fn compile_path_lowered(
     // what parsed, and the refusals lead what they report (`Refused::join`).
     let mut refused = sources::Refused::default();
     let (loaded, mut sources) =
-        sources::load_partial_with_sources(cx, path, src, &app_root, &mut refused);
+        sources::load_partial_with_sources(cx, path, src, &app_root, &mut refused, None);
     if let PathMode::Check(checked) = &mut mode {
         if let Some(edits) = &mut cx.signatures {
             edits.capture(&sources);
@@ -189,17 +189,30 @@ fn compile_path_lowered(
             PathMode::Check(checked) => (ComponentTier::Frames, true, Some(&mut checked.holes)),
         };
         let host = cx.page_target.clone();
+        if checking
+            && host.as_deref() == Some("web")
+            && (file.collections().len() > 1
+                || file
+                    .collections()
+                    .iter()
+                    .all(|d| d.partition.is_none() && d.served.is_none()))
+        {
+            select_browser_collections(&mut file, &mut sources);
+        }
         sources.allow_web_options = checking || cx.authored_test && host.as_deref() == Some("web");
         let target = (capture, surfaces, profile, checking, tier, host.as_deref());
-        compile_loaded_lowered_with_holes(
+        compile_loaded_lowered(
             cx,
             path,
             &app_root,
             file,
             sources,
             target,
-            warned,
-            holes,
+            Outputs {
+                warned,
+                holes,
+                whole: None,
+            },
             &mut refused,
         )
     });
@@ -209,6 +222,13 @@ fn compile_path_lowered(
         warned.extend(own);
     }
     refused.join(compiled)
+}
+
+fn select_browser_collections(file: &mut File, sources: &mut sources::Sources) {
+    file.select_browser_collections();
+    if let Some(selected) = sources.selected.as_deref_mut() {
+        selected.select_browser_collections();
+    }
 }
 
 /// Compile an admitted publication using the same loader as the build CLI.
@@ -300,6 +320,10 @@ pub(crate) fn compile_publication_in(
             );
         }
         sources.allow_web_options = target == Some("web");
+        let browser = !port && sources.allow_web_options && !file.collections().is_empty();
+        if browser {
+            select_browser_collections(&mut file, &mut sources);
+        }
         // All shipping targets (`CoreEngine` on Apple/Android/Desktop and `exact-static-web`)
         // execute Format-6 `FRAMES_FORMAT_DIGEST` framed components natively (`LLP 1243.002` D2/D3).
         // Collection-port builds still keep components inline inside `CollectionPlan` (via
@@ -310,7 +334,7 @@ pub(crate) fn compile_publication_in(
             capture,
             true,
             contract_lower::Profile::Web,
-            port,
+            port || browser,
             tier,
             target,
         );
@@ -322,7 +346,10 @@ pub(crate) fn compile_publication_in(
             file,
             sources,
             options,
-            collect,
+            Outputs {
+                warned: collect,
+                ..Default::default()
+            },
             &mut refused,
         );
         cx.publishing = false;
@@ -364,7 +391,10 @@ pub(crate) fn compile_loaded(
         file,
         sources,
         target,
-        warned,
+        Outputs {
+            warned,
+            ..Default::default()
+        },
         &mut refused,
     )
     .map(ordinary);
@@ -400,7 +430,7 @@ pub(crate) fn compile_loaded_plan(
         file,
         sources,
         options,
-        None,
+        Outputs::default(),
         &mut refused,
     )
     .map(|(lowered, _)| match lowered {
@@ -420,21 +450,15 @@ type Target<'a> = (
     Option<&'a str>,
 );
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compile_loaded_lowered(
-    cx: &mut CompileCx<'_>,
-    path: &Path,
-    app_root: &Path,
-    file: File,
-    sources: sources::Sources,
-    target: Target<'_>,
-    warned: Option<&mut Vec<CompileError>>,
-    refused: &mut sources::Refused,
-) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
-    compile_loaded_lowered_with_holes(
-        cx, path, app_root, file, sources, target, warned, None, refused,
-    )
+/// Read the whole program before the compiler drops its plan on the way to the target.
+#[derive(Default)]
+pub(crate) struct Outputs<'a, 'b> {
+    pub(crate) warned: Option<&'a mut Vec<CompileError>>,
+    pub(crate) holes: Option<&'a mut TypedHoles>,
+    pub(crate) whole: Option<WholePlan<'b>>,
 }
+
+pub(crate) type WholePlan<'a> = &'a mut dyn FnMut(&Plan, &SourceMap);
 
 /// The plan of a compile whose target has no collection port: such a compile refuses a
 /// collection before lowering.
@@ -498,7 +522,7 @@ pub(crate) fn compile_file_lowered<'a>(
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
-    compile_file_lowered_with_holes(
+    let mut result = compile_file_lowered_with_holes(
         &mut cx,
         file,
         assets,
@@ -510,7 +534,13 @@ pub(crate) fn compile_file_lowered<'a>(
         (None, false),
         BTreeMap::new(),
         None,
-    )
+    );
+    // A file with a path gets these where its errors are resolved.
+    if let Err(all) = &mut result {
+        let lines = crate::store_lines::StoreLines::of(file);
+        all.iter_mut().for_each(|e| lines.add_to(e));
+    }
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -572,24 +602,29 @@ fn compile_file_lowered_with_holes<'a>(
             ))
         };
         // The design server keeps what one compile checked for the next, so its calls are apart.
-        let shares = (!designs).then(|| once(shared));
-        let result =
-            shares.filter(|result| shared.excess().is_some() || !needs_calls_apart(result));
-        let result = result.unwrap_or_else(|| {
-            let mut apart = shared.clone();
-            apart.names.vnext_mut().expand_all_calls = true;
-            once(&apart)
-        });
+        let mut apart = std::borrow::Cow::Borrowed(shared);
+        if designs {
+            apart.to_mut().names.vnext_mut().expand_all_calls = true;
+        }
+        let mut result = loop {
+            let result = once(&apart);
+            let at = needs_calls_apart(&result).filter(|_| shared.excess().is_none());
+            let Some(at) = at else {
+                break result;
+            };
+            contract_syntax::inline::keep_calls_apart(apart.to_mut(), at);
+        };
         if let Some(excess) = shared.excess() {
             return Err(vec![crate::budget::refusal(excess)]);
         }
         // No errors means that the build stopped where the design server asked.
-        match *result {
-            Err(all) if !all.is_empty() => Err(all),
-            done => Ok(done),
+        match result.as_mut() {
+            Err(all) if !all.is_empty() => Err(std::mem::take(all)),
+            _ => Ok(result),
         }
     };
-    or_keyed(file, compile).map_err(|all| crate::design_faults::first(file, all))?
+    let result = or_keyed(file, compile).map_err(|all| crate::design_faults::first(file, all))?;
+    *result
 }
 
 fn has_keyed_call(file: &File) -> bool {
@@ -619,19 +654,14 @@ pub(crate) fn or_keyed<T>(
     contract_syntax::inline::or_shared(file, compile)
 }
 
-/// The refusal of a compile whose findings need each call expanded for the checks. It leaves no
-/// warning, and is never shown.
+/// The refusal of a compile whose findings need calls expanded apart for the checks, with the
+/// spans at which these differ. It leaves no warning, and is never shown.
 const CALLS_APART: &str = "check-calls-apart";
 
-fn needs_calls_apart<T>(result: &Result<T, Vec<CompileError>>) -> bool {
-    (result.as_ref().err().into_iter().flatten()).any(|e| e.id == CALLS_APART)
-}
-
-/// Whether `error` could be needed at other calls than the one it is at.
-fn stands_in(shared: &contract_syntax::inline::Shared, error: &CompileError) -> bool {
-    let related = error.related.iter().map(|r| (r.span, &*r.note));
-    (related.chain([(error.span, &*error.message)]))
-        .any(|(span, text)| shared.stands_in(span, text))
+fn needs_calls_apart<T>(result: &Result<T, Vec<CompileError>>) -> Option<BTreeSet<Span>> {
+    let errors = result.as_ref().err()?;
+    let apart = errors.iter().find(|e| e.id == CALLS_APART)?;
+    Some(apart.related.iter().map(|r| r.span).collect())
 }
 
 /// One compile of `file`, which is `authored` with the calls shared that it says.
@@ -684,7 +714,8 @@ fn compile_file_as_shared<'a>(
         && !verification
         && holes_out.is_none()
         && !port
-        && warned.is_none()
+        && (warned.is_none()
+            || spaced_views && capture == CaptureSites::Publication { omissions: true })
         && cx.retention.is_none())
     .then(|| crate::cache::LoweredKey {
         strings: held.clone(),
@@ -697,6 +728,7 @@ fn compile_file_as_shared<'a>(
         web_target,
         web_mounted_references,
         spaced_views,
+        warnings: warned.is_some(),
         declared_views: declared_views.clone(),
     });
     if let Some(key) = &cache_key {
@@ -705,6 +737,15 @@ fn compile_file_as_shared<'a>(
             .as_deref_mut()
             .and_then(|c| c.reuse_lowered(authored, key))
         {
+            if let Some(warned) = warned {
+                if progress::asked() {
+                    progress::write(&format!(
+                        r#""boundary":"web_lower","reused_plan":1,"warnings":{}"#,
+                        last.warnings.len()
+                    ));
+                }
+                warned.extend_from_slice(&last.warnings);
+            }
             let (plan, sites) = (last.plan.clone(), last.sites.clone());
             if let Some(paths) = &mut cx.observed_paths {
                 paths.extend(last.icon_paths.iter().cloned());
@@ -801,6 +842,7 @@ fn compile_file_as_shared<'a>(
     let mut lower_options = LowerOptions {
         shortcut_platform: platform,
         named_host,
+        every_arm: cx.selected.is_some(),
         hostless: cx.hostless,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
@@ -822,6 +864,10 @@ fn compile_file_as_shared<'a>(
     let shared = checked.expanded.shared_calls().clone();
     let result = match analysis {
         Ok(_) => {
+            let schedules = contract_lower::declared_schedules(file);
+            if !schedules.is_empty() {
+                return Err(each(schedules));
+            }
             let phase = progress::phase("evaluate", || []);
             vnext::eval_asserts(&checked)?;
             crate::assert_scenarios::eval_scenarios(&checked)?;
@@ -901,18 +947,28 @@ fn compile_file_as_shared<'a>(
             Err(with_lint(symbols::authored_action_hints(file, all)))
         }
     };
-    if (result.as_ref().err().into_iter().flatten()).any(|e| stands_in(&shared, e))
-        || lower_warnings
-            .iter()
-            .any(|e| shared.stands_in(e.span, &e.message))
-    {
-        let message = "Each call is checked apart.".into();
-        return Err(vec![contract_lower::LowerError {
+    // Each of these could be needed at other calls than the one it is at.
+    let shared = captured.shared.take().unwrap_or(shared);
+    let errors = result.as_ref().err().into_iter().flatten();
+    let errors = errors.flat_map(|e| {
+        let related = e.related.iter().map(|r| (r.span, &*r.note));
+        related.chain([(e.span, &*e.message)])
+    });
+    let warnings = lower_warnings.iter().map(|e| (e.span, &*e.message));
+    let at = shared.apart(errors.chain(warnings), result.is_err());
+    if !at.is_empty() {
+        let mut error = CompileError::from(contract_lower::LowerError {
             id: CALLS_APART,
-            message,
+            message: "These calls are checked apart.".into(),
             span: file.components[0].span,
-        }
-        .into()]);
+        });
+        let call = |span| RelatedLocation {
+            span,
+            file: None,
+            note: String::new(),
+        };
+        error.related = at.into_iter().map(call).collect();
+        return Err(vec![error]);
     }
     let calls = std::mem::take(&mut captured.unnamed_calls);
     let included = |mut error: CompileError| {
@@ -930,23 +986,33 @@ fn compile_file_as_shared<'a>(
         error
     };
     let result = result.map_err(|errors| errors.into_iter().map(included).collect());
-    if let Some(warned) = warned {
-        warned.extend(
-            lower_warnings
-                .into_iter()
-                .map(|e| included(CompileError::warning(e))),
-        );
-    }
+    let warnings = lower_warnings
+        .into_iter()
+        .map(|e| included(CompileError::warning(e)));
+    let warnings = match warned {
+        Some(out) => {
+            let start = out.len();
+            out.extend(warnings);
+            &out[start..]
+        }
+        None => &[][..],
+    };
     if let (Some(key), Ok((LoweredPlan::Ordinary(plan), sites))) = (cache_key, &result) {
         if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), captured.reads.take()) {
-            cache.lowered = Some(Arc::new(crate::cache::Lowered {
-                file: authored.clone(),
-                key,
-                reads,
-                plan: plan.clone(),
-                sites: sites.clone(),
-                icon_paths: captured.icon_paths.clone(),
-            }));
+            // Do not copy a large plan just to discard it at publication.
+            let full = sites.as_ref().and_then(|s| s.unpruned.as_ref());
+            let nodes = plan.nodes.len() + full.map_or(0, |p| p.0.nodes.len());
+            cache.lowered = (!key.warnings || nodes <= crate::cache::WEB_VIEW_LIMIT).then(|| {
+                Arc::new(crate::cache::Lowered {
+                    file: authored.clone(),
+                    key,
+                    reads,
+                    plan: plan.clone(),
+                    sites: sites.clone(),
+                    icon_paths: captured.icon_paths.clone(),
+                    warnings: warnings.to_vec(),
+                })
+            });
         }
     }
     if let Some(paths) = &mut cx.observed_paths {

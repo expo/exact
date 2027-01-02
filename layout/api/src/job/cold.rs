@@ -170,6 +170,8 @@ pub(crate) struct ColdObsSink {
     pub(crate) any_measured: bool,
     /// Whether the pass left a box to the general solver, which recorded at once.
     pub(crate) hands_over: bool,
+    /// Whether the pass had records when it last did.
+    pub(crate) handed_after: bool,
     pub(crate) pass_serial: u64,
     pub(crate) last_serial: u64,
     pub(crate) drained_questions: u32,
@@ -177,7 +179,7 @@ pub(crate) struct ColdObsSink {
     pub(crate) drained_leaf_questions: u32,
     /// The runs that ended, by which a pass checks its records.
     #[cfg(debug_assertions)]
-    ended: Vec<u64>,
+    pub(super) ended: Vec<u64>,
 }
 
 impl ColdObsSink {
@@ -191,9 +193,9 @@ impl ColdObsSink {
         self.hands_over = false;
         self.pass_serial = pass_serial;
         self.last_serial = 0;
-        // The numbers after `pass_serial` are given again.
+        // The check accepts earlier runs by serial. This pass can reuse later numbers.
         #[cfg(debug_assertions)]
-        self.ended.retain(|&run| run <= pass_serial);
+        self.ended.clear();
     }
 
     #[inline]
@@ -684,10 +686,15 @@ impl<'a> ColdContext<'a> {
             && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
     }
 
-    /// Whether the rows of `node` are saved, for the general solver to go on from.
+    /// Whether the general solver can go on from the rows that `node` saved, in `space`, and has
+    /// enough of them for that to be cheaper.
     #[inline]
-    pub fn has_rows(&self, node: NodeKey) -> bool {
-        self.state.bookmarks.get(&node).is_some()
+    pub fn has_rows(
+        &self,
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> bool {
+        info.children.len() >= crate::incremental::RESUMED && self.state.has_rows(node, space)
     }
 
     /// Whether `fragment`, which `prev` placed for `node`, holds a layout that a boundary has
@@ -1426,4 +1433,13 @@ fn assert_same_boxes(
         );
         assert_same_boxes((arena, child), (fresh, other));
     }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+fn a_new_pass_checks_only_its_own_runs() {
+    let mut sink = ColdObsSink::default();
+    sink.ended.extend([1, 2]);
+    sink.reset(1);
+    assert!(sink.ended.is_empty());
 }

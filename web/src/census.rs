@@ -5,6 +5,7 @@ use crate::{
     diagnostic::{refusal, STATIC},
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[cfg(all(test, debug_assertions))]
 pub(crate) use crate::census_tests::RouterWork;
@@ -12,9 +13,51 @@ pub(crate) use crate::census_tests::RouterWork;
 pub(crate) use crate::census_tests::{record_visit, PublicationWork};
 
 type ActionSite = (exact_plan::ActionsId, Option<usize>);
+/// The site of a refusal, its message and the command that it is about.
+pub(crate) type RefusalKey = (String, String, Option<ActionSite>);
+
+/// The records by item. Each worker, each document and each cached script has most items of a large
+/// app, so they share the names.
+pub(crate) type Records = BTreeMap<Arc<str>, Classes>;
+
+/// Where an item of the plan went, as a bit for each of [`Classes::NAMES`]. There is one of these
+/// for each binding and handler of an app.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Classes(u8);
+
+impl Classes {
+    /// In the order of their names.
+    const NAMES: [&'static str; 3] = ["build", "markup", "script"];
+
+    fn insert(&mut self, class: &str) {
+        let at = Self::NAMES.iter().position(|name| *name == class);
+        self.0 |= 1 << at.expect("a class of the census");
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    pub(crate) fn contains(self, class: &str) -> bool {
+        self.iter().any(|name| name == class)
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = &'static str> {
+        (Self::NAMES.into_iter().enumerate())
+            .filter_map(move |(at, name)| (self.0 >> at & 1 == 1).then_some(name))
+    }
+}
+
+impl serde::Serialize for Classes {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(self.iter())
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Census {
+    /// The full plan of a check whose plan omits branches. The publisher checks it first.
+    pub(crate) omitted: Option<std::sync::Arc<crate::build_prepare::Compiled>>,
     /// Settings for the optional request renderer.
     pub(crate) prepare_requests: Option<Box<crate::request::Preparation>>,
     /// Optional session-owned compiler context (for overlays & Layer 1 incremental cache, `LLP 1243.003`).
@@ -28,8 +71,10 @@ pub(crate) struct Census {
         Box<exact_plan::Plan>,
         Option<contract::WebAuth>,
         Vec<String>,
+        Vec<(String, String)>,
     )>,
     pub(crate) drawings: crate::drawing::Drawings,
+    pub(crate) uniform: Option<crate::uniform::Paint>,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) surfaces: crate::world::Compiler,
     pub(crate) tooltips: contract::TooltipSettings,
@@ -121,7 +166,12 @@ pub(crate) struct Census {
     pub emitted_live: bool,
     pub local_turn: bool,
     pub(crate) image_requests: BTreeSet<(String, usize)>,
-    pub refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
+    pub refusals: BTreeMap<RefusalKey, exact_diag::Diagnostic>,
+    /// How often this thread refused something, also what `refusals` already has.
+    pub(crate) refused: usize,
+    /// What `refused` was when the projection came to this document.
+    pub(crate) refused_before: usize,
+    pub(crate) findings: Arc<crate::provisional::Findings>,
     pub native: bool,
     pub fragment_mode: Option<String>,
     pub title: String,
@@ -145,7 +195,10 @@ pub(crate) struct Census {
     pub local_insets: u32,
     pub(crate) sides: crate::projection::styles::Sides,
     pub(crate) unreachable_destructive: BTreeSet<exact_plan::NodesId>,
+    /// The sites with a live shadow that the document shows.
     pub mounted_shadows: BTreeSet<usize>,
+    /// What the script prints for the shadow of each site.
+    pub(crate) shadow_sides: BTreeMap<usize, crate::projection::styles::Sides>,
     pub literal_window: Option<u32>,
     pub(crate) pointer: crate::viewport_pointer::Sheet,
     pub(crate) css_sheet: crate::css_sheet::Sheet,
@@ -164,6 +217,9 @@ pub(crate) struct Census {
     pub edit_only: bool,
     /// The build only checks the app, so the release decides which routes load separately.
     pub check_only: bool,
+    /// The plan is not the one that this build publishes: it still has the arms that the published
+    /// one leaves out. Only what the app gets wrong is of interest, not how its scripts split.
+    pub(crate) unpublished: bool,
     /// `exact dev` serves the preview origin, or a check leaves the need for one to the build.
     pub dev_previews: bool,
     pub jobs: crate::CheckJobs,
@@ -186,9 +242,11 @@ pub(crate) struct Census {
     pub(crate) scripted: BTreeSet<usize>,
     pub(crate) expected: BTreeSet<String>,
     pub emitted_handlers: usize,
-    pub emitted: BTreeMap<String, BTreeSet<&'static str>>,
+    pub emitted: Records,
     /// The handler records of the document being projected; `emitted` holds every document's.
-    pub document_handlers: BTreeMap<String, BTreeSet<&'static str>>,
+    pub document_handlers: Records,
+    /// The shared scripts that `emitted` and `route_selectors` hold.
+    pub(crate) taken_scripts: crate::activation_cache::Taken,
     #[cfg(test)]
     pub omit: Option<String>,
     #[cfg(test)]
@@ -216,9 +274,9 @@ pub(crate) struct WorkerCensusDelta {
     emitted_handlers: usize,
     route_selectors: BTreeMap<(String, String), usize>,
     image_requests: BTreeSet<(String, usize)>,
-    refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
-    emitted: BTreeMap<String, BTreeSet<&'static str>>,
-    document_handlers: BTreeMap<String, BTreeSet<&'static str>>,
+    refusals: BTreeMap<RefusalKey, exact_diag::Diagnostic>,
+    emitted: Records,
+    document_handlers: Records,
     row_tables: BTreeSet<u32>,
     covered: BTreeSet<usize>,
     shared_buttons: BTreeSet<usize>,
@@ -245,6 +303,7 @@ impl Census {
         Self {
             length_stops: self.length_stops.clone(),
             row_markup: self.row_markup.clone(),
+            uniform: self.uniform.clone(),
             scheme_cookie: self.scheme_cookie.clone(),
             lang: self.lang.clone(),
             control_paint: self.control_paint.clone(),
@@ -273,13 +332,20 @@ impl Census {
     pub(crate) fn read_settings(
         &mut self,
         manifest: &serde_json::Value,
-        plan: &Plan,
+        plan: &mut Plan,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         use crate::{diagnostic::input_error, shortcuts, web_persist};
+        self.web_auth = contract::web_auth(manifest).ok().flatten();
+        self.webpage_origin = manifest["app"]["origin"]
+            .as_str()
+            .or_else(|| manifest["app"]["webpageOrigin"].as_str())
+            .map(str::to_owned);
         self.mounted_refs = manifest["web_mounted_references"] == true;
+        plan.facts.mounted_refs = self.mounted_refs;
         self.settings = web_persist::Settings::read(manifest, plan, &self.restored).map_err(
             input_error("Declare root persisted states in web_settings.slots in app.json"),
         )?;
+        plan.facts.window_slots = web_persist::window_slots(plan, self);
         self.tooltips = contract::TooltipSettings::from_manifest(manifest)
             .map_err(input_error("Check the web_tooltips settings in app.json"))?;
         self.shortcuts = shortcuts::read(manifest, plan).map_err(input_error(
@@ -302,6 +368,7 @@ impl Census {
             agent_manifest,
             test_hooks,
             worlds,
+            uniform,
             tooltips,
             shortcuts,
             modules,
@@ -337,6 +404,7 @@ impl Census {
             pointer,
             edit_scheme,
             mixed,
+            findings,
         )
     }
 
@@ -378,13 +446,12 @@ impl Census {
     /// [`Self::worker`] for a part of the view of this page.
     pub(crate) fn view_worker(&self) -> impl Fn() -> Self + Send + Sync + '_ {
         let worker = self.worker();
-        let (mounted_shadows, inline_ground) = (&self.mounted_shadows, self.inline_ground);
+        let inline_ground = self.inline_ground;
         let unreachable_destructive = &self.unreachable_destructive;
         let (view_outlet, route_targets) = (&self.view_outlet, &self.route_targets);
         move || Self {
             view_outlet: view_outlet.clone(),
             route_targets: route_targets.clone(),
-            mounted_shadows: mounted_shadows.clone(),
             unreachable_destructive: unreachable_destructive.clone(),
             inline_ground,
             ..worker()
@@ -396,12 +463,14 @@ impl Census {
         next_sheet: crate::css_sheet::Sheet,
         next_mixed: bool,
     ) -> WorkerCensusDelta {
+        // The tables that hold these scripts leave with the delta.
+        self.taken_scripts = Default::default();
         let styles = std::mem::take(&mut self.styles);
         let mut site_patches = Vec::new();
         if !self.sites.is_empty() {
             for &id in styles.keys() {
                 if let Some(slot) = self.sites.get_mut(id) {
-                    site_patches.push((id, std::mem::take(&mut slot.patch)));
+                    site_patches.push((id, slot.take_patch()));
                 }
             }
         }
@@ -479,6 +548,7 @@ impl Census {
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);
         self.image_requests.extend(other.image_requests);
+        self.refused += other.refusals.len();
         for (k, d) in other.refusals {
             self.refusals.entry(k).or_insert(d);
         }
@@ -500,13 +570,13 @@ impl Census {
             for (id, patch) in other.site_patches {
                 if let Some(site) = self.sites.get_mut(id) {
                     if patch.button_layout.is_some() {
-                        site.patch.button_layout = patch.button_layout;
+                        site.patch().button_layout = patch.button_layout;
                     }
                     if patch.tuple.is_some() {
-                        site.patch.tuple = patch.tuple;
+                        site.patch().tuple = patch.tuple;
                     }
                     if patch.tokens.is_some() {
-                        site.patch.tokens = patch.tokens;
+                        site.patch().tokens = patch.tokens;
                     }
                 }
             }
@@ -530,7 +600,31 @@ impl Census {
         }
     }
 
+    /// Whether this document was refused. What an earlier one lacks says nothing about it.
+    pub(crate) fn refuses_document(&self) -> bool {
+        self.refused != self.refused_before
+    }
+
+    /// Notes the error that ended a document. The caller returns the first of them in `failed`.
+    pub(crate) fn fail_document(
+        &mut self,
+        failed: &mut Option<Box<exact_diag::Diagnostic>>,
+        d: Box<exact_diag::Diagnostic>,
+    ) {
+        let place = |d: &exact_diag::Diagnostic| {
+            let at = d.range.as_ref().map(|at| (at.file.clone(), at.start));
+            format!("document {at:?}")
+        };
+        match failed {
+            None => *failed = Some(d),
+            // A mistake that the documents share fails each of them.
+            Some(first) if first.message == d.message && place(first) == place(&d) => {}
+            Some(_) => self.record_refusal(place(&d), *d),
+        }
+    }
+
     pub fn record_refusal(&mut self, site: impl Into<String>, diagnostic: exact_diag::Diagnostic) {
+        self.refused += 1;
         self.refusals
             .insert((site.into(), diagnostic.message.clone(), None), diagnostic);
     }
@@ -538,6 +632,7 @@ impl Census {
         self.refuse_at(site.into(), message.into(), None);
     }
     fn refuse_at(&mut self, site: String, message: String, action: Option<ActionSite>) {
+        self.refused += 1;
         self.refusals
             .entry((site.clone(), message.clone(), action))
             .or_insert_with(|| {
@@ -562,6 +657,7 @@ impl Census {
                 owner
             },
         );
+        self.refused += 1;
         self.refusals
             .entry((owner, diagnostic.message.clone(), None))
             .or_insert(diagnostic);
@@ -692,13 +788,33 @@ impl Census {
                         };
                         if let Some(name) = name {
                             d.actual = Some(format!("{kind} `{name}` ({site})"));
+                            if let Some(path) = crate::expr::alternative_path(plan, b.expr, &d.message) {
+                                d.actual = Some(format!("{kind} `{name}` → {path} ({site})"));
+                            }
+                            if let Some(member) = d.message.strip_prefix("Invalid enum member ")
+                                .filter(|_| b.kind == exact_plan::BindingKind::Style || b.id == exact_kernel_style::PropId::BackgroundMaterial as u16)
+                            {
+                                d.message = format!("`{name}` cannot use enum member {member}");
+                                if let Some(fix) = d.fixes.first_mut() {
+                                    fix.title = format!("Map this member to a valid `{name}` value or change its spelling in the enum");
+                                }
+                            } else if d.message.starts_with("value needs finite constant alternatives")
+                                || d.message.starts_with("choose between literal strings")
+                                || d.message.starts_with("Style(")
+                                || d.message.starts_with("StyleKind {")
+                            {
+                                d.message = format!("`{name}`: {}", d.message);
+                                if let Some(fix) = d.fixes.first_mut() {
+                                    fix.title = format!("Choose between valid literal values for `{name}` with a condition");
+                                }
+                            }
                         }
                         if b.kind == exact_plan::BindingKind::Style
                             && d.message
                                 .contains("replace the unbounded result with literal arms")
                         {
-                            if crate::bindings::length(&b) {
-                                d.fixes[0].title = "Bind a number or choose between literal lengths with a condition".into();
+                            if let Some(fix) = d.fixes.first_mut().filter(|_| crate::bindings::length(&b)) {
+                                fix.title = "Bind a number or choose between literal lengths with a condition".into();
                             }
                             if plan.any_instruction(vec![b.expr], |i| i.op == exact_plan::Opcode::LoadResource) {
                                 d.fixes.push(exact_diag::Fix::command(
@@ -846,6 +962,7 @@ impl Census {
         self.expected.insert(key);
     }
     pub fn record(&mut self, key: String, class: &'static str) {
+        let key: Arc<str> = key.into();
         if key.starts_with("handler ") {
             let classes = self.document_handlers.entry(key.clone()).or_default();
             classes.insert(class);
@@ -909,7 +1026,7 @@ impl Census {
             return;
         }
         for key in sites(node_id, node) {
-            if !self.emitted.contains_key(&key) && !self.drops(&key) {
+            if !self.emitted.contains_key(key.as_str()) && !self.drops(&key) {
                 self.record(key, "build");
             }
         }
@@ -924,23 +1041,25 @@ impl Census {
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         let shown_arms = std::cell::LazyCell::new(|| crate::focus::shown_arms(plan));
         let shows =
-            |node: &exact_plan::NodesRow| node.arm.is_none_or(|arm| shown_arms[arm.0 as usize]);
-        // A handler that never shows cannot change what a page without a script holds.
-        let written = std::cell::LazyCell::new(|| {
-            let shown = plan.view_nodes().filter(|(_, node)| shows(node));
-            active::written_by(plan, shown.flat_map(|(_, node)| node.handlers.iter()))
-        });
+            |arm: Option<exact_plan::ArmsId>| arm.is_none_or(|arm| shown_arms[arm.0 as usize]);
+        let writes = |view: &Plan| {
+            let actions = active::action_roots(view, |parent, arm| {
+                shows(arm) && crate::regions::included(view, parent, arm)
+            });
+            active::stores(view, actions, false)
+        };
+        let written = std::cell::LazyCell::new(|| writes(plan));
         for (idx, node) in plan.nodes.iter().enumerate() {
             let node_id = exact_plan::NodesId(idx as u32);
-            if sites(node_id, &node).all(|key| self.emitted.contains_key(&key)) {
+            if sites(node_id, &node).all(|key| self.emitted.contains_key(key.as_str())) {
                 continue;
             }
-            if !shows(&node) || !crate::regions::included(plan, node.parent, node.arm) {
+            if !shows(node.arm) || !crate::regions::included(plan, node.parent, node.arm) {
                 self.unshown(plan, node_id, &node);
             } else if !live || self.mixed {
                 for id in node.bindings.iter() {
                     let key = binding_key(node_id, id);
-                    if !self.emitted.contains_key(&key)
+                    if !self.emitted.contains_key(key.as_str())
                         && !active::reads_any(plan, plan.binding(id).expr, &written)
                     {
                         self.record(key, "build");
@@ -949,21 +1068,15 @@ impl Census {
             }
         }
         let mut failures = self.failures();
+        let mut views = Vec::new();
         if !failures.is_empty() && !plan.routes.is_empty() {
-            let views = crate::regions::route_views(plan, documents);
+            views = crate::regions::route_views(plan, documents);
             // Each page of an app without a routed session starts from the first values, so a
             // write on another page changes nothing here. A script with turns still has to hold the
             // binding.
             let apart = !crate::routes::stateful(plan);
             let written: Vec<_> = (views.iter())
-                .map(|view| {
-                    std::cell::LazyCell::new(move || {
-                        let nodes = view.view_nodes().filter(|(_, node)| {
-                            shows(node) && crate::regions::emitted_node(view, node)
-                        });
-                        active::written_on(view, nodes.flat_map(|(_, node)| node.handlers.iter()))
-                    })
-                })
+                .map(|view| std::cell::LazyCell::new(move || writes(view)))
                 .collect();
             for (idx, node) in plan.nodes.iter().enumerate() {
                 let node_id = exact_plan::NodesId(idx as u32);
@@ -976,7 +1089,7 @@ impl Census {
                     for id in node.bindings.iter() {
                         let key = binding_key(node_id, id);
                         let expr = plan.binding(id).expr;
-                        if !self.emitted.contains_key(&key)
+                        if !self.emitted.contains_key(key.as_str())
                             && !self.drops(&key)
                             && !(pages.iter())
                                 .any(|(_, (view, written))| active::reads_any(view, expr, written))
@@ -991,36 +1104,86 @@ impl Census {
         if failures.is_empty() {
             return Ok(());
         }
+        Err(Self::unaccounted(plan, &views, map, app, &failures).into())
+    }
+
+    fn unaccounted(
+        plan: &Plan,
+        views: &[Plan],
+        map: &contract::SourceMap,
+        app: &std::path::Path,
+        failures: &[String],
+    ) -> exact_diag::Diagnostic {
         let items = format!("Unaccounted plan items: {}", failures.join(", "));
         let mut lost = (plan.nodes.iter().enumerate()).filter(|(idx, node)| {
             sites(exact_plan::NodesId(*idx as u32), node)
-                .any(|key| !self.emitted.contains_key(&key))
+                .any(|key| failures.binary_search(&key).is_ok())
         });
-        let range = |site| crate::provenance::range(map, site, app).ok();
         let first = lost.next();
-        let unseen = (first.iter().cloned().chain(lost))
-            .find(|(_, node)| !plan.routes.is_empty() && node.arm.is_some());
-        let mut refused = match &unseen {
-            Some(_) => refusal(
-                STATIC,
-                format!("{items}. The build cannot tell whether a route shows this view"),
-                "Remove the view, or compare `top(nav).name` with the name of a route in its condition",
-            ),
-            None => refusal(
-                STATIC,
-                items,
-                "Emit or settle every named item, or refuse its unsupported feature before publication",
-            ),
-        };
-        refused.range = unseen.or(first).and_then(|(site, _)| range(site));
-        Err(refused.into())
+        // A route with no sample can leave a nested view undecided. Point to the
+        // route test around the view, even when the missing item is inside a match.
+        if !views.is_empty() {
+            let guards = crate::regions::route_guard_regions(plan);
+            // A condition can compute with the route, as `top(nav).name.length > 20` does.
+            let route = plan.router.map(|slot| slot.0).into_iter().collect();
+            let reads_route = |id: exact_plan::RegionsId| {
+                let region = plan.region(id);
+                region.kind != exact_plan::RegionKind::Each
+                    && active::reads_any(plan, region.subject, &route)
+            };
+            let condition = first.iter().cloned().chain(lost).find_map(|(_, node)| {
+                plan.lexical_arms(node.arm)
+                    .into_iter()
+                    .rev()
+                    .find_map(|(_, id)| {
+                        if !(guards.contains(&id.0) || reads_route(id))
+                            || !views.iter().any(|view| {
+                                view.route_arm(id.0).is_none()
+                                    && crate::regions::included(view, node.parent, node.arm)
+                            })
+                        {
+                            return None;
+                        }
+                        crate::provenance::first_line(map, map.region(id.0 as usize)?, app)
+                    })
+            });
+            if let Some((condition, at)) = condition {
+                let mut refused = refusal(
+                    STATIC,
+                    format!("The web build cannot tell which routes show the view under `{condition}`. {items}"),
+                    r#"Use a separate `top(nav).name == "route"` test for each route that shows this view, replacing `route` with its name"#,
+                );
+                refused.range = Some(at);
+                return refused;
+            }
+        }
+        let mut refused = refusal(
+            STATIC,
+            format!("{items}. The web build could not verify the output for this declaration"),
+            "Isolate the highlighted declaration in a small app and report it with this message",
+        );
+        let range = |site| crate::provenance::range(map, site, app).ok();
+        refused.range = first.and_then(|(site, _)| range(site)).or_else(|| {
+            failures.iter().find_map(|key| {
+                let (kind, id) = key.split_once(' ')?;
+                match kind {
+                    "resource" => {
+                        let at = map.resource_source(exact_plan::ResourcesId(id.parse().ok()?))?;
+                        crate::provenance::span(map, at, app).ok()
+                    }
+                    "property" | "style" => range(id.split_once(':')?.0.parse().ok()?),
+                    _ => None,
+                }
+            })
+        });
+        refused
     }
 
     /// The items that no document or script accounts for.
     fn failures(&self) -> Vec<String> {
         let unsettled = |key: &&String| {
-            self.emitted.get(*key).is_none_or(|c| {
-                c.len() != 1 && !(self.mixed && c.iter().eq(["markup", "script"].iter()))
+            self.emitted.get(key.as_str()).is_none_or(|c| {
+                c.iter().count() != 1 && !(self.mixed && c.iter().eq(["markup", "script"]))
             })
         };
         self.expected.iter().filter(unsettled).cloned().collect()

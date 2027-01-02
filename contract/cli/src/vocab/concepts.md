@@ -762,8 +762,8 @@ and closes: `toggle=swiped(item)` with `action swiped(item: string, event: Toggl
 where `event.newState` is `"open"` or `"closed"`. On iOS, macOS and
 the web it also works on a `scroll` with `SwipeActions`. The other hosts refuse it on both.
 
-The web takes `swipeTrailing=SwipeActions(ids=[…])` and shows its buttons. It refuses
-`swipeLeading`, `allowsFullSwipe=true` and `delete=`.
+The web takes `SwipeActions(ids=[…])` on both edges and shows the buttons. It refuses
+`allowsFullSwipe=true` and `delete=`.
 
 More: `contract vocab list-rows` (search, filter, the long-press menu)
 
@@ -1129,6 +1129,37 @@ component Item
 - A plain `slot` keeps only the caller's providers. A slot cannot replace a provider or a
   different component's slot binding. Nested uses of the same group read the nearest group.
 
+## store: one feature's state, reads, sends, actions and tasks, for several components
+names: stores, view-model, controller
+
+A `store` is written beside the components. A component owns one with
+`store desk = Desk(…)`, and it lasts as long as that component: the root's as long as the app, a
+screen's as long as the visit, a row's as long as its key. A store can own or `inject:` another.
+`provide:` and `inject:` name it whole. Only its own actions change it, so `bind=desk.title` is
+refused.
+
+```contract
+store Desk(id: string):
+  state title = id
+  derive ready = title != ""
+  action edit(value: string):
+    title = value
+
+component App:
+  store desk = Desk("Lamp")
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    input value=desk.title input=desk.edit aria-label="Title"
+    button "Clear" press=desk.edit("") disabled=(!desk.ready)
+```
+
 ## derive: a value computed from state
 names: computed, memo, useMemo, selector, getter
 
@@ -1329,9 +1360,10 @@ component App
   includes the alternative in the accessible name unless the button has its own label.
   From version 27 both systems also get a request to keep that image visible. Omit `alt`
   or write `alt=""` for decoration to leave visibility to the system.
-- On the web and Android, a menu and its rows without styles of their own get the look of a
-  menu: below its button, padded rows, a check mark on a checked row. A `position-area` or an
-  inset moves it. A `class` or any other style drops the look of that element.
+- On the web and Android, a menu opens below its button with padded rows. A `position-area`
+  or an inset moves it. On the web, your styles replace individual defaults and the rows
+  share a column for check marks before any image. On Android, a `class` or a look of
+  your own replaces the whole look of that element.
 - An `hr` between rows starts a section; `destructive=true` paints a row red.
 - A titled section is a `column role="group" aria-label="Your presets"` holding its rows, as
   WAI-ARIA groups a menu's items: iOS shows the title over the section

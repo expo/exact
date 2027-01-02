@@ -1,7 +1,7 @@
 //! One Tab stop, arrow keys and focus recovery in toolbars and grids (LLP 1271.002 D9).
 #![cfg(feature = "standard")]
 mod support;
-use exact_windows::{Display, Held, Input};
+use exact_windows::{paint::Painted, Display, Held, Input};
 use exact_windows_app::Standard;
 use support::*;
 
@@ -144,15 +144,11 @@ fn keys_move_in_every_kind_of_group() {
     );
 }
 
-/// The listboxes and trees of the Linux windows. Each step has keys, or `@` and what gets
-/// the focus, then what has the focus after them, and what shows or goes.
-#[test]
-fn keys_move_in_listboxes_and_trees() {
-    let mut display = open(include_str!(
-        "../../../linux/tests/desktop/choices.contract"
-    ));
-    let steps: Vec<Vec<&str>> =
-        serde_json::from_str(include_str!("../../../linux/tests/desktop/choices.json")).unwrap();
+/// Runs the steps of the Linux windows. Each has keys, or `@` and what gets the focus, then what
+/// has the focus after them, and what shows or goes. `check` reads each frame and the node in focus.
+fn run_steps(source: &str, steps: &'static str, check: impl Fn(&Painted, u32, &str)) {
+    let mut display = open(source);
+    let steps: Vec<Vec<&str>> = serde_json::from_str(steps).unwrap();
     walk(&mut display, &[("Tab", "Before")]);
     for step in &steps {
         match step[0].strip_prefix('@') {
@@ -165,7 +161,8 @@ fn keys_move_in_listboxes_and_trees() {
             None => step[0].split(' ').for_each(|name| key(&mut display, name)),
         }
         assert_eq!(focused(&display), step[1], "{step:?}");
-        let scene = display.host.snapshot();
+        let host = &display.host;
+        let scene = host.snapshot();
         let order = scene.reading_order();
         let shows = |text: &&&str| {
             order
@@ -177,7 +174,42 @@ fn keys_move_in_listboxes_and_trees() {
             "{step:?}"
         );
         assert!(!step.get(3).is_some_and(|t| shows(&t)), "{step:?}");
+        check(host.presented().unwrap(), host.focus().unwrap(), step[1]);
     }
+}
+
+#[test]
+fn keys_move_in_listboxes_and_trees() {
+    run_steps(
+        include_str!("../../../linux/tests/desktop/choices.contract"),
+        include_str!("../../../linux/tests/desktop/choices.json"),
+        |_, _, _| {},
+    );
+}
+
+/// The keys reach a row by its place or its name before the list mounts it.
+#[test]
+fn keys_reach_the_rows_that_are_not_mounted() {
+    run_steps(
+        include_str!("../../../linux/tests/desktop/rows.contract"),
+        include_str!("../../../linux/tests/desktop/rows.json"),
+        |shown, focus, name| {
+            let mut controls = shown.controls.iter().filter(|c| c.node == focus);
+            let c = controls.next().unwrap();
+            assert_eq!(c.rect.intersect(c.clip), c.rect, "{name} is out of view");
+        },
+    );
+}
+
+/// The keys pass over an item with `aria-disabled` or `visibility: hidden`, and Tab enters a list
+/// whose mounted rows are all disabled.
+#[test]
+fn keys_pass_over_the_items_that_are_off() {
+    run_steps(
+        include_str!("../../../linux/tests/desktop/items.contract"),
+        include_str!("../../../linux/tests/desktop/items.json"),
+        |_, _, _| {},
+    );
 }
 
 #[test]
@@ -336,6 +368,36 @@ fn a_toolbar_behind_a_dialog_keeps_its_tab_stop() {
             ("Enter", "Inside 1"),
             ("Escape", "Ask"),
             ("shift+Tab", "Italic"),
+        ],
+    );
+}
+
+/// The list asks the engine for its first item, which must not count while a dialog covers it.
+#[test]
+fn tab_stays_in_a_dialog_over_a_list_whose_mounted_rows_are_off() {
+    let mut display = open(
+        r#"component App:
+  action ask:
+    showModal("card")
+  view:
+    column:
+      button "Ask" press=ask
+      list role="listbox" virtualized=true height=96 estimated-item-height=24:
+        for n in range(200) key=n:
+          button `Town ${n}` role="option" height=24 disabled=(n < 60)
+      dialog id="card" aria-label="Card" width=200:
+        button "First"
+        button "Last"
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Ask"),
+            ("Enter", "First"),
+            ("Tab", "Last"),
+            ("Tab", "First"),
+            ("shift+Tab", "Last"),
         ],
     );
 }
@@ -668,4 +730,93 @@ fn keys_move_between_the_texts_of_a_listbox() {
         &[("Enter", "Plum"), ("Tab", "After"), ("shift+Tab", "Plum")],
     );
     assert_eq!(display.host.text("fruit").unwrap(), "Plum");
+}
+
+#[test]
+fn keys_move_in_a_virtual_list() {
+    let mut display = open(
+        r#"component App:
+  state picked = 0
+  action pick(i: number):
+    picked = i
+  view:
+    list virtualized=true role="listbox" height=120 estimated-item-height=40:
+      for i in range(500) key=i:
+        button (i == 400 || i == 401 ? "Zoom" : i.toString()) testId=i.toString() height=40 role="option" disabled=(i == 499 || i == 400) press=pick(i)
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "0"),
+            ("PageDown", "2"),
+            ("PageUp", "0"),
+            ("End", "498"),
+            ("Home", "0"),
+            ("z", "401"),
+        ],
+    );
+}
+
+#[test]
+fn keys_move_in_an_ordinary_scroll_with_listitem_wrappers() {
+    let mut display = open(
+        r#"component App:
+  view:
+    scroll role="listbox" height=120:
+      for name in ["Apple", "Pear", "Plum"] key=name:
+        row role="listitem":
+          button name role="option"
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Apple"),
+            ("End", "Plum"),
+            ("Home", "Apple"),
+            ("p", "Pear"),
+        ],
+    );
+}
+
+#[test]
+fn keys_move_in_a_virtual_list_with_nested_items() {
+    let mut display = open(
+        r#"component App:
+  view:
+    list virtualized=true role="tree" height=120 estimated-item-height=40:
+      for name in ["Apple", "Pear", "Plum"] key=name:
+        column role="group" height=40:
+          button name role="treeitem"
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Apple"),
+            ("End", "Plum"),
+            ("Home", "Apple"),
+            ("p", "Pear"),
+        ],
+    );
+}
+
+#[test]
+fn keys_move_in_a_virtual_list_after_a_change_of_focus() {
+    let mut display = open(
+        r#"component App:
+  view:
+    list virtualized=true role="listbox" height=120 estimated-item-height=40:
+      for name in ["Apple", "Pear", "Plum", "Berry"] key=name:
+        button name testId=name role="option" height=40
+"#,
+    );
+    walk(
+        &mut display,
+        &[("Tab", "Apple"), ("p", "Pear"), ("l", "Plum")],
+    );
+    let apple = display.host.find("Apple").unwrap();
+    display.host.focus_by_press(apple);
+    walk(&mut display, &[("b", "Berry")]);
 }

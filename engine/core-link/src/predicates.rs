@@ -148,6 +148,25 @@ pub fn plan_uses_choice_keys(p: &Plan) -> bool {
             .any(|n| has_role(p, &n, &["listbox", "tree"]))
 }
 
+/// Apple also reads choices inside a group and wraps menus and tab lists.
+pub fn window_choices(p: &Plan) -> bool {
+    indexed_choices(p, true)
+}
+
+fn indexed_choices(p: &Plan, apple: bool) -> bool {
+    exact_core_plan::lists::uses_window(p)
+        && p.nodes.iter().enumerate().any(|(i, n)| {
+            exact_core_plan::lists::enabled(p, NodesId(i as u32))
+                && (has_role(p, &n, &["listbox", "tree"])
+                    || apple
+                        && (has_role(p, &n, &["menu", "tablist"])
+                            || exact_core_plan::ancestor_nodes(p, n.parent, n.arm)
+                                .into_iter()
+                                .any(|id| has_role(p, &p.node(id), &["listbox", "tree"]))))
+        })
+        && exact_core_plan::has_focus_stops(p)
+}
+
 /// Only pages with a keyboard group need to remember a former row of controls.
 pub fn plan_uses_focus_groups(p: &Plan) -> bool {
     exact_core_plan::has_focus_stops(p) && p.nodes.iter().any(|n| focus_group(p, &n))
@@ -386,9 +405,13 @@ pub fn plan_uses_page_scroll(plan: &Plan) -> bool {
 
 /// A list seek also needs the native scroll view to reveal the mounted row.
 pub fn plan_uses_element_scroll(p: &Plan) -> bool {
+    element_scroll(p, false)
+}
+
+pub fn element_scroll(p: &Plan, apple: bool) -> bool {
     exact_core_plan::any_command(p, |name, n| {
         matches!((name, n), ("scrollIntoView", 4 | 7) | ("scrollBy", 2 | 3))
-    })
+    }) || indexed_choices(p, apple)
 }
 
 /// A swipe can expose children outside an unclipped row even without a reveal command.
@@ -409,7 +432,13 @@ pub fn plan_uses_set_range_text(p: &Plan) -> bool {
 
 /// UIKit can install field commands independently of app appearance.
 pub fn plan_uses_field_commands(p: &Plan) -> bool {
-    p.uses_text_ranges() || exact_core_plan::any_command(p, field_command)
+    field_commands(p, false)
+}
+
+pub fn field_commands(p: &Plan, apple: bool) -> bool {
+    p.uses_text_ranges()
+        || exact_core_plan::any_command(p, field_command)
+        || indexed_choices(p, apple)
 }
 
 fn window_command(name: &str, argc: u64) -> bool {
@@ -463,6 +492,20 @@ pub fn plan_uses_set_scheme(p: &Plan) -> bool {
 /// Whether `p` invokes `openWindow(...)`.
 pub fn plan_uses_open_window(p: &Plan) -> bool {
     exact_core_plan::calls_command(p, "openWindow")
+}
+
+/// Whether an action or a link of `p` can open another window of the app, on a host that opens the
+/// addresses with `schemes` in the browser.
+pub fn plan_opens_windows(p: &Plan, schemes: &[&str]) -> bool {
+    plan_uses_open_window(p) || plan_links_windows(p, schemes)
+}
+
+/// As [`plan_opens_windows`], by a link alone.
+pub fn plan_links_windows(p: &Plan, schemes: &[&str]) -> bool {
+    use exact_core_plan::{opens_apart, opens_browser};
+    p.nodes
+        .iter()
+        .any(|node| opens_apart(p, &node, schemes) && !opens_browser(p, &node, schemes))
 }
 
 /// Whether `p` can start a second Android activity: a route declares `window=`, an action

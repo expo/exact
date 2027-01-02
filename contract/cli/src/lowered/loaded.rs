@@ -89,11 +89,15 @@ pub(super) fn compile_loaded_once(
         let (manifest, file, errors, bytes) = Manifest::inspect(app_root);
         if !errors.is_empty() {
             let mut failures = invalid_manifest(Manifest::error_message(&errors), path);
-            // The message holds every error, and the first with a value in the file gives the place.
-            let mut spans = errors
-                .iter()
-                .filter_map(|e| Manifest::span_of(&bytes, &e.pointer));
-            if let Some(span) = spans.next() {
+            // A missing member has no token. Point at the object that needs it.
+            if let Some(span) = errors.iter().find_map(|e| {
+                let pointer = if e.code == "manifest-required" {
+                    e.pointer.rsplit_once('/')?.0
+                } else {
+                    &e.pointer
+                };
+                Manifest::span_of(&bytes, pointer)
+            }) {
                 failures[0].span = span;
                 failures[0].file = Some(file.into_boxed_path());
             }
@@ -145,6 +149,7 @@ pub(super) fn compile_loaded_once(
     }
     // Manifest admission knows the requested host even when checking all platform branches.
     let requested_host = host.or(cx.page_target.as_deref());
+    let app_host = exact_library_build::Host::for_target(requested_host);
     if let Err(error) = manifest.check_sockets(&file, requested_host, sources.allow_web_options) {
         return Err(vec![sources.resolve(error.into())]);
     }
@@ -165,7 +170,10 @@ pub(super) fn compile_loaded_once(
     // An untargeted test runs the actor itself for either kind of collection.
     let common = requested_host.is_none() && (checking || cx.authored_test);
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
-    let device_actor = common || requested_host == Some("linux");
+    let device_actor = common
+        || matches!(requested_host, Some("linux" | "android"))
+        || (requested_host == Some("macos")
+            && file.collections().iter().all(|c| c.served.is_none()));
     let streams = manifest.json.get("event_streams").is_some();
     let non_web = requested_host.is_some_and(|host| host != "web");
     let native = matches!(
@@ -175,11 +183,11 @@ pub(super) fn compile_loaded_once(
     if manifest.json["renderer"] == "uniform"
         && !matches!(
             host,
-            None | Some("android" | "ios" | "linux" | "macos" | "windows")
+            None | Some("android" | "ios" | "linux" | "macos" | "web" | "windows")
         )
     {
         return Err(invalid_manifest(
-            "Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
+            "This target cannot draw with the uniform renderer. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));
@@ -538,6 +546,7 @@ pub(super) fn compile_loaded_once(
             plan,
             manifest,
             &sources,
+            app_host,
             if account { account_actor } else { device_actor },
         )
     };
@@ -591,6 +600,7 @@ pub(super) fn compile_loaded_once(
                     ..e.into()
                 }));
             }
+            own.extend(crate::decorations::unseen(&file, &sources, &app_root));
             let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
             own.extend(fallbacks.map(CompileError::warning));
             // A workspace's policy bounds what its compiler reads.
@@ -628,6 +638,16 @@ pub(super) fn compile_loaded_once(
             costs.as_mut(),
         ),
     };
+    if host == Some("android") {
+        let plan = compiled.as_ref().ok().map(|(lowered, _)| match lowered {
+            LoweredPlan::Ordinary(plan) => plan,
+            LoweredPlan::Collection(collection, _) => collection.plan(),
+        });
+        let errors = sources::check_android_images(&file, &app_root, plan);
+        if !errors.is_empty() {
+            return Err(errors.into_iter().map(|e| sources.resolve(e)).collect());
+        }
+    }
     // An earlier try can leave errors that are not this result's.
     if let (Err(all), Some(errors)) = (&compiled, finalization_errors) {
         if all.iter().any(|e| e.id == ACCOUNT_REFUSED) {
@@ -652,7 +672,9 @@ pub(super) fn compile_loaded_once(
     // Check hosts without a partition before publishing the plan.
     let finish_without_account = |plan: &mut Plan| {
         if let Some(host) = host {
-            manifest::auth::check_unsealed_headers(host, &file, &sources, manifest, plan)?;
+            manifest::auth::check_unsealed_headers(
+                host, &app_root, &file, &sources, manifest, plan,
+            )?;
         }
         finish(plan, false)
     };

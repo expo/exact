@@ -56,7 +56,7 @@ a host that cannot link these providers.
 - Standalone iOS apps without collections or Canvas drawers in `data/`
   can call `scheduleLocal`, `cancelLocal`, `pushSubscription`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- The same iOS apps, standalone macOS apps without collections, installed
+- The same iOS apps, Mac apps with or without a local collection, installed
   web apps in supported browsers and, from a Contract action, Windows apps
   and Linux apps that can post local reminders can
   [show a number on the app's icon](#show-a-number-on-the-apps-icon).
@@ -84,9 +84,10 @@ a host that cannot link these providers.
   [`@exact/dictionary`](#exactdictionary).
 - Standalone iOS and Android apps without collections can change their icon
   with [`@exact/app-icon`](#exactapp-icon).
-- Standalone macOS and Android apps without collections can call
-  `scheduleLocal` and `cancelLocal`. Those Android apps can also call
-  `subscribePush` and `unsubscribePush`, and read `pushSubscription` and `pushEvents`.
+- Mac apps with or without a local collection and standalone Android apps
+  without collections can call `scheduleLocal` and `cancelLocal`. Those Android
+  apps can also call `subscribePush` and `unsubscribePush`, and read
+  `pushSubscription` and `pushEvents`.
 - Linux apps with no collection or a device-local collection can call
   `scheduleLocal` and `cancelLocal` from Contract or `app.ts`. Call `setAppBadge`
   and `clearAppBadge` from Contract. The [Linux reminder limits](#exactnotifications)
@@ -94,7 +95,7 @@ a host that cannot link these providers.
 - Linux and macOS apps, also those with collections, can
   [open at login](#exactlogin-item) with `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
-  Use Contract for buttons and text replies.
+  Use Contract for `at`, `daily`, `tapUrl`, buttons and text replies.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
 with MapKit, embed a [browser tab](#exactwebview) and
@@ -114,8 +115,10 @@ with `writeImage`. A button press can [paste one](#paste-a-picture) with `readIm
 and standalone apps without collections can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
-`scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder)
-while the app runs. A Contract action can also
+`scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder).
+When a Contract action passes `at` or `daily`, Windows can show the reminder
+[at a set time](#remind-at-a-set-time), even after the app has closed. A
+Contract action can also
 [show a number on the taskbar button](#show-a-number-on-the-apps-icon).
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
@@ -165,7 +168,7 @@ Check each package's entry for browser requirements.
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
-| [`@exact/translation`](#exacttranslation) | Check and prepare language pairs and translate offline | Refused |
+| [`@exact/translation`](#exacttranslation) | Show the system translation panel or translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, sets of names such as
@@ -246,9 +249,9 @@ export async function whereAmI(): Promise<{ text: string }> {
 | Host | Operations `app.ts` can call |
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
-| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
-| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
-| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
+| iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng`, `writeText` and `writeUrl` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage`, `writePng`, `writeText` and `writeUrl` |
+| macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng`, `writeText` and `writeUrl` |
 | Linux | `scheduleLocal`, `cancelLocal`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Windows | `scheduleLocal` and `cancelLocal` |
 
@@ -256,12 +259,17 @@ An operation that needs a press runs only from a Contract action. Importing
 one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
-`app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux and
-Windows, set the number on the icon in Contract. On iOS and macOS, start an audio recording
-there. Ask for permission to notify in Contract too: `scheduleLocal` with
-`requestPermission: true` needs a press. `tapUrl`, `at`, `daily`, `actions`,
-`sensitive`, `expiresIn` and `localOnly` are Contract options.
+`app.ts` reports `contract-module-kind`. Views also stay in Contract. On Linux and
+Windows, call `writeText` in Contract because the host handles plain text
+as a foreground command. Set the number on the icon in Contract on those
+hosts too. On iOS and macOS, start an audio recording from a Contract action.
+Ask for permission to notify from a press.
+
+`app.ts` and [compiled code](../docs/site/pages/rust.md) take the same
+package options. Pass `tapUrl`, `actions` and either `at` or `daily` to
+[`scheduleLocal`](#exactnotifications). For clipboard writes, choose
+[`sensitive`, `expiresIn` and `localOnly`](#exactclipboard) according to
+the protections the host can provide.
 
 If a platform refuses one of a package's operations in `app.ts`, import the
 others by name. `exact check` refuses `const m = media` after
@@ -800,6 +808,11 @@ most 4096. `quality` goes from 0 to 1 and is 0.9 if you omit it. With `maxBytes`
 the quality to 0.75 and then the size until the file fits, and gives
 `OperationError` if it cannot. To send part of a photo, pass a `crop`
 measured like the boxes of the detectors. A number out of range gives `invalidArgument`.
+
+On the web, `image` can also be a `blob:` address, until the page revokes it.
+`takePhoto` and [`readImage`](#paste-a-picture) return such addresses, and your
+[`pickFiles`](../web/DATA.md) can return one that it made with
+`URL.createObjectURL(file)`. `cropImage` takes them too.
 
 The web refuses pictures over 64 megapixels with `InvalidStateError`, and HEIC
 photos in a browser that cannot show them.
@@ -1548,7 +1561,8 @@ background when the picture finishes loading or the clipboard has changed.
 On Android, it fails if the app is in the background when the picture
 finishes loading. On Linux, it fails if the app's window is not active.
 
-A Windows Rust module can copy a capture from memory. List `local/snip`
+For shared Rust operations use a [compiled provider](AUTHORING.md#write-a-provider-in-rust).
+The Windows adapter also has a helper to copy a capture from memory. List `local/snip`
 under `packages` and `clipboard.write` under `grants` in `app.json`.
 In `modules/snip/module.contract`, ask for the grant.
 
@@ -1701,16 +1715,15 @@ window.
 
 #### Keep a copy short or private
 
-On Windows, call `writeText` and `writeHtml` without options. The compiler
-refuses `sensitive`, `localOnly` and `expiresIn`. Only copy content that may
-stay in clipboard history.
+A sensitive mark advises the system to conceal a copy. On the web, Linux
+and Windows, a host without that mark still copies. Use `expiresIn` or
+`localOnly=true` only where the system can honor it. An unsupported
+request fails before writing to the clipboard.
 
-On the other hosts, `writeText` and `writeHtml` take three options.
-
-| Option | iOS | macOS | Android | Linux and the web |
+| Option | iOS | macOS | Android | Linux, Windows and the web |
 |---|---|---|---|---|
 | `expiresIn: number?` | The system removes the copy after this many milliseconds | Refused | Refused | Refused |
-| `localOnly: boolean?` | The copy stays off the person's other devices | The same | No effect | No effect |
+| `localOnly: boolean?` | The copy stays off the person's other devices | The same | Local by default | Refused |
 | `sensitive: boolean?` | The copy stays on this device | Marks the copy as concealed for clipboard managers | The system hides the content in its preview | No effect |
 
 `exact check` refuses an option where the table says so. Use
@@ -2500,6 +2513,9 @@ name until that time passes, its screen goes to the background or the device
 locks. A screen that is only inactive, as under Control Center, keeps it. A
 `write` or `remove` still needs its own prompt, which leaves the hold in
 place. iOS refuses `hold` for a name without `hold=`, before any prompt.
+When a screen with a live hold goes to the background, iOS covers it until it
+is active again, so the app switcher's picture shows no value that the hold
+read.
 
 The mutation's `then` action also runs after cancellation. Check the status
 before sending the operation that uses the unlock.
@@ -3587,8 +3603,11 @@ an action. Other hosts refuse `playbackLevel`.
 
 ### `@exact/notifications`
 
-The web supports local reminders and Web Push. Standalone macOS and Android
-apps without collections support `scheduleLocal` and `cancelLocal`, and Android
+The web supports local reminders and Web Push. On macOS, use `scheduleLocal`
+and `cancelLocal` with or without a local collection. For a collection row,
+pass `tapUrl=path("room", room.id)` to open its route. Leave out the root
+events `notificationclick` and `notificationshow` in an app with a collection.
+Standalone Android apps without collections support both calls and
 [push through Firebase](#push-on-android). Linux also supports device-local
 collections and an optional `app.ts` worker. A Linux app without either can use
 [live Rust queries](../docs/site/pages/rust-data.md#live-queries) through
@@ -3600,9 +3619,9 @@ with reminders omit `rust.module.package`, and keep secrets only in the
 
 Every Linux app with reminders omits `app.ibc`, `host.linux.updates`,
 `host.linux.drawing` and live activity calls such as `startActivity`.
-Linux reminder windows also exclude `openWindow`, remote images, native views,
+Linux reminder windows also exclude remote images, native views,
 network requests other than those from an `app.ts` with `dataActor` and, with a
-collection, `exactPage`. The
+collection, `exactPage` and `openWindow`. The
 only other native modules they can use are the [clipboard](#exactclipboard)
 and [`@exact/login-item`](#exactlogin-item). They can also use
 [`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer
@@ -3634,7 +3653,7 @@ what Windows needs and what a click does after the app ends.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (not on the web), `actions: ReminderAction[]` (iOS, macOS, Linux and Windows), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (not on the web), `actions: ReminderAction[]` (iOS, macOS, Linux, Windows and Android from app code), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android, Linux and Windows) | none | `notifications.deliver` |
 | `notificationStatus` | none | `NotificationStatus` | `notifications.deliver` |
 | `requestNotificationPermission` | none | `NotificationStatus` | `notifications.deliver` |
@@ -3751,12 +3770,12 @@ even if the tap starts the app. The destination component receives `id`.
     scheduleLocal(id=id, title="Cards ready", tapUrl=path("batch", id))
 ```
 
-On iOS, macOS, Android, installed Linux apps and the web, a reminder with
-a path belongs to the app and survives the session. Keep secrets out of
-paths. Use a distinct id for each outstanding reminder. On the web the
-browser needs service worker notifications over HTTPS. A tap focuses a
-window at the destination or opens it under the publication root. Serve
-the app at that path too. These reminders have no page `notificationshow`
+On iOS, macOS, Android, installed Linux apps, built Windows apps and the web,
+a reminder with a path belongs to the app and survives the session. Keep
+secrets out of paths. Use a distinct id for each outstanding reminder. On
+the web the browser needs service worker notifications over HTTPS. A tap
+focuses a window at the destination or opens it under the publication root.
+Serve the app at that path too. These reminders have no page `notificationshow`
 event and the web has no `cancelLocal`.
 
 #### Remind at a set time
@@ -3863,12 +3882,16 @@ A reminder shows a bell beside its title. To show your own icon, set
 [Use a white shape on a transparent background](../contract/reference/APP-JSON.md#identity-and-install),
 because Android draws the opaque parts in one color.
 
-On iOS, macOS and Android, pass `tapUrl=path("note", note.id)` to open a declared route when the
-person taps the reminder. The path reaches the running app as an external
-navigation, or starts the app there. If the installed version no longer has
-the route, the app starts at its start page. Without `tapUrl`, a tap opens the app and can
-[run an action](#hear-a-reminder-tap). On iOS, macOS, Android and Linux the path can end in a section of
-the page, as in `tapUrl="/notes/1#tasks"`.
+On iOS, macOS, Android, Linux and Windows, pass
+`tapUrl=path("note", note.id)` to open a declared route when the person taps
+the reminder. The path can end in a section of the page, as in
+`tapUrl="/notes/1#tasks"`. Without `tapUrl`, a tap opens the app and can
+[run an action](#hear-a-reminder-tap).
+
+The path reaches the running app as an external navigation, or starts the app
+there. Starting the app after exit needs the installed Debian package on Linux
+and a built app on Windows. If the installed version no longer has the route,
+the app starts at its start page.
 
 On iOS and macOS the [Imports example](packages/notifications/tests/route/app.contract)
 uses `tapUrl=path("batch", id)` to open the same page on launch and while
@@ -4027,13 +4050,19 @@ action post:
   scheduleLocal(id="gate", title="Visitor", requestPermission=true, actions=[ReminderAction(action="reply", title="Reply", placeholder=some("Where did you find it?"), textInputButtonTitle=some("Send"))])
 ```
 
-Read `e.action` and `e.reply` in the root handler. On iOS and macOS a reply can
-open the app after it ends. Use `textInputButtonTitle=none` to repeat the action title.
-For a button without a field, write `placeholder=none` and
-`textInputButtonTitle=none`. A submit title needs a field and cannot be
-blank. Omit `at`, `daily` and `tapUrl` when adding buttons.
+Read `e.action` and `e.reply` in the root handler. On iOS and macOS, and in
+a built Windows app, a reply can open the app after it ends. Use
+`textInputButtonTitle=none` to repeat the action title. For a button without a
+field, write `placeholder=none` and `textInputButtonTitle=none`. A submit
+title needs a field and cannot be blank. Omit `at`, `daily` and `tapUrl` when adding buttons.
 `actions=none`, `actions=[]` and `actions=some([])` leave the reminder without buttons.
-Android and the web do not accept local reminder buttons.
+
+In `app.ts` and compiled code on iOS and Android, a scheduled reminder
+can have both a destination and buttons. Bind `notificationclick` on the
+root component to receive the action ID. The [Rust example](packages/notifications/tests/compiled/app.rs)
+sets a daily reminder. Android buttons open the activity with an immutable
+intent, so open a page to collect text. The web provider cannot receive
+button responses or guarantee an alarm after the page closes.
 
 A button on Linux has no text field, so `exact check` refuses a
 `placeholder` there. Open a page with a field from the button instead.
@@ -4137,7 +4166,7 @@ makes them [on the other platforms only](#call-a-package-on-some-platforms-only)
 
 A Linux app that makes either call has the
 [limits of Linux reminders](#exactnotifications). For example, it cannot use
-`openWindow` or network requests. To keep those, leave Linux out in the same way.
+native views or network requests. To keep those, leave Linux out in the same way.
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
 it and tell the page:
@@ -5151,8 +5180,9 @@ component App:
 
 For early cleanup, see [how to release a picked file](AUTHORING.md#read-a-picked-file-in-place).
 
-On iOS, if the images are in Files, use
-`input type="file" accept="image/*" multiple change=picked aria-label="Choose images"`.
+On iOS, `accept="image/*"` alone opens the photo picker. If the images are in
+Files, add an extension to the list, as in
+`input type="file" accept="image/*, .png" multiple change=picked aria-label="Choose images"`.
 The document picker passes the selected files to
 `action picked(files: Picked[])`. To respond when a person cancels the
 picker, add `cancel=stop` to the input and declare `action stop` without
@@ -5367,13 +5397,23 @@ with Apple in this session and `"not-found"` for an unknown user.
 
 ### `@exact/translation`
 
-Translate a sentence inline on iOS 26 and macOS 26 or later. Use a
-standalone app without collections. On iOS, leave out Canvas drawers in
-`data/` too. Add `"packages": ["@exact/translation"]` in `app.json`.
+Use a standalone app without collections. On iOS, leave out Canvas drawers
+and worlds too. Add `"packages": ["@exact/translation"]` in `app.json`.
+
+For the system panel alone, set `host.ios.minimumOS` to `"17.4"` or later
+or `host.macos.minimumOS` to `"14.4"` or later. Import `presentTranslation`
+and declare `mutation shown as shape bool`. From a press, call
+`send shown = presentTranslation(text=sentence, element="original")` beside
+`text sentence id="original"`. Omit `element` to use the presenting view.
+The call returns true on dismissal or false if the named element is missing
+or out of sight. A second presentation in the same window gets `busy`.
+
+The three offline operations need iOS 26 or macOS 26 or later.
 Pass both languages as BCP 47 tags.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
+| `presentTranslation` | `text: string`, optional `element: string` | `bool` | none |
 | `translationStatus` | `source: string`, `target: string` | `string` | none |
 | `prepareTranslation` | `source: string`, `target: string` | `string` | none |
 | `translate` | `source: string`, `target: string`, `text: string`, `id: string` | `TranslatedText` | none |

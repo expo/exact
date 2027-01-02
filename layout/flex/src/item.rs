@@ -273,7 +273,8 @@ impl Item {
     /// lines there, a percentage row gap follows it, and a ratio in it can take its width from it. It
     /// keeps that layout where it is already as high as the row stretches it, unless the row has that
     /// height by itself, or a definite height and the item no width in pixels, as in browsers. They
-    /// take a percentage for one beside such a gap if the row, asked in `space`, has a given width.
+    /// take a minimum in pixels that decides the width for one, and a percentage beside such a gap if
+    /// the row, asked in `space`, has a given width.
     pub fn keeps_ratio_layout(
         &self,
         s: &BoxStyle,
@@ -298,6 +299,7 @@ impl Item {
         // `space` does not tell.
         let has_width = || {
             s.size[0].is_nonneg_finite_px()
+                || self.at_minimum_width(s)
                 || gap
                     && !wraps_as_column(s)
                     && (space.fixed[0].is_some() || !tree.style(ctx.node).size[0].is_auto())
@@ -1306,6 +1308,8 @@ fn keyword_size(keyword: IntrinsicSizeKeyword, offer: U, sizes: MinMaxSizes) -> 
     }
 }
 
+/// Whether `id` already has the size `target` along `axis`. Its height needs a proof, unless the item
+/// `keeps` the layout by its ratio.
 #[inline]
 pub(crate) fn natural_fragment_matches(
     arena: &FragmentArena,
@@ -1313,12 +1317,13 @@ pub(crate) fn natural_fragment_matches(
     axis: usize,
     target: U,
     style: &BoxStyle,
+    keeps: bool,
 ) -> bool {
     arena.with(id, |frag| {
         let fits = if axis == 0 {
             target == frag.size.width
         } else {
-            target == frag.size.height && frag.proof != HeightProof::Unproved
+            target == frag.size.height && (keeps || frag.proof != HeightProof::Unproved)
         };
         fits && frag.out_of_flow.is_empty() && (frag.scroll.is_none() || !style.has_gutter())
     })

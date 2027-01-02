@@ -16,7 +16,7 @@ Without `keep`, `on failed(e)` receives a `Failure` with `code`, `message` and `
 | `refused` | Exact did not allow the request, or the answer was too large. In the second case the server has answered |
 | `error`, or a server's refusal string | Inspect the message and the server's records; this alone does not prove a write was undone |
 
-Use `keep` when repeating the write could buy or charge twice. With `keep`, connection failures and timeouts cause retries, rather than calling `on failed`. The handler receives a definite refusal, `storage` when the first record cannot be saved, `offline` when the sending time ends without a possible delivery, or `closed` when closing proves that nothing happened. A refusal of a repeat reaches it only after closing confirms that result. A lost operation stays visible through `operation`, rather than calling the handler.
+Use `keep` when repeating the write could buy or charge twice. With `keep`, connection failures and timeouts cause retries, rather than calling `on failed`. The handler receives a definite refusal, `storage` when the first record cannot be saved, `offline` when the sending time ends without a possible delivery, or `closed` when closing proves that nothing happened. A refusal of a repeat reaches it only after closing confirms that result. A lost operation stays visible through `operation`, rather than calling the handler. The server may have made its change, so the resources that `refreshes` names are asked again.
 
 ## Keep a purchase
 
@@ -86,9 +86,77 @@ component App:
 
 `bought = none` cancels. If no server can have the request, it is gone at once. Otherwise Exact asks the server to settle it, and the person learns whether the order was made.
 
-Exact saves the request without encryption: in IndexedDB on the web, and in the app’s private folder on native hosts. Pass a card as the token that the payment provider gives you, never as its number.
+On the web, a press survives even if the person reloads or closes the tab at once, also when another tab sends at the same time. If the browser’s storage is full and the press is not saved yet, the page requests the browser’s confirmation before it ends. Safari on iPhone and iPad has no such confirmation, so there the press is lost.
+
+Exact saves the request without encryption: in IndexedDB on the web, for a moment also in `localStorage`, and in the app’s private folder on native hosts. Pass a card as the token that the payment provider gives you, never as its number.
 
 `keep` is accepted on web, iOS, macOS, Android, Linux and Windows. On Linux, an app whose collection has `partition account keep-sealed` cannot use kept mutations. All other targets, including tvOS, watchOS and terminal, refuse `keep`. The prebuilt host of `exact dev ios` cannot run it. From a source checkout, `exact dev ios` builds a host for the app; otherwise run `exact build ios`. For a simulator, run `exact build ios --sdk simulator --profile direct`, then install and launch the resulting app with `xcrun simctl`.
+
+## Keep a purchase for the signed-in person
+
+An iOS or macOS app with [records for each account](sign-in.md#keep-records-per-account) can keep a mutation too. Name the account with `for account.subject`:
+
+```contract
+type Note = { id: string, title: string }
+type Account = { state: string, subject: string, error: string }
+type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+
+source order() -> string:
+  url "https://shop.example/orders/{operation}"
+  method "POST"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+
+collection notes: Note key id origin:
+  order (title)
+  partition account keep-sealed
+
+component Shop:
+  resource account = exactAccount() as shape Account
+  mutation entered as shape AuthOutcome
+  mutation left as shape AuthOutcome
+  mutation bought as shape string
+    keep 5m for account.subject
+    on failed(e):
+      write notes.put(Note(id="last-failure", title=`Order failed: ${e.code}`))
+  action signIn:
+    send entered = exactSignIn()
+  action signOut:
+    send left = exactSignOut()
+  action buy:
+    send bought = order()
+  view:
+    column gap=8:
+      if account.state == "signed-in":
+        button "Buy" press=buy disabled=pending(bought)
+        text bought ?? "Nothing ordered"
+        button "Sign out" press=signOut
+      else:
+        button "Sign in" press=signIn
+      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.title
+```
+
+Use this `app.json`, with the addresses of [your sign-in service](sign-in.md#configure-sign-in):
+
+```json app.json
+{
+  "app": { "id": "org.example.shop", "name": "Shop" },
+  "auth": {
+    "kind": "oauth2-pkce",
+    "issuer": "https://login.example",
+    "authorizationEndpoint": "https://login.example/authorize",
+    "tokenEndpoint": "https://login.example/token",
+    "clientId": "shop",
+    "scopes": ["openid"],
+    "callback": "org.example.shop:/oauth",
+    "secret": "auth.access_token"
+  }
+}
+```
+
+Run `exact check ios` or `exact check macos`. The last failure appears in the signed-in person’s notes. Using the same key each time keeps one note even if the handler runs again after a restart.
 
 ## What the server does
 

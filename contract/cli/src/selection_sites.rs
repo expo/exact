@@ -3,12 +3,20 @@ use super::SourceMap;
 use contract_lower::{AttributeArms, CaptureSites, Profile};
 use contract_syntax::Span;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
-use std::fmt::Write as _;
-
-pub(super) type LineStarts = HashMap<u32, Vec<usize>>;
+use std::collections::BTreeSet;
 
 impl SourceMap {
+    /// Compiled streams are opened by a library reply. They have no fetch
+    /// subscription row in the plan. Tests need their names before that reply.
+    pub fn compiled_streams(
+        &self,
+        target: &str,
+    ) -> Result<std::collections::BTreeSet<String>, String> {
+        let mut names = exact_library_build::app_streams(self.compiled_app_root(), target)?;
+        names.extend(self.compiled_streams.iter().cloned());
+        Ok(names)
+    }
+
     /// Compile with an explicit source-site request.
     pub fn compile_path_capturing(
         path: &std::path::Path,
@@ -33,10 +41,9 @@ impl SourceMap {
         source: usize,
         line: u32,
         col: u32,
-        lines: &mut LineStarts,
     ) -> Result<Value, String> {
-        let span = self.declaration_span(source, line, col, lines)?;
-        self.selection_range(span, lines)
+        let span = self.declaration_span(source, line, col)?;
+        self.selection_range(span)
     }
 
     pub(super) fn declaration_span(
@@ -44,10 +51,9 @@ impl SourceMap {
         source: usize,
         line: u32,
         col: u32,
-        lines: &mut LineStarts,
     ) -> Result<Span, String> {
         let first = Span::at(line, 1, 1, source as u32);
-        let [at, _] = self.source_range(first, first, lines)?;
+        let [at, _] = self.source_range(first, first)?;
         let text = self.sources.texts[source][at as usize..]
             .lines()
             .next()
@@ -55,42 +61,32 @@ impl SourceMap {
         Ok(Span::at(line, col, text.len() as u32 + 1, source as u32))
     }
 
-    pub(super) fn selection_range(
-        &self,
-        span: Span,
-        lines: &mut LineStarts,
-    ) -> Result<Value, String> {
+    pub(super) fn selection_range(&self, span: Span) -> Result<Value, String> {
         let end = self.sites.extents.get(&span).copied().unwrap_or(span);
-        self.selection_token_range(span, end, lines)
+        self.selection_token_range(span, end)
     }
 
-    fn selection_token_range(
-        &self,
-        span: Span,
-        end: Span,
-        lines: &mut LineStarts,
-    ) -> Result<Value, String> {
+    fn selection_token_range(&self, span: Span, end: Span) -> Result<Value, String> {
         let path = self
             .sources
             .home(span.source_id as usize)
             .filter(|p| super::public_path(p))
             .ok_or("selection source needs a public identity")?;
-        let [start, stop] = self.source_range(span, end, lines)?;
+        let [start, stop] = self.source_range(span, end)?;
         Ok(
             json!({"file":path,"start":start,"end":stop,"line":span.line,"col":span.col,"end_line":end.line,"end_col":end.end_col}),
         )
     }
     fn selection_sites(&self, bytes: &[u8]) -> Result<Value, String> {
         let plan = exact_plan::Plan::decode(bytes).map_err(|e| e.to_string())?;
-        let mut lines = LineStarts::new();
-        let tokens = self.token_selections(&plan, &mut lines)?;
-        let omitted = self.omitted_sites(&mut lines)?;
+        let tokens = self.token_selections(&plan)?;
+        let omitted = self.omitted_sites()?;
         let mut rows = serde_json::Map::new();
         for s in &self.sites.selections {
             let candidates = s
                 .candidates
                 .iter()
-                .map(|s| self.selection_range(*s, &mut lines))
+                .map(|s| self.selection_range(*s))
                 .collect::<Result<Vec<_>, _>>()?;
             let inputs = s
                 .inputs
@@ -98,7 +94,7 @@ impl SourceMap {
                 .map(|(name, (first, last), code)| {
                     Ok(json!({
                         "name": name,
-                        "range": self.selection_token_range(*first, *last, &mut lines)?,
+                        "range": self.selection_token_range(*first, *last)?,
                         "code": [code.offset, code.len],
                     }))
                 })
@@ -120,13 +116,14 @@ impl SourceMap {
         for arm in &self.sites.attribute_arms {
             let source = arm.condition[0].source_id as usize;
             let offset = base + code.len() / 2;
-            let Some(record) = self.attribute_arm(arm, offset, source, &mut lines)? else {
+            let Some(record) = self.attribute_arm(arm, offset, source)? else {
                 continue;
             };
             let start = arm.winner.offset as usize;
-            for byte in &self.sites.arm_program[start..start + arm.winner.len as usize] {
-                write!(code, "{byte:02x}").expect("writing a String succeeds");
-            }
+            super::write_hex_bytes(
+                &mut code,
+                &self.sites.arm_program[start..start + arm.winner.len as usize],
+            );
             arm_sources.insert(source);
             attribute_rows.insert(arm.key.to_string(), json!({"arms": [record]}));
         }
@@ -143,8 +140,9 @@ impl SourceMap {
         };
         let mut out = json!({"rows":rows,"tokens":tokens,"omitted":omitted,"inputs":inputs});
         if let Some(program) = &self.sites.selection_program {
-            // Keep byte-vector codecs out of shared compiler instantiations (LLP 1172.020 E10).
-            out["program"] = Value::Array(program.encode().into_iter().map(Value::from).collect());
+            let mut hex = String::new();
+            super::write_hex_bytes(&mut hex, &program.encode());
+            out["program"] = Value::String(hex);
         }
         if !attribute_rows.is_empty() {
             out["attribute_rows"] = Value::Object(attribute_rows);
@@ -158,7 +156,6 @@ impl SourceMap {
         arm: &AttributeArms,
         winner_offset: usize,
         source: usize,
-        lines: &mut LineStarts,
     ) -> Result<Option<Value>, String> {
         let file = self
             .sources
@@ -166,11 +163,7 @@ impl SourceMap {
             .filter(|p| super::public_path(p))
             .ok_or("attribute arm source needs a public identity")?;
         let text = &self.sources.texts[source];
-        let lines = lines.entry(arm.condition[0].source_id).or_insert_with(|| {
-            std::iter::once(0)
-                .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-                .collect()
-        });
+        let lines = self.line_starts(arm.condition[0].source_id);
         let offset = |span: Span, col: u32| {
             let line = *lines.get(span.line.checked_sub(1)? as usize)?;
             (span.source_id as usize == source).then_some(line + col.checked_sub(1)? as usize)
@@ -212,11 +205,7 @@ impl SourceMap {
 }
 
 impl SourceMap {
-    fn token_selections(
-        &self,
-        plan: &exact_plan::Plan,
-        lines: &mut LineStarts,
-    ) -> Result<Value, String> {
+    fn token_selections(&self, plan: &exact_plan::Plan) -> Result<Value, String> {
         let mut tokens = serde_json::Map::new();
         if let Some(design) = self
             .sites
@@ -227,7 +216,7 @@ impl SourceMap {
             let folded = &design.folded;
             let mut range = |line, col| {
                 let (source, line) = design.location(line)?;
-                self.declaration_range(source, line, col, lines)
+                self.declaration_range(source, line, col)
             };
             for (id, p) in plan.theme.iter().enumerate() {
                 let name = plan.str(p.name);
@@ -343,7 +332,7 @@ impl SourceMap {
             out[3] = 2;
             out.extend_from_slice(&(locations.len() as u32).to_le_bytes());
             out.extend_from_slice(&locations);
-            out.extend_from_slice(&serde_json::to_vec(&selections).map_err(|e| e.to_string())?);
+            serde_json::to_writer(&mut out, &selections).map_err(|e| e.to_string())?;
             out.extend_from_slice(&Sha256::digest(&out));
         }
         Ok(out)

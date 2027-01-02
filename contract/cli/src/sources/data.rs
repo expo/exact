@@ -71,7 +71,23 @@ impl Loader<'_, '_> {
         module: &Path,
         target: Option<&str>,
         manifest: Option<&crate::Manifest>,
-    ) -> Result<(), Vec<crate::CompileError>> {
+    ) -> Result<(Vec<Walked>, Vec<Refused>), Vec<crate::CompileError>> {
+        // The local iOS worker packs no script when compiled code answers every call.
+        if target == Some("ios")
+            && self
+                .units
+                .iter()
+                .any(|u| u.file.collections().iter().any(|c| c.partition.is_none()))
+            && exact_library_build::file(self.app_root, exact_library_build::Host::Ios).is_some()
+            && exact_library_build::sources(self.app_root, exact_library_build::Host::Ios)
+                .is_ok_and(|own| {
+                    self.data_calls()
+                        .iter()
+                        .all(|name| name == "empty" || own.contains(name))
+                })
+        {
+            return Ok(Default::default());
+        }
         let directory = module.parent().unwrap_or(self.app_root);
         let mut grants = self.sources.fetch_grants.take();
         let manifest = manifest.or(self.sources.manifest.as_ref());
@@ -90,20 +106,29 @@ impl Loader<'_, '_> {
         #[cfg(feature = "ts-imports")]
         self.cx.keep_scripts(scripts);
         self.sources.fetch_grants = grants;
-        let mut names = names?;
-        if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
-            return Err(vec![error]);
-        }
-        let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
-        if (target == Some("android") && actor)
-            || (matches!(target, Some("ios" | "macos"))
-                && self.units.iter().any(|u| !u.file.collections().is_empty()))
-        {
-            for bindings in names.values_mut() {
-                bindings.shared_session = true;
+        let Imports {
+            mut names,
+            walked,
+            mut refused,
+        } = names?;
+        if let Some(host) = target {
+            let mut found = refused_on(host, &names);
+            if selects_scripts(target) {
+                refused.extend(found);
+            } else if let Some(Refused { error, .. }) = found.next() {
+                return Err(vec![error]);
             }
         }
-        self.load_packages(names, target)
+        let mut collections = self.units.iter().flat_map(|u| u.file.collections());
+        let refuse_stream =
+            matches!(target, Some("ios" | "macos")) && collections.any(|c| c.partition.is_some());
+        if refuse_stream {
+            for bindings in names.values_mut() {
+                bindings.refuse_stream = true;
+            }
+        }
+        self.load_packages(names, target)?;
+        Ok((walked, refused))
     }
 
     /// Loads the declaration of each `@exact/*` package referenced by compiled app code (`app.rs`,
@@ -111,12 +136,14 @@ impl Loader<'_, '_> {
     pub(super) fn load_compiled_packages(
         &mut self,
         target: Option<&str>,
-    ) -> Result<(), Vec<crate::CompileError>> {
-        let scanned =
-            exact_library_build::codegen_packages::scan_compiled_package_refs(self.app_root);
-        if scanned.is_empty() {
-            return Ok(());
-        }
+        manifest: Option<&crate::Manifest>,
+    ) -> Result<BTreeSet<String>, Vec<crate::CompileError>> {
+        let scanned = exact_library_build::codegen_packages::scan_compiled_package_refs(
+            self.app_root,
+            exact_library_build::Host::for_target(target),
+            manifest.or(self.sources.manifest.as_ref()).map(|m| &m.json),
+        );
+        let packages = scanned.keys().cloned().collect();
         let mut names = BTreeMap::new();
         for (pkg, mut ops) in scanned {
             if target == Some("watchos") {
@@ -145,10 +172,12 @@ impl Loader<'_, '_> {
             };
             names.insert((self.app_root.to_owned(), pkg), imported);
         }
-        if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
+        if let Some(Refused { error, .. }) = target.and_then(|host| refused_on(host, &names).next())
+        {
             return Err(vec![error]);
         }
-        self.load_packages(names, target)
+        self.load_packages(names, target)?;
+        Ok(packages)
     }
 
     /// LLP 1172.014 E7. Resolve these roots before name allocation so
@@ -182,7 +211,7 @@ impl Loader<'_, '_> {
             let mut clipboard = false;
             if self.cx.page_target.as_deref() == Some("watchos") {
                 if !self.app_root.join("watchos.ts").is_file() {
-                    self.load_compiled_packages(Some("watchos"))?;
+                    self.load_compiled_packages(Some("watchos"), None)?;
                 }
             } else if self.root_given.ends_with("app.contract") {
                 if let Ok((manifest, bytes)) =
@@ -194,9 +223,10 @@ impl Loader<'_, '_> {
                     self.sources.manifest_bytes = bytes;
                 }
                 if let Some(module) = ts_file(&self.app_root.join("app")) {
+                    // What the host refuses is for the admission, which selects its program.
                     self.load_data_packages(&module, None, None)?;
                 }
-                self.load_compiled_packages(None)?;
+                self.load_compiled_packages(None, None)?;
             }
             let tags = self
                 .units
@@ -278,6 +308,16 @@ impl Loader<'_, '_> {
                     ),
                     Span::default(),
                 )]);
+            }
+            // Dependency tags are global. On a package view the box keeps its built-in
+            // handlers even when the interface declares an event with the same name.
+            if tags.contains(&tag) && !view.declared.events.is_empty() {
+                let mut events = view.declared.events.clone();
+                let host = |name: &String| contract_types::HANDLERS.contains(&name.as_str());
+                if events.keys().any(host) {
+                    std::sync::Arc::make_mut(&mut events).retain(|name, _| !host(name));
+                }
+                self.units[0].file.view_events.insert(tag.clone(), events);
             }
             self.sources.views.insert(tag, view);
         }
@@ -535,18 +575,18 @@ impl Loader<'_, '_> {
             .collect();
         let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
         if !compiled {
-            let shared = imported.is_some_and(|b| b.shared_session);
             if let Some(m) = file
                 .modules
                 .iter()
                 .find(|m| streams(m) && (read(&m.declared) || read(WHOLE)))
             {
-                if shared {
-                    let message = if target == Some("android") {
-                        format!("To read the stream `{}` from `{name}` on Android, use a Contract resource or remove dataActor from app.json.", m.declared)
+                if imported.is_some_and(|b| b.refuse_stream) {
+                    let host = if target == Some("macos") {
+                        "macOS"
                     } else {
-                        format!("To read the stream `{}` from `{name}` in app.ts on iOS or macOS, use a standalone app without collections.", m.declared)
+                        "iOS"
                     };
+                    let message = format!("To read the stream `{}` from `{name}` in app.ts on {host}, use a device collection or an app without collections.", m.declared);
                     return Err(vec![locate(
                         &m.declared,
                         super::name_error("contract-module-kind", message, span),
@@ -615,63 +655,102 @@ fn needs_press(op: &str, package: &str, host: &str, span: Span) -> crate::Compil
     )
 }
 
-/// The refusal of the package `id` on this host, if its TypeScript `reads` an
-/// operation that TypeScript can call only on other hosts.
-fn refused_operation(
+/// The target's refusal of something that TypeScript imports.
+pub(super) struct Refused {
+    pub(super) package: String,
+    /// The operation that the target refuses, or the whole package.
+    pub(super) operation: Option<String>,
+    /// The file and the start of the one call that the target refuses, for its option.
+    pub(super) call: Option<(PathBuf, u32)>,
+    pub(super) error: crate::CompileError,
+}
+
+/// Whether the packages of `app.ts` are judged by the functions that this target's Contract calls.
+pub(super) fn selects_scripts(target: Option<&str>) -> bool {
+    matches!(target, Some("linux" | "windows"))
+}
+
+/// The refusals of the package `id` on this host, for each operation that its TypeScript
+/// `reads` and can call only on other hosts.
+fn refused_operations(
     host: &str,
     id: &str,
     used: &ImportedNames,
     whole: bool,
-) -> Option<crate::CompileError> {
+) -> Vec<(&'static str, crate::CompileError)> {
     let reads = |name| used.reads(if whole { WHOLE } else { name });
-    let locate = |name: &str, error| used.locate(if whole { WHOLE } else { name }, error);
+    let refusal = |name: &'static str, error| {
+        let error = used.locate(if whole { WHOLE } else { name }, error);
+        vec![(name, error)]
+    };
     match id {
-        // Contract compiles this statement to a host command, so no
-        // provider is linked for TypeScript to call.
-        "@exact/clipboard" if host != "web" && reads("writeText") => Some(locate("writeText", super::name_error(
-            "contract-module-target-unsupported",
+        // The desktop hosts only have the plain-text Contract command.
+        "@exact/clipboard" if matches!(host, "linux" | "windows") && reads("writeText") => refusal("writeText", super::name_error(
+            UNSUPPORTED,
             format!("On {host}, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action."),
             Span::default(),
-        ))),
+        )),
         // The Apple provider starts from the screen that holds the press for TypeScript;
         // native compiled code runs it directly without a press.
         "@exact/media"
             if !used.compiled && matches!(host, "ios" | "macos") && reads("startAudioRecording") =>
         {
             let on = format!("On {host}, ");
-            Some(locate("startAudioRecording", needs_press("startAudioRecording", id, &on, Span::default())))
+            refusal("startAudioRecording", needs_press("startAudioRecording", id, &on, Span::default()))
         }
         "@exact/notifications" if matches!(host, "linux" | "windows") => {
             let calls = ["setAppBadge", "clearAppBadge"];
-            let name = calls.into_iter().find(|name| reads(name))?;
-            Some(locate(name, super::name_error(
-                "contract-module-target-unsupported",
+            let calls = calls.into_iter().filter(|name| reads(name));
+            calls.flat_map(|name| refusal(name, super::name_error(
+                UNSUPPORTED,
                 format!("On {host}, `{name}` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action."),
                 Span::default(),
-            )))
+            ))).collect()
         }
-        _ => None,
+        _ => Vec::new(),
     }
 }
 
-fn refused_on(
-    host: &str,
-    names: &BTreeMap<(PathBuf, String), ImportedNames>,
-) -> Option<crate::CompileError> {
-    names.iter().find_map(|((_, id), used)| {
-        refused_operation(host, id, used, false).or_else(|| {
-            let mut error = refused_operation(host, id, used, true)?;
-            error.message.push_str(
-                " This code uses the whole package as a value. Import the operations it calls by name.",
-            );
-            Some(error)
+fn refused_on<'a>(
+    host: &'a str,
+    names: &'a BTreeMap<(PathBuf, String), ImportedNames>,
+) -> impl Iterator<Item = Refused> + 'a {
+    names.iter().flat_map(move |((_, id), used)| {
+        let mut found = refused_operations(host, id, used, false);
+        if found.is_empty() {
+            found = refused_operations(host, id, used, true);
+            for (_, error) in &mut found {
+                error.message.push_str(
+                    " This code uses the whole package as a value. Import the operations it calls by name.",
+                );
+            }
+        }
+        found.into_iter().map(|(operation, error)| Refused {
+            package: id.clone(),
+            operation: Some(operation.to_owned()),
+            call: None,
+            error,
         })
     })
 }
 
-/// One TypeScript file the data module reaches, kept for the `exact:secrets` checks.
 #[cfg(feature = "ts-imports")]
-struct Walked {
+mod page;
+#[cfg(feature = "ts-imports")]
+mod selection;
+#[cfg(not(feature = "ts-imports"))]
+pub(super) type Walked = ();
+
+#[derive(Default)]
+struct Imports {
+    names: BTreeMap<(PathBuf, String), ImportedNames>,
+    walked: Vec<Walked>,
+    /// What the target refuses unless its Contract calls no function that reads it.
+    refused: Vec<Refused>,
+}
+
+#[cfg(feature = "ts-imports")]
+pub(super) struct Walked {
     file: PathBuf,
     script: Arc<Script>,
     /// Each local import specifier and the file it resolves to.
@@ -777,20 +856,30 @@ fn secret_refusal(
     if matches!(host, "ios" | "macos" | "android") || host == "linux" && actor {
         let store = secrets::secret_store(host, collection);
         let message = secrets::unapplied_policy(store, &kept)?;
-        return Some(refuse("contract-module-target-unsupported", message, site));
+        return Some(refuse(UNSUPPORTED, message, site));
     }
     let message = if host == "web" {
         "The web cannot load `exact:secrets`, because every script of a page can read what the page \
          stores. Remove the import. Let your server keep the login in an HttpOnly cookie."
             .into()
     } else if host == "linux" && !account {
-        "linux loads `exact:secrets` only in an app with `dataActor`. Remove the import from this \
-         target's entry, or name the sources that use the secret in `dataActor` in app.json."
-            .into()
+        WITHOUT_CLIENT.into()
     } else {
         format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.")
     };
-    Some(refuse("contract-module-target-unsupported", message, site))
+    Some(refuse(UNSUPPORTED, message, site))
+}
+
+/// Linux's refusal of a secret in an app that shares no client, if `walked` imports one.
+#[cfg(feature = "ts-imports")]
+fn without_client(walked: &[Walked]) -> Option<Refused> {
+    let (w, at) = walked.iter().find_map(|w| Some((w, w.script.secrets?)))?;
+    Some(Refused {
+        package: exact_js_admit::secrets::IMPORT.into(),
+        operation: None,
+        call: None,
+        error: target_error(&w.file, &w.script.text, WITHOUT_CLIENT.into(), at),
+    })
 }
 
 /// A diagnostic marks one line, so a range that spans lines ends at the first line's end.
@@ -816,7 +905,7 @@ fn imported(
     loader: &Loader<'_, '_>,
     manifest: Option<&crate::Manifest>,
     scripts: &mut super::scripts::Scripts,
-) -> Result<BTreeMap<(PathBuf, String), ImportedNames>, Vec<crate::CompileError>> {
+) -> Result<Imports, Vec<crate::CompileError>> {
     use exact_js_admit::secrets::Reservations;
     let mut names = BTreeMap::<_, ImportedNames>::new();
     let mut exports = BTreeMap::new();
@@ -838,6 +927,7 @@ fn imported(
     });
     let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
     let android_actor = actor && target == Some("android");
+    let mut refused = Vec::new();
     let mut next = vec![module.to_path_buf()];
     scripts.walk();
     while let Some(file) = next.pop() {
@@ -857,19 +947,23 @@ fn imported(
         };
         let mut refusal = None;
         if let Some(export) = script.grants.as_ref().filter(|_| file == module) {
-            if android_actor && (!export.sockets.is_empty() || !export.secrets.is_empty()) {
-                let at = oxc_span::Span::new(export.range.start as u32, export.range.end as u32);
-                refusal = Some(("Android dataActor cannot use WebSocket or exact:secrets. Remove net.websocket and secret.keep grants or move those operations out of the app.".into(), at));
-            } else {
-                secret_lines.clone_from(&export.secrets);
-                *grants = crate::grants::FetchGrants::read(export, text);
-            }
+            secret_lines.clone_from(&export.secrets);
+            *grants = crate::grants::FetchGrants::read(export, text);
         }
-        if let Some(host) = target.filter(|_| refusal.is_none()) {
-            refusal = script
-                .options
-                .iter()
-                .find_map(|(rule, present, at)| Some(((rule.refusal)(host, *present)?, *at)));
+        if let Some(host) = target {
+            let mut options = (script.options.iter()).filter_map(|(rule, present, at)| {
+                Some((rule, (rule.refusal)(host, *present)?, *at))
+            });
+            if selects_scripts(target) {
+                refused.extend(options.map(|(rule, message, at)| Refused {
+                    package: rule.package.into(),
+                    operation: Some(rule.operation.into()),
+                    call: Some((file.clone(), at.start)),
+                    error: target_error(&file, text, message, at),
+                }));
+            } else {
+                refusal = options.next().map(|(_, message, at)| (message, at));
+            }
         }
         if let Some(grants) = grants.as_mut().filter(|_| file == module) {
             grants.exports.clone_from(&script.exports);
@@ -884,13 +978,7 @@ fn imported(
             }
         }
         if let Some((message, at)) = refusal {
-            let mut error = super::name_error(
-                "contract-module-target-unsupported",
-                message,
-                line_span(text, at),
-            );
-            error.file = Some(file.clone().into());
-            return Err(vec![error]);
+            return Err(vec![target_error(&file, text, message, at)]);
         }
         let mut local = Vec::new();
         for (spec, bindings, at) in &script.imports {
@@ -964,7 +1052,15 @@ fn imported(
             (collection, account),
             actor,
         ) {
-            return Err(vec![error]);
+            if error.id != UNSUPPORTED || !selects_scripts(host) {
+                return Err(vec![error]);
+            }
+            refused.push(Refused {
+                package: exact_js_admit::secrets::IMPORT.into(),
+                operation: None,
+                call: None,
+                error,
+            });
         }
     }
     if exports.values().any(|own| !own.packages.is_empty()) {
@@ -988,7 +1084,30 @@ fn imported(
             }
         }
     }
-    Ok(names)
+    Ok(Imports {
+        names,
+        walked,
+        refused,
+    })
+}
+
+const UNSUPPORTED: &str = "contract-module-target-unsupported";
+
+#[cfg(feature = "ts-imports")]
+const WITHOUT_CLIENT: &str =
+    "linux loads `exact:secrets` only in an app with `dataActor`. Remove the import from this \
+     target's entry, or name the sources that use the secret in `dataActor` in app.json.";
+
+#[cfg(feature = "ts-imports")]
+fn target_error(
+    file: &Path,
+    text: &str,
+    message: String,
+    at: oxc_span::Span,
+) -> crate::CompileError {
+    let mut error = super::name_error(UNSUPPORTED, message, line_span(text, at));
+    error.file = Some(file.to_path_buf().into());
+    error
 }
 
 #[cfg(feature = "ts-imports")]
@@ -1031,9 +1150,9 @@ fn imported(
     _target: Option<&str>,
     _loader: &Loader<'_, '_>,
     _manifest: Option<&crate::Manifest>,
-) -> Result<BTreeMap<(PathBuf, String), ImportedNames>, Vec<crate::CompileError>> {
+) -> Result<Imports, Vec<crate::CompileError>> {
     match std::fs::metadata(module) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
         _ => {
             let mut error = super::name_error(
                 "contract-ts-imports-disabled",
@@ -1095,7 +1214,7 @@ pub(super) struct ImportedNames {
     pub(super) members: BTreeSet<String>,
     /// True when scanned from compiled app code (`app.rs`/`app.c`) rather than `app.ts`.
     pub(super) compiled: bool,
-    pub(super) shared_session: bool,
+    pub(super) refuse_stream: bool,
     #[cfg(feature = "ts-imports")]
     pub(super) star: bool,
     /// One package can be imported by several files in the same directory.

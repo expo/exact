@@ -507,6 +507,8 @@ impl Host {
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
         hooks.underline_offset = super::text_language::underline_offset(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
+        // A later plan can move a sibling image onto a button in an embedded host.
+        hooks.button_symbols = hooks.images && hooks.button;
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_modes = hooks.images && selection::symbol_modes(plan);
         hooks.symbol_paint |= hooks.symbol_modes;
@@ -527,7 +529,7 @@ impl Host {
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
         hooks.frame_timers = selection::frame_timers(plan);
-        hooks.popover_toggle = selection::popover_toggle(plan);
+        hooks.popover_toggle = selection::popover_toggles(plan).0;
         hooks.popover_rect = selection::popover_rect(plan);
         hooks.popover_side = hooks.popover_rect;
         hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);
@@ -754,7 +756,7 @@ impl Host {
             super::images::emit_image_fade(false, header, swift);
         }
         if hooks.scroll_zoom {
-            super::scroll_zoom::emit(false, header, swift);
+            super::scroll_zoom::emit_ios(plan, false, false, header, swift);
             files.swift(true, "scroll/ScrollZoom");
         }
         if hooks.hover {
@@ -845,6 +847,7 @@ impl Host {
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
         let native = hooks.hrefs
+            || hooks.window_choices
             || exact_core_plan::atom_press(plan)
             || hooks.press_detail
             || hooks.control_events

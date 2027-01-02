@@ -191,8 +191,8 @@ verbs = ["build", "swift", "cache", "release", "keys", "keys renew", "sign", "pu
 verb = "help"
 summary = "Print help for exact or for one verb."
 description = """
-Lists verbs, hosts and global flags. With a verb, describes it, as
-`exact <verb> --help` does."""
+Lists verbs, hosts and global flags. Try `exact help keys renew`
+or `exact keys renew --help`."""
 handler = "crate::ops::help::run"
 hosts = []
 target = { name = "verb", required = false, help = "The verb to describe." }
@@ -243,10 +243,9 @@ output = '''
 verb = "ops"
 summary = "Print the operation table and each operation's schemas."
 description = """
-Prints every row of the operation table, or one verb's: its hosts, target,
-flags, side effects, progress, cancellation and refusals, with the JSON schema
-of its input and of the envelope it returns. With --json, the schemas are data
-for a tool to read."""
+Lists each verb's hosts, target, flags, side effects, progress, cancellation,
+refusals and schemas for its input and result envelope. For one row as JSON,
+try `exact ops studio tick --json`."""
 handler = "crate::ops::operations::run"
 hosts = []
 target = { name = "verb", required = false, help = "Print only this verb's row." }
@@ -2102,7 +2101,9 @@ refused = '{"type":"object","required":["checkpoint"],"additionalProperties":fal
 [[operation]]
 verb = "test"
 summary = "Run Contract tests in fresh sessions."
-description = "iOS needs a Mac with Xcode."
+description = """
+iOS needs a Mac with Xcode. Web runs Chromium sandboxed by default.
+Only for trusted tests in isolated CI, `CHROME_NO_SANDBOX=1` disables the sandbox."""
 handler = "crate::ops::test"
 target = { name = "file", required = false, many = true, help = "Test or component files or folders (default app.test.contract)." }
 hosts = ["web", "ios", "windows"]
@@ -2131,6 +2132,8 @@ output = """
             "failed":{"type":"object","additionalProperties":false,"required":["step","reason","message"],
               "properties":{"step":{"type":"string"},"reason":{"type":"string"},"message":{"type":"string"}}}}}},
       "stderr":{"type":"string","description":"The file with the app's last errors, after a Windows test that did not pass."},
+      "console":{"type":"array","description":"What app.ts wrote to its console in a hostless test that did not pass.",
+        "items":{"type":"string"}},
       "held_sends":{"type":"object","description":"Pending reply counts by clock settle line and mutation slot.",
         "additionalProperties":{"type":"object","additionalProperties":{"type":"integer"}}},
       "inputs":{"type":"array","items":{"type":"string"}},"checkpoint":{"type":["string","null"]}}
@@ -2256,12 +2259,12 @@ summary = "Move the app's toolchain pin to the qualified release."
 description = """
 Uses the HTTPS origin in EXACT_TOOLCHAIN_ORIGIN; for a directory, run exact-bootstrap
 APP DIRECTORY CACHE --airgapped-origin -- update. Verifies the pack before changing
-app.json. A check reads no pack."""
+the pin. A check reads no pack."""
 handler = "crate::ops::update::run"
 hosts = []
 flags = [
-    { name = "check", help = "Report the qualified pin without changing app.json." },
-    { name = "releases", help = "With --check, verify and list the releases of the signed catalog." },
+    { name = "check", help = "Report the qualified pin without changing the app's. May record the verification in app.json and .exact/trust-state.json." },
+    { name = "releases", help = "With --check, verify and list the releases of the signed catalog; writes nothing." },
     { name = "all-pages", help = "Walk hash-chained catalog history pages back to sequence 1 (requires --releases)." },
 ]
 args = [
@@ -2463,6 +2466,7 @@ without_host = "checks Contract and configured hosts"
 target = { name = "path", required = false, help = "File or app folder (default app.contract)." }
 flags = [
   { name = "release", help = "Check release providers, streams and packaging. Compile app.ts for release." },
+  { name = "progress", help = "Write compiler progress and provisional web findings to stderr." },
   { name = "unsigned", help = "Unsigned device build." },
   { name = "stdin", help = "Contract on stdin." },
   { name = "overlays-stdin", help = "Web buffers as JSON on stdin." },
@@ -2680,8 +2684,8 @@ output = '''
   "properties": {
     "target": { "type": "string" },
     "request_server": {
-      "type": "object", "required": ["path", "sha256"], "additionalProperties": false,
-      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+      "type": "object", "required": ["path", "sha256", "places"], "additionalProperties": false,
+      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" }, "places": { "type": "string" } }
     },
     "release": { "type": "boolean" },
     "flavor": { "enum": ["development", "release"] },
@@ -2712,7 +2716,15 @@ output = '''
     "app_groups": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
     "ipa": { "type": ["string", "null"] },
     "plan_digest": { "type": ["string", "null"] },
-    "host": { "type": ["object", "null"] },
+    "host": {
+      "type": ["object", "null"],
+      "properties": {
+        "basis": {
+          "description": "Source of iOS host capabilities for stamping or module linking. The value 'explicit' means Exact checked the supplied host template.",
+          "enum": ["default", "toolchain", "explicit"]
+        }
+      }
+    },
     "native_reasons": { "type": "array" },
     "grants": { "type": "array" },
     "entitlements": { "type": ["string", "null"] },
@@ -2789,7 +2801,7 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["sign.refused"]
-output = '''{"type":"object","required":["bootstrap","root_version","release_files"],"properties":{"bootstrap":{"type":"string"},"root_version":{"type":"integer"},"release_files":{"type":"array","items":{"type":"string"}}},"additionalProperties":false}'''
+output = '''{"type":"object","required":["bootstrap","root_version","release_files","next_sequence"],"properties":{"bootstrap":{"type":"string"},"root_version":{"type":"integer"},"release_files":{"type":"array","items":{"type":"string"}},"next_sequence":{"type":["integer","null"],"description":"The first sequence of a release under new release keys. It assumes that the signing machine signed none above release/sequence in the keys folder. Null if the keys stay, if the root opens none above theirs, or if release/sequence is not above the targets_seq_floor in delivery.json, as before the first release."}},"additionalProperties":false}'''
 
 [[operation]]
 verb = "sign"
@@ -2802,7 +2814,7 @@ args = [
   { name = "keys", type = "string", required = true, help = "Release keys folder." },
   { name = "bootstrap", type = "path", required = true, help = "Bundled delivery.json." },
   { name = "sha256", type = "string", required = true, help = "Approved SHA-256 in lowercase hex." },
-  { name = "sequence", type = "integer", required = true, min = 1, max = 9223372036854775807, help = "Above the last signed value." },
+  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Default: the next one." },
   { name = "commit", type = "string", required = true, help = "Source revision." },
 ]
 side_effects = ["writes-files"]
@@ -2827,7 +2839,7 @@ flags = [
 args = [
   { name = "against", type = "string", required = false, omit_if_absent = true, help = "iOS --check RECORD_SHA256:EXECUTABLE or Mac .app." },
   { name = "keys", type = "string", required = false, omit_if_absent = true, help = "Release keys folder." },
-  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Next sequence." },
+  { name = "sequence", type = "integer", required = false, omit_if_absent = true, min = 1, max = 9223372036854775807, help = "Default: the next." },
   { name = "commit", type = "string", required = false, omit_if_absent = true, help = "Source revision." },
   { name = "set", type = "path", required = false, help = "Release set JSON." },
   { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Prepared iOS update. Use RECORD_SHA256:EXECUTABLE." },
@@ -2843,7 +2855,19 @@ side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["push.update-refused", "push.unavailable", "push.evolution-refused"]
-refused = '{ "type":"object","required":["ios_expressions","ios_styles"],"properties":{"ios_admission":{"type":"object","required":["status"],"properties":{"status":{"enum":["refused"]}}},"ios_kinds":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},"ios_styles":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."}}}} }'
+refused = '''
+{
+  "type": "object", "required": ["ios_expressions", "ios_styles"],
+  "properties": {
+    "ios_admission": {"type":"object","required":["status"],"properties":{"status":{"enum":["refused"]}}},
+    "ios_kinds": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},
+    "ios_expressions": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","checked","refused"]}}},
+    "ios_styles": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","partial","refused"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."},"unrecorded":{"type":"array","items":{"type":"string"},"description":"Styles the record cannot confirm, with their route in a release set."}}},
+    "ios_compiled": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose compiled functions the record cannot confirm."}},"description":"An older record cannot establish which functions the installed library supplies."},
+    "ios_http": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose HTTP transport the record cannot confirm."}},"description":"An older record cannot establish whether this build supplies exact:http."}
+  }
+}
+'''
 output = '''
 {
   "type": "object",
@@ -2877,7 +2901,9 @@ output = '''
     ] },
     "ios_expressions": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
     "ios_kinds": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
-    "ios_styles": { "type": "object", "required":["status"], "properties":{"status":{"enum":["partial","not checked"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."}} },
+    "ios_compiled": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose compiled functions the record cannot confirm."}},"description":"An older record cannot establish which functions the installed library supplies."},
+    "ios_http": {"type":"object","required":["status"],"properties":{"status":{"enum":["not checked"]},"routes":{"type":"array","items":{"type":"string"},"description":"Routes whose HTTP transport the record cannot confirm."}},"description":"An older record cannot establish whether this build supplies exact:http."},
+    "ios_styles": {"type":"object","required":["status"],"properties":{"status":{"enum":["partial","not checked"]},"missing_bindings":{"type":"integer","minimum":0,"description":"Counts each element and property pair with a missing style value or reader once."},"unrecorded":{"type":"array","items":{"type":"string"},"description":"Styles the record cannot confirm, with their route in a release set."}}},
     "recovery": { "type": "object" },
     "release": { "type": ["object", "null"] },
     "manifest_sha256": { "type": "string" },
@@ -3019,11 +3045,11 @@ description = """
 Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
 iOS alarms, scenes, watch-pulse
 watchOS watch-workout
-iOS/Android face-tracking, gallery
+iOS/Android face-tracking, gallery, image-cache
 Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, process-speech, shortcut-holds, system-audio
+Mac desktop-accessibility, files, process-speech, shortcut-holds, system-audio
 Mac/Windows desktop-window, global-pointer, window-capture
 Desktop login-item
 Apple/Android documents, storage

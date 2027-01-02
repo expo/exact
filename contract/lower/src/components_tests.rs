@@ -1076,6 +1076,7 @@ component Chip
         &mut Default::default(),
         &Default::default(),
         None,
+        None,
         &mut work,
     );
     assert_eq!(prepared.unwrap().defs.len(), 1);
@@ -1355,6 +1356,8 @@ mod sizes;
 #[path = "components_families.rs"]
 mod families;
 
+#[path = "components_ids_tests.rs"]
+mod ids;
 #[path = "components_verdicts.rs"]
 mod verdicts;
 

@@ -12,7 +12,7 @@ const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
 let browser, work;
 
 beforeAll(async () => {
-  browser = await suiteBrowser();
+  browser = await suiteBrowser(process.env.EXACT_TEXTS_BROWSER);
   work = mkdtempSync(join(tmpdir(), 'exact-texts-'));
 });
 afterAll(async () => {
@@ -50,6 +50,10 @@ test('only the selected table loads and both labels survive a press', async () =
       ['de-AT', 'Sachen', 'Add', 'de-AT'],
     ]) {
       const page = await browser.newPage({ locale });
+      // WebKit can report de-DE for a context opened with de-AT.
+      if (await page.evaluate(() => navigator.languages[0]) !== locale) {
+        await page.addInitScript(tag => Object.defineProperty(navigator, 'languages', {value: [tag]}), locale);
+      }
       const requests = [];
       page.on('request', request => {
         if (request.resourceType() === 'fetch') requests.push(new URL(request.url()).pathname);
@@ -118,10 +122,13 @@ test('a count picks its plural form in the language of the reader', async () => 
 }, 60000);
 
 test('every language has the plural categories of Intl.PluralRules', async () => {
+  // Bun supplies the expected forms. Spanish and Afrikaans need CLDR 49.
+  // The native locale test covers Bulgarian because Bun also selects `many` for 7.
   const tags = ('en ja hi hy si ln tzm da is fil lv lag ksh he se shi ro hr fr es pt-PT gd sl dsb cs pl ru lt br '
-    + 'mt ga gv kw ar cy').split(' ');
+    + 'mt ga gv kw ar cy sv be uk tk kk it ka sq mk mr ca az gu bn or ne hu af blo').split(' ');
   const forms = ['zero', 'one', 'two', 'few', 'many', 'other'].map(form => `${form} {{${form}}}`).join(' ');
-  const due = `.input {$count :number} .match $count ${forms} * {{*}}`;
+  const message = (input, rest) => `.input {$count :number${input}} .match $count ${forms} * {{${rest}}}`;
+  const due = message('', '*'), place = message(' select=ordinal', '*');
   const list = (size, value) => `text range(${size}).map(n => t("due", count=${value})).join(" ") testId="${value}"`;
   const server = publish(app('categories', `component App:
   action read(tag: string):
@@ -134,13 +141,18 @@ test('every language has the plural categories of Intl.PluralRules', async () =>
       ${list(131, 'n / 10')}
       ${list(131, 'n / 100')}
       ${list(23, 'n * 100000')}
-`, Object.fromEntries(tags.map(tag => [tag, { due }]))), 'categories-site');
+      text range(131).map(n => t("place", count=n)).join(" ") testId="places"
+      text range(131).map(n => t("place", count=n / 10)).join(" ") testId="places-tenths"
+      text range(131).map(n => t("place", count=n * 50)).join(" ") testId="places-50"
+`, Object.fromEntries(tags.map(tag => [tag, { due, place }]))), 'categories-site');
   const page = await browser.newPage();
   try {
     await page.goto(server.url.href);
     for (const tag of tags) {
       const rules = new Intl.PluralRules(tag, { maximumFractionDigits: 20 });
       const categories = (size, value) => Array.from({ length: size }, (_, n) => rules.select(value(n))).join(' ');
+      const order = new Intl.PluralRules(tag, { type: 'ordinal' });
+      const places = value => Array.from({ length: 131 }, (_, n) => order.select(value(n))).join(' ');
       await page.getByRole('button', { name: tag, exact: true }).click();
       await page.locator(`html[lang="${tag}"]`).waitFor();
       expect(await texts(page), tag).toEqual([
@@ -148,6 +160,9 @@ test('every language has the plural categories of Intl.PluralRules', async () =>
         categories(131, n => n / 10),
         categories(131, n => n / 100),
         categories(23, n => n * 100000),
+        places(n => n),
+        places(n => n / 10),
+        places(n => n * 50),
       ]);
     }
   } finally {
@@ -1003,6 +1018,8 @@ test('a page loads a language once, with its formats, and a switch keeps what th
   const languages = {
     en: { hi: 'Hello' }, de: { hi: 'Hallo SENTINEL-de' }, ar: { hi: 'SENTINEL-ar' }, ja: { hi: 'SENTINEL-ja' },
   };
+  // Keep the month on a fixed line height. A taller Arabic font can otherwise
+  // make the browser scroll to keep the focused draft in place.
   const app = localized('switch', {}, `routes nav:
   home "/" render=build
   detail "/detail" render=build
@@ -1021,7 +1038,7 @@ component App:
         link "Detail" href=path("detail")
       else:
         text t("hi") testId="hi"
-        text formatDate("2026-12-24", 0, "month") testId="month"
+        text formatDate("2026-12-24", 0, "month") line-height="20px" testId="month"
         text formatNumber(1234.5, "decimal") testId="number"
         input value=draft input=edit aria-label="Draft"
         for tag in ["de", "ar", "en"] key=tag:

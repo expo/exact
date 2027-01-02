@@ -30,6 +30,7 @@ pub(super) struct Origin {
     pub(super) account_images: bool,
     pub(super) account_sources: bool,
     pub(super) account_actor: Vec<String>,
+    pub(super) actor_http: bool,
     pub(super) account_secrets: bool,
     pub(super) account_gestures: bool,
     pub(super) account_modal_panels: bool,
@@ -215,6 +216,12 @@ pub(super) fn select_collection(
         return Err(refusal(source, origin.range, format!("{why} {remedy}")));
     }
     if let Some(account) = account {
+        if let Some(row) = super::native_views::local::calls(&plan.0).find(|row| row.live) {
+            return Err(refusal(source, origin.range, format!(
+                "An iOS account collection cannot read the stream `{}` from `{}`. Use a device collection or remove the stream.",
+                plan.0.str(row.declared), plan.0.str(row.package)
+            )));
+        }
         origin.account = Some(account.record);
         if !incoming && super::native_views::local::has_calls(&plan.0) {
             check_files(&plan.0, plan.1.compiled_app_root())
@@ -232,7 +239,8 @@ pub(super) fn select_collection(
             }
         }
         let compiled_sources =
-            super::app_code::sources(plan.1.compiled_app_root()).unwrap_or_default();
+            super::app_code::sources(plan.1.compiled_app_root(), exact_library_build::Host::Ios)
+                .unwrap_or_default();
         let has_ts_source = exact_core_plan::app_source_names(&plan.0)
             .any(|name| !compiled_sources.iter().any(|s| s == name));
         origin.account_sources =
@@ -247,9 +255,7 @@ pub(super) fn select_collection(
             .map_err(|why| refusal(source, origin.range.clone(), why))?
             .flatten();
         reject_if!(auth.is_some() || plan.0.account_call().is_some() => origin.account_required(source));
-        let compiled_sources =
-            super::app_code::sources(plan.1.compiled_app_root()).unwrap_or_default();
-        if let Some(feature) = unsupported_local(&plan.0, &origin.archive, &compiled_sources) {
+        if let Some(feature) = unsupported_local(&plan.0, &origin.archive) {
             return Err(refusal(source, origin.range, format!(
                 "A local iOS collection does not support {feature}. Remove the unsupported feature or build without the collection."
             )));
@@ -261,11 +267,7 @@ pub(super) fn select_collection(
     Ok((plan, origin))
 }
 
-fn unsupported_local(
-    plan: &Plan,
-    archive: &OriginArchive,
-    compiled_sources: &[String],
-) -> Option<&'static str> {
+fn unsupported_local(plan: &Plan, archive: &OriginArchive) -> Option<&'static str> {
     if unsupported_dialogs(plan, false) {
         return Some("alerts, dialogs or Back guards");
     }
@@ -298,20 +300,8 @@ fn unsupported_local(
     if archive.page {
         return Some("`exactPage()`");
     }
-    if super::images::uses_images(plan) || crate::selection::native(plan, "Svg") {
-        return Some("images or vector drawings");
-    }
-    let compiled_owns_all = !compiled_sources.is_empty()
-        && exact_core_plan::app_source_names(plan)
-            .all(|name| compiled_sources.iter().any(|own| own == name));
-    if !plan.fetches.is_empty()
-        || (!compiled_owns_all
-            && plan
-                .mutations
-                .iter()
-                .any(|m| plan.str(m.name) != "@local/effects"))
-    {
-        return Some("HTTP requests");
+    if crate::selection::native(plan, "Svg") {
+        return Some("vector drawings");
     }
     super::account_origin::unsupported(plan, true)
         .into_iter()
@@ -382,6 +372,7 @@ impl Origin {
                             account_images: false,
                             account_sources: false,
                             account_actor: Vec::new(),
+                            actor_http: false,
                             account_secrets: false,
                             account_files: false,
                             account_windows: false,

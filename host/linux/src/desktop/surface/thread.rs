@@ -4,6 +4,11 @@
 mod library;
 use library::{Again, Session, Text, Told};
 pub use library::{Key, Point};
+#[cfg(feature = "surface-models")]
+#[path = "model.rs"]
+mod model;
+#[cfg(feature = "surface-models")]
+pub use model::{Model, Reply};
 
 use std::{
     collections::VecDeque,
@@ -89,6 +94,10 @@ pub trait Output {
     #[cfg(feature = "test-receipts")]
     fn report(&self, _report: Report) {}
     fn name(&self) -> &str;
+    /// Where a game keeps its save.
+    fn folder(&self) -> Option<&Path> {
+        None
+    }
     fn say(&self, said: Said);
     fn picture(&self, width: u32, height: u32, rgba: &[u8]);
     fn describe(&self, text: String);
@@ -115,6 +124,8 @@ pub enum Input {
     /// Ends the draft and inserts this text.
     Commit(String),
     Point(Point),
+    #[cfg(feature = "surface-models")]
+    Model(Model),
     Focus(bool),
     Show(bool),
 }
@@ -422,11 +433,16 @@ fn draw(
     #[cfg(feature = "test-receipts")]
     let opened = opened.inspect_err(|_| out.report(Report::failed("module", "load")));
     let mut session = opened?;
+    if let Some(folder) = out.folder() {
+        session.pass(0, Text::Folder, folder.as_os_str().as_encoded_bytes());
+    }
     #[cfg(feature = "test-receipts")]
     out.report(Report {
         adapter: session.report(None).adapter,
         ..Report::default()
     });
+    #[cfg(feature = "surface-models")]
+    let mut models = model::Waiting::default();
     let mut due = Some(0);
     while let Some(turn) = inbox.wait(due) {
         for (at, input) in turn.inputs {
@@ -444,6 +460,8 @@ fn draw(
                 }
                 Input::Commit(text) => session.pass(at, Text::Commit, text.as_bytes()),
                 Input::Point(point) => session.point(at, point),
+                #[cfg(feature = "surface-models")]
+                Input::Model(model) => models.pass(&mut session, model),
                 Input::Focus(focused) => session.focus(at, focused),
                 Input::Show(shown) => session.show(at, shown),
             }
@@ -470,6 +488,8 @@ fn draw(
             }
         }
         tell(|kind| session.take(kind), out);
+        #[cfg(feature = "surface-models")]
+        models.hear(|kind| session.take(kind))?;
         let ended = messages(inbox, |kind| session.take(kind), |said| out.say(said));
         #[cfg(feature = "test-receipts")]
         if ended.is_err() {

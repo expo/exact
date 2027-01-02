@@ -352,6 +352,41 @@ pub unsafe extern "C" fn exact_delivery_open_asset(
     })
 }
 
+/// Calls the reader only for a verified file in the running update. An absent
+/// entry permits bundle lookup. A damaged file fails the read.
+///
+/// # Safety
+/// The handle is exclusive, the name is readable for its length and the callback
+/// copies the bytes before returning without reentering the handle.
+#[no_mangle]
+pub unsafe extern "C" fn exact_delivery_read_picture(
+    raw: *mut c_void,
+    name: *const u8,
+    name_len: usize,
+    context: *mut c_void,
+    receive: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize)>,
+) -> bool {
+    let (Some(host), Some(receive)) = (raw.cast::<AppleDeliveryHost>().as_mut(), receive) else {
+        return false;
+    };
+    let name = match borrowed_str(name, name_len) {
+        Ok(name) => name,
+        Err(error) => return host.fail(error),
+    };
+    host.perform(|session, _| {
+        if session.active_release() == exact_delivery::ActiveRelease::Embedded {
+            return Ok(());
+        }
+        match session.open_asset(name) {
+            Ok(bytes) => receive(context, bytes.as_ptr(), bytes.len()),
+            Err(exact_delivery::Error::MissingAsset(_)) => (),
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    })
+    .is_some()
+}
+
 enum Reply {
     Keep,
     Release,
@@ -628,19 +663,21 @@ fn host_clock() -> Option<u64> {
         .filter(|&secs| secs > 0)
 }
 
-/// Check the verified stage, including a plan reused from the blob store.
+/// Check a verified stage, including files reused from the blob store.
 /// The caller activates the same sequence and manifest only on success.
 ///
 /// # Safety
-/// The handle is exclusive, the digest is readable and the callback may
-/// borrow the plan only for the call. It must not reenter the host.
+/// The handle is exclusive and the digest readable. The callback may borrow
+/// the plan and script only for the call. It must not reenter the host.
 #[no_mangle]
-pub unsafe extern "C" fn exact_delivery_check_plan(
+pub unsafe extern "C" fn exact_delivery_check_stage(
     raw: *mut c_void,
     sequence: u64,
     manifest_hex: *const u8,
     manifest_len: usize,
-    accepts: extern "C" fn(*const u8, usize) -> bool,
+    script: bool,
+    vectors: bool,
+    accepts: extern "C" fn(*const u8, usize, *const u8, usize) -> bool,
 ) -> bool {
     let Some(holder) = raw.cast::<AppleDeliveryHost>().as_mut() else {
         return false;
@@ -653,21 +690,44 @@ pub unsafe extern "C" fn exact_delivery_check_plan(
     holder
         .perform(|session, _refusals| {
             let store = session.store();
-            let name = if cfg!(target_os = "macos") {
-                "plan.bin"
-            } else {
-                "hello.plan"
-            };
-            let result = store.staged_asset(id, name).and_then(|plan| {
-                let bytes = plan.as_ref();
-                if accepts(bytes.as_ptr(), bytes.len()) {
-                    return Ok(());
+            let inspect = || {
+                let name = if cfg!(feature = "origin") {
+                    "origin.plan"
+                } else if cfg!(target_os = "macos") {
+                    "plan.bin"
+                } else {
+                    "hello.plan"
+                };
+                let plan = store.staged_asset(id, name)?;
+                if cfg!(feature = "vectors") && vectors {
+                    store.staged_asset(id, exact_delivery::VECTORS)?;
                 }
+                let code = (cfg!(feature = "script") && script)
+                    .then(|| store.staged_asset(id, "app.ibc"))
+                    .transpose()?;
+                let bytes = plan.as_ref();
+                let (ibc, len) = code.as_ref().map_or((std::ptr::null(), 0), |asset| {
+                    let bytes = asset.as_ref();
+                    (bytes.as_ptr(), bytes.len())
+                });
+                Ok(accepts(bytes.as_ptr(), bytes.len(), ibc, len))
+            };
+            // Only a missing manifest entry or a definite loader refusal makes
+            // this revision incompatible. A failed disk read can be retried.
+            let reject = |reason| {
                 store.reject_staged(id)?;
-                Err(exact_delivery::Error::Envelope(
-                    "the installed app cannot open the update plan".into(),
-                ))
-            });
+                Err(exact_delivery::Error::Envelope(reason))
+            };
+            let result = match inspect() {
+                Ok(true) => Ok(()),
+                Ok(false) => {
+                    reject("the installed app cannot open the update plan or its files".into())
+                }
+                Err(exact_delivery::Error::MissingAsset(name)) => reject(format!(
+                    "the installed app cannot open the update plan without {name}"
+                )),
+                Err(error) => Err(error),
+            };
             #[cfg(feature = "refusals")]
             if let Err(error) = &result {
                 _refusals.failed(session, exact_delivery::Refusal::new(error, sequence));

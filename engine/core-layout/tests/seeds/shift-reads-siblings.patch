@@ -1,0 +1,20 @@
+# test: exact-layout lib style::order::tests::deleting_first_child_renumbers_groups_and_the_rewritten_boundary
+# expect: assertion failed: tree.ordinal_writes - before <=
+--- a/layout/api/src/style/order.rs
++++ b/layout/api/src/style/order.rs
+@@ -88,12 +88,7 @@
+         while at < end {
+             let first = self.children(parent)[at];
+-            let ordinal = &mut self.node_mut(first).ordinal;
+-            debug_assert_ne!(ordinal.length, 0);
+-            ordinal.at = base + at as u32;
+-            at += usize::from(ordinal.length);
+-            #[cfg(test)]
+-            {
+-                self.ordinal_writes += 1;
+-            }
++            let length = usize::from(self.node(first).ordinal.length);
++            self.number_group(parent, at..at + length);
++            at += length;
+         }
+     }

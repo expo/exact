@@ -1,4 +1,4 @@
-//! macOS build-and-run combination tests for compiled app code (`app.rs`) alongside collections,
+//! macOS build-and-run combination tests for compiled app code alongside collections,
 //! `dataActor` + direct functions, `delivery.json` signed updates, `host.macos.store`, and
 //! `rust.module.package` (LLP 1279).
 #![cfg(target_os = "macos")]
@@ -29,9 +29,22 @@ fn run_probe(exec: &Path, probe: &Path, script: Option<&str>, extra: &[&str]) ->
         .spawn()
         .unwrap_or_else(|e| panic!("spawn {}: {e}", exec.display()));
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut peak = 0;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
+        }
+        let mut usage = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
+        // SAFETY: the kernel writes the requested version on success.
+        unsafe {
+            if libc::proc_pid_rusage(
+                child.id() as _,
+                libc::RUSAGE_INFO_V4,
+                usage.as_mut_ptr().cast(),
+            ) == 0
+            {
+                peak = usage.assume_init().ri_lifetime_max_phys_footprint;
+            }
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
@@ -40,11 +53,17 @@ fn run_probe(exec: &Path, probe: &Path, script: Option<&str>, extra: &[&str]) ->
         }
         std::thread::sleep(Duration::from_millis(50));
     };
+    eprintln!("App peak physical footprint during probe: {peak} bytes");
     let text = fs::read_to_string(probe)
         .unwrap_or_else(|e| panic!("read probe {} (status {status}): {e}", probe.display()));
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert!(status.success(), "app exited {status}: {json}");
     json
+}
+
+/// The hourly guard refuses a compiler wrapper outside the checkout's target directory.
+fn build_folder() -> tempfile::TempDir {
+    tempfile::tempdir_in(exact_apple_tool::root().join("target")).unwrap()
 }
 
 fn collect_texts(value: &serde_json::Value, out: &mut Vec<String>) {
@@ -197,7 +216,7 @@ impl ColApp {
 "#,
         )
         .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -277,7 +296,7 @@ export function actorScore(n: number): string {
 "#,
         )
         .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -351,7 +370,7 @@ impl UpdApp {
 "#,
         )
         .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -419,34 +438,8 @@ impl StoreCombo {
 "#,
         )
         .unwrap();
-        fs::write(
-            app.join("store.rs"),
-            r#"use exact_engine_api::Reply;
-use exact_plan::Value;
-use std::path::PathBuf;
-
-pub struct Store;
-
-impl Store {
-    pub fn open(_root: PathBuf) -> Result<Self, String> {
-        Ok(Self)
-    }
-
-    pub fn call(&mut self, source: &str, _args: &[u8]) -> Reply {
-        if source == "fromStore" {
-            Reply::Called(Ok(Value::from("store:yes").to_bytes()))
-        } else {
-            Reply::Called(Err(exact_engine_api::CallFailure::new(
-                exact_engine_api::CallFailureKind::Unavailable,
-                format!("unknown {source}"),
-            )))
-        }
-    }
-}
-"#,
-        )
-        .unwrap();
-        let out = tempfile::tempdir().unwrap();
+        write_store(app);
+        let out = build_folder();
         let product = build_app(
             app,
             &MacosBuildOptions {
@@ -534,7 +527,7 @@ component App:
         .replace("ADDRESS", &address.to_string()),
     )
     .unwrap();
-    let out = tempfile::tempdir().unwrap();
+    let out = build_folder();
     let product = build_app(
         app,
         &MacosBuildOptions {
@@ -548,7 +541,7 @@ component App:
     let resources = product.bundle.join("Contents/Resources");
     let installed = mac_build(&resources.join("delivery.json")).unwrap();
     let roots = RootList::first(installed.root_text.clone()).unwrap();
-    let manifest = mac_manifest(&installed, &resources, &roots).unwrap();
+    let manifest = mac_manifest(&installed, &resources, &resources, &roots).unwrap();
     let time = now();
     let update = fixture.signed_with(
         1,
@@ -648,13 +641,33 @@ component App:
 #[test]
 #[ignore = "builds a Mac collection app with TypeScript and an app-owned Swift module"]
 fn a_local_collection_receives_swift_and_typescript_replies() {
-    let dir = tempfile::tempdir().unwrap();
+    rooms(false, false);
+}
+
+#[test]
+#[ignore = "opens an AppKit collection window with two TypeScript stream readers"]
+fn a_local_collection_keeps_reading_after_the_preview_returns() {
+    rooms(true, false);
+}
+
+#[test]
+#[ignore = "opens an AppKit collection window with an actor and an ordinary stream reader"]
+fn a_local_collection_keeps_reading_in_the_actor_after_the_preview_returns() {
+    rooms(true, true);
+}
+
+fn rooms(streams: bool, actor: bool) {
+    let dir = build_folder();
     let app = dir.path();
     let module = app.join("modules/recorder");
     fs::create_dir_all(module.join("macos")).unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"]}"#,
+        if actor {
+            r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"],"dataActor":{"scope":"session-reset","sources":["heading"]}}"#
+        } else {
+            r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"]}"#
+        },
     )
     .unwrap();
     fs::write(
@@ -714,6 +727,55 @@ final class RecorderModule: ExactModule {
 "#,
     )
     .unwrap();
+    if streams {
+        let page = app.join("app.contract");
+        let source = fs::read_to_string(&page).unwrap();
+        fs::write(
+            &page,
+            source
+                .replace(
+                    "  state error",
+                    "  resource first = preview() as shape string\n  state error",
+                )
+                .replace(
+                    "if current(name):",
+                    r#"if first == "preview" && name == "room-general":"#,
+                ),
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.ts"),
+            r#"import { titles } from "local/recorder"
+export async function preview() {
+  for await (const title of titles()) return title
+  return ""
+}
+export async function* heading(room: string) {
+  for await (const title of titles()) yield title + room
+}
+"#,
+        )
+        .unwrap();
+        fs::write(module.join("module.contract"),
+            "module:\n  async record(title: string) -> string\n  stream titles: string lossless(2)\n").unwrap();
+        let swift = module.join("macos/Recorder.swift");
+        let provider = fs::read_to_string(&swift).unwrap();
+        fs::write(
+            swift,
+            provider.replace(
+                "  private var count",
+                r#"  func titles(context: CallContext) -> AsyncThrowingStream<String, Error> {
+    AsyncThrowingStream { reader in
+      reader.yield("preview")
+      reader.yield("room-")
+    }
+  }
+
+  private var count"#,
+            ),
+        )
+        .unwrap();
+    }
     let product = build_app(
         app,
         &MacosBuildOptions {
@@ -732,4 +794,629 @@ final class RecorderModule: ExactModule {
     for text in ["room-general-1", "room-general-2"] {
         assert!(texts.iter().any(|t| t == text), "{probe}");
     }
+}
+
+#[path = "../../../app-library/fixtures/combined/cases.rs"]
+mod combined;
+
+#[path = "../../../app-library/fixtures/combined/pixel.rs"]
+mod pixel;
+#[path = "../../../app-library/fixtures/combined/updates.rs"]
+mod updates;
+
+fn write_store(app: &Path) {
+    fs::write(
+        app.join("store.rs"),
+        r#"use exact_engine_api::Reply;
+use exact_plan::Value;
+use std::path::PathBuf;
+
+pub struct Store;
+
+impl Store {
+    pub fn open(_root: PathBuf) -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    pub fn call(&mut self, source: &str, _args: &[u8]) -> Reply {
+        if source == "fromStore" {
+            Reply::Called(Ok(Value::from("store:yes").to_bytes()))
+        } else {
+            Reply::Called(Err(exact_engine_api::CallFailure::new(
+                exact_engine_api::CallFailureKind::Unavailable,
+                format!("unknown {source}"),
+            )))
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+}
+
+fn add_canvas_capture(app: &Path) {
+    let json = app.join("app.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+    config["grants"] = serde_json::json!(["fs.write app:/data/score.png"]);
+    fs::write(json, config.to_string()).unwrap();
+    let file = app.join("app.contract");
+    let contract = fs::read_to_string(&file)
+        .unwrap()
+        .replace(
+            "  action bump:\n    step = step + 1",
+            r#"  state picture = ""
+  resource fx = exactSurface("score") as shape ShaderState
+  action bump:
+    captureScreenshot("score", "app:/data/score.png")
+  action saved(e: FrameCapture):
+    picture = e.error == "" ? e.path : e.message"#,
+        )
+        .replace("current(score):", "current(score) && fx.ready:")
+        .replace(
+            "canvas surface=",
+            r#"if picture != "":
+        text picture testId="shot"
+      canvas id="score" capture=saved surface="#,
+        );
+    fs::write(file, contract).unwrap();
+}
+
+#[test]
+#[ignore = "builds and launches Swift and Kotlin AppKit releases"]
+fn compiled_releases_run_with_collections_actors_and_signed_updates() {
+    use exact_library_build::Language;
+    let out = tempfile::tempdir().unwrap();
+    let languages = [(Language::Kotlin, "kt"), (Language::Swift, "swift")]
+        .into_iter()
+        .filter(|(lang, _)| exact_library_build::test_compiler(*lang))
+        .collect::<Vec<_>>();
+    for name in ["query", "delivery", "store", "actor", "collection"] {
+        for &(lang, ext) in &languages {
+            eprintln!("{} {name}", lang.id());
+            let dir = tempfile::tempdir().unwrap();
+            let app = dir.path();
+            let tag = lang.id();
+            let expected = match name {
+                "collection" => {
+                    combined::collection(app, ext);
+                    "note:tea".to_owned()
+                }
+                "query" => {
+                    combined::query(app, ext);
+                    add_canvas_capture(app);
+                    format!("{tag}:macos:1:42")
+                }
+                "delivery" => {
+                    updates::prepare(app, ext, "macos-arm64");
+                    format!("{tag}:macos:1:10")
+                }
+                "store" => {
+                    combined::score(app, ext, None);
+                    fs::remove_file(app.join("app.ts")).unwrap();
+                    let json = app.join("app.json");
+                    let mut config: serde_json::Value =
+                        serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+                    config.as_object_mut().unwrap().remove("dataActor");
+                    config["host"] = serde_json::json!({"macos": {"store": true, "storeSources": ["fromStore"]}});
+                    fs::write(json, config.to_string()).unwrap();
+                    let contract = fs::read_to_string(app.join("app.contract")).unwrap();
+                    fs::write(
+                        app.join("app.contract"),
+                        contract.replace(
+                            "nextScore(step) as shape number",
+                            "fromStore() as shape string",
+                        ),
+                    )
+                    .unwrap();
+                    write_store(app);
+                    format!("{tag}:macos:1:store:yes")
+                }
+                _ => {
+                    combined::score(app, ext, None);
+                    format!("{tag}:macos:2:30")
+                }
+            };
+            let product = build_app(
+                app,
+                &MacosBuildOptions {
+                    release: true,
+                    unsigned: true,
+                    out_dir: Some(out.path().to_owned()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let store = app.join("store");
+            let mut args = vec!["--exact-origin-dir", store.to_str().unwrap()];
+            let window = app.join("window.png");
+            if name == "query" {
+                // Keep the offscreen window drawable. The release app reads its own canvas
+                // with captureScreenshot, since the window snapshot omits Metal pixels.
+                args.extend(["--exact-snapshot-png", window.to_str().unwrap()]);
+            }
+            let script = match name {
+                "query" => "wait-for:status-1:12000;press:bump;wait-for:shot:12000",
+                "collection" => "wait-for:stored:30000",
+                "actor" => "wait-for:status-1:30000;press:bump;wait-for:status-2:30000",
+                _ => "wait-for:status-1:30000",
+            };
+            let probe = run_probe(
+                &product.executable,
+                &app.join("probe.json"),
+                Some(script),
+                &args,
+            );
+            assert!(probe_texts(&probe).contains(&expected), "{name}: {probe}");
+            if name == "query" {
+                assert!(
+                    probe_texts(&probe).contains(&"app:/data/score.png".to_owned()),
+                    "{probe}"
+                );
+                assert!(
+                    pixel::blue_surface(
+                        &fs::read(
+                            app.join(
+                                "Library/Application Support/dev.exact.combined/data/score.png"
+                            )
+                        )
+                        .unwrap()
+                    ),
+                    "shader missing"
+                );
+            }
+            if name == "delivery" {
+                updates::check(
+                    app,
+                    ext,
+                    &product.bundle.join("Contents/Resources"),
+                    "plan.bin",
+                    exact_delivery::MAC_APP_CODE,
+                );
+            }
+        }
+    }
+}
+
+#[allow(dead_code)]
+#[path = "../../../apple/tool/tests/support/socket.rs"]
+mod socket;
+
+#[test]
+#[ignore = "opens an AppKit collection window and two loopback WebSockets"]
+fn local_rows_between_actor_frames() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let dir = build_folder();
+    let app = dir.path();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.live","name":"Live"},"dataActor":{"scope":"session-reset","sources":["connect","next"]}}"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"type Room = { id: string, title: string }
+collection rooms: Room key id origin:
+  order (id)
+component App:
+  resource ready = connect() as shape string
+  state error = ""
+  mutation reply as shape string then save
+  action add:
+    send reply = next()
+  action save:
+    match reply:
+      case some(value):
+        write rooms.add(Room(title=value))
+      case none:
+        error = "failed"
+  view:
+    column:
+      text error
+      if current(ready):
+        button "Add" press=add testId="add"
+      list virtualized=true height=180 estimated-item-height=40:
+        for r in rooms:
+          row height=40:
+            text r.title testId=r.title
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.ts"),
+        r#"import { fetch } from "exact:http"
+export const grants = "net.websocket ws://ADDRESS\nnet.fetch http://ADDRESS"
+let workspace: WebSocket
+let room: WebSocket
+let rounds = 0
+function open(path: string): Promise<WebSocket> {
+  return new Promise<WebSocket>(resolve => {
+    const socket = new WebSocket("ws://ADDRESS/" + path)
+    socket.onopen = () => resolve(socket)
+  })
+}
+async function join(): Promise<WebSocket> {
+  const ticket = await fetch("http://ADDRESS/ticket", {
+    headers: { Authorization: "Bearer fixture" }
+  })
+  return open("room?ticket=" + new Uint8Array(ticket.body)[0])
+}
+export function connect(): AsyncIterator<string> {
+  let connected = false
+  return {
+    async next() {
+      if (connected) return { done: true as const, value: undefined }
+      workspace = await open("workspace")
+      room = await join()
+      connected = true
+      return { done: false as const, value: "ready" }
+    }
+  }
+}
+function read(socket: WebSocket): Promise<string> {
+  return new Promise<string>(resolve => {
+    socket.onmessage = event => resolve(String(event.data))
+    socket.send("next")
+  })
+}
+export async function next(): Promise<string> {
+  if (++rounds === 3) {
+    room.close()
+    room = await join()
+  }
+  return await read(workspace) + await read(room)
+}
+"#
+        .replace("ADDRESS", &address.to_string()),
+    )
+    .unwrap();
+    let product = build_app(app, &MacosBuildOptions::default()).unwrap();
+    let server = std::thread::spawn(move || {
+        use std::io::Write;
+        let request = |path: &str| {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            let request = socket::Request::read(&mut stream).unwrap();
+            assert_eq!(request.path, path);
+            (stream, request)
+        };
+        let (mut workspace, upgrade) = request("/workspace");
+        upgrade.accept(&mut workspace, "").unwrap();
+        for (ticket, rounds) in [(1, 1..=2), (2, 3..=3)] {
+            let (mut http, get) = request("/ticket");
+            assert_eq!(get.header("Authorization"), Some("Bearer fixture"));
+            http.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            http.write_all(&[ticket]).unwrap();
+            drop(http);
+            let (mut room, upgrade) = request(&format!("/room?ticket={ticket}"));
+            upgrade.accept(&mut room, "").unwrap();
+            for i in rounds {
+                for (name, stream) in [("workspace", &mut workspace), ("room", &mut room)] {
+                    assert_eq!(socket::receive(stream).unwrap().1, b"next");
+                    socket::send(stream, socket::TEXT, format!("{name}{i}").as_bytes()).unwrap();
+                }
+            }
+            if ticket == 1 {
+                let (kind, body) = socket::receive(&mut room).unwrap();
+                assert_eq!(kind, socket::CLOSE);
+                socket::send(&mut room, socket::CLOSE, &body).unwrap();
+            }
+        }
+    });
+    let script = concat!(
+        "wait-for:add:5000;press:add;wait-for:workspace1room1:5000;",
+        "press:add;wait-for:workspace2room2:5000;",
+        "press:add;wait-for:workspace3room3:5000"
+    );
+    let probe = run_probe(
+        &product.executable,
+        &app.join("probe.json"),
+        Some(script),
+        &["--exact-origin-dir", app.join("store").to_str().unwrap()],
+    );
+    let texts = probe_texts(&probe);
+    for row in ["workspace1room1", "workspace2room2", "workspace3room3"] {
+        assert!(texts.iter().any(|text| text == row), "{probe}");
+    }
+    server.join().unwrap();
+}
+
+#[test]
+#[ignore = "opens a collection window and streams 250 MB to a loopback server"]
+fn collection_files() {
+    use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+    const PART: u64 = 10 << 20;
+    const SIZE: u64 = 250_000_000;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for (name, source) in exact_module_schema::local::install::files("files").unwrap() {
+        let path = app.join("modules/files").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+    let data = app.join("Library/Application Support/org.example.parts/data");
+    fs::create_dir_all(&data).unwrap();
+    std::os::unix::fs::symlink(app, data.join("escape")).unwrap();
+    let mut file = fs::File::create(data.join("movie")).unwrap();
+    file.set_len(SIZE).unwrap();
+    for i in 0..SIZE.div_ceil(PART) {
+        file.seek(SeekFrom::Start(i * PART)).unwrap();
+        file.write_all(&[i as u8]).unwrap();
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.parts","name":"Parts"},"packages":["local/files"],"grants":["storage.files","fs.read app:/tmp"],"dataActor":{"scope":"session-reset","sources":["sendMovie","progress"]}}"#).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"type Clip = { id: string, title: string }
+collection clips: Clip key id origin:
+  order (id)
+component App:
+  resource sent = sendMovie() as shape string
+  resource loaded = progress() as shape number
+  task tick mount:
+    every(20, poll)
+  action poll:
+    refresh loaded
+  view:
+    column:
+      text loaded
+      text sent testId=sent
+      list virtualized=true height=180 estimated-item-height=40:
+        for clip in clips:
+          row height=40:
+            text clip.title
+"#,
+    )
+    .unwrap();
+    fs::write(app.join("app.ts"), r#"import { fetch, uploadProgress } from "exact:http"
+import { readFile, atomicWriteFile, copyFile, fileSize, mkdir, rm } from "local/files"
+export const grants = "net.fetch http://ADDRESS\nfs.read app:/data"
+let observed = false
+export function progress(): number {
+  const p = uploadProgress()
+  if (!p) return 0
+  if (p.total === 10485760 && p.loaded > 0 && p.loaded < p.total) observed = true
+  return p.loaded
+}
+async function saveClip(path: string): Promise<number> {
+  const destination = "app:/data/clip";
+  await copyFile({ path, destination });
+  const size = await fileSize({ path: destination });
+  if (size === 0) return 0;
+  const header = await readFile({ path: destination, start: 0, end: 1 });
+  return header[0];
+}
+// Publish the first frame so the probe can wait for the upload as remote work.
+export function sendMovie(): AsyncIterator<string> {
+  let step = 0
+  return {
+    async next() {
+      step++
+      if (step === 1) return { done: false as const, value: "uploading" }
+      if (step === 2) return { done: false as const, value: await upload() }
+      return { done: true as const, value: undefined }
+    }
+  }
+}
+async function upload(): Promise<string> {
+  const folder = "app:/data/clips"
+  await mkdir({path: folder})
+  const name = folder + "/one"
+  await atomicWriteFile({path: name, data: new Uint8Array([9])})
+  await atomicWriteFile({path: name, data: new Uint8Array([1, 2, 3])})
+  await copyFile({path: name, destination: folder + "/two"})
+  if (await saveClip(name) !== 1) return "header"
+  const bytes = await readFile({path: folder + "/two", start: 1, end: 3})
+  if (bytes.length !== 2 || bytes[0] !== 2 || bytes[1] !== 3 || !await rm({path: name})) return "bytes"
+  try {
+    await atomicWriteFile({path: "app:/data/escape/out", data: bytes})
+    return "escaped"
+  } catch {}
+  try {
+    await fileSize({path: "app:/data/escape/app.json"})
+    return "read outside"
+  } catch {}
+  const path = "app:/data/movie"
+  try {
+    await readFile({path, start: 0, end: 1048577})
+    return "oversized"
+  } catch {}
+  const size = await fileSize({path})
+  for (let start = 0; start < size; start += 10485760) {
+    const end = Math.min(start + 10485760, size)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await fetch("http://ADDRESS/" + start, {method:"PUT", exactBodyFrom:{path,start,end}})
+      if (r.status === 200) break
+      if (attempt) return "failed"
+    }
+  }
+  return observed ? "uploaded" : "no-progress"
+}
+"#.replace("ADDRESS",&address.to_string())).unwrap();
+    let product = build_app(app, &MacosBuildOptions::default()).unwrap();
+    let server = std::thread::spawn(move || {
+        let mut retried = false;
+        for i in (0..=3).chain(3..SIZE.div_ceil(PART)) {
+            let mut stream = BufReader::new(listener.accept().unwrap().0);
+            stream
+                .get_ref()
+                .set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert!(stream.read_line(&mut headers).unwrap() > 0);
+            }
+            let start = i * PART;
+            let len = PART.min(SIZE - start);
+            assert!(headers.starts_with(&format!("PUT /{start} ")), "{headers}");
+            assert!(headers
+                .to_lowercase()
+                .contains(&format!("content-length: {len}\r\n")));
+            let mut body = vec![0; len as usize];
+            if i == 0 {
+                // Give the polling resource several turns while the socket applies backpressure.
+                for chunk in body.chunks_mut(256 * 1024) {
+                    stream.read_exact(chunk).unwrap();
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            } else {
+                stream.read_exact(&mut body).unwrap();
+            }
+            assert_eq!(body[0], i as u8);
+            assert!(body[1..].iter().all(|b| *b == 0));
+            let status = if i == 3 && !retried {
+                retried = true;
+                503
+            } else {
+                200
+            };
+            write!(
+                stream.get_mut(),
+                "HTTP/1.1 {status} Reply\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+        }
+    });
+    let probe = run_probe(
+        &product.executable,
+        &app.join("probe.json"),
+        Some("wait-for:uploaded:20000"),
+        &["--exact-origin-dir", app.join("store").to_str().unwrap()],
+    );
+    assert!(
+        probe_texts(&probe).iter().any(|s| s == "uploaded"),
+        "{probe}"
+    );
+    assert!(!app.join("out").exists());
+    server.join().unwrap();
+}
+
+#[test]
+#[ignore = "builds and runs a macOS collection with compiled streams"]
+fn local_collection_delivers_both_stream_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.mac.rooms","name":"Rooms"},"host":{"macos":{"minimumOS":"14.0"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"type Room = { id: string, label: string }
+collection rooms: Room key id origin:
+  order (id)
+component App:
+  resource caption = transcript("general") as shape string else empty()
+  resource title = title() as shape string else empty()
+  resource tick = ticks() as shape number else empty()
+  resource count = updates() as shape number else empty()
+  task record when count > 0 key=count:
+    change(save)
+  action save:
+    if count == 1:
+      write rooms.put(Room(id="general", label="draft"))
+    if count == 2:
+      write rooms.set("general", label="published")
+  view:
+    column:
+      text `${title}-${tick}` testId=`room-${title}-${tick}`
+      text caption testId=`caption-${caption}`
+      text `${count}` testId=`count-${count}`
+      list virtualized=true height=160 estimated-item-height=40:
+        for room in rooms:
+          row height=40:
+            text room.label testId=room.label
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.rs"),
+        "mod feed { pub mod captions; }\nexact_app::export!(feed::captions::Rooms: transcript);\n",
+    )
+    .unwrap();
+    fs::create_dir(app.join("feed")).unwrap();
+    fs::write(
+        app.join("feed/captions.rs"),
+        r#"use exact_app::{Error, Stream};
+
+#[derive(Default)]
+pub struct Rooms {
+    feed: std::sync::Mutex<Option<Stream<String>>>,
+}
+
+impl Rooms {
+    pub async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
+        out.send(format!("{room}-draft")).await?;
+        out.send(format!("{room}-done")).await?;
+        *self.feed.lock().unwrap() = Some(out);
+        Ok(())
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.swift"),
+        r#"import ExactApp
+
+class BaseCounts {
+  func updates(_ out: EveryStream<Double>) async throws {
+    try await out.send(1)
+    try await out.send(2)
+    out.close()
+  }
+}
+
+final class Counts: BaseCounts {}
+let exactApp = exactExport(Counts.self, "updates")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.cpp"),
+        r#"#include "exact_types.hpp"
+
+struct Rooms {
+    exact::Task<std::string> title() { co_return "Room"; }
+
+    exact::Task<void> ticks(exact::EveryStream<double> out) {
+        co_await out.send(1.0);
+        co_await out.send(2.0);
+        out.close();
+    }
+};
+
+EXACT_EXPORT(Rooms, title, ticks);
+"#,
+    )
+    .unwrap();
+    let out = build_folder();
+    let product = build_app(
+        app,
+        &MacosBuildOptions {
+            release: true,
+            unsigned: true,
+            out_dir: Some(out.path().to_owned()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let probe = run_probe(
+        &product.executable,
+        &out.path().join("rooms.json"),
+        Some("wait-for:count-2:10000;wait-for:caption-general-done:10000;wait-for:published:10000;wait-for:room-Room-2:10000"),
+        &[
+            "--exact-origin-dir",
+            out.path().join("store").to_str().unwrap(),
+        ],
+    );
+    let texts = probe_texts(&probe);
+    assert!(
+        texts.contains(&"general-done".into())
+            && texts.contains(&"2".into())
+            && texts.contains(&"published".into())
+            && texts.contains(&"Room-2".into()),
+        "{probe}"
+    );
 }

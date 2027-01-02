@@ -15,7 +15,7 @@ use crate::test_driver::{
     undeclared_call, Request as Issued, TestResult,
 };
 use crate::test_faults::{
-    browser_calls, renamed, sends, DeferredReplies, DeferredSends, Faults, Hit, Release, SUBJECT,
+    browser_calls, call_names, sends, DeferredReplies, DeferredSends, Faults, Hit, Release, SUBJECT,
 };
 use contract_syntax::{Span, Step, StreamEvent, TestDecl};
 use exact_diag::Severity;
@@ -57,6 +57,7 @@ enum Action<'a> {
 
 pub trait Browser: Host {
     fn plan(&self) -> Result<&Plan, String>;
+    fn module_aliases(&self) -> &[(String, String)];
     /// The resources of the page that read a stream declared in `event_streams`.
     fn streams(&self) -> &[String];
     /// The storage key of a persisted state, whether it belongs to the window, and its text.
@@ -426,9 +427,19 @@ impl Requests {
                 table.observe_fetch(&work);
                 let held = table.before_data;
                 drop(table);
-                if let Some(index) = request.stream.flatten().filter(|_| request.live) {
-                    self.streams
-                        .open(browser, work.capability.ticket, index, held)?;
+                if request.live {
+                    let name = match request.stream.flatten() {
+                        Some(i) => {
+                            let plan = browser.plan().map_err(Problem::Incomplete)?;
+                            plan.resources.get(i).map(|r| plan.str(r.name))
+                        }
+                        None if call => Some(work.url.as_str()),
+                        None => None,
+                    };
+                    if let Some(name) = name.map(str::to_owned) {
+                        self.streams
+                            .open(browser, work.capability.ticket, &name, held)?;
+                    }
                 }
                 continue;
             }
@@ -665,14 +676,20 @@ impl Streams {
         name: &str,
         events: &[(u32, StreamEvent)],
     ) -> Result<(), Problem> {
-        if !browser.streams().iter().any(|stream| stream == name) {
-            let plan = browser.plan().map_err(Problem::Incomplete)?;
+        let plan = browser.plan().map_err(Problem::Incomplete)?;
+        let names = call_names(plan, browser.module_aliases());
+        let source = names.get(name).and_then(|n| n.as_ref().ok()).copied();
+        if !browser
+            .streams()
+            .iter()
+            .any(|stream| stream == name || Some(stream.as_str()) == source)
+        {
             let mut resources = plan.resources.iter();
             let source = resources.find(|r| plan.str(r.name) == name);
             let module = source.and_then(|r| plan.module_named(plan.str(r.source)));
             return Err(match module.is_some_and(|m| m.live) {
                 true => Problem::Incomplete(format!("A browser test runs the module that {name:?} reads, so `answer events` cannot replace its stream. Run this case with `exact test` without a host.")),
-                false => Problem::Failed(format!("No stream resource named {name:?}. Use a resource declared in event_streams.")),
+                false => Problem::Failed(crate::state::streams::missing_stream(name)),
             });
         }
         if let Some((_, StreamEvent::Error)) = events.last() {
@@ -692,12 +709,10 @@ impl Streams {
         &mut self,
         browser: &mut dyn Browser,
         ticket: Ticket,
-        index: usize,
+        name: &str,
         held: bool,
     ) -> Result<(), Problem> {
-        let plan = browser.plan().map_err(Problem::Incomplete)?;
-        let name = plan.resources.get(index).map(|row| plan.str(row.name));
-        if let Some(events) = name.and_then(|name| self.rules.get(name)) {
+        if let Some(events) = self.rules.get(name) {
             (self.held).push(json!({"play_stream":{"ticket":ticket,"events":events}}));
         }
         match held {
@@ -833,7 +848,7 @@ fn returned(plan: &Plan, source: &str, bytes: &[u8]) -> Result<Value, String> {
 
 /// Which calls wait for the runner: each one, or those of the sources that the case answers or
 /// defers.
-fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
+fn held_calls(test: &TestDecl, faults: &Faults) -> Value {
     let holds = |s: &Step| {
         matches!(
             s,
@@ -849,8 +864,8 @@ fn held_calls(test: &TestDecl, plan: Option<&Plan>) -> Value {
         | Step::DeferCall { source, .. } => Some(source.as_str()),
         _ => None,
     });
-    let renamed = plan.map(renamed).unwrap_or_default();
-    let names = names.map(|name| renamed.get(name).copied().unwrap_or(name));
+    let table = faults.lock();
+    let names = names.map(|name| table.plan_name(name));
     json!(names.collect::<Vec<_>>())
 }
 
@@ -959,16 +974,56 @@ pub(super) fn run(
                 continue;
             }
         };
+        let mut requests = Requests::new(test, root);
+        let mut finished = true;
+        let failed = |(span, why)| (span, Problem::Failed(why));
+        let prepared = browser
+            .plan()
+            .map_err(|why| (test.span, Problem::Incomplete(why)));
+        if let Err((span, problem)) = prepared.and_then(|plan| {
+            let names = call_names(plan, browser.module_aliases());
+            undeclared_call(&test.steps, plan, &names, browser_calls(plan), None)
+                .map_or(Ok(()), |found| Err(failed(found)))?;
+            let mut table = requests.faults.lock();
+            table.root = if app.is_file() { root } else { app }.into();
+            table.secrets = Secrets::new(table.root.clone());
+            (table.prepare_browser(plan, names)).map_err(|why| failed((test.span, why)))
+        }) {
+            problem.record(span, result);
+            continue;
+        }
         let (launch, _) = Step::split_launch(&test.steps);
         let config = match settings(&**browser, launch) {
             Ok(mut settings) => {
-                let calls = held_calls(test, browser.plan().ok());
+                let calls = held_calls(test, &requests.faults);
                 if calls != json!([]) {
                     settings["calls"] = calls;
                 }
                 let streams = browser.plan().map_or(json!([]), module_streams);
                 if streams != json!([]) {
                     settings["streams"] = streams;
+                }
+                if let Ok(plan) = browser.plan() {
+                    let table = requests.faults.lock();
+                    let mut resources = Vec::new();
+                    let mut loops = BTreeMap::new();
+                    for name in &table.event_resources {
+                        if browser.streams().contains(name) {
+                            if let Some((i, _)) = crate::state::streams::app_stream(plan, name) {
+                                resources.push(i);
+                            }
+                        }
+                        let source = table.plan_name(name);
+                        if browser.streams().contains(&source) {
+                            loops.insert(source, name);
+                        }
+                    }
+                    if !loops.is_empty() {
+                        settings["eventLoops"] = json!(loops);
+                    }
+                    if !resources.is_empty() {
+                        settings["eventResources"] = json!(resources);
+                    }
                 }
                 let local = local_answers(test);
                 if local != json!([]) {
@@ -996,23 +1051,6 @@ pub(super) fn run(
             hint: &hint,
         };
         let mut journal = TestJournal::new("web", &config);
-        let mut requests = Requests::new(test, root);
-        let mut finished = true;
-        let failed = |(span, why)| (span, Problem::Failed(why));
-        let prepared = browser
-            .plan()
-            .map_err(|why| (test.span, Problem::Incomplete(why)));
-        if let Err((span, problem)) = prepared.and_then(|plan| {
-            undeclared_call(&test.steps, plan, browser_calls(plan))
-                .map_or(Ok(()), |found| Err(failed(found)))?;
-            let mut table = requests.faults.lock();
-            table.root = if app.is_file() { root } else { app }.into();
-            table.secrets = Secrets::new(table.root.clone());
-            (table.prepare_browser(plan)).map_err(|why| failed((test.span, why)))
-        }) {
-            problem.record(span, result);
-            continue;
-        }
         for (span, step) in steps {
             requests.faults.lock().active_step = span;
             let browser = &mut **browser;

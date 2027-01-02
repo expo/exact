@@ -330,7 +330,13 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     // For a child on the page, only the source map identifies its placement.
     AppleOnly {
         hosts: APP_HOSTS,
-        used: |plan| plan.component_def_timers.iter().any(|row| plan.visit_timers(row.def)),
+        used: |plan| {
+            // An expanded call with `key=` outside the routes also mounts its timers in an arm.
+            plan.component_uses.iter().any(|call| {
+                let screen = |arm| exact_core_plan::native_tables::on_screen(plan, arm);
+                plan.visit_timers(call.def) && call.arm.is_some_and(screen)
+            })
+        },
         site: |sites| sites.page_task,
         message: "cannot run a task in a component on a route screen. Move the task and the state that it uses to the root component, `provide` them there and take them with `inject` (`contract vocab task`)",
     },
@@ -674,6 +680,17 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
         )
     }));
     errors
+}
+
+pub(crate) fn zoom_state_refusal(target: &str, span: Span) -> Option<CompileError> {
+    if matches!(target, "ios" | "android") {
+        return None;
+    }
+    Some(contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` cannot save and restore scroll zoom. Remove `zoomend`, `-exact-initial-zoom`, `-exact-zoom-center-x` and `-exact-zoom-center-y`, or build for iOS or Android."),
+    }.into())
 }
 
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {

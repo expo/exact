@@ -19,8 +19,12 @@ fn findings(dir: &Path, args: &[&str]) -> Vec<String> {
 }
 
 /// The findings of `check android`, without what this machine lacks for the build.
-fn android(dir: &Path) -> Vec<String> {
-    let mut found = findings(dir, &["check", "android"]);
+fn android(dir: &Path, release: bool) -> Vec<String> {
+    let args: &[&str] = match release {
+        true => &["check", "android", "--release"],
+        false => &["check", "android"],
+    };
+    let mut found = findings(dir, args);
     found.retain(|m| !m.starts_with("An Android build of this app will stop."));
     found
 }
@@ -56,7 +60,11 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
     let dir = root.path();
     fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
 
-    for command in ["build ios", "build ios --profile Direct"] {
+    for command in [
+        "build ios",
+        "build ios --profile Direct",
+        "build ios --release",
+    ] {
         let build = mobile(dir, command, false);
         let finding = &build["findings"][0];
         assert_eq!(build["findings"].as_array().unwrap().len(), 1, "{build}");
@@ -66,9 +74,6 @@ fn windows_data_actor_refuses_before_compiling_typescript() {
             .unwrap()
             .contains("macOS with Xcode"));
     }
-    let release = mobile(dir, "build ios --release", false);
-    let reason = release["findings"][0]["message"].as_str().unwrap();
-    assert!(reason.contains("physical iPhone"), "{release}");
 
     fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
     let plan = mobile(dir, "build ios --plan", false);
@@ -255,7 +260,7 @@ export async function count() {
     if cfg!(windows) {
         refused(dir, "android", "source checkout");
     } else {
-        assert_eq!(android(dir), [""; 0]);
+        assert_eq!(android(dir, false), [""; 0]);
         write(
             "app.ts",
             r#"import { fetch } from "exact:fetch";
@@ -266,22 +271,52 @@ export async function count() {
   return reply.status;
 }"#,
         );
-        assert_eq!(android(dir), [""; 0]);
+        assert_eq!(android(dir, false), [""; 0]);
+    }
+    // A release APK gives the actor secrets and secure WebSockets.
+    for (grant, script) in [
+        (
+            "secret.keep",
+            r#"export const grants = "secret.keep token"
+export function count() { return 1 }"#,
+        ),
+        (
+            "net.websocket",
+            r#"export const grants = "net.websocket wss://api.example.test";
+export function count() { return 1 }"#,
+        ),
+        (
+            "secret.keep",
+            r#"import { read } from "exact:secrets";
+export const grants = "secret.keep token";
+export async function count() { return ((await read("token")) ?? "").length }"#,
+        ),
+        (
+            "net.websocket",
+            r#"export const grants = "net.websocket wss://api.example.test";
+export function count() { return new WebSocket("wss://api.example.test").readyState }"#,
+        ),
+    ] {
+        write("app.ts", script);
+        if cfg!(windows) {
+            continue;
+        }
+        assert_eq!(android(dir, false), [""; 0], "{grant}");
+        assert_eq!(android(dir, true), [""; 0], "{grant} in a release");
     }
     write(
         "app.ts",
-        r#"export const grants = "secret.keep token"
+        r#"export const grants = "net.websocket ws://127.0.0.1";
 export function count() { return 1 }"#,
     );
-    refused(dir, "android", "secret.keep");
-    write(
-        "app.ts",
-        r#"export const grants = "net.websocket wss://api.example.test";
-export function count() { return 1 }"#,
-    );
-    assert!(findings(dir, &["check", "android"])
-        .iter()
-        .any(|s| s.contains("net.websocket")));
+    if cfg!(not(windows)) {
+        assert_eq!(android(dir, false), [""; 0]);
+        for verb in ["check", "build"] {
+            let release = findings(dir, &[verb, "android", "--release"]);
+            let secure = |why: &String| why.contains("needs secure WebSockets");
+            assert!(release.iter().any(secure), "{verb}: {release:?}");
+        }
+    }
     write("app.ts", "export function count() { return 1 }");
     assert_eq!(findings(dir, &["check", "linux"]), [""; 0]);
     // Another system refuses a release build before it reads the app.
@@ -417,11 +452,7 @@ export function count() { return 1 }"#,
     for host in ["ios", "macos"] {
         assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
         let errors = findings(dir, &["check", host, "--release"]);
-        if host == "macos" {
-            assert!(errors.is_empty(), "{errors:?}");
-        } else {
-            assert!(errors.iter().any(|s| s.contains("dataActor")), "{errors:?}");
-        }
+        assert!(errors.is_empty(), "{host}: {errors:?}");
     }
     exact_js_ts_build::Tools::resolve().expect("install the TypeScript build tools");
     manifest(actor.clone());
@@ -437,7 +468,7 @@ export function count() { return 1 }"#,
         ] {
             let check = findings(dir, &[&["check", host][..], mode].concat());
             let build = findings(dir, &[&["build", host, "--plan"][..], mode].concat());
-            if host == "macos" && mode[0] == "--release" {
+            if mode[0] == "--release" || host == "ios" && mode == ["--profile", "app-drop"] {
                 assert!(check.is_empty() && build.is_empty(), "{check:?} {build:?}");
                 continue;
             }
@@ -618,7 +649,7 @@ fn seeded_data_actor_product_admission() {
     })
     .unwrap_err();
     assert!(stamp.message.contains("dataActor"), "{stamp:?}");
-    let tool_refuses = |development| {
+    let tool_refuses = |development, reason: &str| {
         let options = Options {
             simulator: true,
             development,
@@ -628,17 +659,14 @@ fn seeded_data_actor_product_admission() {
             .unwrap_err()
             .outcome();
         assert!(
-            error
-                .findings
-                .iter()
-                .any(|d| d.message.contains("dataActor")),
+            error.findings.iter().any(|d| d.message.contains(reason)),
             "{:?}",
             error.findings
         );
     };
     // Stop before linking if a release path skips admission.
     fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
-    tool_refuses(false);
+    tool_refuses(false, "app.ts");
     #[cfg(target_os = "macos")]
     {
         let options = exact_macos::MacosBuildOptions {
@@ -653,7 +681,7 @@ fn seeded_data_actor_product_admission() {
     write(&manifest);
     refused(dir, "ios", "standalone");
     fs::write(dir.join("app.ts"), "export function invalid(").unwrap();
-    tool_refuses(true);
+    tool_refuses(true, "dataActor");
     fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
     manifest.as_object_mut().unwrap().remove("worlds");
     write(&manifest);
@@ -776,7 +804,25 @@ fn seeded_data_actor_socket() {
             assert!(findings(dir, &["check", "macos"]).is_empty(), "{grant}");
         }
         let commands = [
-            &["check", "macos", "--release"][..],
+            &["check", "ios", "--release"][..],
+            &["check", "macos", "--release"],
+            &["build", "ios", "--release", "--plan"],
+            &[
+                "build",
+                "ios",
+                "--release",
+                "--plan",
+                "--profile",
+                "app-store",
+            ],
+            &[
+                "build",
+                "ios",
+                "--release",
+                "--plan",
+                "--profile",
+                "app-drop",
+            ],
             &["build", "macos", "--release", "--plan"],
             &[
                 "build",
@@ -787,7 +833,7 @@ fn seeded_data_actor_socket() {
                 "app-store",
             ],
         ];
-        for args in &commands[..if origin { commands.len() } else { 1 }] {
+        for args in &commands[..if origin { commands.len() } else { 2 }] {
             let out = exact_cli::run(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>(), dir);
             if !secure {
                 assert!(
@@ -799,7 +845,7 @@ fn seeded_data_actor_socket() {
                 );
             } else {
                 assert!(out.findings.is_empty(), "{:?}", out.findings);
-                if args.contains(&"app-store") {
+                if args.contains(&"macos") && args.contains(&"app-store") {
                     let plan = &out.result;
                     assert!(
                         plan["entitlements"]

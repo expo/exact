@@ -35,6 +35,36 @@ func choiceHidden(_ scene: Snapshot, _ id: UInt32, _ root: UInt32) -> Bool {
   return false
 }
 
+@MainActor func followChoice(_ host: SessionView, _ stop: FocusStop) {
+  let prefix = ChoicePrefix.current(host)
+  if prefix.target != nil { prefix.target = stop }
+}
+
+func choiceList(_ scene: Snapshot, _ root: UInt32) -> Bool {
+  guard windowChoices else { return false }
+  if scene.choiceWindow(root) { return true }
+  // A tree branch can have focus while the list of its children is scrolled away.
+  var pending = scene.children(root)
+  var found = false
+  while let id = pending.popLast() {
+    switch scene.role(id) {
+    case .grid, .tree, .listbox, .toolbar, .tablist, .radiogroup, .menu, .dialog: continue
+    default: break
+    }
+    let authored: ExactSceneAuthored? = scene.row(id, .authored)
+    guard (authored?.state ?? 0) & choiceUnavailable == 0, !scene.displayNone(id),
+      let node = scene.node(id), node.flags & (SceneFlag.disabled | SceneFlag.authoredInert) == 0
+    else { continue }
+    if scene.choiceWindow(id) {
+      if found { return false }
+      found = true
+    } else {
+      pending.append(contentsOf: scene.children(id))
+    }
+  }
+  return found
+}
+
 @MainActor func choiceMove(
   _ host: SessionView, _ scene: Snapshot, _ group: FocusGroup, _ stop: FocusStop,
   _ key: String, _ time: Double, repeating: Bool, focus: (FocusStop) -> Bool, press: () -> Void
@@ -49,6 +79,13 @@ func choiceHidden(_ scene: Snapshot, _ id: UInt32, _ root: UInt32) -> Bool {
     prefix.target = stop
   } else {
     prefix.target = nil
+    prefix.text = ""
+  }
+  if windowChoices, typing || key == "Home" || key == "End" || key == "PageUp" || key == "PageDown",
+    choiceList(scene, group.id)
+  {
+    let move = typing ? "type \(prefix.text)" : key
+    return seekChoice(host, scene, stop, "choice \(move)")
   }
   let ids = group.stops.map(\.id)
   let bytes = Array((typing ? prefix.text : key).utf8)
@@ -60,6 +97,23 @@ func choiceHidden(_ scene: Snapshot, _ id: UInt32, _ root: UInt32) -> Bool {
   }
   guard let id = UInt32(exactly: result), let node = scene.node(id) else { return false }
   let next = FocusStop(id: id, generation: node.generation)
+  // A mounted child can be far from the start of a scrolled branch.
+  if next == stop || !scene.choiceWindow(group.id), choiceList(scene, group.id) {
+    switch key {
+    case "ArrowUp", "ArrowDown":
+      return seekChoice(host, scene, stop, key == "ArrowDown" ? "choice Next" : "choice Previous")
+    case "ArrowLeft", "ArrowRight":
+      guard let row: ExactSceneAuthored = scene.row(group.id, .authored) else { return false }
+      let forward = (key == "ArrowRight") != (row.value & 1 != 0)
+      if scene.role(group.id) != .tree {
+        return seekChoice(host, scene, stop, forward ? "choice Next" : "choice Previous")
+      }
+      if forward, !scene.choiceWindow(group.id) {
+        return seekChoice(host, scene, stop, "choice Child")
+      }
+    default: break
+    }
+  }
   guard next == stop || focus(next) else { return false }
   if typing { prefix.target = next }
   return true

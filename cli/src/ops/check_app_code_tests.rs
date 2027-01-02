@@ -1240,3 +1240,116 @@ fn locale_follows_the_target_even_when_the_development_cache_is_warm() {
         refused.findings
     );
 }
+
+#[test]
+fn missing_app_code_inputs_name_the_manifest_on_every_host() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    std::fs::write(
+        root.join("app.contract"),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"code":{"inputs":["missing.txt"]}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("app.c"), "#include \"exact_types.h\"\n").unwrap();
+    for host in ["ios", "android", "macos", "linux", "windows", "web", "tvos"] {
+        let result = crate::run(&["check".into(), host.into()], root);
+        let msg = format!("{:?}", result.findings);
+        assert!(
+            msg.contains("app.json") && msg.contains("missing.txt") && msg.contains("code.inputs"),
+            "{host}: {msg}"
+        );
+    }
+}
+
+/// `app.ts` is no help for a source that `app.rs` only has to export.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_source_missing_from_the_export_list_is_the_only_finding_beside_app_ts() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  resource a = greeting() as shape string\n  resource b = recover() as shape string\n  resource c = hello() as shape string\n  view:\n    text `${a}${b}${c}`\n",
+    );
+    write(
+        "app.ts",
+        "export function hello(): string { return \"hi\"; }\n",
+    );
+    write(
+        "app.rs",
+        "use exact_app::Error;\n#[derive(Default)]\nstruct Notes;\nexact_app::export!(Notes: greeting);\nimpl Notes {\n    async fn greeting(&self) -> Result<String, Error> { Ok(\"hi\".into()) }\n    async fn recover(&self) -> Result<String, Error> { Ok(\"hi\".into()) }\n}\n",
+    );
+    for host in ["web", "ios", "android"] {
+        let out = crate::run(&["check".into(), host.into()], app.path());
+        let errors: Vec<_> = (out.findings.iter())
+            .map(|f| &f.message)
+            .filter(|m| m.contains("recover"))
+            .collect();
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        assert!(
+            errors[0].contains("app.rs has `recover`"),
+            "{host}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn ios_checks_watch_names_against_the_phone_module() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.codes","name":"Codes"},
+        "watch":{"source":"watch.contract","component":"Codes","sync":{"secrets":["totp.entries"]}}}"#,
+    );
+    for file in ["app.contract", "watch.contract"] {
+        write(file, "component Codes:\n  view:\n    text \"Codes\"\n");
+    }
+    let run = |cmd: &str| {
+        let args: Vec<_> = cmd.split_whitespace().map(str::to_string).collect();
+        crate::run(&args, app.path()).findings
+    };
+    let missing = run("check ios");
+    assert!(
+        missing
+            .iter()
+            .any(|f| f.message.contains("totp.entries") && f.message.contains("does not keep")),
+        "{missing:?}"
+    );
+    let module = exact_js_ibex_compile::compile_module(
+        "app.bundle.mjs",
+        "export function load() { return ''; }",
+    )
+    .unwrap();
+    let grant = |line: &str| {
+        let code = module.clone().with_secret_grants(&[line.into()]);
+        std::fs::write(app.path().join("app.ibc"), code.bytes).unwrap();
+    };
+    grant("secret.keep totp.entries user-presence");
+    let protected = run("check ios");
+    assert!(
+        protected
+            .iter()
+            .any(|f| f.message.contains("watch.sync.secrets") && f.message.contains("presence")),
+        "{protected:?}"
+    );
+    grant("secret.keep totp.entries");
+    let valid = run("check ios");
+    assert!(valid.is_empty(), "{valid:?}");
+    let build = run("build ios --plan --sdk simulator");
+    assert!(
+        build
+            .iter()
+            .any(|f| f.message.contains("watch.sync.secrets")),
+        "{build:?}"
+    );
+}

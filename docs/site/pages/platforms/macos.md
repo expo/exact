@@ -731,7 +731,7 @@ Separate the steps with `;`. The pages of other tabs and the pages under the top
 | `hover:<testId>`, `contextmenu:<testId>` | Moves the pointer to the middle of the element, or opens its context menu there. |
 | `request-close:<testId>` | Asks an open `dialog` to close, as Escape does. |
 | `resize:<width>:<height>` | Sets the size of the window's content in points. The window stops at `minWidth` and `minHeight`, as for a person, and the step is then missed. |
-| `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. |
+| `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. `exactViewport().prefersColorScheme` changes with it. |
 
 ## Capture and measure a hidden window
 
@@ -1955,7 +1955,7 @@ Opening a package from Finder is not supported.
 ## Known limits
 
 - Only Macs with Apple silicon. There is no Intel build.
-- Keyframe animations support `opacity`, `translate`, `scale` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `background-color`.
+- Keyframe animations play `background-color`, `opacity`, `translate`, `scale`, `transform` lists and rotation about the z axis (`rotate`) with fixed timing choices. A `visibility` track plays on its own or beside `opacity`. `exact check macos` refuses other tracks, such as `color`. [Play a sequence with `keyframes`](../motion.md#play-a-sequence-with-keyframes) has examples and the limits of each host.
 - A `:hover` look draws `opacity`, `scale` and a `background-color` that is a literal colour, a `light-dark()` pair or a colour role that your design sets. Other roles pass `exact check macos` but leave the resting background in place. If the app sets `accent-color`, even a design override of `AccentColor` leaves the resting background in place. So do the look's other rows, such as `color`, `border-color`, `box-shadow`, `outline` and the rows of a `#name:` child: they pass the check and change nothing. [Styles](../styles.md#states) has an example and a table of hosts.
 - Tab and Shift-Tab show the focused box’s own `:focus-visible` look. It draws the same properties as `:hover`, with the same colour limits. Each focus property overrides its hover value. The look disappears while another window has the keyboard. Moving focus, disabling the box or pressing any mouse button in its window clears the look. A press then shows the control’s `:active` style. AppKit still draws its focus ring unless you turn it off.
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.

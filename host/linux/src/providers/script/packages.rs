@@ -199,7 +199,8 @@ impl Packages {
     /// Send the requests of `call`, whose window has the mailbox `window`. `admit` gets the key of
     /// each. It says whether the call still waits, and if so gives the package the request before
     /// it returns. That way a cancellation on another thread finds the key, or comes first and
-    /// stops the request.
+    /// stops the request. An `activated` call passes its press to what it asked before it first
+    /// waited.
     pub fn ask(
         &mut self,
         call: u64,
@@ -220,7 +221,7 @@ impl Packages {
             self.requests += 1;
             let package = self.keys | self.requests;
             let mut reply = Answer::to(package, self.replies.clone());
-            reply.activated = activated;
+            reply.activated = activated && request.before_wait;
             let interface = provider_interface(&request.package);
             let export = self.gate.exports.values().find(|export| {
                 export.package == interface && export.operation == request.operation
@@ -289,7 +290,7 @@ impl Packages {
                     // Answers go to the script. A later click goes to the window that called it.
                     #[cfg(feature = "reminder-clicks")]
                     {
-                        job.context.opener = Some(super::super::Opener(window.clone()));
+                        job.context.opener = Some(self.gate.opener(window.clone()));
                     }
                     super::super::reminders::queue(&mut reminders, job);
                     continue;

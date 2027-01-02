@@ -122,6 +122,10 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
     }
     let commands = SELECT & HOST_COMMANDS != 0;
     let one_way_url = commands && url_opener(host, apple, preview);
+    #[cfg(feature = "web-links")]
+    let one_way_url = one_way_url
+        || matches!(host, AdmissionHost::Portable | Gtk)
+            && links.native.is_some_and(|tables| tables.web_links);
     // Products check even scalar bodies against the evaluator they link.
     // Charge every reference when a body is shared.
     let keep_codes = links.product.is_some() && links.body.admits.is_some();
@@ -168,6 +172,12 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
                 // An unreachable write needs no host command.
                 _ if copy && (!writer || controls()) => {}
                 _ if copy => record("command.copyText", count),
+                ("showPopover" | "togglePopover", 3) if host.presenter() == AndroidCanvas => {
+                    record(&format!("command.{name}.sourceRect"), count)
+                }
+                ("showPopover", 4) if host.presenter() == AndroidCanvas => {
+                    record("command.showPopover.selectionStart", count)
+                }
                 ("setSelectionRange", 5) if matches!(host.presenter(), Gtk | AndroidCanvas) => {
                     record("command.setSelectionRange.affinity", count)
                 }

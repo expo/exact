@@ -7,6 +7,13 @@ use std::collections::BTreeMap;
 pub(crate) fn refused(file: &File, uses: &BTreeMap<String, Span>) -> Vec<LowerError> {
     let refusal = |c: &Component| {
         let &span = uses.get(&c.name)?;
+        let name = c.declared_name();
+        let timer = c
+            .tasks
+            .iter()
+            .find(|t| !t.options.is_empty())
+            .unwrap_or(&c.tasks[0]);
+        let task = &timer.name;
         let remedy = if components_frames::placed_role(c) {
             "Move `role` from the component to an element around this use, or move"
         } else if alone(file, span) {
@@ -14,13 +21,10 @@ pub(crate) fn refused(file: &File, uses: &BTreeMap<String, Span>) -> Vec<LowerEr
         } else {
             "Move"
         };
+        let rule = format!("`{name}` owns task `{task}`. This use cannot keep a component frame. {remedy} the task to the parent and pass the value as a prop.");
         Some(LowerError {
             id: "syntax-child-request-place",
-            message: format!(
-                "`{}` owns task `{}`. This use cannot keep a component frame. {remedy} the task to the parent and pass the value as a prop.",
-                c.declared_name(),
-                c.tasks[0].name
-            ),
+            message: file.misplaced(c, task, rule, ""),
             span,
         })
     };

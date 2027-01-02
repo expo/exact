@@ -34,7 +34,7 @@ pub(crate) use binding_rows::{prop_row, style_row, IMPLIED};
 mod box_transform;
 mod bundled;
 mod labelled_by;
-pub use bundled::{image_svg_paths, visit_image_sources, SvgImages};
+pub use bundled::{image_svg_paths, may_select_svg, visit_svg_images, SvgImages};
 mod button_spinner;
 mod buttons;
 mod cells;
@@ -90,6 +90,7 @@ pub use fetches::{header_secrets, send_using};
 mod disclosure;
 mod fields;
 mod fieldset;
+mod findings;
 mod font_axes;
 mod fonts;
 use fonts::{DeclaredFont, FontUse};
@@ -176,7 +177,7 @@ pub mod termination;
 mod text_children;
 mod theme;
 mod timers;
-pub use timers::timer_interval;
+pub use timers::{declared_schedules, timer_interval};
 mod tips;
 mod tools;
 pub use tools::SKIPPED as TOOL_SKIPS;
@@ -276,6 +277,7 @@ pub(crate) struct Lowerer<'a> {
     authored_choices: Option<selection::Authored<'a>>,
     pub b: PlanBuilder,
     window_margin_themes: std::cell::OnceCell<Vec<exact_kernel_style::style::theme::Table>>,
+    scrolling: routes::Scrolling<'a>,
     margin_values: &'a BTreeMap<Span, (Span, Box<str>)>,
     field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
@@ -287,7 +289,7 @@ pub(crate) struct Lowerer<'a> {
     /// Boxed, since unoptimised code copies a lowerer on the stack.
     sites: Option<Box<Sites>>,
     origin: Option<&'a mut origin::OriginState>,
-    text_styles: Option<&'a mut warnings::TextStyles>,
+    text_styles: Option<(&'a mut warnings::TextStyles, &'a [Vec<usize>])>,
     pub types: &'a Types,
     sharing: sharing::Sharing<'a>,
     pub root: &'a contract_syntax::Component,
@@ -513,17 +515,23 @@ fn lower_with_sites(
         .map(|f| contract_syntax::share_calls(&f.body, &is_fn))
         .collect();
     cx.native_scene = native_scene(profile, capture);
+    let instances = if text_styles.is_some() && ex.instances != full_ex.instances {
+        components_frames::checked_instances(full_ex, ex)
+    } else {
+        Vec::new()
+    };
     let mut l = Lowerer {
         file,
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         window_margin_themes: std::cell::OnceCell::new(),
+        scrolling: Default::default(),
         margin_values: &file.names.margin_values,
         field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
         sites: capture.is_mapped().then(|| Box::new(Sites::declared(file, ex, full_ex.page_task, capture))),
-        text_styles,
+        text_styles: text_styles.map(|styles| (styles, instances.as_slice())),
         origin: origin.map(|origin| &mut origin.state),
         types,
         held: Default::default(),
@@ -775,9 +783,6 @@ fn lower_body<'a>(
         let slot = l.b.slot(&m.name, ot, init);
         let id = l.b.mutation(&m.name, slot, t);
         if ex.instance_mutations.contains(&m.name) {
-            if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
-                l.sharing.mutation_arms.insert(tag);
-            }
             // A keyed owner holds the keys of its outstanding sends, any other a flag.
             let (pending, idle) = match root_types.send_keys.get(&i) {
                 Some(key) => (
@@ -806,6 +811,10 @@ fn lower_body<'a>(
             l.b.mutation_refreshes(id, &refreshes);
         }
     }
+    let mut scope = types.component_scope(root, root_types);
+    if let Some(routes) = &file.routes {
+        scope.push(components::router_names(&routes.slot, Ref::Slot(0), false));
+    }
     for (i, a) in root.actions.iter().enumerate() {
         // Tool callers use the plan's names. Only the body needs the
         // inliner's suffix to distinguish bindings (LLP 1089).
@@ -831,7 +840,7 @@ fn lower_body<'a>(
         };
         l.local_write(a, ex.action_instances[i], &mut writes);
         l.pane_writes(&a.body, &mut writes)?;
-        l.visit_asks(&a.body, root, &mut writes)?;
+        l.visit_asks(&a.body, root, &scope, &mut writes)?;
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
@@ -841,10 +850,6 @@ fn lower_body<'a>(
         l.actions.push(id);
     }
     // Bodies.
-    let mut scope = types.component_scope(root, root_types);
-    if let Some(routes) = &file.routes {
-        scope.push(components::router_names(&routes.slot, Ref::Slot(0), false));
-    }
     l.sharing.root_scope = scope.clone();
     for (i, s) in root.states.iter().enumerate() {
         if ex.owners[i] == Owner::Root && !(i == 0 && file.routes.is_some()) {
@@ -860,7 +865,7 @@ fn lower_body<'a>(
     }
     let has_account_partition = file.collections().iter().any(|c| c.partition.is_some());
     l.kept_mutations(root, &scope)?;
-    l.resource_args(root, &scope, &ex.owned, has_account_partition)?;
+    l.resource_args(root, &scope, ex, has_account_partition)?;
     // @ref LLP 1048.003 D6 — a declared placeholder is a row of its own,
     // after every authored row; its arguments read no state.
     for (i, r) in root.resources.iter().enumerate() {
@@ -1345,7 +1350,7 @@ impl<'a> Lowerer<'a> {
             Err(e) => return Err(e),
         };
         self.swap_inside(&mut inside);
-        let mut next = 0;
+        let mut next = step.first_child;
         let depth = self.inherited_styles.len();
         if !step.carried.is_empty() {
             self.inherited_styles.push(step.carried);

@@ -11,7 +11,7 @@ pub(in crate::build) const APP_WORKER_HEADER: &str = "void *exact_mac_calls_star
 void *exact_mac_calls_start_in_app(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_mac_calls_pump(void *, void *);\n\
 void exact_mac_calls_close(void *);\n";
-const ORIGIN_WORKER_HEADER: &str = "void *exact_mac_calls_start_in_app(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
+const ORIGIN_WORKER_HEADER: &str = "void *exact_origin_calls_start(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_origin_app_calls_pump(void *, void *);\n\
 void exact_mac_calls_close(void *);\n";
 
@@ -244,6 +244,27 @@ impl super::LayoutPan {
 }
 
 impl SwiftHooks {
+    pub(in crate::build) fn select_row_cull(
+        &mut self,
+        manifest: &serde_json::Value,
+        scroll: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        self.cull_rows = scroll && manifest["apple"]["cullRows"] == true;
+        sources.swift(self.cull_rows, "row-cull/RowCull");
+    }
+
+    pub(super) fn emit_row_cull(&self, out: &mut String) {
+        if self.cull_rows {
+            out.push_str(include_str!("../../../row-cull/Hooks.swift"));
+            out.push_str(if self.development {
+                "let rowCullDevelopment = true\n"
+            } else {
+                "let rowCullDevelopment = false\n"
+            });
+        }
+    }
+
     pub(in crate::build) fn gesture_companions(
         &self,
         plan: &exact_plan::Plan,
@@ -289,10 +310,7 @@ impl SwiftHooks {
             sources.swift(self.native_views, "transform/TouchOwner");
             pan.companions(sources);
         }
-        let worker =
-            !self.account_view && (self.ibex_carrier || self.rust_queries || self.app_code);
-        let queries =
-            !self.account_view && (self.rust_queries || (self.app_code && !self.ibex_carrier));
+        let (worker, queries) = self.worker_links();
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
         header.when(
             worker,
@@ -313,13 +331,13 @@ impl SwiftHooks {
         header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, bool, const void **);\n\
             bool exact_secret_set(const void *, const uint8_t *, size_t, bool, const void *, void (*)(const void *), const void **);\n");
         sources.swift(self.secret_unlocks, "native-views/SecretUnlocks");
-        let ibex_http =
-            !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
+        let ibex_http = self.ibex_http();
         let library_http = self.app_http && self.app_code;
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
-        let library_services = self.app_code && self.app_services.any();
-        let library_streams = self.app_code && self.app_services.streams;
+        let library_services = !self.account_view && self.app_code && self.app_services.any();
+        let library_streams =
+            (worker || self.account_view) && self.app_code && self.app_services.streams;
         header.when(ibex_http, super::super::APP_HTTP_HEADER);
         sources.swift(ibex_http, "native-views/HttpSender");
         header.when(library_http, super::super::LIBRARY_HTTP_HEADER);
@@ -338,8 +356,20 @@ impl SwiftHooks {
         sources.swift(library_sockets, "native-views/LibrarySockets");
         header.when(library_services, super::super::LIBRARY_SERVICES_HEADER);
         sources.swift(library_services, "native-views/LibraryServices");
-        header.when(library_streams, super::super::LIBRARY_STREAMS_HEADER);
+        header.when(
+            library_streams && worker,
+            super::super::library_streams_header(self.local_collection),
+        );
+        header.when(
+            library_streams && self.account_view,
+            super::super::app_code::ACCOUNT_STREAM_HEADER,
+        );
         sources.swift(library_streams, "native-views/StreamFramePacer");
+        sources.swift(library_streams && worker, "native-views/WorkerStreamFrames");
+        sources.swift(
+            library_streams && self.account_view,
+            "account-origin/swift/AccountStreamFrames",
+        );
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);
         sources.swift(self.app_upload, "native-views/HttpUpload");
         header.when(self.app_download, super::super::APP_DOWNLOAD_HEADER);

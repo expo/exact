@@ -5,16 +5,19 @@ An app can keep two kinds of data on the device: a small value, such as a settin
 | Data | Declare it with | Web | iOS | Android | macOS | Linux | Windows |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | A small value | `state name = value persist` | Saved | Saved | Saved | Saved | Saved | Saved |
-| A value of one window | `state name = value restore` | Kept for the tab | Restored with the scene in standalone apps | Kept for the window, also when Android ends the app in the background | Restored with the main window and unnamed windows in standalone apps | Until the window closes | Refused |
+| A value of one window | `state name = value restore` | Kept for the tab | Restored with the scene in standalone apps | Kept for the window, also when Android ends the app in the background | Restored with the main window and unnamed windows in standalone apps | Restored with the windows that were open when a built app ended | Restored with the windows that were open when a built app ended |
 | Records | `collection` and `write` | Refused | Saved in standalone apps | Saved | Saved | Saved | Refused |
 
 "Refused" means that `exact check <host>` stops at the declaration.
+
+Need to tell someone when a save fails? `persist` gives the app no reply. For a few editable records, [save the list in one call and offer a retry](#save-changes-to-a-small-list).
 
 This page covers the data. For a web app that also opens without a connection, add `"host": {"web": {"offline": true}}` to `app.json` and see [what it stores and needs](../../@main/web/REFERENCE.md#open-without-a-connection).
 
 Data from elsewhere has its own guides:
 
 - A server's answers: [Data on the web](../../@main/web/DATA.md) declares a `source` and reads it with a `resource`.
+- If a read fails in one row of a list, [ask a second source for that key](contract.md#show-another-source-until-the-first-answer) with `else second(row.id)`.
 - A calculation in TypeScript: [Write app logic in TypeScript](typescript.md).
 - Native or WebAssembly app logic without a JS engine: [Compiled app code](compiled-app-code.md) (`app.rs`, `app.c`, `app.swift`, `app.kt`, and more).
 - Records that belong to a signed-in account: [Sign-in and secrets](sign-in.md).
@@ -182,6 +185,111 @@ out/Probe.app/Contents/MacOS/Probe --exact-background --exact-exit-after-probe \
 
 Without the flag, the probe shares the installed app's preferences. A bad directory or failed save stops the probe before it replaces the report. The flag leaves Keychain items and other AppKit preferences alone. For a local collection, choose its store separately with `--exact-origin-dir <dir>`.
 
+## Save changes to a small list
+
+This example edits two quick replies on iOS, macOS, Android and the web. It keeps them under one key so a retry replaces the same list instead of adding a second copy. Use one editor at a time: another window writing the same key can overwrite your changes.
+
+[Install the TypeScript tools](start.md#typescript-tools), add `storage.files` to the `grants` array in `app.json` and run `exact module install kv-storage` in the app folder. The command adds `local/kv-storage` to `packages`. With `persistent: true`, [the key-value store](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences) keeps the text across launches and sign-outs. Don't put secrets there.
+
+Only a missing key starts with the two defaults. A read error, broken JSON or an unexpected record stops the editor from saving over the old value.
+
+```ts app.ts
+import { getItem, setItem } from "local/kv-storage";
+
+type Reply = { id: number; text: string };
+const key = "quick-replies-v1";
+
+export async function loadReplies(): Promise<Reply[]> {
+  const raw = await getItem({ key, persistent: true });
+  if (raw === null) return [{ id: 1, text: "Yes" }, { id: 2, text: "No" }];
+  const rows = JSON.parse(raw);
+  if (!Array.isArray(rows) || rows.length !== 2 ||
+      !rows.every((r, i) => r !== null && typeof r === "object" &&
+        Object.keys(r).length === 2 && r.id === i + 1 &&
+        typeof r.text === "string" && r.text.length <= 80)) {
+    throw new Error("Invalid replies");
+  }
+  return rows;
+}
+
+export async function saveReplies(rows: Reply[]): Promise<boolean> {
+  const ok = await setItem({ key, persistent: true, value: JSON.stringify(rows) });
+  if (!ok) throw new Error("Not saved");
+  return true;
+}
+```
+
+Keep the edits on screen until the module answers. Disable both fields and Save while a write is pending. On failure the same button sends the edits again.
+
+```contract app.contract
+type Reply = { id: number, text: string }
+
+component App:
+  resource loaded = loadReplies() as shape Reply[2] else empty()
+  state edits: Reply[2] = []
+  derive rows = edits.length == 0 ? loaded : edits
+  mutation saved as shape bool
+  action edit(id: number, value: string):
+    if !pending(saved) && value.length <= 80:
+      edits = rows.map(r => r.id == id ? Reply(id=id, text=value) : r)
+  action save:
+    if !pending(saved) && !failed(loaded) && !pending(loaded):
+      send saved = saveReplies(rows)
+  action retryRead:
+    refresh loaded
+  view:
+    scroll width="100%" height="100%":
+      column:
+        if failed(loaded):
+          button "Could not load. Retry" press=retryRead testId="read"
+        elif pending(loaded):
+          text "Loading"
+        else:
+          for r in rows key=r.id:
+            input value=r.text input=edit(r.id) maxlength=80 disabled=pending(saved) aria-label=`Reply ${r.id}` testId=`reply-${r.id}`
+          if failed(saved):
+            text "Not saved" role="status" testId="error"
+          button press=save disabled=pending(saved) testId="save":
+            text (pending(saved) ? "Saving" : failed(saved) ? "Retry" : "Save")
+```
+
+A failed write leaves the last saved list in place. Success means the write returned, not that the data will survive a power cut. If the app quits before it saves, edits in memory can be lost.
+
+Run `exact check` for each host the app runs on, then `exact test`. The tests supply the module replies instead of saving anything.
+
+```contract-test app.test.contract
+test "retry without losing the edit":
+  answer call "getItem" with null
+  fail call "setItem" as error "busy" times 1
+  type "reply-1" "Of course"
+  tap "save"
+  expect text "error" == "Not saved"
+  expect text "reply-1" == "Of course"
+  answer call "setItem" with true
+  defer send saved
+  tap "save"
+  expect disabled "save"
+  expect disabled "reply-1"
+  expect sent saveReplies times == 2
+  expect sent saveReplies.0.0.text == "Of course"
+  release send saved
+  expect tree missing "error"
+  expect text "reply-1" == "Of course"
+
+test "do not overwrite an invalid list":
+  answer call "getItem" with "[{\"id\":1,\"text\":\"A\"},{\"id\":1,\"text\":\"B\"}]"
+  expect tree has "read"
+  expect tree missing "save"
+  fail call "getItem" as error "busy" times 1
+  tap "read"
+  expect tree missing "save"
+  expect sent saveReplies times == 0
+  answer call "getItem" with "[{\"id\":1,\"text\":\"Sure\"},{\"id\":2,\"text\":\"No\"}]"
+  tap "read"
+  expect text "reply-1" == "Sure"
+  expect enabled "save"
+```
+
 ## Keep a value with its window
 
 `restore` on a state of the root component keeps its value with one window or browser tab. Use it for a selection or an open sidebar that must not follow the person into another window. A [`reset`](contract.md#move-between-screens) of the router gives every such state its declared value again, so that the next person does not see it. `push`, `back`, `replace` and `go` keep the values.
@@ -205,16 +313,23 @@ On iOS and Android the stack of screens returns with the window even without `re
 
 - **Web.** The browser keeps the value in the tab's `sessionStorage` under `app.id`. A reload or Back from another site shows it in the first frame, and a tab that the browser reopens has it too. A new tab starts with the declared value. A tab that the person duplicates starts with a copy of the values, and the two are separate from then on. Nothing is stored until an action changes the value. A `reset` after that stores the declared value in its place.
 - **Android.** The value is saved with the activity's state. It returns when Android recreates the activity or ends the app in the background. Android recreates the activity while the app is on the screen when the display's density changes, as with the “Display size” setting, or on a foldable whose two screens differ in density. The stack of screens returns then, but an ordinary `state` starts from its declared value and a list starts at its top. The value ends when the person closes the activity. An app with [Exact's sign-in](sign-in.md#sign-in-on-android) saves it for the account that is signed in. A recreated activity starts signed out, and the value returns when the same account signs in. The sign-in of another account deletes it, and so does a `reset` before the sign-in.
-- **Linux.** The value lasts until the window closes.
 - **iOS and iPadOS.** In a standalone app, the value returns when the system restores the scene. Each scene has its own record, even when two windows opened with `target="_blank"`. A launch link takes precedence, even if it opens the first page. A new scene starts with the declared values.
 - **macOS.** In a standalone app, AppKit can reopen the main window and every unnamed window, whether opened by a link, an action or an incoming URL. Each gets its own selection and sidebar state, even if the windows reopen in a different order. A link that launches the app takes precedence in the window it opens. Closing a window ends its session. If “Close windows when quitting an application” is on in System Settings, a normal quit leaves no windows to reopen. Named secondary windows start with the declared values.
 - **Collections on Apple devices.** On Mac and iPad, windows share the rows of a local collection. When the system returns a window’s saved record, that window recovers its own route and `restore` values. On iPhone a request for another window opens the route in place. A launch link opens its route and skips the saved values. On iOS and iPadOS, a collection with `callEvents` requires one window. A Home Screen quick action received before the collection opens also skips the saved values. With Exact's sign-in, the window waits for the account to open. If the same account is still signed in, the example above shows A with the sidebar closed. Signing out or opening the window under another account clears the selection and expands the sidebar.
-- **Windows.** `exact check windows` refuses `restore`. Use an ordinary state, which already lasts until its window closes.
+- **Linux and Windows.** When a person opens a built app again, every window that was open when the app ended returns with its own page and values, and its first frame shows them. To try it, build the example above, select A, close the window and open the app again.
+  - Closing the last window ends the app, so that window returns. A window that the person closed while others stayed open does not. Every window returns after the person quits the app from [an icon in the panel](platforms/linux.md#put-an-icon-in-the-panel) or the notification area, or logs out.
+  - A `reset` ends the values of its window. In an app with a route that says `when`, it also closes the other windows, and they do not return.
+  - On Linux, a link or an address that starts the app goes before the page and the values of its first window.
+  - With [Exact's sign-in](sign-in.md) on Linux, the page and the values return if the same account is still signed in. A sign-out deletes them.
+  - On Linux, an app with a Rust drawing or a game keeps the values only until its window closes. So does one with [signed updates](platforms/linux.md#signed-updates), unless it also has `dataActor` or [compiled app code](compiled-app-code.md) such as `app.rs`.
+  - `exact dev` starts with the declared values. While one copy of a Linux app is open, a second copy does too, and saves none.
+  - `exact check` needs an `app.id` in `app.json`. The app keeps the values in the `windows` folder of its data directory on [Linux](platforms/linux.md#run-and-build-the-app) and [Windows](platforms/windows.md#data).
 - The state holds a number, a string, a bool, a string enum or an ID, or one option or list of those. A record, a list of lists and an optional list are refused (`type-persist-type`). Choose either `persist` or `restore` for a state.
-- The limit is 16 KiB of JSON, counted in UTF-8 bytes, for each state on the web. On Android, iOS, iPadOS and macOS, all the restored states of a window share 16 KiB with their names and a short header, and none of them is saved if they exceed it. A value that is not saved stays on the screen.
+- The limit is 16 KiB of JSON, counted in UTF-8 bytes, for each state on the web. On every other host, all the restored states of a window share 16 KiB with their names and a short header, and none of them is saved if they exceed it. An app with routes still saves its stack of screens. An app without routes saves no window record. A value that is not saved stays on the screen.
+- After an update of the app, a value returns to the state that has its name, if the state can still hold it. On every host except the web, an update that changes the `routes` block starts the window afresh.
 - Signing out or replacing the router with `reset` gives the state its declared value again. On the web this also reaches the other open tabs, and in an app that calls `reset`, so does clearing the site's `localStorage` in one tab. A tab that missed either catches up when the person returns to it. It notices a missed clear only if the app had called `reset` before the clear. On Android, a sign-in or sign-out with Exact's sign-in does the same without `reset`. On a web page that uses [Exact's sign-in](sign-in.md#sign-in-on-the-web), the value ends when the account signs out or another signs in, and an app with routes cannot use `restore`.
 - Use `forget selection` to remove the choice from this tab or window and evaluate its declared value again. Other tabs and windows keep their choices.
-- In `exact test` and `exact test web`, `reload` keeps these values, and `stored selection "first"` opens the app with one. On the web, if a value goes over the limit above, `reload` brings back the last one that the tab saved. With `--target ios`, `macos` or `linux`, `reload` starts these states from their declared values and `stored` refuses them. The iOS test driver does not simulate UIKit restoring a scene. With `--target android`, going over it starts all of them from their declared values, and `stored` refuses the line that goes over it. In an app with Exact's sign-in the values belong to the signed-in account. `stored` refuses them there, so sign in and choose the value in the test.
+- In `exact test` and `exact test web`, `reload` keeps these values, and `stored selection "first"` opens the app with one. On the web, if a value goes over the limit above, `reload` brings back the last one that the tab saved. With `--target ios`, `macos`, `linux` or `windows`, `reload` starts these states from their declared values and `stored` refuses them. The iOS test driver does not simulate UIKit restoring a scene. With `--target android`, going over it starts all of them from their declared values, and `stored` refuses the line that goes over it. In an app with Exact's sign-in the values belong to the signed-in account. `stored` refuses them there, so sign in and choose the value in the test.
 
 ## Keep records in a collection
 
@@ -312,7 +427,7 @@ A `for` placed directly in a `list virtualized=true` reads the collection, in th
 
 That loop is the only way to read a collection. Reading it anywhere else, such as `books.length`, a `derive` over it or a second loop, is refused with `type-collection-window`, and an `if` around a row is refused with `lower-collection-template`. A collection has no lookup by key, filter or count.
 
-The list can be on the screen of a route, also behind a [guard](sign-in.md#show-screens-only-to-signed-in-people) that waits for an answer. Only one screen can hold it. In this app for macOS and Android, `Checking` shows until the server answers, and then the books or the sign-in screen:
+The list can be on the screen of a route, also behind a [guard](sign-in.md#show-screens-only-to-signed-in-people) that waits for an answer. Only one screen can hold it. In this app for iOS, macOS and Android, `Checking` shows until the server answers, and then the books or the sign-in screen:
 
 ```contract
 type Session = {
@@ -357,7 +472,39 @@ component Shelf:
           text b.title
 ```
 
-Linux and local iOS collections refuse the HTTP source. A guard that reads only the state of the app works there too.
+Linux collections refuse the HTTP source. A guard that reads only the state of the app works there too.
+
+**Load a cover for each visible book.** On iOS and macOS, ask for the [keys of the rows on screen](interactions.md#know-which-rows-show). Use them for a resource that reads one picture per key. Each window asks for its own covers. When a row leaves the view, that window cancels the request or releases the picture.
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+type Book = { id: string, title: string }
+
+source cover(id: string) -> Image:
+  url "https://books.example/covers/{id}"
+
+collection books: Book key id origin:
+  order (title)
+
+component Books:
+  resource seen = exactGeometry("shelf") as shape Seen
+  derive shown = seen.scroll?.visibleKeys ?? []
+  resource covers = cover(id) for id in shown
+  action add:
+    write books.put(Book(id="one", title="One"))
+  view:
+    column:
+      if !pending(books) && !failed(books):
+        button "Add book" press=add
+      list id="shelf" virtualized=true height=200 estimated-item-height=48:
+        for book in books:
+          row height=48:
+            image (shown.includes(book.id) ? covers.at(shown.indexOf(book.id))?.src ?? "" : "") alt=book.title width=40 height=40
+            text book.title
+```
+
+Replace the example URL with your server’s address. The list can prepare rows outside the screen, so check that the key is in `shown` before looking up the cover.
 
 The list shows the first records in the collection's order: as many as fill the window's height at the estimated row height, and 128 more, up to 256.
 
@@ -369,31 +516,34 @@ On hosts that show the app sooner, `pending(books)` is true while the store open
 
 `contract build` refuses an app with a collection (`lower-collection-port`), except with `--target android`. Check one with `exact check <host> app.contract` instead.
 
-- **macOS** requires an `app.id` in `app.json`. A local collection can share a window with [stateless TypeScript sources](typescript.md#export-a-function), [app-owned Swift modules](../../@main/modules/AUTHORING.md) and [Open at login](platforms/macos.md#open-at-login). A Swift provider can keep state between calls. Read its streams from Contract. You can [resize an attachment and copy its picture](migrate.md#move-app-logic-and-data). Leave out `dataActor` and `store.rs` in this app.
+- **macOS** requires an `app.id` in `app.json`. A local collection can share a window with [TypeScript sources](typescript.md#export-a-function), a [session actor](typescript.md#share-typescript-state-across-calls), [app-owned Swift modules](../../@main/modules/AUTHORING.md) and [Open at login](platforms/macos.md#open-at-login). A Swift provider can keep state between calls. Read its streams from Contract. You can [resize an attachment and copy its picture](migrate.md#move-app-logic-and-data). Leave out `store.rs` in this app.
+  - The app can read HTTP sources, show a [picture that a source answers](contract.md#show-a-picture-that-needs-a-header) and [send an order once](orders.md). To keep such pictures between launches with `host.macos.pictureCache`, add an [account partition](sign-in.md#keep-records-per-account).
   - To open another copy of the reading list, declare `routes nav:` with an indented `library "/"` before `component Books:`. Put `link "New window" href="/" target="_blank"` in the column. An action can also call `openWindow(path("library"), reuse=false)`. Set `reuse=true` to bring forward a window already showing the library. Use unnamed windows.
   - Add a book in either window and both lists show it once the store saves it. The draft in the other window stays as you typed it. To remember a selection, mark the selected key with [`restore`](#keep-a-value-with-its-window). Closing one window leaves the others open.
-- **Linux** requires an `app.id` in `app.json`. [Sign-in and secrets](sign-in.md) covers the Linux account provider. A device-local collection can use local routes, `exactTime()` and `exactViewport()`. The app can read a `resource` from `app.ts`, and a mutation in `app.ts` can [send requests](typescript.md#what-a-function-can-use). The collection cannot use HTTP sources declared in Contract or other host sources, such as `exactPage()`. It can [copy text](../../@main/modules/BUILTINS.md#copy-text).
+- **Linux** requires an `app.id` in `app.json`. [Sign-in and secrets](sign-in.md) covers the Linux account provider. A device-local collection can use local routes, `exactTime()` and `exactViewport()`. [Several windows](platforms/linux.md#show-a-collection-in-several-windows) can share it if no route of the app has a guard. The app can read a `resource` from `app.ts`, and a mutation in `app.ts` can [send requests](typescript.md#what-a-function-can-use). The collection cannot use HTTP sources declared in Contract or other host sources, such as `exactPage()`. It can [copy text](../../@main/modules/BUILTINS.md#copy-text).
   - A `link` can open a local path in an app with `routes`, or an `https:` address without credentials. A `link` with a `press` handler runs the handler and does not open its `href`. An `https:` address that the app computes opens only when a `link` in the app also has it as a literal `href`.
   - A button can open or close a `dialog` with `commandfor` and `command`. The `dialog` accepts `cancel` and `close`.
   - The app accepts `press`, `input`, `change`, `scroll`, `hover` and `contextmenu`, plus `focusin` and `focusout` on containers. Text fields accept `focus` and `blur`, and single-line fields accept `submit`. Elements accept [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](interactions.md#track-one-hold), and a file input accepts `cancel` and `error`.
   - An app that uses `@exact/notifications`, for reminders or a badge, has the [limits of Linux reminders](../../@main/modules/PACKAGES.md#exactnotifications) too.
 - **iOS** keeps an `origin` collection on the device without sign-in. Leave out `partition` and build a standalone app with `exact build ios --sdk simulator`. For an app that signs in, add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
   - To open the reading list twice on iPad, declare `routes nav:` with an indented `library "/"` before `component Books:`. Put `link "New" href="/" target="_blank"` in the column. Both windows see each saved book. Keep the selected key in `state selection = "" restore` on `Books` so it returns with its window.
-  - A local collection runs without HTTP requests or sources in `app.ts`. The app cannot use images, SVG, dialogs, alerts or `exactPage()`.
+  - A local collection can use HTTP sources declared in Contract, [pictures from a source](contract.md#show-a-picture-that-needs-a-header) and [kept mutations](orders.md). Saving those pictures between launches with `host.ios.pictureCache` requires an account partition.
+  - A local collection can use [module streams in `app.ts`](typescript.md#wait-for-a-promise) or [compiled streams](migrate.md#move-app-logic-and-data). Leave out `dataActor`. The app cannot use SVG, dialogs, alerts or `exactPage()`.
   - To edit a note, bind the field with `value` and one `input` handler that takes a string. Save with a button’s `press` handler. The local host refuses `submit`, `paste`, composition events, `InputEvent` and a field with both `input` and `change`.
   - Tap the field to focus it. The local host lacks `autofocus`, the `focus` and `blur` commands, switches and `aria-keyshortcuts`. For a toggle, use a `button` with `aria-pressed`.
   - Run `exact check ios` to find other unsupported handlers, commands and manifest settings. Examples include keyboard and hover handlers, `scrollMetrics`, `resize`, `intersect`, `truncationchange`, `copyText`, `share`, `openURL`, `showPicker`, `scrollIntoView` with `then=` and `share_target`.
-- **The web** refuses a collection with `web.input-invalid` and publishes no site. To keep many records in a browser, store them in IndexedDB from an app-owned view, as [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) describes.
-- **Android** requires an `app.id` in `app.json`. A collection can share the app with `app.ts`, installed modules and HTTP sources. Include `app.collection` alongside `app.plan` in each signed update. The records belong to the installation. Android refuses account partitions and account calls in apps with a collection. One window at a time holds the records. A second window shows why the store refused it and closes.
+- **The web** keeps the records of a collection without a `partition` in the reader's browser. A page can use several collections. Show each in its own vertical virtualized list with a literal height, and put its loop directly in the list. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) lists the other limits and says when a browser can remove the records. The web refuses a collection with an account partition or an HTTP source.
+- **Android** requires an `app.id` in `app.json`. A collection can share the app with `app.ts`, installed modules and HTTP sources. Include `app.collection` alongside `app.plan` in each signed update. The records belong to the installation. Android refuses account partitions and account calls in apps with a collection. Windows in the same process [share the records](windows.md#share-state-between-windows).
 - **Windows** refuses a collection.
 
 ## Where the records are stored
 
-Exact keeps a collection in its own store, a folder of files in the app's data folder. Exact does not offer SQLite to apps.
+On every host but the web, Exact keeps a collection in its own store, a folder of files in the app's data folder. Exact does not offer SQLite to apps.
 
 - iOS keeps local records in `Library/Application Support/Origin` in the app's data container.
 - macOS: the `<bundle id>/Origin` folder in the app's Application Support folder.
 - Linux: `$XDG_DATA_HOME/exact/apps/<app id>/Origin`, or `$HOME/.local/share/exact/apps/<app id>/Origin` when `XDG_DATA_HOME` is not set.
+- The web: an IndexedDB database of the site's origin, named by the site's base path and `app.id`. Clearing the site's data deletes the records.
 - Android: the `exact/<app id>` folder in the app's internal storage (`Context.getFilesDir`). Android's Auto Backup includes it, for an app with up to 25 MB of data. Uninstalling the app or clearing its storage deletes the records.
 - With an account partition, each account's records are in a folder of their own.
 

@@ -187,7 +187,7 @@ pub(super) fn open(
         && node
             .props
             .str(PropId::ImageSource)
-            .is_some_and(|source| plan.facts.templates.contains_key(source))
+            .is_some_and(|source| plan.facts.templates.at(plan, &authored, source).is_some())
     {
         ("svg", nodes::SVG)
     } else if let Some(custom_tag) = native_view {
@@ -240,7 +240,11 @@ pub(super) fn open(
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     page.media
         .hear(plan, (site.0 as usize, &authored), Some(node.props), census);
-    let (kind, persisted) = early_controls(
+    page.cold.module_controls.include(tag.as_bytes());
+    if enabled && *live {
+        page.cold.module_controls.observe(plan, &authored);
+    }
+    let early = early_controls(
         plan,
         page,
         census,
@@ -249,23 +253,6 @@ pub(super) fn open(
         node.props.str(PropId::Type),
         Some((enabled, *live)),
     );
-    let handles = |event| plan.events(&authored).any(|kind| kind == event);
-    let control_press = plan.router.is_some() && kind == 1;
-    let records_press =
-        enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);
-    page.cold.press |= records_press;
-    page.cold.control_press |= records_press && control_press;
-    let labelled = tag == "label" && enabled && handles(exact_plan::EventKind::Press);
-    let queued = (records_press || labelled)
-        && !census.split_regions
-        && census.literal_window.is_none()
-        && crate::control::admission::outside(plan)
-        && crate::control::large_presses::presses(plan)
-            .kept
-            .contains(&(site.0 as usize));
-    page.cold.pressed |= queued;
-    page.cold.labelled |= queued && labelled;
-    page.cold.focuses |= queued && crate::control::large_presses::presses(plan).focuses;
     let reset = optional(pressable, || props::pressable_reset(plan, site.0 as usize));
     let default_css =
         nodes::default_css(node.node_type, tag, node.style.mask.has(StyleId::OverflowY));
@@ -363,6 +350,9 @@ pub(super) fn open(
         let tuple = crate::mode::words(plan, runner.view_tuple_at(node.id)).join(" ");
         attrs.push_str(&format!(" data-exact-mode=\"{}\"", escape(&tuple)));
     }
+    if tag == "dialog" && styles::alert_inherits_scheme(plan, site.0 as usize) == Some(true) {
+        attrs.push_str(" data-exact-inherit");
+    }
     let role = node.props.str(PropId::AccessibilityRole);
     nodes::input_attributes(plan, site, tag, role, |name, value| {
         attrs.push_str(&format!(r#" {name}="{value}""#));
@@ -402,29 +392,24 @@ pub(super) fn open(
     if let Some(m) = census.layout_marker(plan, site, tag, heading.is_some(), pressable, mask) {
         attrs.push_str(&format!(" data-exact-layout=\"{m}\""));
     }
-    if authored
-        .handlers
-        .iter()
-        .any(|id| plan.reads_mouse_offsets(&plan.handler(id)))
-    {
+    if early.point {
         attrs.push_str(" data-exact-point");
-        page.cold.press_point |= records_press || queued;
     }
-    if records_press && control_press && !crate::control::admission::outside(plan) {
+    if early.control_press {
         crate::control::admission::writer();
         attrs.push_str(" data-control-press");
     }
-    if let Some(slot) = crate::control::gesture_values::slots(plan).get(&(site.0 as usize)) {
-        page.cold.gesture_values = true;
+    if let Some(slot) = early.slot {
         attrs.push_str(&format!(" data-gesture-slot=\"{slot}\""));
     }
-    if persisted {
+    if early.persisted {
         attrs.push_str(" data-exact-persist");
     }
     attrs.push_if(
         crate::control::readonly(plan, site.0 as usize, &authored),
         " readonly",
     );
+    attrs.push_if(props::switches(plan, site.0 as usize), " switch");
     // Adoption by position keeps the published attributes on the upgraded field.
     attrs.push_if(
         plan.facts.replies.handle_sites.contains(&(site.0 as usize))
@@ -513,7 +498,8 @@ pub(super) fn open(
                     attrs.push_str(&fields);
                 }
                 PropId::ImageSource if inline_symbol => {
-                    let art = props::symbol(plan, value.as_str().unwrap_or_default())
+                    let source = value.as_str().unwrap_or_default();
+                    let art = props::artwork::symbol_at(plan, &authored, source)
                         .map_err(needs)?
                         .at_site(plan, site);
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
@@ -625,7 +611,14 @@ pub(super) fn open(
                         attrs.push_str(" data-exact-surface=\"widget\"");
                     }
                 }
-                PropId::NavigationBack if value.as_str() == Some("") => {}
+                PropId::NavigationBack => {
+                    if let Some(name) = value.as_str().filter(|s| !s.is_empty()) {
+                        // Only a route session reads the name.
+                        if split::names_back(plan) && crate::routes::stateful(plan) {
+                            attrs.push_str(&format!(" data-sheet-back=\"{}\"", escape(name)));
+                        }
+                    }
+                }
                 PropId::Href if namespace == nodes::HTML => {
                     if tag != "a" {
                         return Err(
@@ -856,9 +849,8 @@ pub(super) fn open(
     let login = submit::cold(plan, site, census, occurrences, &mut attrs);
     page.cold.login |= !*live && login.is_some() && census.embed.is_none();
     if form {
-        if enabled && !crate::control::admission::outside(plan) {
+        if early.submit {
             crate::control::admission::writer();
-            page.cold.submit = true;
             attrs.push_str(" data-submit");
         }
         submit::open(&mut page.html, form_attrs, login.as_deref(), live_key('f'));
@@ -870,6 +862,15 @@ pub(super) fn open(
     if *live {
         let canvas = usize::from(world);
         page.keyed += 1 + usize::from(part.wrapper.is_some()) + usize::from(form) + canvas;
+    }
+    if let Some(paint) = census
+        .uniform
+        .as_ref()
+        .filter(|paint| !*live || paint.routed())
+    {
+        let marked = paint.mark(plan, site.0 as usize, &mut attrs);
+        page.uniform_paint |= marked;
+        page.initial_uniform_owner |= marked && hero_visible;
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
@@ -1041,15 +1042,20 @@ pub(super) fn request_inputs(
             continue;
         }
         page.media.hear(plan, (site, &node), None, census);
-        if !matches!(
+        page.cold.module_controls.observe(plan, &node);
+        let field = matches!(
             NodeType::from_wire(node.node_type),
             Some(NodeType::TextInput | NodeType::Control)
-        ) {
+        );
+        if !field && !crate::active::events::handles(plan, &node, exact_plan::EventKind::Press) {
             continue;
         }
         if let Ok((tag, _)) = nodes::plan_element(plan, &node) {
+            if !field && !matches!(tag.as_str(), "button" | "label") {
+                continue;
+            }
             let input_type = props::literal(plan, site, PropId::Type);
-            page.cold.request_fields.include(tag.as_bytes());
+            page.cold.module_controls.include(tag.as_bytes());
             early_controls(
                 plan,
                 page,
@@ -1065,6 +1071,46 @@ pub(super) fn request_inputs(
     page.cold_unread.dedup();
 }
 
+// An answer can change a bound condition, but cannot open a permanently closed control.
+fn answer_can_enable(plan: &Plan, site: usize, tag: &str) -> bool {
+    let fixed = |site, id| {
+        props::binding(plan, site, id).and_then(|b| crate::bindings::constant_value(plan, b.expr))
+            == Some(exact_plan::Value::Bool(true))
+    };
+    if fixed(site, PropId::Disabled) || fixed(site, PropId::Inert) {
+        return false;
+    }
+    let mut child = NodesId(site as u32);
+    let mut modal = false;
+    let field = matches!(tag, "input" | "textarea" | "select" | "button");
+    for parent in crate::mode::ancestry(plan, crate::mode::parent(plan, &plan.node(child))) {
+        let id = parent.0 as usize;
+        if !modal && fixed(id, PropId::Inert) {
+            return false;
+        }
+        let element = props::direct(plan, id, PropId::SemanticTag);
+        modal |= element == Some("dialog");
+        // A legend can be the fieldset's first legend in the answered document.
+        if field
+            && element == Some("fieldset")
+            && fixed(id, PropId::Disabled)
+            && props::direct(plan, child.0 as usize, PropId::SemanticTag) != Some("legend")
+        {
+            return false;
+        }
+        child = parent;
+    }
+    true
+}
+
+struct Early {
+    point: bool,
+    control_press: bool,
+    submit: bool,
+    slot: Option<u32>,
+    persisted: bool,
+}
+
 fn early_controls(
     plan: &Plan,
     page: &mut Page,
@@ -1073,7 +1119,7 @@ fn early_controls(
     tag: &str,
     input_type: Option<&str>,
     mounted: Option<(bool, bool)>,
-) -> (u8, bool) {
+) -> Early {
     let kind = crate::control::row_kind(plan, site, authored);
     let (enabled, live) = mounted.unwrap_or((true, true));
     let handles = |event| plan.events(authored).any(|kind| kind == event);
@@ -1117,5 +1163,42 @@ fn early_controls(
     }
     let persisted = live && text_reader && crate::web_persist::persisted_field(plan, census, site);
     page.cold.persisted_text |= persisted;
-    (kind, persisted)
+
+    let enabled = enabled && (mounted.is_some() || answer_can_enable(plan, site, tag));
+    let control_press = plan.router.is_some() && kind == 1;
+    let records_press =
+        enabled && (tag == "button" || control_press) && handles(exact_plan::EventKind::Press);
+    page.cold.press |= records_press;
+    page.cold.control_press |= records_press && control_press;
+    let labelled = tag == "label" && enabled && handles(exact_plan::EventKind::Press);
+    let queued = (records_press || labelled)
+        && !census.split_regions
+        && census.literal_window.is_none()
+        && crate::control::admission::outside(plan)
+        && crate::control::large_presses::presses(plan)
+            .kept
+            .contains(&site);
+    page.cold.pressed |= queued;
+    page.cold.labelled |= queued && labelled;
+    page.cold.focuses |= queued && crate::control::large_presses::presses(plan).focuses;
+    let point = authored
+        .handlers
+        .iter()
+        .any(|id| plan.reads_mouse_offsets(&plan.handler(id)));
+    page.cold.press_point |= point && (records_press || queued);
+    let slot = crate::control::gesture_values::slots(plan)
+        .get(&site)
+        .copied();
+    page.cold.gesture_values |= slot.is_some() && (mounted.is_some() || enabled);
+    let submit = enabled
+        && crate::active::events::form(plan, authored)
+        && !crate::control::admission::outside(plan);
+    page.cold.submit |= submit;
+    Early {
+        point,
+        control_press: records_press && control_press && !crate::control::admission::outside(plan),
+        submit,
+        slot,
+        persisted,
+    }
 }

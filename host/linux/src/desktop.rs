@@ -67,6 +67,7 @@ mod forms;
 mod reminders;
 #[cfg(feature = "facts")]
 pub use facts::run_facts;
+mod clicks;
 #[cfg(all(test, feature = "origin"))]
 mod close_tests;
 mod gesture;
@@ -77,6 +78,8 @@ mod places;
 mod recovery;
 #[cfg(feature = "reads")]
 pub(crate) use heif::decoded_size as heif_size;
+#[cfg(test)]
+mod focus;
 mod height;
 mod hint;
 mod inline;
@@ -89,6 +92,8 @@ mod motion;
 mod native;
 #[cfg(feature = "commands")]
 mod pads;
+#[cfg(any(feature = "commands", feature = "documents"))]
+mod path_bar;
 mod photo;
 #[cfg(feature = "popover-commands")]
 mod popover_commands;
@@ -202,6 +207,8 @@ struct WindowState {
     #[cfg(feature = "custom-sidebar")]
     sidebar: Option<Box<sidebar::SidebarPane>>,
     card: Rc<native::DialogSlot>,
+    /// The page's text is in the colours of its ground, which are not GTK's.
+    page_ink: native::Background,
     card_background: native::Background,
     veil: native::Background,
     mounts: native::Mounts,
@@ -502,12 +509,13 @@ async fn session(
         .activities
         .map(|display| glib::spawn_future_local(display.serve(input.clone())));
     let (send, mut frames) = unbounded();
-    let system = appearance::current(&window);
+    let system = appearance::current(&window, &options.theme);
     let observer = std::cell::OnceCell::new();
     let mut keyboard = None;
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
-    let drain_on_close = options.drain_on_close || options.settings.is_some();
+    let saves = options.settings.is_some() || options.record.is_some();
+    let drain_on_close = options.drain_on_close || saves;
     let channels = worker::Channels {
         opening: None,
         open_web: Box::new(|url| {
@@ -519,6 +527,7 @@ async fn session(
         #[cfg(feature = "event-streams")]
         streams: options.streams,
         settings: options.settings,
+        record: options.record,
         seen: appearance::Seen {
             system,
             ..Default::default()
@@ -556,7 +565,7 @@ async fn session(
     {
         mounts.pages = options.pages;
     }
-    let groups = groups::Keys::attach(&window, &root);
+    let groups = groups::Keys::attach(&window, &root, input.clone());
     let motion = options.motion.map(|install| {
         let ends = options.motion_ends.then(|| input.clone());
         install(&window, groups.groups.clone(), ends)
@@ -605,6 +614,7 @@ async fn session(
         #[cfg(feature = "custom-sidebar")]
         sidebar,
         card,
+        page_ink: Default::default(),
         card_background: native::Background::default(),
         veil: Default::default(),
         mounts,
@@ -663,8 +673,8 @@ async fn session(
     #[cfg(feature = "providers")]
     let mut presentation = Box::pin(editor::serve(options.editors, &window, state.card.clone()));
     #[cfg(feature = "notifications")]
-    if let Some(receiver) = &options.reminders {
-        receiver.launch(&window);
+    if let Some(clicks) = &options.reminders {
+        clicks.launch(&window);
     }
     #[cfg(feature = "uniform")]
     state.stages.prefer_vulkan();
@@ -727,7 +737,7 @@ async fn session(
     #[cfg(feature = "origin")]
     let mut dismissed = None;
     #[cfg(feature = "notifications")]
-    let (mut reminders, mut listener) = (options.reminders, None);
+    let (mut reminders, mut hearing) = (options.reminders, None);
     let mut result = loop {
         let next = select(closed.next(), frames.next());
         #[cfg(feature = "providers")]
@@ -828,11 +838,11 @@ async fn session(
         // The worker needs its viewport before it can accept preference changes.
         let keys = if let Either::Right((Some(Ok(frame)), _)) = &event {
             #[cfg(feature = "notifications")]
-            if let Some(receiver) = reminders.take() {
-                listener = Some(receiver.listen(&window, state.input.clone()));
+            if let Some(clicks) = reminders.take() {
+                hearing = Some(clicks.join(&window, state.input.clone()));
             }
-            let (_, screen) = observer.get_or_init(|| {
-                let watch = appearance::Watch::start(&window, &state.input, system);
+            let (watch, screen) = observer.get_or_init(|| {
+                let watch = appearance::Watch::start(&window, &state.input, &options.theme, system);
                 let editors = state.editors.clone();
                 let screen = screen::Screen::follow(&window, editors, state.input.clone());
                 (watch, screen)
@@ -841,6 +851,7 @@ async fn session(
                 screen.fill(full);
                 continue;
             }
+            watch.pin(frame.pin);
             let listen = keyboard.is_some() || frame.watch_keys == Some(true);
             // A drawing observes the field directly in projected.watch.
             #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -893,9 +904,7 @@ async fn session(
     #[cfg(feature = "tray")]
     drop(state.tray.take());
     #[cfg(feature = "notifications")]
-    if let Some(task) = listener {
-        task.abort();
-    }
+    drop((reminders, hearing));
     if let Some(parent) = parent {
         parent.destroy();
     }

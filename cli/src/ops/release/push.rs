@@ -193,43 +193,58 @@ pub(super) fn persisted_pair(
 
 fn plan_needs(
     manifest: &exact_delivery::BundleManifest,
-    prior: &[u8],
-    plan: &[u8],
+    (prior, scripted): (&[u8], bool),
+    (name, plan): (&str, &[u8]),
     ibc: Option<&[u8]>,
     newest: Option<&[u8]>,
-) -> Result<(), String> {
+    prefix: &exact_delivery::prepare::AssetPrefix<'_>,
+) -> Result<bool, String> {
     if manifest.target == "macos-arm64" {
-        if let (Some(prior), Some(plan)) = (read_plan(prior)?, read_plan(plan)?) {
-            if prior.declared_defaults().is_empty() && !plan.declared_defaults().is_empty() {
+        let candidate = read_plan(plan)?;
+        if let Some(plan) = &candidate {
+            exact_apple_tool::build::images::check_pictures(plan, manifest, prefix)?;
+            if read_plan(prior)?.is_some_and(|p| p.declared_defaults().is_empty())
+                && !plan.declared_defaults().is_empty()
+            {
                 return Err("The first field default needs a new Mac build. Ship a new build before this update.".into());
             }
         }
-        return Ok(());
+        return Ok(candidate.is_some());
     }
     if manifest.target != "ios-arm64" {
-        return Ok(());
+        return Ok(false);
     }
-    if let Some(bytes) = ibc {
-        exact_apple_tool::build::delivery::check_ios_bytecode(manifest, bytes)?;
+    let candidate = read_plan(plan)?;
+    // A lone plan stays pending. A module or a second plan would pass with no check at all.
+    let alone = ibc.is_none() && exact_delivery::plan_asset_names(manifest).count() < 2;
+    if candidate.is_none() && !name.is_empty() && !alone {
+        return Err(format!("Cannot read {name}. Rebuild the candidate with this version of Exact, or check it with the version that built it."));
     }
-    let origin = manifest
-        .assets
-        .get("origin.plan")
-        .is_some_and(|blob| blob.sha256 == exact_trust::sha256_bytes(plan));
     let prior = read_plan(prior)?;
+    exact_apple_tool::build::delivery::check_ios_bytecode(
+        manifest,
+        candidate.as_ref(),
+        ibc,
+        prior.as_ref().filter(|_| !scripted),
+    )
+    .map_err(|why| match name {
+        "" => why,
+        _ => format!("{name}: {why}"),
+    })?;
     let newest = newest.map(read_plan).transpose()?.flatten();
-    read_plan(plan)?.map_or(Ok(()), |plan| {
+    candidate.map_or(Ok(false), |plan| {
         let stores = |plan: &Option<exact_plan::Plan>| {
             plan.as_ref().map(exact_plan::Plan::root_settings_required)
         };
-        if origin
+        if name == "origin.plan"
             && plan.root_settings_required()
             && stores(&prior) == Some(false)
             && stores(&newest) != Some(true)
         {
             return Err("The installed iOS app has no settings store; ship a new build before adding a persisted state.".into());
         }
-        exact_apple_tool::build::delivery::check_ios_update(prior.as_ref(), &plan, manifest)
+        exact_apple_tool::build::delivery::check_prepared_ios_update(prior.as_ref(), &plan, manifest, prefix)?;
+        Ok(true)
     })
 }
 
@@ -353,7 +368,16 @@ mod tests {
             }},
         }))
         .unwrap();
-        let check = |newest| super::plan_needs(&manifest, &without, &with, None, newest);
+        let check = |newest| {
+            super::plan_needs(
+                &manifest,
+                (&without, false),
+                ("origin.plan", &with),
+                None,
+                newest,
+                &|_| unreachable!(),
+            )
+        };
         for newest in [None, Some(without.as_slice())] {
             assert!(check(newest).unwrap_err().contains("settings store"));
         }

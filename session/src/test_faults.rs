@@ -339,9 +339,16 @@ pub(super) fn platforms_with_call(step: &Step, app: &Path) -> String {
         let mode = crate::test_driver::CompileMode::AuthoredFor(target);
         let compiled = mode.compile_ported(&crate::test_driver::entry(app));
         compiled.is_ok_and(|compiled| {
-            let plan = crate::test_driver::test_plan(&compiled);
+            let (plan, map) = crate::test_driver::test_plan(&compiled);
             let step = std::slice::from_ref(step);
-            crate::test_driver::undeclared_call(step, plan, module_calls(plan)).is_none()
+            crate::test_driver::undeclared_call(
+                step,
+                plan,
+                &call_names(plan, map.module_aliases()),
+                module_calls(plan),
+                None,
+            )
+            .is_none()
         })
     };
     let on: Vec<_> = (contract::MODULE_TARGETS.iter().copied())
@@ -379,35 +386,84 @@ fn calls<'a>(
         }))
 }
 
-/// The plan's name of each module operation that the compiler had to rename, by the exported name
-/// that a test uses. An exported name that another source has, or that two renamed operations
-/// share, names neither. The sends of [`exact_plan::NAMED_SENDS`] have another name there too.
-pub(crate) fn renamed(plan: &exact_plan::Plan) -> HashMap<&str, &str> {
-    let sources: BTreeSet<&str> = plan.sources.iter().map(|s| plan.str(s.name)).collect();
-    let mut names: HashMap<&str, Option<&str>> = HashMap::new();
-    for module in &plan.modules {
-        let name = plan.str(plan.source(module.source).name);
-        let exported = plan.str(module.declared);
-        if !sources.contains(exported) {
-            names
-                .entry(exported)
-                .and_modify(|known| *known = known.filter(|known| *known == name))
-                .or_insert(Some(name));
+/// The package and the exported name of a call that the package's compiled code answers. See
+/// `exact_library_build::qualified_source`.
+pub(crate) fn compiled_call(source: &str) -> Option<(&str, &str)> {
+    let (package, exported) = source.split_once('.')?;
+    package.contains('/').then_some((package, exported))
+}
+
+/// A test has no file scope. Count distinct sources for each spelling across
+/// all the files of this target. A call omitted from its plan has no alias.
+pub fn call_names<'a>(
+    plan: &'a exact_plan::Plan,
+    imports: &'a [(String, String)],
+) -> BTreeMap<&'a str, Result<&'a str, String>> {
+    let sources: BTreeSet<_> = plan.sources.iter().map(|s| plan.str(s.name)).collect();
+    let mut choices: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for row in &plan.modules {
+        let source = plan.str(plan.source(row.source).name);
+        let exported = plan.str(row.declared);
+        if source != exported {
+            choices.entry(exported).or_default().insert(source);
+        }
+    }
+    for source in &sources {
+        if let Some((_, exported)) = compiled_call(source) {
+            choices.entry(exported).or_default().insert(source);
+        }
+    }
+    for (alias, source) in imports {
+        if plan.module_named(source).is_some() || compiled_call(source).is_some() {
+            choices.entry(alias).or_default().insert(source);
         }
     }
     for (written, own) in exact_plan::NAMED_SENDS {
         if sources.contains(own) && !sources.contains(written) {
-            names.insert(written, Some(own));
+            choices.entry(written).or_default().insert(own);
         }
     }
-    (names.into_iter())
-        .filter_map(|(exported, name)| Some((exported, name?)))
+    let describe = |source: &str| match plan.module_named(source) {
+        Some(row) => format!(
+            "{} from {:?}",
+            plan.str(row.declared),
+            plan.str(row.package)
+        ),
+        None => match compiled_call(source) {
+            Some((package, exported)) => format!("{exported} from {package:?}"),
+            None => format!("app source {source:?}"),
+        },
+    };
+    choices
+        .into_iter()
+        .map(|(name, mut calls)| {
+            if sources.contains(name) {
+                calls.insert(name);
+            }
+            let call = if calls.len() == 1 {
+                Ok(*calls.first().unwrap())
+            } else {
+                let names = calls
+                    .into_iter()
+                    .map(describe)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(format!(
+                    "The call {name:?} is ambiguous. It names {names}. \
+                     Use a unique exported name or give the imports different aliases with `as`."
+                ))
+            };
+            (name, call)
+        })
         .collect()
 }
 
-/// The plan's name of the source that a test names.
+/// Resolve a committed observation that has only the plan's names.
 pub(crate) fn source_named<'a>(plan: &'a exact_plan::Plan, name: &'a str) -> &'a str {
-    renamed(plan).get(name).copied().unwrap_or(name)
+    match call_names(plan, &[]).get(name) {
+        Some(Ok(source)) => source,
+        _ => name,
+    }
 }
 
 fn plan_name(renamed: &HashMap<String, String>, call: &str) -> String {
@@ -638,13 +694,16 @@ impl DeferredReplies {
 
 #[derive(Default)]
 pub(crate) struct Table {
-    pub time_zone: Option<Arc<tz::TimeZoneRef<'static>>>,
+    /// The date and zone that `app.ts` reads.
+    pub clock: Option<exact_js_ibex::TestClock>,
+    pub console: crate::test_driver::console::Console,
     fetch: Prefixes,
     /// Each `defer fetch` or `defer call` that has held no reply. A reload drops its rule and
     /// keeps this.
     idle_defers: Vec<(ReplySelector, Span)>,
     pub streams: HashMap<String, crate::state::streams::Fixture>,
     pub streams_prepared: bool,
+    pub event_resources: BTreeSet<String>,
     /// What the loops of `app.ts` get, by the source of the stream.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub loops: HashMap<String, crate::scripts::loops::Fixture>,
@@ -652,6 +711,8 @@ pub(crate) struct Table {
     pub servers: crate::scripts::sockets::Servers,
     /// While any response is armed, every live request needs a local reply.
     active_answers: usize,
+    /// A tool needs its replies before the driver can check the outcome.
+    pub calling_tool: bool,
     permission: Option<contract::test_permission::Permission>,
     call_shapes: HashMap<String, Option<(Shape, bool)>>,
     granted: Option<bool>,
@@ -676,7 +737,7 @@ pub(crate) struct Table {
     /// The app's folder, whose pictures `answer fetch` names.
     pub root: PathBuf,
     browser: bool,
-    /// See [`renamed`].
+    /// The unambiguous spellings from [`call_names`].
     renamed: HashMap<String, String>,
     /// The sources that read the clipboard, which in a test holds only what the app copied.
     clipboard_reads: HashMap<String, Shape>,
@@ -689,6 +750,8 @@ pub(crate) struct Table {
     pub fixtures: std::path::PathBuf,
     /// The files that `pick` steps chose in this launch, by their `app:/` paths.
     pub picked: HashMap<String, std::path::PathBuf>,
+    /// The `pick` steps of this test so far, which number the paths of their files.
+    pub picks: usize,
     /// The line that answers each request or call of this launch, also while a deferral holds it.
     pub answers: BTreeMap<Ticket, Span>,
     pub active_step: Span,
@@ -707,6 +770,9 @@ impl Faults {
         let mut table = Table::default();
         for step in &test.steps {
             table.hold_browser |= matches!(step, Step::DismissBrowser { .. });
+            if let Step::AnswerEvents { resource, .. } = step {
+                table.event_resources.insert(resource.clone());
+            }
             if let Step::AnswerCall { source, .. } = step {
                 table.call_shapes.insert(source.clone(), None);
             }
@@ -737,9 +803,13 @@ impl Table {
         self.errors.push((self.active_step, why));
     }
 
-    fn missing_module(&mut self, source: &str) -> CallFailure {
-        let named = (self.renamed.iter()).find(|(_, planned)| *planned == source);
-        let named = named.map_or(source, |(named, _)| named);
+    pub(super) fn missing_module(&mut self, source: &str) -> CallFailure {
+        let named = self
+            .renamed
+            .iter()
+            .filter_map(|(name, planned)| (planned == source).then_some(name.as_str()))
+            .min()
+            .unwrap_or(source);
         let why = format!("No double for {named:?}. Add an answer call or fail call step.");
         self.error(why.clone());
         CallFailure::new(CallFailureKind::Unavailable, why)
@@ -862,15 +932,23 @@ impl Table {
     }
 
     /// The browser has native modules of its own, so their calls need no double.
-    pub fn prepare_browser(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
-        self.prepare_calls(plan)?;
+    pub fn prepare_browser(
+        &mut self,
+        plan: &exact_plan::Plan,
+        names: BTreeMap<&str, Result<&str, String>>,
+    ) -> Result<(), String> {
+        self.prepare_calls(plan, names)?;
         self.browser = true;
         self.modules.clear();
         self.clipboard_reads.clear();
         Ok(())
     }
 
-    pub fn prepare_calls(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
+    pub fn prepare_calls(
+        &mut self,
+        plan: &exact_plan::Plan,
+        names: BTreeMap<&str, Result<&str, String>>,
+    ) -> Result<(), String> {
         self.hold_browser = self.hold_browser
             && plan.sources.iter().any(|s| {
                 let result = plan.type_(s.ty);
@@ -886,10 +964,16 @@ impl Table {
             });
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
-        let renamed = renamed(plan);
-        self.renamed = (renamed.iter())
-            .map(|(exported, name)| (exported.to_string(), name.to_string()))
-            .collect();
+        self.renamed.clear();
+        for (alias, result) in names {
+            match result {
+                Ok(name) => {
+                    self.renamed.insert(alias.to_owned(), name.to_owned());
+                }
+                Err(why) if self.call_shapes.contains_key(alias) => return Err(why),
+                Err(_) => {}
+            }
+        }
         self.clipboard_reads = clipboard_reads(plan)?;
         self.accounts = offline_account(plan)?;
         self.pictures = (plan.resources.iter())
@@ -910,16 +994,17 @@ impl Table {
             self.signed_in = Some(account_reply(&shape, &json)?);
         }
         for (name, shape) in &mut self.call_shapes {
-            let source = renamed.get(name.as_str()).copied().unwrap_or(name);
+            let source = self.renamed.get(name).unwrap_or(name);
             let row = plan
                 .sources
                 .iter()
                 .find(|s| plan.str(s.name) == source)
                 .ok_or_else(|| format!("No source declared for {name}"))?;
-            let capture = plan.module_named(source).is_some_and(|m| {
-                plan.str(m.package) == "local/screen-capture"
-                    && plan.str(m.declared) == "captureScreens"
-            });
+            let call = match plan.module_named(source) {
+                Some(m) => Some((plan.str(m.package), plan.str(m.declared))),
+                None => compiled_call(source),
+            };
+            let capture = call == Some(("local/screen-capture", "captureScreens"));
             *shape = Some((Shape::from_plan(plan, row.ty)?, capture));
         }
         Ok(())
@@ -1179,7 +1264,7 @@ impl Table {
             let source = match release {
                 Release::Call(source) => source,
                 Release::Fetch(work) => {
-                    if self.active_answers > 0 {
+                    if self.calling_tool || self.active_answers > 0 {
                         self.missing_reply(work);
                     }
                     return false;
@@ -1315,11 +1400,19 @@ fn secret_unmet(name: &str, span: Span) -> (Span, String) {
 pub(crate) struct KeptSecrets(pub(crate) Option<Faults>);
 
 impl KeptSecrets {
-    fn table(&self, name: &str) -> Result<Option<std::sync::MutexGuard<'_, Table>>, String> {
+    fn table(
+        &self,
+        name: &str,
+        write: Option<&str>,
+    ) -> Result<Option<std::sync::MutexGuard<'_, Table>>, String> {
         let Some(faults) = &self.0 else {
             return Ok(None);
         };
         let mut table = faults.lock();
+        // Check the report against the value even if the store refuses this write.
+        if let Some(value) = write {
+            table.secrets.disclosure.record(name, value);
+        }
         if table.secret_faults.remove(name).is_some() {
             return Err(format!("`fail secret {name:?}` failed this operation"));
         }
@@ -1329,7 +1422,15 @@ impl KeptSecrets {
 
 impl exact_service_secrets::SecretStore for KeptSecrets {
     fn read(&self, name: &str) -> Result<Option<String>, String> {
-        Ok(self.table(name)?.and_then(|t| t.secrets.read(name)))
+        let Some(mut table) = self.table(name, None)? else {
+            return Ok(None);
+        };
+        let value = table.secrets.read(name);
+        // The report looks for the newest values of a name, and a value in use is one of them.
+        if let Some(value) = &value {
+            table.secrets.disclosure.record(name, value);
+        }
+        Ok(value)
     }
 
     fn write(
@@ -1338,7 +1439,7 @@ impl exact_service_secrets::SecretStore for KeptSecrets {
         seen: Option<Option<&str>>,
         value: Option<&str>,
     ) -> Result<bool, String> {
-        let table = self.table(name)?;
+        let table = self.table(name, value)?;
         Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
     }
 }

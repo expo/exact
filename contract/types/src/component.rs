@@ -61,7 +61,10 @@ impl<'a> Expansion<'a> {
             Vec::new()
         };
         Self {
-            repeats: Node::repeated_lists(&expanded.root.view, expanded.repeats),
+            repeats: Node::repeated_lists(
+                &expanded.root.view,
+                expanded.repeats || expanded.settled_layouts,
+            ),
             owners: Some(&expanded.owners),
             file: Some(file),
             expanded: Some(expanded),
@@ -202,7 +205,7 @@ pub(crate) fn check_component_expanded(
         // A mutation holds `option<T>` of its answer (LLP 1090 D2).
         sink.keep_unit(shapes.bounded(&Ty::Option(Box::new(t.clone())), m.shape.span()));
         ct.mutations.push(t);
-        super::mutations::check(c, m, sink);
+        super::mutations::check(c, m, owners.is_none(), sink);
     }
     // Slots from initializers (may hold `?` inside an option).
     if !c.states.is_empty() {
@@ -780,7 +783,19 @@ fn refine_params_from_view(
                 refine_element_handlers(tag, attrs, scope, c, names, ct, shapes, errors)?;
                 refine_params_from_view(children, scope, c, names, ct, shapes, errors)?;
             }
-            Node::Use { children, .. } => {
+            Node::Use { args, children, .. } => {
+                // A generated callback may have no other binding to type its
+                // captures. Authored bindings take their types from handlers first.
+                for attr in args.iter().filter(|a| !a.written) {
+                    if let Expr::Call(name, bound, _) = &attr.value {
+                        if let Some(&ai) = names.actions.get(name.as_str()) {
+                            let params = &c.actions[ai].params;
+                            if params.iter().take(bound.len()).any(|p| p.ty.is_none()) {
+                                refine_call_args(ai, bound, scope, c, names, ct, shapes, errors);
+                            }
+                        }
+                    }
+                }
                 refine_params_from_view(children, scope, c, names, ct, shapes, errors)?;
             }
             Node::When {
@@ -995,7 +1010,7 @@ fn refine_element_handlers(
                     "select" => vec![Ty::Record("MarkdownSelection".into())],
                     "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease"
                     | "resize" => vec![Ty::Number, Ty::Number],
-                    "pinch" | "pinchrelease" => vec![Ty::Number; 3],
+                    "pinch" | "pinchrelease" | "zoomend" => vec![Ty::Number; 3],
                     "transformgeometry" => vec![Ty::Number; 4],
                     "transformrelease" => vec![Ty::Number; 6],
                     "reorderdrop" => {

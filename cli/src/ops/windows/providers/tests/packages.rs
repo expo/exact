@@ -94,9 +94,8 @@ fn only_the_installed_app_can_read_the_desktop() {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, text).unwrap();
     }
-    fs::write(
-        root.join("app.contract"),
-        r#"use Snapshot, captureScreens as snap from "local/screen-capture"
+    let entry = root.join("app.contract");
+    let app_source = r#"use Snapshot, captureScreens as snap from "local/screen-capture"
 
 component App:
   resource count = articles(1) as shape number
@@ -105,28 +104,53 @@ component App:
     send taken = snap()
   view:
     button count.toString() press=take
-"#,
-    )
-    .unwrap();
+"#;
+    fs::write(&entry, app_source).unwrap();
     fs::write(root.join("app.json"),r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"rust":{"module":{"package":"reader-logic"}},"packages":["local/screen-capture"],"grants":["device.screen-capture"]}"#).unwrap();
     for testing in [false, true] {
         let package = super::super::super::compile_for(root, false, testing).unwrap();
         let (stage, plan) = package.modules.unwrap();
         assert!(stage.queries.is_some());
         super::super::verify_providers(root, &plan, &package.app, package.testing).unwrap();
-        let source = String::from_utf8_lossy(&stage.files["src/provider0/implementation.rs"]);
+        let stage_dir = tempfile::tempdir().unwrap();
+        let entries =
+            super::super::screen_capture_test_provider(testing, root, &plan, stage_dir.path())
+                .unwrap();
+        assert_eq!(entries.len(), usize::from(testing));
+        let entry = if testing {
+            entries["local/screen-capture"].clone()
+        } else {
+            root.join("modules/screen-capture/windows/app.rs")
+        };
+        let source = fs::read_to_string(entry.with_file_name("capture.rs")).unwrap();
         assert_eq!(source.contains("BitBlt"), !testing);
         assert_eq!(source.contains("display.png"), testing);
         let calls = package.display_calls;
         if testing {
-            assert!(
-                calls.contains("snap") && calls.contains("captureScreens"),
-                "{calls:?}"
-            );
+            assert_eq!(calls["snap"], Ok(()));
+            assert_eq!(calls["captureScreens"], Ok(()));
         } else {
             assert!(calls.is_empty());
         }
     }
+
+    let conflict = app_source
+        .replace("snap from", "snap, releaseScreens as captureScreens from")
+        .replace(
+            "  action take:",
+            "  mutation freed as shape bool\n  action take:\n    send freed = captureScreens()",
+        );
+    fs::write(&entry, conflict).unwrap();
+    let package = super::super::super::compile_for(root, false, true).unwrap();
+    assert_eq!(package.display_calls["snap"], Ok(()));
+    let why = package.display_calls["captureScreens"]
+        .as_ref()
+        .unwrap_err();
+    assert!(
+        why.contains("ambiguous") && why.contains("releaseScreens"),
+        "{why}"
+    );
+    fs::write(&entry, app_source).unwrap();
 
     let contract = root.join("modules/screen-capture/module.contract");
     let original = fs::read_to_string(&contract).unwrap();
@@ -136,8 +160,11 @@ component App:
     )
     .unwrap();
     let refusal = super::super::super::compile_for(root, false, true)
-        .err()
-        .expect("trimmed interface");
+        .and_then(|package| {
+            let (_, plan) = package.modules.unwrap();
+            super::super::screen_capture_test_provider(true, root, &plan, app.path())
+        })
+        .unwrap_err();
     assert!(
         refusal.contains("screen-capture/module.contract"),
         "{refusal}"

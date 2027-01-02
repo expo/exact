@@ -3,6 +3,9 @@ use super::*;
 use crate::data_actor::tests::{module, TALK, TOOK_V1};
 use crate::event_streams::socket::tests::{accept, listen};
 
+#[path = "deadlines.rs"]
+mod deadlines;
+
 const GOODBYE: (u8, &[u8]) = (8, b"\x03\xe8");
 
 const APP: &str = r#"routes nav:
@@ -68,9 +71,9 @@ fn open(
     let described = api::origin::describe_script(root, compiled.envelope, true, module.to_vec());
     let (app, plan) = described.unwrap();
     let bytes = api::encode(&app, &plan).unwrap();
-    api::origin::decode_sending(&bytes).unwrap_err();
-    let (mut app, envelope) = api::origin::decode_actor(&bytes).unwrap();
-    let calls = script::actor::connect(&mut app);
+    api::origin::decode_sending::<false>(&bytes).unwrap_err();
+    let (mut app, envelope) = api::origin::decode_actor::<false>(&bytes).unwrap();
+    let calls = script::actor::connect(&mut app).map(|open| open as script::Connect);
     start(root, app, envelope, LaunchUrl::default(), calls)
 }
 

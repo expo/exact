@@ -26,6 +26,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-screen-by-state"
         | "lower-nested-button"
         | "lower-idle-button"
+        | "lower-decoration-unseen"
         | "lower-round-button-label"
         | "lower-dialog-role"
         | "lower-level-without-heading"
@@ -42,6 +43,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-transform-drag-ineligible"
         | "lower-row-delete-button"
         | "lower-delete-row"
+        | "lower-row-inset"
         | "lower-row-motion"
         | "lower-byte-bound"
         | "lower-fixed-height"
@@ -83,11 +85,37 @@ pub fn web_only(id: &str, message: &str) -> bool {
 /// A warning that is information, not a problem: `forma-unreachable` names
 /// a control whose host draws the platform's own look, and `style-undrawn` a
 /// style a host the app ships does not draw (LLP 1159.000 D4), each of which
-/// the author should know of and cannot change (LLP 1121 D9). A build
-/// counts it apart, and verify and `test` do not count
-/// it (`scripts/app-cli.mjs` `information`).
+/// the author should know of and cannot change (LLP 1121 D9). `--strict`
+/// leaves it out.
 pub fn information(id: &str) -> bool {
     id == "forma-unreachable" || id == "style-undrawn"
+}
+
+/// A warning that lowering gives for some hosts and not for others: a check of one host gives it
+/// only for what that host shows.
+pub fn some_hosts(id: &str) -> bool {
+    matches!(
+        id,
+        "forma-unreachable"
+            | "lower-back-twice"
+            | "lower-fixed-height"
+            | "lower-fixed-text"
+            | "lower-header-nested"
+            | "lower-header-no-bar"
+            | "lower-header-routeless"
+            | "lower-header-unplaced"
+            | "lower-list-beside-fixed"
+            | "lower-live-page"
+            | "lower-role-keys"
+            | "lower-row-above-tabs"
+            | "lower-row-delete-button"
+            | "lower-row-inset"
+            | "lower-surface-unknown"
+            | "lower-symbol-platform"
+            | "lower-title-twice"
+            | "lower-toolbar-order"
+            | "style-undrawn"
+    )
 }
 
 /// The line that counts the warnings past the first [`crate::MAX_WARNINGS`] causes.
@@ -96,7 +124,8 @@ const MORE: &str = "lower-more-warnings";
 /// The first [`crate::MAX_WARNINGS`] causes in `out` by rank, source order kept within one, then
 /// one that counts the other warnings by id, at the first of them. A cause is an id and a message.
 /// Its places follow one another and count once, so one repeated cause does not hide the others.
-pub(crate) fn keep_first(out: &mut Vec<LowerError>) {
+/// Returns those that `out` no longer has.
+pub(crate) fn keep_first(out: &mut Vec<LowerError>) -> Vec<LowerError> {
     let mut all = crate::error::distinct_errors(std::mem::take(out));
     all.sort_by_key(|w| rank(w.id, &w.message));
     let mut causes = HashMap::new();
@@ -110,14 +139,16 @@ pub(crate) fn keep_first(out: &mut Vec<LowerError>) {
     let kept = numbered.partition_point(|&(cause, _)| cause < crate::MAX_WARNINGS);
     let left = numbered.split_off(kept);
     out.extend(numbered.into_iter().map(|(_, w)| w));
-    let Some((_, first)) = left.first() else {
-        return;
+    let left: Vec<_> = left.into_iter().map(|(_, w)| w).collect();
+    let Some(first) = left.first() else {
+        return left;
     };
     out.push(LowerError {
         id: MORE,
-        message: not_listed("warning", left.iter().map(|(_, w)| (w.id, 1))),
+        message: not_listed("warning", left.iter().map(|w| (w.id, 1))),
         span: first.span,
     });
+    left
 }
 
 /// How many of `what` a report leaves out: `left` has the id and the number of each.

@@ -3,15 +3,19 @@ use super::*;
 use exact_module_schema::local;
 
 pub(super) struct Delivery {
+    target: Target,
     destinations: Option<Box<Plan>>,
     buttons: Option<Shape>,
     pub clicks: bool,
     /// Some reminders have a time.
     timed: bool,
+    /// The windows of the app, which share its reminders.
+    #[cfg(feature = "reminder-clicks")]
+    pub windows: std::sync::OnceLock<Windows>,
 }
 
 impl Delivery {
-    pub fn link(plan: &Plan) -> Result<Option<Box<Self>>, String> {
+    pub fn link(plan: &Plan, target: Target) -> Result<Option<Box<Self>>, String> {
         let mut calls = plan
             .modules
             .iter()
@@ -21,7 +25,7 @@ impl Delivery {
             return Ok(None);
         }
         // A list of buttons has nested records. The top-level names alone cannot decode it.
-        let buttons = if local::reminds_with(plan, local::REMINDER_ACTIONS) {
+        let buttons = if local::reminder_may_use(plan, local::REMINDER_ACTIONS) {
             let param = calls
                 .find(|m| plan.str(m.declared) == local::SCHEDULE)
                 .and_then(|m| plan.source(m.source).params.iter().next())
@@ -34,10 +38,13 @@ impl Delivery {
             None
         };
         Ok(Some(Box::new(Self {
+            target,
             destinations: local::routed_reminders(plan).then(|| Box::new(plan.clone())),
             clicks: local::notification_clicks(plan),
             timed: local::timed_reminders(plan),
             buttons,
+            #[cfg(feature = "reminder-clicks")]
+            windows: Default::default(),
         })))
     }
 
@@ -51,7 +58,12 @@ impl Delivery {
             }
             _ => export.arguments(args)?,
         };
-        validate(&fields, self.destinations.as_deref())?;
+        validate(
+            &fields,
+            self.destinations.as_deref(),
+            self.clicks,
+            self.target,
+        )?;
         Ok(fields)
     }
 }
@@ -77,8 +89,23 @@ pub(super) fn queue(jobs: &mut Vec<Job>, job: Job) {
 }
 
 impl Gate {
+    /// Where a click goes on a reminder that `window` posts.
+    #[cfg(feature = "reminder-clicks")]
+    pub fn opener(&self, window: Window) -> Opener {
+        Opener {
+            window,
+            windows: (self.reminders.as_ref()).and_then(|d| d.windows.get().cloned()),
+        }
+    }
+
     /// Open the package now if it has reminders to show without a call.
     pub fn begin(&self, #[cfg(feature = "reminder-clicks")] opener: Opener) {
+        #[cfg(feature = "reminder-clicks")]
+        let opener = self.opener(opener.window);
+        #[cfg(feature = "reminder-clicks")]
+        if let Some(windows) = &opener.windows {
+            join(windows, &opener.window);
+        }
         let Some(delivery) = self.reminders.as_ref().filter(|d| d.timed) else {
             return;
         };
@@ -236,7 +263,27 @@ pub(crate) fn run(
     }
 }
 
-pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(), String> {
+pub(super) fn validate(
+    args: &Fields,
+    destinations: Option<&Plan>,
+    clicks: bool,
+    target: Target,
+) -> Result<(), String> {
+    if let Some(actions) = args.get("actions").and_then(Json::as_array) {
+        if target == Target::Linux
+            && actions
+                .iter()
+                .any(|action| action["placeholder"].is_string())
+        {
+            return Err("Linux reminder buttons cannot collect text. Omit placeholder.".into());
+        }
+        if !actions.is_empty() && !clicks && !args.get("tapUrl").is_some_and(Json::is_string) {
+            return Err(
+                "Give the reminder a tapUrl or bind notificationclick to handle its buttons."
+                    .into(),
+            );
+        }
+    }
     if let Some(path) = args.get("tapUrl").and_then(Json::as_str) {
         if !exact_linux_api::origin::reminder_path(path)
             || !destinations.is_some_and(|plan| crate::navigation::check_path(plan, path).is_ok())
@@ -261,25 +308,76 @@ pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(),
 /// Brings the app back from a reminder that the system shows, also after its call has ended.
 #[cfg(feature = "reminder-clicks")]
 #[derive(Clone)]
-pub struct Opener(pub(super) std::sync::Weak<crate::answer::Mailbox>);
+pub struct Opener {
+    pub(super) window: Window,
+    /// The windows that a click can go to when this one has closed.
+    pub(super) windows: Option<Windows>,
+}
+
+#[cfg(feature = "reminder-clicks")]
+pub(super) type Window = std::sync::Weak<crate::answer::Mailbox>;
+
+/// In the order in which they opened.
+#[cfg(feature = "reminder-clicks")]
+pub(super) type Windows = Arc<std::sync::Mutex<Vec<Window>>>;
+
+#[cfg(feature = "reminder-clicks")]
+pub(super) fn join(windows: &Windows, window: &Window) {
+    let mut windows = windows.lock().unwrap();
+    windows.retain(|window| window.strong_count() != 0);
+    if !windows.iter().any(|known| known.ptr_eq(window)) {
+        windows.push(window.clone());
+    }
+}
 
 #[cfg(feature = "reminder-clicks")]
 impl Opener {
     pub(crate) fn to(mailbox: &Arc<crate::answer::Mailbox>) -> Self {
-        Self(Arc::downgrade(mailbox))
+        Self {
+            window: Arc::downgrade(mailbox),
+            windows: None,
+        }
+    }
+
+    /// Whether the window is still open.
+    pub fn live(&self) -> bool {
+        self.window.strong_count() != 0
+    }
+
+    fn put(&self, mail: crate::answer::Mail) {
+        let window = self.window.upgrade();
+        let window = window.or_else(|| {
+            let windows = self.windows.as_ref()?.lock().unwrap();
+            windows.iter().find_map(std::sync::Weak::upgrade)
+        });
+        if let Some(window) = window {
+            window.put(mail);
+        }
     }
 
     /// Show the window, at `path` if the reminder has one.
     pub fn open(&self, path: Option<String>) {
-        if let Some(mailbox) = self.0.upgrade() {
-            mailbox.put(crate::answer::Mail::Reminder(path));
-        }
+        self.put(crate::answer::Mail::Reminder(path));
     }
 
     /// Deliver a button or a click on the body to this window's root.
     pub fn activate(&self, event: Json) {
-        if let Some(mailbox) = self.0.upgrade() {
-            mailbox.put(crate::answer::Mail::ReminderClick(Box::new(event)));
-        }
+        self.put(crate::answer::Mail::ReminderClick(Box::new(event)));
     }
+}
+
+#[test]
+fn buttons_need_a_destination_and_cannot_prompt_for_text() {
+    let mut args = Fields::from([(
+        "actions".into(),
+        serde_json::json!([{"action":"open","title":"Open"}]),
+    )]);
+    assert!(validate(&args, None, false, Target::Linux)
+        .unwrap_err()
+        .contains("notificationclick"));
+    validate(&args, None, true, Target::Linux).unwrap();
+    args.get_mut("actions").unwrap()[0]["placeholder"] = "Reply".into();
+    assert!(validate(&args, None, true, Target::Linux)
+        .unwrap_err()
+        .contains("placeholder"));
 }

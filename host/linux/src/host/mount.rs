@@ -99,10 +99,8 @@ impl<
         engine.set_native_button_sizing(true);
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
         #[cfg(feature = "app-code")]
-        if let Some(bytes) = backends
-            .0
-            .dev_nav_dir()
-            .and_then(crate::app_code::read_dev_nav)
+        if let Some(bytes) =
+            Self::saved_place(&engine, &backends.0).and_then(crate::app_code::read_dev_nav)
         {
             let _ = engine.restore_nav_snapshot(&bytes);
         }
@@ -113,6 +111,42 @@ impl<
             start: url.into(),
             ..Self::mounted(engine, backends, size)
         })
+    }
+
+    /// Show the page and the `restore` states that `record` has, before the first frame. The window
+    /// keeps its own where the app has changed too much to read them.
+    #[cfg(any(feature = "app-windows", all(target_os = "linux", feature = "desktop")))]
+    pub fn reopen(&mut self, record: &[u8]) -> Result<(), String> {
+        // The engine publishes the restored page once the one that it opened with is over.
+        if let Some(revision) = self.unshown.take() {
+            self.engine.acknowledge(self.acknowledgement(revision));
+        }
+        if let Err(why) = self.engine.restore_nav_snapshot(record) {
+            crate::returns::refused(&why);
+        }
+        self.settle()
+    }
+
+    /// Save what the window comes back with. `ends` says that no later turn can change it.
+    #[cfg(feature = "app-windows")]
+    pub fn save_to(&self, record: &mut crate::returns::Record, ends: bool) {
+        let (export, at) = (
+            || self.engine.export_nav_snapshot(),
+            self.snapshot.header.revision,
+        );
+        match ends {
+            true => record.save(at, export()),
+            false => record.follow(at, export),
+        }
+    }
+
+    /// Where a development window keeps its place. The other windows open at their URL.
+    #[cfg(feature = "app-code")]
+    pub(super) fn saved_place<'a>(
+        engine: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+        calls: &'a C,
+    ) -> Option<&'a std::path::Path> {
+        calls.dev_nav_dir().filter(|_| engine.session() == 1)
     }
 
     pub(crate) fn mounted(
@@ -130,7 +164,14 @@ impl<
             );
             calls
         };
-        let clicks = engine.plan().reads_mouse_record().then(Box::default);
+        let clicks = engine.plan().reads_mouse_record();
+        // A link asks whether Control was held.
+        #[cfg(feature = "app-windows")]
+        let clicks = clicks || super::siblings::opens(engine.plan());
+        let clicks = clicks.then(Box::default);
+        #[cfg(feature = "field-ranges")]
+        let ranges =
+            exact_core_plan::native_tables::popover_range(engine.plan()).then(Box::default);
         Self {
             #[cfg(feature = "status-item")]
             placed: status::uses(engine.plan()).then(Default::default),
@@ -138,6 +179,8 @@ impl<
             cuts: exact_core_engine::Cuts::of(engine.plan()),
             #[cfg(feature = "box-sizes")]
             sizes: exact_core_engine::Sizes::of(engine.plan()),
+            #[cfg(feature = "key-releases")]
+            releases: releases::Releases::of(engine.plan()),
             #[cfg(feature = "scroll-rests")]
             rests: rests::Rests::of(engine.plan()),
             #[cfg(feature = "pull-refresh")]
@@ -191,8 +234,12 @@ impl<
             companion: TerminalCompanion::default(),
             sheet: None,
             menus: Default::default(),
+            #[cfg(feature = "status-item")]
+            light_press: None,
             #[cfg(feature = "popover-actions")]
             told: Default::default(),
+            #[cfg(feature = "field-ranges")]
+            ranges,
             #[cfg(feature = "shortcut-menu")]
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]

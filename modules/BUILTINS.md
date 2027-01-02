@@ -113,7 +113,7 @@ Every host accepts all nine fields of `exactTime()`.
 |---|---|---|
 | `epochAtZero` | `number` | Unix time in milliseconds when `performanceNow()` was 0 |
 | `utcOffset` | `number` | Minutes east of UTC |
-| `locale` | `string` | Language, such as `"en-US"` |
+| `locale` | `string` | Device or browser language, such as `"en-US"`, even if the app has no strings table for that language |
 | `formatLocale` | `string` | Locale for dates and numbers |
 | `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `direction` | `string` | `"ltr"` or `"rtl"`: the direction in which the page is laid out. It follows the strings table that `t` reads, and is `"ltr"` without a table |
@@ -443,7 +443,9 @@ component App:
   task that runs when [`visibilityState`](#page-fields) changes to `"hidden"`
   reads the new counts. They hold no content, screen names or times.
 
-Each platform sets its own deadline. Keep the two sets of counts separate.
+Each platform sets its own deadline. Keep the two sets of counts separate. To
+measure one window on iOS or macOS with a budget ratio and the time late, [read
+it from a Swift module](AUTHORING.md#time-a-windows-commits-from-swift).
 
 - On iOS, [UIUpdateLink](https://developer.apple.com/documentation/uikit/uiupdatelink)
   reports each update. An update is late if its last commit finishes after
@@ -581,7 +583,7 @@ component UpdateStatus:
 | `""` | No update was refused since one was last selected |
 | `"network"` | The update service did not answer, or a file was missing there |
 | `"signature"` | The app cannot trust the metadata: it is damaged, expired or signed with another key |
-| `"sequence"` | The update is not newer than what the device already has |
+| `"sequence"` | The update is not newer than what the device already has, or the trust root does not allow its number yet |
 | `"incompatible"` | The update needs a part that the installed app lacks |
 | `"content"` | A file does not match its signed digest |
 | `"storage"` | The device could not keep a file |
@@ -784,7 +786,8 @@ Except on Windows, you can put `"#id"` pictures between them.
 Use regular files under `app:/data/`, `app:/cache/` or `app:/tmp/`. Windows reads only `app:/data/`. On iOS and macOS a Swift
 provider can write the export as follows, passing the app's bundle identifier
 on macOS and `nil` on iOS. [`local/storage`](AUTHORING.md#keep-files-between-launches)
-keeps its files in a separate folder. Write the export to the app’s data folder.
+keeps its files in a separate folder. Write the export to the app’s data folder. For compiled
+app code, see [where `app:/data/` is](../docs/site/pages/rust.md#read-and-write-files).
 
 ```swift
 import Foundation
@@ -939,8 +942,7 @@ reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
 requests or remote images. It can also have a `collection`, but then no HTTP
 requests of its own, remote images or `local/*` modules. `exact check linux`
 refuses `copyText` beside motion, live activities, signed updates and games,
-and `exactPage()` and `openWindow` in an app with a `collection`. It also
-refuses `openWindow` in an app with reminders.
+and `exactPage()` and `openWindow` in an app with a `collection`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the

@@ -108,7 +108,9 @@ pub(super) fn link(
             &out,
             &manifest,
             shared_host,
-            output.as_ref().filter(|_| simulator_dev),
+            output
+                .as_ref()
+                .filter(|_| simulator_dev || action.links_phone()),
         )?
     };
     let app_target = (resident.is_none() && !reference).then_some(&*manifest);
@@ -189,10 +191,6 @@ pub(super) fn link(
     }];
     let mut launch_marks = false;
     let mut multiple_scenes = false;
-    let audit_launch = match action {
-        BuildAction::LinkWithLaunchAudit(source) => Some(source),
-        _ => None,
-    };
     let default_world = default_world(&app_worlds).unwrap_or("world");
     let hooks = if let Some(((plan, map), bytes, vector_data)) = compiled {
         let vectors = vector_data.is_some();
@@ -328,10 +326,9 @@ pub(super) fn link(
         sources.swift(own.config.uikit.leading_titles, "swift/LeadingTitle");
         let clear_bars = flags.nav_chrome && (reloadable || selection::clear_bars(&plan));
         sources.swift(clear_bars, "scroll-edge/ClearBar");
-        let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
         let companion =
-            !canvas && !(own.is_core() || dynamic_core || account) && (images || vectors);
+            !canvas && !(own.is_core() || dynamic_core || origin.is_some()) && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, reloadable, companion);
         (flags.dialog_commands, flags.back_guards) =
@@ -522,8 +519,7 @@ pub(super) fn link(
             || enabled(selection::inline_paragraphs)
             || selection::typography(&plan)
             || native_hints
-            || (own.is_core() && images)
-            || account_images;
+            || (own.is_core() || origin.is_some()) && images;
         let every_row = is_resident || (canvas && hooks.alerts && flags.authored_inert);
         let ((mut header, mut registry), router) = if embedded {
             (
@@ -546,8 +542,7 @@ pub(super) fn link(
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         let reserved = owner.insets.reserved || owner.reloadable;
         sources.sdk_swift(reserved, "panes/ReservedRegions", &sdk)?;
-        let bar_guide = owner.bar_guide || owner.reloadable;
-        sources.sdk_swift(bar_guide, "fold/BarGuide", &sdk)?;
+        sources.sdk_swift(owner.bar_guide || owner.reloadable, "fold/BarGuide", &sdk)?;
         if owner.reports_owners() && navigation {
             sources.push(root().join("apple/swift/ContentOwners.swift"));
             sources.swift(owner.bar_width, "panes/AdjacentBar");
@@ -567,10 +562,11 @@ pub(super) fn link(
             return Err(message.into());
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
+        hooks.select_row_cull(&manifest.json, scroll, &mut sources);
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
-            canvas
+            canvas || hooks.cull_rows
                 || own.config.uniform
                 // A UI test asks a scroller of the appearance's file for its list.
                 || (hooks.test_identifiers && scroll)
@@ -581,10 +577,8 @@ pub(super) fn link(
                 || flags.nav_chrome,
             &mut sources,
         );
-        sources.swift(
-            navigation && appearance && hooks.native_tab_bar,
-            "tabs/ListPlace",
-        );
+        let list_place = navigation && appearance && hooks.native_tab_bar;
+        sources.swift(list_place, "tabs/ListPlace");
         let rounded_clips = enabled(selection::rounded_clips);
         sources.swift(appearance && rounded_clips, "clip/RoundedClip");
         let plan_paints = selection::emits_paint(&plan);
@@ -611,8 +605,7 @@ pub(super) fn link(
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
-        let saves = simulator_dev
-            && matches!(action, BuildAction::LinkInteractive(_))
+        let saves = action.takes_saves()
             && own.is_core()
             && !canvas
             && !multiple_scenes
@@ -729,6 +722,7 @@ pub(super) fn link(
             development,
             ibex_carrier,
             app_code,
+            collection_script: origin.is_some() && !account && own.config.script_streams,
             app_code_loaded: app_code && simulator && development,
             app_services: own.config.app_services,
             app_group: swift_hooks::app_group_id(&manifest.json),
@@ -852,7 +846,7 @@ pub(super) fn link(
         }
         hooks.scroll_zoom = scroll && own.config.scroll_zoom;
         if hooks.scroll_zoom {
-            scroll_zoom::emit(companion, &mut header, &mut registry);
+            scroll_zoom::emit_ios(&plan, companion, reloadable, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
         hover_look::emit_uikit(
@@ -1114,7 +1108,7 @@ pub(super) fn link(
             &mut sources,
             &mut registry,
         );
-        if app_http && (ibex_carrier || !app_code) {
+        if hooks.ibex_http() {
             registry += http_reader_link(!own.config.data_actor.is_empty());
         }
         hooks.attach_optional_bridges(
@@ -1127,10 +1121,12 @@ pub(super) fn link(
         );
         own.config.ibex_carrier = ibex_carrier;
         header += &delivery_header;
+        hooks.phone_live = action.links_phone();
+        reject_if!(hooks.phone_live && !saves => Failure::check(actor::PHONE_LIMITS));
+        let preview = map.preview_launch().is_some();
         hooks.linked_live = simulator && own.module_host
-            || saves
-                && resident::Resident::live_server(map.preview_launch().is_some(), canvas)
-                    .is_some();
+            || hooks.phone_live
+            || saves && resident::Resident::live_server(preview, canvas).is_some();
         own.select_plan_updates(
             own.config.uikit.delivery_check || is_resident || hooks.linked_live,
             app_bytecode.as_deref(),
@@ -1192,7 +1188,7 @@ pub(super) fn link(
         hooks.link_images(
             &own.config,
             flags.scene_admission,
-            account_images,
+            origin.as_ref().is_some_and(|o| o.account_images),
             &mut header,
             &mut registry,
         )?;
@@ -1228,9 +1224,11 @@ pub(super) fn link(
             reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
         }
         if hooks.checks_script() {
-            header += "bool exact_ibex_update_loads(const uint8_t *, size_t, uint8_t *, size_t);\n";
+            header += "bool exact_ibex_update_loads(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
+            registry += &app_code::delivery_sources(hooks.app_code, app_dir, app_code::Host::Ios)?;
         }
         hooks.link_control_focus(&mut sources, &mut header, &mut registry);
+        paths::sdk_readers(&mut hooks, &mut sources, &sdk)?;
         hooks.emit(&mut registry);
         if origin.as_ref().is_some_and(|o| o.archive.widget_values) {
             header.push_str("int32_t exact_origin_view_widget_values(void *, const uint8_t *, size_t, const uint8_t **, size_t *);\n");
@@ -1244,7 +1242,7 @@ pub(super) fn link(
             registry += &format!("let animationClockOrigin = {prefix}clock_origin\n");
         }
         if own.config.uikit.delivery_check {
-            hooks.link_update_check(&plan, &own, &mut header, &mut registry)?;
+            hooks.link_update_check(&plan, &mut own, &mut header, &mut registry)?;
             own.config.link_checks(prefix, &mut header, &mut registry);
         }
         hooks.select_foreground_blur(&plan, reloadable, &mut registry, &mut sources);
@@ -1287,23 +1285,23 @@ pub(super) fn link(
         );
         let transport = account_origin::transport(transport, origin.as_ref());
         let launch_transport = transport::should_link(transport, reloadable, &plan);
+        hooks.link_origin_requests(launch_transport, &mut registry);
         let live_reads = reloadable || plan.has_live_sources();
         let account_live = live_reads && account;
         sources.swift(
-            origin.as_ref().is_some_and(|o| !o.account_actor.is_empty())
-                && super::app_http(app_bytecode.as_deref()),
+            origin.as_ref().is_some_and(|o| o.actor_http),
             "account-origin/swift/ActorHTTP",
         );
         sources.swift(account_live, "transport/ReplyProtocol");
         sources.swift(account_live, "account-origin/swift/AccountOriginProtocol");
         hooks.link_source_pictures(&mut header, &mut registry, account);
-        launch_marks = development && launch_transport;
+        launch_marks = development && launch_transport && !hooks.local_collection;
         if !embedded {
             registry += &swift_hooks::launch_hooks(
                 launch_marks,
-                audit_launch.is_some(),
+                matches!(action, BuildAction::LinkWithLaunchAudit(_)),
                 launch_transport,
-                origin.as_ref().is_some_and(|o| o.account.is_none()) && simulator_checks,
+                hooks.local_collection && simulator_checks,
                 simulator_checks,
             );
         }
@@ -1399,7 +1397,7 @@ pub(super) fn link(
             let carrier_prefix = if worker_engine {
                 Some("exact_worker_")
             } else {
-                selected_inputs.map(captured_inputs::CapturedInputs::prefix)
+                captured_inputs.map(captured_inputs::CapturedInputs::prefix)
             };
             transport::select(
                 cache.as_deref().unwrap_or(&out),
@@ -1418,17 +1416,14 @@ pub(super) fn link(
         sources.push(root().join("apple/swift/Reference.swift"));
         swift_hooks::SwiftHooks::without_a_plan(typography, native_hints, is_resident)
     };
-    publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
-    let keeps = simulator_dev
-        && matches!(
-            action,
-            BuildAction::LinkPath { core: true, .. } | BuildAction::LinkInteractive(_)
-        );
+    publication::launch_sources(&mut sources, &out, options, launch_marks, &hooks, &action)?;
+    let keeps = action.takes_saves()
+        || simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });
     let drawing = (&app_worlds, &given);
     let target = (!compile_only).then(|| catalogue::target(simulator));
     let world_options = world::ArchiveOptions::ios(&own, keeps);
     let packages = keeps
-        .then(|| linked::packages(&mut own.packages, app_dir, &out))
+        .then(|| linked::packages(&mut own.packages, app_dir, &out, sdk_name))
         .transpose()?;
     let staged = extensions::package(&bundle, &products, simulator)?;
     let result = linked::compile_and_link(

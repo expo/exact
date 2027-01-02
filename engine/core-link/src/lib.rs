@@ -8,7 +8,7 @@ use exact_core_plan::{
     AdmissionSite, Declaration, Direction, GridLink, Links, Session, StyleColumn, StyleUnit,
     StyleValue, COMPONENTS, HIDDEN_TEXT, ROUTES, THEME,
 };
-use exact_plan::{Plan, Value};
+use exact_plan::{code_links::WITH_SERVERS, Plan, Value};
 use std::{collections::BTreeSet, fmt::Write};
 
 mod android_url;
@@ -54,13 +54,13 @@ use links::{
 mod native;
 pub use native::{
     admit_appkit, admit_appkit_with_sites, admit_ios, admit_ios_account, admit_ios_product,
-    admit_ios_with_sites, android_presenter_refusals, android_target, app_clipboard_writer,
-    app_manifest, check_android_commands, check_android_source_plan, clipboard_writer,
-    each_appkit_style, each_uikit_style, emit, emit_android, emit_appkit, emit_appkit_development,
-    emit_apple_product, emit_apple_with_sites, emit_images, emit_images_tier2,
-    emit_module_development, emit_native, emit_native_with_colours, emit_tier2, emit_uikit,
-    emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
-    reads_update_length, refused_filter, uikit_filter_repair, uikit_paint_repair,
+    admit_ios_with_sites, android_image_literals, android_presenter_refusals, android_target,
+    app_clipboard_writer, app_manifest, check_android_commands, check_android_source_plan,
+    clipboard_writer, each_appkit_style, each_uikit_style, emit, emit_android, emit_appkit,
+    emit_appkit_development, emit_apple_product, emit_apple_with_sites, emit_images,
+    emit_images_tier2, emit_module_development, emit_native, emit_native_with_colours, emit_tier2,
+    emit_uikit, emit_uikit_development, enable_plan_updates, length_refusals, linked_styles,
+    paint_refusal, reads_update_length, refused_filter, uikit_filter_repair, uikit_paint_repair,
     unlinked_uikit_paint, AppkitGaps, IosArchive, PaintGap, PresenterRefusal,
     PresenterRefusal as AndroidPresenterRefusal, ProductGaps, ANDROID_FILTER_REPAIR,
     ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED, FILTER_VALUE, MOTION_REPAIR,
@@ -79,10 +79,12 @@ pub mod reader;
 mod returned_lengths;
 mod style;
 mod style_entries;
+mod style_reader;
 pub use lengths::{loaded_input, record_texts};
 pub use open_colours::follows_view;
 pub use style::{accent_follows_dial, app_accent, font_stack};
 use style_entries::style_entries;
+pub use style_reader::StyleReader;
 mod terminal;
 pub mod tier2;
 
@@ -136,6 +138,10 @@ pub fn emit_collection(plan: &exact_plan::collection::CollectionPlan) -> String 
     links
 }
 
+fn fenced_sends(plan: &Plan) -> bool {
+    !plan.route_guards.is_empty() && !plan.mutations.is_empty()
+}
+
 /// Whether the design has an axis, or a dial that changes while the app runs.
 fn changes_colours(plan: &Plan) -> bool {
     !plan.axes.is_empty() || plan.has_dials()
@@ -147,6 +153,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
     exact_plan::code_links::Archive {
         paged: plan.needs_code_paging(),
         resource_pages: !plan.resource_pages.is_empty(),
+        mutation_failures: !plan.mutation_failures.is_empty(),
         defaults: !plan.declared_defaults().is_empty(),
         functions: plan.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0,
         live: plan.has_live_sources(),
@@ -183,6 +190,8 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         dials: plan.has_dials(),
         action_calls: calls_actions(plan),
         bottom_bar: exact_core_plan::has_bottom_bar(plan),
+        fenced_sends: fenced_sends(plan),
+        inline_flex: layout::inline_flex(plan),
     }
 }
 
@@ -424,6 +433,10 @@ fn link_product<const EMIT: bool>(
     if any || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
     }
+    let inline_flex = layout::inline_flex(p);
+    if inline_flex {
+        out.push_str(exact_plan::code_links::INLINE_FLEX);
+    }
     if any || exact_core_plan::uses_safe_alignment(p) {
         out.push_str(exact_plan::code_links::SAFE_ALIGNMENT);
     }
@@ -496,7 +509,11 @@ fn link_product<const EMIT: bool>(
     if any || has("style.content_transition") {
         out.push_str(exact_plan::code_links::NUMERALS);
     }
-    if any || has("style.text_decoration_color") || has("style.text_underline_offset") {
+    if any
+        || has("style.text_decoration_color")
+        || has("style.text_underline_offset")
+        || exact_core_plan::decorates_children(p)
+    {
         out.push_str(exact_plan::code_links::DECORATION_INK);
     }
     if reach == Reach::Development || exact_core_plan::text_language(p) {
@@ -507,6 +524,9 @@ fn link_product<const EMIT: bool>(
     }
     if p.has_dials() {
         out.push_str(exact_plan::code_links::DIALS);
+    }
+    if reach == Reach::Development || fenced_sends(p) {
+        out.push_str(exact_plan::code_links::FENCED_SENDS);
     }
     if p.has_kept_mutations() {
         out.push_str(exact_plan::code_links::KEPT_MUTATIONS);
@@ -616,7 +636,15 @@ fn link_product<const EMIT: bool>(
     let (layout, layout_mask) = if terminal_surface {
         ("Some(exact_core_layout::driver_terminal)", 0)
     } else {
-        driver(p, flex, grid, buttons, tier2, reach != Reach::Expressions)
+        driver(
+            p,
+            flex,
+            grid,
+            buttons,
+            tier2,
+            inline_flex,
+            reach != Reach::Expressions,
+        )
     };
     let uses_data = exact_core_plan::uses_data(p, used);
     let routes = match (p.router.is_some(), uses_data) {
@@ -737,7 +765,7 @@ fn link_product<const EMIT: bool>(
         style_links,
         host,
         &mut sites.paint,
-        |_, _, _| Some(()),
+        |_, _, _, _| Some(()),
     )
     .unwrap_or_else(|| ("None".into(), false, false));
     if any || pane_queries {
@@ -818,13 +846,18 @@ fn link_product<const EMIT: bool>(
         true => "exact_core_fetch::FAILURE_RECORDS",
         false => "exact_core_fetch::FETCHES",
     };
+    let chosen = || p.fetches.iter().any(|row| p.fetch_server(&row).is_some());
+    let link = match reach == Reach::Development || chosen() {
+        true => format!("{WITH_SERVERS}({link})"),
+        false => link.into(),
+    };
     let link = if p.resource_pages.iter().any(|page| {
         p.fetch_named(p.str(p.resources[page.resource.0 as usize].source))
             .is_some()
     }) {
         format!("exact_core_fetch::with_pages({link})")
     } else {
-        link.into()
+        link
     };
     let fetches = match (p.fetches.is_empty(), delivers) {
         (true, _) => "None".to_owned(),
@@ -963,7 +996,7 @@ fn link_product<const EMIT: bool>(
             || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
-                && (plan_uses_element_scroll(p)
+                && (element_scroll(p, apple)
                     || leaves_app
                     || has("command.fastSeek")
                     || has("command.captureScreenshot")

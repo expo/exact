@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct CollectionSyntax {
+    pub(crate) browser: bool,
     pub(crate) declarations: Vec<CollectionDecl>,
     pub(crate) writes: BTreeMap<Span, CollectionWrite>,
     pub(crate) reads: Vec<Span>,
@@ -100,6 +101,15 @@ impl super::SourceDecl {
                 matches!(line.key.as_str(), "url" | "header")
                     && line.words.iter().any(|w| matches!(w, SourceWord::Quoted(t) | SourceWord::Bare(t) if t.contains("{operation}")))
             })
+    }
+
+    /// The leading parameter and the rest of a URL that can take its server from an argument.
+    pub fn server_parameter<'a>(&self, url: &'a str) -> Option<(&'a str, &'a str)> {
+        let parts = url.strip_prefix('{')?.split_once('}')?;
+        (self.profile == SourceProfile::Shape
+            && !self.is_socket()
+            && !self.lines.iter().any(|line| line.key == "origin"))
+        .then_some(parts)
     }
 
     /// A message names the source of the connection, independent of its URL.
@@ -372,6 +382,18 @@ impl NameSpans {
 }
 
 impl File {
+    /// Select the browser's local collection port for publication.
+    pub fn select_browser_collections(&mut self) {
+        if let Some(c) = &mut self.names.collections {
+            c.browser = true;
+        }
+    }
+
+    /// Whether this file is being published with the browser collection port.
+    pub fn browser_collections(&self) -> bool {
+        self.names.collections.as_ref().is_some_and(|c| c.browser)
+    }
+
     /// A separately compiled view receives props without the app's collection port.
     pub fn clear_collections(&mut self) {
         self.names.collections = None;

@@ -49,7 +49,7 @@ pub use apple::{
     ios_background_audio, ios_calls_requested, ios_entitlements, ios_remote_notification,
     mounts_routes, refused_background_modes, requests_background_audio,
     requests_remote_notification, signs_entitlements, AppleAccess, AppleAccessError, AppleProvider,
-    ALARMS, ALARM_PROVIDER, LAUNCH, REMOTE_NOTIFICATION, SPOTLIGHT,
+    ALARMS, ALARM_PROVIDER, BACKGROUND_URL_SESSION, LAUNCH, REMOTE_NOTIFICATION, SPOTLIGHT,
 };
 mod info_keys;
 pub use info_keys::{check_mac_containers, info_keys, LOCALIZATIONS};
@@ -440,6 +440,7 @@ pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     Ok(alias)
 }
 
+pub mod page_script;
 mod provider_sources;
 use provider_sources::add_sources;
 mod providers;
@@ -801,6 +802,18 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     })
 }
 
+/// A package binding supplies its options at run time. Link every service it
+/// can call, but apply static target refusals only to explicit Contract values.
+pub fn reminder_may_use(plan: &exact_plan::Plan, option: &str) -> bool {
+    reminds_with(plan, option)
+        || plan.modules.iter().any(|m| {
+            provider_interface(plan.str(m.package)) == NOTIFICATIONS
+                && plan.str(m.declared) == SCHEDULE
+                && serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
+                    .is_ok_and(|v| v["dynamicOptions"] == true)
+        })
+}
+
 pub const PUSH_MESSAGE_REFUSAL: &str =
     "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies.";
 pub const PUSH_MESSAGE: &str = "pushmessage";
@@ -824,12 +837,14 @@ fn notification_event<'a>(
 }
 
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
-    reminds_with(plan, REMINDER_PATH)
+    reminder_may_use(plan, REMINDER_PATH)
 }
 
 /// Whether some of the app's reminders have a time.
 pub fn timed_reminders(plan: &exact_plan::Plan) -> bool {
-    REMINDER_TIMES.iter().any(|time| reminds_with(plan, time))
+    REMINDER_TIMES
+        .iter()
+        .any(|time| reminder_may_use(plan, time))
 }
 
 /// Whether a click on one of the app's reminders opens a page or runs an action.
@@ -1044,7 +1059,10 @@ pub fn standalone_ios_refusals(
 pub fn runs_beside_collection(package: &str, target: &str) -> bool {
     match target {
         "ios" => package == calls::PACKAGE_ID,
-        "macos" => matches!(package, login_item::PACKAGE_ID | vision::PACKAGE_ID),
+        "macos" => matches!(
+            package,
+            login_item::PACKAGE_ID | vision::PACKAGE_ID | NOTIFICATIONS
+        ),
         _ => false,
     }
 }

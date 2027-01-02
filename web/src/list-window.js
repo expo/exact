@@ -3,7 +3,12 @@ function windowRows(node,row){
   const rows=row.children,pitch=row.windowPitch;
   /*restores{*//*patch-items{*/if(restoringWindow){for(const [i,slot]of node._bakedSlots??[])windowPatchItem(slot,/*widgets{*/windowPlaced(rows,i,row.windowWidget)/*}else{*/rows[i]/*}widgets*/);return;}/*}else{*/if(restoringWindow)return;/*}patch-items*//*}else{*//*}restores*/let state=windowLists.get(node);
   if(!state){
-    const rail=/*baked{*/node.firstElementChild||/*}else{*//*}baked*/node.appendChild(document.createElement('div'));
+    /*marks{*/if(row.windowBefore&&!node.firstElementChild)node.append(document.createElement('div'),document.createElement('div'),document.createElement('div'));
+    // The HTML names a shared body's views without the call. With the row's key a patch keeps them.
+    else if(row.windowBefore)for(const [box,[mark]]of [[node.firstElementChild,row.windowBefore],[node.lastElementChild,row.windowAfter]])if(mark)box.firstElementChild.dataset.k=mark.key;
+    // A visible footer must not anchor the port when rows arrive above it.
+    if(row.windowBefore)node.lastElementChild.style.overflowAnchor='none';
+    /*}else{*//*}marks*/const rail=/*marks{*/row.windowBefore?node.children[1]:/*}else{*//*}marks*//*baked{*/node.firstElementChild||/*}else{*//*}baked*/node.appendChild(document.createElement('div'));
     /*baked{*/if(!rail.style.position)/*}else{*//*}baked*/rail.style.cssText='position:relative;overflow-anchor:none;flex:none';
     rail.dataset.k='window-rail';
     rail._windowRail=true;
@@ -30,7 +35,7 @@ function windowRows(node,row){
       }
       queue();
     };
-    state={rail,node,port,pitch,/*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*section-gaps{*/sectionGap:row.sectionGap,sectionBare:row.sectionBare,/*section-headers{*/sectionHeader:row.sectionHeader,/*}else{*//*}section-headers*//*}else{*//*}section-gaps*//*}else{*//*}sections*/slots:/*staged{*/node._bakedSlots||/*}else{*//*}staged*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*either-items{*/patchItems:row.windowPatch,/*}else{*//*}either-items*//*either-images{*/fetches:row.windowImages,/*}else{*//*}either-images*//*either-rows{*/imageRows:row.windowImageRows,/*}else{*//*}either-rows*//*exact{*/exact:row.windowShare||row.windowSnap!==undefined/*loose{*/&&!row.windowLoose/*}else{*//*}loose*/,share:row.windowShare,leant:0,/*}else{*//*}exact*//*snaps{*/snap:row.windowSnap,marks:row.windowSnap!==undefined&&document.createElement('div'),/*}else{*//*}snaps*//*recycle{*//*either-recycle{*/recycle:row.windowRecycle,/*}else{*//*}either-recycle*/pool:[],/*}else{*//*}recycle*//*padded{*/padded:row.windowPadded,/*}else{*//*}padded*/
+    state={rail,node,port,pitch,/*height-field{*/heightField:row.windowHeightField,/*}else{*//*}height-field*//*widgets{*/widget:row.windowWidget,/*}else{*//*}widgets*//*sections{*/sectionInset:row.sectionInset||0,/*section-gaps{*/sectionGap:row.sectionGap,sectionBare:row.sectionBare,/*section-headers{*/sectionHeader:row.sectionHeader,/*}else{*//*}section-headers*//*}else{*//*}section-gaps*//*}else{*//*}sections*/slots:/*staged{*/node._bakedSlots||/*}else{*//*}staged*/new Map(),keys:new Map(),first:0,end:0,offset:0,lead:1,queue,/*either-items{*/patchItems:row.windowPatch,/*}else{*//*}either-items*//*either-images{*/fetches:row.windowImages,/*}else{*//*}either-images*//*either-rows{*/imageRows:row.windowImageRows,/*}else{*//*}either-rows*//*exact{*/exact:row.windowShare||row.windowSnap!==undefined/*loose{*/&&!row.windowLoose/*}else{*//*}loose*/,share:row.windowShare,leant:0,/*}else{*//*}exact*//*snaps{*/snap:row.windowSnap,marks:row.windowSnap!==undefined&&document.createElement('div'),/*}else{*//*}snaps*//*recycle{*//*either-recycle{*/recycle:row.windowRecycle,/*}else{*//*}either-recycle*/pool:[],/*}else{*//*}recycle*//*padded{*/padded:row.windowPadded,/*}else{*//*}padded*/
       /*proven{*/offsetAt:i=>i*pitch,rowAt:y=>Math.max(0,Math.floor(y/pitch)),/*}else{*//*}proven*//*scroll{*/scrollRecord:row.windowScroll,/*}else{*//*}scroll*//*holds-end{*/hold:row.windowHold,stays:row.windowHold&1,seenAt:0,/*}else{*//*}holds-end*//*either-margin{*/edgeMargin:row.windowMargin,/*}else{*//*}either-margin*/
       close(){/*window-kept{*//*either-extent{*/if(state.heights)/*}else{*//*}either-extent*/for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key)/*section-gaps{*/,state.heights.lacks?.delete(key)/*}else{*//*}section-gaps*/;/*row-content{*/
         // A row can lose its height before its key leaves the list.
@@ -78,23 +83,52 @@ function windowRows(node,row){
     /*either-port{*/if(port!==node)observer.observe(rail);/*}else{*//*document-port{*/observer.observe(rail);/*}else{*//*}document-port*//*}either-port*/
     /*pins{*//*either-pins{*/if(row.windowPins){node._windowPins=true;/*}else{*//*}either-pins*/node.addEventListener('focusout',queue,{signal});document.addEventListener('selectionchange',queue,{signal});/*either-pins{*/}/*}else{*//*}either-pins*//*}else{*//*}pins*/
   }
-  /*held-rows{*/if(gone&&state.row&&!gone.lists?.has(state))(gone.lists??=new Map()).set(state,state.refused||state.row);state.refused=null;state.row=row;/*}else{*//*}held-rows*/
+  /*marks{*/if(row.windowBefore){
+    const before=node.firstElementChild,after=node.lastElementChild;
+    patch(before,row.windowBefore);
+    patch(after,row.windowAfter);
+    state.before=row.windowBefore.length&&before;
+    state.after=row.windowAfter.length&&after;
+  }
+  /*}else{*//*}marks*//*held-rows{*/if(gone&&state.row&&!gone.lists?.has(state))(gone.lists??=new Map()).set(state,state.refused||state.row);state.refused=null;state.row=row;/*}else{*//*}held-rows*/
   /*widgets{*/if(state.widget){
     state.rail._windowSize=rows.length;
     if(state.widget==='grid'&&!Object.hasOwn(row.attrs,'aria-rowcount')&&node.getAttribute('aria-rowcount')!==String(rows.length))
       node.setAttribute('aria-rowcount',rows.length);
   }
-  /*}else{*//*}widgets*//*resize-pitch{*/state.nextPitch=pitch;if(state.next===rows&&pitch!==state.pitch)state.queue();/*}else{*//*}resize-pitch*//*keep{*/if(row.windowKeep)windowKeep(state,rows,row.windowKeep);/*}else{*//*}keep*//*covered{*/if(state.covered)state.queue();/*}else{*//*}covered*/if(state.next===rows)return;/*snaps{*/
+  /*}else{*//*}widgets*//*resize-pitch{*/state.nextPitch=pitch;
+  /*across{*/// A strip reads its gap from the new style when placing its items.
+  /*}else{*//*}across*/if(state.next===rows&&(pitch!==state.pitch/*across{*/||state.across/*}else{*//*}across*/))state.queue();
+  /*}else{*//*}resize-pitch*//*keep{*/if(row.windowKeep)windowKeep(state,rows,row.windowKeep);/*}else{*//*}keep*//*covered{*/if(state.covered)state.queue();/*}else{*//*}covered*/if(state.next===rows)return;/*snaps{*/
   // The browser follows the item it stopped at, so read the offset before that item moves.
   if(state.marks)state.was??=state.port.scrollTop;/*}else{*//*}snaps*/
-  const before=state.next||[],keys=state.keys,changed=[];
-  /*discovers{*/if(!(rows._same&&before._same===rows._same)){/*}else{*//*}discovers*/for(let i=/*pages{*/rows._publish?.(before)??/*}else{*//*}pages*/0;i<rows.length;i++){
+  const before=state.next||[],changed=[];
+  let keys=state.keys;
+  /*discovers{*/if(!(rows._same&&before._same===rows._same)){/*}else{*//*}discovers*//*lazy{*/
+  const direct=rows._same?.index,prior=before._same?.index;
+  if(direct){
+    // An empty list with no saved layout has no measured positions to move.
+    if(before.length||state.rows?.length||state.reuse||state.indexed?.length||state.heights?.size){
+      const numeric=prior?.head===direct.head;
+      for(let i=0;i<Math.max(rows.length,before.length);i++){
+        if(numeric?prior.idAt(i)!==direct.idAt(i):before[i]?.key!==rows[i]?.key)changed.push(i);
+      }
+    }
+    /*work{*/node.windowRowWork.discovered+=rows.length;/*}else{*//*}work*/
+    keys=state.keys=direct;
+  }else{
+  /*}else{*//*}lazy*/for(let i=/*pages{*/rows._publish?.(before)??/*}else{*//*}pages*/0;i<rows.length;i++){
     /*work{*/node.windowRowWork.discovered++;/*}else{*//*}work*/
     if(keys.get(rows[i].key)!==i)changed.push(i);
   }
   for(let i=rows.length;i<before.length;i++)changed.push(i);
-  for(const i of changed)if(i<before.length)keys.delete(before[i].key);
-  for(const i of changed)if(i<rows.length)keys.set(rows[i].key,i);/*discovers{*/}/*}else{*//*}discovers*/
+  /*lazy{*/if(prior){
+    // Switching to general keys also needs entries for the positions that stayed put.
+    keys=state.keys=new Map();
+    for(let i=0;i<rows.length;i++)keys.set(rows[i].key,i);
+  }else{
+  /*}else{*//*}lazy*/for(const i of changed)if(i<before.length)keys.delete(before[i].key);
+  for(const i of changed)if(i<rows.length)keys.set(rows[i].key,i);/*lazy{*/}}/*}else{*//*}lazy*//*discovers{*/}/*}else{*//*}discovers*/
   state.next=rows;
   /*end{*/const len=rows.length;if(!len||keys.get(before.at(-1)?.key)<len-(len<=before.length))state.arm=true;/*}else{*//*}end*//*measured{*/state.markKeys/*either-extent{*/?./*}else{*//*}either-extent*/(changed);/*}else{*//*}measured*//*window-kept{*/if(state.reuse){state.reuse=0;state.revise(rows);}/*}else{*//*}window-kept*/
   state.shorter||=rows.length<before.length;
@@ -196,7 +230,7 @@ function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measur
     return state.queue();
   }
   state.at=scrollY;/*}else{*//*}presented*//*}else{*//*}covered*/
-  const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=/*loose{*/(state.slip||0)+(/*}else{*//*}loose*/state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0/*loose{*/)/*}else{*//*}loose*/;/*}else{*//*}padded*/
+  const height=/*saves-height{*/state.height=/*}else{*//*}saves-height*/port.clientHeight;/*either-port{*/const rect=port===node?null:rail.getBoundingClientRect();/*}else{*//*document-port{*/const rect=rail.getBoundingClientRect();/*}else{*//*}document-port*//*}either-port*//*padded{*/state.inset=/*loose{*/(state.slip||0)+(/*}else{*//*}loose*/state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0/*loose{*/)/*}else{*//*}loose*/;/*marks{*/if(state.before)state.inset+=parseFloat(getComputedStyle(state.before).height)||0;/*}else{*//*}marks*//*}else{*//*}padded*/
   /*holds-end{*/if(state.hold)windowMoved(state);/*}else{*//*}holds-end*/let actual=/*padded{*/(/*}else{*//*}padded*//*either-port{*/rect?-rect.top:port.scrollTop/*}else{*//*document-port{*/-rect.top/*}else{*/port.scrollTop/*}document-port*//*}either-port*//*padded{*/)-(state.inset??0)/*}else{*//*}padded*/;/*snaps{*/if(state.was!==undefined){actual=state.was-(state.inset??0);state.was=undefined;}/*}else{*//*}snaps*//*exact{*/
   // The browser has already moved the offset to a place in the old layout. The item at rest keeps its place.
   const resized=state.exact&&windowResized(node,state)&&state.rows;if(resized)actual=state.offset;/*}else{*//*}exact*/
@@ -208,8 +242,9 @@ function windowBand(node,state/*landing{*/,landing/*}else{*//*}landing*//*measur
   /*start{*/let at=rowAt(actual/*exact{*/+(resized?state.leant+state.pitch/2:0)/*}else{*//*}exact*/),paged;
   // `reachstart` brings rows in front of the reader's, or behind one that leads the list. They
   // move the next row too, unlike a row that changes its place. In a page whose list begins further
-  // down, the reader is at the content above it.
-  if(previous&&changed&&node._startQueue&&actual<=0&&-2*actual<height&&offsetAt(previous.length)>height)
+  // down, the reader is at the content above it. A leading view belongs to the list itself.
+  if(previous&&changed&&node._startQueue&&actual<=0&&-2*/*marks{*/(state.before?port.scrollTop:actual)/*}else{*/actual/*}marks*/<height&&offsetAt(previous.length)/*marks{*/
+    +(state.before?state.inset:0)+(state.after?parseFloat(getComputedStyle(state.after).height)||0:0)/*}else{*//*}marks*/>height)
     for(const i of [at+1,at]){const now=state.keys.get(previous[i]?.key);if(now>i&&(state.keys.get(previous[i+1]?.key)??now+1)===now+1){at=i;paged=true;}}
   /*}else{*/const at=rowAt(actual/*exact{*/+(resized?state.leant+state.pitch/2:0)/*}else{*//*}exact*/);/*}start*/const key=previous?.[at]?.key;
   const top=offsetAt(at);
@@ -220,7 +255,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
     if(resized)offset+=state.leant-windowLead(state);/*}else{*//*}exact*/
   }/*exact{*/
   if(state.exact)state.leant=windowLead(state);/*}else{*//*}exact*/
-  /*measured{*/offset=state.restore/*either-extent{*/?./*}else{*//*}either-extent*/(offset,actual-top,placing)/*either-extent{*/??offset/*}else{*//*}either-extent*/;/*glides{*/if(state.glide)offset=actual;/*}else{*//*}glides*//*loose{*/if(state.marks&&!state.exact)actual=windowSlip(state,offset,actual,placing);/*}else{*//*}loose*//*}else{*//*}measured*/
+  /*measured{*/offset=state.restore/*either-extent{*/?./*}else{*//*}either-extent*/(offset,actual-top,placing/*window-element{*/,actual/*}else{*//*}window-element*/)/*either-extent{*/??offset/*}else{*//*}either-extent*/;/*glides{*/if(state.glide)offset=actual;/*}else{*//*}glides*//*loose{*/if(state.marks&&!state.exact)actual=windowSlip(state,offset,actual,placing);/*}else{*//*}loose*//*}else{*//*}measured*/
   /*document-kept-port{*/
   // Of lists side by side, the first to correct the window in a frame keeps its row. Corrections of
   // lists above one another add up.

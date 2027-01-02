@@ -402,6 +402,7 @@ impl Recipe {
             (!ordinary, "CANVAS_DEVELOPMENT"),
             (self.uniform, "UNIFORM"),
             (self.uniform, "TURNED_PICTURES"),
+            (self.uniform, "UNIFORM_COLUMNS"),
         ])
     }
 
@@ -587,7 +588,7 @@ pub(super) fn hash_toolchain(
 ) -> Result<String> {
     let env: BTreeMap<std::ffi::OsString, std::ffi::OsString> = std::env::vars_os().collect();
     let cargo_home = cargo_home(workspace, &env);
-    hash_build_inputs(hash, workspace, &env, cargo_home.as_deref(), read)?;
+    hash_build_inputs(hash, workspace, &env, cargo_home.as_deref(), &read)?;
     let sdk = sdk_tool("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
     for identity in [
         run("cargo", &strings(&["-V"]))?,
@@ -600,6 +601,9 @@ pub(super) fn hash_toolchain(
         fs::read_to_string(Path::new(&sdk).join("SDKSettings.json"))?,
     ] {
         catalogue::frame(hash, identity.as_bytes());
+    }
+    if matches!(sdk_name, "iphoneos" | "iphonesimulator") {
+        catalogue::frame(hash, &read(&paths::tab_group_header(&sdk))?);
     }
     Ok(sdk)
 }
@@ -802,7 +806,7 @@ pub(super) fn stamp_with<'a>(
     recipe.uniform = uniform;
     let (mut app_code, mut rust_code) = (None, None);
     if live && uses_app_code {
-        if app_code::file(data_app).is_some() {
+        if app_code::file(data_app, exact_library_build::Host::Ios).is_some() {
             app_code::check_ios(data_app, &plan, &manifest, false, false)
                 .map_err(Failure::check)?;
             if app_code::uses_any(data_app, &plan) {

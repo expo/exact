@@ -21,6 +21,8 @@ pub(crate) enum Site {
     Result(u32),
     /// A store, by its action's body and position.
     Store(Code, usize),
+    /// A mutation argument, by action body, instruction and argument index.
+    Send(Code, usize, usize),
     /// The record, list or option of a derive.
     Derive(u32),
 }
@@ -112,6 +114,14 @@ impl Graph {
         }
     }
 
+    pub(super) fn send(&mut self, code: Code, pc: usize, args: &[usize]) {
+        if let Some(numbers) = &mut self.numbers {
+            for (index, &value) in args.iter().enumerate() {
+                numbers.checks.push((Site::Send(code, pc, index), value));
+            }
+        }
+    }
+
     /// The way of an argument to the parameter at this index, after the action's first one.
     pub(super) fn argument(
         &mut self,
@@ -172,14 +182,20 @@ fn known(plan: &Plan, ty: TypesId, site: Site) -> bool {
     let code = match site {
         Site::Argument(code) => Some(code),
         Site::Store(..) | Site::Derive(_) => None,
-        Site::Passed(..) | Site::Result(_) => return false,
+        Site::Passed(..) | Site::Result(_) | Site::Send(..) => return false,
     };
     crate::active::numeric(plan, ty) && crate::resource::guarded(plan, code)
 }
 
 /// The places whose numbers can be non-finite, or `None` without the proof.
 fn sites<'a>(plan: &'a Plan) -> Option<&'a HashSet<Site>> {
-    let sites = plan.facts.finite_writes.get_or_init(|| reached(plan).ok());
+    // A returned value can reach different receivers when a page omits timers or replies.
+    let cache = if plan.route_results.is_empty() {
+        &plan.facts.view.analysis.finite_writes
+    } else {
+        &plan.facts.finite_writes
+    };
+    let sites = cache.get_or_init(|| reached(plan).ok());
     sites.as_ref()
 }
 
@@ -220,6 +236,15 @@ fn function(plan: &Plan, ty: TypesId) -> &'static str {
     }
     crate::expr::Helper::FiniteParts.require(plan);
     "$finite"
+}
+
+/// Check a send before the encoder turns Contract records into JavaScript objects.
+pub(crate) fn send_argument(plan: &Plan, ty: TypesId, site: Site, arg: &str) -> String {
+    if arrives(plan, ty, site) {
+        format!("{}({arg})", function(plan, ty))
+    } else {
+        arg.into()
+    }
 }
 
 /// The function that checks an argument before its action runs.

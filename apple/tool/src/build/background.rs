@@ -57,6 +57,7 @@ impl SwiftHooks {
                 *registry += "]\n";
             }
         }
+        self.module_background_sessions = launches && manifest.handles_background_url_sessions();
         self.background_tasks = tasks;
         self.compiled_background_handlers = compiled;
         self.activity_presses = manifest
@@ -65,7 +66,7 @@ impl SwiftHooks {
             .filter_map(|activity| Some((activity.kind, activity.press?)))
             .collect();
         needs_launch(&self.background_tasks, launches)?;
-        let ibex_bg_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        let ibex_bg_http = self.ibex_http();
         if ibex_bg_http && self.has_script_background_tasks() {
             *header += super::super::http_links::WAKE_HTTP_HEADER;
             sources.swift(true, "background/WakeHTTP");
@@ -190,7 +191,7 @@ pub(in crate::build) fn prepare_for_app(
             "live_activities {kind:?} names press {press:?}; declare an app source {press}(activity: string, name: string, value: string) that returns unit, bool or string");
     }
     let compiled_all: BTreeSet<String> = app_dir
-        .map(super::super::app_code::sources)
+        .map(|app| super::super::app_code::sources(app, exact_library_build::Host::Ios))
         .transpose()
         .map_err(|e| e.to_string())?
         .unwrap_or_default()

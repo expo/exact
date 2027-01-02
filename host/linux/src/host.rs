@@ -53,11 +53,17 @@ pub(crate) use focus::displayed;
 ))]
 pub(crate) use focus::opens_picker;
 mod follow;
+#[cfg(feature = "commands")]
+mod format;
+#[cfg(feature = "commands")]
+pub(crate) use format::{unformatted, NO_MARKDOWN};
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
 mod gestures;
 #[cfg(feature = "focus-groups")]
 mod groups;
+#[cfg(any(feature = "web-links", feature = "text-export"))]
+mod handoff;
 #[cfg(feature = "headless")]
 pub mod headless;
 pub mod height;
@@ -83,6 +89,10 @@ mod pictures;
 pub mod pointing;
 #[cfg(feature = "pull-refresh")]
 pub mod pull;
+#[cfg(feature = "field-ranges")]
+pub mod ranges;
+#[cfg(feature = "key-releases")]
+mod releases;
 #[cfg(feature = "scroll-rests")]
 mod rests;
 pub mod reveal;
@@ -104,6 +114,11 @@ pub mod shortcut;
 mod sidebar;
 #[cfg(feature = "share")]
 pub use share::{can_share, Share};
+#[cfg(any(
+    feature = "app-windows",
+    all(target_os = "linux", feature = "commands")
+))]
+pub mod siblings;
 mod stage;
 #[cfg(feature = "status-item")]
 pub mod status;
@@ -204,19 +219,10 @@ pub enum Aimed {
     /// Open the picker of a control.
     #[cfg(feature = "commands")]
     Picker,
+    /// Tab goes on from a listbox or a tree without an item for it, or goes back.
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    TabOn(bool),
 }
-
-/// Say in the log why a `format` changes nothing.
-#[cfg(feature = "commands")]
-pub(crate) fn unformatted(edit: &exact_core_engine::EditorCommand, why: &str) {
-    if let exact_core_engine::EditorCommand::Format(words) = edit {
-        eprintln!("`format` with {:?} changes nothing. {why}", words[0]);
-    }
-}
-
-/// Why a `format` with this id is dropped.
-#[cfg(feature = "commands")]
-pub(crate) const NO_MARKDOWN: &str = "No Markdown field with this id is open for editing.";
 
 #[cfg(any(
     feature = "commands",
@@ -299,8 +305,14 @@ pub struct Host<
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
+    /// The press that the pointer holds now.
+    #[cfg(feature = "status-item")]
+    light_press: Option<Box<menus::LightPress>>,
     #[cfg(feature = "popover-actions")]
     told: popovers::Told,
+    /// Where the fields draw their text, in an app that opens a popover at a range of it.
+    #[cfg(feature = "field-ranges")]
+    ranges: Option<Box<ranges::Ranges>>,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
     /// The buttons placed outside the page, in a plan that has one.
@@ -316,6 +328,9 @@ pub struct Host<
     /// What the elements were told, in an app with a `resize` action.
     #[cfg(feature = "box-sizes")]
     sizes: Option<Box<exact_core_engine::Sizes>>,
+    /// The keys that are down, in an app with a `keyup` action.
+    #[cfg(feature = "key-releases")]
+    releases: Option<Box<releases::Releases>>,
     /// The movement of the scrollers, in an app that hears it.
     #[cfg(feature = "scroll-rests")]
     rests: Option<Box<rests::Rests>>,
@@ -651,8 +666,7 @@ impl<
             return Ok(());
         }
         let key = if open { "ArrowDown" } else { "Escape" };
-        self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
-        Ok(())
+        self.tap_key(node, key)
     }
 
     /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
@@ -661,7 +675,7 @@ impl<
         let generation = self.live_generation(node);
         exact_core_engine::spin_to(to, |key| {
             if let Some(key) = key {
-                self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+                self.tap_key(node, key)?;
             }
             // A frame can wait for the display, so `companion` may be behind.
             let live = self.engine.node_generation(node) == generation && self.usable(node);
@@ -1373,11 +1387,6 @@ impl<
     /// app. With none, or when it takes the app nowhere, the key reports [`After::Leave`].
     pub fn leave_with(&mut self, leave: Leave) {
         self.leave = Some(leave);
-    }
-
-    /// Transfer ordered focus, reveal and editor requests to the native presenter.
-    pub fn take_native_aim(&mut self) -> Vec<(u32, Aimed)> {
-        std::mem::take(self.native_aim.get_or_insert_with(Vec::new))
     }
 
     /// Back: an open dialog is dismissed, else the route goes back one entry, else the

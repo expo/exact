@@ -93,6 +93,85 @@ for (const measured of [false, true]) {
   }), 30000);
 }
 
+const followed = verb => `routes nav:
+  home "/" HomePage
+    item "/item" ItemPage
+component App:
+  action follow(url: string):
+    nav = ${verb}(nav, url)
+  view:
+    main navigationKey=\`\${top(nav).id}\` navigate=follow:
+      text stack(nav).length.toString() testId="depth"
+      outlet
+component HomePage:
+  state draft = ""
+  view:
+    column:
+      input bind=draft aria-label="Draft" testId="draft"
+      link "Item" href="/item" testId="item"
+component ItemPage:
+  state note = ""
+  view:
+    column:
+      input bind=note aria-label="Note" testId="note"
+      link "Home" href="/" testId="home"
+`;
+for (const verb of ['push', 'open']) {
+  test(`Back and Forward keep the pages of links that ${verb}`, () => withBrowserApp(verb, async (app, browser) => {
+    const manifest = {app: {id: 'dev.example.followed', name: 'Followed'}, web_routes: {client_shell: true}};
+    writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
+    writeFileSync(join(app, 'app.contract'), followed(verb));
+    const page = await publishedPage(app, join(app, 'site'), browser);
+    const depth = async count => expect(await page.getByTestId('depth').textContent()).toBe(count);
+    await page.getByTestId('draft').fill('kept');
+    await page.getByTestId('item').click();
+    await page.getByTestId('note').fill('kept too');
+    await page.goBack();
+    await depth('1');
+    expect(await page.getByTestId('draft').inputValue()).toBe('kept');
+    await page.goForward();
+    await depth('2');
+    expect(await page.getByTestId('note').inputValue()).toBe('kept too');
+    if (verb === 'open') return;
+    // A link opens a new visit, also to an address that is already open.
+    await page.getByTestId('home').click();
+    await depth('3');
+    expect(await page.locator('[data-testid=draft]:not([inert] *)').inputValue()).toBe('');
+  }), 30000);
+}
+
+const reset = `routes nav:
+  tab home "/"
+  tab cart "/cart"
+    pay "/cart/pay"
+  tab orders "/orders"
+    order "/orders/order"
+component App:
+  action cart:
+    nav = select(nav, "cart")
+  action pay:
+    nav = push(nav, "/cart/pay")
+  action finish:
+    nav = reset(nav, "/orders/order")
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      text top(nav).name testId="name"
+      button "Cart" press=cart testId="cart"
+      button "Pay" press=pay testId="pay"
+      button "Finish" press=finish testId="finish"
+`;
+test('Back skips the page that a reset to another tab ended', () => withBrowserApp('reset', async (app, browser) => {
+  writeFileSync(join(app, 'app.json'), '{"app": {"id": "dev.example.reset", "name": "Reset"}}');
+  writeFileSync(join(app, 'app.contract'), reset);
+  const page = await publishedPage(app, join(app, 'site'), browser);
+  for (const id of ['cart', 'pay', 'finish']) await page.getByTestId(id).click();
+  const at = async name => until(() => page.evaluate(() => document.querySelector('[data-testid=name]').textContent).then(text => text === name), name);
+  await at('order');
+  expect(await page.evaluate(() => location.pathname)).toBe('/orders/order');
+  await page.goBack();
+  await at('cart');
+}), 30000);
+
 test('a chapter keeps its visit ID and its settings dialog can take a click', () =>
   withBrowserApp('chapter-settings', async (app, browser) => {
     const {page, check} = await openReadingRoom(app, browser, support('chapter-settings'), true);
@@ -280,11 +359,14 @@ test('resource status follows the input and row key', () =>
     writeFileSync(join(app, 'app.contract'), readFileSync(fixture));
     writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.example.status', name: 'Orders'}}));
     const requests = new Map();
+    const asked = [];
     const page = await publishedPage(app, join(app, 'site'), {
       async newPage() {
         const page = await browser.newPage();
         await page.route('https://notes.example/**', route => {
-          requests.set(new URL(route.request().url()).pathname.slice(1), route);
+          const id = new URL(route.request().url()).pathname.slice(1);
+          asked.push(id);
+          requests.set(id, route);
         });
         return page;
       },
@@ -296,6 +378,7 @@ test('resource status follows the input and row key', () =>
     {ids, expected}), expected.join(', '));
     await until(() => requests.size === ids.length, 'all four reads');
     await check();
+    await page.getByTestId('idle-c').click();
     for (const id of ['b', 'order', 'docs', 'a']) {
       if (id === 'order') {
         await page.getByTestId('swap').click();
@@ -322,4 +405,29 @@ test('resource status follows the input and row key', () =>
     });
     expected[ids.indexOf('order')] = 'false|false||true|Ready';
     await check();
+
+    expect(await page.getByTestId('again-b').textContent()).toBe('b');
+    requests.delete('b');
+    await page.getByTestId('again-b').click();
+    await until(() => requests.has('b'), 'the reordered row asks again');
+    await page.getByTestId('waiting-b').waitFor();
+    await requests.get('b').fulfill({
+      headers: {'access-control-allow-origin': '*', 'content-type': 'application/json'},
+      body: JSON.stringify('Second'),
+    });
+    expected[ids.indexOf('b')] = 'false|false||true|Second';
+    await check();
+    expect(await page.getByTestId('answer-b').textContent()).toBe('Second');
+    expect(await page.getByTestId('again-a').textContent()).toBe('a');
+    expect(asked.sort()).toEqual(['a', 'b', 'b', 'docs', 'order', 'order']);
+
+    requests.delete('a');
+    await page.getByTestId('again-a').click();
+    await until(() => requests.has('a'), 'row a retries');
+    const retry = requests.get('a').request();
+    const cancelled = page.waitForEvent('requestfailed', request => request === retry);
+    await page.getByTestId('remove').click();
+    await cancelled;
+    expect(await page.getByTestId('a').count()).toBe(0);
+    expect(await page.getByTestId('answer-b').textContent()).toBe('Second');
   }), 30000);

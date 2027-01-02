@@ -36,7 +36,11 @@ All routes in a live, whole document share the session. A routed account page ke
 
 Until the session check commits, Exact holds declared HTTP and app source reads and refuses sends. A login change clears their answers and discards late replies. A confirmed signed-out visitor can still run public sources.
 
-An account page with app sources needs the TypeScript tools, even for a default-mode `app.ts`. Exact fetches them if the installed toolchain pins them. Otherwise, [install the tools locally](../docs/site/pages/start.md#typescript-tools). Use literal import paths. Exact bundles the source entry and its helpers, including lazy imports, into one factory. Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
+An account page with app sources needs the TypeScript tools, even for a default-mode `app.ts`. Exact fetches them if the installed toolchain pins them. Otherwise, [install the tools locally](../docs/site/pages/start.md#typescript-tools).
+
+Use literal import paths. Exact bundles the source entry and its helpers into one factory, including lazy `import()` calls under [`app-sources`](#trusted-browser-sources) (default-mode `app.ts` refuses `import()`). Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
+
+If a default-mode `app.ts` or one of its helpers [imports an npm package](../docs/site/pages/typescript.md#split-code-into-files), each call to any `app.ts` source runs in a fresh worker instead, so the calls share no state. Keep state between calls in Contract.
 
 An account page can import `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard) in Contract or in a default `app.ts` source. The web publisher refuses other package operations, local package imports in `app.ts`, app-owned views and game surfaces because their state and callbacks can outlive a login. Use built-in elements and declared HTTP or app sources on these pages.
 
@@ -423,14 +427,20 @@ Run `exact check web app.contract --json` in the app directory before porting a 
 
 | Target | [Local fixture](../apps/notes/fixtures/local/app.contract) (local rows) | [Notes release](../apps/notes/release/app.contract) (account rows) |
 | --- | --- | --- |
-| Static web | Refused | Refused |
+| Static web | Admitted in the browser | Refused |
 | Android | Admitted by the native host | Refused |
 | iOS | Admitted by the standalone build | Admitted by the account build |
 | macOS | Admitted by the native host | Admitted by the account build (unverified for distribution) |
 | Linux | Admitted by the native host | Admitted by the account build |
 | Windows | Refused | Refused |
 
-A static web build cannot open a collection. Both `exact check web` and `exact --static-web build` report `web.input-invalid` at the collection's declaration, and the build publishes no site.
+For rows that stay in this browser, declare a collection with `origin` and no account partition. The [local Notes app](../apps/notes/fixtures/local/app.contract) adds a row with `notes.add`, then saves the edited title with `notes.put` and the same ID. Use `notes.set(id, title=draft)` to change just the title or `notes.remove(id)` to delete the row. Each collection needs its own vertical virtualized list with a literal height and estimated item height. Put one loop directly inside the list and keep headers and footers outside it. An action can write up to eight points across all collections. The list reserves its height while `pending(notes)` is true. Other open tabs pick up committed changes.
+
+The browser reads up to 128 rows at a time. For unequal heights, it measures the rows on screen and uses `estimated-item-height` for rows outside the window. Choose an estimate close to a typical row. The scrollbar can change size as the list measures new rows. Equal order values sort by ascending key.
+
+Serve the site over HTTP or HTTPS. Keep the same origin, base path, `app.id` and collection name across publications. IndexedDB keeps the rows when the browser closes. You can add an optional field or a field with a default. An incompatible publication leaves the rows in place and sets `failed(notes)`. An older page cannot overwrite the new shape.
+
+Show `failure(added)` for a named write such as `write added = notes.add(…)`. A refused write leaves a readable list available. Keep the draft available if the browser blocks storage or runs out of space. After freeing space, try the write again. Returning to the page also retries a failed open. A private session can discard data when it ends, and clearing site data or browser eviction can remove the collection. The page does not request persistent storage. The offline site setting caches the page separately.
 
 For a small preference or draft, declare a root slot such as `state draft = "" persist`. The page keeps it in localStorage under `app.id` and the state's name, so a later publication on the same origin still reads it. If the saved value no longer fits the state's type, the state starts from its declared value. Record fields read by name, also inside lists and options. New fields take their declared default, `none` or `[]`; removed fields are ignored. The web has no publishing check for saved types. `exact push` compares saved records on iOS, Android, the Mac and signed Linux packages. The first field default needs a new build on iOS and the Mac. Renaming the state or changing `app.id` also starts it again. The JSON save limit is 65,536 UTF-16 code units.
 

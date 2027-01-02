@@ -145,7 +145,7 @@ pub(super) fn admit(
         let shares =
             standalone || (app && !gpu && origin.as_ref().is_some_and(|o| o.account.is_some()));
         manifest
-            .admit_data_actor(shares, development)
+            .admit_data_actor(shares, true)
             .map_err(|why| Failure::finding(why, &fix))?;
         own.config.data_actor = manifest.data_actor();
         own.config.event_streams = (streams::rows(
@@ -178,7 +178,11 @@ pub(super) fn admit(
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
                 .map_err(|why| Failure::finding(why, &fix))?;
         }
-        if own.config.queries.is_none() && origin.as_ref().is_none_or(|o| o.account_sources) {
+        if own.config.queries.is_none()
+            && origin.as_ref().is_none_or(|o| {
+                o.account_sources || o.account.is_none() && compiled.1.imports_module_stream()
+            })
+        {
             let host_answers = own.embedded && origin.is_none();
             app_bytecode = app_bytecode::resolve_for_host(
                 app_dir,
@@ -192,6 +196,8 @@ pub(super) fn admit(
             .map_err(|why| Failure::finding(why, &fix))?;
         }
         if let Some(account) = origin.as_mut().filter(|o| o.account_sources) {
+            account.actor_http =
+                !account.account_actor.is_empty() && super::app_http(app_bytecode.as_deref());
             account.account_secrets = super::app_secrets(app_bytecode.as_deref());
         }
         if !compile_only {
@@ -286,7 +292,7 @@ pub(super) fn admit(
             &check,
         )?;
         let manifest = &*activities::for_plan(manifest, &compiled.0, origin.is_some());
-        own.config.script_streams = compiled.1.imports_module_stream();
+        own.config.script_streams = compiled.1.imports_module_stream() && app_bytecode.is_some();
         own.packages.script_streams = own.config.script_streams;
         own.activity_presses = activities::pressed(manifest);
         widgets::check_shortcuts(manifest, &compiled.0, &own.packages).map_err(Failure::check)?;

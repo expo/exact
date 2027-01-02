@@ -13,10 +13,16 @@ use exact_plan::Plan;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+/// Gives compiled code its WebSockets. An actor has its own way in.
+const SOCKETS_INSTALL: &str = "exact.android.LibrarySocketsInstall";
+const SOCKETS_INSTALL_EXPORT: &str = "Java_exact_android_LibrarySocketsInstall_install";
+
 /// Verifies `libexact_app_code.so` and `AppCodeNative` DEX/JNI P9 isolation and parity.
 /// Returns `Some(sources)` when compiled app code is packed in the APK, or `None` otherwise.
 pub(super) fn check(
     options: &HybridVerifyOptions,
+    // The WebSockets of `dataActor` use the client of a compiled library.
+    actor_sockets: bool,
     plan: &Plan,
     entries: &HashMap<&str, &[u8]>,
     dex: &HashSet<String>,
@@ -25,6 +31,9 @@ pub(super) fn check(
 ) -> Result<Option<Vec<String>>> {
     reject_if!(dex.contains(DEV_CLASS) != options.expect_app_code_dev =>
         "DEX must have {DEV_CLASS} in a development build that takes edits of app.rs, and in no other");
+    let installs_sockets = dex.contains(SOCKETS_INSTALL);
+    reject_if!(installs_sockets != android_exports.contains(SOCKETS_INSTALL_EXPORT) =>
+        "{SOCKETS_INSTALL} and the JNI export {SOCKETS_INSTALL_EXPORT} must ship together. Rebuild the APK.");
     let app_has_code = options
         .app_dir
         .as_deref()
@@ -38,8 +47,10 @@ pub(super) fn check(
             "APK without compiled app code leaked exact.android.LibraryServicesNative in DEX (violates P9)");
         reject_if!(dex.contains("exact.android.LibraryServicesStubKt") =>
             "DEX leaked compile-only exact.android.LibraryServicesStubKt");
-        reject_if!(dex.contains("exact.android.LibrarySocketsNative") =>
+        reject_if!(!actor_sockets && dex.contains("exact.android.LibrarySocketsNative") =>
             "APK without compiled app code leaked exact.android.LibrarySocketsNative in DEX (violates P9)");
+        reject_if!(installs_sockets =>
+            "APK without compiled app code leaked {SOCKETS_INSTALL} in DEX (violates P9)");
         reject_if!(dex.contains("exact.android.LibrarySocketsStubKt") =>
             "DEX leaked compile-only exact.android.LibrarySocketsStubKt");
         reject_if!(dex.contains("exact.app.JniBridge") =>
@@ -52,7 +63,8 @@ pub(super) fn check(
             if let Some(leaked) = android_exports.iter().find(|&&sym| {
                 sym.starts_with(JNI_EXPORT_PREFIX)
                     || sym.starts_with("Java_exact_android_LibraryServicesNative_")
-                    || sym.starts_with("Java_exact_android_LibrarySocketsNative_")
+                    || (sym.starts_with("Java_exact_android_LibrarySocketsNative_")
+                        && !(actor_sockets && crate::data_actor::CALLBACKS.contains(&sym)))
             }) {
                 bail!("APK without compiled app code leaked JNI export {leaked} in {HYBRID_LIB} (violates P9)");
             }
@@ -63,6 +75,11 @@ pub(super) fn check(
     if let Some(app) = options.app_dir.as_deref() {
         reject_if!(!app_code::uses_any(app, plan) =>
             "APK packed {LIB} without used compiled app code (violates P9)");
+        let config = super::app_config(app)?;
+        let services =
+            exact_library_build::services_need(app, &config, exact_library_build::Host::Android);
+        reject_if!(services.sockets != installs_sockets =>
+            "{SOCKETS_INSTALL} in DEX disagrees with the WebSockets of the compiled app code. Rebuild the APK.");
     }
     reject_if!(!dex.contains(NATIVE_CLASS) =>
         "{LIB} is present but DEX is missing {NATIVE_CLASS}");
@@ -82,15 +99,16 @@ pub(super) fn check(
 
     let sources = match options.app_dir.as_deref() {
         Some(app) => {
-            if app_code::detect_all(app)
-                .ok()
-                .is_some_and(|v| v.iter().any(|(l, _)| *l == app_code::Language::Kotlin))
-            {
-                for keep in [
-                    "exact.app.JniBridge",
-                    "exact.app.JniSession",
-                    "ExactAppEntry",
-                ] {
+            let entries: Vec<_> = app_code::detect_all_for(app, app_code::Host::Android)?
+                .into_iter()
+                .filter(|(l, _)| *l == app_code::Language::Kotlin)
+                .map(|(_, source)| exact_library_build::kotlin_entry_class(&source))
+                .collect();
+            if !entries.is_empty() {
+                for keep in ["exact.app.JniBridge", "exact.app.JniSession"]
+                    .into_iter()
+                    .chain(entries.iter().map(String::as_str))
+                {
                     reject_if!(!dex.contains(keep) =>
                         "APK with app.kt is missing R8-kept class `{keep}` in DEX");
                 }
@@ -179,39 +197,63 @@ mod tests {
         let no_dex = HashSet::new();
         let no_exports = HashSet::new();
         assert_eq!(
-            check(&options, &plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
+            check(&options, false, &plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
             None
         );
 
+        let sockets = HashSet::from(crate::data_actor::CALLBACKS);
+        let socket_dex = HashSet::from(["exact.android.LibrarySocketsNative".to_owned()]);
+        assert!(check(&options, true, &plan, &empty, &socket_dex, &sockets, &tools).is_ok());
+        assert!(check(&options, false, &plan, &empty, &no_dex, &sockets, &tools).is_err());
+        let install_jni = HashSet::from([SOCKETS_INSTALL_EXPORT]);
+        let install_dex = HashSet::from([SOCKETS_INSTALL.to_owned()]);
+        for (dex, jni) in [
+            (&install_dex, &no_exports),
+            (&no_dex, &install_jni),
+            (&install_dex, &install_jni),
+        ] {
+            assert!(check(&options, true, &plan, &empty, dex, jni, &tools).is_err());
+        }
+
         let leaked_dex = HashSet::from([NATIVE_CLASS.to_owned()]);
+        assert!(check(
+            &options,
+            false,
+            &plan,
+            &empty,
+            &leaked_dex,
+            &no_exports,
+            &tools
+        )
+        .unwrap_err()
+        .contains("violates P9"));
+
+        let leaked_jni = HashSet::from(["Java_exact_android_AppCodeNative_install"]);
         assert!(
-            check(&options, &plan, &empty, &leaked_dex, &no_exports, &tools)
+            check(&options, false, &plan, &empty, &no_dex, &leaked_jni, &tools)
                 .unwrap_err()
                 .contains("violates P9")
         );
 
-        let leaked_jni = HashSet::from(["Java_exact_android_AppCodeNative_install"]);
-        assert!(check(&options, &plan, &empty, &no_dex, &leaked_jni, &tools)
-            .unwrap_err()
-            .contains("violates P9"));
-
         let dev = HashSet::from([DEV_CLASS.to_owned()]);
-        assert!(check(&options, &plan, &empty, &dev, &no_exports, &tools)
-            .unwrap_err()
-            .contains("development build"));
+        assert!(
+            check(&options, false, &plan, &empty, &dev, &no_exports, &tools)
+                .unwrap_err()
+                .contains("development build")
+        );
         let shared = HybridVerifyOptions {
             app_dir: options.app_dir.clone(),
             host_dev: true,
             ..Default::default()
         };
-        assert!(check(&shared, &plan, &empty, &dev, &no_exports, &tools).is_err());
+        assert!(check(&shared, false, &plan, &empty, &dev, &no_exports, &tools).is_err());
         let edits = HybridVerifyOptions {
             app_dir: options.app_dir.clone(),
             expect_app_code_dev: true,
             ..Default::default()
         };
-        assert!(check(&edits, &plan, &empty, &dev, &no_exports, &tools).is_ok());
-        assert!(check(&edits, &plan, &empty, &no_dex, &no_exports, &tools).is_err());
+        assert!(check(&edits, false, &plan, &empty, &dev, &no_exports, &tools).is_ok());
+        assert!(check(&edits, false, &plan, &empty, &no_dex, &no_exports, &tools).is_err());
 
         // With app.rs: missing libexact_app_code.so fails when plan uses it, passes when plan
         // uses none of its sources; valid lib + DEX + JNI passes.
@@ -221,24 +263,60 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            check(&options, &unused_plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
+            check(
+                &options,
+                false,
+                &unused_plan,
+                &empty,
+                &no_dex,
+                &no_exports,
+                &tools
+            )
+            .unwrap(),
             None
         );
-        assert!(check(&options, &plan, &empty, &no_dex, &no_exports, &tools)
-            .unwrap_err()
-            .contains("missing"));
+        assert!(
+            check(&options, false, &plan, &empty, &no_dex, &no_exports, &tools)
+                .unwrap_err()
+                .contains("missing")
+        );
 
         let with_lib = HashMap::from([(LIB, &b"elf"[..])]);
         let with_dex = HashSet::from([NATIVE_CLASS.to_owned()]);
         let with_jni = HashSet::from(JNI_EXPORTS);
         assert_eq!(
-            check(&options, &plan, &with_lib, &with_dex, &with_jni, &tools).unwrap(),
+            check(&options, false, &plan, &with_lib, &with_dex, &with_jni, &tools).unwrap(),
             Some(vec!["greeting".into()])
         );
+        // `app.rs` opens no WebSocket, so nothing may install its client.
+        let all_jni: HashSet<_> = JNI_EXPORTS
+            .into_iter()
+            .chain([SOCKETS_INSTALL_EXPORT])
+            .collect();
+        let all_dex = HashSet::from([NATIVE_CLASS.to_owned(), SOCKETS_INSTALL.to_owned()]);
+        let sockets = |dex, jni| check(&options, true, &plan, &with_lib, dex, jni, &tools);
+        assert!(sockets(&with_dex, &with_jni).is_ok());
+        for (dex, jni) in [
+            (&with_dex, &all_jni),
+            (&all_dex, &with_jni),
+            (&all_dex, &all_jni),
+        ] {
+            assert!(sockets(dex, jni).unwrap_err().contains(SOCKETS_INSTALL));
+        }
+        let quiet = std::fs::read_to_string(dir.path().join("app.rs")).unwrap();
+        std::fs::write(
+            dir.path().join("app.rs"),
+            format!("{quiet}use exact_app::socket;\n"),
+        )
+        .unwrap();
+        assert!(sockets(&all_dex, &all_jni).is_ok());
+        assert!(sockets(&with_dex, &with_jni).is_err());
+        std::fs::write(dir.path().join("app.rs"), quiet).unwrap();
         // Non-Kotlin APK must not carry the Kotlin DEX loader class (P9).
         let leaked_kt_dev = HashSet::from([NATIVE_CLASS.to_owned(), KOTLIN_DEV_CLASS.to_owned()]);
         assert!(check(
             &options,
+            false,
             &plan,
             &with_lib,
             &leaked_kt_dev,
@@ -255,6 +333,7 @@ mod tests {
         };
         assert!(check(
             &options,
+            false,
             &plan,
             &with_lib,
             &with_dex,
@@ -271,8 +350,10 @@ mod tests {
             "val exactApp = exactExport(::Notes, \"greeting\")\n",
         )
         .unwrap();
-        let missing_keep =
-            check(&options, &plan, &with_lib, &with_dex, &with_jni, &tools).unwrap_err();
+        let missing_keep = check(
+            &options, false, &plan, &with_lib, &with_dex, &with_jni, &tools,
+        )
+        .unwrap_err();
         assert!(missing_keep.contains("JniBridge"), "{missing_keep}");
         let kotlin_dex = HashSet::from([
             NATIVE_CLASS.to_owned(),
@@ -281,7 +362,16 @@ mod tests {
             "ExactAppEntry".to_owned(),
         ]);
         assert_eq!(
-            check(&options, &plan, &with_lib, &kotlin_dex, &with_jni, &tools).unwrap(),
+            check(
+                &options,
+                false,
+                &plan,
+                &with_lib,
+                &kotlin_dex,
+                &with_jni,
+                &tools
+            )
+            .unwrap(),
             Some(vec!["greeting".into()])
         );
     }
@@ -311,7 +401,7 @@ pub(super) fn check_services(
 ) -> Result<String> {
     let need = match (manifest, app) {
         (Some(manifest), Some(app)) => Some(if app_code::present(app) {
-            exact_library_build::services_need(app, manifest)
+            exact_library_build::services_need(app, manifest, exact_library_build::Host::Android)
         } else {
             Default::default()
         }),

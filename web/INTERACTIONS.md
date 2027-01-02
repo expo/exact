@@ -129,6 +129,25 @@ A release page can show its buttons before its script has arrived. If the page i
 
 Such a page also keeps the choices made in a `select`, a checkbox, a switch, or a range, colour, date or time field with an `input` or `change` action. Once the script has run, each `input` and `change` action of a control runs once with its last choice, before the next press, and in the order in which the controls and the text fields were last used. A choice that the browser restores after a reload or a return by Back runs nothing. A choice in a loop, an `if`, a `match` or a component is not kept if a loop, key or condition of the app depends on more than the state that the page shows. The exceptions for whole pages named above also apply, except that a command in another action does not matter.
 
+On a page that loads shared route modules, Exact starts recording before the first control appears. Give the field and the button the same action so Enter and a click both save the draft. Enter stays on the page. If you type `ab`, press Keep or Enter, then type `cd` while the modules load, the saved text is `ab` and the field shows `abcd`.
+
+```contract
+component App:
+  state draft = ""
+  state kept = ""
+  action edit(value: string):
+    draft = value
+  action keep:
+    kept = draft
+  view:
+    column:
+      input aria-label="Draft" value=draft input=edit submit=keep
+      button "Keep" press=keep
+      text kept
+```
+
+On a published fallback for a request route, a checkbox directly under `if top(nav).name == "product"` keeps its choice even when a separate branch reads a resource. A choice inside a branch that depends on the answer waits for the browser to accept that answer. The same applies when a shared component or slot hides which branch supplied the choice.
+
 Some release pages fetch their script from `regions/` on first interaction. Others use `<script defer>`, which four or more pages can share. These pages keep `submit` events and button presses even when the page is outside admission. A page with a shared script records presses from the first control, while the rest of the markup is still arriving.
 
 These pages also keep clicks on widgets such as `text "Apple" role="option" press=pick` and on marks such as `text "▸" aria-hidden=true press=open`. Give the same action to a named control because screen readers skip the mark. Exact skips clicks inside links when recording presses.
@@ -173,7 +192,7 @@ On iPad with a keyboard, a `role="toolbar"` and a `role="grid"` also get one Tab
 
 For a toolbar in the page on iOS, put `role="toolbar"` on a row or column without `toolbarPlacement`, and the press action on each button. The only placement that iOS accepts on a `role="toolbar"` is `toolbarPlacement="bottom"`, for the [native bar at the bottom of a page](../docs/site/pages/navigation.md#put-actions-and-search-at-the-bottom). For a row of buttons without the toolbar keys, use `role="group"`. Exact adds no arrow keys to that group.
 
-On the web, macOS, Linux, Windows and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it, turns those keys off. An action on a text field or in a nested toolbar, grid, tab list, listbox, tree, radio group or menu does not count, nor does one in a dialog on macOS, Linux or Windows, or in an element with `role="dialog"` on iOS. A text field in the group keeps its own keys and Tab stop. Windows refuses `keyup`.
+On the web, macOS, Linux, Windows and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it, turns those keys off. An action on a text field or in a nested toolbar, grid, tab list, listbox, tree, radio group or menu does not count, nor does one in a dialog on macOS, Linux or Windows, or in an element with `role="dialog"` on iOS. A text field in the group keeps its own keys and Tab stop.
 
 On Android, a `role="tablist"` of `role="tab"` buttons also gets one Tab stop, arrow keys and focus recovery. In all three groups, the arrows move focus between pressable controls, such as buttons, links, checkboxes and switches, without pressing them.
 

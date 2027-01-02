@@ -70,6 +70,9 @@ pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
+        ("command.showPopover.sourceRect", "On Android, omit `sourceRect` and name the element in `source`."),
+        ("command.togglePopover.sourceRect", "On Android, omit `sourceRect` and name the element in `source`."),
+        ("command.showPopover.selectionStart", "On Android, omit `selectionStart` and `selectionEnd` to open the panel next to the whole field."),
         ("command.canOpenURL", "Check the link in a standalone iOS or macOS app or offer a web link here."),
         ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS or macOS app or offer a web link here."),
         ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` to follow the animated view. For insets, use `view-timeline="--card" view-timeline-inset="10%" animation-timeline="--card"`. To follow a scroller, put `scroll-timeline="--feed y"` on it and `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
@@ -116,7 +119,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.event.resize", "Build a standalone UIKit app to hear the size of an element. For the size of the window, read `exactViewport()`."),
         ("handlers.event.truncationchange", "Build a standalone UIKit app to hear whether a text is cut, or always offer the full text."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
-        ("handlers.toggle-target", "Use `toggle` on a popover panel. On iOS, omit `role` or use `dialog`, `group`, `alert` or `status`. On Android, omit `role=\"alertdialog\"` to present a panel."),
+        ("handlers.toggle-target", "Use `toggle` on an element with `popover`. On iOS, omit its `role` or use `dialog`, `alertdialog`, `group`, `alert`, `status` or `menu`."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
         ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
@@ -483,7 +486,7 @@ fn unlinked_providers(
         match session {
             Unlinked::AccountCollection if transport.is_none() => false,
             Unlinked::Drawers => true,
-            Unlinked::Collection if unresolved => false,
+            Unlinked::Collection if unresolved || row.live => false,
             Unlinked::Collection | Unlinked::AccountCollection => transport
                 .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
         }
@@ -716,8 +719,12 @@ pub fn admit_ios_plan(
 
 /// Apply the same whole-plan checks to a scroll view for builds and target checks.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
-    map.select_native_scroll_views(plan, "ios", |p, linked| {
-        check_ios_plan(p, map.compiled_app_root(), false, linked)
+    map.select_presented_scroll_views(plan, "ios", |p, linked, site| {
+        let checked = check_ios_plan(p, map.compiled_app_root(), false, linked);
+        for refusal in checked.as_ref().err().into_iter().flatten() {
+            refusal.sites().for_each(|id| site(id, &refusal.message));
+        }
+        checked
     });
 }
 
@@ -906,6 +913,15 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
             ..Default::default()
         });
     }
+    if !popovers.silent_menus.is_empty() {
+        refusals.push(IosAdmissionRefusal {
+            key: Some("host.ios.menu-toggle".into()),
+            message: popovers::TOGGLE_MESSAGE.into(),
+            guidance: Some(popovers::TOGGLE_GUIDANCE.into()),
+            nodes: popovers.silent_menus,
+            ..Default::default()
+        });
+    }
     if popovers.invalid_command || !popovers.refused.is_empty() {
         refusals.push(IosAdmissionRefusal {
             key: Some("host.ios.unpresented-popover".into()),
@@ -1085,7 +1101,28 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                 }
                 Role::Combobox | Role::Slider | Role::Spinbutton => native_role == Some(role),
                 Role::Menu | Role::Menuitem | Role::Menuitemradio | Role::Menuitemcheckbox => {
-                    role.presented(Host::Uikit) && popovers.menus.contains(&node_id)
+                    let window_menu = |id: NodesId| {
+                        exact_core_plan::lists::enabled(plan, id)
+                            && last_prop(plan, &plan.node(id), PropId::AccessibilityRole)
+                                .is_some_and(|b| {
+                                    single_constant_word(plan, &b).as_deref() == Some("menu")
+                                })
+                    };
+                    let row = || {
+                        exact_core_plan::button(plan, &node)
+                            && exact_core_plan::ancestor_nodes(plan, node.parent, node.arm)
+                                .into_iter()
+                                .next()
+                                .is_some_and(window_menu)
+                    };
+                    role.presented(Host::Uikit)
+                        && (popovers.menus.contains(&node_id)
+                            || !canvas
+                                && if role == Role::Menu {
+                                    window_menu(node_id)
+                                } else {
+                                    row()
+                                })
                 }
                 _ => role.presented(Host::Uikit),
             };

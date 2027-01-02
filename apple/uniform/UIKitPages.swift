@@ -45,7 +45,22 @@ extension UniformPages {
 
 /// Opens the GPU on another thread while the app makes its first window.
 @MainActor func prepareRenderer(_ app: UIApplication) {
-  if app.applicationState != .background { exact_uniform_prepare() }
+  // UIKit can still report background during scene configuration and even sceneWillEnterForeground.
+  let center = NotificationCenter.default
+  let name = UIApplication.willEnterForegroundNotification
+  center.removeObserver(UniformStart.self, name: name, object: app)
+  if app.applicationState == .background {
+    center.addObserver(
+      UniformStart.self, selector: #selector(UniformStart.enter), name: name, object: app)
+  } else {
+    exact_uniform_prepare()
+  }
+}
+
+@MainActor private final class UniformStart: NSObject {
+  @objc static func enter(_ notice: Notification) {
+    if let app = notice.object as? UIApplication { prepareRenderer(app) }
+  }
 }
 
 extension UniformPages {
@@ -124,7 +139,8 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   -> (UIView, CGPoint?)
 {
   guard let node = top == 0 ? host.mountedRoots.first : top else { return (view, nil) }
-  var corner = host.placement(node)?.1.origin
+  let frame = host.placement(node)?.1
+  var corner = frame?.origin
   var isPage = top == 0
   #if NAVIGATION
     // What stands beside the pages begins under their bar, and the scene does not say so.
@@ -137,10 +153,11 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   #endif
   // A page's own view holds its ground. A scroll view would move the drawing.
   if let own = host.views[node], !(own is UIScrollView), own !== view, own.isDescendant(of: view) {
-    // Under a bar, the view of a page that a list fills begins higher than the page.
-    guard isPage, let at = corner, CATransform3DIsIdentity(own.transform3D) else {
-      return (own, .zero)
-    }
+    // Under a bar, the view of a page that a list fills begins higher than the page, and is higher. A
+    // page that UIKit presents has its safe area later, and its view stays where it was.
+    guard isPage, let at = corner, CATransform3DIsIdentity(own.transform3D),
+      top == 0 || own.frame.size != frame?.size
+    else { return (own, .zero) }
     return (own, CGPoint(x: at.x - own.frame.minX, y: at.y - own.frame.minY))
   }
   // The ground of a scroll view is a layer beside it, and what does not scroll is drawn over that.
@@ -206,6 +223,18 @@ private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView {
   let dark = host.traitCollection.userInterfaceStyle == .dark
   let still = UniformPages.of(host)?.still(node, size, scale: scale, dark: dark, whole: whole)
   return still.map { UIImage(cgImage: $0, scale: scale, orientation: .up) }
+}
+
+/// UIKit is about to put up a dialog.
+@MainActor func sheetComesHook(_ host: SessionView) { UniformPages.of(host)?.expectSheet() }
+
+private let previewLift = NSObject()
+
+/// Has the view of an element show its drawing for as long as UIKit has this preview of it.
+@MainActor func liftPreview(_ host: SessionView, _ node: UInt32, _ preview: NSObject) {
+  let key = Unmanaged.passUnretained(previewLift).toOpaque()
+  let lift = UniformLift(host, [node], now: true)
+  objc_setAssociatedObject(preview, key, lift, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }
 
 @MainActor func uniformLook(_ host: SessionView, _ view: UIView, _ last: UniformLook?)

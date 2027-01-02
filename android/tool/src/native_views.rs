@@ -13,7 +13,7 @@ pub(crate) mod car;
 mod catalog;
 pub(crate) mod wear;
 use crate::Result;
-use exact_module_schema::codegen::{declared_ids, id_type, kotlin_id};
+use exact_module_schema::codegen::{declared_ids, kotlin_id};
 use exact_module_schema::local::bluetooth;
 use exact_module_schema::{local, BundleContribution, ModuleSchema, Target, TypeRef};
 use exact_pkg_clipboard as clipboard;
@@ -27,7 +27,6 @@ use exact_pkg_notifications as notifications;
 use exact_pkg_passkeys as passkeys;
 use exact_pkg_photos as photos;
 use exact_pkg_sign_in as sign_in;
-use library::Library;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -40,57 +39,8 @@ const API: &str = "package exact.android.app\n\nimport exact.android.*\n\n";
 /// How the generated entry calls the bindings of a provider.
 const INVOKE: &str = "invokeExact(context, operation, arguments, command) { bytes, latest -> emitSample(context, bytes, latest) }";
 
-/// The Kotlin type, reader and writer for one wire value.
-fn codec(t: &TypeRef, value: &str, depth: usize) -> Result<(String, String, String)> {
-    use TypeRef::*;
-    let scalar = |ty: &str, method: &str| {
-        (
-            ty.into(),
-            format!("args.{method}()"),
-            format!("out.{method}({value})"),
-        )
-    };
-    let var = format!("item{depth}");
-    Ok(match t {
-        Unit => scalar("Unit", "unit"),
-        Bool => scalar("Boolean", "boolean"),
-        Int { .. } => scalar("Long", "integer"),
-        Float { .. } => scalar("Double", "number"),
-        Id { entity } => {
-            let ty = id_type(entity).to_string();
-            let read = format!("{ty}(args.text())");
-            (ty, read, format!("out.text({value}.value)"))
-        }
-        String { .. } => scalar("String", "text"),
-        Bytes { .. } => scalar("ByteArray", "bytes"),
-        Handle { .. } => return Err("Android local calls cannot encode handles".into()),
-        Named { name } => (
-            format!("`{name}`"),
-            format!("get_{name}(args)"),
-            format!("put_{name}(out, {value})"),
-        ),
-        Option { inner } => {
-            if matches!(**inner, Option { .. }) {
-                return Err("Android providers cannot distinguish nested options".into());
-            }
-            let (ty, read, write) = codec(inner, &var, depth + 1)?;
-            (
-                format!("{ty}?"),
-                format!("args.option {{ {read} }}"),
-                format!("out.option({value}) {{ {var} -> {write} }}"),
-            )
-        }
-        List { item, max_len } => {
-            let limit = max_len.unwrap_or(u32::MAX).min(i32::MAX as u32);
-            let (ty, read, write) = codec(item, &var, depth + 1)?;
-            (
-                format!("List<{ty}>"),
-                format!("args.list({limit}) {{ {read} }}"),
-                format!("out.list({value}, {limit}) {{ {var} -> {write} }}"),
-            )
-        }
-    })
-}
+mod codec;
+use codec::{codec, input_shape};
 
 /// `provider` is the package and class of a standard provider, which has its own types.
 fn bindings(
@@ -201,9 +151,17 @@ fn bindings(
         }
         if provider.is_none() {
             let class = if count == 0 { "class" } else { "data class" };
+            src.push_str(&format!("{class} `{name}`({})\n", fields.join(", ")));
+        }
+        if provider.is_none()
+            || schema
+                .operations
+                .iter()
+                .flat_map(|op| &op.args)
+                .any(|a| input_shape(&a.ty, name))
+        {
             src.push_str(&format!(
-                "{class} `{name}`({})\nprivate fun get_{name}(args: Arguments) = args.record({count}) {{ `{name}`({}) }}\n",
-                fields.join(", "), read.join(", ")
+                "private fun get_{name}(args: Arguments) = args.record({count}) {{ `{name}`({}) }}\n", read.join(", ")
             ));
         }
         src.push_str(&format!(
@@ -335,14 +293,6 @@ pub fn inspect(app: &Path, plan: &exact_plan::Plan) -> Result<local::Release> {
     }
 }
 
-/// Whether the app starts this module with its process (LLP 1172.008.003 D2).
-fn launches(app: &Path, schema: &ModuleSchema, library: Option<&Library>) -> Result<bool> {
-    let launches = local::launches(app, schema)?;
-    reject_if!(launches && library.is_some() =>
-        "{} requires {}, which needs a provider written in Kotlin", schema.package_id, local::LAUNCH);
-    Ok(launches)
-}
-
 /// Whether Android can reach a view of this package. An app's own module needs no Kotlin for the
 /// views that the app shows only on other platforms.
 pub(crate) fn shows_views(plan: &exact_plan::Plan, id: &str) -> bool {
@@ -367,11 +317,15 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         push::settings(&root, &crate::hybrid_verify::hybrid_package(&config)?)?;
     }
     let has_module = packages.values().any(|id| local::app_owned(id));
-    let mut libraries = if has_module {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
-    } else {
-        Default::default()
-    };
+    let mut libraries = libraries::Libraries::for_app(
+        &root,
+        &routes,
+        &web,
+        car.is_some(),
+        wear.is_some(),
+        plan,
+        &config,
+    )?;
     for id in packages.into_values().filter(|id| id.starts_with("local/")) {
         if let local::media::PACKAGE_ID
         | app_icon::ID
@@ -410,8 +364,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         let module = root.join("modules").join(local::slug(id)?);
         let mut schema = local::load(&root, id, Target::Android)?;
         local::check_operation_modes(plan, &schema)?;
-        let library = Library::select(&root, &schema)?;
-        launches(&root, &schema, library.as_ref())?;
+        local::launches(&root, &schema)?;
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
             libraries.refusals.push(error);
         }
@@ -431,11 +384,8 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     }
     if language_model::provider(plan).is_some() {
         language_model::shared_lock(&root, plan)?;
-        libraries.check_package_removals(language_model::MANIFEST);
     }
-    if vision::faces(plan) {
-        libraries.check_package_removals(vision::MANIFEST);
-    }
+    libraries.check_package_removals(plan, &config)?;
     libraries.check(&crate::hybrid_verify::hybrid_package(&config)?)
 }
 
@@ -512,11 +462,6 @@ pub(crate) fn stage_or_check_with_cleartext(
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
     let app_code_present = crate::app_code::uses_any(app, plan);
-    let app_code_manifest = if app_code_present {
-        crate::app_code::manifest_contributions(app, &config)?
-    } else {
-        Vec::new()
-    };
     let app_code_sends = crate::app_code::sends_http(app, &config);
     if offline {
         network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;
@@ -538,7 +483,18 @@ pub(crate) fn stage_or_check_with_cleartext(
     let activities = activities::used(plan, &config);
     let share_target = contract::native::android_share_target(plan, &config)?;
     let settings = libraries::settings(app, &config)?;
+    let root = app.canonicalize().map_err(|e| e.to_string())?;
     let requires_staging = libraries::staging_setting(&settings, !icons.is_empty());
+    let has_module = packages.values().any(|id| local::app_owned(id));
+    let mut libraries = libraries::Libraries::for_app(
+        &root,
+        &routes,
+        &web,
+        car.is_some(),
+        wear.is_some(),
+        plan,
+        &config,
+    )?;
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
         || offline
         || requires_staging.is_some()
@@ -555,7 +511,7 @@ pub(crate) fn stage_or_check_with_cleartext(
         || messaging
         || catalog.is_some()
         || wear.is_some()
-        || !app_code_manifest.is_empty()
+        || libraries.has_declarations()
         || (out.is_some() && plan.locales.len() > 1);
     let linked = !(routes.is_empty() && web.is_empty());
     if !has_account && !has_views && !has_local && !linked && !needs_activity && !tabs {
@@ -567,7 +523,6 @@ pub(crate) fn stage_or_check_with_cleartext(
         }
         None => "Android resource linking does not support generated host providers.".into(),
     })?;
-    let root = app.canonicalize().map_err(|e| e.to_string())?;
     let parent = out
         .parent()
         .ok_or("missing staging parent")?
@@ -600,12 +555,6 @@ pub(crate) fn stage_or_check_with_cleartext(
     let mut camera = false;
     let mut bluetooth_manifest = None;
     let mut starts = String::new();
-    let has_module = packages.values().any(|id| local::app_owned(id));
-    let mut libraries = if has_module {
-        libraries::Libraries::for_app(&root, &routes, &web, car.is_some(), wear.is_some())?
-    } else {
-        Default::default()
-    };
     for (idx, (&ext, &id)) in packages.iter().enumerate() {
         if !id.starts_with("local/") {
             continue;
@@ -814,7 +763,6 @@ pub(crate) fn stage_or_check_with_cleartext(
             calls.push_str(&format!("        \"{id}\" -> {receiver}(context, operation, arguments, command) {{ bytes, latest -> emitSample(context, bytes, latest) }}\n"));
             continue;
         }
-        let mut library = None;
         let (schema, pkg, approved) = if local::provider_interface(id) == browser::PACKAGE_ID {
             let schema = local::browser_provider(plan, id, browser::schema())?;
             write(dir, "Browser.kt", browser::ANDROID_SOURCE)?;
@@ -985,8 +933,7 @@ pub(crate) fn stage_or_check_with_cleartext(
             let slug = local::slug(id)?;
             let module = root.join("modules").join(slug);
             let pkg = local::kotlin_package(slug);
-            library = Library::select(&root, &schema)?;
-            if launches(&root, &schema, library.as_ref())? {
+            if local::launches(&root, &schema)? {
                 starts.push_str(&format!("        {pkg}.launch(app)\n"));
             }
             let paths = schema.slices[0]
@@ -995,8 +942,7 @@ pub(crate) fn stage_or_check_with_cleartext(
             // Keep source names in stack traces and R8 maps even when two modules use the same name.
             let provider = dir.join(format!("provider_{slug}"));
             fs::create_dir(&provider).map_err(|e| e.to_string())?;
-            // The one source of a library is not Kotlin.
-            for path in paths.iter().filter(|_| library.is_none()) {
+            for path in paths {
                 let src = fs::read_to_string(module.join(path))
                     .map_err(|e| format!("{id}/{path}: {e}"))?;
                 let (_, name) = path.rsplit_once('/').ok_or("missing Kotlin file name")?;
@@ -1038,18 +984,7 @@ pub(crate) fn stage_or_check_with_cleartext(
             ));
             destroy.push_str(&format!("            if (m{idx}.isInitialized()) runCatching {{ m{idx}.value.destroy() }}\n"));
         }
-        let source = if let Some(library) = library {
-            write(dir, "RustModule.kt", library::KOTLIN)?;
-            sources += 1;
-            if library.has_streams() {
-                write(dir, "RustStream.kt", library::STREAM_KOTLIN)?;
-                sources += 1;
-            }
-            Some(library.kotlin())
-        } else {
-            bindings(&schema, &pkg, None)?
-        };
-        if let Some(src) = source {
+        if let Some(src) = bindings(&schema, &pkg, None)? {
             write(dir, &format!("bindings_{idx}.kt"), &src)?;
             calls.push_str(&format!("        \"{id}\" -> {pkg}.{INVOKE}\n"));
         }
@@ -1221,8 +1156,10 @@ pub(crate) fn stage_or_check_with_cleartext(
                 name: name.into(),
                 required: false,
             };
-            // The barcode scanner declares the same.
-            if !contributions.contains(&feature) {
+            // The barcode scanner declares the same, and the app can require the feature.
+            if !contributions.iter().any(|item| {
+                matches!(item, BundleContribution::AndroidFeature { name: own, .. } if own == name)
+            }) {
                 contributions.push(feature);
             }
         }
@@ -1237,7 +1174,6 @@ pub(crate) fn stage_or_check_with_cleartext(
         &[]
     };
     contributions.extend(bluetooth_manifest);
-    contributions.extend(app_code_manifest);
     backup::stage(dir, &settings, &mut contributions)?;
     let mut manifest = exact_module_schema::android::assemble_with_legacy_permissions(
         &base,
@@ -1483,7 +1419,6 @@ pub(crate) mod channels;
 pub(crate) mod gradle;
 mod language_model;
 mod libraries;
-pub(crate) mod library;
 mod maps;
 mod media;
 pub(crate) mod network;

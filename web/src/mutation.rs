@@ -69,6 +69,19 @@ struct Build {
     offsets: bool,
 }
 
+/// Whether `send` queues arguments for a request that can fail before transport.
+pub(crate) fn preparation_failures(plan: &Plan) -> bool {
+    let handlers = !plan.mutation_failures.is_empty();
+    let prepares = handlers || sources::queued(plan);
+    !plan.mutations.is_empty()
+        && plan.fetches.iter().any(|f| {
+            plan.fetch_server(f).is_some()
+                || prepares
+                    && (!f.headers.is_empty()
+                        || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN)
+        })
+}
+
 pub(crate) fn script(
     plan: &Plan,
     page: &mut Page,
@@ -162,6 +175,7 @@ pub(crate) fn script(
     controls.picks = page.cold.picks.is_some();
     controls.cold_ime = page.cold.reader;
     controls.persisted_text = page.cold.persisted_text;
+    controls.keeps_visits = instance_slots.keeps();
     if !census.split_regions && !plan.facts.tx_split {
         controls.fresh_only(page.cold_control.is_some(), page.cold);
     }
@@ -197,10 +211,10 @@ pub(crate) fn script(
             // Capture the address before removing this script. The import runs later.
             js.push_str(r"const $appEntry=document.currentScript.dataset.exactModule;if(!/^\/exact-app-modules\/[a-f0-9]{12}\/index\.m?js$/.test($appEntry))throw Error('Invalid app module');");
         }
-        if crate::texts::base_file(plan, census) {
+        if crate::texts::separate(plan, census) {
             // attach_launch schedules a microtask to retire unclaimed requests. Wait here
             // so the opening turn can claim the replies before that microtask runs.
-            js.push_str(&crate::texts::open_base(plan));
+            js.push_str(&crate::texts::open(plan, census)?);
             ""
         } else {
             "document.currentScript.remove();"
@@ -245,7 +259,8 @@ pub(crate) fn script(
         js.push_if(development, "r.routeRequestWork=launch.work;");
     }
     js.push_str(&page.cold.replay(plan));
-    let restore_controls = startup && controls.restores_at_startup();
+    let startup_readers = startup && controls.has_field_readers();
+    let restore_controls = startup_readers && !controls.keeps_visits;
     controls.startup_restore = restore_controls;
     let bootstrap = controls.bootstrap(startup, page.cold.actions() && page.cold.choice_reader)?;
     if census.split_regions && !controls.retire().is_empty() {
@@ -330,6 +345,7 @@ pub(crate) fn script(
         let build_session = |deferred_local, has_continuation| {
             let options = crate::routes::Session {
                 deferred_local,
+                cold_opener: false,
                 has_continuation,
                 startup: startup && !has_continuation,
                 data_module,
@@ -462,13 +478,9 @@ pub(crate) fn script(
         js.push(']');
     }
     js.push(';');
-    let handlers = !plan.mutation_failures.is_empty();
-    let preparation_failures = (handlers || sources::queued(plan))
-        && plan.fetches.iter().any(|f| {
-            !f.headers.is_empty() || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
-        });
+    let preparation_failures = preparation_failures(plan);
     if crate::resource::sources::extended(plan) {
-        let mut helpers = crate::resource::sources::helpers(plan);
+        let mut helpers = crate::resource::sources::common_helpers(plan);
         if preparation_failures {
             helpers.patch(
                 "would have a line break');",
@@ -508,7 +520,7 @@ pub(crate) fn script(
     for flag in [
         &f.view_each,
         &f.range_selection,
-        &f.fixed_text_range,
+        &f.mapped_range,
         &f.range_prior,
         &f.filtered_text,
         &f.filtered_rows,
@@ -527,7 +539,7 @@ pub(crate) fn script(
     census.list_windows = Default::default();
     let focus = crate::commands::selected(plan).focus;
     let variable_address = f.variable_address;
-    let cold_writer = !platform && !focus && !retire && (!restore_controls || controls.ordinary);
+    let cold_writer = !platform && !focus && !retire && (!startup_readers || controls.ordinary);
     f.keeps_static
         .set(!variable_address && cold_writer && crate::tx_opt::keeps_static(plan, census));
     let view = view(plan, None, None, census, instances);
@@ -551,7 +563,7 @@ pub(crate) fn script(
     let view_functions = census.view_functions.take();
     let mut view = view?;
     let direct_ranges = plan.facts.range_selection.get()
-        || plan.facts.fixed_text_range.get()
+        || plan.facts.mapped_range.get()
         || plan.facts.fixed_buttons.get().is_some()
         || plan.facts.filtered_text.get();
     let ranges_only = if f.tx_split {
@@ -599,6 +611,7 @@ pub(crate) fn script(
         permissions: commands.permission_send,
         models: commands.model_send,
         timeouts: plan.has_timeouts(),
+        token: crate::routes::requests::sends_token(plan),
         pictures: plan.has_pictures(),
         kept: plan.facts.kept_pictures.is_some(),
         split_reads: &split_reads,
@@ -649,6 +662,14 @@ pub(crate) fn script(
             delivery,
             [bare, draft, preparation_failures, has_kept],
         );
+        if crate::local_collection::writable(plan).next().is_some() {
+            template.before(
+                "/*paths.turn-enter*/",
+                "const outerEdit=localEdit;try{localEdit=[];",
+            )?;
+            template.after("/*paths.turn-leave*/", "}finally{localEdit=outerEdit}")?;
+            template.before("/*persist.commit*/", "localCommit();")?;
+        }
         let cached_paths = paths.as_ref().is_some_and(|paths| paths.cache);
         template.patch(
             "/*paths.turn-enter*/",
@@ -673,6 +694,13 @@ pub(crate) fn script(
         let mut template = template;
         if transport.ranges {
             template.before("/*persist.commit*/", "seeRanges();")?;
+        }
+        // A scroll or a focus change can still refuse the turn after the history stamp.
+        if crate::web_persist::fences(plan) {
+            template.before(
+                "/*persist.commit*/",
+                "if(routeFenceNext)routeFenceCommit();else ",
+            )?;
         }
         let template = crate::web_persist::wire_commit(!persisted_slots.is_empty(), &template)?;
         let template = checkpoint(
@@ -750,13 +778,16 @@ pub(crate) fn script(
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
         && !sheet
-        && (!platform || plan.regions.len() == 1 && plan.facts.fixed_text_range.get());
+        && (!platform || plan.regions.len() == 1 && plan.facts.mapped_range.get());
     let cold_rows = !development
         && !variable_address
         && !ordered
         && !sheet
         && !plan.facts.range_selection.get()
         && !(routed && crate::routes::split::active(plan, census))
+        // Only a routed, unsplit cold patch can compare the markup again after a
+        // different language loads. Other pages need the ordinary first patch.
+        && (routed && !plan.facts.tx_split || !crate::texts::separate(plan, census))
         && crate::tx_opt::cold_rows(plan, census);
     let cold_patch = cold_rows
         && cold_writer
@@ -772,7 +803,7 @@ pub(crate) fn script(
                 guards,
                 crate::request_answers::enabled(plan, census),
             ],
-            &crate::texts::redrawn(plan, census.data_regions),
+            &crate::texts::redrawn(plan, census),
         )
     });
     if plan.facts.live_rows.borrow().kept && !cold_patch {
@@ -1084,7 +1115,7 @@ pub(crate) fn script(
         page.rebind_controls = true;
     }
     head.push_str(&row_hooks.binding);
-    let plain = plan.facts.fixed_text_range.get()
+    let plain = plan.facts.mapped_range.get()
         && pins.is_empty()
         && !retire
         && row_hooks.mount.is_empty()
@@ -1125,7 +1156,7 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
-    if routed && crate::routes::split::changes_pages(plan) {
+    if routed && crate::routes::split::declared_sheets(plan) {
         crate::routes::split::change_pages(&mut dom)?;
     }
     // The guard covers the whole patch, including placing and starting exits.
@@ -1178,6 +1209,7 @@ pub(crate) fn script(
             stages::press_door(&mut windows, &row_hooks, retire)?;
         }
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
+        crate::local_collection::windows(plan, &mut windows)?;
         js.push_str(&windows);
     }
     js = crate::leaf_updates::wire(plan, js)?;
@@ -1193,7 +1225,7 @@ pub(crate) fn script(
         window_pins,
     ));
     stages::development(plan, &mut js, development, local, read_only, routed);
-    if let Some(paths) = paths.filter(|_| census.refusals.is_empty()) {
+    if let Some(paths) = paths.filter(|_| !census.refuses_document()) {
         view = crate::routes::instances(
             plan,
             (&mut head, &mut js),

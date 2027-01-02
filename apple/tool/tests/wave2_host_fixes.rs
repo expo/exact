@@ -1,8 +1,7 @@
 #![cfg(target_os = "macos")]
 
-//! Automated iOS Simulator regression tests for Wave 2 Apple host fixes (`LLP 1245`):
-//! compiles the real production Swift files for `iphonesimulator` and runs them on a real
-//! iOS Simulator via `xcrun simctl spawn`, each paired with a W1 negative control seed:
+//! Wave 2 iOS host regressions (LLP 1245).
+//! Each runs the host code and a seeded fault on an iOS simulator.
 //! 1. `NativeAppearance.swift`: `cssCanTraverse` and `cssCanReceive` safely return `false`
 //!    when a view's node was removed from the snapshot instead of force-unwrapping `s.node(id)!`.
 //!    An editor takes focus through a pass-through ancestor and no other disabled one.
@@ -26,12 +25,16 @@ use own_simulator::{acquire_simulator, SimulatorLease};
 mod accent;
 #[path = "navigation/bar_title_arrangement.rs"]
 mod bar_title_arrangement;
+#[path = "navigation/header_search_seeds.rs"]
+mod header_search_seeds;
 #[path = "appearance/native_appearance.rs"]
 mod native_appearance;
 #[path = "support/own_simulator.rs"]
 mod own_simulator;
 #[path = "navigation/readout_bar_seeds.rs"]
 mod readout_bar_seeds;
+#[path = "navigation/row_cull.rs"]
+mod row_cull;
 #[path = "navigation/spring_link.rs"]
 mod spring_link;
 #[path = "typography/text_measurement.rs"]
@@ -279,15 +282,8 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 // 4. Style.swift: rounded corner clipping on SceneScroll and SceneBox
 // ---------------------------------------------------------------------------
 
-const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
-    include_str!("navigation/StyleCornerClip.swift"),
-    include_str!("../../clip/InsetClip.swift"),
-    include_str!("../../swift/SnapAreas.swift"),
-    include_str!("../../scroll/SnapChanges.swift"),
-    include_str!("../../swift/SnapRests.swift"),
-    include_str!("../../list-placement/AppliedPlacement.swift"),
-    include_str!("../../list-placement/ListPlacement.swift"),
-);
+#[path = "navigation/style_harness.rs"]
+mod style_harness;
 
 #[test]
 fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
@@ -298,8 +294,9 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     let bin = tmp.path().join("style_corner_clip");
 
     fs::write(&style_path, &style_src).unwrap();
-    fs::write(&harness_path, STYLE_CORNER_CLIP_HARNESS).unwrap();
+    fs::write(&harness_path, style_harness::source()).unwrap();
     let modes = &["BOX_PAINT", "NAV_CHROME", "VIEWPORT", "SCROLL"];
+    let contained_modes = &["BOX_PAINT", "NAV_CHROME", "SCROLL"];
     let visibility = repo_root().join("apple/development/Visibility.swift");
     let label = repo_root().join("apple/controls/ControlLabel.swift");
     let snap = tmp.path().join("Snap.swift");
@@ -307,7 +304,7 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     fs::write(&snap, include_str!("../../swift/Snap.swift")).unwrap();
     fs::write(&reveal, include_str!("../../swift/Reveal.swift")).unwrap();
     let offset = repo_root().join("apple/reveal/RevealOffset.swift");
-    let compile = |style: &Path, out: &Path| {
+    let compile = |style: &Path, out: &Path, modes: &[&str]| {
         compile_swift(
             &[
                 style,
@@ -322,7 +319,9 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
             out,
         );
     };
-    compile(&style_path, &bin);
+    compile(&style_path, &bin, modes);
+    let contained = tmp.path().join("contained");
+    compile(&style_path, &contained, contained_modes);
 
     let seeded_style = style_src.replacen(
         "let rounded = radii.contains(where: isRounded)",
@@ -336,19 +335,21 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     let seeded_path = tmp.path().join("StyleSeed.swift");
     let seeded_bin = tmp.path().join("style_corner_clip_seed");
     fs::write(&seeded_path, &seeded_style).unwrap();
-    compile(&seeded_path, &seeded_bin);
+    compile(&seeded_path, &seeded_bin, modes);
 
     let Some(sim) = acquire_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
     };
-    let res = run_on_sim(&sim, &bin);
-    let stdout = String::from_utf8_lossy(&res.stdout);
-    let stderr = String::from_utf8_lossy(&res.stderr);
-    assert!(
-        res.status.success() && stdout.contains("STYLE_ROUNDED_CORNER_CLIP_PASSED"),
-        "Style rounded corner clip failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
-    );
+    for binary in [&bin, &contained] {
+        let res = run_on_sim(&sim, binary);
+        let stdout = String::from_utf8_lossy(&res.stdout);
+        let stderr = String::from_utf8_lossy(&res.stderr);
+        assert!(
+            res.status.success() && stdout.contains("STYLE_ROUNDED_CORNER_CLIP_PASSED"),
+            "Style rounded corner clip failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+    }
     let seeded_res = run_on_sim(&sim, &seeded_bin);
     assert!(
         !seeded_res.status.success(),
@@ -423,8 +424,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "short_sheet",
-            "sheet || !viewportCover",
-            "!viewportCover",
+            "sheet || !chromeCoversWindow",
+            "!chromeCoversWindow",
             "sheet list tracked the collapsed safe top",
         ),
         (
@@ -476,6 +477,12 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
             "retained bounds kept a short mask",
         ),
         (
+            "pending_resize",
+            "snapshot?.node(route)?.height == clip.height",
+            "rect.height == viewport.height",
+            "pending resize interrupted the bounce",
+        ),
+        (
             "short_bottom",
             "? bottom : rect.maxY",
             "? rect.maxY : rect.maxY",
@@ -503,7 +510,11 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         assert_eq!(src.matches(anchor).count(), 1, "missing {name} anchor");
         fs::write(path, src.replace(anchor, replacement)).unwrap();
         let mutant = tmp.path().join(name);
-        compile(&style_path, &mutant);
+        let flags: &[&str] = match name {
+            "pending_resize" | "lost_title" | "missed_policy" => contained_modes,
+            _ => modes,
+        };
+        compile(&style_path, &mutant, flags);
         fs::write(path, src).unwrap();
         let result = run_on_sim(&sim, &mutant);
         let stderr = String::from_utf8_lossy(&result.stderr);
@@ -555,7 +566,7 @@ fn chrome_bar_sources() -> (String, String, Vec<PathBuf>) {
             "MenuWindow.didBecomeKey",
         );
     let chrome_src = format!(
-        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
@@ -566,15 +577,16 @@ fn chrome_bar_sources() -> (String, String, Vec<PathBuf>) {
         include_str!("../../system-bars/BarScheme.swift"),
         include_str!("../../swift/BarInk.swift"),
         include_str!("../../toolbar/BottomAction.swift"),
+        include_str!("../../panes/BarCommands.swift"),
+        include_str!("../../panes/BarPriority.swift")
+            .replace("UIDeferredMenuElement.uncached", "BarProvider.record"),
     );
     let style = exact_core_plan::measured_button_style("bordered-prominent").unwrap();
     let harness =
         format!("let borderedProminentStyle: UInt32 = {style}\n{CHROME_BAR_ITEMS_HARNESS}");
     let support = [
-        "../panes/BarCommands.swift",
         "../panes/BarGroups.swift",
         "../panes/BarPlacement.swift",
-        "../panes/BarPriority.swift",
         "../panes/BarAxis.swift",
         "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",
@@ -652,6 +664,9 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     if stdout.contains("CHROME_SHEET") {
         seeds.extend_from_slice(bar_item_seeds::SHEET_SEEDS);
     }
+    if stdout.contains("CHROME_PRIORITY_FIT") {
+        seeds.extend_from_slice(bar_item_seeds::FIT_SEEDS);
+    }
     if !stdout.contains("CHROME_PRIORITY") {
         seeds.retain(|(_, _, failure)| *failure != "stale bar priority");
     }
@@ -710,6 +725,7 @@ fn detail_search_keeps_a_push_visible_across_result_replacement() {
     let root = repo_root();
     let source = root.join("apple/search/SearchResults.swift");
     let probe = root.join("apple/tool/tests/navigation/DetailSearch.swift");
+    let ink = root.join("apple/tool/tests/navigation/SearchInk.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("detail_search");
     let header = root.join("apple/search/HeaderSearch.swift");
@@ -808,7 +824,7 @@ extension SessionView {{
         compile_swift(
             &[
                 &seed, field, &controls, &options, &segments, &scopes, &filters, &tokens, &margins,
-                &probe,
+                &probe, &ink,
             ],
             &[],
             &bin,
@@ -836,99 +852,7 @@ extension SessionView {{
     };
     let defaults = fs::read_to_string(&header).unwrap();
     let changed = tmp.path().join("HeaderSearch.swift");
-    for (from, to, failure) in [
-        (
-            "flags & (1 << 27) == 0",
-            "true",
-            "search ignored the visible bar",
-        ),
-        (
-            "row.flags & (1 << 8) == 0",
-            "false",
-            "plain search stayed pinned",
-        ),
-        (
-            "if item.hidesSearchBarWhenScrolling != hides",
-            "if old == nil",
-            "retained search ignored sticky",
-        ),
-        (
-            "bottomToolbar(entry.node, chrome, in: scene) ?? 0",
-            "0",
-            "search missed the bottom toolbar",
-        ),
-        (
-            "item.flags & 8 == 0",
-            "true",
-            "search replaced the keyboard",
-        ),
-        (
-            "item.flags & 16 == 0",
-            "true",
-            "search replaced autocorrection",
-        ),
-        (
-            "controller.scopeBarActivation = .manual\n      bar.showsScopeBar = false",
-            "",
-            "a closed search showed its scopes",
-        ),
-        (
-            "preserveDisabledSearch(view, disabled)",
-            "",
-            "sidebar enabled a disabled search field",
-        ),
-        (
-            "    disabledObservation = nil",
-            "",
-            "retired editor still enforced its disabled state",
-        ),
-        (
-            "exact_snapshot_native_chrome_control_exposed(scene.raw, node.node)",
-            "true",
-            "search exposure ignored coverage",
-        ),
-        (
-            "item.searchBarPlacementAllowsToolbarIntegration = true",
-            "",
-            "the search kept its old place",
-        ),
-        (
-            "if let search { _ = search.events.current(search.searchBar) }",
-            "",
-            "the search lost its editor on the way",
-        ),
-        ("search?.isActive != true", "true", "an open search moved"),
-        (
-            "placement = .integratedButton",
-            "placement = .automatic",
-            "dismissal lost the button request",
-        ),
-        (
-            "search?.isActive != true",
-            "search?.isActive != true || row.flags & (1 << 28) != 0",
-            "an open button search moved",
-        ),
-        (
-            "    cancelled = true\n    controller.isActive = false\n",
-            "",
-            "the command left the search open",
-        ),
-        (
-            "defer { self.report(false, host) }",
-            "self.report(false, host)",
-            "the search closed before its query was kept or cleared",
-        ),
-        (
-            "if let host { events.report(false, host) }",
-            "",
-            "a header closed its search without a report",
-        ),
-        (
-            "      self.report(false, host)\n    }\n",
-            "    }\n",
-            "a replaced search never reported its close",
-        ),
-    ] {
+    for &(from, to, failure) in header_search_seeds::SEEDS {
         assert_eq!(defaults.matches(from).count(), 1);
         fs::write(&changed, defaults.replace(from, to)).unwrap();
         check_seed(&changed, from, failure);
@@ -1246,14 +1170,14 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let join_path = tmp.path().join("JoinLayout.swift");
     fs::write(&join_path, format!("{owner_report}\n{joins}\n")).unwrap();
     let mount_path = tmp.path().join("Mount.swift");
-    let (_, placement) = include_str!("../../swift/ApplierMount.swift")
-        .split_once("  func placement(")
-        .unwrap();
+    let mount = include_str!("../../swift/ApplierMount.swift");
+    let (helpers, updates) = mount.split_once("  func remove(").unwrap();
+    let (_, placement) = updates.split_once("  func placement(").unwrap();
     let (_, stack) = include_str!("../../appearance/SessionAppearance.swift")
         .split_once("  func stackLayer(")
         .unwrap();
     let (stack, _) = stack.split_once("\n  }").unwrap();
-    let mount = format!("import UIKit\nextension SessionView {{\n  func stackLayer({stack}\n  }}\n  func placement({placement}");
+    let mount = format!("{helpers}  func stackLayer({stack}\n  }}\n  func placement({placement}");
     fs::write(&mount_path, &mount).unwrap();
     let bin = tmp.path().join("arrangement");
     compile_swift(

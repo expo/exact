@@ -24,6 +24,7 @@ mod show_file;
 pub(crate) use show_file::{lends_files, shares_files};
 pub use show_file::{show_file, SHOW_FILE};
 pub mod command;
+pub mod data_actor;
 mod delivery;
 mod game;
 #[cfg(test)]
@@ -156,8 +157,7 @@ pub use hybrid_verify::{
 #[cfg(windows)]
 pub use hybrid_verify::{bundled_image, check_resource_plan, package_hybrid, package_hybrid_to};
 pub use native_views::{
-    check_manifests, gradle::missing_gradle, library::build_rust_modules,
-    stage_android_native_views, stage_hybrid,
+    check_manifests, gradle::missing_gradle, stage_android_native_views, stage_hybrid,
 };
 pub use world_table::{
     generate_world_table, parse_app_worlds, surfaces, world_stem, Baker, GeneratedWorldTable,

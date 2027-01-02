@@ -83,8 +83,16 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
     );
     app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
         "packages": ["local/lens"]}));
-    std::fs::create_dir_all(app.0.join("modules/lens/rust")).unwrap();
-    app.write("modules/lens/rust/lib.rs", "");
+    for (host, entry) in [
+        ("apple", "Lens.swift"),
+        ("android", "Lens.kt"),
+        ("linux", "lib.rs"),
+        ("windows", "lib.rs"),
+    ] {
+        let folder = format!("modules/lens/{host}");
+        std::fs::create_dir_all(app.0.join(&folder)).unwrap();
+        app.write(&format!("{folder}/{entry}"), "");
+    }
     std::fs::create_dir_all(app.0.join("modules/lens/web")).unwrap();
     app.write(
         "modules/lens/web/index.mjs",
@@ -109,24 +117,43 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
     );
     app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
         "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}}));
-    let error = refusal(&app, "android").expect("android");
-    assert!(
-        error.contains("`frames`") && error.contains("remove dataActor"),
-        "{error}"
-    );
+    assert_eq!(refusal(&app, "android"), None);
     for host in ["ios", "macos"] {
         assert_eq!(refusal(&app, host), None, "{host}");
     }
     app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
         "packages": ["local/lens"]}));
+    let notes = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  view:
+    list virtualized=true height=96 estimated-item-height=48:
+      for note in notes:
+        row height=48:
+          text note.id
+"#;
+    app.write("app.contract", notes);
+    for host in ["ios", "macos"] {
+        let contract::PortCompiled::Collection(app_with_notes) =
+            contract::compile_path_ported_for_target(&app.0.join("app.contract"), host).unwrap()
+        else {
+            panic!("expected a device collection")
+        };
+        assert!(app_with_notes.map.imports_module_stream());
+    }
     app.write(
         "app.contract",
-        "type Note = { id: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  view:\n    text \"Hello\"\n",
+        &notes.replace(
+            "  order (id)",
+            "  order (id)\n  partition account keep-sealed",
+        ),
     );
     for host in ["ios", "macos"] {
+        let remedy = "use a device collection or an app without collections";
         let error = refusal(&app, host).expect(host);
         assert!(
-            error.contains("`frames`") && error.contains("without collections"),
+            error.contains("`frames`") && error.contains(remedy),
             "{error}"
         );
     }
@@ -155,7 +182,7 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
 }
 
 #[test]
-fn a_native_host_refuses_the_clipboard_statement_from_typescript() {
+fn typescript_can_call_the_native_clipboard_provider() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -169,7 +196,10 @@ fn a_native_host_refuses_the_clipboard_statement_from_typescript() {
     ] {
         app.write("app.ts", source);
         assert_eq!(refusal(&app, "web"), None);
-        for host in ["ios", "macos", "android", "linux"] {
+        for host in ["ios", "macos", "android"] {
+            assert_eq!(refusal(&app, host), None, "{host}");
+        }
+        for host in ["linux", "windows"] {
             let error = refusal(&app, host).expect(host);
             assert!(error.contains("contract-module-target-unsupported"), "{error}");
         }

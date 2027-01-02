@@ -169,6 +169,23 @@ component App:
     assert_eq!(fonts::width("Square"), plain);
 }
 
+#[cfg(not(any(feature = "package-motion", feature = "uniform")))]
+#[test]
+fn seeded_a_program_without_motion_refuses_an_app_that_fades() {
+    let root = tempfile::tempdir().unwrap();
+    let fading = NOTE.replace(
+        "text words",
+        "text words opacity=(words == \"\" ? 0 : 1) transition=\"opacity 1s\"",
+    );
+    let (bundle, release) = pack(root.path(), &fading);
+    let release = serde_json::to_vec(&release).unwrap();
+    let refused = present_providers(embedded(&bundle, &release, root.path())).unwrap_err();
+    assert!(
+        refused.contains("the `package-motion` feature"),
+        "{refused}"
+    );
+}
+
 /// Runs the test `name` in a process of its own, unless this is that process. Fonts and GTK's
 /// thread belong to a process.
 fn alone(name: &str, prepare: impl FnOnce(&mut std::process::Command)) -> bool {
@@ -251,15 +268,11 @@ fn button(window: &Window, text: &str) -> gtk4::Button {
 }
 
 async fn focus(window: &Window) {
-    let title = window.title().unwrap();
-    let search = ["search", "--sync", "--onlyvisible", "--name"];
-    let mut focus = std::process::Command::new("xdotool")
-        .args(search)
-        .args([&*title, "windowfocus"])
-        .spawn()
-        .unwrap();
-    until("focus", || window.is_active().then_some(())).await;
-    focus.wait().unwrap();
+    if let Err(seen) = focus::give(window).await {
+        // As in `until`, a panic would not end this program.
+        eprintln!("{seen}");
+        std::process::exit(1);
+    }
 }
 
 /// The address of a service that answers one request in this process.
@@ -446,6 +459,10 @@ fn seeded_a_press_copies_the_answer_of_a_live_query_and_opens_the_browser() {
 #[cfg(feature = "commands")]
 #[path = "start_tests/windows.rs"]
 mod windows;
+
+#[cfg(all(feature = "package-motion", feature = "collection-windows"))]
+#[path = "start_tests/motion.rs"]
+mod motion;
 
 /// Keeps the texts that actions copy.
 #[derive(Default)]

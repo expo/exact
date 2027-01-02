@@ -779,3 +779,153 @@ fn seeded_scale_retry_keeps_the_commands_and_retires_the_old_click() {
         );
     }
 }
+
+#[cfg(feature = "scales")]
+#[test]
+fn seeded_translated_leaf_uses_a_small_layer_and_keeps_every_pixel() {
+    use display::{frame::Grid, paint::Native};
+    struct Painter {
+        grid: Grid,
+        trim: bool,
+        layer: (u32, u32),
+    }
+
+    impl Native for Painter {
+        fn grid(&self) -> Grid {
+            self.grid
+        }
+
+        fn set_grid(&mut self, grid: Grid) {
+            self.grid = grid;
+        }
+
+        fn trims_layers(&self) -> bool {
+            self.trim
+        }
+
+        fn records(&self) -> bool {
+            true
+        }
+
+        fn replay(&mut self, frame: &mut Frame, quads: &[Quad]) {
+            if !quads.is_empty() {
+                self.layer = (frame.width, frame.height);
+                for quad in quads {
+                    quad.rasterize(frame);
+                }
+            }
+        }
+    }
+
+    // A child can paint entirely outside the box that carries it.
+    let child =
+        r#"        box position="absolute" left=15 width=4 height=4 background-color="blue""#;
+    for extra in ["", child] {
+        for dx in [22.25, -14.75] {
+            let host = boot(&format!(
+                r#"component App
+  view
+    box width=64 height=64 position="relative"
+      box testId="dot" position="absolute" left=10 top=8 width=10 height=10 border-radius=5 background-color="red" translate="{dx}px 0.5px"
+{extra}"#
+            ));
+            let dot = host.find("dot").unwrap();
+            let pose = host.pose(dot).unwrap();
+            for width in [64, 96] {
+                let grid = Grid::new((64, 64), (width, width));
+                let draw = |trim| {
+                    let mut painter = Painter {
+                        grid,
+                        trim,
+                        layer: (0, 0),
+                    };
+                    let mut batch = Vec::new();
+                    let frame = host.stage_native_layers::<false>(
+                        Vec::new(),
+                        &mut painter,
+                        Some(&mut batch),
+                        |id| Effect {
+                            pose: (id == dot).then_some(pose),
+                            ..Effect::default()
+                        },
+                    );
+                    (painter.layer, frame.frame.pixels)
+                };
+                let (full, expected) = draw(false);
+                let (small, actual) = draw(true);
+                assert!(full.0 >= width);
+                assert!(
+                    actual == expected,
+                    "width {width}, shift {dx}, child {extra}"
+                );
+                if extra.is_empty() {
+                    let side = 10 * width / 64 + 4;
+                    assert!(small.0 <= side && small.1 <= side, "{small:?}");
+                } else {
+                    assert_eq!(small, full);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(windows, feature = "uniform"))]
+#[test]
+fn seeded_composed_scroll_keeps_every_target_but_visits_only_visible_rows() {
+    use exact_windows::{Display, Program};
+
+    let plan = contract::compile_native(r##"component App:
+  state picked = -1
+  action pick(n: number):
+    picked = n
+  view:
+    list listStyle="none" scrollbar-width="none" width="100%" height="100%":
+      for n in range(120) key=n:
+        button press=pick(n) width="100%" appearance="none" height=48 flex-shrink=0 background-color=(n == picked ? "#ee4411" : "#eeeeee"):
+          text `Row ${n}`
+"##).unwrap();
+    let program = Program::admit(plan, "/").unwrap().with_directwrite();
+    for (size, dpi) in [((240, 192), 96), ((360, 288), 144)] {
+        let mut window = Display::open(&program, size, dpi, || {}).unwrap();
+        let show = |frame, _| Ok(frame);
+        window.dispatch(Input::Expose, show).unwrap();
+        let original = window.host.presented().unwrap().controls.clone();
+        assert_eq!(original.len(), 120);
+        for (by, offset) in [(2400., 2400), (-72., 2328)] {
+            window.dispatch(Input::Wheel(40, 40, by), show).unwrap();
+            let page = window.host.presented().unwrap();
+            assert_eq!(page.scrollers[0].offset, offset as f32);
+            assert_eq!(page.controls.len(), original.len());
+            for (before, after) in original.iter().zip(&page.controls) {
+                let mut expected = *before;
+                expected.rect.y -= offset;
+                assert_eq!(*after, expected);
+            }
+            // At most five rows, each with one label, and the port itself.
+            assert!(page.visited <= 11, "visited {}", page.visited);
+        }
+        let chosen = original[49].node;
+        window.dispatch(Input::Down(40, 48), show).unwrap();
+        window.dispatch(Input::Up(40, 48), show).unwrap();
+        let scene = window.host.snapshot();
+        assert_eq!(
+            scene
+                .row::<exact_scene::Paint>(chosen)
+                .unwrap()
+                .0
+                .background_light,
+            0xee4411ff
+        );
+    }
+}
+
+#[cfg(all(windows, feature = "uniform"))]
+#[test]
+fn seeded_open_waits_for_system_fonts() {
+    use exact_windows::{Display, Program};
+
+    let plan = contract::compile_native("component App:\n  view:\n    text \"Ready\"\n").unwrap();
+    let program = Program::admit(plan, "/").unwrap().with_directwrite();
+    let _window = Display::open(&program, (240, 192), 96, || {}).unwrap();
+    assert!(!exact_uniform_windows::finish_fonts());
+}

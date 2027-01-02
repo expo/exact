@@ -285,6 +285,9 @@ pub fn convert_with_overrides(
             &mut tree.calc,
         )?;
     }
+    for &i in &anchors.identity_transforms {
+        computed[i].style.contains_fixed = true;
+    }
     fieldset::prepare(doc, &styles, &mut computed)?;
     let generated = before_boxes.iter().any(Option::is_some);
     let formatted = first_line::prepare(doc, &styles, &computed, generated, &tree.calc)?;
@@ -725,7 +728,10 @@ impl Build<'_, '_, '_> {
                         };
                         self.glyphs.insert(ch, glyph);
                     }
-                    let owner = if rendered_children || atomic(style.display) {
+                    let owner = if style.column_part == Some(columns::Part::Text) {
+                        // The column solver cuts the lines of block children.
+                        boxes::insert_anonymous(self.tree, key, Display::Block)
+                    } else if rendered_children || atomic(style.display) {
                         // Only collapsible whitespace needs an inline owner to
                         // survive the contents walk. An extra box edge changes
                         // where a preserved space or a positioned child wraps.

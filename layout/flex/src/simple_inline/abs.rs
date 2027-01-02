@@ -1,8 +1,7 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
+use super::children::{allowed_solvers, simple_childless_box};
 use super::patch::solve_child_container;
-use super::support::{
-    allowed_solvers, scroll_axes, simple_childless_box, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF,
-};
+use super::support::{scroll_axes, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF};
 use crate::alignment::{static_cross, Packing};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -34,11 +33,7 @@ pub(super) fn abs_child_is_simple(
             Display::Grid => (allowed & ALLOW_GRID) != 0,
             _ => true,
         };
-        if !solver_ok
-            || cinfo.has_leaf
-            || !cs.has_no_gutter()
-            || is_grid && !non_scrolling_overflow(cs)
-        {
+        if !solver_ok || cinfo.has_leaf || !cs.has_no_gutter() {
             return false;
         }
         true

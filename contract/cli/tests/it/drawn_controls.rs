@@ -69,6 +69,23 @@ fn an_unstyled_button_is_a_box_with_the_one_look() {
 }
 
 #[test]
+fn a_command_without_a_box_takes_no_look() {
+    let source = r#"component App:
+  state note = ""
+  action clear:
+    note = ""
+  view:
+    column:
+      textarea id="note" bind=note aria-label="Note"
+      button "Clear" testId="at" aria-controls="note" -exact-menu="selection only" press=clear
+      button "Empty" aria-keyshortcuts="Meta+E" -exact-menu="shortcut only" press=clear
+"#;
+    let app = App::new("uniform", "");
+    std::fs::write(app.page(), source).unwrap();
+    assert_eq!(app.at().1.padding_left, Dimension::Points(0.));
+}
+
+#[test]
 fn what_the_author_says_wins() {
     let app = App::new("uniform", &button("class=Wide margin-top=3"));
     let style = app.at().1;
@@ -76,6 +93,25 @@ fn what_the_author_says_wins() {
     assert_eq!(style.padding_right, Dimension::Points(14.));
     let app = App::new("uniform", &button("appearance=\"none\""));
     assert_eq!(app.at().1.padding_left, Dimension::Points(0.));
+}
+
+#[test]
+fn a_caption_stands_at_the_side_that_text_align_names() {
+    use exact_kernel_style::{AlignItems, JustifyContent};
+    let sides = |attrs: &str| {
+        let style = App::new("uniform", &button(attrs)).at().1;
+        (style.justify_content, style.align_items)
+    };
+    let (across, down) = (JustifyContent::Center, AlignItems::Center);
+    assert_eq!(sides("width=90"), (across, down));
+    let start = "text-align=\"start\"";
+    assert_eq!(sides(start), (JustifyContent::Start, down));
+    let end = "text-align=(1 < 2 ? \"right\" : \"center\")";
+    assert_eq!(sides(end), (JustifyContent::End, down));
+    for column in ["\"column\"", "(1 < 2 ? \"column\" : \"row\")"] {
+        let both = format!("{start} flex-direction={column}");
+        assert_eq!(sides(&both), (across, AlignItems::Start));
+    }
 }
 
 #[test]
@@ -132,13 +168,22 @@ fn an_alerts_buttons_stay_the_platforms() {
 }
 
 #[test]
-fn a_host_that_cannot_draw_it_refuses_the_app() {
+fn common_lowering_admits_uniform_on_its_targets() {
     let app = App::new("uniform", &button(""));
     let compiled = |host| contract::compile_path_ported_for_target(&app.page(), host);
     for host in ["android", "ios", "linux", "macos", "windows"] {
         assert!(compiled(host).is_ok(), "{host}");
     }
-    let refused = compiled("web").err().unwrap();
+    let (web, _) = contract::compile_path_mapped_with_omissions(&app.page(), false).unwrap();
+    assert!(web
+        .nodes
+        .iter()
+        .any(|node| node.node_type == NodeType::Control as u8));
+    assert!(!web.nodes.iter().any(|node| node.bindings.iter().any(|id| {
+        let binding = web.binding(id);
+        binding.is_style(StyleId::FontFamily) && binding.direct_text(&web) == Some("-exact-title")
+    })));
+    let refused = compiled("tvos").err().unwrap();
     assert!(refused[0].message.contains("`renderer`"), "{refused:?}");
 }
 
@@ -153,13 +198,14 @@ fn renderer_checks_follow_the_selected_host() {
         Some("android"),
         Some("macos"),
         Some("ios"),
+        Some("web"),
         Some("windows"),
         None,
     ] {
         let report = check(host);
         assert!(report.ok, "{host:?}: {:?}", report.diagnostics);
     }
-    let report = check(Some("web"));
+    let report = check(Some("tvos"));
     let mut found = report.diagnostics.iter();
     assert!(
         !report.ok && found.any(|d| d.error.message.contains("`renderer`")),

@@ -10,7 +10,7 @@ This guide teaches the current syntax, Contract Slate v1, one topic at a time. E
 - [Expressions and functions](#expressions-and-functions): operators, `match`, `fn` and list methods.
 - [State, derives and actions](#state-derives-and-actions): what an action reads and writes, and the limits on one evaluation.
 - [Views and repeated content](#views-and-repeated-content): elements, conditions, loops, styles and events.
-- [Components, providers and slots](#components-providers-and-slots): props, `provide` and `inject`, and `slot`.
+- [Components, providers and slots](#components-providers-and-slots): props, `provide` and `inject`, `store`, and `slot`.
 - [Routes and overlays](#routes-and-overlays): screens, Back, redirects, sheets, alerts and menus.
 - [Resources and mutations](#resources-and-mutations): HTTP sources, replies, build-time data and collections.
 - [Time and localization](#time-and-localization): timers, the date and translated text.
@@ -241,6 +241,27 @@ component App:
 ```
 
 A build for Android leaves out the first text. If the function also takes a value of the running app, the build keeps both sides, even when the function does not use that value.
+
+A condition also decides which functions of [`app.ts`](typescript.md) a build needs. Here only iOS calls `lastBackup`:
+
+```contract
+type Page = { platform: string }
+
+component Backup:
+  resource label = lastBackup() as shape string
+  view:
+    text label
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "ios":
+        Backup()
+      text "Inbox"
+```
+
+A Linux or Windows build leaves out `lastBackup` and the package calls and secrets that only it uses, such as `setAppBadge()`, which a desktop refuses in `app.ts`. Import these calls by name: if one function that stays reads an `import * as` name, every call through that name counts. Name the functions of your own files too: after `import * as helpers from './helpers'`, every package call and secret in `app.ts` and its files counts. If nothing in `app.ts` is left, the app runs no script, and a Linux app takes [signed updates](platforms/linux.md#signed-updates) as one without `app.ts` does.
 
 End a `use` line with `by platform` to give one platform its own version of a component or another declaration:
 
@@ -654,7 +675,7 @@ For a scrolling list above a footer, set `display="grid" grid-template-rows="min
 - `for x in xs key=k` repeats its block for each item. The key names each item, so a row keeps its own state when the list changes order. An `empty:` block after the loop shows when the list has no items.
 - `let` in a view names a value for the lines after it in the same block. A component there can take it as a prop and read it in its requests, its tasks and the actions that its replies run, as in `let total = price * count` before `Order(total=total)`.
 - `match` shows the block for one case.
-- A component under `if` or `match` keeps its `state` while its arm stays shown, even when its props change to another item. To start it again for each item, give the call a key: `Card(id=selected) key=selected`. A component with a `resource` of its own [needs a row instead](#start-a-component-again-for-each-record).
+- A component under `if` or `match` keeps its `state` while its arm stays shown, even when its props change to another item. To start it again for each item, give the call a key: `Card(id=selected) key=selected`. The [note editor](#start-a-component-again-for-each-record) uses one key for its draft, read and hint timer.
 
 ```contract
 type Task = {
@@ -728,7 +749,11 @@ component App:
 
 ### Long lists
 
-`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. In a [`scroll document`](navigation.md#going-back) the window is the limit: write `display="block" max-height="none"`, and the list keeps the rows near the window. It holds exactly one `for` and nothing beside it (`lower-collection-template`), so a header or a loading row is an item of the list. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
+`list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. In a [`scroll document`](navigation.md#going-back) the window is the limit: write `display="block" max-height="none"`, and the list keeps the rows near the window. Give it one direct `for` (`lower-collection-template`). Include a header or a loading row in the collection. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
+
+On the web, iOS, macOS, Android, Linux and Windows, a vertical list with `height` and `listStyle="none"` can also hold one empty `view` before the loop, one after it, or both. On hosts that [send intersection events](interactions.md), `view height=1 intersect=edgeSeen` calls `edgeSeen` when the mark enters or leaves the viewport. Give the view a positive numeric height. It also accepts `testId` and `background-color`. On native hosts use literal values for both attributes. Keep the view outside any `if`. Leave `class`, `direction`, `display`, `keep-mounted`, `role`, snapping, selection, refresh and reordering off the list.
+
+These views scroll with the rows and count toward the content height. Only rows get item numbers and keys. A jump to the first row passes the leading view. The ends for `reachstart`, `reachend`, `scroll-start="end"` and `scrollFollowEnd` include both views. On the terminal, leave the views out and use `reachstart` or `reachend` on the list to load rows.
 
 `max-height="none"` makes a list scroll with the window, which only the web does. A build for another host refuses it, so write a height for the list there.
 
@@ -916,6 +941,39 @@ component Label(text: string):
 
 A bare name, as `dense` here, provides the value of that name. `name = expr` provides a computed value, and an action can be provided too.
 
+To keep a feature’s bindings beside its state and actions, put a `provide:` section in a [members file](contract-grammar.md#components-and-actions). Here `App` supplies the label and lists the file that supplies the counter.
+
+```text app.contract
+component App:
+  members "./counter.contract"
+  provide:
+    label = "Orders"
+  view:
+    Counter()
+
+component Counter:
+  inject:
+    label: string
+    count: number
+    add: action
+  view:
+    button `${label} ${count}` press=add
+```
+
+```text counter.contract
+members App:
+  state count = 0
+  action add:
+    count = count + 1
+  provide:
+    count
+    add
+```
+
+Pressing **Orders 0** changes it to **Orders 1**. `App` owns the state and action. Moving a binding between files leaves the owner and any resource it refreshes unchanged.
+
+Each file can have one `provide:` section for the component. Give each binding a unique name across those sections. A binding can read members from any of the component’s files. Import any other names it uses in the file where you write the binding.
+
 To provide several related values under one name, put them in a record. Each component reads the fields it needs:
 
 ```contract
@@ -972,11 +1030,201 @@ component Label:
       text(entry.subtitle)
 ```
 
-If several providers update the record in turn, keep the calculation inside the update as above. The compiler can then share both reads of `row`. Moving `row.title + "!"` into a separate `derive` can double the work at each step.
+If several providers update the record in turn, each can also choose between two records. Put the condition or the `match` around the whole record. The compiler then evaluates `row` once for the fields that read it, and only in the arm that the condition takes. A separate `derive` for a field costs nothing extra:
+
+```contract
+type Row = { title: string, subtitle: string }
+
+component App:
+  state title = "Ready"
+  state urgent = true
+  view:
+    Urgent(row=Row(title=title, subtitle="Today"), urgent=urgent)
+
+component Urgent(row: Row, urgent: bool):
+  derive title = row.title + "!"
+  provide:
+    entry = urgent ? Row(title=title, subtitle=row.subtitle) : row
+  view:
+    Label()
+
+component Label:
+  inject:
+    entry: Row
+  view:
+    column:
+      text(entry.title)
+      text(entry.subtitle)
+```
+
+With a condition in each field, as in `Row(title=(urgent ? row.title : ""), subtitle=(urgent ? row.subtitle : ""))`, every field takes its own copy of `row`. One such provider is fine. In a long chain the copies multiply, and the build stops with [`compile-budget`](../../@main/diag/REFERENCE.md#compile-budget), which lists the values of the chain.
 
 Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
 
 Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.
+
+### Keep one feature in a store
+
+A `store` declares the state, derived values, resources, mutations, actions and tasks of one feature in one place. A component that owns one writes `store basket = Basket("Ada")`. Provide and inject it whole, by its name, and read its members with a dot. The type of each comes from the store.
+
+Only the store's own actions change it. Write an action for each change, such as `write` here, and call it from a component. A field takes `value=basket.note` and `input=basket.write`, because `bind=basket.note` is refused, as is an assignment or a `send` outside the store.
+
+A store in the root lasts as long as the app. Every screen uses the same one:
+
+```contract
+store Basket(owner: string):
+  state dishes: string[20] = []
+  state note = ""
+  derive title = `${owner}: ${dishes.length}`
+  action add(dish: string):
+    dishes = dishes.append(dish)
+  action write(value: string):
+    note = value
+
+routes nav:
+  menu "/" Menu
+  order "/order" Order
+
+component App:
+  store basket = Basket("Ada")
+  provide:
+    basket
+  view:
+    main:
+      text basket.title
+      outlet
+
+component Menu:
+  inject:
+    basket: Basket
+  view:
+    column:
+      button "Add soup" press=basket.add("Soup")
+      link "Order" href=path("order")
+
+component Order:
+  inject:
+    basket: Basket
+  view:
+    input value=basket.note input=basket.write aria-label="Note for the kitchen"
+
+preview "Kitchen note":
+  provide:
+    basket = Basket("Guest")
+  Order()
+```
+
+To preview a component that only reads the store, make an instance under the preview’s `provide:`. Here `Order` gets a basket of its own, including the `write` action. The preview adds nothing to the app’s plan.
+
+In a test file, a property can name a member of a store that the root owns. For example, this property checks that editing the note leaves the dishes alone.
+
+```text
+after "basket.write" "Only the note changes"
+  only writes basket.note
+```
+
+A store on a route's screen lasts as long as the visit. Each visit has its own, and Back shows it as it was. Its arguments can read the route's parameters:
+
+```contract
+source getNote(id: string) -> string:
+  url "https://notes.example/{id}"
+source backup(id: string) -> string:
+  url "https://notes.example/backup/{id}"
+source putNote(id: string, text: string) -> string:
+  method "POST"
+  url "https://notes.example/{id}"
+  body json
+
+store NoteDesk(id: string):
+  state draft = ""
+  resource note = getNote(id) as shape string else backup(id)
+  mutation saved as shape string refreshes note
+  action edit(value: string):
+    draft = value
+  action save:
+    send saved = putNote(id, draft)
+
+routes nav:
+  home "/" Home
+  note "/notes/:id" NoteScreen
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  view:
+    link "First note" href=path("note", "1")
+
+component NoteScreen(id: string):
+  store desk = NoteDesk(id)
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: NoteDesk
+  view:
+    column:
+      text (pending(desk.note) ? "Loading" : desk.note)
+      input value=desk.draft input=desk.edit aria-label="Note"
+      button "Save" press=desk.save disabled=pending(desk.saved)
+```
+
+Both sources read the same route parameter. The editor shows the answer from `backup(id)` until `getNote(id)` answers.
+
+Any other component can own a store too. The store lasts as long as that component, so a row of a list keeps its own under its key when the list changes order, and the store ends with the row. A `task` in a store ends at the same time. A store can own another store for its own use, or take one from a component above its owner with `inject:`. Here each row has a timer, and every timer adds to the total in the root:
+
+```contract
+store Kitchen:
+  state minutes = 0
+  state draft = "" persist
+  action add:
+    minutes = minutes + 1
+  action write(value: string):
+    draft = value
+
+store Timer(start: number):
+  inject:
+    kitchen: Kitchen
+  state left = start
+  derive done = left == 0
+  action tick:
+    left = left - 1
+    kitchen.add()
+  task clock when !done:
+    every(60000, tick)
+
+component App:
+  state dishes = ["Soup", "Rice"]
+  store kitchen = Kitchen()
+  provide:
+    kitchen
+  action swap:
+    dishes = ["Rice", "Soup"]
+  view:
+    column:
+      text `${kitchen.minutes} minutes in all`
+      input value=kitchen.draft input=kitchen.write aria-label="Note"
+      button "Rice first" press=swap
+      for dish in dishes key=dish:
+        Dish(name=dish)
+
+component Dish(name: string):
+  store timer = Timer(10)
+  view:
+    text (timer.done ? `${name} is ready` : `${name}: ${timer.left} minutes`)
+```
+
+- Each member follows the rules for its kind in the component that owns the store. A `persist` or `restore` state needs a store in the root, and a row with a task cannot also have a request. The message then names the member and the `store` line.
+- A state takes its first value from the arguments once. When an argument changes while the owner stays, the state stays as it is, and derived values and requests read the new argument. To start the store again for another record, give its owner a key, as in `Editor(id=selected) key=selected`.
+- A mutation of any component can name the store's resource in `refreshes desk.note`.
+- Only the store that owns another store reads it. To show one of its values, write a `derive` in the outer store.
+
+A store can stand in a file of its own, which `use NoteDesk from "./note.contract"` names. Its `source` declarations stay in the app's root file. The [reference](contract-grammar.md#store) lists what a store cannot hold. In a [test](testing.md), `expect state basket.note == "no salt"` reads a member of a store in the root.
 
 ### Slots
 
@@ -1021,9 +1269,44 @@ component Panel(title: string):
         children
 ```
 
-A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. A grouped list can also share when it is the whole view, supplies its own sections of text rows and sits outside a route.
+A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. The rules for a grouped list are below.
 
-A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. The keyed rows of a virtualized list are an exception, described below. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
+A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. The keyed rows of a virtualized list and the layouts with two arms are exceptions, described below. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
+
+A layout can show its `children` in more than one arm:
+
+```contract
+component App:
+  state wide = false
+  action turn:
+    wide = !wide
+  view:
+    column(gap=16):
+      button("Turn", press=turn)
+      Split(wide=wide):
+        Split(wide=wide):
+          Counter(name="Apples")
+          Counter(name="Pears")
+
+component Split(wide: bool):
+  slot
+  view:
+    if wide:
+      row(gap=24):
+        children
+    else:
+      column(gap=8):
+        children
+
+component Counter(name: string):
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button(`${name}: ${count}`, press=add)
+```
+
+The other arm mounts its `children` afresh, so each counter starts again at 0 and a focused field loses the focus. Keep state that must outlast the change in the component around the layout. The build holds the counters once for both arms, also when layouts are nested, so a page grows with the number of its layouts. The layout gets a copy of its `children` for each arm when a component in them that is copied itself has a request, a mutation, a timer or a `localId`. It also gets one when it sets a custom property, such as `--gap`, that an element reads with `var()`.
 
 For a long feed, put the keyed loop in the component. The feeds share one body, and each keeps its own scroll position, even when both show a message with the same key. The list needs a height that ends it:
 
@@ -1081,14 +1364,49 @@ component Feed(title: string):
         children
 ```
 
-Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put only `children` inside the list. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+Give each virtualized list an `estimated-item-height`. For a grouped style, put only `children` inside the list and supply one `for` of `section`s at each call. For rows you draw yourself, use `listStyle="none"`. With that style, [fixed views](#long-lists) can go beside `children` in one arm or both.
+
+A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. The compiler also copies the list in the following cases.
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
 
 A component with local state can be the row itself or appear just once inside the loop. The compiler expands the row so the list can measure it. The feeds still share their body unless the row owns a `mutation`, in which case each call gets a copy.
 
-One `if` can choose between two virtualized lists that each draw `children`. For example, set `scrollFollowEnd=true` on the list for a chat and leave it off the list for an inbox. Switching arms starts fresh rows with their initial state. To share the body, give both lists the same `estimated-item-height`, borders, padding, gaps, `scroll-start` and `scroll-restoration`. Otherwise each call keeps a copy. An `if` at the root needs four calls to share the component.
+A component can also share a grouped list around `children` or with sections of its own.
+
+- For sections of its own, use `if` with conditions that read only the component's state. A `match`, a control or another component in a section gives each call a copy.
+- Text, `press`, `href` and `testId` in those sections can read props. Give other attributes literal strings, numbers or booleans. A computed style or `none` gives each call a copy, even on a row of text.
+- For a list around `children`, leave off `compact`, `class`, `role` and `cardInset`.
+- On the web, a list around `children` is copied when a supplied header has an `id`, when the call is inside a `for` (also `for e in stack(nav)`) or another shared component, or when the component draws `children` more than once.
+- On the web, a virtualized list shares only if the sections of every call have the same labels: all or none with a `header`, and all or none with a `footer`. A condition in a label, or a `class` or margin on a label or section, also gives each call a copy.
+- On the web, a list with sections of its own is copied when a header has an `id` or is inside a `for`.
+- A sidebar gets a copy.
+- The first scroller sets the background of a route. In a route with a grouped list, a component with a list, a `scroll` or a box that scrolls gets a copy unless the compiler can tell that every branch puts the same kind of scroller first.
+
+On the web, a list with sections of its own is shared where that makes the page smaller: in an app with routes when the sections hold more than text rows, and in a page without routes when they hold only text rows.
+
+A component that is itself a row of a platform-styled list is copied for each place that you write it. To keep one copy for many rows, write it once inside a `for` over the data:
+
+```contract
+type Person = { name: string, role: string }
+
+component App:
+  state people = [Person(name="Ada", role="Design"), Person(name="Lin", role="Sales")]
+  view:
+    list height=300 listStyle="inset-grouped":
+      section:
+        for person in people key=person.name:
+          PersonRow(person=person)
+
+component PersonRow(person: Person):
+  view:
+    row:
+      text person.name
+      text person.role color="-exact-secondary-label"
+```
+
+One `if` can choose between two virtualized lists that each draw `children`. For example, set `scrollFollowEnd=true` on the list for a chat and leave it off the list for an inbox. Switching arms starts fresh rows with their initial state. To share the body, give both lists the same `listStyle`, `estimated-item-height`, borders, padding, gaps, `scroll-start` and `scroll-restoration`. Otherwise each call keeps a copy. An `if` at the root needs four calls to share the component.
 
 If both lists can appear at once, each call keeps a copy. Build with `EXACT_FRAMING_CENSUS=1` to see the reason: `virtual-lists-differ` or `virtual-list-children-in-multiple-places`. A component that passes `children` through another component to the list can report `virtual-list-forwarded-children`.
 
@@ -1155,7 +1473,7 @@ The bindings reach only matching injects in the content drawn by `children`. Oth
 
 To share a collection across screens, wrap `outlet` in a component that owns the read and the save. Render `children` directly so the screens stay directly under `main`. The owner stays mounted across visits. Keep each draft on its screen.
 
-The owner exposes the answer and the save action through `slot:`. Each screen injects only what it uses. An injected string carries the value of the answer. Declare `refreshes` on the owner’s mutation so either screen can request a save and the owner refreshes once when it succeeds.
+The owner exposes the answer and the save action through `slot:`. Each screen injects only what it uses. A screen that owns its save can instead [refresh the injected resource](#refresh-a-page-from-its-sheet).
 
 ```contract
 routes nav:
@@ -1428,6 +1746,53 @@ To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `ap
 
 `exact check` and every build look first in the process environment, then in the [variant](../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) being built, then in `.env.local` and `.env` beside `app.json`. Supply the whole HTTP(S) base, including any path prefix, in the setting. Keep arguments in the endpoint path. The value ships with the app and stays fixed until you rebuild. Keep secrets out of it and leave `launch` off.
 
+#### Let a person choose the server
+
+If the address is known only while the app runs, as in a client that signs in to any server of a network, start the URL with a string parameter. Each source of an `api` with such a URL takes that parameter.
+
+```contract
+type Item = { id: string }
+type Page = { items: Item[] }
+
+api account:
+  url "{server}/v1"
+  source items(server: string) -> Page:
+    get "/items"
+  source add(server: string, id: string) -> Item:
+    post "/items"
+    body json
+
+component App:
+  state server = "https://one.example"
+  resource list = account.items(server) as shape Page else empty(items=[])
+  mutation added as shape Item refreshes list
+  action choose(value: string):
+    server = value
+  action save:
+    send added = account.add(server, "new")
+  view:
+    column:
+      input value=server change=choose aria-label="Server"
+      button "Add" press=save
+      for item in list.items key=item.id:
+        text item.id
+      match failure(list):
+        some(f):
+          text f.message role="alert"
+        none:
+          text `Reading from ${server}`
+```
+
+- The argument is an `https` address with an optional port and path, such as `https://two.example:8443/base`. Use an ASCII host without empty labels, or an IP address. Enclose an IPv6 address in brackets. Use a port from 1 to 65535. In the path, follow each `%` with two hexadecimal digits. Exact removes one trailing `/`. A user name, a query or a path segment of `.` or `..` (even with `%2e` for a dot) makes the source fail with `error` before it sends anything.
+- For an international name, pass its ASCII spelling (Punycode). For example, enter `https://xn--mller-kva.example` for `https://müller.example`. Exact refuses the unencoded name. Each `xn--` label can be at most 63 characters long, including the prefix.
+- An invalid server leaves a write's last successful answer in place. Check `failure` before showing that answer. With `queue`, the failure waits for earlier writes. Even with `keep`, Exact saves no request for the invalid server.
+- `body json` leaves the parameter out, as it does one that only a `header` names.
+- The app's grant is `net.fetch https:`, which allows every `https` server. If you declare `app App uses [...]`, include `http("https:")`. Leave `connect-src` out of `host.web.csp`, which takes only the addresses of servers you know.
+- On a page with `render=request`, the browser makes the request, and each request whose argument depends on its answer. A visitor could otherwise choose an address that only your server can reach.
+- On Linux, a picture or video whose address comes from data needs a source with a fixed server. On Windows, a source with a server argument gives no permission to play videos. To allow videos from any HTTPS server, grant `net.fetch https:` in `app.json`.
+- In a Linux app with an [account partition](sign-in.md), write the server in the URL of each source. `exact check linux` refuses any other.
+- Send a token only to the server that issued it. Keep the two together in state, pass both as arguments, and clear the token when the server changes. The compiler refuses a `{secret:…}` header here, because the argument could send that secret to any server.
+
 #### Keep a list when one item is wrong
 
 An answer that does not match its type fails as a whole, so one unexpected item leaves the page without its list. Write `skip invalid` after a list type to leave out the items that do not match and keep the others. It goes after the type of a record field, before any default, or after the answer type of a source.
@@ -1473,17 +1838,18 @@ The mark applies to an answer from HTTP or from `app.ts`. Data files, tool input
 
 A request that follows a form field, such as a search, can live in the root together with the field's `state`. Pass the state and the answer to the form as props.
 
-A component can also ask with its own state in three places:
+A component can also ask with its own state in these places:
 
+- In a [keyed call](#start-a-component-again-for-each-record) at a fixed place or under `if` or view `match` arms. A read can follow a local field or [the answer of a read above it](#ask-with-the-answer-of-another-read), with or without a timer.
 - On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can also [wait for the status of `item`](#read-a-resource), as in `when !pending(item) && !failed(item)`.
 - At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
 
-A component in a `for` row, or under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
+A component in a `for` row, or an unkeyed child under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
 
 #### Start a component again for each record
 
-A component that shows one record at a time keeps its `state` when the record changes, so a draft for the first note would still be there for the second. The call of a component that owns a `resource` cannot have a `key=`. Give it a keyed row of its own, outside any `if`. An empty list shows nothing.
+Give the editor a key so that switching notes clears the unsent reply, starts a new read and restarts the hint timer. Write `key=` after the call. There is no need for a one-item loop.
 
 ```contract
 type Note = { title: string }
@@ -1499,25 +1865,79 @@ component App:
     column(gap=8):
       button("First", press=select("1"))
       button("Second", press=select("2"))
-      for id in (selected == "" ? [] : [selected]) key=id:
-        NoteCard(id=id)
+      button("Close", press=select(""))
+      if selected != "":
+        Editor(id=selected) key=selected
 
-component NoteCard(id: string):
+component Editor(id: string):
   resource note = loadNote(id)
   state reply = ""
+  state showHint = false
+  task hint mount:
+    after(3000, reveal)
+  action reveal:
+    showHint = true
   view:
     column:
-      text(note.title)
+      if current(note):
+        text(note.title)
+      if failed(note):
+        text("Couldn’t load note")
       input(bind=reply, aria-label="Reply")
+      if showHint:
+        text("You can reply later")
 ```
 
-A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. On native hosts it can also live [on a screen with local state](#pause-while-a-page-is-covered).
+Press **First** again to keep the draft, read and original deadline. Press **Second** and then **First**, or close and reopen the editor, to start fresh. A late answer or failure from the previous editor cannot change the new one. Removing the hint and its task leaves the draft and read on the same key.
+
+An accepted save can finish after the editor closes. Its result and handlers belong to the editor that sent it. Put the mutation in the parent if its handler must run after dismissal.
+
+#### Ask with the answer of another read
+
+A read in a keyed call can use the answer of a read declared above it. Here the posts need the name that `lookup` returns. Write `when current(user)` so that the second read waits for the first one.
+
+```contract
+type User = { name: string }
+
+source lookup(id: string) -> User:
+  url "https://example.com/users/{id}"
+source feed(name: string) -> string[]:
+  url "https://example.com/posts/{name}"
+
+component App:
+  state selected = ""
+  action select(id: string):
+    selected = id
+  view:
+    column(gap=8):
+      button("Ana", press=select("1"))
+      button("Ben", press=select("2"))
+      button("Close", press=select(""))
+      if selected != "":
+        Profile(id=selected) key=selected
+
+component Profile(id: string):
+  resource user = lookup(id)
+  resource posts = feed(user.name) when current(user)
+  view:
+    column(gap=8):
+      if current(user):
+        text(user.name)
+      for post in posts key=post:
+        text(post)
+```
+
+If `user` changes its name after a `refresh`, `posts` asks again. Pressing **Ben** or **Close** ends both reads, whichever one is waiting. Without the `when`, `posts` first asks with the empty name of the placeholder.
+
+Declare the first read above the second (`syntax-child-request-state`). The second can read the answer directly, through a `derive`, or as a prop of a child that stays mounted for the whole call. The same rules apply on a [route's screen](#routes-and-overlays).
+
+A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. It can also live in a keyed call or [on a screen](#pause-while-a-page-is-covered).
 
 `resource name = source(args)` asks the source when the app starts and again when an argument changes. It does not ask again by itself: a change on the server stays unseen, and a request that failed offline stays failed when the connection is back. To ask again, use one of these:
 
 - `live` in the source, which [keeps the answer up to date](#keep-a-resource-up-to-date) and tries again after a lost connection.
 - `refreshes name` on each mutation that changes what the source returns.
-- `refresh name` in an action, such as the one behind a **Try again** button.
+- `refresh name` in an action, such as the one behind a **Try again** button. In a [keyed row](contract-grammar.md#a-read-per-keyed-row), the action asks again for that row alone.
 
 Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. (If another resource already holds the new answer, [`name` starts from that one](#keep-a-preview-while-the-selected-day-loads).) Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
 
@@ -1529,6 +1949,8 @@ Until the new answer arrives, `name` still reads the last one, which answered th
     else:
       text "Loading"
 ```
+
+For a resource declared with `keep`, render its value while the refresh runs. Use `pending(name)` for a progress indicator. If several conditions hide the kept value until the refresh finishes, `exact check` warns at each condition, even when they share a derive.
 
 `current(name)` stays true while a `refresh` asks for the same arguments again, where `pending(name)` is also true. A stream of a module is different: a `refresh` opens a new call, and `current(name)` is false until that call sends a value, and again after it fails. If the request for the new arguments fails, `name` keeps the earlier value and `current(name)` stays false. It is also false before the first answer and while the resource's `when` condition is false.
 
@@ -1543,6 +1965,14 @@ In a component’s `requires` and properties, `item is Ok` tests whether the req
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
+
+On a [page rendered for a request](../../@main/web/REFERENCE.md#request-rendering), handle a failed read in the visible view to keep the page status. For example, a shop can still show the product when the stock check fails.
+
+```text
+text failed(shelf) ? "Ask in the shop" : `${shelf.left} left`
+```
+
+Without a handler, the server returns 502. A work or byte limit also returns 502, and a render deadline returns 504. Visitors get a short error page. Check standard error for the route pattern, status, elapsed time and, when a read caused the error, the resource and its declaration. The line omits parameter values, query strings, headers and replies.
 
 If an argument contains `NaN` or infinity, even inside a record or list, Exact fails just that read. A header value containing a line break or a zero byte has the same effect. Exact sends no request and makes no call to the app. The rest of the turn runs. `failed(item)` is true, `pending(item)` is false and `failure(item)` gives code `error`. The failure message names the source and the problem without printing the header value. The browser logs it to the console. A Rust host can read it in `CoreEngine::failed_resources()` or, when rendering a web request, in `answer.failures`.
 
@@ -1695,11 +2125,43 @@ component About:
     text "Open every day"
 ```
 
-- Exact sends both requests at the same time, also when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
+- Outside a keyed row, Exact sends both requests at the same time, even when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
 - `pending`, `failed`, `failure`, `match` and `refresh` mean the first source. To show that the second one failed too, declare it as a resource of its own.
 - After the first answer, the second source’s answer never shows again while the resource stays open. A `null` from the first source counts as no answer.
 - Declare the first source with `source`. In `app.ts`, call the second function where the first one fails. The second source can be either. `exact check linux` refuses an `app.ts` function in a window that also reads a declared `source`, so declare both there.
-- The arguments of the second source are constants. A resource in a `for` row and a stream in `event_streams` can use only `else empty()`.
+- Both calls can take arguments from the component. A stream in `event_streams` can use only `else empty()`.
+
+In a [keyed row](contract-grammar.md#a-read-per-keyed-row), Exact asks the second source only when the first request fails for that key. If the read for `b` fails, the app asks `second("b")` and leaves `a` and `c` alone.
+
+```contract
+source first(id: string) -> string:
+  url "https://notes.example/first/{id}"
+source second(id: string) -> string:
+  url "https://notes.example/second/{id}"
+
+type Note = {
+  id: string,
+}
+
+component App:
+  state notes = [Note(id="a"), Note(id="b"), Note(id="c")]
+  view:
+    scroll width="100%" height="100%":
+      for row in notes key=row.id:
+        Card(row=row)
+
+component Card(row: Note):
+  resource note = first(row.id) as shape string else second(row.id)
+  action again:
+    refresh note
+  view:
+    column:
+      text note testId=row.id
+      if failed(note):
+        button "Try again" press=again testId=`again-${row.id}`
+```
+
+The retry button stays visible while the second answer shows. Pressing it asks `first` again and keeps that answer on screen while `pending(note)` is true. Moving a row keeps its requests and answers. Removing the key or closing the row’s `when` cancels outstanding requests and clears both answers.
 
 ### Keep what loaded when a request fails
 
@@ -1851,6 +2313,7 @@ component App:
 
 - `Image` is a built-in record with `src`, `width` and `height`. The two numbers are the picture's own size in pixels, and 0 until it arrives. A `type Image` of your own takes its place, and its source answers JSON.
 - `src` is good only while the resource holds the picture. The memory is freed when the item leaves the list, the `when` turns false or another picture replaces it. Read `src` from the resource in the view, and do not copy it to a `state` or save it.
+- Each picture keeps its position in the list. Until the first successful reply for `shown.at(i)`, even if the request fails, `pictures.at(i)` holds an empty `Image` with `src` set to `""` and both dimensions set to 0. To show only pictures that have arrived, put `if (pictures.at(i)?.src ?? "") != "":` around the `image` line.
 - For a list, give the resource only the items on screen. By default each one makes a request, even when it comes back into the list.
 - The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder. On [Linux](platforms/linux.md#show-heic-and-avif-photos), [Windows](platforms/windows.md#use-a-rust-crate) and [the web](../../@main/modules/AUTHORING.md#decode-pictures-on-the-web), a decoder in one of the app's modules reads the formats that the host cannot. Such a picture can have 8 MiB.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
@@ -2216,7 +2679,7 @@ component DishRow(dish: Dish, busy: bool, problem: string, take: action(string))
 
 The clauses of a mutation go under it in this order: `queue` or `parallel`, `refreshes`, `then` and `on failed(e):`. The first line takes no `:`, and the actions of `on failed(e):` go on the lines below it, indented once more.
 
-- `refreshes items` asks the named resources again after a reply or a failure. It reaches only resources that the same component declares. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
+- `refreshes items` asks the named resources again after a reply or a failure. Name a local resource or one passed directly through a prop or an injection. See [Refresh a page from its sheet](#refresh-a-page-from-its-sheet).
 - `then act` calls an action after a reply with a 2xx status and the declared shape. If the reply says that the server did nothing, as in `{"kind":"Busy"}`, `then` still runs, so test the reply there. A backend's refusal, such as "only the crew may do this", is also such a reply: `on failed` does not run, and no check warns you if no action reads it. An action such as `action act(r: Reply):` receives that reply.
 - Give each mutation its own action after `then` when the action has to know which of them answered, and put what they share in another action that both call. Each mutation keeps its last reply, so in one action with `if accepted(added)` and `elif accepted(removed)`, the first branch stays true after the first addition and later removals take it too (`lower-shared-then`).
 - `on failed(e):` runs its actions when the request fails, such as after a lost connection or a 503 status. `then` does not run. So say there that it failed, and set back what the action set before the send, such as a state that turns buttons off. A "could not" message in the action of `then` is not shown after a lost connection. In a chain, where each `then` sends the next request, every mutation needs its own `on failed`. `exact check` names the requests that a person starts and whose failure nothing reads (`lower-unheard-failure`).
@@ -2346,21 +2809,37 @@ A `change` task cannot do this, because its action would change its own key (`an
 
 #### Refresh a page from its sheet
 
-Two components that ask the same source hold two answers. If a page and the sheet over it each declare the resource, a save in the sheet with `refreshes` leaves the page's answer as it was. Declare the resource and the mutation once in the root, and `provide` the answer and the action to both:
+Two components that ask the same source hold two answers. To refresh the list behind a sheet, declare the resource once and pass its name directly. Here the editor receives `notes` as `entries`. Each time a save settles, the root asks for the list once.
 
-```text
+```contract
+source listNotes() -> string[]:
+  url "https://save.example/notes"
+source write() -> string:
+  url "https://save.example/save"
+  method "POST"
+routes nav:
+  edit "/" Editor
 component App:
-  derive openId = stack(nav).slice(-20).find(e => e.name == "batch")?.params?.id ?? ""
-  resource open = getBatch(openId) when openId != ""
-  mutation saved as shape Saved refreshes open
-  action save(size: number):
-    send saved = resize(openId, size)
+  resource notes = listNotes() as shape string[]
   provide:
-    open = open
-    save
+    entries = notes
+  view:
+    main:
+      text notes.slice(0, 100).join(", ") testId="list"
+      outlet
+component Editor:
+  inject:
+    entries: string[]
+  mutation saved as shape string refreshes entries
+  action save:
+    send saved = write()
+  view:
+    button "Save" press=save testId="save"
 ```
 
-`stack(nav)` still holds the page while its sheet is on top, so `openId` stays the same.
+When you call the editor yourself, write `Editor(entries=notes)` and declare `entries: string[]` as a prop. You can forward that name through other components. A view `let`, a prop default and an expression such as `notes.slice(0)` supply only a value. Pass the resource and slice it in the editor instead.
+
+If a screen owns the resource, the save refreshes every open visit of that screen. A row in a `for` can pass its answer to a child for display. To let the child refresh the list, declare the list resource in the root and pass it directly.
 
 ### Data from a file at build time
 
@@ -2417,6 +2896,8 @@ component ArticlePage(slug: string):
 - In an action, change records with `write notes.add(...)`, `write notes.put(...)`, `write notes.set(key, ...)` or `write notes.remove(key)`. Use `write result = notes.add(...)` to inspect `pending(result)`, `failed(result)` and `failure(result)`.
 - Read the rows in one `list virtualized=true` with literal `height` and `estimated-item-height`. Write `for row in notes:` without `key=` because the collection already declares its key (`type-collection-window`).
 
+On iOS and macOS, use `origin:` for local rows. To show rows supplied by a server, read a `resource` and list its items instead of declaring a collection with `from`. A local collection can [load pictures for the visible rows](data.md#read-records). To keep a refusal across launches, write the failure code or message to the row in the mutation’s `on failed` handler.
+
 To [keep each account's notes separate](sign-in.md#keep-records-per-account), add `partition account keep-sealed` to the collection, declare `resource account = exactAccount()` in the root component and configure `auth` in `app.json` as in the [Notes example](notes.md).
 
 Use `exact check <host>` to check the collection for a specific host.
@@ -2442,7 +2923,7 @@ A component in a tab panel can own a task when all of these are true:
 
 Its timers and requests do not wait for its tab to be selected, and they continue while another tab is selected.
 
-A route's screen or a component it shows can own a task if it declares a `state`. Use `after`, `every`, `every(frame)` or `change` without scheduling options. Each visit gets its own timer. See [Pause while a page is covered](#pause-while-a-page-is-covered). tvOS refuses these tasks. A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
+A route's screen can own a task, and each visit gets its own timer. So can a child that supplies the page element. A child inside that element needs a `state` of its own and a task without scheduling options. If it declares a mutation or a data resource, keep the task on the screen or in the root. See [Pause while a page is covered](#pause-while-a-page-is-covered). tvOS refuses these tasks. A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
 
 When a component cannot own the task, declare the task and the state that it uses in the root. Pass them to a component in a panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
 
@@ -2487,7 +2968,7 @@ component Note:
       text(draft == saved ? "Saved" : "Not saved yet", role="status")
 ```
 
-A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
+A [keyed child](#start-a-component-again-for-each-record) owns its state, reads, mutation results and timers until its key changes or it leaves the view. It can own any task, also without a `state`.
 
 A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and call the child directly in the loop. If that list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`.
 
@@ -2527,7 +3008,7 @@ On iOS, macOS, Android and Windows, `performanceNow()` also counts the time that
 
 ### Pause while a page is covered
 
-A screen can call a timed component directly as its whole view, even if the component has a `slot`. Start the component’s view with one element. Put any `with style` or `let` inside that element. In the example below, `Reader` supplies a link to `Frame`. The frame’s `column` is the page element. Going Back from the reader ends its timer.
+A screen can call a timed component directly as its whole view, even if the component has a `slot`. The view must lead to one element. It can pass through `let`, `with style` and components that forward the call. In the example below, `Reader` supplies a link to `Frame`. The frame’s `column` is the page element. Its timer calls the `tick` action prop without arguments. Going Back from the reader ends its timer.
 
 A screen in the stack keeps its state, timers and requests while another screen covers it. To pause one timer or request, write `visitVisible()` in its `when`. It works on iOS, macOS, Android, Linux, Windows and the web.
 
@@ -2551,22 +3032,28 @@ component Library:
         text("Open the book")
 
 component Reader:
-  view:
-    Frame():
-      link(href="/note"):
-        text("Open the note")
-
-component Frame:
-  slot
   state seconds = 0
   action count:
     seconds = seconds + 1
-  task clock when visitVisible():
-    every(1000, count)
   view:
-    column(position="absolute", inset=0, padding=16):
+    Frame(tick=count):
       text(`${seconds} s`)
-      children
+      link(href="/note"):
+        text("Open the note")
+
+component Frame(tick: action()):
+  slot
+  state running = true
+  action toggle:
+    running = !running
+  task clock when running && visitVisible():
+    every(1000, tick)
+  view:
+    let label = running ? "Pause" : "Resume"
+    with style(color="#264264"):
+      column(position="absolute", inset=0, padding=16):
+        button label press=toggle
+        children
 
 component Note:
   view:
@@ -2676,13 +3163,15 @@ Put one flat JSON object per locale in `strings/<locale>.json` next to `app.cont
 
 ```json strings/en.json
 {
-  "greeting": "Hello, {name}"
+  "greeting": "Hello, {name}",
+  "system": "Use system language"
 }
 ```
 
 ```json strings/de.json
 {
-  "greeting": "Hallo, {name}"
+  "greeting": "Hallo, {name}",
+  "system": "Systemsprache verwenden"
 }
 ```
 
@@ -2700,9 +3189,9 @@ The iOS and macOS builds [declare the languages of the tables](../../@main/contr
 
 Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS, macOS, Android and a GNOME desktop, a 12- or 24-hour choice that `exactTime().formatLocale` names still applies after you switch languages. Text saved in a state initializer keeps its original language.
 
-If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`).
+If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`). If the tables have texts in two languages or more, it warns about words written in the view itself (`lower-text-untranslated`). Give an element whose words are the same in every language, such as a name, the `lang` they are in. The same warning stands at `routes` when the app shows no screen for `notfound`, because it then gets one with English words.
 
-A web page carries the base table and shows its text first. If the selected table differs from the base, the page fetches `exact-texts/<locale>.json`, which has the texts and the formats of that language. It keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
+A standalone web app with one script and several languages loads the selected language from `exact-texts/<locale>.json` before drawing if its base keys and messages total at least 4,096 bytes. Smaller base tables stay in the script. In `exact dev web` and on [pages rendered with answers](../../@main/web/REFERENCE.md#request-rendering), even a small base table has its own file. The selected file includes the base text for any missing key. The page keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
 In a release build, an app with two or more languages can load the texts of each page with that page. This needs [views that load separately](../../@main/web/REFERENCE.md#loading-client-routes) and messages that together have at least 4 KB of keys and base texts. Messages that the app does not use do not count. For example, once it has enough other messages, this app loads `greeting` only when a person opens the second page:
 
@@ -2748,8 +3237,8 @@ component App:
   view:
     column:
       text(t("greeting", name="Exact"))
-      button("Deutsch", press=german)
-      button("Use system language", press=system)
+      button("Deutsch", lang="de", press=german)
+      button(t("system"), press=system)
 ```
 
 Native apps package every language for offline use. In this example, a launch in English checks the English messages. The first press of Deutsch checks the German messages, and switching back reuses the English check. If a German message is missing at a German launch, the first lookup that needs English checks it too. The build still checks all languages.
@@ -2900,5 +3389,15 @@ component App:
 The app shows “2 cards due”, then “1 card due” and “0 cards due”. Japanese has one form for every number, so its entry is a plain text.
 
 Before each text in `{{…}}` stands the number it is for: one of [CLDR’s plural categories](https://cldr.unicode.org/index/cldr-spec/plural-rules) (`zero`, `one`, `two`, `few`, `many`, `other`) or a whole number such as `0`. `*` is required and stands for every other number. The language of the table decides which category a number has: in Russian, 21 is `one`. Exact looks for the whole number first. You can also put each form on a line of its own with `\n`.
+
+For a place in an order, such as 1st, 2nd and 3rd, write `:number select=ordinal`. The categories are then those that the language has for places. This is an entry of `strings/en.json`:
+
+```json
+{
+  "rank": ".input {$place :number select=ordinal} .match $place one {{{place}st}} two {{{place}nd}} few {{{place}rd}} * {{{place}th}}"
+}
+```
+
+`t("rank", place=22)` gives “22nd”, and 11 gives “11th”. Many languages have one form for every place, so their entry is a plain text, as `{place}.` is in German.
 
 Without `.input` a message chooses by the printed value: `.match $role admin {{Administrator}} * {{Member}}`.

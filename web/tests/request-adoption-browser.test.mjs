@@ -9,8 +9,8 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
-const paused = kind => ['controls', 'lazy-controls', 'shared-edits', 'stored'].includes(kind);
-let pause, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
+const paused = kind => ['shell-forms', 'controls', 'lazy-controls', 'shared-edits', 'stored', 'pending', 'disabled'].includes(kind);
+let pause, stream, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -32,8 +32,16 @@ beforeAll(async () => {
   assert.equal(build.exitCode, 0, build.stdout.toString() + build.stderr.toString());
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
+    if (pathname.startsWith('/exact-texts/')) {
+      if (kind.endsWith('words')) asked.push(pathname);
+      const table = readFileSync(join(work, kind, pathname), 'utf8');
+      const body = edit(table);
+      if (body === null) return void response.writeHead(404).end();
+      return void response.writeHead(200, {'content-type':'application/json'}).end(body);
+    }
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
-    if (/^\/(regions|assets|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
+    if (pathname.endsWith('.wav')) return void response.writeHead(200, {'content-type': 'audio/wav'}).end(readFileSync(join(work, kind, pathname)));
+    if (/^\/(regions|assets|drawers|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
     if (pathname === '/picture.svg') return void response.writeHead(200, {'content-type': 'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
     if (!file) return void response.writeHead(404).end();
@@ -42,12 +50,16 @@ beforeAll(async () => {
     const policy = policies[published];
     assert.ok(policy, kind + ' needs a recorded policy for ' + published);
     response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy});
-    const html = read(file);
+    const html = read(served === 'fallback' ? join(kind, published) : file);
     if (!paused(kind)) return void response.end(html);
-    const cut = html.indexOf('<script type="application/json" data-exact-answers');
-    assert.ok(cut >= 0, 'expected the answer block before activation');
+    const cut = served === 'fallback' ? html.indexOf('<script', html.indexOf('<main')) : html.indexOf('<script type="application/json" data-exact-answers');
+    assert.ok(cut >= 0, 'expected a script after the controls');
     pause.then(() => response.end(html.slice(cut)));
-    response.write(html.slice(0, cut));
+    if (!stream) return void response.write(html.slice(0, cut));
+    const start = html.lastIndexOf('<input', html.indexOf('aria-label="Later"'));
+    assert.ok(start > 0 && start < cut);
+    stream.then(() => response.write(html.slice(start, cut)));
+    response.write(html.slice(0, start));
   });
 }, 600000);
 afterAll(() => {
@@ -56,17 +68,34 @@ afterAll(() => {
   if (work) rmSync(work, {recursive: true, force: true});
 });
 
-async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, address = '/products/7'} = {}) {
+async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, chunk, address = '/products/7', setup} = {}) {
   const context = await (await suiteBrowser(process.env.EXACT_REQUEST_ADOPTION_BROWSER ?? 'chromium')).newContext({javaScriptEnabled: scripts});
   const {promise, resolve: resume} = Promise.withResolvers();
   pause = promise;
+  stream = chunk?.promise;
   [kind, served, edit, asked, name] = [session, document, seed, [], 'Lamp 7'];
   try {
+    await setup?.(context);
     const page = await context.newPage(), errors = [];
     page.on('pageerror', error => errors.push(String(error)));
+    if (session.endsWith('words')) await page.addInitScript(() => {
+      window.labels = [];
+      new MutationObserver(() => {
+        const label = document.querySelector('[data-testid=label]');
+        if (label && label.textContent !== window.labels.at(-1)) window.labels.push(label.textContent);
+      }).observe(document, {childList: true, subtree: true, characterData: true});
+    });
     await page.addInitScript(() => {
       window.blocked = [];
       document.addEventListener('securitypolicyviolation', event => window.blocked.push(event.effectiveDirective));
+    });
+    // The document clips horizontal overflow. Observe the requested position before clamping.
+    if (session === 'public') await page.addInitScript(() => {
+      const scroll = Element.prototype.scrollTo;
+      Element.prototype.scrollTo = function (...args) {
+        if (this === document.scrollingElement) window.openingLeft ??= args[0]?.left;
+        return scroll.apply(this, args);
+      };
     });
     // The parser has closed the heading, and no script of the page has run.
     await page.addInitScript(() => new MutationObserver((_, observer) => {
@@ -84,6 +113,7 @@ async function visit(check, {scripts = true, session = 'component', page: docume
     if (paused(session)) await checkPolicy();
     assert.deepEqual(errors, []);
   } finally {
+    chunk?.resolve();
     resume();
     await context.close();
   }
@@ -131,6 +161,109 @@ test('a deferred script keeps an edit on a field added by the answer', () => vis
   await reads('draft', 'ab/');
 }, {session: 'lazy-controls'}));
 
+test('a pending branch keeps an early edit in a sibling field', () => visit(async (page, reads, resume) => {
+  const note = page.getByLabel('Note');
+  await note.fill('written');
+  resume();
+  await reads('name', 'Lamp 7');
+  assert.equal(await note.inputValue(), 'written');
+  assert.equal(await page.getByTestId('note').textContent(), 'written');
+}, {session: 'pending', page: 'fallback'}));
+
+test('a press before the next field arrives reads its initial value', () => {
+  const chunk = Promise.withResolvers();
+  return visit(async (page, reads, resume) => {
+    await page.getByRole('button', {name: 'Snapshot'}).press('Space');
+    chunk.resolve();
+    await page.getByLabel('Later').fill('edited');
+    resume();
+    await page.waitForLoadState('networkidle');
+    assert.equal(await page.getByTestId('sent').textContent(), 'initial');
+    assert.equal(await page.getByLabel('Later').inputValue(), 'edited');
+  }, {session: 'shell-forms', chunk});
+}, 30000);
+
+test('early login submits each field once even when focus moves', () => visit(async (page, reads, resume) => {
+  await page.locator('form>button[hidden][type=submit]').waitFor({state: 'attached'});
+  await page.getByLabel('Name', {exact: true}).press('Enter');
+  await page.getByLabel('Password').press('Enter');
+  await page.getByLabel('Message').focus();
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('sent').textContent(), 'NP');
+}, {session: 'shell-forms'}), 30000);
+
+test('early submit skips a field disabled by an earlier press', () => visit(async (page, reads, resume) => {
+  await page.getByRole('button', {name: 'Lock'}).press('Space');
+  const field = page.getByLabel('Message');
+  await field.press('Enter');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.ok(await field.isDisabled());
+  assert.equal(await page.getByTestId('sent').textContent(), '');
+}, {session: 'shell-forms'}), 30000);
+
+test('early submit warns when the command needs a more recent press', () => visit(async (page, reads, resume) => {
+  const warnings = [];
+  page.on('console', message => {
+    if (message.type() === 'warning' && message.text().includes('needs a more recent press')) warnings.push(message.text());
+  });
+  const field = page.getByLabel('Copy');
+  await field.press('Enter');
+  await page.getByLabel('Mixed').press('Enter');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userActivation', {value: {isActive: false}});
+    navigator.clipboard.writeText = async () => { window.copied = true; };
+  });
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('sent').textContent(), 'N');
+  assert.equal(warnings.length, 1);
+  assert.equal(await page.evaluate(() => !!window.copied), false);
+}, {session: 'shell-forms'}), 30000);
+
+test('a refused shell URL releases the early submit listener', () => visit(async (page, reads, resume) => {
+  const field = await page.getByLabel('Message').elementHandle();
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(JSON.parse(await page.locator('body').textContent()).reason, 'Utf8');
+  assert.ok(await field.evaluate(input => {
+    const form = document.body.appendChild(input.parentElement);
+    return form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+  }));
+}, {session: 'shell-forms', address: '/products/%FF'}), 30000);
+
+for (const [session, when, gestures] of [
+  ['shared-edits', 'before the shared boot', ['Keep', 'Enter']],
+  ['pending', 'on a control added by an answer', ['Keep', 'Enter']],
+  ['disabled', 'on a control enabled by an answer', ['Keep', 'Enter']]
+]) for (const gesture of gestures) test(gesture + ' ' + when + ' keeps the draft without navigating', () => visit(async (page, reads, resume) => {
+  const field = page.getByLabel('Draft');
+  await field.fill('ab');
+  // WebKit can defer animation frames until the parser resumes. Space activates the button now.
+  if (gesture === 'Keep') await page.getByRole('button', {name: 'Keep'}).press('Space');
+  else {
+    await page.evaluate(() => window.addEventListener('submit', e => window.submission = e, {capture: true, once: true}));
+    await field.press('Enter');
+    assert.equal(await page.evaluate(() => window.submission?.defaultPrevented), true);
+  }
+  await field.fill('cd');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('draft').textContent(), 'cd/ab');
+}, {session}), 30000);
+
+test('the published fallback keeps a route choice but skips a resource choice', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Here').press('Space');
+  await page.getByLabel('Child').press('Space');
+  await page.getByLabel('Available').press('Space');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('here').textContent(), 'Here true');
+  assert.equal(await page.getByTestId('child').textContent(), 'Child true');
+  assert.equal(await page.getByTestId('available').textContent(), 'Available false');
+}, {session: 'controls', page: 'fallback'}), 30000);
+
 test('a press waiting for a shared script reads the draft at the press', () => visit(async (page, reads, resume) => {
   const loading = Promise.withResolvers(), start = Promise.withResolvers();
   await page.route('**/regions/**', async route => {
@@ -145,12 +278,14 @@ test('a press waiting for a shared script reads the draft at the press', () => v
     await field.fill('ab');
     await page.getByText('Keep', {exact: true}).click();
     await field.fill('cd');
+    await field.press('Enter');
+    await field.fill('ef');
   } finally {
     start.resolve();
   }
   await page.waitForLoadState('networkidle');
-  assert.equal(await page.getByTestId('draft').textContent(), 'cd/ab');
-}, {session: 'shared-edits'}));
+  assert.equal(await page.getByTestId('draft').textContent(), 'ef/abcd');
+}, {session: 'shared-edits'}), 30000);
 
 test('a reload ignores text restored without an edit in an answer-added field', () => visit(async (page, reads, resume) => {
   resume();
@@ -213,6 +348,181 @@ test('a request page observes its scroll box and reveals its last item', () => v
   assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
   assert.deepEqual(asked, []);
 }, {session: 'scroll'}), 30000);
+
+// Each button runs one command. Stand-ins record the calls that open a system surface.
+const help = 'https://help.example/';
+const outside = async context => {
+  await context.route(help, route => route.fulfill({contentType: 'text/plain', body: 'Help'}));
+  const clip = readFileSync(join(import.meta.dir, 'fixtures/video-part/assets/numbers.mp4'));
+  // A browser seeks only in a file that it can read by range.
+  await context.route(help + 'clip.mp4', route => {
+    const start = Number(/\d+/.exec(route.request().headers().range)?.[0] ?? 0);
+    const range = `bytes ${start}-${clip.length - 1}/${clip.length}`;
+    return route.fulfill({status: 206, contentType: 'video/mp4', headers: {'accept-ranges': 'bytes', 'content-range': range}, body: clip.subarray(start)});
+  });
+};
+test('a request page runs each browser command from a button', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Lamp 7');
+  await page.evaluate(() => {
+    window.calls = [];
+    const record = (target, name, answer) => Object.defineProperty(target, name, {configurable: true, value(...args) {
+      window.calls.push([name, this?.id || '', ...args]);
+      return answer;
+    }});
+    record(Navigator.prototype, 'share', Promise.resolve());
+    record(Navigator.prototype, 'vibrate', true);
+    record(Clipboard.prototype, 'writeText', Promise.resolve());
+    record(HTMLInputElement.prototype, 'showPicker');
+    let picture = null;
+    Object.defineProperty(Document.prototype, 'pictureInPictureEnabled', {value: true});
+    Object.defineProperty(Document.prototype, 'pictureInPictureElement', {get: () => picture});
+    HTMLVideoElement.prototype.requestPictureInPicture = async function () { picture = this; };
+    Document.prototype.exitPictureInPicture = async () => { picture = null; };
+    record(AudioBufferSourceNode.prototype, 'start');
+  });
+  const press = name => page.getByRole('button', {name, exact: true}).click();
+  const calls = async (name, ...args) => {
+    await page.waitForFunction(name => window.calls.some(call => call[0] === name), name);
+    const seen = await page.evaluate(() => window.calls.splice(0));
+    assert.deepEqual(seen, [[name, ...args]]);
+  };
+  const holds = (check, arg) => page.waitForFunction(check, arg, {timeout: 5000});
+  const opens = async name => {
+    const [tab] = await Promise.all([page.context().waitForEvent('page'), press(name)]);
+    await tab.waitForLoadState();
+    const shown = [new URL(tab.url()).href, await tab.evaluate(() => document.body.innerText)];
+    await tab.close();
+    return shown;
+  };
+  assert.deepEqual(await opens('openURL'), [help, 'Help']);
+  assert.match((await opens('showFile')).join(' '), /^blob:.* Lamp 7$/);
+  assert.equal((await opens('openWindow'))[0], site.origin + '/');
+  await press('share');
+  await calls('share', '', {title: 'Lamp', url: site.origin + '/products/7'});
+  await press('copyText');
+  await calls('writeText', '', 'Lamp 7');
+  await press('haptic');
+  await calls('vibrate', '', 5);
+  await press('showPicker');
+  await calls('showPicker', 'day');
+  await press('saveFile');
+  await holds(() => window.saved?.join() === 'app:/data/lamp.txt,Lamp.txt');
+  await press('playSound');
+  await holds(() => window.calls.some(([name]) => name === 'start'));
+
+  await press('setScheme');
+  await holds(() => getComputedStyle(document.documentElement).colorScheme === 'dark');
+  await press('setLocale');
+  await reads('greeting', 'Hallo');
+  await press('setRootFontSize');
+  await holds(() => getComputedStyle(document.documentElement).fontSize === '20px');
+
+  const range = (...want) => holds(want => {
+    const field = document.getElementById('line');
+    return [field.value, field.selectionStart, field.selectionEnd].join() === want.join();
+  }, want);
+  await press('focus');
+  await holds(() => document.activeElement.id === 'line');
+  // A pointer would move the focus and the selection itself.
+  const activate = name => page.getByRole('button', {name, exact: true}).evaluate(button => button.click());
+  await activate('blur');
+  await holds(() => document.activeElement === document.body);
+  await page.evaluate(() => getSelection().selectAllChildren(document.querySelector('h1')));
+  await activate('removeAllRanges');
+  await holds(() => getSelection().rangeCount === 0);
+  await press('selectText');
+  await range('one two', 0, 7);
+  await press('setSelectionRange');
+  await range('one two', 1, 3);
+  await press('setRangeText');
+  await holds(() => document.getElementById('line').value === '1 two');
+  await page.getByLabel('Note').selectText();
+  await press('format');
+  await holds(() => document.getElementById('note').value === '**one two**');
+
+  const shown = (id, state, want) => holds(([id, state, want]) => document.getElementById(id).matches(state) === want, [id, state, want]);
+  await press('showPopover');
+  await shown('tip', ':popover-open', true);
+  await press('hidePopover');
+  await shown('tip', ':popover-open', false);
+  await press('togglePopover');
+  await shown('tip', ':popover-open', true);
+  await press('togglePopover');
+  await shown('tip', ':popover-open', false);
+  await press('showModal');
+  await shown('sheet', ':modal', true);
+  await press('close');
+  await shown('sheet', ':modal', false);
+
+  await press('requestFullscreen');
+  await holds(() => document.fullscreenElement?.id === 'panel');
+  await activate('exitFullscreen');
+  await holds(() => !document.fullscreenElement);
+
+  await press('fastSeek');
+  await holds(() => document.getElementById('clip').currentTime === 3);
+  await press('requestPictureInPicture');
+  await holds(() => document.pictureInPictureElement?.id === 'clip');
+  await press('exitPictureInPicture');
+  await holds(() => !document.pictureInPictureElement);
+
+  await press('motion');
+  await reads('presses', '1');
+  await page.getByRole('button', {name: 'stopPropagation'}).click({button: 'right'});
+  await page.getByRole('link', {name: 'preventDefault'}).click();
+  await reads('presses', '1');
+  assert.equal(new URL(page.url()).pathname, '/products/7');
+  assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
+  assert.deepEqual(asked, []);
+
+  await press('openURL here');
+  await page.waitForURL(help);
+}, {session: 'commands', setup: outside}), 60000);
+
+test('buttons of a request page without state share, open a link and refresh', () => visit(async (page, reads) => {
+  await page.evaluate(() => {
+    Navigator.prototype.share = async data => { window.shared = data; };
+  });
+  const press = name => page.getByRole('button', {name}).click();
+  await press('Share');
+  await page.waitForFunction(() => window.shared);
+  assert.deepEqual(await page.evaluate(() => window.shared), {title: 'Lamp 7', url: site.origin + '/products/7'});
+  const [tab] = await Promise.all([page.context().waitForEvent('page'), press('Help')]);
+  await tab.waitForURL(help);
+  await tab.close();
+  assert.deepEqual(asked, []);
+  name = 'Lamp 8';
+  await press('Refresh');
+  await reads('name', 'Lamp 8');
+  assert.deepEqual(asked, ['/api/product/7']);
+  assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
+}, {session: 'stateless', setup: outside}), 30000);
+
+test('scripts in files keep the rows that an answer added', () => visit(async (page, reads) => {
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  for (const id of ['more-1', 'more-2']) await reads(id, id.slice(-1));
+  assert.ok(await page.evaluate(() => window.row.isConnected), 'the page keeps its rows');
+  assert.equal(await page.locator('[data-testid^="more-"]').count(), 2);
+  assert.deepEqual(asked, []);
+}, {session: 'split-list', setup: context => context.addInitScript(() => new MutationObserver((_, observer) => {
+  window.row = document.querySelector('[data-testid="more-1"]');
+  if (window.row) observer.disconnect();
+}).observe(document, {childList: true, subtree: true}))}), 30000);
+
+test('a canvas draws the answer of the document and then the state of the page', () => visit(async (page, reads) => {
+  const red = x => page.waitForFunction(x => {
+    const canvas = document.querySelector('canvas canvas, [aria-label="Price"] canvas, canvas[aria-label="Price"]');
+    const pixel = at => [...canvas.getContext('2d').getImageData(at * canvas.width / 120, canvas.height / 2, 1, 1).data].join();
+    return canvas?.width && pixel(x - 5) === '255,0,0,255' && pixel(x + 5) === '0,0,0,0';
+  }, x, {timeout: 5000});
+  await red(40);
+  assert.equal(await page.evaluate(() => window.first.text), 'Lamp 7');
+  await page.locator('[data-testid="widen"]').click();
+  await red(100);
+  assert.ok(await page.evaluate(() => window.first.heading.isConnected), 'the page keeps its nodes');
+  assert.deepEqual(asked, []);
+}, {session: 'drawing'}), 30000);
 
 test('a guard, a keyed family and `current` start from the answers', () => visit(async (page, reads) => {
   await opens(page, reads);
@@ -382,6 +692,19 @@ test('a page keeps the answer of its host, and only a refresh or another visit c
   await reads('title', 'Browser 7');
 }, details), 30000);
 
+test('Back restores the reader’s place over the offset from the public answer', () => visit(async (page, reads) => {
+  await reads('title', 'Host 7');
+  assert.ok(await kept(page));
+  assert.equal(await page.evaluate(() => scrollY), 120);
+  assert.equal(await page.evaluate(() => window.openingLeft), 24);
+  await page.evaluate(() => scrollTo(0, 640));
+  await page.goto(site.origin + '/');
+  await page.goBack();
+  await reads('title', 'Host 7');
+  await page.waitForFunction(() => scrollY === 640, null, {timeout: 5000});
+  assert.ok(await kept(page));
+}, details), 30000);
+
 test('a wrong hash in the published policy blocks a script and fails the visit', async () => {
   const file = join(work, 'public-policies.json'), original = readFileSync(file, 'utf8');
   const policies = JSON.parse(original), route = 'routes/1.html';
@@ -545,3 +868,88 @@ test('the seed "a view mounted anew" is refused', () => visit(async (page, reads
 
 test('the seed "a read that does not find its answer" calls app.ts', () => visit((_, reads) => reads('title', 'Browser 7'),
   {...details, seed: text => text.replace(String.raw`"[\"7\"]":`, String.raw`"[\"8\"]":`)}), 30000);
+
+for (const session of ['words', 'shell-words', 'linked-words']) {
+  test(session + ' keeps the request language until the reader chooses another', () => visit(async (page, reads) => {
+    const languages = () => asked.filter(path => path.startsWith('/exact-texts/')).map(path => path.split('/')[2].split('.')[0]);
+    assert.deepEqual(await page.evaluate(() => window.labels), ['Deutscher Text']);
+    assert.ok(await page.getByTestId('label').isVisible());
+    assert.equal(await page.locator('html').getAttribute('lang'), 'de');
+    assert.deepEqual([...new Set(languages())], ['de']);
+    assert.deepEqual(asked.filter(path => !path.startsWith('/exact-texts/')), []);
+    const press = name => page.getByRole('button', {name}).click();
+    await press('English');
+    await reads('label', 'English label');
+    const loaded = [...languages()];
+    assert.deepEqual([...new Set(loaded)], ['de', 'en']);
+    await press('Deutsch');
+    await reads('label', 'Deutscher Text');
+    assert.deepEqual(languages(), loaded);
+  }, {session}), 30000);
+}
+
+test('an opening page keeps the answered text if the language file has changed', () => visit(async page => {
+  assert.deepEqual(await page.evaluate(() => window.labels), ['Deutscher Text']);
+  assert.equal(await page.getByTestId('label').isVisible(), true);
+  assert.deepEqual(asked, ['/exact-texts/de.json']);
+}, {session: 'words', seed: text => {
+  if (!text.startsWith('{') || !text.includes('Deutscher Text')) return text;
+  return JSON.stringify({label: 'Later edition'});
+}}), 30000);
+
+test('an older request page refuses a language file from another build', () => visit(async (page, reads) => {
+  const failed = page.waitForEvent('console', message => message.text().includes('Exact texts did not load'));
+  await page.getByRole('button', {name: 'English'}).click();
+  await failed;
+  await reads('label', 'Deutscher Text');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'de');
+}, {session: 'words', seed: text => {
+  if (!text.startsWith('{') || !text.includes('English label')) return text;
+  return JSON.stringify({...JSON.parse(text), ['\x1fplan']: 'other'});
+}}), 30000);
+
+for (const session of ['words', 'shell-words', 'linked-words']) {
+  test(session + ' shows the path-only answer when its language file is gone', () => visit(async page => {
+    assert.deepEqual(await page.evaluate(() => window.labels), ['English label']);
+    assert.ok(await page.getByTestId('label').isVisible());
+    assert.equal(asked.length, 1);
+    const retries = await page.evaluate(async () => {
+      const urls = [];
+      window.fetch = url => { urls.push(url); return new Promise(() => {}); };
+      dispatchEvent(new Event('online'));
+      await Promise.resolve();
+      return urls;
+    });
+    assert.deepEqual(retries, []);
+  }, {session, page: 'bare', seed: text => text.startsWith('{') ? null : text}), 30000);
+}
+
+test('a path-only answer stays visible on a language version mismatch', () => visit(async page => {
+  assert.deepEqual(await page.evaluate(() => window.labels), ['English label']);
+  assert.ok(await page.getByTestId('label').isVisible());
+  assert.deepEqual(asked, ['/exact-texts/en.json']);
+}, {session: 'words', page: 'bare', seed: text => text.startsWith('{') ? '{}' : text}), 30000);
+
+for (const session of ['words', 'shell-words', 'linked-words']) {
+  for (const tag of ['en', 'de']) {
+    test(session + ' shows a path-only answer during a language fetch only if it matches ' + tag, () => visit(async page => {
+      await page.waitForFunction(() => window.waiting);
+      assert.equal(await page.getByTestId('label').isVisible(), tag === 'en');
+    }, {session, page: 'bare', setup: context => context.addInitScript(tag => {
+      Object.defineProperty(navigator, 'languages', {value: [tag]});
+      const fetch = window.fetch;
+      window.fetch = (...args) => {
+        if (!String(args[0]).startsWith('/exact-texts/')) return fetch(...args);
+        window.waiting = true;
+        return new Promise(() => {});
+      };
+    }, tag)}), 30000);
+  }
+}
+
+test('a linked home page adopts the browser language', () => visit(async page => {
+  assert.equal(await page.locator('html').getAttribute('lang'), 'de');
+  assert.equal(await page.getByTestId('label').innerText(), 'Deutscher Text');
+}, {session: 'linked-words', address: '/', setup: context => context.addInitScript(() => {
+  Object.defineProperty(navigator, 'languages', {value: ['de']});
+})}), 30000);

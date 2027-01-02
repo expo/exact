@@ -1,5 +1,32 @@
 use super::*;
 
+/// A press of the middle button, aimed at the frame on which it went down.
+#[cfg(all(feature = "app-windows", any(windows, test)))]
+#[derive(Default)]
+pub(crate) struct Middle(std::cell::Cell<Option<Message>>);
+
+#[cfg(all(feature = "app-windows", any(windows, test)))]
+impl Middle {
+    pub fn down(&self, targets: &Targets, at: (i32, i32)) {
+        if targets.apart {
+            self.0.set(Some(targets.capture(Input::Middle(at, at))));
+        }
+    }
+
+    /// The click that ends at this point. None if its press was not here or was cancelled.
+    pub fn up(&self, at: (i32, i32)) -> Option<Message> {
+        let mut click = self.0.take()?;
+        if let Input::Middle(_, up) = &mut click.input {
+            *up = at;
+        }
+        Some(click)
+    }
+
+    pub fn cancel(&self) {
+        self.0.take();
+    }
+}
+
 impl Viewport {
     pub(super) fn accept_for<C: Sources>(&self, message: &Message) -> Option<Input> {
         let input = self.accept(message)?;
@@ -59,10 +86,14 @@ impl Viewport {
             #[cfg(feature = "pointers")]
             Input::MouseUp(x, y, held) if message.version == 0 || stale => Input::Lift(x, y, held),
             #[cfg(feature = "pointers")]
-            Input::MouseDown(..) if message.version == 0 || stale => Input::Cancel,
+            Input::MouseDown(..) | Input::FieldDown(..) if message.version == 0 || stale => {
+                Input::Cancel
+            }
             // An element can hold the pointer, and neither message ends that.
             #[cfg(feature = "pointers")]
             Input::Wheel(..) | Input::Context(..) if message.version == 0 || stale => Input::Tick,
+            #[cfg(feature = "app-windows")]
+            Input::Middle(..) if message.version == 0 || stale => Input::Tick,
             Input::Down(..)
             | Input::Up(..)
             | Input::MouseUp(..)
@@ -138,6 +169,8 @@ impl Targets {
             request: None,
             #[cfg(feature = "pointers")]
             speed: [0.; 2],
+            #[cfg(feature = "forms")]
+            code: 0,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
             #[cfg(feature = "motion")]
@@ -151,6 +184,96 @@ impl Message {
     /// Give a release the speed of the pointer, in layout pixels a second.
     pub fn with_speed(self, speed: [f32; 2]) -> Self {
         Self { speed, ..self }
+    }
+}
+
+/// The physical key of a key message: its scan code with the bit of an extended key. Num Lock and
+/// Shift change the virtual key of a keypad key while it is down. A program that sends keys can
+/// leave out the scan code, and then the virtual key stands for it.
+#[cfg(feature = "forms")]
+pub fn key_code(key: usize, l: isize) -> u16 {
+    match (l >> 16 & 0xff) as u16 {
+        0 => key as u16 | 0x200,
+        scan => scan | (l >> 24 & 1) as u16 * 0x100,
+    }
+}
+
+/// The name of a modifier key that is pressed alone, and the modifiers as the page reads them.
+///
+/// Windows sends AltGr as Control and then the right Alt, and its Control comes up first. Its
+/// characters come without either, so while the right Alt is down (`right_alt`) the page reads no
+/// modifier key with them. `graph` answers whether the keyboard's layout has an AltGr. Without one,
+/// the key is an Alt beside a held Control.
+#[cfg(feature = "forms")]
+pub fn modifier_key(
+    key: usize,
+    l: isize,
+    held: Held,
+    right_alt: bool,
+    graph: impl FnOnce() -> bool,
+) -> Option<(&'static str, Held)> {
+    let name = match key {
+        0x10 => "Shift",
+        0x11 => "Control",
+        0x12 => "Alt",
+        0x5b | 0x5c => "Meta",
+        _ => return None,
+    };
+    let right = key == 0x12 && l >> 24 & 1 != 0;
+    let control = held.control || key == 0x11;
+    if !((right || right_alt) && control && graph()) {
+        return Some((name, held));
+    }
+    let held = Held {
+        control: false,
+        alt: false,
+        ..held
+    };
+    Some((if right { "AltGraph" } else { name }, held))
+}
+
+/// The keys that the window wakes the app for.
+#[cfg(all(windows, feature = "forms"))]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Keys {
+    /// The app has an action for a key, so it hears a modifier alone.
+    modifiers: bool,
+    /// The app has a `keyup` action.
+    pub releases: bool,
+}
+
+#[cfg(all(windows, feature = "forms"))]
+impl Keys {
+    pub fn of(plan: &Plan) -> Self {
+        use exact_plan::EventKind::{Key, Keycapture, Keyup};
+        let has = |events: &[_]| plan.handlers.iter().any(|h| events.contains(&h.event));
+        Self {
+            modifiers: has(&[Key, Keycapture, Keyup]),
+            releases: has(&[Keyup]),
+        }
+    }
+}
+
+#[cfg(all(windows, feature = "forms"))]
+impl Targets {
+    /// [`modifier_key`] in an app that listens for keys. No other app is woken for one.
+    pub(crate) fn modifier(
+        &self,
+        key: usize,
+        l: isize,
+        held: Held,
+    ) -> Option<(&'static str, Held)> {
+        let heard = self.keys.modifiers;
+        let (right_alt, graph) = (crate::win32::keys::right_alt, crate::win32::keys::has_graph);
+        heard.then(|| modifier_key(key, l, held, right_alt(), graph))?
+    }
+}
+
+#[cfg(feature = "forms")]
+impl Message {
+    /// Say which physical key was pressed, so that its release finds the element that heard it.
+    pub fn with_key(self, code: u16) -> Self {
+        Self { code, ..self }
     }
 }
 
@@ -260,4 +383,58 @@ pub(super) fn admit_drag<C: Sources>(plan: &Plan, writer: bool) -> Result<(), St
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "app-windows"))]
+mod middle_tests {
+    use super::*;
+
+    fn page(target: &str) -> Display {
+        let page = format!(
+            r#"routes nav:
+  home "/" Home
+component App:
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    column:
+      link "Home" href=path("home"){target}
+"#
+        );
+        let program = Program::admit(contract::compile(&page).unwrap(), "/").unwrap();
+        let targets = Targets::for_program::<()>(&program);
+        Display::start(&program, (), (100, 100), 96, targets, || {}).unwrap()
+    }
+
+    #[test]
+    fn a_middle_click_belongs_to_the_frame_of_its_press() {
+        let mut page = page(" target=\"_blank\"");
+        page.dispatch(Input::Expose, |frame, _| Ok(frame)).unwrap();
+        let (targets, middle) = (page.targets(), Middle::default());
+        let mut click = |moved: bool| {
+            middle.down(&targets, (5, 5));
+            page.view.publish(true, moved, true);
+            page.view.accept(&middle.up((6, 5)).unwrap())
+        };
+        assert!(matches!(click(false), Some(Input::Middle((5, 5), (6, 5)))));
+        // The link that went under the pointer after the press is not the one that the person meant.
+        assert!(matches!(click(true), Some(Input::Tick)));
+    }
+
+    #[test]
+    fn a_cancelled_middle_press_is_no_click() {
+        let (targets, middle) = (page(" window=\"new\"").targets(), Middle::default());
+        middle.down(&targets, (5, 5));
+        middle.cancel();
+        assert!(middle.up((5, 5)).is_none());
+    }
+
+    #[test]
+    fn an_app_with_one_window_takes_no_middle_press() {
+        let (targets, middle) = (page("").targets(), Middle::default());
+        middle.down(&targets, (5, 5));
+        assert!(middle.up((5, 5)).is_none());
+    }
 }

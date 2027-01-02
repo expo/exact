@@ -72,6 +72,8 @@ pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection
 
 pub const OPEN_REPAIR: &str = "This Linux window cannot run `openURL`. Where it takes links, put the address in `href`, which opens in the browser.";
 
+pub const OPEN_REPLY_REPAIR: &str = "Linux cannot report the result of `openURL(url, id)`. Use `openURL(url)` to open the address without a reply.";
+
 /// Ends the protocol of a presenter that runs `openURL`.
 pub const LINKS: &str = "+links";
 
@@ -132,6 +134,11 @@ pub const TRANSFERS_REPAIR: &str = "This presenter was built without drag and dr
 pub const POPOVERS: &str = "+popovers";
 
 pub const POPOVERS_REPAIR: &str = "This presenter was built without `showPopover`, `hidePopover`, `togglePopover`, `toggle` and a `popovertargetaction` other than `\"hide\"`. Install it again with the `popover-commands` Cargo feature.";
+
+/// Ends the protocol of a presenter whose windows share a collection.
+pub const COLLECTION_WINDOWS: &str = "+windows";
+
+pub const COLLECTION_WINDOWS_REPAIR: &str = "This presenter was built without support for multiple windows over a collection. Install it again with the `collection-windows` Cargo feature.";
 
 /// Ends the protocol of a presenter that links the pane of an `aside`.
 pub const SIDEBAR: &str = "+sidebar";
@@ -251,6 +258,7 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
         "command.openURL" => Some(OPEN_REPAIR),
+        "command.openURL.reply" => Some(OPEN_REPLY_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         super::videos::CONTROLS => Some(super::videos::CONTROLS_REPAIR),
         _ => None,
@@ -259,12 +267,6 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
         advice.push_str(hint.trim_end_matches('.'));
     }
     format!("{advice}.")
-}
-
-#[derive(Default)]
-pub(super) struct Commands {
-    pub editor: bool,
-    pub open_window: bool,
 }
 
 pub(super) fn shows_picker(plan: &Plan) -> bool {
@@ -279,17 +281,12 @@ pub(super) fn editor_answers(plan: &Plan) -> bool {
         })
 }
 
-pub(super) fn commands(plan: &Plan) -> Commands {
-    let mut found = Commands {
-        editor: exact_core_plan::uses_range_frame(plan),
-        ..Default::default()
-    };
-    exact_core_plan::any_command(plan, |name, _| {
-        found.editor |= exact_core_plan::text_method(name).is_some();
-        found.open_window |= name == "openWindow";
-        found.editor && found.open_window
-    });
-    found
+/// Whether an action commands an editor of the window.
+pub(super) fn editor_commands(plan: &Plan) -> bool {
+    exact_core_plan::uses_range_frame(plan)
+        || exact_core_plan::any_command(plan, |name, _| {
+            exact_core_plan::text_method(name).is_some()
+        })
 }
 
 pub(super) fn check_geometry(plan: &Plan) -> Result<(), String> {
@@ -311,12 +308,12 @@ pub(super) fn list_geometry(plan: &Plan) -> bool {
         })
 }
 
-/// Whether the window itself supplies each source. A surface's record is one of them where
-/// `surfaces` draw its canvases.
+/// Whether the window itself supplies each source, with those of its canvases where `surfaces` draw
+/// them.
 pub(super) fn viewport_only(plan: &Plan, surfaces: bool) -> bool {
     let mut names = plan.sources.iter().map(|s| plan.str(s.name));
     plan.fetches.is_empty()
-        && names.all(|name| name == "exactViewport" || name == "exactSurface" && surfaces)
+        && names.all(|name| name == "exactViewport" || surfaces && super::surfaces::answers(name))
 }
 
 pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
@@ -325,7 +322,7 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if provider.collection() && super::origin::field_actions(plan) {
         protocol.push_str("-fields");
     }
-    if provider != Provider::Plain && commands(plan).editor {
+    if provider != Provider::Plain && editor_commands(plan) {
         protocol.push_str("-editor");
     }
     if editor_answers(plan) {
@@ -336,6 +333,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if opens_browser(plan) {
         protocol.push_str("-links");
+    }
+    if links_windows(plan) {
+        protocol.push_str("-windows");
     }
     if super::remote::asks_by_post(plan) {
         protocol.push_str("-posts");
@@ -387,6 +387,10 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     {
         protocol.push_str("-automatic");
     }
+    // An older presenter would open one window, with the declared values.
+    if plan.has_restoration_state() {
+        protocol.push_str("-returns");
+    }
     protocol
 }
 
@@ -417,9 +421,48 @@ pub(super) fn window_commands(plan: &Plan) -> bool {
         || sources.any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry"))
 }
 
-/// Whether an action opens another window.
+/// Whether an action or a link opens another window.
 pub fn opens_windows(plan: &Plan) -> bool {
-    commands(plan).open_window
+    exact_core_link::plan_opens_windows(plan, &["https://"])
+}
+
+/// Whether a link opens another window.
+pub fn links_windows(plan: &Plan) -> bool {
+    exact_core_link::plan_links_windows(plan, &["https://"])
+}
+
+/// Whether several windows of the app share its collection. Only the presenter of such an app
+/// links the code for it.
+pub fn shares_collection(app: &App, plan: &Plan) -> bool {
+    let provider = app.provider(plan);
+    #[cfg(feature = "providers")]
+    let linked =
+        matches!(&app.payload, Some(Payload::Providers(data)) if data.collection.is_some());
+    #[cfg(not(feature = "providers"))]
+    let linked = false;
+    (linked || provider.collection()) && opens_windows(plan)
+}
+
+/// Refuse an app with a collection or an account that opens windows and cannot have several.
+pub(super) fn opens_beside_records(app: &App, plan: &Plan) -> Result<(), String> {
+    #[cfg(feature = "account")]
+    let signs_in = matches!(app.payload, Some(Payload::Account(_)));
+    #[cfg(not(feature = "account"))]
+    let signs_in = {
+        let _ = app;
+        false
+    };
+    let one = match signs_in {
+        true => "an account",
+        false if plan.route_guards.is_empty() => {
+            return match cfg!(feature = "collection-windows") {
+                true => Ok(()),
+                false => Err(COLLECTION_WINDOWS_REPAIR.into()),
+            }
+        }
+        false => "a collection and a route guard",
+    };
+    Err(format!("An app with {one} has one window on Linux, because a sign-out reaches only the window that asks for it. Remove `openWindow` and the `window` and `target` attributes on links to its pages from its Linux entry."))
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.
@@ -485,8 +528,17 @@ pub fn field_groups(plan: &Plan) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionWindow {
     Commands,
+    /// The window of translations, a clock or embedded facts.
+    #[cfg(feature = "wall-clock")]
+    Timed,
     /// A device-local collection, whose boxes move without a gesture.
     Origin,
+    #[cfg(feature = "script")]
+    OriginScript,
+    #[cfg(feature = "script")]
+    OriginScriptHttp,
+    #[cfg(feature = "data-actor")]
+    OriginScriptActor,
     /// As `Origin`, for an app that signs its person in.
     #[cfg(feature = "account")]
     Account,
@@ -511,10 +563,34 @@ impl MotionWindow {
                 "commands-motion-v4",
                 "exact-linux-commands-motion",
             ),
+            #[cfg(feature = "wall-clock")]
+            Self::Timed => (
+                Provider::TimedCommands,
+                "timed-commands-motion-v1",
+                "exact-linux-timed-commands-motion",
+            ),
             Self::Origin => (
                 Provider::OriginCommands,
                 "origin-motion-v1",
                 "exact-linux-origin-motion",
+            ),
+            #[cfg(feature = "script")]
+            Self::OriginScript => (
+                Provider::OriginScript,
+                "origin-script-motion-v1",
+                "exact-linux-origin-script-motion",
+            ),
+            #[cfg(feature = "script")]
+            Self::OriginScriptHttp => (
+                Provider::OriginScriptHttp,
+                "origin-script-http-motion-v1",
+                "exact-linux-origin-script-http-motion",
+            ),
+            #[cfg(feature = "data-actor")]
+            Self::OriginScriptActor => (
+                Provider::OriginScriptActor,
+                "origin-script-actor-motion-v1",
+                "exact-linux-origin-script-actor-motion",
             ),
             #[cfg(feature = "account")]
             Self::Account => (
@@ -564,6 +640,7 @@ impl MotionWindow {
         }
     }
 
+    /// The presenter of this window, with a player if `motion`.
     pub fn presenter(self, motion: bool) -> Provider {
         if motion {
             Provider::MotionWindow(self)
@@ -662,18 +739,17 @@ impl Provider {
         if self == Self::Providers {
             return true;
         }
-        matches!(self, Self::ScriptActor | Self::OriginScriptActor)
+        matches!(self.still(), Self::ScriptActor | Self::OriginScriptActor)
             || self.base() == Self::Documents
     }
 
     /// Whether the presenter links an outbound HTTP client for app code or `app.ts`.
     #[cfg(any(feature = "script", feature = "app-code"))]
     pub fn app_http(self) -> bool {
-        match self {
+        match self.still() {
             #[cfg(feature = "script")]
             Self::ScriptHttp
             | Self::OriginScriptHttp
-            | Self::MotionWindow(MotionWindow::ScriptHttp)
             | Self::DataTransfer(DataWindow::ScriptHttp) => true,
             #[cfg(feature = "data-actor")]
             Self::ScriptActor | Self::OriginScriptActor => true,
@@ -716,6 +792,14 @@ impl Provider {
                     | Self::Sends
                     | Self::SendsCommands
             ),
+        }
+    }
+
+    /// The same window without a player.
+    pub fn still(self) -> Self {
+        match self {
+            Self::MotionWindow(window) => window.identity().0,
+            provider => provider,
         }
     }
 
@@ -823,7 +907,7 @@ impl Provider {
     /// Whether this presenter puts status items in a panel. Each such presenter also opens
     /// context menus.
     pub fn status_items(self) -> bool {
-        match self {
+        match self.still() {
             #[cfg(feature = "providers")]
             Self::Providers => return true,
             #[cfg(feature = "wall-clock")]
@@ -852,7 +936,7 @@ impl Provider {
         match self.base() {
             Self::Commands => true,
             #[cfg(feature = "wall-clock")]
-            _ if self == Self::TimedCommands => true,
+            _ if self.still() == Self::TimedCommands => true,
             #[cfg(feature = "query-clock")]
             _ if self == Self::QueryCommands => true,
             #[cfg(feature = "script")]
@@ -1045,16 +1129,6 @@ impl Provider {
 }
 
 impl App {
-    /// Whether the app needs the player. No program that the app builds for itself has one.
-    #[cfg(feature = "account")]
-    fn account_moves(&self, plan: &Plan) -> bool {
-        #[cfg(feature = "app-code")]
-        if self.app_code.is_some() {
-            return false;
-        }
-        super::motion::used(plan)
-    }
-
     pub fn provider(&self, plan: &Plan) -> Provider {
         if self.regions.is_some() {
             return Provider::Regions;
@@ -1077,7 +1151,10 @@ impl App {
             Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
             #[cfg(feature = "wall-clock")]
             Some(Payload::Facts(_)) => {
-                return if needs_commands(plan, &self.uses(plan))
+                let uses = self.uses(plan);
+                return if uses.motion {
+                    MotionWindow::Timed.presenter(true)
+                } else if needs_commands(plan, &uses)
                     || pointed_menus(plan)
                     || self.workspace.is_some()
                 {
@@ -1121,14 +1198,16 @@ impl App {
             }
             #[cfg(feature = "script")]
             Some(Payload::DeviceScript(_, module)) => {
-                #[cfg(feature = "data-actor")]
-                if !self.data_actor.is_empty() {
-                    return Provider::OriginScriptActor;
-                }
-                return match super::script::sends(module) {
-                    true => Provider::OriginScriptHttp,
-                    false => Provider::OriginScript,
+                let sends = super::script::sends(module);
+                #[cfg(feature = "app-code")]
+                let sends = sends || self.app_code.as_ref().is_some_and(|code| code.http);
+                let window = match sends {
+                    #[cfg(feature = "data-actor")]
+                    _ if !self.data_actor.is_empty() => MotionWindow::OriginScriptActor,
+                    true => MotionWindow::OriginScriptHttp,
+                    false => MotionWindow::OriginScript,
                 };
+                return window.presenter(super::motion::used(plan));
             }
             Some(Payload::Device(_)) if super::motion::used(plan) => {
                 return MotionWindow::Origin.presenter(true)
@@ -1136,10 +1215,10 @@ impl App {
             Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
             Some(Payload::Account(a)) if a.module.is_some() => {
-                return MotionWindow::AccountScript.presenter(self.account_moves(plan))
+                return MotionWindow::AccountScript.presenter(super::motion::used(plan))
             }
             #[cfg(feature = "account")]
-            Some(Payload::Account(_)) if self.account_moves(plan) => {
+            Some(Payload::Account(_)) if super::motion::used(plan) => {
                 return MotionWindow::Account.presenter(true)
             }
             #[cfg(feature = "account")]
@@ -1175,7 +1254,7 @@ impl App {
                 exact_plan::FRAMES => window = true,
                 "exactGeometry" if list_geometry(plan) => window = true,
                 "exactPage" => {}
-                "exactSurface" if self.surfaces.is_some() => {}
+                name if self.surfaces.is_some() && super::surfaces::answers(name) => {}
                 _ => self_contained = false,
             }
         }
@@ -1265,6 +1344,26 @@ fn a_command_that_opens_a_picker_selects_the_window_that_runs_it() {
     let [(runs, protocol), (without, plain)] = windows;
     assert!(runs && protocol.contains("-picker"), "{protocol}");
     assert!(!without && !plain.contains("-picker"), "{plain}");
+}
+
+#[test]
+fn a_restored_state_needs_an_app_id_and_a_presenter_that_reopens_windows() {
+    let root = tempfile::tempdir().unwrap();
+    let [restored, plain] = [" restore", ""].map(|mark| {
+        let source = format!(
+            "component App:\n  state count = 0{mark}\n  action add:\n    count = count + 1\n  view:\n    button \"Add\" press=add\n"
+        );
+        contract::compile(&source).unwrap()
+    });
+    let describe = |plan| crate::describe(root.path(), plan, false);
+    assert!(describe(&plain).is_ok());
+    let refused = describe(&restored).err().unwrap().to_string();
+    assert!(refused.contains("set app.id"), "{refused}");
+
+    let manifest = r#"{"app":{"id":"org.example.count","name":"Count"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let protocol = |plan| package_protocol(&describe(plan).unwrap(), plan);
+    assert_eq!(protocol(&restored), protocol(&plain) + "-returns");
 }
 
 #[test]

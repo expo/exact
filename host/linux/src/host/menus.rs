@@ -1,4 +1,6 @@
 //! Open menus and hints, and how a menu or a dialog closes.
+#[cfg(feature = "status-item")]
+use super::focus::Mount;
 #[cfg(feature = "popover-actions")]
 use super::popovers::{Page, Step};
 use super::*;
@@ -19,10 +21,40 @@ macro_rules! popover_page {
     };
 }
 
+/// The part of its source beside which an action opens a popover.
+#[cfg(feature = "popover-actions")]
+enum Part<'a> {
+    /// The fields of a `DOMRect`.
+    Area(&'a [Value]),
+    /// UTF-16 offsets into the text of a field.
+    #[cfg(feature = "field-ranges")]
+    Range([f64; 2]),
+}
+
+/// The rectangle of a `DOMRect` that has a place and a size.
+#[cfg(feature = "popover-actions")]
+fn record_area(fields: &[Value]) -> Option<[f32; 4]> {
+    let mut area = [0.; 4];
+    for (side, value) in area.iter_mut().zip(fields) {
+        *side = value.as_number()? as f32;
+    }
+    let [_, _, w, h] = area;
+    (w > 0. && h > 0. && area.iter().all(|side| side.is_finite())).then_some(area)
+}
+
 /// What `root` is as a panel. A GTK window without context menus admits none.
 fn panel(companion: &TerminalCompanion, root: u32) -> Option<&Panel> {
     let none = cfg!(all(feature = "desktop", not(feature = "context-menus")));
     (!none).then(|| companion.panel(root)).flatten()
+}
+
+/// Where a press of the pointer began. Its release can close a panel.
+#[cfg(feature = "status-item")]
+pub(super) struct LightPress {
+    /// The automatic panel that the press began in, or on whose button.
+    panel: Option<Mount>,
+    /// What had the focus before the press.
+    focus: Option<Mount>,
 }
 
 /// A menu that a button of the page opened, for a window that shows it in a menu of the system.
@@ -133,8 +165,12 @@ impl<
     /// Run `showPopover`, `hidePopover` or `togglePopover`.
     #[cfg(feature = "popover-actions")]
     pub(super) fn run_popover_command(&mut self, name: &str, arguments: &[Value]) {
-        let (area, arguments) = match arguments {
-            [Value::Record(area), rest @ ..] => (Some(area), rest),
+        let (part, arguments) = match arguments {
+            [Value::Record(area), rest @ ..] => (Some(Part::Area(area)), rest),
+            #[cfg(feature = "field-ranges")]
+            [Value::Number(start), Value::Number(end), rest @ ..] => {
+                (Some(Part::Range([*start, *end])), rest)
+            }
             _ => (None, arguments),
         };
         // The same action can have opened the dialog that holds the popover. The dialog takes
@@ -142,21 +178,35 @@ impl<
         self.show_dialogs();
         #[cfg(feature = "dialogs")]
         self.follow_dialogs();
-        let page = self.popover_page();
-        let (root, source) = match page.read(name, arguments) {
+        let (root, source) = match self.popover_page().read(name, arguments) {
             Some(Step::Show(root, source)) => (root, source),
             Some(Step::Close(depth)) => return self.dismiss_menu(depth),
             None => return,
         };
-        let part = area.map(|area| self.area(source?, area));
+        let mut range = None;
+        let part = part.map(|part| {
+            let source = source?;
+            let area = match part {
+                Part::Area(area) => record_area(area)?,
+                #[cfg(feature = "field-ranges")]
+                Part::Range(offsets) => {
+                    let whole = |at: f64| (at as u32 as f64 == at).then_some(at as u32);
+                    let [start, end] = offsets.map(whole);
+                    let offsets = [start?, end?];
+                    range = Some(offsets);
+                    self.range_part(source, offsets)?
+                }
+            };
+            self.area(source, area)
+        });
         if part == Some(None) {
             return;
         }
-        let Some(mut binding) = page.binding(root, source) else {
+        let Some(mut binding) = self.popover_page().binding(root, source) else {
             return;
         };
         if let Some(command) = &mut binding.command {
-            command.part = part.flatten();
+            (command.part, command.range) = (part.flatten(), range);
         }
         let around = self.focused_panel();
         let manual = |id| panel(&self.companion, id).is_some_and(|p| p.manual);
@@ -176,17 +226,9 @@ impl<
         self.told.ran(at, &before, &page);
     }
 
-    /// The rectangle of a `DOMRect` if some of it shows in `source`, by the painter's rounding.
+    /// `part` if some of it shows in `source`, by the painter's rounding.
     #[cfg(feature = "popover-actions")]
-    fn area(&self, source: u32, area: &[Value]) -> Option<[f32; 4]> {
-        let mut part = [0.; 4];
-        for (side, value) in part.iter_mut().zip(area) {
-            *side = value.as_number()? as f32;
-        }
-        let [_, _, w, h] = part;
-        if !(w > 0. && h > 0. && part.iter().all(|side| side.is_finite())) {
-            return None;
-        }
+    fn area(&self, source: u32, part: [f32; 4]) -> Option<[f32; 4]> {
         let (mut x, mut y) = (0., 0.);
         #[cfg(feature = "custom-sidebar")]
         let (w, h) = self.page_size();
@@ -283,34 +325,79 @@ impl<
     }
 
     pub(super) fn last_automatic(&self) -> Option<usize> {
-        self.menus
-            .stack
-            .iter()
-            .rposition(|b| panel(&self.companion, b.root.node).is_none_or(|p| !p.manual))
+        (0..self.menus.stack.len()).rfind(|&depth| self.automatic(depth))
     }
 
-    /// A press outside keeps its own target. A button that toggles the panel does so on release.
+    fn automatic(&self, depth: usize) -> bool {
+        let root = self.menus.stack[depth].root.node;
+        panel(&self.companion, root).is_none_or(|p| !p.manual)
+    }
+
+    /// Note where a press begins. `before` had the focus until then.
     #[cfg(feature = "status-item")]
-    pub(super) fn dismiss_outside_panel(&mut self, x: f32, y: f32, before: Option<u32>) {
-        let Some(depth) = self.last_automatic() else {
-            return;
+    pub(super) fn begin_light_press(&mut self, x: f32, y: f32, before: Option<u32>) {
+        self.light_press = Some(Box::new(LightPress {
+            panel: self.pressed_panel(x, y),
+            focus: before.and_then(|node| self.mount(node)),
+        }));
+    }
+
+    /// Close the automatic panels that the whole press was outside of, and say whether any
+    /// closed. This is [light dismissal] as HTML has it, so a press from a panel to the page, or the
+    /// other way round, closes nothing, and a panel that the press itself opened closes.
+    ///
+    /// [light dismissal]: https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss
+    #[cfg(feature = "status-item")]
+    pub(super) fn end_light_press(&mut self, x: f32, y: f32) -> bool {
+        let Some(press) = self.light_press.take() else {
+            return false;
         };
-        let open = self.menus.stack[depth].clone();
-        let toggles = |node| self.toggles(&open, node);
-        if panel(&self.companion, open.root.node).is_none() || self.pressed.is_some_and(toggles) {
-            return;
+        let on = self.pressed_panel(x, y);
+        if on != press.panel {
+            return false;
         }
-        let inside = self.presented().is_some_and(|p| {
-            p.controls.iter().any(|c| {
-                c.covers(x.floor() as i32, y.floor() as i32) && self.menus.in_branch(depth, c.node)
-            })
-        });
-        if !inside {
-            self.dismiss_menu(depth);
-            if self.focus.is_none() {
-                self.return_panel_focus(before, &open);
-            }
+        let stack = &self.menus.stack;
+        // The system closes its own menus.
+        if stack
+            .iter()
+            .any(|b| panel(&self.companion, b.root.node).is_none())
+        {
+            return false;
         }
+        let leads = |depth| on.is_some_and(|(root, _)| self.menus.in_branch(depth, root));
+        let Some(depth) = (0..stack.len()).find(|&i| self.automatic(i) && !leads(i)) else {
+            return false;
+        };
+        let open = stack[depth].clone();
+        self.dismiss_menu(depth);
+        if self.focus.is_none() {
+            let live = (press.focus).filter(|&(node, _)| self.mount(node) == press.focus);
+            self.return_panel_focus(live.map(|(node, _)| node), &open);
+        }
+        true
+    }
+
+    /// The innermost automatic panel that holds this point, or the button there that toggles it.
+    #[cfg(feature = "status-item")]
+    fn pressed_panel(&self, x: f32, y: f32) -> Option<Mount> {
+        let stack = &self.menus.stack;
+        if stack.is_empty() {
+            return None;
+        }
+        let button = self.hit(x, y);
+        let named = button.and_then(|node| stack.iter().rposition(|b| self.toggles(b, node)));
+        let (x, y) = (x.floor() as i32, y.floor() as i32);
+        let holds = || {
+            let controls = self.presented()?.controls.iter().rev();
+            let mut roots = controls.filter(|c| c.covers(x, y));
+            roots.find_map(|c| stack.iter().position(|b| b.root.node == c.node))
+        };
+        let on = stack[named.max(holds())?].root.node;
+        // A manual panel counts as the automatic one that it opened from.
+        let depth =
+            (0..stack.len()).rfind(|&i| self.automatic(i) && self.menus.in_branch(i, on))?;
+        let root = stack[depth].root;
+        Some((root.node, root.generation))
     }
 
     /// Retire a panel when its anchor leaves view, even while the panel is display:none.
@@ -354,14 +441,25 @@ impl<
         (self.companion).names_popover(&self.snapshot, node, open, stack, covered)
     }
 
-    /// Whether a window drops the press on `node` that has closed the open menu, because it would
-    /// open the menu again. A button that only shows the menu does open it again.
+    /// For a button that opens the current system menu, whether a press leaves it open.
     #[cfg(feature = "status-item")]
-    pub fn reopens_menu(&self, node: u32) -> bool {
+    pub fn keeps_menu(&self, node: u32) -> Option<bool> {
         let popover = self.companion.node(node).and_then(|m| m.popover.as_ref());
-        let open = self.menus.stack.last();
-        !popover.is_some_and(|p| p.hide || p.show)
-            && open.is_some_and(|open| self.toggles(open, node))
+        let open = self.menus.stack.last()?;
+        if popover.is_some_and(|p| p.hide) || !self.toggles(open, node) {
+            return None;
+        }
+        Some(popover.is_some_and(|p| p.show))
+    }
+
+    /// A show button still runs its action while the system tracks the same menu.
+    #[cfg(feature = "status-item")]
+    pub fn press_menu_show(&mut self, serial: u64, button: u32) -> Result<(), String> {
+        if self.menus.serial == serial && self.keeps_menu(button) == Some(true) {
+            self.focus_by_press(button);
+            self.press(button)?;
+        }
+        Ok(())
     }
 
     /// The box beside which the open system menu asks to stand. An action can name one.

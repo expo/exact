@@ -58,11 +58,14 @@ impl ColdObs {
     }
 
     /// The space in which the parent measured the height of the child's content.
-    pub fn content_space(&self, arena: &FragmentArena) -> ConstraintSpace {
+    pub fn content_space(&self, arena: &FragmentArena, style: &BoxStyle) -> ConstraintSpace {
         let mut space = arena.with_space(self.fragment, |_, space| *space);
         space.fixed[1] = None;
         space.available[1] = Available::MaxContent;
-        if self.parent_solver == Solver::Grid || self.content_before_height {
+        // The height that a ratio gives the box is not that of its content. A grid counts it.
+        let without_ratio = style.uses_ratio() && self.parent_solver == Solver::Flex;
+        space.ignore_own_size[1] |= without_ratio;
+        if self.parent_solver == Solver::Grid || self.content_before_height && !without_ratio {
             // The row or the column has no height yet.
             space.percent_basis[1] = None;
         }
@@ -77,10 +80,36 @@ impl<T: LayoutTree> Asking<'_, T> {
         let info = self.tree.node_info(rec.child);
         let arena = &self.state.arena;
         let cache = self.state.caches.get(&rec.child)?;
-        let asked = arena.intern_space_for(&rec.content_space(arena), info.deps, info.hints);
+        let space = rec.content_space(arena, info.style);
+        let asked = arena.intern_space_for(&space, info.deps, info.hints);
         let layout = cache.lookup(rec.child_solver, CacheKind::Layout, (asked, info.epoch));
         arena.release_space(asked);
         layout.map(|(id, _)| id)
+    }
+
+    /// Gives the records of each replaced patch a run that is [`REPLACED`]. A patch has the serial of
+    /// the run that it patched, which is not after `base`, the last one before the pass. The general
+    /// solver may since have laid the box out again and recorded that at once.
+    #[inline(never)]
+    pub(super) fn replace_patches(
+        &self,
+        records: &mut [ColdObs],
+        base: u64,
+        shared: &mut Vec<u64>,
+    ) {
+        let mut found = false;
+        for rec in records {
+            let obs = || self.state.caches.observation(&rec.child);
+            if rec.parent_run <= base
+                && obs()
+                    .is_some_and(|obs| obs.parent() == Some(rec.parent) && obs.parent_run > base)
+            {
+                (rec.parent_run, found) = (self.state.pass_serial + 1, true);
+            }
+        }
+        if found {
+            shared.push(REPLACED);
+        }
     }
 
     /// What `Shared` holds for a pass that counted its runs on from the start of `runs` to its end.

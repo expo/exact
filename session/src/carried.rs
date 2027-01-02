@@ -22,6 +22,9 @@ pub type Starts = Box<dyn Fn() -> Command + Send>;
 /// [`exact_engine_carrier::built`].
 pub fn built() -> Carrying {
     Arc::new(|app| {
+        if !app.join("data/Cargo.toml").is_file() {
+            return Err("No app source implementation found. Export the source from app.ts or use exact_app::export! in app.rs beside app.contract.".into());
+        }
         let exe = exact_engine_carrier::built(app, &contract::root::checkout())?;
         Ok(Box::new(move || Command::new(&exe)))
     })
@@ -141,7 +144,7 @@ enum Running {
     /// The functions of `app.ts`, whose requests the session answers.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Script(crate::scripts::Scripts),
-    /// Compiled app code (`app.rs`, `app.c`, `app.swift`), alone or beside `app.ts`.
+    /// Compiled app code, alone or beside a script or live data crate.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Libraries(crate::libraries::HostlessLibraries),
 }
@@ -280,6 +283,10 @@ impl<C> Carried<C> {
         }
     }
 
+    pub(super) fn pending(&self) -> bool {
+        !self.sent.is_empty()
+    }
+
     /// Whether a compiled library call is actively executing (or has an undelivered notice in the
     /// inbox) so `settle` waits for it instead of returning before the call parks or answers.
     pub fn library_busy(&self) -> bool {
@@ -344,6 +351,10 @@ impl<C> Carried<C> {
 
     /// Forget a call and any queued answer to it.
     pub fn cancel(&mut self, key: u64) -> Option<C> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(worker) = self.libraries().and_then(|libs| libs.queries.as_mut()) {
+            worker.cancel(key);
+        }
         self.inbox.cancel(key);
         self.remove(key).map(|(capability, _)| capability)
     }
@@ -748,12 +759,14 @@ pub(crate) fn arm_session(carrier: &Hostless, tell: std::sync::mpsc::Sender<crat
 #[derive(Clone)]
 pub(super) enum Module {
     Process,
+    Withheld,
     Unimplemented,
     TypeScript(Vec<u8>),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Compiled {
         library: crate::libraries::BuiltLibrary,
         script: Option<Vec<u8>>,
+        queries: bool,
     },
 }
 
@@ -806,12 +819,10 @@ fn compile_ts_module(
         .publication_declarations_excluding(plan, true, false, exclude_sources)?
         .ok_or("missing TypeScript declarations for app.ts")?;
     match map.tested() {
-        None | Some("ios" | "macos") => {
+        None | Some("ios" | "macos" | "android") => {
             map.declare_stream_reads(plan, &mut declarations.text, true)
         }
-        Some("android" | "linux" | "windows") => {
-            map.declare_stream_reads(plan, &mut declarations.text, false)
-        }
+        Some("linux" | "windows") => map.declare_stream_reads(plan, &mut declarations.text, false),
         _ => {}
     }
     let mut sources =
@@ -857,9 +868,14 @@ fn compile_module(
         if !found.is_empty() {
             let langs: Vec<_> = found.iter().map(|(l, _)| *l).collect();
             let plan_sources = exact_core_plan::app_sources(plan);
-            let by_lang = exact_library_build::check_all_sources(app, &plan_sources)?;
+            let by_lang = exact_library_build::check_all_sources(
+                app,
+                exact_library_build::Host::Hostless,
+                &plan_sources,
+            )?;
             let own: Vec<String> = by_lang.into_iter().flat_map(|(_, srcs)| srcs).collect();
-            let uses_direct = exact_library_build::uses_direct(app);
+            let uses_direct =
+                exact_library_build::uses_direct(app, exact_library_build::Host::Hostless);
             let uses_source = plan_sources.iter().any(|name| own.contains(name));
             if uses_source || uses_direct {
                 let remaining: Vec<String> = plan_sources
@@ -868,13 +884,24 @@ fn compile_module(
                     .cloned()
                     .collect();
                 let has_ts = app.join("app.ts").is_file();
-                if !remaining.is_empty() && !has_ts {
-                    let files: Vec<_> = langs.iter().map(|l| l.file_name()).collect();
-                    return Err(format!(
-                        "No source exports {}; export them from {} or app.ts.",
-                        remaining.join(", "),
-                        files.join(", ")
-                    ));
+                let queries = !remaining.is_empty() && !has_ts;
+                if queries {
+                    let Some(package) = map
+                        .admitted_manifest()
+                        .and_then(|(m, _)| m.json.pointer("/rust/module/package")?.as_str())
+                    else {
+                        let files: Vec<_> = langs.iter().map(|l| l.file_name()).collect();
+                        return Err(format!(
+                            "No source exports {}; export them from {} or app.ts.",
+                            remaining.join(", "),
+                            files.join(", ")
+                        ));
+                    };
+                    exact_engine_carrier::live::admit(
+                        app,
+                        package,
+                        map.collection_source().is_some(),
+                    )?;
                 }
                 let library = crate::libraries::build_library(app, plan, &langs, &own)?;
                 let script = if has_ts && (!remaining.is_empty() || uses_direct) {
@@ -890,7 +917,11 @@ fn compile_module(
                 } else {
                     None
                 };
-                return Ok(Module::Compiled { library, script });
+                return Ok(Module::Compiled {
+                    library,
+                    script,
+                    queries,
+                });
             }
         }
     }
@@ -945,6 +976,16 @@ impl crate::startup::SuiteBuild {
         keeps_secrets: bool,
         mode: CompileMode,
     ) -> Result<Module, String> {
+        // A tool can be the only caller. Keep external programs out of the walk and
+        // its replays, without caching that choice for the authored cases.
+        if mode.is_verification()
+            && !plan.tools.is_empty()
+            && (!app.join("app.ts").is_file()
+                || app.join("data/Cargo.toml").is_file()
+                || exact_library_build::file(app, exact_library_build::Host::Hostless).is_some())
+        {
+            return Ok(Module::Withheld);
+        }
         let compile = || {
             compile_module(app, plan, map, self.bundle, keeps_secrets).map_err(|why| {
                 let on_web = matches!(
@@ -975,6 +1016,7 @@ impl crate::startup::SuiteBuild {
         let mode = CompileMode::Verification;
         let module = self.module(app, plan, map, keeps_secrets(None, mode), mode)?;
         match (module, native) {
+            (Module::Withheld, None) => Ok(None),
             (module, None) => answers(module, plan, None, mode),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             (Module::TypeScript(bytes), Some(provider)) => Ok(Some(
@@ -996,6 +1038,7 @@ impl crate::startup::SuiteBuild {
         faults: Option<&Faults>,
         mode: CompileMode,
         tell: Tell,
+        _process: &Carrying,
     ) -> Result<Option<Hostless>, String> {
         let module = self.module(app, plan, map, keeps_secrets(faults, mode), mode)?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1023,11 +1066,12 @@ impl crate::startup::SuiteBuild {
             Module::Compiled {
                 library,
                 script: script_bytes,
+                queries,
             } => {
                 let actor = actor(map);
                 let native = self.native.as_ref().map(|open| open());
                 let (mut carried, hear) = module_inbox();
-                let libs = crate::libraries::HostlessLibraries::open(
+                let mut libs = crate::libraries::HostlessLibraries::open(
                     &library,
                     plan,
                     faults,
@@ -1037,6 +1081,11 @@ impl crate::startup::SuiteBuild {
                     hear,
                     tell.clone(),
                 )?;
+                if queries {
+                    let worker = for_process(app, Ok(_process(app)?), faults, mode);
+                    arm_session(&worker, tell.clone());
+                    libs.queries = Some(Box::new(worker));
+                }
                 carried.running = Some(Running::Libraries(libs));
                 arm_session(&carried, tell);
                 return Ok(Some(carried));
@@ -1066,14 +1115,30 @@ fn answers(
 ) -> Result<Option<ModuleWorker>, String> {
     Ok(match module {
         Module::Process => None,
+        Module::Withheld => Some(Box::new(|_, _, _| None)),
         Module::Unimplemented if !mode.is_authored() => None,
-        Module::Unimplemented => Some(Box::new(|_, source, _| {
-            Some(failed(
-                &source,
-                "no app source implementation found; export the app's sources from app.ts or compiled app code (app.rs, app.c, app.swift) beside app.contract",
-            ))
-        })),
+        Module::Unimplemented => {
+            let faults = faults.cloned();
+            Some(Box::new(move |_, source, _| {
+                if let Some(faults) = &faults {
+                    let mut table = faults.lock();
+                    if table.calling_tool {
+                        return Some(Reply::Called(Err(table.missing_module(&source))));
+                    }
+                }
+                Some(failed(
+                    &source,
+                    "no app source implementation found; export the app's sources from app.ts or compiled app code (app.rs, app.c, app.swift) beside app.contract",
+                ))
+            }))
+        }
         Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        Module::Compiled {
+            library,
+            script: None,
+            queries: false,
+        } => Some(crate::libraries::verification_worker(library, plan)),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         Module::Compiled { .. } => None,
     })
@@ -1136,7 +1201,14 @@ fn script(
         names.insert(key, plan.str(plan.source(m.source).name).to_owned());
     }
     let table = faults.cloned();
-    let streams = crate::scripts::loops::streams(plan);
+    let mut streams = crate::scripts::loops::streams(plan);
+    if let Some(table) = &table {
+        for name in table.lock().loops.keys() {
+            if let Some((package, operation)) = crate::test_faults::compiled_call(name) {
+                streams.insert((package.into(), operation.into()), name.clone());
+            }
+        }
+    }
     let local = (!names.is_empty() || !streams.is_empty()).then(|| {
         Box::new(move |request: exact_js_ibex::LocalRequest| {
             let key = (request.package, request.operation);
@@ -1161,8 +1233,11 @@ fn script(
         }) as _
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());
-    let zone = faults.and_then(|table| table.lock().time_zone.clone());
-    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, zone, direct, streams)
+    let test = faults.and_then(|faults| {
+        let table = faults.lock();
+        Some((table.clock.clone()?, faults.console_sink()))
+    });
+    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, test, direct, streams)
 }
 
 fn inline_carrier(running: impl FnOnce(ModuleNotice) -> Running, tell: Tell) -> Hostless {
@@ -1185,7 +1260,7 @@ pub(crate) fn ask<E: crate::Carries + crate::Resolved + crate::Provenance>(
     use crate::test_faults::Release;
     loop {
         if let Some(faults) = faults {
-            state.follow_account(faults);
+            state.sync_test_context(faults);
         }
         let mut moved = faults.is_some_and(|f| state.serve_fetches(f));
         #[cfg(not(any(target_os = "android", target_os = "ios")))]

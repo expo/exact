@@ -42,7 +42,7 @@ object LibraryHttpTest {
         val extra: Long,
     )
 
-    private fun encodeHead(
+    internal fun encodeHead(
         url: String,
         method: String,
         headers: List<Pair<String, String>> = emptyList(),
@@ -69,7 +69,7 @@ object LibraryHttpTest {
         return buf
     }
 
-    private fun decodeHeaders(bytes: ByteArray?): List<Pair<String, String>> {
+    internal fun decodeHeaders(bytes: ByteArray?): List<Pair<String, String>> {
         if (bytes == null || bytes.isEmpty()) return emptyList()
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val count = buf.int
@@ -84,14 +84,14 @@ object LibraryHttpTest {
         return out
     }
 
-    private data class Req(
+    internal data class Req(
         val method: String,
         val path: String,
         val headers: List<Pair<String, String>>,
         val body: ByteArray,
     )
 
-    private fun readRequest(input: BufferedInputStream): Req? {
+    internal fun readRequest(input: BufferedInputStream): Req? {
         val head = ByteArrayOutputStream()
         var matched = 0
         while (true) {
@@ -255,6 +255,7 @@ object LibraryHttpTest {
         verifyStreamingAndBackpressure()
         verifyStreamingUploadAndDirectFiles()
         verifyBackgroundTransfers()
+        verifyTransferRedirectMethods()
         verifySocketReadBatch()
         verifyWebSockets()
         println("LibraryHttpTest passed")
@@ -708,18 +709,27 @@ object LibraryHttpTest {
         }
     }
 
-    private fun encodeTransferSpec(
+    internal fun encodeTransferSpec(
         id: String,
         direction: String,
         method: String,
         url: String,
         filePath: String,
+        headers: List<Pair<String, String>> = emptyList(),
     ): ByteBuffer {
-        val strs = listOf(id, direction, method, url, filePath).map { it.toByteArray(StandardCharsets.UTF_8) }
+        val strs = ArrayList<ByteArray>()
+        for (s in listOf(id, direction, method, url, filePath)) {
+            strs.add(s.toByteArray(StandardCharsets.UTF_8))
+        }
+        for ((k, v) in headers) {
+            strs.add(k.toByteArray(StandardCharsets.UTF_8))
+            strs.add(v.toByteArray(StandardCharsets.UTF_8))
+        }
         val total = 4 + strs.sumOf { 4 + it.size }
         val buf = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
-        for (s in strs) buf.putInt(s.size).put(s)
-        buf.putInt(0)
+        for (i in 0 until 5) buf.putInt(strs[i].size).put(strs[i])
+        buf.putInt(headers.size)
+        for (i in 5 until strs.size) buf.putInt(strs[i].size).put(strs[i])
         buf.flip()
         return buf
     }
@@ -791,7 +801,101 @@ object LibraryHttpTest {
         }
     }
 
-    private fun encodeWsSpec(
+    private fun verifyTransferRedirectMethods() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "exact-jvm-redirects-${System.nanoTime()}")
+        dir.mkdirs()
+        val server = ServerSocket(0, 8, loopback)
+        val seen = LinkedBlockingQueue<Req>()
+        val t = thread(isDaemon = true) {
+            runCatching {
+                while (true) {
+                    server.accept().use { s ->
+                        val req = readRequest(BufferedInputStream(s.getInputStream())) ?: return@use
+                        seen.add(req)
+                        val status = req.path.removePrefix("/").toIntOrNull()
+                        val head = if (status != null) {
+                            "HTTP/1.1 $status Moved\r\nLocation: /final\r\nContent-Length: 0"
+                        } else {
+                            "HTTP/1.1 200 OK\r\nContent-Length: 2"
+                        }
+                        val body = if (status == null && req.method != "HEAD") "ok" else ""
+                        s.getOutputStream().write("$head\r\nConnection: close\r\n\r\n$body".toByteArray())
+                    }
+                }
+            }
+        }
+        val updates = LinkedBlockingQueue<String>()
+        val mgr = LibraryTransferManager(
+            storeDir = dir,
+            appContext = null,
+            mgrCtx = 13L,
+            onUpdate = { _, bytes -> updates.add(String(bytes, StandardCharsets.UTF_8)) },
+            onRelease = {},
+        )
+        try {
+            for ((status, method, expected) in listOf(
+                Triple(303, "GET", "GET"),
+                Triple(303, "HEAD", "HEAD"),
+                Triple(303, "PUT", "GET"),
+                Triple(302, "POST", "GET"),
+                Triple(302, "PUT", "PUT"),
+                Triple(307, "POST", "POST"),
+            )) {
+                val case = "$status-$method"
+                val dest = File(dir, case)
+                val started = mgr.start(
+                    encodeTransferSpec(
+                        case, "download", method, "http://127.0.0.1:${server.localPort}/$status", dest.absolutePath,
+                        listOf("Content-Language" to "en", "X-Note" to "kept"),
+                    ),
+                )
+                check(started[0] == 1.toByte()) { case }
+                var end: String
+                do {
+                    end = updates.poll(5, TimeUnit.SECONDS) ?: error("$case did not end")
+                } while (end.contains("\"kind\":\"progress\""))
+                check(end.contains("\"kind\":\"completed\"")) { "$case: $end" }
+                check(dest.readText() == if (expected == "HEAD") "" else "ok") { case }
+                check(seen.remove().method == method) { case }
+                val last = seen.remove()
+                check(last.method == expected) { "$case was sent on as ${last.method}" }
+                val names = last.headers.map { it.first.lowercase() }
+                check("x-note" in names) { "$case lost X-Note" }
+                check(("content-language" in names) == (method == expected)) { "$case: $names" }
+            }
+        } finally {
+            mgr.close()
+            server.close()
+            t.join(2000)
+            dir.deleteRecursively()
+        }
+    }
+
+    internal data class WsEv(val kind: Int, val argLong: Long, val argInt: Int, val d1: ByteArray, val d2: ByteArray)
+
+    internal open class SocketPeer {
+        val events = LinkedBlockingQueue<WsEv>()
+        val released = java.util.concurrent.Semaphore(0)
+
+        fun onEvent(ctx: Long, id: Long, kind: Int, arg: Long, status: Int, body: ByteArray?, extra: ByteArray?) {
+            events.offer(WsEv(kind, arg, status, body ?: ByteArray(0), extra ?: ByteArray(0)))
+        }
+
+        fun release(ctx: Long) = released.release()
+    }
+
+    internal fun upgrade(req: Req, out: java.io.OutputStream) {
+        val key = req.headers.single { it.first.equals("sec-websocket-key", true) }.second
+        val digest = MessageDigest.getInstance("SHA-1")
+            .digest("${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11".toByteArray())
+        val proof = Base64.getEncoder().encodeToString(digest)
+        val response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+            "Connection: Upgrade\r\nSec-WebSocket-Accept: $proof\r\n\r\n"
+        out.write(response.toByteArray())
+        out.flush()
+    }
+
+    internal fun encodeWsSpec(
         url: String,
         headers: List<Pair<String, String>> = emptyList(),
         protocols: List<String> = emptyList(),
@@ -814,7 +918,7 @@ object LibraryHttpTest {
         return buf
     }
 
-    private fun writeServerWsFrame(out: java.io.OutputStream, opcode: Int, payload: ByteArray) {
+    internal fun writeServerWsFrame(out: java.io.OutputStream, opcode: Int, payload: ByteArray) {
         out.write(0x80 or (opcode and 0x0F))
         when {
             payload.size <= 125 -> out.write(payload.size)
@@ -833,7 +937,7 @@ object LibraryHttpTest {
         out.flush()
     }
 
-    private fun readClientWsFrame(input: BufferedInputStream): Pair<Int, ByteArray>? {
+    internal fun readClientWsFrame(input: BufferedInputStream): Pair<Int, ByteArray>? {
         val b0 = input.read()
         if (b0 < 0) return null
         val b1 = input.read()
@@ -950,6 +1054,12 @@ object LibraryHttpTest {
                         out.write(resp.toString().toByteArray(StandardCharsets.US_ASCII))
                         out.flush()
 
+                        if (req.path == "/restart") {
+                            writeServerWsFrame(out, 0x8, encodeWsClosePayload(1012, "Service restart"))
+                            readClientWsFrame(input)
+                            return@thread
+                        }
+
                         if (req.path == "/flood") {
                             for (i in 0 until 20) {
                                 writeServerWsFrame(out, 0x1, "msg-$i".toByteArray())
@@ -974,7 +1084,6 @@ object LibraryHttpTest {
             }
         }
 
-        data class WsEv(val kind: Int, val argLong: Long, val argInt: Int, val d1: ByteArray, val d2: ByteArray)
         val queues = ConcurrentHashMap<Long, LinkedBlockingQueue<WsEv>>()
         val releases = AtomicInteger(0)
         val pool = NioLibrarySocketsPool(
@@ -1036,6 +1145,16 @@ object LibraryHttpTest {
         check(closedEv.kind == 4 && closedEv.argInt == 4001 && String(closedEv.d1) == "done-ok") {
             "expected close 4001/done-ok, got $closedEv"
         }
+
+        val restart = queues.computeIfAbsent(3L) { LinkedBlockingQueue() }
+        pool.connect(3L, encodeWsSpec("ws://127.0.0.1:$port/restart"))
+        check(restart.poll(5, TimeUnit.SECONDS)!!.kind == 1)
+        pool.read(3L, 1)
+        val close = restart.poll(5, TimeUnit.SECONDS)!!
+        check(close.kind == 4 && close.argInt == 1012 && String(close.d1) == "Service restart") {
+            "expected close 1012/Service restart, got $close"
+        }
+        check(isValidWireCloseCode(1013) && isValidWireCloseCode(1014) && !isValidWireCloseCode(1015))
 
         // 2. Credit-gated backpressure: only 2 messages delivered when 2 credits granted.
         val q2 = queues.computeIfAbsent(2L) { LinkedBlockingQueue() }

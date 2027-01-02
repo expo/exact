@@ -6,6 +6,8 @@ Use it when you want Rust's speed, its types or its crates, or when Rust is the 
 
 `app.rs` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
+If your app uses `DataSource`, follow [Move a data crate to app.rs](rust-data.md).
+
 ## Write a function
 
 In this example, one resource lists trips, a second one adds them up, and a button adds a trip.
@@ -145,6 +147,123 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 - `exact_types` has a Rust type for each type in your Contract. Exact writes this crate when it builds, so there is nothing to generate or import by hand.
 - `exact check` compiles `app.rs` too. If a type differs from the Contract, the error points at your function.
 
+## Share an operation between apps
+
+Give the operation a module folder. For example, add `"local/item-code"`
+to `packages` in `app.json` and declare the operation in
+`modules/item-code/module.contract`.
+
+```text
+module:
+  async normalize(value: string) -> string
+```
+
+Write `modules/item-code/app.rs` beside the declaration.
+
+```rust
+use exact_app::Error;
+use exact_types::NormalizeOptions;
+
+#[derive(Default)]
+struct ItemCode;
+
+exact_app::export!(ItemCode: normalize);
+
+impl ItemCode {
+    async fn normalize(&self, args: NormalizeOptions) -> Result<String, Error> {
+        Ok(args.value.trim().to_ascii_uppercase())
+    }
+}
+```
+
+In the screen, write `use normalize from "local/item-code"` and
+call `normalize(value=" ab ")` to get `"AB"`. Exact generates
+the options record from the named arguments. Each module builds as a
+separate library with its own state per session. The build qualifies the
+operation as `local/item-code.normalize`. Two modules can export the same
+name, even if they use different [compiled languages](compiled-app-code.md).
+Import them with different aliases when you use both in one file.
+Put each module's compiler settings in `module.json` beside the declaration.
+Approve grants in the app's `app.json`. A web build includes the WebAssembly
+library automatically. Choose one implementation per host. For example,
+a module with a root `app.rs` cannot also have a `web/index.ts` provider.
+A module with separate `linux/app.rs` and `windows/app.rs` can implement
+the same operation on both.
+
+A signed update pins `app.rs`, the Rust files beside it, `Cargo.toml`
+and `Cargo.lock`. Exact follows `mod`, `#[path]` and literal paths in
+`include!`, `include_str!` and `include_bytes!`. Local crates and their
+local dependencies count by the files that Git tracks, so each clone of a
+commit accepts the same updates. Add a new file to Git before a release.
+Commit the lock file written by the first development build. Releases
+with a Cargo manifest require it.
+
+If code computes a path or a build script reads an extra file outside
+its crate, list it in `module.json`. For example,
+`{"code":{"inputs":["words.txt","../../shared/data"]}}` names a file
+and a folder relative to that manifest. Use `app.json` for the app's
+own code. With signed updates enabled, `exact check` and release builds
+report missing declarations for files Cargo identifies.
+
+Import direct functions from the module's own specifier in `app.ts`.
+
+```ts
+import * as deck from "exact:app/local/deck"
+import { score as handScore } from "exact:app/local/hand"
+
+export function total(): number {
+  return deck.score() + handScore()
+}
+```
+
+Use the same services as in the app's own `app.rs`. For example,
+`exact_app::files::dirs().await?.module_dir("local/item-code")?` gives the
+native path under the app's data folder. Use the full package name so
+`@exact/item-code` and `local/item-code` have separate folders. Create the
+folder before the first write. On the web use [private files](#read-and-write-files).
+
+The web publisher runs a library that uses `blocking` in a worker of its
+own. The page continues to draw and handles requests for host services.
+A direct function must answer its caller in the same JavaScript step, so a
+library with a direct export runs on the page. Put slow work in a separate
+module. Use `{"code":{"restartable":true}}` only if a fresh instance can
+continue after the last caller cancels. A search can discard a cache. An
+editor must keep unsaved changes.
+
+### Decode a picture in compiled code
+
+Add `decodeImage` after the semicolon in the module's export list,
+for example `exact_app::export!(Dots: name; decodeImage);` alongside
+the declared operation `name`. The host tries
+its built-in readers first. It lends the decoder the file and the target
+width and height in device pixels. The decoder can run on an image thread,
+so it must work without session state. A browser image worker uses a fresh
+instance for each picture.
+
+Here a file holds the letters `DOT` and the three colour bytes of one pixel.
+
+```rust
+fn decodeImage(file: &[u8], _width: f64, _height: f64) -> Vec<u8> {
+    let Some(rgb) = file.strip_prefix(b"DOT") else {
+        return Vec::new();
+    };
+    if rgb.len() != 3 {
+        return [0u32.to_le_bytes().as_slice(), b"expected RGB"].concat();
+    }
+    let mut out = 1u32.to_le_bytes().repeat(4);
+    out.extend_from_slice(rgb);
+    out.push(255);
+    out
+}
+```
+
+Return no bytes to let the next decoder try. For a damaged file, return
+a zero 32-bit word followed by a UTF-8 reason. For a picture, return four
+unsigned 32-bit little-endian words giving original width, original height,
+raster width and raster height. Follow them with upright sRGB pixels in
+row order from the top left, four bytes per pixel in RGBA order with
+straight alpha. A reduced picture must keep the original proportions.
+
 ## Match the types
 
 | Contract | Rust |
@@ -156,6 +275,7 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 | `T?` | `Option<T>` |
 | `type Trip = { .. }` | `struct Trip`, with the same fields in Rust's spelling |
 | `enum Size = Small \| Large` | `enum Size { Small, Large }` |
+| `enum Kind = "" \| "Empty"` | `enum Kind { Empty_, Empty }`: `""` is `Empty`, and of two values with one Rust name, the one written differently takes a `_` |
 | `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans and strings, otherwise `Vec<T>` |
 
 A `Table` is a list that Exact and your code share without a copy. Read it with `trips.iter()`, `trips.get(0)` or `trips.to_vec()`. Make one from any iterator with `.collect()`, from a `Vec` with `Table::from(rows)`, or row by row with `TableBuilder`. `trips.edit()` gives you a table to change, and copies the rows only if someone else still holds them.
@@ -291,21 +411,24 @@ while let Some(chunk) = resp.chunk().await? {
   - `tx.send` waits until the request is opened and the host asks for more bytes, so awaiting it before the request's own `.send()` or `.open()` never finishes.
   - On macOS, iOS and Linux, your code can read the response while the upload is still running, if the server answers that early. On Android this holds for HTTPS and for uploads of unknown length when `HttpEngine` is available.
   - On Windows, on the web and for other streaming uploads on Android, the upload finishes before the response arrives. On the web, a streaming upload also needs HTTP/2 or HTTP/3.
-- **Direct file uploads and downloads:** `.body_file(path)`, `.body_file_range(path, offset, len)`, and `.save_to_file(path).await?` transfer straight between disk and the network without copying bytes through your library (staging downloads to a temporary file and replacing the destination atomically on 2xx; non-2xx replies leave any existing destination file untouched). On the web, paths name files in `files::private` (OPFS).
+- **Direct file uploads and downloads** use `.body_file(path)`, `.body_file_range(path, offset, len)`, and `.save_to_file(path).await?`. Bytes travel between storage and the network without passing through the library. A download replaces its destination atomically on a 2xx reply. Other replies leave it untouched. On the web, downloads go to `files::private` (OPFS). Upload from a relative private path or a picked file's `blob:` URL.
 - **Foreground progress:** attach `.on_progress(|p| ...)` on `send()`, `open()`, or `save_to_file()` to receive `http::Progress { upload, bytes_done, bytes_total }` samples as request bytes go out and response bytes arrive.
 - **Structured errors:** `http::Error::kind()` classifies failures across every host (`Timeout`, `NoConnection`, `NameNotFound`, `Tls`, `RefusedByGrant`, `Cancelled`, `HttpStatus`, `InvalidInput`, `Protocol`, `Other`, `Unsent`).
-- **Background transfers:** `http::background_download(url, dest).id(id).start()`, `http::background_upload(url, src).id(id).start()`, `http::background_transfers()`, `http::background_transfer(id)`, `http::cancel_background_transfer(id)`, `http::forget_background_transfer(id)`, and `http::transfer_events()` continue downloads and uploads while the app is suspended and are refused on the web:
+- **Background transfers** on native hosts can continue while the app is suspended. Use `http::background_download(url, dest).id(id).start()`, `http::background_upload(url, src).id(id).start()`, `http::background_transfers()`, `http::background_transfer(id)`, `http::cancel_background_transfer(id)`, `http::forget_background_transfer(id)`, and `http::transfer_events()`.
   - **Host daemons:** Apple uses `URLSessionConfiguration.background` (`nsurlsessiond`) wired into `application(_:handleEventsForBackgroundURLSession:completionHandler:)` so finished transfers collect results and wake `onBackgroundTransfer` if exported; Android uses `JobScheduler` (`LibraryTransferService`) resuming interrupted downloads with `Range` and `If-Range`, and supporting `.user_initiated(title)` for API 34+ [user-initiated data transfer jobs](https://developer.android.com/develop/background-work/background-tasks/uidt) with a notification (chosen over `DownloadManager` because `JobScheduler` supports both downloads and uploads into app-private storage, arbitrary headers, upload replies, and per-hop grant checks); Linux and Windows persist journals and resume downloads when the app runs again.
-  - **Redirects:** foreground requests and Android/desktop background transfers check `net.fetch` grants and strip cross-origin credentials on every redirect hop. Apple background `URLSession` transfers follow redirects inside `nsurlsessiond` while the app is suspended, so grant checks apply only to the initial request URL on Apple background transfers.
+  - Native foreground requests and Android/desktop background transfers check `net.fetch` grants and strip cross-origin credentials on every redirect hop. Apple background `URLSession` transfers follow redirects inside `nsurlsessiond` while the app is suspended, so grant checks apply only to the initial request URL on Apple background transfers.
   - **At-least-once uploads:** if the app or device terminates after the server receives a background upload and before the host persists the reply, the system daemon or journal may send the upload again. Attach an `Idempotency-Key` header on background uploads so the server deduplicates retries.
   - **Uniqueness, replies, and retention:** starting a transfer with an `id` that is already queued or running fails with `E_ALREADY_RUNNING`. Non-2xx downloads fail without modifying the destination file. Upload replies (status, headers, and body up to 4 MiB) persist across relaunch. Call `forget_background_transfer(id)` to delete a finished record; finished records older than 7 days or beyond 256 are pruned automatically, and any record marked running without a live system task becomes `Failed`.
 
 ### Allow web pages
 
-On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). Three more rules apply there:
+On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). These rules apply to compiled sources in a browser.
 
-- A reply that redirects is an error. Request the final address.
-- A single-buffer `.send()` reply larger than 16 MiB is an error because WebAssembly batches cap at 16 MiB; use `.open().await?` and `.chunk().await?` to stream replies of any length on the web.
+- For a picked file, return `path: URL.createObjectURL(file)` from `pickFiles`. Revoke the URL when you finish using it. A script calling a compiled source may also pass a `File` as the path argument. For a file system handle use `await handle.getFile()`. Exact releases the temporary URL when that call or stream ends.
+- `http::background_upload(url, path).start().await?` waits for the reply. The upload and its status record last only for the current page session. Use `.save_to_file()` for downloads.
+- File uploads can follow redirects within the page's origin if `net.fetch` also allows GET there. A 307 or 308 resends the same bytes. For other requests use the final URL.
+- To read only from the browser's cache, set `Cache-Control` to `only-if-cached` on a same-origin GET. A miss sends no request to the server.
+- `.send()` collects the reply in memory. To process a large reply a chunk at a time, use `.open().await?` and `.chunk().await?`.
 - The web refuses `net.fetch local-network` in an app with `app.rs`. List the origin of each server under `grants` instead.
 
 ## WebSockets
@@ -397,6 +520,7 @@ let token = random_bytes(16);
 
 - On macOS, iOS, and Apple Watch, Exact arms `kqueue` (`EVFILT_TIMER`, `NOTE_NSECONDS | NOTE_CRITICAL`). On Linux and Android, it uses `timerfd_create(CLOCK_MONOTONIC)` (with `PR_SET_TIMERSLACK` set to 1 ns on Linux). On Windows, it uses high-resolution waitable timers (`CreateWaitableTimerExW` with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`). On the web, it uses the browser's timers.
 - `sleep`, `interval`, `timeout`, `now`, `now_ms` and `Instant` follow `clock +N` in both `exact test` and `exact test web`.
+- These clocks stand still while your code runs and move on at an `.await` that waits. `start.elapsed()` after a loop is 0 ms. To time work, keep `performanceNow()` in a Contract `state` when you start the call and subtract it when the answer arrives, or use `std::time::Instant` in an app without a web build.
 - `random_bytes` and `random_array` draw from the system's secure random source (and from a deterministic seed in `exact test`).
 
 ## Follow the app's life
@@ -485,10 +609,25 @@ while let Some(change) = watcher.next().await {
 ```
 
 - **`files::dirs()`** returns `data`, `caches`, `temp`, optional App Group `shared` (for Apple extensions and widgets; requires `host.ios.appGroups` on iOS or `host.macos.appGroups` on macOS, checked by `exact check`), and bundled read-only `assets`. On Linux, folders follow the XDG Base Directory Specification (`XDG_DATA_HOME`, `XDG_CACHE_HOME`); on Windows, they use Known Folders (`FOLDERID_LocalAppData`). In `exact test`, each test gets its own isolated temporary folder that survives `reload` and is removed when the test ends.
+- **A file that the page names** as `app:/data/…` has a folder of its own. On Android and iOS it is the folder `data` inside `dirs().data`, so write a file for [`share`](../../@main/modules/BUILTINS.md#open-a-link-and-share) there:
+
+  ```rust
+  async fn save_words(csv: String) -> Result<(), Error> {
+      // The page shares it with `share(files=["app:/data/exports/words.csv"])`.
+      let folder = files::dirs().await?.data.join("data/exports");
+      let written = blocking(move || {
+          std::fs::create_dir_all(&folder)?;
+          std::fs::write(folder.join("words.csv"), csv)
+      });
+      written.await?.map_err(|e| Error::code("E_EXPORT", e.to_string()))
+  }
+  ```
+
+  On macOS join `<bundle identifier>/data/exports` instead. On Linux and Windows `app:/data/` is `dirs().data` itself. `app:/cache/` is the folder `cache` inside `dirs().caches` on Android and iOS, and `app:/tmp/` is `dirs().temp`.
 - **`files::pick` and `files::open_picked`** open user-chosen files or folders through security-scoped URL bookmarks on macOS/iOS, Storage Access Framework (`takePersistableUriPermission` + detached POSIX file descriptor) on Android, `xdg-desktop-portal` file chooser + `org.freedesktop.portal.Documents` persistent document grants on Linux, and native file/folder pickers with persistent bookmarks on Windows, returning a `PickedHandle` whose `path` or `fd` native code opens across launches. Apple Watch has no document picker and returns `E_UNSUPPORTED`.
 - **`files::asset` and `files::asset_string`** read bundled files under `assets/`.
 - **`files::watch(path, recursive)`** delivers OS file-change events (`FSEvents` on macOS, `kqueue` on iOS and Apple Watch, shared per-session `inotify` on Linux and Android with no Exact watch cap, and `ReadDirectoryChangesW` on Windows).
-- **`exact_app::blocking(closure).await`** runs blocking I/O or CPU work on a per-opening worker pool on native hosts (and inline on the web) and wakes the turn when done.
+- **`exact_app::blocking(closure).await`** runs blocking I/O or CPU work on a worker pool on native hosts and wakes the turn when done.
 - **`files::private`** (`read`, `write`, `remove`, `list`) works identically on native hosts (`dirs.data/private`) and on the web (backed by the browser's Origin Private File System, `navigator.storage.getDirectory()`).
 
 ## Run work in the background
@@ -564,6 +703,40 @@ if let Some(next) = changes.next().await {
 - **One host implementation:** Calls run through the same host providers, permission prompts, grants, and platform refusals as `app.ts`, without linking the JavaScript engine.
 - **Activation operations:** On native hosts (iOS, macOS, Android, Linux, Windows), none of the shipped packages have an OS-imposed press requirement, so every operation runs whenever compiled code calls it (sheets and pickers still require a foreground window or Activity). On the web, the browser enforces transient user activation (`navigator.userActivation.isActive`), so `activation: true` operations run inside a press-started action and fail with `USER_ACTIVATION_REQUIRED` otherwise.
 - **Tests:** `exact test` and `exact test web` answer package calls and event streams with the same test doubles as `app.ts`.
+
+### Post a reminder with a button
+
+Declare `@exact/notifications` and the `notifications.deliver` grant. Bind
+`notificationclick` on the root of the screen to receive the button's `action`.
+Tapping the notification itself opens `tap_url`. Use `at` for one date in epoch
+milliseconds or `daily` for a local time. The two triggers are mutually exclusive.
+
+```rust
+use exact_packages::notifications::{schedule_local, ReminderAction, ScheduleLocalOptions};
+
+schedule_local(ScheduleLocalOptions {
+    id: "visitor".into(),
+    title: "Visitor".into(),
+    daily: Some("08:30".into()),
+    tap_url: Some("/".into()),
+    actions: Some(vec![ReminderAction {
+        action: "open".into(),
+        title: "Open".into(),
+        ..Default::default()
+    }]),
+    request_permission: Some(true),
+    ..Default::default()
+}).await?;
+```
+
+The example in `modules/packages/notifications/tests/compiled/app.rs`
+runs this call on iOS and Android. Android buttons open the activity with an
+immutable intent, so they cannot collect typed replies. The web provider
+refuses alarms that must survive the page and buttons without a response handler.
+
+Clipboard writes take `sensitive`, `local_only`, and `expires_in` (milliseconds).
+The browser cannot guarantee those restrictions and refuses a protected copy.
+macOS refuses an expiry because the pasteboard has no expiration date.
 
 ## Use the platform's own handles
 
@@ -690,7 +863,7 @@ std::thread::spawn(move || {
 });
 ```
 
-Requests naming a source owned by another library or by `app.ts` are ignored.
+A resource with an argument, such as the `resource page = chapter(id)` of a screen in a stack, runs again with the argument of each screen that shows it. Requests naming a source owned by another library or by `app.ts` are ignored.
 
 ## Report a failure
 
@@ -803,7 +976,7 @@ On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only wh
 
 ### Widgets and Apple Watch
 
-A Watch entry can call sources in `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood` or `app.swift`. A `watchos.ts` entry takes over all local calls. The Watch app links the services the compiled code uses. It runs resources, mutations, streams and refreshes in its own session.
+A Watch entry can call sources in `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift` or [`app.kt`](kotlin.md#where-it-runs). A `watchos.ts` entry takes over all local calls. The Watch app links the services the compiled code uses. It runs resources, mutations, streams and refreshes in its own session.
 
 To call WatchKit from Swift, use `Platform.mainThread`. The application and device are borrowed for the duration of the closure.
 
@@ -844,9 +1017,9 @@ WidgetKit enforces its own operating-system limits on every widget extension:
 
 ### Answers fixed at build time
 
-For web pages rendered at build time (`render=build` or `web.url_states`), Exact compiles `app.rs` for the build machine and calls its sources during the build. It refuses a source that sends an HTTP request, keeps state between calls, or names a clock such as `SystemTime::now()`. It cannot notice code that asks the system in another way, for example through a crate that reads a file or the time: the page would keep the build machine's answer. Render such a page on the client.
+Only `render=build` and `web.url_states` ask Exact to fix an answer on the build machine. All eight compiled languages use the same libraries as `exact test`. A `render=client` route runs its sources in the browser, even with fixed arguments.
 
-Everywhere else, `app.rs` runs on the person's own device, also when its answers never change.
+Use a source whose answer depends only on its arguments. Exact blocks HTTP, repeats calls to catch changing answers and scans the source for common clock reads such as `SystemTime::now()`. These checks help find mistakes. They cannot prove purity. A dependency that reads the time or a local file could give every visitor the build machine’s answer.
 
 ### Combining `app.rs` with other Exact features
 
@@ -856,9 +1029,9 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 - **Canvases and drawings:** Combine `app.rs` with 2D `export_draw!` crates, Rust 3D `worlds`, `surfaces`, `@exact/shader` on the web, and `host.linux.drawing` on Linux.
 - **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. An installed app refuses an update when the compiled source text, exported types, grants or dependencies differ from those it was built with. A changed comment is enough, so publish updates for an installed version from the commit that version was built from.
 - **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
-- **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
-- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`. On Android, `app.ts` cannot import `exact:app` or `exact:table` in an app with `dataActor`, so remove the import or `dataActor`. In an [account app](sign-in.md#keep-records-per-account) on iOS or macOS, export a source from `app.rs` and call it from Contract instead of importing either module in `app.ts`. The macOS check and build refuse the import (and require `dataActor` for `app.ts`). `exact check ios` accepts it, with or without `dataActor`, but calls through `app.ts` fail in the built app.
-- **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
+- **Modules:** Combine `app.rs` with native `modules/`, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
+- **Data actors:** Use `dataActor` in `app.ts` beside compiled app code (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`. On Android, `app.ts` cannot import `exact:app` or `exact:table` in an app with `dataActor`, so remove the import or `dataActor`. In an [account app](sign-in.md#keep-records-per-account) on iOS or macOS, export a source from the compiled code and call it from Contract instead of importing either module in `app.ts`. The macOS check and build refuse the import (and require `dataActor` for `app.ts`). `exact check ios` accepts it, with or without `dataActor`, but calls through `app.ts` fail in the built app.
+- **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app. If `app.rs` reads the system clock, write `render=client` on every route that calls one of its sources, `notfound` included.
 
 ### Publishing to app stores
 
@@ -869,6 +1042,7 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 ### Platform and packaging limits
 
 - Prebuilt host packs (`--host-pack`) on Apple hosts and Android cannot link compiled app code; omit `--host-pack` to build from source (or use an installed toolchain with `android-builder` without `--host-pack` on Android).
-- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Windows, and 2D `export_draw!` canvases on macOS).
+- Features a host does not offer at all remain unavailable on that host (for example, collections on Windows, `dataActor` on Windows, and 2D `export_draw!` canvases on macOS).
+- On Android, an app with `rust.module` in `app.json` cannot grant `net.websocket` or `secret.keep` to `dataActor`. This includes a crate that only draws with `export_draw!` beside `app.rs`. Without `rust.module`, `app.rs` can answer its own sources [beside an actor with both grants](typescript.md#keep-a-client-on-android).
 - On Android, `dataActor` needs [a standalone APK built from source](typescript.md#share-typescript-state-across-calls), without a host pack or the Play profile. In that app, `app.ts` and the local files it imports cannot import `exact:app` or `exact:table`.
 - `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs on macOS or Linux from a source checkout or an installed Exact toolchain that includes `android-builder`.

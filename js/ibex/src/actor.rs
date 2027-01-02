@@ -98,11 +98,11 @@ struct Realm {
     exports: usize,
     rows: Rows,
     clock: bool,
-    fixed: Rc<Cell<Option<i64>>>,
+    system_clock: Rc<Cell<bool>>,
     local: Option<Rc<RefCell<Host>>>,
     /// The guest function that runs a timer or takes an event of a socket.
     run: Rc<OnceCell<HostRoot>>,
-    _binding: Option<turn_host::BoundCall>,
+    binding: Option<turn_host::BoundCall>,
     pending: Vec<Pending>,
     http: Option<Arc<std::sync::Mutex<http::Exchanges>>>,
     /// Refuses what leaves the actor with a secret that this instance read or wrote.
@@ -249,8 +249,11 @@ impl IbexActorRuntime {
             engine.clock = clock;
         }
         #[cfg(feature = "test-zone")]
-        if let Some(crate::clock::Clock::Test(zone)) = carrier.map(|app| &app.engine().clock) {
-            engine.clock = crate::clock::Clock::Test(zone.clone());
+        if let Some(app) = carrier.map(IbexAppCarrier::engine) {
+            if let crate::clock::Clock::Test(test) = &app.clock {
+                engine.clock = crate::clock::Clock::Test(test.clone());
+            }
+            engine.share_console_of(app);
         }
         engine.counters.reset();
         engine.host_state.borrow_mut().reset_for_turn();
@@ -273,8 +276,11 @@ impl IbexActorRuntime {
             .as_ref()
             .zip(local.as_ref())
             .map(|(binding, host)| binding.bind(host.clone()));
-        let fixed = Rc::new(Cell::new(engine.clock.fixed()));
-        let read = fixed.clone();
+        let system_clock = Rc::new(Cell::new(matches!(
+            engine.clock,
+            crate::clock::Clock::System
+        )));
+        let read = system_clock.clone();
         let state = engine.host_state.clone();
         let callbacks = crate::prelude_callbacks(state.clone(), grants, move || read.get());
         let (mint, secrets) = kept.unzip();
@@ -319,10 +325,10 @@ impl IbexActorRuntime {
             exports,
             rows,
             clock: grants.clock,
-            fixed,
+            system_clock,
             local,
             run,
-            _binding: binding,
+            binding,
             pending: Vec::new(),
             http,
             secrets,
@@ -361,33 +367,6 @@ impl IbexActorRuntime {
         source: &str,
         args: &[u8],
     ) -> Result<ActorTicket, RuntimeFault> {
-        self.start_call(instance, carrier, source, args, |_| {})
-    }
-
-    /// Also return the request IDs issued by the source before its first wait.
-    /// Preparing a fresh realm runs the initializer and drains its microtasks first.
-    pub fn start_local_call_with_requests(
-        &mut self,
-        instance: &ActorInstance,
-        carrier: &IbexAppCarrier,
-        source: &str,
-        args: &[u8],
-    ) -> Result<(ActorTicket, std::ops::RangeInclusive<u64>), RuntimeFault> {
-        let mut first = 0;
-        let ticket = self.start_call(instance, carrier, source, args, |realm| {
-            first = realm.local.as_ref().unwrap().borrow().last_request() + 1;
-        })?;
-        Ok((ticket, first..=self.own.1))
-    }
-
-    fn start_call(
-        &mut self,
-        instance: &ActorInstance,
-        carrier: &IbexAppCarrier,
-        source: &str,
-        args: &[u8],
-        before_invoke: impl FnOnce(&Realm),
-    ) -> Result<ActorTicket, RuntimeFault> {
         self.admit(instance)?;
         if self.mode != ExecutionMode::StatefulActor {
             return Err(RuntimeFault::BadArguments {
@@ -405,14 +384,12 @@ impl IbexActorRuntime {
             instance: instance.clone(),
             id,
         };
-        let realm = self.realm.as_mut().unwrap();
-        realm.pending.push(Pending {
+        self.realm.as_mut().unwrap().pending.push(Pending {
             ticket: ticket.clone(),
             source: source.into(),
             result: signature.result.clone(),
             reader: None,
         });
-        before_invoke(realm);
         self.run_local(Input::Start(source, args, signature));
         Ok(ticket)
     }
@@ -571,6 +548,14 @@ impl IbexActorRuntime {
                     realm.pending[i].reader.as_mut().unwrap().waiting = true;
                 }
             } else if matches!(input, Input::Close) {
+                // return() runs guest code. Revoke the retiring realm's access before it runs.
+                if let Some(secrets) = &realm.secrets {
+                    secrets.set_open(false);
+                }
+                if let Some(http) = &realm.http {
+                    *http.lock().unwrap() = http::Exchanges::default();
+                }
+                realm.binding = None;
                 for (i, pending) in realm.pending.iter().enumerate() {
                     if pending.reader.is_some() {
                         turn.close(base + i * 2)?;
@@ -768,7 +753,7 @@ impl IbexActorRuntime {
         if let Some(engine) = &mut self.engine {
             if let Some(realm) = &self.realm {
                 engine.clock = crate::clock::Clock::Fixed(now);
-                realm.fixed.set(Some(now));
+                realm.system_clock.set(false);
                 let vm = engine.pooled_vm.as_mut().unwrap();
                 crate::clock::bind(vm, realm.clock, &engine.clock, engine.counters.clone());
             } else {
@@ -839,6 +824,10 @@ impl Turn<'_> {
             }
         }?;
         let saved = params.start;
+        #[cfg(not(exact_no_actor_modules))]
+        if let Some((host, _)) = &self.own {
+            host.borrow_mut().entering = true;
+        }
         let value = Host::invoke(self.vm, self.config, exports, source, params);
         self.waits();
         self.vm.pop_roots(saved);

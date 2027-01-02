@@ -29,6 +29,36 @@ component App:
       text bought ?? problem
 "#;
 
+/// A collection's archive has HTTP entries and a kept folder of its own.
+const COLLECTION: &str = r#"type Note = { id: string, title: string }
+source buy() -> string:
+  url "https://shop.example/orders/{operation}"
+  method "POST"
+source thumb() -> Image:
+  url "https://shop.example/thumb"
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource photo = thumb()
+  mutation bought as shape string
+    keep 5m
+  action buy:
+    send bought = buy()
+  action add:
+    write added = notes.add(Note(title="One"))
+  view:
+    column:
+      button "Buy" testId="buy" press=buy
+      button "Add" testId="add" press=add
+      text bought ?? "ready"
+      text `picture ${photo.width}`
+      image photo.src alt="Thumb" width=40 height=40
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.title
+"#;
+
 #[test]
 fn kept_folders_leave_hello_and_other_clocks_alone() {
     let config = exact_macos::MacosAppConfig::defaults_for("Kept");
@@ -202,10 +232,10 @@ impl Server {
     }
 }
 
-fn app(dir: &Path, name: &str) -> PathBuf {
+fn app(dir: &Path, name: &str, contract: &str) -> PathBuf {
     let path = dir.join(name);
     fs::create_dir(&path).unwrap();
-    fs::write(path.join("app.contract"), APP).unwrap();
+    fs::write(path.join("app.contract"), contract).unwrap();
     fs::write(
         path.join("app.json"),
         json!({
@@ -292,7 +322,10 @@ impl Mac {
         });
     }
     fn press(&self) {
-        let reply = self.call(json!({"op":"press","testId":"buy"}));
+        self.press_on("buy");
+    }
+    fn press_on(&self, id: &str) {
+        let reply = self.call(json!({"op":"press","testId":id}));
         assert_eq!(reply["ok"], true, "{reply}");
     }
 }
@@ -302,7 +335,7 @@ impl Mac {
 fn macos_kept_writes() {
     let stage = tempfile::tempdir().unwrap();
     let dir = stage.path();
-    let app = app(dir, &format!("kept-mac-{}", std::process::id()));
+    let app = app(dir, &format!("kept-mac-{}", std::process::id()), APP);
     let product = exact_macos::build_app(
         &app,
         &exact_macos::MacosBuildOptions {
@@ -448,9 +481,45 @@ fn macos_kept_writes() {
     println!("caught backup fault: folder participates in backup");
 }
 
+#[test]
+#[ignore = "builds and kills an AppKit collection app against the failed_write server"]
+fn a_mac_collection_reads_a_picture_and_keeps_a_write() {
+    let stage = tempfile::tempdir().unwrap();
+    let dir = stage.path();
+    let name = format!("kept-collection-{}", std::process::id());
+    let app = app(dir, &name, COLLECTION);
+    let product = exact_macos::build_app(
+        &app,
+        &exact_macos::MacosBuildOptions {
+            out_dir: Some(dir.join("out")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let server = Server::start(dir);
+    let home = dir.join("home");
+    fs::create_dir(&home).unwrap();
+    let launch =
+        |name: &str| Mac::launch(&product.executable, &home, &server.origin, dir.join(name));
+    let mut first = launch("first.sock");
+    first.sees("ready");
+    first.sees("picture 7");
+    first.press_on("add");
+    first.sees("One");
+    first.press();
+    until("server applied order", || server.receipt());
+    first.process.kill();
+    let mut second = launch("second.sock");
+    second.sees("order-1");
+    second.sees("One");
+    second.sees("picture 7");
+    server.assert_one();
+    second.process.kill();
+}
+
 fn ios_app(dir: &Path, simulator: bool) -> exact_apple_tool::build::Product {
     use exact_apple_tool::build;
-    let app = app(dir, &format!("kept-ios-{}", std::process::id()));
+    let app = app(dir, &format!("kept-ios-{}", std::process::id()), APP);
     build::build_app_with_launch_audit(
         build::Options {
             simulator,
@@ -544,11 +613,13 @@ fn ends_in(phone: &dyn Phone, dir: &Path, mode: &str) {
 }
 
 #[test]
-#[ignore = "builds and kills the UIKit app on the assigned simulator"]
+#[ignore = "builds and kills the UIKit app on a simulator"]
 fn ios_kept_writes() {
     let stage = tempfile::tempdir().unwrap();
+    let device =
+        exact_apple_tool::simulator::Simulator::named("kept-writes").expect("start a simulator");
     let phone = Simulator {
-        id: std::env::var("EXACT_TEST_BOOTED_SIMULATOR").expect("set the assigned simulator id"),
+        id: device.id.clone(),
         app: ios_app(stage.path(), true),
     };
     for mode in ["applied", "unsent", "storage"] {
@@ -567,4 +638,127 @@ fn ios_device_kept_writes() {
     for mode in ["applied", "unsent", "storage", "memory"] {
         ends_in(&phone, stage.path(), mode);
     }
+}
+
+#[test]
+#[ignore = "uses the assigned simulator. Assign an iPad to check two scenes"]
+fn ios_collection_requests() {
+    use exact_apple_tool::build;
+    let stage = tempfile::tempdir().unwrap();
+    let dir = stage.path();
+    let server = Server::start(dir);
+    let source = app(
+        dir,
+        &format!("local-{}", std::process::id()),
+        &include_str!("collection.contract").replace("https://shop.example", &server.origin),
+    );
+    let phone = Simulator {
+        id: std::env::var("EXACT_TEST_BOOTED_SIMULATOR").unwrap(),
+        app: build::build_app_with_launch_audit(
+            build::Options {
+                simulator: true,
+                development: false,
+                reference: false,
+            },
+            "collection-requests",
+            &source.join("app.contract"),
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/failed_write/CollectionAudit.swift"),
+        )
+        .unwrap(),
+    };
+    phone.uninstall();
+    phone.install();
+    let requests = || fs::read_to_string(server.report.with_extension("json.count")).unwrap();
+    let documents = phone.read("Documents").unwrap();
+    let shows = |pid, scene, title: &str, status: &str| {
+        let path = documents.join(format!("{pid}-{scene}"));
+        let mut last = String::new();
+        until(title, || {
+            let text = fs::read_to_string(&path).ok()?;
+            if last != text {
+                println!("{pid} scene {scene}: {text}");
+                last = text.clone();
+            }
+            (text.contains(title)
+                && !text.contains("Saving")
+                && text.contains(status)
+                && text.contains("image 40.0x20.0 text 20.0+24.0")
+                && text.contains("pixels 128"))
+            .then_some(text)
+        })
+    };
+    let press = |name: &str| {
+        let tmp = documents.join("next");
+        fs::write(&tmp, name).unwrap();
+        fs::rename(tmp, documents.join("press")).unwrap();
+    };
+    let end = |pid| {
+        phone.signal(pid, "SIGKILL");
+        until("the end of the process", || {
+            (!phone.runs(pid)).then_some(())
+        });
+    };
+    assert!(phone.app.bundle.join("launch.exls").exists());
+    let first = phone.launch(&["--refuse-first"]);
+    let refused = until("refused preparation", || {
+        fs::read_to_string(documents.join("refused")).ok()
+    });
+    assert_eq!(refused, "attached=false disposed=true");
+    let arrival = until("launch request before retry", || {
+        fs::read_to_string(server.report.with_extension("json.arrival")).ok()
+    });
+    fs::write(documents.join("retry"), "").unwrap();
+    press("Add");
+    let first_view = shows(first, 1, "One", "Online 1");
+    assert_eq!(requests(), "1");
+    let opening = fs::read_to_string(documents.join("opening")).unwrap();
+    assert!(arrival.parse::<u64>().unwrap() < opening.parse::<u64>().unwrap());
+    assert!(first_view.contains("primary"));
+    let ipad = first_view.contains("iPad");
+    if ipad {
+        press("Another");
+        let other = shows(first, 2, "One", "Online 2");
+        assert!(!other.contains("primary"));
+        assert_eq!(requests(), "2");
+    } else {
+        eprintln!("Single window only. Assign an iPad simulator to check two scenes.");
+    }
+    press("Buy");
+    shows(first, 1, "Failed: error", "Online 1");
+    if ipad {
+        shows(first, 2, "Failed: error", "Online 2");
+    }
+    let saved = |answer: &str| {
+        until(answer, || {
+            let data = fs::read(phone.read("Library/Caches/exact-kept.bin")?).ok()?;
+            data.windows(answer.len())
+                .any(|s| s == answer.as_bytes())
+                .then_some(())
+        });
+    };
+    saved("Online 1");
+    end(first);
+    fs::write(&server.report, "offline").unwrap();
+    let second = phone.launch(&["--repeat-start"]);
+    let restored = shows(second, 2, "Offline", "Online 1");
+    assert!(restored.contains("primary") && restored.contains("Failed: error"));
+    fs::write(&server.report, "online").unwrap();
+    press("Reload");
+    let updated = if ipad { "Online 4" } else { "Online 3" };
+    shows(second, 2, "Failed: error", updated);
+    saved(updated);
+    press("Wait");
+    let server_saw = |status: &str| {
+        until(status, || {
+            (fs::read_to_string(&server.report).ok()? == status).then_some(())
+        });
+    };
+    server_saw("waiting");
+    press("Remove");
+    server_saw("cancelled");
+    until("the removed row releases its picture", || {
+        let text = fs::read_to_string(documents.join(format!("{second}-2"))).ok()?;
+        (text.contains("released") && !text.contains("pixels")).then_some(())
+    });
+    end(second);
 }

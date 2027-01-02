@@ -70,6 +70,9 @@ void exact_uniform_fonts(void *view, void *context,
 // a size in the engine's lines of glyphs. Null for a font of the platform.
 const void *exact_uniform_own_font(uint32_t face, uint32_t size);
 
+// The same for the font in place of the system's, or of its `fixed` one, in a weight of CSS.
+const void *exact_uniform_system_font(uint32_t weight, bool italic, bool fixed, uint32_t size);
+
 // Says how to get the CALayer of the view that shows a node, which `layer` returns, or null. The view
 // calls it with `context` during exact_uniform_refresh, for a node that the platform shows itself and
 // that the page paints something over.
@@ -90,7 +93,8 @@ void exact_uniform_arrives(void *view, uint32_t node, float seconds);
 // Shows a node and what is in it in the sublayers of another CALayer, and no longer in the page. For
 // what the platform moves apart from the page: a page of a navigation, a sheet. `moves` says that it
 // also turns or scales the layer. `whole` is the layer of the view that the node has. Null ends it, or with
-// `moves` leaves the part out while it is far from the screen.
+// `moves` leaves the part out while it is far from the screen. A part that ended shows what it did until
+// its layer leaves the one around it.
 void exact_uniform_part(void *view, uint32_t top, void *layer, void *whole, bool moves);
 
 // Returns the nodes that the platform moves, animates or continues into the safe area and those with a

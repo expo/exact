@@ -49,6 +49,7 @@ impl Window {
             #[cfg(feature = "event-streams")]
             streams: String::new(),
             settings,
+            record: None,
             seen: Default::default(),
             turns: None,
             entry: LaunchUrl::default(),
@@ -148,6 +149,8 @@ impl Window {
             "Up" => 0xff52,
             "Right" => 0xff53,
             "Down" => 0xff54,
+            "Page_Up" => 0xff55,
+            "Page_Down" => 0xff56,
             "End" => 0xff57,
             "Return" => 0xff0d,
             "space" => 0x20,

@@ -193,6 +193,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             "exact_delivery_check",
         ),
         (plan.uikit.simulator_saves, "exact_phone_saves"),
+        (plan.uikit.phone_revisions, "exact_phone_revisions"),
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
@@ -613,6 +614,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
     pub(super) simulator_saves: bool,
+    pub(super) phone_revisions: bool,
     pub(super) image_events: bool,
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,
@@ -754,6 +756,7 @@ pub struct CoreArchivePlan {
     pub mac_swipes: bool,
     pub font_smoothing: bool,
     pub list_strip: bool,
+    pub list_marks: bool,
     pub list_pins: bool,
     pub list_selection: bool,
     pub list_primary: bool,
@@ -849,6 +852,8 @@ pub struct CoreArchivePlan {
     pub native_measure: bool,
     /// The local or account collection shares one writer across windows (LLP 1172.009.001).
     pub account_windows: bool,
+    /// A local collection whose app sends HTTP requests: its archive carries them.
+    pub origin_requests: bool,
     pub clipboard_writer: bool,
     /// The `clipboard-html` feature links both sanitizers without the host command writer.
     pub clipboard_html: bool,
@@ -1185,6 +1190,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.literal_colours, "exact_no_scene_colours"),
         (mac, "exact_host_appkit"),
         (mac && plan.mac_margins, "exact_mac_margins"),
+        (mac && plan.mac_relaunch, "exact_mac_relaunch"),
         (mac && plan.frame_counts, "exact_zero_frames"),
         (mac && plan.interest, "exact_interest"),
         (plan.apple_backdrop, "exact_apple_backdrop"),
@@ -1234,6 +1240,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),
         (plan.list_strip, "exact_list_strip"),
+        (plan.list_marks, "exact_list_marks"),
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
         (plan.list_primary, "exact_list_primary"),
@@ -1315,7 +1322,6 @@ fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &
         (mac && plan.toolbar_changes, "exact_mac_toolbar_changes"),
         (mac && plan.mac_before_unload, "exact_mac_before_unload"),
         (mac && plan.mac_reports, "exact_mac_reports"),
-        (mac && plan.mac_relaunch, "exact_mac_relaunch"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (plan.document_commands, "exact_document_commands"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),

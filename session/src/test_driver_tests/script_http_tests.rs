@@ -21,8 +21,12 @@ fn compile(input: TypeScriptInput) -> Result<Vec<u8>, String> {
     let bundle = BundleInput::admit(&source, range.clone(), &names)
         .map_err(|e| e.to_string())?
         .with_http();
-    let lines: Vec<String> = grants.lines().map(str::to_owned).collect();
-    let module = compile_bundle("app.ts", &bundle, Some(range)).map_err(|e| e.to_string())?;
+    let (clock, lines): (Vec<_>, Vec<_>) =
+        (grants.lines().map(str::to_owned)).partition(|line| line == "clock");
+    let mut module = compile_bundle("app.ts", &bundle, Some(range)).map_err(|e| e.to_string())?;
+    if !clock.is_empty() {
+        module = module.with_grants(exact_js_api::StatelessGrants::CLOCK);
+    }
     Ok(module.with_fetch_grants(&lines).bytes)
 }
 
@@ -119,6 +123,24 @@ pub(super) fn reported_on(
     build: AppBuilder,
     files: &[(&str, &str)],
 ) -> Vec<(String, usize, Vec<String>)> {
+    let outcome = outcome_on(host, build, files);
+    let rows = failures(&outcome);
+    let reports = outcome.result["tests"].as_array().unwrap();
+    // A test that did not run has no failures either.
+    let ran = reports.iter().all(|row| row.get("unknown").is_none());
+    assert!(ran && !rows.is_empty(), "{:?}", outcome.findings);
+    rows.into_iter()
+        .zip(reports)
+        .map(|((name, failed), row)| (name, row["injected"].as_array().unwrap().len(), failed))
+        .collect()
+}
+
+/// The whole report of an app with these files, for one host.
+pub(super) fn outcome_on(
+    host: Option<&str>,
+    build: AppBuilder,
+    files: &[(&str, &str)],
+) -> exact_op::Outcome {
     let dir = Dir::fresh().unwrap();
     for (name, text) in files {
         let path = dir.0.join(name);
@@ -129,16 +151,7 @@ pub(super) fn reported_on(
     if let Some(host) = host {
         request.args = [("target", Some(exact_op::Arg::Strings(vec![host.into()])))].into();
     }
-    let outcome = crate::cli::test_with_builder(&request, build);
-    let rows = failures(&outcome);
-    let reports = outcome.result["tests"].as_array().unwrap();
-    // A test that did not run has no failures either.
-    let ran = reports.iter().all(|row| row.get("unknown").is_none());
-    assert!(ran && !rows.is_empty(), "{:?}", outcome.findings);
-    rows.into_iter()
-        .zip(reports)
-        .map(|((name, failed), row)| (name, row["injected"].as_array().unwrap().len(), failed))
-        .collect()
+    crate::cli::test_with_builder(&request, build)
 }
 
 fn run(tests: &str) -> Vec<(String, usize, Vec<String>)> {

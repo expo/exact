@@ -144,6 +144,71 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
 }
 
 #[test]
+fn row_cull_only_links_for_opted_in_scroll_views() {
+    for (scroll, config, expected) in [
+        (true, "{}", false),
+        (true, r#"{"apple":{"cullRows":false}}"#, false),
+        (false, r#"{"apple":{"cullRows":true}}"#, false),
+        (true, r#"{"apple":{"cullRows":true}}"#, true),
+    ] {
+        let manifest = serde_json::from_str(config).unwrap();
+        let mut hooks = SwiftHooks::default();
+        let mut sources = Vec::new();
+        hooks.select_row_cull(&manifest, scroll, &mut sources);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|p| p.ends_with("row-cull/RowCull.swift")),
+            expected
+        );
+        for name in [
+            "cullAfterApply",
+            "cullRows",
+            "releaseRowCull",
+            "pauseRowCull",
+            "hiddenForHit",
+        ] {
+            assert_eq!(links.contains(name), expected, "{name} in {config}");
+        }
+    }
+}
+
+#[test]
+fn row_cull_uses_the_resolved_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let shell = dir.path().join(".shells");
+    std::fs::create_dir(&shell).unwrap();
+    std::fs::write(shell.join("app-source.sha256"), "none\n").unwrap();
+    std::fs::write(
+        shell.join("app.json"),
+        include_str!("../../tests/row_cull/app.json"),
+    )
+    .unwrap();
+    let manifest = contract::Manifest::read(dir.path()).unwrap();
+    assert_eq!(manifest.json["apple"]["cullRows"], true);
+    let mut hooks = SwiftHooks::default();
+    hooks.select_row_cull(&manifest.json, true, &mut Vec::new());
+    assert!(hooks.cull_rows, "ignored the active shell manifest");
+}
+
+#[test]
+fn row_cull_requires_a_boolean() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        include_str!("../../tests/row_cull/app.json").replace("true", "\"true\""),
+    )
+    .unwrap();
+    let error = contract::Manifest::read(dir.path()).err().unwrap();
+    assert!(
+        error.contains("/apple/cullRows") && error.contains("boolean"),
+        "{error}"
+    );
+}
+
+#[test]
 fn launch_hooks_use_transport_app_delegate_and_delivery_hooks_transfer_single_open_1240_002() {
     let release_transport = super::super::launch_hooks(false, false, true, false, false);
     assert!(release_transport.contains("typealias LaunchAppDelegate = TransportAppDelegate"));
@@ -267,5 +332,68 @@ fn pinned_rows_keep_native_views() {
             &mut Vec::new(),
         );
         assert_eq!(hooks.row_raster, pins.is_empty());
+    }
+}
+
+#[test]
+fn a_stream_frame_pump_belongs_to_its_session() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.cpp"),
+        r#"struct Rooms {
+    exact::Task<std::string> title() { co_return "Room"; }
+    exact::Task<void> caption(exact::Stream<std::string> out) { co_await out.send("Room"); }
+};
+EXACT_EXPORT(Rooms, title, caption);
+"#,
+    )
+    .unwrap();
+    for (account_view, local_collection, method, pump) in [
+        (false, false, "caption", "exact_mac_calls_pump_frame"),
+        (false, true, "caption", "exact_origin_app_calls_pump_frame"),
+        (false, true, "title", ""),
+        (
+            true,
+            false,
+            "caption",
+            "exact_account_view_calls_pump_frame",
+        ),
+        (true, false, "title", ""),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  resource v = {method}() as shape string\n  view:\n    text v\n"
+        ))
+        .unwrap();
+        let mut hooks = SwiftHooks {
+            account_view,
+            local_collection,
+            app_code: true,
+            ..Default::default()
+        };
+        hooks.app_services = exact_library_build::services_for_plan(
+            app.path(),
+            &serde_json::Value::Null,
+            &plan,
+            "aarch64-apple-darwin",
+        )
+        .unwrap();
+        let mut sources = Vec::new();
+        let mut header = String::new();
+        hooks.attach_optional_bridges(
+            std::path::Path::new("."),
+            true,
+            &plan,
+            false,
+            &mut header,
+            &mut sources,
+        );
+        let pacer = sources
+            .iter()
+            .any(|path| path.ends_with("StreamFramePacer.swift"));
+        assert_eq!(pacer, !pump.is_empty());
+        assert_eq!(header.contains("calls_pump_frame("), !pump.is_empty());
+        if !pump.is_empty() {
+            assert!(header.contains(&format!("bool {pump}(")));
+        }
     }
 }

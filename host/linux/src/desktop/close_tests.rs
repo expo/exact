@@ -91,6 +91,58 @@ fn seeded_an_action_closes_its_window() {
     });
 }
 
+#[cfg(feature = "commands")]
+const NOTE: &str = r#"routes nav:
+  home "/"
+  note "/note"
+component App:
+  state asked = 0
+  action before:
+    asked = asked + 1
+  action open:
+    openWindow(path("note"), reuse=true)
+  action leave:
+    close()
+  view:
+    column beforeunload=before:
+      text `Page ${top(nav).url}`
+      button "Open" press=open
+      button "Leave" press=leave
+"#;
+
+/// The page takes each address that another window asks of it, until its window closes.
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_a_page_that_closes_its_window_takes_no_address() {
+    let plan = contract::compile(NOTE).unwrap();
+    for close in ["Leave", "the window"] {
+        let (mut channels, pages) = channels(LaunchUrl::default(), false);
+        let port = windows::Port::alone("/");
+        let asked = port.asked();
+        channels.port = Some(port);
+        let ask = |input: &Sender<Action>, url: &str| {
+            *asked.lock().unwrap() = Some((0, url.into()));
+            input.send(Action::Open(0, url.into())).unwrap();
+        };
+        window_worker(plan.clone(), (channels, pages), |input, pages| {
+            ask(input, "/note");
+            let frame = wait_for(input, pages, |f| {
+                f.controls.iter().any(|c| c.title == "Page /note")
+            });
+            assert_eq!(*asked.lock().unwrap(), None);
+            input.send(Action::Presented(frame.receipt.id)).unwrap();
+            input
+                .send(match close {
+                    "Leave" => Action::Press(target(&frame, "Leave").unwrap()),
+                    _ => Action::RequestClose,
+                })
+                .unwrap();
+            ask(input, "/note");
+        });
+        assert_eq!(*asked.lock().unwrap(), Some((0, "/note".into())), "{close}");
+    }
+}
+
 pub(super) const GUARD: &str = r#"component App:
   state saving = false
   action before:
@@ -117,6 +169,47 @@ fn seeded_before_unload_can_keep_the_window_until_an_action_closes_it() {
         input
             .send(Action::Press(target(&held, "Finish saving").unwrap()))
             .unwrap();
+        wait_for(input, pages, |f| f.closes);
+    });
+}
+
+#[test]
+fn seeded_before_unload_reads_the_reports_of_mounted_editors() {
+    let source = r#"component App:
+  collect:
+    saving: bool = any
+  state asked = false
+  action before:
+    if saving:
+      asked = true
+      preventDefault()
+  view:
+    column beforeunload=before:
+      text (asked ? "Still saving" : "Ready")
+      Editor()
+component Editor:
+  state busy = true
+  report:
+    saving = busy
+  action finish:
+    busy = false
+  view:
+    button (busy ? "Finish" : "Saved") press=finish
+"#;
+    page_worker(source, |input, pages| {
+        let frame = wait_for(input, pages, |f| target(f, "Finish").is_some());
+        input.send(Action::Presented(frame.receipt.id)).unwrap();
+        input.send(Action::RequestClose).unwrap();
+        let held = wait_for(input, pages, |f| {
+            f.closes || f.receipt.id != frame.receipt.id
+        });
+        assert!(!held.closes, "the close did not wait for the editor");
+        input.send(Action::Presented(held.receipt.id)).unwrap();
+        let finish = target(&held, "Finish").unwrap();
+        input.send(Action::Press(finish)).unwrap();
+        let saved = wait_for(input, pages, |f| target(f, "Saved").is_some());
+        input.send(Action::Presented(saved.receipt.id)).unwrap();
+        input.send(Action::RequestClose).unwrap();
         wait_for(input, pages, |f| f.closes);
     });
 }
@@ -219,7 +312,7 @@ pub(super) mod window_tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    fn showing(text: &str) -> Vec<Window> {
+    pub(in crate::desktop) fn showing(text: &str) -> Vec<Window> {
         let windows = Window::list_toplevels().into_iter();
         let windows = windows.filter_map(|w| w.downcast::<Window>().ok());
         windows
@@ -227,7 +320,7 @@ pub(super) mod window_tests {
             .collect()
     }
 
-    async fn until(what: &str, ready: impl Fn() -> bool) {
+    pub(in crate::desktop) async fn until(what: &str, ready: impl Fn() -> bool) {
         for _ in 0..500 {
             if ready() {
                 return;
@@ -237,7 +330,7 @@ pub(super) mod window_tests {
         panic!("{what}");
     }
 
-    async fn press(page: &str, button: &str) {
+    pub(in crate::desktop) async fn press(page: &str, button: &str) {
         until(page, || showing(page).len() == 1).await;
         let label = labelled(showing(page)[0].upcast_ref(), button).unwrap();
         let button = label.ancestor(Button::static_type()).unwrap();
@@ -245,7 +338,7 @@ pub(super) mod window_tests {
     }
 
     /// Wait for a frame on the screen, from which on the window asks its app.
-    async fn painted(window: &Window) {
+    pub(in crate::desktop) async fn painted(window: &Window) {
         let clock = window.frame_clock().unwrap();
         let (painted, mut after) = unbounded();
         let watch = clock.connect_after_paint(move |_| drop(painted.unbounded_send(())));
@@ -398,6 +491,39 @@ component App:
                     flags.borrow_mut().push(closing);
                     |_: &exact_plan::Plan, _: &mut api::Images| Ok(((), ()))
                 })
+            },
+        );
+    }
+
+    /// The close and the request reach the app at once, in either order.
+    async fn use_closing() {
+        press("Page /", "Open").await;
+        for _ in 0..10 {
+            until("the note", || showing("Page /note").len() == 1).await;
+            let note = showing("Page /note").remove(0);
+            painted(&note).await;
+            note.close();
+            press("Page /", "Open").await;
+            until("a new window", || {
+                let notes = showing("Page /note");
+                notes.len() == 1 && notes[0] != note
+            })
+            .await;
+        }
+        press("Page /note", "Leave").await;
+        until("one window", || showing("Leave").len() == 1).await;
+        press("Page /", "Leave").await;
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn seeded_a_page_asked_of_a_closing_window_opens_in_a_new_one() {
+        in_app(
+            "close_tests::window_tests::seeded_a_page_asked_of_a_closing_window_opens_in_a_new_one",
+            contract::compile(NOTE).unwrap(),
+            use_closing(),
+            |app, plan| {
+                windows::run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
             },
         );
     }

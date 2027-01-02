@@ -1,4 +1,4 @@
-//! Check literal media sources in the app's bundled folders. For Apple hosts,
+//! Check literal media sources in the app's bundled folders. For native hosts,
 //! also collect complete SVG paths an image can select (LLP 1240.003 D4).
 
 mod points;
@@ -81,25 +81,27 @@ pub struct SvgImages {
 impl SvgImages {
     /// Collect complete paths without enumerating the app's files.
     pub fn collect(file: &File) -> Self {
-        if !may_select_svg(file) {
-            return Self::default();
-        }
-        let expanded = contract_syntax::expand(file).unwrap_or_default();
         let mut images = Self::default();
-        Scope::collect(file, &expanded.root, &mut |expr, direct| {
-            let Some(source) = literal(expr) else { return };
-            let Some(path) = svg_path(&source) else {
-                return;
-            };
-            images
-                .direct
-                .entry(path.to_owned())
-                .and_modify(|required| *required |= direct)
-                .or_insert_with(|| {
-                    images.paths.push(path.to_owned());
-                    direct
-                });
-        });
+        if !may_select_svg(file) {
+            return images;
+        }
+        let trace = has_image_candidate(file);
+        let phase =
+            contract_syntax::progress::phase("svg_images", || [("trace", usize::from(trace))]);
+        if trace {
+            let expanded = contract_syntax::inline::expand_for_sources(file).unwrap_or_default();
+            visit_images(file, &expanded.root, |_, path, _, direct| {
+                images
+                    .direct
+                    .entry(path.to_owned())
+                    .and_modify(|required| *required |= direct)
+                    .or_insert_with(|| {
+                        images.paths.push(path.to_owned());
+                        direct
+                    });
+            });
+        }
+        phase.end(|| [("paths", images.paths.len())]);
         images
     }
 
@@ -121,7 +123,7 @@ impl SvgImages {
 
 /// Expansion substitutes expressions into templates. The last nonempty
 /// literal must end in ".svg" or supply the final part of that extension.
-fn may_select_svg(file: &File) -> bool {
+pub fn may_select_svg(file: &File) -> bool {
     fn ending(text: &str) -> bool {
         let n = text.len().min(4);
         n != 0 && text.as_bytes()[text.len() - n..].eq_ignore_ascii_case(&b".svg"[4 - n..])
@@ -221,13 +223,42 @@ fn arguments<'a>(
         .collect()
 }
 
-/// Visit literal image choices in a component before host admission.
-pub fn visit_image_sources(file: &File, component: &Component, mut visit: impl FnMut(&str, Span)) {
-    let mut seen = HashSet::new();
-    Scope::collect(file, component, &mut |expr, _| {
+// Only the merged file has both the image and the declaration that supplies its path.
+// A suffix in a text helper alone cannot make an image select a drawing.
+fn has_image_candidate(file: &File) -> bool {
+    file.components
+        .iter()
+        .flat_map(|c| Node::walk(&c.view))
+        .any(|node| {
+            let Node::Element {
+                tag, positional, ..
+            } = node
+            else {
+                return false;
+            };
+            tag == "image"
+                && positional
+                    .first()
+                    .is_some_and(|e| literal(e).is_none_or(|source| svg_path(&source).is_some()))
+        })
+}
+
+/// Visit complete SVG image paths in the expanded entry, retaining the spelling
+/// and source range of each literal even when several uses share a path.
+pub fn visit_svg_images(file: &File, visit: impl FnMut(&str, &str, Span, bool)) {
+    if !may_select_svg(file) || !has_image_candidate(file) {
+        return;
+    }
+    // Android diagnostics need each argument's own span, even for equal calls.
+    let expanded = contract_syntax::expand(file).unwrap_or_default();
+    visit_images(file, &expanded.root, visit);
+}
+
+fn visit_images(file: &File, root: &Component, mut visit: impl FnMut(&str, &str, Span, bool)) {
+    Scope::collect(file, root, &mut |expr, direct| {
         if let Some(source) = literal(expr) {
-            if seen.insert(expr.span()) {
-                visit(&source, expr.span());
+            if let Some(path) = svg_path(&source) {
+                visit(&source, path, expr.span(), direct);
             }
         }
     });
@@ -237,6 +268,7 @@ pub fn visit_image_sources(file: &File, component: &Component, mut visit: impl F
 struct Trace<'a> {
     values: HashSet<(&'a str, Vec<&'a str>)>,
     active: HashSet<*const Expr>,
+    cycles: usize,
     declarations: HashMap<(*const Expr, Vec<&'a str>), Vec<Source<'a>>>,
 }
 
@@ -271,6 +303,7 @@ impl<'a> Output<'a, '_> {
 struct Scope<'a> {
     file: &'a File,
     component: &'a Component,
+    actions: HashMap<&'a str, &'a contract_syntax::Action>,
     values: HashMap<&'a str, Vec<(&'a Expr, Locals<'a>)>>,
     images: Vec<(&'a Expr, Locals<'a>)>,
 }
@@ -280,6 +313,13 @@ impl<'a> Scope<'a> {
         let mut scope = Self {
             file,
             component,
+            // Before type checking, the first declaration of a name wins.
+            actions: component
+                .actions
+                .iter()
+                .rev()
+                .map(|a| (a.name.as_str(), a))
+                .collect(),
             values: HashMap::new(),
             images: vec![],
         };
@@ -365,7 +405,7 @@ impl<'a> Scope<'a> {
                 let Expr::Call(name, args, _) = part else {
                     continue;
                 };
-                let Some(action) = self.component.actions.iter().find(|a| a.name == *name) else {
+                let Some(&action) = self.actions.get(name.as_str()) else {
                     continue;
                 };
                 self.writes(&action.body, &mut arguments(&action.params, args, locals));
@@ -402,8 +442,10 @@ impl<'a> Scope<'a> {
         }
         // Collection precedes the type check that rejects recursion.
         if !seen.active.insert(body) {
+            seen.cycles += 1;
             return vec![];
         }
+        let cycles = seen.cycles;
         let locals: Locals = params
             .iter()
             .enumerate()
@@ -419,7 +461,10 @@ impl<'a> Scope<'a> {
             &mut Output::Declaration(&mut sources),
         );
         seen.active.remove(&key.0);
-        seen.declarations.insert(key, sources.clone());
+        // A back edge cut off a result that another caller can reach.
+        if seen.cycles == cycles {
+            seen.declarations.insert(key, sources.clone());
+        }
         sources
     }
 

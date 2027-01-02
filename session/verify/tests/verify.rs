@@ -7,7 +7,7 @@ use exact_session::cli::{AppBuilder, TypeScriptInput};
 use exact_session_verify::api::{
     CoverageOutcome, Evidence, ExecutionOutcome, Fact, Merge, Outcome, Receipt, Walked,
 };
-use exact_session_verify::{verify, Answers, Options, Refusal, Seed};
+use exact_session_verify::{verify, Options, Refusal, Seed};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -203,11 +203,9 @@ fn hourly_the_routed_fixture_at_the_default_bound() {
 /// Caltrain's root scenes offer controls and routes once their app calls have answers.
 #[test]
 fn caltrain_reaches_home_through_its_answers() {
-    let mut adapter = exact_engine_carrier::Adapter(caltrain_data::Caltrain);
-    let answers: Box<dyn Answers> = Box::new(move |s: &str, a: &[u8]| adapter.answer(s, a));
     let app = tree().join("apps/caltrain");
     let options = Options { depth: 0, ..Options::default() };
-    let r = verify(&app, &options, exact_session::built_carrier(), Some(answers)).unwrap();
+    let r = receipt(&app, &options);
     caltrain_claims(&r);
 }
 
@@ -247,45 +245,17 @@ fn caltrain_claims(r: &Receipt) {
     }
 }
 
-/// A copy of Caltrain, whose `data` is the tree's data crate: building its carrier writes
-/// under the app's directory, which must not be the tree's.
-fn caltrain_copy(to: &Path) {
-    let from = tree().join("apps/caltrain");
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(&from).unwrap().flatten() {
-        let (name, path) = (entry.file_name(), entry.path());
-        match name.to_str() {
-            Some(".exact" | "target") => {}
-            Some("data") => {
-                std::os::unix::fs::symlink(path.canonicalize().unwrap(), to.join(name)).unwrap()
-            }
-            _ if path.is_dir() => caltrain_copy_dir(&path, &to.join(name)),
-            _ => drop(std::fs::copy(&path, to.join(name)).unwrap()),
-        }
-    }
-}
-
-fn caltrain_copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let (path, to) = (entry.path(), to.join(entry.file_name()));
-        match path.is_dir() {
-            true => caltrain_copy_dir(&path, &to),
-            false => drop(std::fs::copy(&path, &to).unwrap()),
-        }
-    }
-}
-
-/// The hourly leg: the same through the carrier `exact-session` builds from the data crate,
-/// on a copy of Caltrain.
+/// A clean checkout of the authored sources must work without a data process.
 #[test]
-#[ignore = "hourly: builds Caltrain's carrier"]
+#[ignore = "hourly: builds a fresh copy of Caltrain"]
 fn hourly_caltrain_through_its_built_carrier() {
-    let copy = std::env::temp_dir().join(format!("exact-verify-caltrain-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&copy);
-    caltrain_copy(&copy);
-    let r = receipt(&copy, &Options { depth: 0, ..Options::default() });
-    let _ = std::fs::remove_dir_all(&copy);
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("caltrain");
+    exact_session::copy_app(&tree().join("apps/caltrain"), &app).unwrap();
+    for folder in ["data", "logic"] {
+        std::fs::remove_dir_all(app.join(folder)).unwrap();
+    }
+    let r = receipt(&app, &Options { depth: 0, ..Options::default() });
     caltrain_claims(&r);
 }
 
@@ -1039,6 +1009,54 @@ component App:
     }
 }
 
+#[test]
+fn a_tool_needs_an_answer_only_when_called() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |name: &str, text: &str| std::fs::write(app.join(name), text).unwrap();
+    let source = r#"component App:
+  mutation reply as shape string
+  derive room = match reply { case some(r) => r, case none => "" }
+  tool joinRoom writes "Join a room" = join
+    returns room
+  action join(name: string):
+    send reply = book(name)
+  view:
+    text room
+"#;
+    let http = r#"source book(name: string) -> string:
+  url "https://example.test/rooms"
+  method POST
+  body json
+"#;
+    for (declaration, answer, missing) in [
+        (
+            http,
+            r#"answer fetch "https://example.test/rooms" with 200 "\"Tea\"""#,
+            "POST https://example.test/rooms",
+        ),
+        ("", r#"answer call "book" with "Tea""#, "book"),
+    ] {
+        write("app.contract", &format!("{declaration}{source}"));
+        write(
+            "app.test.contract",
+            &format!(
+                r#"test "book":
+  {answer}
+  call tool "joinRoom" with {{"name":"Tea"}} returns "Tea"
+test "missing":
+  call tool "joinRoom" with {{"name":"Tea"}}
+"#
+            ),
+        );
+        let carrier = std::sync::Arc::new(|_: &Path| panic!("started a data program"));
+        let r = verify(app, &Options::default(), carrier, None).unwrap();
+        assert_eq!(r.properties()[0].verdict(), "held", "{r}");
+        let Outcome::Unknown { obligation } = r.properties()[1].outcome() else { panic!("{r}") };
+        assert!(obligation.contains(missing), "{r}");
+    }
+}
+
 /// A command that only a host runs leaves one claim open and the rest of the walk whole.
 #[test]
 fn a_host_command_is_listed_and_does_not_stop_the_walk() {
@@ -1085,4 +1103,172 @@ component App:
     std::fs::write(app.join("app.contract"), drawn).unwrap();
     let refused = verify(app, &opts, exact_session::built_carrier(), None);
     assert!(refused.is_err(), "{:?}", refused.map(|r| r.to_string()));
+}
+
+/// Every rule is on the receipt, also one with a form that only `contract verify` checks and one
+/// that shares its name with another rule.
+#[test]
+fn every_authored_property_has_a_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = r#"component App:
+  state n = 1
+  derive half = floor(n / 2)
+  action dec:
+    n = n - 1
+  view:
+    column:
+      text `${n} ${half}`
+      button "Less" press=dec testId="less"
+"#;
+    let check = |source: &str, rules: &str| {
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        std::fs::write(app.join("app.test.contract"), rules).unwrap();
+        receipt(app, &Options { depth: 2, ..Options::default() })
+    };
+    let verdicts = |r: &Receipt| {
+        let said = r.properties().iter().map(|p| serde_json::to_value(p).unwrap());
+        Vec::from_iter(said.map(|p| format!("{}: {}", p["fact"], p["verdict"]).replace('"', "")))
+    };
+
+    // None of these rules changes the exit status.
+    let r = check(
+        source,
+        r#"always "bound":
+  expect state n >= 1
+always "derived":
+  expect state half >= 0
+never refuses "dec"
+after "dec" "focus":
+  only writes n
+  command focus "less"
+  expect state n == old - 1
+after "dec" "decrement":
+  expect state n == old - 1
+  command focus "less"
+always "twice":
+  expect n <= 1
+"#,
+    );
+    let want = [
+        "bound: not-proven",
+        "derived: not-proven",
+        "dec: not-proven",
+        "focus: not-proven",
+        "decrement: not-proven",
+        "twice: held",
+    ];
+    assert_eq!(verdicts(&r), want, "{r}");
+    assert!(r.exit_ok(), "{r}");
+    assert!(r.to_string().contains("does not check `expect state`"), "{r}");
+    for claim in &r.properties()[3..5] {
+        let Outcome::NotProven { reason } = claim.outcome() else { panic!("{r}") };
+        assert!(reason.contains("`command`") && reason.contains("`expect state`"), "{r}");
+    }
+
+    // A line that is checked decides the rule when it breaks.
+    let r = check(
+        source,
+        r#"always "twice":
+  expect n <= 1
+always "twice":
+  expect n >= 1
+after "dec" "focus":
+  expect n >= 1
+  command focus "less"
+always "no lines":
+"#,
+    );
+    let want = ["twice: held", "twice: false", "focus: false", "no lines: unknown"];
+    assert_eq!(verdicts(&r), want, "{r}");
+
+    let r = check(
+        source,
+        r#"after "dec" "frame":
+  writes none
+  command focus "less"
+"#,
+    );
+    assert_eq!(verdicts(&r), ["frame: unknown"], "{r}");
+    assert!(!r.exit_ok(), "{r}");
+
+    // No command checks these forms inside a component.
+    let inline = r#"  never refuses "dec"
+  always "bound":
+    expect state n >= 1
+  after "dec" "focus":
+    command focus "less"
+  view:
+"#;
+    let r = check(&source.replace("  view:\n", inline), "");
+    assert_eq!(verdicts(&r), ["dec: unknown", "bound: unknown", "focus: unknown"], "{r}");
+    assert!(!r.exit_ok(), "{r}");
+    for (claim, form) in r.properties().iter().zip(["never refuses", "expect state", "command"]) {
+        let Outcome::Unknown { obligation } = claim.outcome() else { panic!("{r}") };
+        assert_eq!(
+            obligation,
+            &format!("move `{form}` to `app.test.contract` and run `contract verify`")
+        );
+    }
+}
+
+#[test]
+fn after_lines_agree_together_and_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state n = 1
+  action dec:
+    n = n - 1
+  view:
+    column:
+      text `${n}`
+      button "Less" press=dec testId="less"
+"#,
+    )
+    .unwrap();
+    // A replayed failure decides a conjunction even if another line is unresolved.
+    let walked = "expect n * n >= 0";
+    let lines = [
+        ("only writes n", "held"),
+        ("expect n * n >= 1", "false"),
+        (walked, "held"),
+        ("writes none", "unknown"),
+        ("expect floor(n) == n", "unknown"),
+        ("expect n == old(n) - 1", "held"),
+        ("command focus \"less\"", "not-proven"),
+        ("expect state n == old - 1", "not-proven"),
+    ];
+    let order = ["held", "not-proven", "unknown", "false"];
+    let rank = |v: &str| order.iter().position(|&x| x == v).unwrap();
+    let mut rules = String::new();
+    let mut expected = Vec::new();
+    for (i, (line, verdict)) in lines.iter().enumerate() {
+        rules.push_str(&format!("after \"dec\" \"single {i}\":\n  {line}\n"));
+        expected.push((*verdict, *line == walked));
+        for (j, (other, second)) in lines.iter().enumerate() {
+            if i != j {
+                rules.push_str(&format!("after \"dec\" \"pair {i} {j}\":\n  {line}\n  {other}\n"));
+                let want = order[rank(verdict).max(rank(second))];
+                expected.push((want, *line == walked || *other == walked));
+            }
+        }
+    }
+    std::fs::write(app.join("app.test.contract"), &rules).unwrap();
+    let r = receipt(app, &Options { depth: 2, ..Options::default() });
+    assert_eq!(r.properties().len(), expected.len(), "{r}");
+    for (claim, (want, uses_walk)) in r.properties().iter().zip(expected) {
+        assert_eq!(claim.verdict(), want, "{claim:?}");
+        if want == "held" && uses_walk {
+            assert!(matches!(
+                claim.outcome(),
+                Outcome::Held { evidence: Evidence::Tested(_) | Evidence::Exhaustive(_) }
+            ));
+        }
+        if want == "false" {
+            assert!(claim.detail().contains("n=0"), "{claim:?}");
+        }
+    }
 }

@@ -1006,7 +1006,8 @@ fn covered_members_fixture_publishes() {
         // The queue for early presses and edits (§9) is part of each release limit.
         for (name, source, release, dev) in [
             ("member-shared", shared, 14068, 21321),
-            ("member-shared-window", &shared_window, 16384, 23390),
+            // A return settles the fields of the top screen from its own state: +41 release.
+            ("member-shared-window", &shared_window, 16425, 23390),
             ("member-shared-scroller", &shared_scroller, 15274, 22303), // Task placement adds 12 Brotli bytes.
             // Only the held field listens for its release: +5 development.
             ("member-shared-equal", &shared_equal, 14035, 21327),
@@ -1212,7 +1213,7 @@ impl RedoScriptRatchet {
             let html = std::fs::read_to_string(root.join(file)).unwrap();
             assert!(
                 split_boot(&html),
-                "{name} needs one import map and one boot"
+                "{name} needs its recorder, one import map and one boot"
             );
         }
         script_failures(name, &sizes, &ceiling)
@@ -1224,7 +1225,8 @@ fn split_boot(html: &str) -> bool {
         .split("<script")
         .skip(1)
         .map(|tag| tag.split('>').next().unwrap());
-    tags.eq([r#" type="importmap""#, ""])
+    // The recorder of early presses stands before the controls.
+    tags.eq(["", r#" type="importmap""#, ""])
 }
 
 #[test]

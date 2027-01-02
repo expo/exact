@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn only_pages_that_restore_a_row_ship_the_offset_calculation() {
+    for arg in ["", ", offset=0", ", offset=within"] {
+        let source = format!(
+            r#"component App:
+  action jump(within: number):
+    scrollIntoView("rows", 70{arg})
+  view:
+    column:
+      button "Jump" press=jump(7)
+      list id="rows" virtualized=true height=200:
+        for i in range(100) key=i:
+          text i.toString() height=40
+"#
+        );
+        let code = crate::expr_tests::build(&source).unwrap();
+        assert_eq!(
+            code.contains("offsetAt(at)+offset"),
+            !arg.is_empty(),
+            "{arg}"
+        );
+    }
+}
+
+#[test]
 fn reveals_ship_only_the_scroll_padding_the_page_can_use() {
     for (padding, percent, math) in [
         ("", false, false),
@@ -136,7 +160,7 @@ fn seeded_dialog_command_hooks_refuse_missing_and_duplicate_anchors() {
     let plan = crate::plan::Plan::new(&plan);
     let runtime = include_str!("mutation.js");
     let template = turn_template(&plan, runtime, true).unwrap();
-    let wired = wire(&plan, template, false, true, false, false).unwrap();
+    let wired = wire(&plan, template, false, true, false, Default::default()).unwrap();
     assert!(wired.contains("queueMicrotask(()=>complete(capability,reply))"));
     assert!(wired.contains("queueMicrotask(()=>deliver(capability,reply))"));
     assert!(wired.contains("queueMicrotask(land)"));

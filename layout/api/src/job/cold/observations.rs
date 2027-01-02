@@ -38,19 +38,6 @@ impl<T: LayoutTree> Asking<'_, T> {
         if !waits && self.state.deferred.part_written() {
             self.write_asked_by(records.iter().map(|rec| rec.parent));
         }
-        // The general solver has recorded what a box handed over asked, so a run here can be one of
-        // its own. No test shows it: without this some records name other runs, but no box and no
-        // cost of an edit changes.
-        let shares =
-            joins.is_some() || !waits && (self.state.any_standing || any_measured || hands_over);
-        let shared = shares.then(|| {
-            let own = joins.map(|joins| (serial, joins));
-            let runs = base..self.state.pass_serial;
-            self.shared_runs(&records, runs, own, &measured, hands_over)
-        });
-        let shared = (shared.as_ref()).map_or(Shared(base, &[], None), |(runs, joined)| {
-            Shared(base, runs, Some(joined))
-        });
         #[cfg(debug_assertions)]
         for rec in &records {
             let (run, ended) = (rec.parent_run, &work.cold_obs.ended);
@@ -61,6 +48,23 @@ impl<T: LayoutTree> Asking<'_, T> {
                 rec.child
             );
         }
+        // The general solver has recorded what a box handed over asked, so a run here can be one of
+        // its own. No test shows it: without this some records name other runs, but no box and no
+        // cost of an edit changes.
+        let shares =
+            joins.is_some() || !waits && (self.state.any_standing || any_measured || hands_over);
+        let shared = shares.then(|| {
+            let own = joins.map(|joins| (serial, joins));
+            let runs = base..self.state.pass_serial;
+            let mut shared = self.shared_runs(&records, runs, own, &measured, hands_over);
+            if hands_over && !waits && work.cold_obs.handed_after {
+                self.replace_patches(&mut records, base, &mut shared.0);
+            }
+            shared
+        });
+        let shared = (shared.as_ref()).map_or(Shared(base, &[], None), |(runs, joined)| {
+            Shared(base, runs, Some(joined))
+        });
         let asked = &mut work.cold_obs.drained_questions;
         *asked = asked.saturating_add(records.len() as u32);
         #[cfg(debug_assertions)]
@@ -245,7 +249,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             });
             let mut measured = || {
                 let arena = &self.state.arena;
-                let mut space = rec.content_space(arena);
+                let mut space = rec.content_space(arena, info.style);
                 let is_leaf = info.children.is_empty();
                 let in_grid = rec.parent_solver == Solver::Grid;
                 space.ignore_own_size[1] |= is_leaf && !in_grid;

@@ -158,7 +158,7 @@ A Badge with ink follows the surrounding scheme. Removing the ink restores the d
 
 A border width in `rem` reads the root size. A width in `em` waits for the element’s computed font size. Both snap to the same device grid as a pixel width. The resolved widths decide whether to repaint.
 
-A scroll margin or padding that reads the viewport uses the font calculation reader, which already tracks viewport changes. A margin can be negative. A corner calculation uses the two axes of the paint box as percentage bases and the same viewport reader as a translation. A resize checks watched corners against the last published radii even when the box stays the same size. Only products with a calculated corner link its evaluator. A grid track holds a percentage as signed hundredths. The compiler checks a literal percentage before conversion to a fraction. For a calculation it checks the simplified track, so `calc(16.665% * 2)` fits as `33.33%`. When a track simplifies to a `calc()` that combines a percentage and pixels, the native compiler points to the track list and suggests a single unit.
+A scroll margin or padding that reads the viewport uses the font calculation reader, which already tracks viewport changes. A margin can be negative. A corner calculation uses the two axes of the paint box as percentage bases and the same viewport reader as a translation. A resize checks watched corners against the last published radii even when the box stays the same size. Only products with a calculated corner link its evaluator. A grid track holds a percentage as signed hundredths. The compiler checks a literal percentage before conversion to a fraction. For a calculation it checks the simplified track, so `calc(16.665% * 2)` fits as `33.33%`. The native compiler and linker accept a simplified calculation that gives a single length or percentage, or the minimum of two such values. For any other calculation the compiler points to the track list and suggests a supported form.
 
 Signed letter spacing accepts pixels, em, rem and viewport lengths. A binding that can return rem subscribes to changes in the body size. For line height, match linked declarations and theme tokens before reading the live value. A number or an explicit em factor follows the font size. Convert pixel lengths with the same checked rounding as measured text (`pixel_line_height_mounts_without_other_style_tables`). Unitless text cannot supply a factor (LLP 1172.004).
 
@@ -432,12 +432,18 @@ Thirty-three consecutive parents starting at slot zero use three entries
 (`nearby_collections_share_a_page_but_keep_their_generations`).
 
 A newly declared parent with one site mounts its children in source
-order. The receipt borrows their text and appends each slot to one
-order shared by the source and the reader. The trailing site marker has
-zero width. Before a structural receipt or a new sibling changes that
-order, copy it and add the marker at the end. A refusal leaves the
-committed order intact. Retiring the parent clears its rendered
-children even if no copy was needed
+order. This includes the first nonempty batch at a declared site
+attached before its rows arrive, provided its version is still zero
+and no mixed child order exists. The receipt borrows the text and
+appends each slot to one order shared by the source and the reader.
+The trailing site marker has zero width. Before a structural receipt
+or a new sibling changes that order, copy it and add the marker at
+the end. If preparing a style during the append fails, refuse the
+entire turn even if the caller catches the error
+(`a_bad_prepared_style_refuses_the_whole_first_batch`). Rows that arrive
+after an empty turn stay between their static siblings
+(`the_first_rows_after_an_empty_turn_keep_their_place`).
+Retiring the parent clears its rendered children even if no copy was needed
 (`declared_children_share_source_order_until_a_static_sibling_arrives`).
 
 Changing a key retires the row and its descendants even when the
@@ -1121,6 +1127,8 @@ A plain view may bind `display` to a closed choice of `block` and `none`. No rea
 
 A text outside any other text may bind `display` to a closed choice of `block` and `none` in any position, because layout measures it whole and gives `block` the same box as `flex`. The guard can read anything in the text’s frame. A string that a store or the host can supply is refused (`a_saved_word_cannot_choose_a_clip_or_hide_a_block_text`). No reachable `block` or `none` may name a theme entry. A run inside a text keeps the refusal, since `block` would break the line around it, and so does the root of a component when a text in the plan mounts one.
 
+An input, text area, progress bar, image or SVG uses the same display rule as a standalone text. A button may choose block when its only child is one text caption, which may hold runs. The button and caption obey the panel geometry limits below. A link without a destination has a button's box and follows the button's rule. A summary, a popover and a link with a fixed or computed destination are refused. A product links the display guard reader for each of these controls so admission checks the frame that supplies the guard.
+
 The panel and its direct children stay in normal flow. They may omit `position` or write the literal `static` if no theme entry shares its name. Their sizes and limits are absent or literal numbers. They omit `flex-basis`. The plan declares each direct child as a view or text. A region, component use or slot cannot supply a direct child. Admission reports an unsupported child at the panel’s display binding. Route placement can replace a pane’s size or a placeholder’s display, so route owners and split markers are excluded. Lists, positioned boxes and intrinsic sizes need separate checks for collapsing margins, alignment and flex sizing. Hiding the panel removes its height from the flow. Showing it restores the stacked children without a flex or grid solver.
 
 The format-6 style link lowers each proved alternative through the current binding bridge and its kernel style parser before mount. The generated link supplies the typed answers for that plan. The session retains paint and parsed constants together only when its plan needs them. Products without a vector catalogue omit the shape metrics from admission, scalar parsing, paint inputs and companion rows (LLP 1177.019). A mounting or settlement turn borrows the constants while it publishes its fields. A computed binding selects its evaluator at link time and its declaration on each edit. An invalid alternative clears the row and records its diagnostic in the successful turn. Admission refuses an open domain or a parsed operand the scene cannot represent.
@@ -1137,7 +1145,7 @@ A `display` guard can convert a value to a string when building a lookup key. Fo
 
 A `display` guard may test a string’s prefix with `startsWith`, its suffix with `endsWith`, or a substring or list member with `includes`. It may also compare the result of `indexOf` with a number. The first match gives a zero-based UTF-16 offset in a string or an element index in a list. A miss gives −1. These calls read only their arguments. Admission checks every possible display keyword before the guard runs. The product must link both the guard and its evaluator body.
 
-For a template helper in a runtime `animation` or `-exact-exit-animation`, the compiler checks the name choices before folding the helper call (LLP 1055). A separate choice of duration or a time read from state leaves the name known, even when another template adds the easing.
+For a template helper in a runtime `animation` or `-exact-exit-animation`, the compiler checks the name choices before folding the helper call (LLP 1055). A separate choice of duration or a time read from state leaves the name known, even when another template adds the easing. Trace a name to its argument through nested templates. Check both arms before folding a constant condition. A shorthand takes at most two times and only the second can be negative.
 
 An `animation` or `-exact-exit-animation` guard may use `includes` to test membership. A returning favorite can select an entrance while the other rows stay still. Both choices must pass the same track checks as a literal animation (`macos_plays_opacity_keyframes_only_when_selected`).
 
@@ -1614,15 +1622,36 @@ Equality and inequality can use an item, field path or index. Both operands must
 load in one basic block at the right lexical depth. A caller slot outlet,
 canvas surface or unknown read rules out narrowing.
 
-For a loop keyed by the item in a literal `range(n)`, a comparison
+For a loop keyed by the item in `range(n)`, where `n` is a literal or a slot, a comparison
 `i >= shown - 1` changes only for keys between the two lower bounds,
 including the smaller bound. For `i <= shown + 1` the interval includes
 the larger bound instead. Either comparison can add or subtract a
-constant. Fractional bounds, bounds outside signed 32-bit arithmetic
-and expansions past 64 candidate keys use ordinary invalidation.
+constant. For these offsets, fractional bounds and bounds outside
+signed 32-bit arithmetic use ordinary invalidation.
 Moving from page 10 to 11 with content within one page and placeholders
 within six runs 37 bindings at both 24 and 240 pages
 (`a_page_turn_changes_only_the_edges_of_each_band`).
+
+A comparison such as `(i + start) / 2 < shown` can also narrow the keys.
+The key may first add an unchanged global number. Each following operation
+adds or subtracts a finite literal or divides by a positive finite literal.
+These operations preserve order. Binary search finds the first key beyond
+each prefix, using the binding's arithmetic in order so rounding agrees at
+the boundary. The prefix includes equality for `<=` and `>`. Only keys
+between the two cuts can change. A branch may contribute extra candidates
+when its condition excludes some of those keys. An unproved use restores
+ordinary invalidation
+(`a_scaled_range_visits_only_keys_crossing_the_threshold`,
+`range_boundaries_follow_the_binding_at_ties_and_across_branches`).
+
+When the loop keeps every row of an unchanged range, each key is its
+position. Clip each interval to the retained rows and visit that slice
+directly. An empty intersection needs no visits. If the intervals together
+would visit at least as many rows as the loop holds, use ordinary
+invalidation. The dirty set merges overlapping intervals and individual
+keys before rendering in document order. Windows and sibling sites still
+expand intervals to at most 64 candidate keys before falling back
+(`overlapping_ranges_and_a_selected_key_visit_each_row_once`).
 
 For equality and inequality only the old and new keys can change the answer. Kept rows look them
 up by typed identity, which compares both signs of zero alike. Windows
@@ -1797,6 +1826,17 @@ text and a refused byte charge with
 `fixed_label_styles_keep_their_fields_across_changed_reads_and_refusal`.
 Check late failure and rollback with
 `label_receipts_validate_the_whole_batch_before_using_keys`.
+
+The text can also be the only child of a single parent. Every field on
+that parent must depend only on constants, the item and its index. A
+button may keep its handler because those inputs stand and the arm has
+no local slots. Check the mounted parent, its sole child and the child's
+fields before evaluating any text. Visit the affected occurrences in
+document order, check the combined charge, then publish each caption
+under its own parent. A changing parent takes the ordinary row path
+(`wrapped_labels_keep_the_button_and_charge_only_the_text`,
+`wrapped_labels_refresh_a_changing_parent`,
+`wrapped_labels_follow_partial_reads_and_restore_a_refused_caption`).
 
 With the item and key fixed, a render that keeps the same reads and
 byte charge and has no nested regions before or after can keep the
@@ -2589,9 +2629,9 @@ Hello's plan as its product builds it (the Apple tool's compilation, with the ap
 Hello builds and presents on the core in the Apple host as a second, explicit product (piece 4). These six pieces take it from there to the product the host ships, in this order. Each states what holds, or what it waits for and the check that closes it.
 
 1. **A core engine that owns its plan.** Holds: the engine shares its plan by reference count with its session and its sites and borrows nothing from its caller (the engine adapter, above). A hostless test builds the core from plan bytes it then drops and runs Hello's script above unchanged (`cargo test -p exact-core-engine --test hello a_core_that_owns_its_plan_runs_hellos_script`).
-2. **One styled measurer.** The Apple session accepts a plain or styled measurer. The plain adapter joins the runs and uses the first run’s size. For Hello’s single run, the two constructors must produce the same revision rows, applied scenes and verdicts at open, on a press and through both resizes. Each session numbers its own document generation. Doubling the measured advance must change the first revision (`apple/tests/core_product.rs`). This comparison covers Hello. Multiple styles in one request still need a styled measurer.
+2. **One styled measurer.** The Apple session accepts a plain or styled measurer. The plain adapter joins the runs and uses the first run’s size. For Hello’s single run, the two constructors must produce the same revision rows, applied scenes and verdicts at open, on a press and through both resizes. Each session numbers its own document generation. Doubling the measured advance must change the first revision (`apple/product-tests/tests/core_product.rs`). This comparison covers Hello. Multiple styles in one request still need a styled measurer.
 3. **The host states its column.** Holds for the core. An engine's column is its host's input, held by the engine and its session, and nothing a session shows is read from the process's switch once that input is given. The kernel's row setter, through which the dynamic loader's style parser answers, reads the switch for what a column decides: a metric the compiler names (`metrics::of`, `metrics::text`) and a base length an author names (`scale::text`, under the theme reader). The parser gives it no such value. For a session in a column it first writes the value as that column has it (`exact_core_link::dynamic`, at boot and at each later mount); with no column it refuses the value, so a generated product carries an answer for each column that has one and none from the process that built it. UIKit admits a Forma length token that resolves to one base name without theme axes, conditional values or a role override. An app definition wins. Otherwise the generated and dynamic links look up the name in the session’s column just as for a direct use. The four corners and the content inset must agree at 16 × 16 and 80 × 80 points (`cargo test -p exact-core-products --test selection uikit_length_aliases`). A theme expression over a base name such as `calc(space.xs * 2)` still refuses the plan as `theme.contextual`. A generated product also refuses a base length chosen by state when the links have no answer for it. Two engines alive in one process at two columns, and two more built under each position of the switch, show a plan in their own while the switch is thrown through every column: for a metric on a box, on a font and on a colour, and for a base length on a box, on a corner and chosen by state. A host that reads the switch lays out at whatever it shows (`cargo test -p exact-core-engine --test column`). The link crate's `boot` and `boot_at` have no host and take the session's column as an argument: the style links and the layout are given that one, so a session booted there shows its column's base lengths and its column's heading weight and leading under every position of the switch (`cargo test -p exact-core-link --test column`). Its `admit` and `translate` build no session: each reads the switch once, as the column of that call. `emit` admits a plan in the column of the process that builds it. UIKit opens the session in the iOS column. Its stamped, per-app and development builds use that column for literal lengths, class choices and calculations. AppKit keeps the web column for authored lengths. New iOS development packs declare `ios`. Admission follows the declared column of a compatible pack, including `web` for an older host.
-4. **The tool selects the engine a plan.** Open, with its first slice built. `exact-apple-tool build <device|simulator> core` builds Hello on the core as a second product (`org.exact.skeleton.hello-core.release`) beside the default one, which stays on the current engine: the plan's generated links (`exact_core_link::emit`, refusing a plan the core does not admit whole), the session's archive built for them by the catalogue's recipe with `--cfg exact_core_product`, in the product's own directory, and a generated registry with no link registry. In the registry's place the host passes null for a session that opens its root at creation and a word the session never reads for one whose first open is the host's, as a launch's is, so a launched session opens its URL once on the core as on the current engine (`a_session_its_host_opens_presents_the_same_after_that_one_open`). Under that cfg the session's engine is the core with what the links select (`apple/src/core_product.rs`); the session drives it through `Engine` as it drives the current engine, by the same exported entries. The build refuses a development flavor, a plan that selects any archive but the base session's, and the engine-free reference app. Its archive is the product's alone: neither SDK catalogue's fifty archives nor the resident host's four has a recipe with its cfg or its directory. Still open: the choice made from the plan instead of an argument, the archive in the catalogue, the core product's ledger rows and ratchets, and the walking-skeleton suite on it. Checked on the Mac through the session beside the current engine (`apple/tests/core_product.rs`, built as the tool builds it), in a simulator (`cargo test -p exact-apple-tool --test simulator core_hello:: -- --ignored`: one first frame and the same ink on both engines, one frame after a text size change, and cold launches) and on the device link (C8).
+4. **The tool selects the engine a plan.** Open, with its first slice built. `exact-apple-tool build <device|simulator> core` builds Hello on the core as a second product (`org.exact.skeleton.hello-core.release`) beside the default one, which stays on the current engine: the plan's generated links (`exact_core_link::emit`, refusing a plan the core does not admit whole), the session's archive built for them by the catalogue's recipe with `--cfg exact_core_product`, in the product's own directory, and a generated registry with no link registry. In the registry's place the host passes null for a session that opens its root at creation and a word the session never reads for one whose first open is the host's, as a launch's is, so a launched session opens its URL once on the core as on the current engine (`a_session_its_host_opens_presents_the_same_after_that_one_open`). Under that cfg the session's engine is the core with what the links select (`apple/src/core_product.rs`); the session drives it through `Engine` as it drives the current engine, by the same exported entries. The build refuses a development flavor, a plan that selects any archive but the base session's, and the engine-free reference app. Its archive is the product's alone: neither SDK catalogue's fifty archives nor the resident host's four has a recipe with its cfg or its directory. Still open: the choice made from the plan instead of an argument, the archive in the catalogue, the core product's ledger rows and ratchets, and the walking-skeleton suite on it. Checked on the Mac through the session beside the current engine (`apple/product-tests/tests/core_product.rs`, built as the tool builds it), in a simulator (`cargo test -p exact-apple-tool --test simulator core_hello:: -- --ignored`: one first frame and the same ink on both engines, one frame after a text size change, and cold launches) and on the device link (C8).
 5. **Identifiers and field edits.** Open. Under the core's cfg the session exports no identifier reader, no queued-field-edit question and no development sites; each waits for its reader on the core. It exports no development driver, and none is owed for this product: the core build refuses a development flavor. Closed by the host suite's identifier and field checks on the core. Cargo can enable the development feature through a test dependency. A product still omits slot inspection and write locations when it records a reply.
 6. **No id read as an order.** Done in the host's sources (`apple/swift`). An id and its generation say only whether a node is the one the host held (C10). The host orders no two ids, subtracts none, and writes none down to read back as a node. When it must put nodes in order, it asks the bridge for each node's place in the applied scene (`exact_snapshot_place`). That lookup is one pass over the scene's ids, with no index, and is made only when there are two or more nodes to order. Three rules use it. The viewport comes from the first outlet in the scene's order that has a stack (`SessionView.viewportOutlet`, read by `nativeContentRect` in `apple/swift/Chrome.swift` and `contentRect` in `apple/swift/Applier.swift`). Scroll reports waiting in one pass are sent in the scene's order (`flushReports` in `apple/swift/Reports.swift`). Statuses that one revision changes are announced in the order of the applied scene (`statusProjection` in `apple/accessibility/Accessibility.swift`). Three checks use scenes whose ids run against their order: a hostless test of the place, read again after a second apply (`cargo test -p exact-apple-session --lib a_nodes_place_follows_the_applied_scenes_order`); two outlets, the first with the greater id (`viewport_follows_the_first_outlet` in `apple/tool/tests/simulator/rulings.rs`); and two statuses changed together, the upper with the greater id (`apple/tool/tests/accessibility/status-order.contract`). Two cases have no fixture: the order of two scroll reports, and entries reordered in the same revision as two status changes. Outside the host's sources, the development listener's dump lists nodes by id (`platformNodes` in `apple/development/Listener.swift`); no shipped app links it.
 

@@ -75,15 +75,11 @@ impl Sources {
         if !release.protocol_routes.is_empty() {
             return Err("Linux modules do not support protocol callbacks".into());
         }
-        for (id, digest) in &release.implementations {
+        for id in release.implementations.keys() {
             if !id.starts_with("local/") {
                 continue;
             }
             let schema = local::load(root, id, Target::Linux)?;
-            let host = "exact_linux::providers";
-            if out.stage.load(&schema, Target::Linux, digest, host)? {
-                continue;
-            }
             out.camera |= local::linux_access(&schema)? == local::LinuxAccess::Camera;
             let api = codegen::generate_linux(&schema)?;
             out.stage
@@ -139,7 +135,17 @@ impl Sources {
                 let portal = (file == LOGIN).then_some(PORTAL);
                 let asks = (self.permission && file == REMINDERS).then_some(PERMISSION);
                 let timed = (self.timed && file == REMINDERS).then_some(SCHEDULE);
-                let sources = [Some(source), rich, image, paste, portal, asks, timed];
+                let shared = (self.windows && file == REMINDERS).then_some(SHARED);
+                let sources = [
+                    Some(source),
+                    rich,
+                    image,
+                    paste,
+                    portal,
+                    asks,
+                    timed,
+                    shared,
+                ];
                 let sources = sources.into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
@@ -196,14 +202,18 @@ impl Sources {
                 "exact_linux::providers::Package::login_item(include_bytes!(\"login.json\"), {id:?}, {name:?})?,\n",
             ));
         }
+        let mut service = "reminders".to_owned();
+        if self.timed {
+            service.push_str(".with_times((), exact_linux::providers::schedule::LocalTime)");
+        }
+        if self.permission {
+            service.push_str(".with_permission(exact_linux::providers::allowed)");
+        }
         if reminders {
-            packages.push_str("reminders");
-            if self.timed {
-                packages.push_str(".with_times((), exact_linux::providers::schedule::LocalTime)");
-            }
-            if self.permission {
-                packages.push_str(".with_permission(exact_linux::providers::allowed)");
-            }
+            packages.push_str(match self.windows {
+                true => "reminders.package()",
+                false => &service,
+            });
             packages.push(',');
         }
         for name in &self.stage.packages {
@@ -227,6 +237,11 @@ impl Sources {
     )"#
         );
         let run = if reminders {
+            // The windows post and withdraw through one service.
+            let run = match self.windows {
+                true => format!("{{\n    let reminders = {service}.shared();\n    {run}\n}}"),
+                false => run,
+            };
             format!(
                 r#"exact_linux::providers::Package::with_reminders(include_bytes!("reminders.json"), |reminders| {run})"#
             )
@@ -249,6 +264,7 @@ const LOGIN: &str = "src/login.json";
 const PORTAL: &str = "src/portal.rs";
 const PERMISSION: &str = "src/providers/reminders.rs";
 const SCHEDULE: &str = "src/providers/schedule.rs";
+const SHARED: &str = "src/providers/shared.rs";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
 const PASTE: &str = "src/desktop/clipboard_read/paste.rs";
@@ -271,7 +287,9 @@ pub(super) fn describe(
     app_code: Option<&exact_library_build::DesktopAppCode>,
 ) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
-    let actor = super::actor::sources(root, plan)?;
+    let actor = super::actor::sources(map, plan)?;
+    // Compiled code that answers every source leaves the crate without a call.
+    let package = package.filter(|_| app_code.is_none_or(|code| !code.script_sources.is_empty()));
     if let Some(name) = package {
         if root.join("rust").exists() {
             return Err("A Linux app with native modules or the clipboard answers its Rust queries while it runs. Use live queries in the folders logic and data in place of rust/answers.json.".into());
@@ -284,12 +302,12 @@ pub(super) fn describe(
     let sources = Sources::collect(root, plan)?;
     let script = match app_code {
         Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
-        None => root.join("app.ts").exists(),
+        None => super::has_script(map, plan),
     };
     if script {
         let omit = if sources.camera {
             "a module that uses the camera"
-        } else if actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+        } else if actor.is_empty() && !super::kept_secrets(map, plan).is_empty() {
             "kept secrets, or name the sources that use them in `dataActor` in app.json"
         } else {
             ""
@@ -348,7 +366,7 @@ pub(super) fn window(
     let root = map.compiled_app_root();
     let script = match app_code {
         Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
-        None => root.join("app.ts").exists(),
+        None => super::has_script(map, plan),
     };
     let services = api::providers::WindowServices::select(plan, collection.is_some(), script);
     let uses = services.uses;
@@ -360,9 +378,9 @@ pub(super) fn window(
     if root.join("app.ibc").exists() || package.is_some() {
         return Err(format!("To use {uses} on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.").into());
     }
-    let actor = super::actor::sources(root, plan)?;
+    let actor = super::actor::sources(map, plan)?;
     let compiled_store = !script && app_code.is_some_and(|code| code.services.secrets);
-    if !compiled_store && actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+    if !compiled_store && actor.is_empty() && !super::kept_secrets(map, plan).is_empty() {
         return Err(format!("To use {uses} on Linux, omit kept secrets, or name the sources that use them in `dataActor` in app.json.").into());
     }
     let module = script
@@ -405,6 +423,7 @@ fn compile_script(
         return super::actor::compile(map, plan, actor, None, app_code, release);
     }
     let direct = crate::ops::stage::direct_surface(
+        exact_library_build::Host::Linux,
         map.compiled_app_root(),
         app_code.is_some_and(|c| c.uses_direct),
     )?;
@@ -447,6 +466,14 @@ panic = "unwind"
 strip = true
 "#;
 
+/// The program that a build makes for the app.
+#[cfg(test)]
+pub(super) fn main(root: &Path, app: &api::App, plan: &Plan) -> String {
+    let (mut sources, _) = Sources::verified(root, plan, app).unwrap();
+    sources.main(b"");
+    String::from_utf8(sources.stage.files["src/main.rs"].clone()).unwrap()
+}
+
 #[test]
 fn seeded_linux_reminder_binds_the_installed_sdk_source() {
     let dir = tempfile::tempdir().unwrap();
@@ -467,6 +494,11 @@ component Notes:
     let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
     let source = "src/providers/notifications.rs";
     binds_installed_source(&mut sources, root, local::NOTIFICATIONS, source);
+    // The windows of an app share the service through one more file.
+    let host = root.join("linux-sdk/host/linux");
+    sources.windows = true;
+    let missing = sources.bind_standard(&host).unwrap_err();
+    assert!(missing.contains("src/providers/shared.rs"), "{missing}");
 }
 
 /// The release holds the digest of the source that the app links, so another SDK changes it.
@@ -688,9 +720,7 @@ fn an_app_with_modules_or_the_clipboard_links_the_commands_that_it_uses() {
         let main = |source: &str| {
             write("app.contract", source);
             let (app, plan, _) = super::compile(root, false, None).unwrap();
-            let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
-            sources.main(b"");
-            String::from_utf8(sources.stage.files["src/main.rs"].clone()).unwrap()
+            self::main(root, &app, &plan)
         };
         let view = "  view:\n    button \"Go\" press=go\n";
         let several = main(&format!("{head}component Reader:\n{opens}{view}"));
@@ -745,6 +775,30 @@ export const share = (s: string): Promise<string> => writeHtml({ html: `<b>${s}<
         super::tests::open(&app, &plan, root).unwrap();
         let services = WindowServices::for_app(&app, &plan);
         assert_eq!(services.map(|row| row.lock), lock);
+        let shares = "\"collection-windows";
+        assert!(!linked_for(root, &app, &plan).0.contains(shares));
+        // Each window over the collection links packages of its own.
+        if lock.is_some() {
+            let opens = source
+                .replacen("component ", "routes nav:\n  home \"/\"\ncomponent ", 1)
+                .replacen(
+                    "  mutation copied",
+                    "  action another:\n    openWindow(path(\"home\"))\n  mutation copied",
+                    1,
+                )
+                .replacen(
+                    "      button",
+                    "      button \"Open\" press=another\n      button",
+                    1,
+                );
+            let (app, plan, _) = build(&opens).unwrap();
+            super::tests::open(&app, &plan, root).unwrap();
+            let services = WindowServices::for_app(&app, &plan);
+            assert_eq!(services.map(|row| row.lock), lock);
+            let main = self::main(root, &app, &plan);
+            assert!(main.contains("run_provider_windows("), "{main}");
+            assert!(linked_for(root, &app, &plan).0.contains(shares));
+        }
         fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
         write("modules/meter/linux/lib.rs", "// boundary double");
         let module = "module:\n  async read(name: string) -> string\n";
@@ -772,10 +826,6 @@ export const share = (s: string): Promise<string> => writeHtml({ html: `<b>${s}<
         if lock.is_some() {
             let page = "  resource page = exactPage() as shape Page\n";
             refused("exactPage", "type Page = { hasFocus: bool }\n", page, "");
-            let routes = "routes nav:\n  home \"/\"\n";
-            let open = "  action another:\n    openWindow(path(\"home\"))\n";
-            let button = "      button \"Open\" press=another\n";
-            refused("openWindow", routes, open, button);
             let read = "  mutation reading as shape string\n  action measure:\n    send reading = read(name=\"a\")\n";
             let button = "      button \"Read\" press=measure\n";
             let module = "use read from \"local/meter\"\n";
@@ -905,6 +955,16 @@ fn an_account_links_the_clipboard_beside_its_sign_in() {
         assert_eq!(
             reason,
             "To use the clipboard in an app with an account on Linux, omit readImage."
+        );
+        let opens = source.replacen(
+            "  action copy:\n",
+            "  action copy:\n    openWindow(path(\"notes\"))\n",
+            1,
+        );
+        let reason = build(&opens).err().unwrap();
+        assert!(
+            reason.starts_with("An app with an account has one window"),
+            "{reason}"
         );
 
         fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
@@ -1178,14 +1238,24 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     if api::status_item(plan) {
         features.push_str(r#"", "tray"#);
     }
+    if api::shares_collection(app, plan) {
+        features.push_str(r#"", "collection-windows"#);
+    }
     if api::sidebar(app, plan) {
         features.push_str(r#"", "custom-sidebar"#);
     }
     if app.surfaces.is_some() {
         features.push_str(r#"", "surfaces"#);
     }
+    if api::surfaces::models(app) {
+        features.push_str(r#"", "surface-models"#);
+        lock = format!("models-{lock}");
+    }
     if !app.streams.is_empty() {
         features.push_str(r#"", "event-streams"#);
+    }
+    if api::moves(plan) {
+        features.push_str(r#"", "package-motion"#);
     }
     if exact_core_link::plan_uses_refresh(plan) {
         features.push_str(r#"", "gtk-refresh"#);
@@ -1229,12 +1299,6 @@ pub(super) fn link(
     output: &Path,
 ) -> Result<std::collections::BTreeSet<PathBuf>, String> {
     let (mut sources, input) = Sources::verified(root, plan, app)?;
-    if !sources.stage.libraries.is_empty() {
-        let cache = root.join("target/exact-linux/modules/rust");
-        sources.stage.compile(root, &cache, output)?;
-        // Cargo read the app's own files.
-        Sources::verified(root, plan, app)?;
-    }
     let sdk = sdk_root()?;
     let io = |e: std::io::Error| format!("Linux module SDK {}: {e}", sdk.display());
     let host = sdk.join("host/linux");

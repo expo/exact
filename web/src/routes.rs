@@ -32,7 +32,9 @@ mod fragments;
 mod moves;
 use crate::sanitize::wrap_fragment_href as fragment_href;
 pub(crate) use fragments::{fragment_link, unmatched_link};
-pub(crate) use moves::{back_or_select, declared, moves_router, operations, Operations};
+pub(crate) use moves::{
+    back_or_select, declared, moves_links, moves_router, operations, Operations,
+};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
 #[path = "route_slide.rs"]
@@ -220,7 +222,7 @@ pub(crate) fn address(plan: &Plan, raw: &str) -> Result<String, String> {
             Err(error) => Err(error.to_string()),
         })
     } else {
-        exact_core_route::canonical_url(plan, Some(raw)).map_err(|e| e.to_string())
+        plan.canonical_address(raw)
     }
 }
 
@@ -284,11 +286,6 @@ pub(crate) fn external_return(plan: &Plan) -> Option<String> {
         .map(|test| format!(r"if(typeof r==='string'&&!/\p{{Cc}}/u.test(r)&&{test}(r))return r;"))
 }
 
-// An embedded app can navigate to an earlier page without an authored Back.
-fn native_pop(plan: &Plan) -> bool {
-    operations(plan).shorten || plan.facts.development || one_document(plan)
-}
-
 fn navigation_helpers(
     plan: &Plan,
     scroll: bool,
@@ -326,7 +323,7 @@ fn navigation_helpers(
         ("tx-split", plan.facts.tx_split),
         ("deferred", deferred),
         // The link's handler runs after the new entry releases a pending Back.
-        ("back-link", links && native_pop(plan)),
+        ("back-link", links && operations(plan).native_pop),
     ];
     let mut js = crate::bindings::hooks(
         select(include_str!("route-links.js"), &choices).trim_end(),
@@ -368,6 +365,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 pub(crate) fn enabled_unkeyed(plan: &Plan) -> bool {
     plan.router.is_some()
         && (has_navigate_handler(plan)
+            || split::modal_session(plan)
             || retained(plan) && client(plan)
             || plan.reads_split()
             || (split::selected(plan) || crate::route_window::enabled(plan))
@@ -631,6 +629,16 @@ pub(crate) fn stateful_unkeyed(plan: &Plan) -> bool {
             let reads = reached(plan);
             reads.alias_top || only_router(plan) && (reads.stack || reads.tab || reads.record)
         }
+        || acts_on_answers(plan)
+}
+
+/// Whether the page has an answer and handlers beside it, such as a button that shares or refreshes
+/// it. Such a page runs a session even when it writes no state and opens no route.
+fn acts_on_answers(plan: &Plan) -> bool {
+    plan.router.is_some()
+        && plan.mutations.is_empty()
+        && !plan.resources.is_empty()
+        && !plan.handlers.is_empty()
 }
 
 // A stack read can select the session writer for a URL shell. It cannot
@@ -641,6 +649,7 @@ pub(crate) fn session_state(plan: &Plan) -> bool {
 
 fn session_unkeyed(plan: &Plan) -> bool {
     !plan.resource_pages.is_empty()
+        || split::modal_session(plan)
         || (input(plan) && enabled_unkeyed(plan) || sources::platforms(plan))
         || scalar_session(plan)
         || crate::static_pages::is_scalar_session(plan)
@@ -734,20 +743,38 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         all.part_rules.borrow_mut().extend(route.part_rules.take());
         page.route_href |= route.route_href.get();
         let mut script = std::sync::Arc::unwrap_or_clone(std::mem::take(&mut page.activation));
-        if !census.refusals.is_empty() {
+        if census.refuses_document() {
             page.shape_data.clear();
             return Ok(());
         }
         let end = "})();</script>";
-        if split::has_route_modal(&selected) {
-            if let Some(body) = script.strip_suffix(end) {
-                let escape = split::modal_escape_js(plan);
-                page.boot.extend_tail(escape.len());
-                script = format!("{body}{escape}{end}");
+        // A large app's script has tens of megabytes, so these parts go into it in place.
+        if script.ends_with(end) {
+            let at = script.len() - end.len();
+            let loads = match census.tx_split {
+                true => split::BackLoads::Region {
+                    router: page.boot.nav.is_some(),
+                },
+                false => split::BackLoads::Nothing,
+            };
+            let back = split::back_script(&selected, loads);
+            if census.split_regions && plan.facts.cold_region.is_none() {
+                let edit = split::continued_back(&selected, census.literal_regions, &back);
+                page.region_edits.extend(
+                    edit.map(|(back, from, to)| crate::regions::Edit::at(at + back, from, to)),
+                );
+            }
+            if !back.is_empty() {
+                page.boot.extend_tail(back.len());
+                script.reserve_exact(back.len());
+                script.insert_str(at, &back);
             }
         }
         if input(plan) && plan.facts.cold_region.is_none() {
-            let body = script.strip_suffix(end).ok_or("route script wrapper")?;
+            let body = script
+                .strip_suffix(end)
+                .ok_or("route script wrapper")?
+                .len();
             let scroll = crate::route_scroll::places(plan);
             let links = |deferred: bool| {
                 navigation_helpers(
@@ -765,15 +792,13 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
                 links(false)?
             };
             if census.split_regions {
-                page.region_edits.push(crate::regions::Edit::at(
-                    body.len(),
-                    &helpers,
-                    links(true)?,
-                ));
+                page.region_edits
+                    .push(crate::regions::Edit::at(body, &helpers, links(true)?));
             }
             page.boot.links = helpers.len();
             page.boot.extend_tail(helpers.len());
-            script = format!("{body}{helpers}{end}");
+            script.reserve_exact(helpers.len());
+            script.insert_str(body, &helpers);
         }
         page.activation = script.into();
         return Ok(());
@@ -792,6 +817,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             "reserved",
             reads_depth && plan.facts.route_options.reserve_literals,
         ),
+        ("tab-contexts", crate::native_route::page_contexts(plan)),
+        ("context-query", codec::declares_queries(plan)),
         ("peers", has_peers(plan)),
         ("depth", reads_depth),
         ("tabs", expanded(plan)),
@@ -1040,6 +1067,7 @@ pub(crate) fn dialog_or_popover(plan: &Plan, site: usize) -> bool {
 #[derive(Default)]
 pub(crate) struct Session {
     pub(crate) deferred_local: bool,
+    pub(crate) cold_opener: bool,
     pub(crate) has_continuation: bool,
     pub(crate) startup: bool,
     pub(crate) data_module: bool,
@@ -1112,7 +1140,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let fallback = plan.routes.iter().any(|r| r.notfound);
     let redo = plan.routes.len() > 1 || fallback || parameterized || !plan.query_params.is_empty();
     let ops = operations(plan);
-    let native = native_pop(plan);
+    let native = ops.native_pop;
     let routed_input = input(plan);
     let task = redo || routed_input || ops.store;
     let carry = routed_input || ops.store && ops.shorten;
@@ -1197,25 +1225,31 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "refusable-tabs", ops.reset && refusable_tabs(plan));
     let source = select_template(&source, "fence-calls", fence_calls(plan));
     // A guard drops the refused visit before it opens the page that it names.
-    let back = ops.back || split::has_route_modal(plan) || guarded;
-    let source = select_template(&source, "back", back);
+    let source = select_template(&source, "back", ops.back || guarded);
     let asks = !sources::guard_sources(plan).is_empty();
     let source = select_template(&source, "asks", asks);
     let drop = plan.facts.route_options.restored.as_deref();
     let restored = drop.is_some();
-    let source = select_template(&source, "stays", asks || restored || client);
+    let saves = crate::web_persist::fences(plan);
+    let source = select_template(
+        &source,
+        "stays",
+        asks || restored || client || saves || sources::fences_sends(plan),
+    );
     let source = select_template(&source, "asked", options.data_module && shell);
     let fresh = plan.facts.route_options.fresh.is_some();
     let source = select_template(&source, "fresh", fresh);
     let source = select_template(&source, "restored", restored);
     let source = crate::web_persist::with_drop(&source, drop);
+    let source = select_template(&source, "saves", saves);
     let source = select_template(&source, "guards", guarded);
     let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
     let source = select_template(&source, "auth-fence", guarded || fresh);
     let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "stacked", split::stacked_sheets(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
-    let source = select_template(&source, "tab-contexts", tab_contexts(plan));
+    let tabs = tab_contexts(plan);
+    let source = select_template(&source, "tab-contexts", tabs);
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
@@ -1236,6 +1270,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     }
     let slots = crate::resource::slots(plan);
     let source = kept::session(plan, &source, plan.facts.development)?;
+    let source = select_template(&source, "tab-jump", shell && tabs);
     let source = select_template(&source, "split-push", adaptive);
     let source = select_template(&source, "mint-id", redo || ops.replace);
     let source = select_template(&source, "redo", redo);
@@ -1256,6 +1291,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "popover-widgets", widgets);
     let source = select_template(&source, "page-popover", popover);
     let source = select_template(&source, "page-overlay", keep);
+    let source = select_template(&source, "cold-opener", options.cold_opener);
     // A pending request has no state for the next Back. Look up its new destination only
     // if it is still on screen at the end of the task.
     let source = select_template(&source, "native-pop", native);

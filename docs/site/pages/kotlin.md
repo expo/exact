@@ -1,10 +1,16 @@
 # Write app logic in Kotlin
 
-Write Kotlin `suspend` methods and synchronous direct functions in `app.kt`. Contract calls them by name. Exact compiles Kotlin to Android DEX, WebAssembly in the browser, and native code on iOS, macOS, Linux and Windows (x64). A native app without `app.ts` ships no JavaScript engine.
+Write Kotlin `suspend` methods and synchronous direct functions in `app.kt`. Contract calls them by name. Exact compiles Kotlin to Android DEX, WebAssembly in the browser, and native code on iOS, watchOS, macOS, Linux and Windows (x64). A native app without `app.ts` ships no JavaScript engine.
 
-Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Kotlin cannot be in one app with Swift or Blood. Each source or direct function belongs to one file.
+Use it when you want Kotlin's coroutines, Android SDK APIs, or JVM/Android Maven libraries. An app can combine `app.kt` with `app.ts` and other [compiled languages](compiled-app-code.md). On Windows, Kotlin/Native uses MinGW. To combine Kotlin with Rust there, install the matching Rust target with `rustup target add x86_64-pc-windows-gnu` in the Exact checkout. Kotlin cannot be in one Windows app with Swift or Blood. Each source or direct function belongs to one file.
 
 `app.kt` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
+
+## Share a Kotlin module
+
+An app and any of its modules can each have an `app.kt`. Put the module's file beside its `module.contract`, for example in `modules/deck`. List `"local/deck"` in the app's `packages`. Put the module's compiler settings under `code` in `module.json`.
+
+Leave out the Kotlin package declaration in `app.kt`. Use the same imports as in the app. Exact gives each module its own package. If both `local/deck` and `local/hand` declare `deal`, use `use deal as firstCard from "local/deck"` and `use deal as nextCard from "local/hand"` in the same Contract file. Both Kotlin files export `"deal"`.
 
 ## Write a function
 
@@ -366,7 +372,7 @@ On Android, `app.kt` is an ordinary Android Kotlin file:
 }
 ```
 
-Exact resolves transitive dependencies using Gradle `.module` variant metadata (`android-runtime-elements` / `android-api-elements` / `jvm-runtime`) and Maven POMs (`<parent>`, `<properties>`, `<dependencyManagement>` BOMs, version ranges, Maven version ordering, and `<exclusions>`, dropping dependencies of versions that lose conflict resolution), merges full `.aar` packages (`AndroidManifest.xml`, `res/` compiled with `aapt2` and per-package `R.java`, `assets/`, `classes.jar`, `libs/*.jar`, consumer ProGuard rules, and `jni/<abi>/*.so`, deduplicating classes when a dependency overlaps Exact's own Android libraries), and writes SHA-256 checksums to `kotlin.lock.json` beside `app.kt`. Commit `kotlin.lock.json`; `--release` builds refuse to run if it is missing or out of sync.
+Exact resolves transitive dependencies using Gradle `.module` variant metadata (`android-runtime-elements` / `android-api-elements` / `jvm-runtime`) and Maven POMs (`<parent>`, `<properties>`, `<dependencyManagement>` BOMs, version ranges, Maven version ordering, and `<exclusions>`, dropping dependencies of versions that lose conflict resolution), merges full `.aar` packages (`AndroidManifest.xml`, `res/` compiled with `aapt2` and per-package `R.java`, `assets/`, `classes.jar`, `libs/*.jar`, consumer ProGuard rules, and `jni/<abi>/*.so`, deduplicating classes when a dependency overlaps Exact's own Android libraries), and writes SHA-256 checksums to `kotlin.lock.json` in the app directory. Run `exact dev android` to generate or update the lock file and commit it. Release builds refuse to run if it is missing or out of sync.
 
 Google Play bundles keep the resources in each package's `res/` directory. Strings, drawables and themes use the same IDs as the compiled `R` classes, even when an Android module also supplies resources.
 
@@ -402,7 +408,7 @@ java.util.ServiceLoader.load(demo.Spi::class.java, demo.Spi::class.java.classLoa
 
 Here `demo.Spi` declares a `String name()` method. Exact limits a dependency’s `-keep class **` to its own classes. A rule that names your callback, its annotation or its library interface can still keep the callback in `app.kt`. If a dependency disables obfuscation, optimisation or shrinking for the app, the Android build reports the dependency, rule file and line. Choose a version that uses a scoped keep rule instead.
 
-- **Manifest merging and your own `AndroidManifest.xml`:** Place an `AndroidManifest.xml` beside `app.kt` whenever an SDK needs a `<meta-data>` key, extra permissions, `<queries>`, `<application>` attributes (such as `android:networkSecurityConfig` or `android:largeHeap`), components, or Android manifest merger `tools:` rules (`tools:node="remove"`, `tools:node="replace"`, `tools:node="merge"`, `tools:replace`, `tools:remove`). It works with or without Maven dependencies, merges last with higher priority than AAR manifests and Exact's base manifest, and expands `${applicationId}` plus any values in `code.kotlin.manifestPlaceholders` (or `code.kotlin.android.manifestPlaceholders`), where values are literal strings or `{"env": "VAR"}` build-time environment lookups. AAR manifest merging is order-independent, merges standard root elements and `<application>` attributes, enforces `<uses-sdk android:maxSdkVersion>`, compares components against Exact's base manifest and modules so none is declared twice, keeps `activity-alias` targets across R8, and refuses unknown root elements, unresolved `${placeholder}` references, or conflicting attributes naming the packages.
+- **Manifest merging and your own `AndroidManifest.xml`:** Place an `AndroidManifest.xml` in the app directory, alongside `app.contract`, whenever an SDK needs a `<meta-data>` key, extra permissions, `<queries>`, `<application>` attributes (such as `android:networkSecurityConfig` or `android:largeHeap`), components, or Android manifest merger `tools:` rules (`tools:node="remove"`, `tools:node="replace"`, `tools:node="merge"`, `tools:replace`, `tools:remove`). Android merges the root manifest and packages the declared libraries even when the app has no `app.kt` or calls no Kotlin export. Their resources and consumer rules stay with the APK. The root manifest works with or without Maven dependencies, merges last with higher priority than AAR manifests and Exact's base manifest, and expands `${applicationId}` plus any values in `code.kotlin.manifestPlaceholders` (or `code.kotlin.android.manifestPlaceholders`), where values are literal strings or `{"env": "VAR"}` build-time environment lookups. AAR manifest merging is order-independent, merges standard root elements and `<application>` attributes, enforces `<uses-sdk android:maxSdkVersion>`, compares components against Exact's base manifest and modules so none is declared twice, keeps `activity-alias` targets across R8, and refuses unknown root elements, unresolved `${placeholder}` references, or conflicting attributes naming the packages.
 - **Compiler plugins:** `code.kotlin.plugins` accepts bundled zero-cost compiler plugins shipped with `kotlinc` (`serialization`, `parcelize`, `allopen`, `noarg`, `sam-with-receiver`, `atomicfu`, `power-assert`). KSP is not included because it requires a separate annotation-processing compiler pass and runtime toolchain.
 
 ## Timers, clock, and randomness
@@ -486,6 +492,8 @@ Files.Private.write("draft.txt", "hello")
 val draft = Files.Private.readString("draft.txt")
 ```
 
+A file that the page names as `app:/data/…` goes into [a folder inside `dirs.data`](rust.md#read-and-write-files).
+
 `Files.pick` and `Files.openPicked` open user-chosen files via Storage Access Framework (`takePersistableUriPermission` + detached POSIX file descriptor). `Files.Private` also works on the web over Origin Private File System (OPFS).
 
 ## Run work in the background
@@ -529,7 +537,7 @@ val density = Platform.mainThread { handles ->
 }
 ```
 
-With Kotlin/Native, import `exact.app.*` to use the same closure with `windowScene`, `window` and `viewController` on iOS, `window` on macOS, `gtkWindow` on Linux or `hwnd` on Windows. Each handle is nullable. Use it only while the closure runs.
+With Kotlin/Native, import `exact.app.*` to use the same closure with `windowScene`, `window` and `viewController` on iOS, `application` and `device` on watchOS, `window` on macOS, `gtkWindow` on Linux or `hwnd` on Windows. Each handle is nullable. Use it only while the closure runs.
 
 ## Stream values to a screen and wake resources
 
@@ -697,6 +705,8 @@ Set `EXACT_JAVA_HOME` or `JAVA_HOME` to a JDK 17 or later. The examples use JDK 
 
 **Android and the browser.** Android runs DEX on ART with access to Android APIs, Maven libraries and compiler plugins. The browser runs Kotlin/Wasm with garbage collection. Its import check allows the Kotlin runtime and Exact imports. A page has no JVM, native UI handles, raw TCP or UDP sockets, system secret store or closed-tab background work. Use HTTP and WebSockets while the tab is open. Static pages have no Contract collections. Keep each WebAssembly turn within 16 MiB.
 
+**Web pages rendered at build time.** For `render=build` and `web.url_states`, Exact runs Kotlin on the build machine as it does for `exact test`. Use only answers determined by the arguments. The [checks for changing answers](rust.md#answers-fixed-at-build-time) catch common clock reads such as `Clock.System.now()` but can miss a read inside a dependency. Use `render=client` to read the visitor’s clock in WebAssembly.
+
 **Native toolchain.** From the same release download the Kotlin/Native 2.5.0 archive for the build machine. Check the archive against the release checksum and point `EXACT_KOTLIN_NATIVE_HOME` to the unpacked folder containing `bin/konanc`. Kotlin/Native keeps target dependencies under `KONAN_DATA_DIR` or its default cache. Populate that cache before building offline.
 
 | Build machine | Archive |
@@ -731,6 +741,10 @@ Set `EXACT_JAVA_HOME` or `JAVA_HOME` to a JDK 17 or later. The examples use JDK 
 
 **Windows.** Kotlin/Native targets Windows x64 only (not Windows Arm). Use the x64 toolchain and its MinGW dependencies. The same release library took 1.55 MB. A warm edit took 29.79 s. The desktop compiler starts a fresh JVM per build even when the library caches are warm. Kotlin/Native links with the C runtime of MinGW, so on Windows `app.kt` cannot share an app with `app.swift` or `app.blood`, which use Microsoft's. Windows has no Contract collections.
 
-**Testing.** `exact test` uses a JVM on Mac and Linux and Kotlin/Native on Windows. A JVM cannot load code that imports UIKit or another native SDK. Exercise those calls on the target. `exact test web` uses the browser. watchOS support remains open as of 2026-12-31 because the kit lacks Watch bindings and a verified watchOS build.
+**iPhone widgets.** Set a widget’s `refresh` to a source exported by `app.kt`. For a source called `nextTrains`, implement `suspend fun nextTrains(now: Double): List<SnapshotTimelineEntry>`. Import the generated timeline entry and props from `exact.types`. Grant `net.fetch` for any origin the refresh reads.
+
+**Apple Watch.** A Watch Contract can call the sources in `app.kt`. Inside `Platform.mainThread`, the handles give you the current `WKApplication` and `WKInterfaceDevice`. Exact links the [Kotlin/Native targets](https://kotlinlang.org/docs/native-target-support.html) with 64-bit pointers, `watchosSimulatorArm64` (tier 2) and `watchosDeviceArm64` (tier 3). The tier 2 `watchosArm64` target uses 32-bit pointers and cannot link to the 64-bit host.
+
+**Testing.** `exact test` uses a JVM on Mac and Linux and Kotlin/Native on Windows. A JVM cannot load code that imports UIKit or another native SDK. Exercise those calls on the target. `exact test web` uses the browser. For `render=build` and `web.url_states`, the build calls pure sources through the same local library as `exact test`. Keep time, mutable state and device calls on client routes.
 
 Sizes are decimal MB, excluding the host. Times are the median of three one-line development rebuilds with warm caches, excluding launch. See the [capability table](../../@main/app-library/CAPABILITIES.md) and [compiled-code limits](rust.md#platform-and-packaging-limits).

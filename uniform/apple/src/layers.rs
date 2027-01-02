@@ -10,7 +10,8 @@ use objc2::{class, msg_send, rc::Retained, runtime::NSObject};
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGColorSpace;
 use objc2_quartz_core::{
-    CACornerMask, CAEdgeAntialiasingMask, CALayer, CATransaction, kCAFilterLinear, kCAFilterNearest,
+    CACornerMask, CAEdgeAntialiasingMask, CALayer, CATransaction, kCACornerCurveCircular,
+    kCACornerCurveContinuous, kCAFilterLinear, kCAFilterNearest,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -547,6 +548,11 @@ impl Layers {
         !self.flying.is_empty()
     }
 
+    /// Whether the host has the root in a layer of its own.
+    pub fn is_up(&self) -> bool {
+        self.root.superlayer().is_some()
+    }
+
     /// Hears from [`Gpu::poll`] what is done.
     pub fn hear(&mut self, tiles: &mut Tiles, done: u64) {
         while let Some((number, _)) = self.flying.pop_front_if(|(_, work)| *work <= done) {
@@ -777,7 +783,9 @@ impl Layers {
                     &panel.round,
                     std::array::from_fn(|i| edges[i] - clip[i % 2]),
                 );
-                let corners = round.unwrap_or_default().corners.x;
+                let corners = round.unwrap_or_default().corners;
+                let continuous = corners != corners.round();
+                let corners = corners.round().x;
                 let radius = corners.into_iter().fold(0., f32::max);
                 let masks = [
                     CACornerMask::LayerMinXMinYCorner,
@@ -788,6 +796,10 @@ impl Layers {
                 let round_ones = masks.into_iter().zip(corners).filter(|(_, by)| *by > 0.);
                 panel.round.setMasksToBounds(radius > 0.);
                 panel.round.setCornerRadius(f64::from(radius) / self.scale);
+                panel.round.setCornerCurve(match continuous {
+                    true => unsafe { kCACornerCurveContinuous },
+                    false => unsafe { kCACornerCurveCircular },
+                });
                 panel
                     .round
                     .setMaskedCorners(round_ones.map(|(corner, _)| corner).collect());

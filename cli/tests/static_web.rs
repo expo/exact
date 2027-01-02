@@ -493,11 +493,14 @@ fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app(
     ];
     copy("process-identity", "local", &module);
     // Without app.ts, only the module itself needs the bundler.
-    let provider = [
-        "modules/item-code/module.contract",
-        "modules/item-code/web/index.mjs",
-    ];
-    copy("shop", "provider", &provider);
+    write(
+        "provider/modules/item-code/module.contract",
+        include_bytes!("fixtures/item-code/module.contract"),
+    );
+    write(
+        "provider/modules/item-code/web/index.mjs",
+        include_bytes!("fixtures/item-code/index.mjs"),
+    );
     write(
         "provider/app.contract",
         b"use normalize from \"local/item-code\"\ncomponent App:\n  state code = \"a\"\n  mutation answer as shape string then finish\n  action look:\n    send answer = normalize(value=code)\n  action finish:\n    code = \"b\"\n  view:\n    button \"Look\" press=look\n",
@@ -902,4 +905,364 @@ fn web_build_and_dev_report_the_compiler_budget() {
         assert!(error["message"].as_str().unwrap().contains("--max-"));
         assert!(!app.path().join("site/index.html").exists());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_utf8_is_refused_by_name() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let temp = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["--static-web", "build"])
+        .arg(app)
+        .arg("--out")
+        .arg(temp.path().join(OsStr::from_bytes(b"site-\xff")))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(text.contains("site-\u{fffd}"), "{text}");
+    assert_eq!(temp.path().read_dir().unwrap().count(), 0);
+}
+
+/// A site of 60 routes with `shell` on each page and `last` on the last one. The state of `Dot`
+/// stands in a constant condition, so the check of the whole plan refuses a `Mark`. The second
+/// check, which gives the state to the page, accepts it.
+fn constant_arm_site(shell: &str, last: &str) -> String {
+    let mut routes = String::from("routes nav:\n  p0 \"/\" render=build\n");
+    let mut view = String::from("      if top(nav).name == \"p0\":\n        text \"Page 0\"\n");
+    for i in 1..60 {
+        routes += &format!("  p{i} \"/p{i}\" render=build\n");
+        view += &format!("      elif top(nav).name == \"p{i}\":\n        text \"Page {i}\"\n");
+    }
+    format!(
+        r#"{routes}component App:
+  view:
+    main:
+{shell}{view}{last}component Mark:
+  view:
+    svg viewBox="0 0 24 24":
+      if true:
+        Dot()
+component Dot:
+  state inks = ["red", "blue"]
+  view:
+    circle r=3 fill=(first(inks) ?? "red")
+"#
+    )
+}
+
+/// The result of `exact check web`, and the findings and steps of the web build in the order of
+/// its progress records.
+fn check_progress(source: &str, jobs: &str) -> (serde_json::Value, Vec<serde_json::Value>) {
+    web_progress(source, &["check", "web", "--jobs", jobs, "--json"])
+}
+
+fn web_progress(source: &str, args: &[&str]) -> (serde_json::Value, Vec<serde_json::Value>) {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"test.progress","name":"Progress"}}"#;
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+    if args.contains(&"--progress") {
+        command.env_remove("EXACT_FRAMING_CENSUS");
+    } else {
+        command.env("EXACT_FRAMING_CENSUS", "progress");
+    }
+    let output = command.current_dir(app.path()).args(args).output().unwrap();
+    let rows = String::from_utf8(output.stderr).unwrap();
+    let rows = (rows.lines())
+        .filter_map(|line| line.strip_prefix("EXACT_FRAMING_PROGRESS "))
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|row| {
+            let web = |step: &str| row[step].as_str().is_some_and(|s| s.starts_with("web_"));
+            let workers = row["limited_by"].is_string();
+            row["finding"].is_string() || workers || web("running") || web("phase") || web("ended")
+        })
+        .collect();
+    (serde_json::from_slice(&output.stdout).unwrap(), rows)
+}
+
+/// Whether a finding comes before the second check.
+fn tells_first(rows: &[serde_json::Value]) -> bool {
+    let finding = rows.iter().position(|row| row["finding"].is_string());
+    let again = rows.iter().position(|row| row["phase"] == "web_recheck");
+    finding.is_some_and(|finding| again.is_some_and(|again| finding < again))
+}
+
+fn documents(rows: &[serde_json::Value]) -> u64 {
+    (rows.iter().filter(|row| row["ended"] == "web_views"))
+        .map(|row| row["views"].as_u64().expect("a count of documents"))
+        .sum()
+}
+
+#[test]
+fn check_tells_findings_before_it_checks_again() {
+    const MARK: &str = "      Mark()\n";
+    let label = format!("{MARK}      text \"x\" aria-labelledby=\"missing\"\n");
+    let typed = format!("{MARK}      Typed()\n");
+    const TYPED: &str = r#"component Typed:
+  state effect = ""
+  action choose(value: string):
+    effect = value
+  view:
+    column:
+      input aria-label="Effect" value=effect change=choose
+      view -exact-exit-animation=effect:
+        text "Box"
+"#;
+    // The first refused document on each thread answers for the site. An exit animation must be
+    // one of a few words, and the build asks for them before it comes to a document.
+    for (shell, what, jobs, again) in [
+        (&label, "missing", "1", 1..=1),
+        (&label, "missing", "4", 1..=4),
+        (&typed, "exit-animation=", "1", 0..=0),
+        (&typed, "exit-animation=", "4", 0..=0),
+    ] {
+        let source = constant_arm_site(shell, "") + TYPED;
+        let line = source.lines().position(|line| line.contains(what)).unwrap() + 1;
+        let (result, mut rows) = check_progress(&source, jobs);
+        assert_eq!(result["verdict"], "findings", "{result:#}");
+        assert!(tells_first(&rows), "{rows:#?}");
+        let told = rows.iter().find(|row| row["line"] == line);
+        let told = told.unwrap_or_else(|| panic!("{rows:#?}"));
+        assert_eq!(told["provisional"], true);
+        assert_eq!(told["page"].is_string(), what == "missing", "{told}");
+        let documents = documents(&rows);
+        assert!(again.contains(&(documents - 60)), "{documents}: {rows:#?}");
+
+        // Seeded: a check that says nothing until its end.
+        rows.sort_by_key(|row| row["finding"].is_string());
+        assert!(!tells_first(&rows));
+    }
+
+    let step = |rows: &[serde_json::Value], step: &str| {
+        let row = rows.iter().find(|row| row[step] == "web_recheck");
+        row.expect("a second check").clone()
+    };
+    // Only the last page has the mistake, so no other page is checked again.
+    let last = "        text \"x\" aria-labelledby=\"missing\"\n";
+    let (result, rows) = check_progress(&constant_arm_site(MARK, last), "1");
+    assert_eq!(result["verdict"], "findings", "{result:#}");
+    assert_eq!(step(&rows, "phase")["documents"], 1);
+    assert_eq!(documents(&rows), 61);
+
+    // The second check clears the only finding, which each page has.
+    let (result, rows) = check_progress(&constant_arm_site(MARK, ""), "1");
+    assert_eq!(result["verdict"], "pass", "{result:#}");
+    assert!(tells_first(&rows), "{rows:#?}");
+    assert_eq!(step(&rows, "phase")["documents"], 60);
+    assert_eq!(step(&rows, "ended")["cleared"], 1);
+}
+
+const TWO_PAGES: &str = r#"routes nav:
+  home "/" render=build
+  shop "/shop" render=build
+component App:
+  view:
+    main:
+      svg viewBox="0 0 24 24":
+        if true:
+          Dot()
+      text top(nav).name
+component Dot:
+  state inks = ["red", "blue"]
+  view:
+    circle r=3 fill=(first(inks) ?? "red")
+"#;
+
+#[test]
+fn check_tells_asset_errors_before_retry_even_outside_projection() {
+    for (source, views) in [
+        // The second check comes to this image before the documents.
+        (r#""assets/photo.png""#, 2),
+        (r#"`assets/${top(nav).name}.png`"#, 4),
+    ] {
+        let image = format!(r#"image({source}, alt="Photo")"#);
+        let site = TWO_PAGES.replace("text top(nav).name", &image);
+        let (result, rows) = check_progress(&site, "1");
+        assert_eq!(result["verdict"], "findings", "{result:#}");
+        assert!(tells_first(&rows), "{rows:#?}");
+        assert_eq!(documents(&rows), views);
+        let told = rows.iter().filter(|r| r["finding"] == "web.input-invalid");
+        assert_eq!(told.count(), result["findings"].as_array().unwrap().len());
+    }
+}
+
+/// A site of 20 pages that answer a request each, where `marks` adds lines to some of them.
+fn pages_with(marks: &[(usize, &str)]) -> String {
+    let mut site = String::from(
+        "source count() -> number:\n  url \"https://api.example.com/count\"\nroutes nav:\n",
+    );
+    let mut view = String::new();
+    let mut pages = String::new();
+    for i in 0..20 {
+        let path = if i == 0 {
+            String::new()
+        } else {
+            format!("p{i}")
+        };
+        let word = if i == 0 { "if" } else { "elif" };
+        site += &format!("  p{i} \"/{path}\" render=build\n");
+        view += &format!("      {word} top(nav).name == \"p{i}\":\n        P{i}()\n");
+        pages += &format!(
+            r#"component P{i}:
+  state n = 0
+  resource total = count() as shape number else empty()
+  action note:
+    n = n + 1
+  view:
+    column:
+      text `Page {i} ${{n}} ${{total}}`
+      button "Note" press=note
+"#
+        );
+        for (_, mark) in marks.iter().filter(|(page, _)| *page == i) {
+            pages += &format!("      {mark}\n");
+        }
+    }
+    format!("{site}component App:\n  view:\n    main:\n{view}{pages}")
+}
+
+#[test]
+fn check_names_the_mistakes_of_every_page() {
+    const LABEL: &str = r#"text "x" aria-labelledby="alpha""#;
+    const INK: &str = "text \"omega\" color=`x${n}`";
+    const ALPHA: &str = r#"image("assets/alpha.png", alt="x")"#;
+    const OMEGA: &str = r#"image("assets/omega.png", alt="x")"#;
+    const LINK: &str = "a href=`javascript:${n}alpha`:\n        text \"x\"";
+    const CUT: &str = "column cut=note:\n        text \"omega\"";
+    let mut runs = Vec::new();
+    for (first, last) in [(LABEL, INK), (LINK, CUT), (CUT, LABEL), (ALPHA, OMEGA)] {
+        // Two pages of one worker, and two that four workers do not share.
+        for at in [(16, 17), (5, 18)] {
+            for jobs in ["1", "4"] {
+                runs.push((first, last, at, jobs));
+            }
+        }
+    }
+    let check = |(first, last, at, jobs): &(&str, &str, (usize, usize), &str)| {
+        let source = pages_with(&[(at.0, first), (at.1, last)]);
+        let args = ["check", "web", "--release", "--jobs", jobs, "--json"];
+        let (result, _) = web_progress(&source, &args);
+        assert_eq!(result["verdict"], "findings", "{result:#}");
+        let findings = result["findings"].as_array().unwrap();
+        // A finding names its mistake in the message or by its line.
+        let lines: Vec<_> = source.lines().collect();
+        let names = |name: &str| {
+            let named = findings.iter().filter(|finding| {
+                let line = finding["range"]["line"].as_u64().unwrap_or(0) as usize;
+                let mut own = lines[line.saturating_sub(1)..].iter().take(2);
+                finding.to_string().contains(name) || own.any(|line| line.contains(name))
+            });
+            named.count()
+        };
+        let both = (names("alpha"), names("omega"));
+        assert_eq!(both, (1, 1), "{first} {last} {at:?} {jobs}: {findings:#?}");
+    };
+    std::thread::scope(|scope| {
+        for runs in runs.chunks(4) {
+            scope.spawn(move || runs.iter().for_each(check));
+        }
+    });
+}
+
+#[test]
+fn check_progress_flag_reports_the_retry_on_standard_error() {
+    let (result, rows) = web_progress(TWO_PAGES, &["check", "web", "--progress", "--json"]);
+    assert_eq!(result["verdict"], "pass", "{result:#}");
+    assert!(tells_first(&rows), "{rows:#?}");
+}
+
+#[test]
+fn check_reports_its_workers_and_the_time_they_wait_for_scripts() {
+    for (jobs, limit) in [("1", "jobs"), ("60", "processors maximum")] {
+        let (result, rows) = check_progress(&constant_arm_site("", ""), jobs);
+        assert_eq!(result["verdict"], "pass", "{result:#}");
+        let choice = rows.iter().find(|row| row["limited_by"].is_string());
+        let choice = choice.unwrap_or_else(|| panic!("{rows:#?}"));
+        assert!(
+            limit.contains(choice["limited_by"].as_str().unwrap()),
+            "{choice}"
+        );
+        let views = rows.iter().find(|row| row["ended"] == "web_views").unwrap();
+        assert_eq!(views["workers"], choice["workers"]);
+        for count in [
+            "scripts",
+            "script_ms",
+            "script_wait_ms",
+            "script_memory_wait_ms",
+        ] {
+            assert!(views[count].is_u64(), "{count}: {views}");
+        }
+        if jobs == "1" {
+            assert_eq!(views["workers"], 1);
+            assert_eq!(views["script_wait_ms"], 0);
+            assert_eq!(views["script_memory_wait_ms"], 0);
+        }
+    }
+}
+
+/// Two of the pages have buttons. A release projects them again to keep early presses.
+#[test]
+fn each_build_reports_its_workers_once() {
+    let mut routes = String::new();
+    let mut view = String::new();
+    for i in 0..20 {
+        let path = if i == 0 { "/".into() } else { format!("/p{i}") };
+        routes += &format!("  p{i} \"{path}\" render=build\n");
+        view += &format!("      if top(nav).name == \"p{i}\":\n        text \"Page {i}\"\n");
+        if i == 3 || i == 4 {
+            view += "        button `Add ${n}` press=add\n";
+        }
+    }
+    let source = format!(
+        "routes nav:\n{routes}component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    main:\n{view}"
+    );
+    let (result, rows) = check_progress(&source, "4");
+    assert_eq!(result["verdict"], "pass", "{result:#}");
+    let choices = rows.iter().filter(|row| row["limited_by"].is_string());
+    let builds = rows.iter().filter(|row| row["ended"] == "web_views");
+    assert_eq!(choices.count(), builds.count(), "{rows:#?}");
+
+    // Each tenth of the 20 pages, until the end of the phase tells the last one.
+    let first = rows.iter().position(|row| row["ended"] == "web_views");
+    let running = rows[..first.unwrap()]
+        .iter()
+        .filter(|row| row["running"] == "web_views" && row["documents"] == 20);
+    let finished: Vec<_> = running.filter_map(|row| row["finished"].as_u64()).collect();
+    assert!(finished.is_sorted(), "{finished:?}");
+    assert!((9..20).contains(&finished.len()), "{finished:?}");
+}
+
+#[test]
+fn dev_tells_findings_and_stops_the_retry_on_the_first_refused_page() {
+    let args = ["dev", "web", "--once", "--no-interactive", "--json"];
+    let site = TWO_PAGES.replace(
+        "text top(nav).name",
+        r#"text "x" aria-labelledby="missing""#,
+    );
+    let (result, rows) = web_progress(&site, &args);
+    assert_eq!(result["verdict"], "findings", "{result:#}");
+    assert!(tells_first(&rows), "{rows:#?}");
+    assert_eq!(documents(&rows), 3);
+    assert!(rows.iter().any(|row| row["cleared"] == 0));
+}
+
+#[test]
+fn dev_still_checks_images_after_the_style_passes() {
+    let site = TWO_PAGES.replace(
+        "text top(nav).name",
+        r#"image(`assets/${top(nav).name}.png`, alt="Photo")"#,
+    );
+    let (result, rows) = web_progress(
+        &site,
+        &["dev", "web", "--once", "--no-interactive", "--json"],
+    );
+    assert_eq!(result["verdict"], "findings", "{result:#}");
+    assert_eq!(documents(&rows), 4, "{rows:#?}");
+    let first = rows.iter().take_while(|r| r["phase"] != "web_recheck");
+    assert_eq!(first.filter(|r| r["finding"].is_string()).count(), 3);
+    assert!(rows.iter().any(|row| row["cleared"] == 0));
 }

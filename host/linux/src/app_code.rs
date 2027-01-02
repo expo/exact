@@ -522,11 +522,14 @@ impl AppCode {
                             grants,
                             cfg.clone(),
                         )?;
-                        let transfers = crate::library_http::open_transfers_with_grants(
-                            transfer_root.clone(),
-                            grants,
-                        )
-                        .ok();
+                        let transfers = cfg
+                            .identity
+                            .transfers
+                            .window(transfer_root.clone(), grants, make_client.clone())
+                            .ok()
+                            .map(|backend| {
+                                backend as Arc<dyn exact_service_http::BackgroundTransferBackend>
+                            });
                         let (make_http, http_closes) =
                             exact_library_session::network::Network::new_with_options(
                                 grants,
@@ -722,6 +725,46 @@ impl AppCode {
     /// with `app.ts`.
     pub fn libraries(&self) -> Vec<Library> {
         self.libraries.libraries()
+    }
+
+    #[cfg(feature = "provider-images")]
+    pub fn add_decoders(
+        &self,
+        decoders: &mut std::collections::BTreeMap<String, exact_linux_api::providers::Decoder>,
+    ) {
+        use exact_linux_api::{own_dimensions, Raster};
+        for (index, library) in self.libraries().iter().enumerate() {
+            let Some(decoder) = library.image_decoder() else {
+                continue;
+            };
+            let name = library
+                .sources()
+                .find_map(|s| {
+                    s.strip_prefix("local/")?
+                        .split_once('.')
+                        .map(|(slug, _)| slug.to_owned())
+                })
+                .unwrap_or_else(|| format!("app-{index}"));
+            decoders.insert(
+                name,
+                Arc::new(move |bytes, cover| {
+                    Some(decoder.decode(bytes, cover)?.and_then(|picture| {
+                        let (w, h) = picture.natural;
+                        let (width, height) = picture.size;
+                        own_dimensions(w, h)?;
+                        own_dimensions(width, height)?;
+                        Ok((
+                            Raster {
+                                width,
+                                height,
+                                rgba: picture.rgba,
+                            },
+                            picture.natural,
+                        ))
+                    }))
+                }),
+            );
+        }
     }
 
     /// As `keep`, and gives app.ts the direct functions of these libraries.

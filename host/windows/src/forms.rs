@@ -56,6 +56,9 @@ pub struct Active {
     pub writing_suggestions: bool,
     /// Set for a field that hears `paste`: whether its action reads the HTML.
     pub pastes: Option<bool>,
+    /// The app opens a popover at a range of its text, so it has to hear how far a single line is
+    /// scrolled too.
+    pub points: bool,
     /// The page hears a key before this field. A password field never offers one.
     pub captures: bool,
     /// The visible part of the field's border box. A press on its padding
@@ -65,6 +68,9 @@ pub struct Active {
     pub clip: Rect,
     /// What the frame draws over the field.
     pub covers: Vec<Rect>,
+    /// Where the last press was, in client pixels, if it was on this field. The editor repeats
+    /// that press once, for the caret.
+    pub pressed: Option<(i32, i32)>,
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -195,6 +201,8 @@ pub(crate) struct Forms {
     asked: Vec<Field>,
     revision: Option<(u64, u64)>,
     focus: Option<Editor>,
+    /// The field under the last press, and where that was in client pixels.
+    pressed: Option<(Field, (i32, i32))>,
     /// Whether the app has heard that this editor has the focus.
     heard: bool,
     /// The element that had the focus at the last call, with its generation.
@@ -207,6 +215,12 @@ pub(crate) struct Forms {
 }
 
 impl Forms {
+    /// Note the press at `at`, with the field that is under it in the shown frame.
+    pub fn press(&mut self, node: Option<u32>, at: (i32, i32)) {
+        let form = node.and_then(|node| self.fields.get(&node));
+        self.pressed = form.map(|form| (form.field, at));
+    }
+
     /// Follow the applied revision: who is mounted, what the app wrote and
     /// where the focus went. Call it before each frame is painted.
     pub fn follow<C: Sources>(&mut self, host: &mut Host<C>) -> Result<(), String> {
@@ -251,6 +265,8 @@ impl Forms {
                 }
             }
         }
+        #[cfg(feature = "tray")]
+        host.follow_ranges();
         Ok(())
     }
 
@@ -287,6 +303,8 @@ impl Forms {
             host.show_draft(node, self.fields[&node].ledger.text());
         }
         self.fields.retain(|_, form| mounted.contains(&form.field));
+        #[cfg(feature = "tray")]
+        host.forget_ranges(|node| self.fields.contains_key(&node));
         if *self.mounted != *mounted {
             self.mounted = mounted.into();
         }
@@ -347,6 +365,8 @@ impl Forms {
                 if let Some(form) = form.filter(|f| f.field == field && f.ledger.serial() == serial)
                 {
                     form.top = top;
+                    #[cfg(feature = "tray")]
+                    host.field_scrolled(field.node, top.at, top.hidden);
                     if let Some(caret) = caret.filter(|_| host.focused_field() == Some(field.node))
                     {
                         host.reveal_field_caret(field.node, caret);
@@ -494,6 +514,8 @@ impl Forms {
         if !fits(&sent.text, several) || sent.text.encode_utf16().count() > MOST {
             return Err("invalid text field edit".into());
         }
+        #[cfg(feature = "tray")]
+        host.field_edited(node, &sent.text, sent.caret);
         form.ledger.take(&sent);
         if marked {
             host.enter_marked(node, sent.text)?;
@@ -606,12 +628,14 @@ impl Forms {
             #[cfg(feature = "field-decorations")]
             decorations: decorations::field(host, node, &published.text),
             pastes: host.pastes(node),
+            points: points_at_text(host),
             published,
             outer: grid.rect(outer.rect.intersect(outer.clip)),
             clip,
             covers: covers.map_or_else(Vec::new, |c| {
                 c.above.iter().map(|&r| grid.rect(r)).collect()
             }),
+            pressed: (self.pressed.filter(|(field, _)| *field == form.field)).map(|(_, at)| at),
         })
     }
 }
@@ -725,6 +749,13 @@ impl Commands {
         }
         Ok(())
     }
+}
+
+fn points_at_text<C: Sources>(_host: &Host<C>) -> bool {
+    #[cfg(feature = "tray")]
+    return _host.points_at_text();
+    #[cfg(not(feature = "tray"))]
+    false
 }
 
 fn multiline<C: Sources>(host: &Host<C>, node: u32) -> bool {

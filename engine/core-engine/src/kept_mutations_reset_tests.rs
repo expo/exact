@@ -163,6 +163,38 @@ fn reset_and_sign_out_never_tell_the_next_person() {
     }
 }
 
+#[test]
+fn a_kept_answer_leaves_the_screen_with_its_owner_while_another_window_has_them() {
+    let memory = Memory::new(379);
+    let shared = app(&source(false), &memory);
+    let mut w = window(shared.clone(), 1, false);
+    let mut other = window(shared, 2, false);
+    press(&mut w);
+    let work = w.work();
+    w.engine
+        .deliver_reply(&work.capability, reply(r#"{"id":"first"}"#));
+    w.until(|e| result(e) == "done" && !e.kept_storage_waits());
+    let bought = |w: &Window| {
+        w.engine
+            .session
+            .as_ref()
+            .unwrap()
+            .slot_by_name("bought")
+            .cloned()
+    };
+    let answer = bought(&w);
+    assert_ne!(answer, Some(exact_plan::Value::NONE));
+
+    assert_eq!(other.engine.reset("/"), Verdict::Accepted);
+    assert!(w.engine.sync_auth_fence());
+    assert_eq!(bought(&w), answer);
+
+    change_owner(&mut w, false, "bob");
+    assert_eq!(bought(&w), Some(exact_plan::Value::NONE));
+    change_owner(&mut w, false, "alice");
+    assert_eq!(bought(&w), answer);
+}
+
 fn change_owner(w: &mut Window, account: bool, subject: &str) {
     if account {
         w.engine.refresh_account();
