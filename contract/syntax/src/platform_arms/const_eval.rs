@@ -58,6 +58,10 @@ pub fn constant_call<'a>(
 }
 
 impl Platform<'_> {
+    pub(super) fn glass_absent(&self, field: &str) -> bool {
+        field == "liquidGlass" && !matches!(self.name, "ios" | "macos")
+    }
+
     fn evaluate<T>(&self, facts: &Facts, run: impl FnOnce(&mut Eval<'_, '_>) -> T) -> T {
         run(&mut Eval {
             lookup: Some(&|name, span| self.function(name, span)),
@@ -177,6 +181,12 @@ impl Eval<'_, '_> {
                     Fact::Page => Page,
                     Fact::Platform => Platform,
                 }
+            }
+            Expr::Member(page, field, _)
+                if self.target?.glass_absent(field) && read(page)? == Page =>
+            {
+                self.uses_fact = true;
+                Bool(false)
             }
             Expr::Member(page, field, _) if field == "platform" && read(page)? == Page => Platform,
             Expr::Unary(op, e, _) => match (op, read(e)?) {

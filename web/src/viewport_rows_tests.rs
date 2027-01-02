@@ -198,3 +198,21 @@ fn geometry_admission_checks_a_shared_gate_without_printing_its_tree() {
     assert!(ordinary.len() >= 256, "{ordinary}");
     assert!(gate(&plan, row, &Scope::gate_check()).unwrap().len() < 32);
 }
+
+#[test]
+fn liquid_glass_leaves_only_the_classic_page() {
+    let build = crate::expr_tests::build;
+    let glass = build(
+        r#"type Page = { liquidGlass: bool }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text (page.liquidGlass ? "Glass" : "Classic")
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        glass,
+        build("component App:\n  view:\n    text \"Classic\"\n").unwrap()
+    );
+}

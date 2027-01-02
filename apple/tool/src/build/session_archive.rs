@@ -92,6 +92,7 @@ pub(super) struct SessionArchive {
     pub image_fade: bool,
     pub localized: bool,
     pub wall_clock: bool,
+    pub page_glass: bool,
     pub page: bool,
     pub visible_visits: bool,
     pub frame_counts: bool,
@@ -231,6 +232,7 @@ impl SessionArchive {
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             localized: exact_origin_state::time::reads_region(plan),
             wall_clock: crate::selection::reads_wall_clock(plan),
+            page_glass: crate::selection::page_glass(plan),
             page: exact_core_plan::host_facts::reads_window_visibility(plan),
             visible_visits: exact_core_plan::host_facts::reads_visible_visits(plan),
             frame_counts: exact_core_plan::host_facts::reads_frames(plan),
@@ -472,6 +474,7 @@ impl SessionArchive {
             (self.localized, "-localized", "exact_localized"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
             (self.update_refusals, "-refusals", "exact_update_refusals"),
+            (self.page_glass, "-page-glass", "exact_page_glass"),
             (self.page || self.frame_counts, "-page", "exact_page"),
             (
                 self.visible_visits,

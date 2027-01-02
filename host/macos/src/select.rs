@@ -466,6 +466,7 @@ selection_flags! {
         switch_control: true from exact_core_plan::needs_switch(plan),
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         localized: false from selection::reads_region(plan),
+        page_glass: true from selection::page_glass(plan),
         glass_availability: true from selection::glass_availability(plan),
         screen_turn: true from plan.resources.iter().any(|row| exact_core_plan::reads_orientation(plan, &row)),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),

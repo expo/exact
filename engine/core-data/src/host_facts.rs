@@ -255,6 +255,8 @@ pub struct HostFacts {
     pub activities_linked: bool,
     /// Only a subscribed host supplies this field. A baked page has focus.
     pub window_page: Option<Page>,
+    #[cfg(exact_page_glass)]
+    pub page_glass: bool,
     #[cfg(any(not(exact_core_product), exact_scene_capture))]
     pub screen_captured: bool,
     /// Fixed before opening the route, including the root's initial tasks.
@@ -302,6 +304,8 @@ impl Default for HostFacts {
             delivery: DeliveryFacts::default(),
             activities_linked: false,
             window_page: None,
+            #[cfg(exact_page_glass)]
+            page_glass: false,
             #[cfg(any(not(exact_core_product), exact_scene_capture))]
             screen_captured: false,
             #[cfg(any(exact_host_appkit, not(exact_core_product)))]
@@ -622,6 +626,8 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
             "pictureInPictureEnabled" => Value::Bool(facts.floats_video),
             #[cfg(any(not(exact_core_product), exact_scene_capture))]
             "screenCaptured" => Value::Bool(facts.screen_captured),
+            #[cfg(exact_page_glass)]
+            "liquidGlass" => Value::Bool(facts.page_glass),
             "platform" => Value::str(
                 plan.page_platform()
                     .unwrap_or(exact_plan::page::HOST_PLATFORM),

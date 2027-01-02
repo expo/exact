@@ -137,6 +137,7 @@ pub const KEYBOARD: &str = "#keyboard";
 /// Fields an app may declare, filled by name.
 pub const FIELDS: &[&str] = &[
     "platform",
+    "liquidGlass",
     "visibilityState",
     "frozen",
     "onLine",
@@ -333,7 +334,9 @@ impl Page {
             "canSharePictures" => Some(Value::Bool(self.can_share_pictures)),
             "canOpenFiles" => Some(Value::Bool(self.can_open_files)),
             // A live browser samples its document. A native host answers for itself.
-            "pictureInPictureEnabled" | "screenCaptured" => Some(Value::Bool(false)),
+            "liquidGlass" | "pictureInPictureEnabled" | "screenCaptured" => {
+                Some(Value::Bool(false))
+            }
             "hasFocus" => Some(Value::Bool(self.has_focus)),
             "navigationType" => Some(Value::str(self.navigation_type())),
             "persisted" => Some(Value::Bool(self.persisted)),

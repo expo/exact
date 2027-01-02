@@ -36,6 +36,7 @@ pub struct Product {
             exact_wall_clock,
             exact_page,
             exact_account_display,
+            exact_page_glass,
             exact_native_measure,
             exact_tier2_text
         )
@@ -87,6 +88,7 @@ impl Product {
                 exact_wall_clock,
                 exact_page,
                 exact_account_display,
+                exact_page_glass,
                 exact_native_measure,
                 exact_tier2_text
             )

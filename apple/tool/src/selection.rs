@@ -1450,6 +1450,10 @@ pub mod inset_readers;
 pub(crate) use inset_readers::style_reads;
 
 mod viewport;
+pub fn page_glass(plan: &Plan) -> bool {
+    exact_core_plan::reads_resource(plan, exact_plan::page::SOURCE, &["liquidGlass"])
+}
+
 pub use viewport::glass_availability;
 pub use viewport::{
     appkit_viewport, appkit_viewport_reads, appkit_window_insets, color_differentiation, fold_env,

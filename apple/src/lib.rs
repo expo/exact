@@ -1088,6 +1088,8 @@ mod session_dates;
 pub use core_product::measure_native;
 #[cfg(all(target_os = "ios", exact_button_subtitles, not(exact_core_product)))]
 pub use core_product::prepare_buttons;
+#[cfg(exact_page_glass)]
+pub use core_product::prepare_glass;
 #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
 #[doc(hidden)]
 pub mod display;

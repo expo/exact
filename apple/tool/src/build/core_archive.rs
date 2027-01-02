@@ -441,6 +441,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_backdrop_colour"),
         (true, "exact_platform_paint"),
         (true, "exact_resource_usage"),
+        (true, "exact_page_glass"),
         (true, "exact_glass_availability"),
         (true, "exact_screen_turn"),
         (true, "exact_popover_side"),
@@ -917,6 +918,7 @@ pub struct CoreArchivePlan {
     /// Whether a column or a row stands its boxes apart as SwiftUI does.
     pub system_spacing: bool,
     pub localized: bool,
+    pub page_glass: bool,
     pub glass_availability: bool,
     pub screen_turn: bool,
     pub wall_clock: bool,
@@ -1157,6 +1159,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     cfgs([
         (plan.picture_cache, "exact_picture_cache"),
         (plan.native_measure, "exact_native_measure"),
+        (plan.page_glass, "exact_page_glass"),
         (plan.visible_visits, "exact_visible_visits"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.tile_reorder, "exact_tile_reorder"),

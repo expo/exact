@@ -959,9 +959,22 @@ fn can_share_files(_plan: &exact_plan::Plan, installed: bool) -> bool {
     installed
 }
 
+#[cfg(exact_page_glass)]
+pub fn prepare_glass(engine: &mut Interim) {
+    unsafe extern "C" {
+        fn exact_page_glass() -> bool;
+    }
+    // The linked Swift reader returns a constant and takes no session pointers.
+    if unsafe { exact_page_glass() } {
+        engine.update_host_facts(|facts| facts.page_glass = true);
+    }
+}
+
 fn prepare_apple(engine: &mut Interim) {
     #[cfg(any(exact_wall_clock, all(test, unix)))]
     engine.set_wall_clock(wall_clock);
+    #[cfg(exact_page_glass)]
+    prepare_glass(engine);
     prepare_buttons(engine);
     #[cfg(exact_native_measure)]
     engine.set_native_view_measure(measure_native);

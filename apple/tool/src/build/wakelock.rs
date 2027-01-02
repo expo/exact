@@ -32,6 +32,9 @@ impl Selected {
         registry: &mut String,
         sources: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
+        if self.config.page_glass {
+            sources.push(crate::root().join("apple/glass/PageGlass.swift"));
+        }
         if self.config.glass_availability {
             sources.push(crate::root().join("apple/glass/Availability.swift"));
         }

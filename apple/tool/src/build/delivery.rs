@@ -100,6 +100,7 @@ fn ios_plan_needs(plan: &exact_plan::Plan, pictures: bool) -> std::collections::
         .chain(placed)
         .chain(routes)
         .chain(exact_core_plan::confirms_leave(plan).then(|| CONFIRM_LEAVE.into()))
+        .chain(selection::page_glass(plan).then(|| PAGE_GLASS.to_owned()))
         .chain(selection::glass_availability(plan).then(|| GLASS_AVAILABILITY.to_owned()))
         .chain(images::picture_readers(plan, pictures))
         .chain(selection::button_symbols(plan).then(|| BUTTON_SYMBOLS.into()))
@@ -191,6 +192,7 @@ fn file_grants(
 
 const CONTROL: &str = "host.ios.v1.control:";
 const SECRET_STORE: &str = "host.ios.v1.exact:secrets";
+const PAGE_GLASS: &str = "host.ios.v1.page_glass";
 const GLASS_AVAILABILITY: &str = "host.ios.v1.glass_availability";
 const SCREEN_TURN: &str = "host.ios.v1.screen_turn";
 const CONFIRM_LEAVE: &str = "host.ios.v1.confirm_leave";
@@ -479,6 +481,9 @@ fn check_listed_needs(
         )),
         Some(name) if name == BUTTON_SYMBOLS => Err(format!(
             "The update puts an image or a `progress` spinner inside a button. Ship a binary with the button symbol reader. {COPY}"
+        )),
+        Some(name) if name == PAGE_GLASS => Err(format!(
+            "The update reads liquidGlass. Ship a binary that reads this field from exactPage(). {COPY}"
         )),
         Some(name) if name == GLASS_AVAILABILITY => Err(format!(
             "The update reads liquidGlassAvailable. Ship a binary that reads this field from exactViewport(). {COPY}"
@@ -893,6 +898,7 @@ fn archive_variant(
         (account.is_some_and(|a| a.picture_cache), "-pictures"),
         (account.is_some_and(|a| a.restoration_state), "-restore"),
         (account.is_some_and(|a| a.archive.wall_clock), "-clock"),
+        (account.is_some_and(|a| a.archive.page_glass), "-page-glass"),
         (account.is_some_and(|a| a.archive.page), "-page"),
         (
             account.is_some_and(|a| a.archive.frame_counts),
@@ -1077,6 +1083,7 @@ fn archive_variant(
             (account.archive.root_settings, "exact_root_settings"),
             (account.picture_cache, "exact_picture_cache"),
             (account.restoration_state, "exact_restoration_state"),
+            (account.archive.page_glass, "exact_page_glass"),
             (account.archive.wall_clock, "exact_wall_clock"),
             (
                 account.archive.page || account.archive.frame_counts,

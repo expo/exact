@@ -320,6 +320,9 @@ impl Platform<'_> {
 
     fn compares(&self, expr: &Expr) -> bool {
         expr.walk().any(|expr| {
+            if matches!(expr, Expr::Member(_, field, _) if self.glass_absent(field)) {
+                return true;
+            }
             let Expr::Binary(BinOp::Eq | BinOp::Ne, left, right, _) = expr else {
                 return false;
             };
@@ -482,9 +485,7 @@ impl Platform<'_> {
         }
     }
 
-    /// The fact that `expr` holds: a name, `page.platform`, a comparison of it by `==` or `!=` with
-    /// the operands in either order, or decided conditions under `!`, `&&` and `||`.
-    ///
+    /// A page fact or a condition decided by the target.
     /// The right operand of `&&` and `||` counts only where it runs. An undecided left operand always
     /// runs and can trap, so it leaves the condition undecided.
     fn fact(&self, expr: &Expr, facts: &Facts) -> Option<Fact> {
@@ -497,6 +498,9 @@ impl Platform<'_> {
                 Expr::Bool(b, _) => Some(Fact::Is(b)),
                 _ => None,
             },
+            Expr::Member(page, field, _) if self.glass_absent(field) => {
+                (self.fact(page, facts)? == Fact::Page).then_some(Fact::Is(false))
+            }
             Expr::Member(page, field, _) if field == "platform" => {
                 (self.fact(page, facts)? == Fact::Page).then_some(Fact::Platform)
             }
@@ -714,6 +718,12 @@ impl Platform<'_> {
             }
             *expr = std::mem::replace(&mut **value, Expr::None(*span));
             changed = true;
+        }
+        if matches!(expr, Expr::Member(_, field, _) if self.glass_absent(field))
+            && self.fact(expr, facts) == Some(Fact::Is(false))
+        {
+            *expr = Expr::Bool(false, expr.span());
+            return true;
         }
         if !style {
             if let Expr::Call(name, args, span) = expr {

@@ -320,6 +320,7 @@ impl Recipe {
                 !canvas || app.localized || app.wall_clock,
                 "exact_wall_clock",
             ),
+            (shared || app.page_glass, "exact_page_glass"),
             (shared || app.page || app.frame_counts, "exact_page"),
             (app.frame_counts, "exact_frame_counts"),
             (app.activities, "exact_activities"),

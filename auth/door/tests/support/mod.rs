@@ -557,6 +557,7 @@ pub fn product(draws: Rc<Cell<u128>>) -> Product {
                 exact_wall_clock,
                 exact_page,
                 exact_account_display,
+                exact_page_glass,
                 exact_native_measure
             )
         ))]

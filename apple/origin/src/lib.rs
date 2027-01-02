@@ -463,6 +463,8 @@ fn open_styled(
     };
     let mut collecting =
         Collecting::from_styled_dynamic(selection, session, platform, viewport, origin)?;
+    #[cfg(exact_page_glass)]
+    exact_apple_session::prepare_glass(collecting.engine_mut());
     #[cfg(all(target_os = "ios", exact_button_subtitles))]
     exact_apple_session::prepare_buttons(collecting.engine_mut());
     #[cfg(exact_native_measure)]

@@ -91,6 +91,7 @@ pub(crate) fn emit_optional_host_links(
             swift,
         );
     }
+    swift_sources!(swift; selected.archive_plan.page_glass => [include_str!("../../../apple/glass/PageGlass.swift")]);
     swift_sources!(swift; selected.tab_presentation => [include_str!("../swift/TabPresentation.swift")]);
     let geometry = selected.scroll;
     let worker = geometry && selected.worker_engine;

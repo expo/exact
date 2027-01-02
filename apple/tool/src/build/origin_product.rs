@@ -527,6 +527,7 @@ pub(super) fn command(
         ),
         (development, "-development", IOS_DEVELOPMENT),
         (development, "", "exact_preview_clock"),
+        (selected.page_glass, "-page-glass", "exact_page_glass"),
         (selected.kept_mutations, "-kept", "exact_kept_mutations"),
         (
             selected.kept_mutations && !development,

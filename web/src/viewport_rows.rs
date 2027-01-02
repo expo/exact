@@ -254,7 +254,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
                 "performance.getEntriesByType?.('navigation')[0]?.type??'navigate'",
                 "''",
             ),
-            ("screenCaptured", TypeKind::Bool) => ("false", "false"),
+            ("liquidGlass" | "screenCaptured", TypeKind::Bool) => ("false", "false"),
             ("pictureInPictureEnabled", TypeKind::Bool) => {
                 ("document.pictureInPictureEnabled===true", "false")
             }
@@ -268,7 +268,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
             ("hasFocus", TypeKind::Bool) => ("document.hasFocus()", "true"),
             ("onLine", TypeKind::Bool) => ("navigator.onLine", "true"),
             ("name", TypeKind::String) => ("window.name", "''"),
-            _ => return Err(format!("The web does not answer exactPage().{name}. It answers platform, visibilityState, navigationType, screenCaptured, pictureInPictureEnabled, canShare, canShareFiles, canSharePictures, hasFocus, onLine and name.")),
+            _ => return Err(format!("The web does not answer exactPage().{name}. It answers platform, liquidGlass, visibilityState, navigationType, screenCaptured, pictureInPictureEnabled, canShare, canShareFiles, canSharePictures, hasFocus, onLine and name.")),
         };
         read.push(sample);
         defaults.push(default);

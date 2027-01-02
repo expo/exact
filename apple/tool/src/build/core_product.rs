@@ -529,6 +529,7 @@ impl Selected {
         self.config.visible_visits = self.links_every_reader(resident)
             || exact_core_plan::host_facts::reads_visible_visits(plan);
         self.config.uikit.positions = !has_canvas && !resident && keyed_translation(plan);
+        self.config.page_glass = self.links_every_reader(resident) || selection::page_glass(plan);
         self.config.glass_availability =
             self.links_every_reader(resident) || selection::glass_availability(plan);
         self.config.screen_turn = self.links_every_reader(resident) || selection::screen_turn(plan);
