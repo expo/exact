@@ -618,6 +618,7 @@ pub(crate) fn scroll_session(
     });
     let leaves = dialogs.is_some();
     let source = [
+        crate::leave::runtime(plan).as_str(),
         paths.as_deref().unwrap_or_default(),
         &crate::page_scroll::session(plan, &session),
         r#"function routeCapture(/*startup{*/event/*}else{*//*capture-event{*/event/*}else{*//*}capture-event*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*/||/*native-pop{*/pending&&event||!pending&&/*}else{*//*}native-pop*/routeAddress()!==routeTop()[2])return;
@@ -668,6 +669,7 @@ function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||
     let source = select_template(&source, "recent-push", simple && (!places || single));
     let source = select_template(&source, "private-rows", paths.is_some());
     let source = select_template(&source, "cover-place", covers);
+    let source = select_template(&source, "leave", crate::leave::selected(plan));
     let embed = places && plan.facts.embed_non_doc.get();
     let source = select_template(&source, "embed-leave", embed);
     let claims = crate::commands::selected(plan).claims_focus;

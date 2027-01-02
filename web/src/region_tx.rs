@@ -195,6 +195,7 @@ pub(crate) fn blockers(plan: &Plan) -> Vec<&'static str> {
         (crate::webmcp::enabled(plan), TOOLS),
         (!plan.route_guards.is_empty(), "The routes table has guards"),
         (!plan.redirects.is_empty(), "The routes table has redirects"),
+        (crate::leave::selected(plan), crate::leave::REASON),
         (
             plan.slots.iter().any(|s| s.owner.is_some()),
             "A route keeps state of its own",

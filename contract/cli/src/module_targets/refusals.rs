@@ -32,7 +32,7 @@ pub(crate) struct AppleOnly {
 
 pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
-        hosts: APPLE,
+        hosts: APPLE_AND_WEB,
         used: exact_core_plan::confirms_leave,
         site: |sites| sites.confirm_leave,
         message: "cannot present `-exact-confirm-leave`. Keep the pending move in root state and apply it on Discard",

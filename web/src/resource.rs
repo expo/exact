@@ -126,6 +126,7 @@ impl Runtime {
 fn transactional_fact(plan: &Plan) -> bool {
     // Components, mutations and page requests need turns without scanning command roots.
     independent_turns(plan)
+        || crate::leave::selected(plan)
         || crate::height_drag::releases(plan)
         || plan.facts.local_turn()
         || crate::window_mode::repaints(plan)

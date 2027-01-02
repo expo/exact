@@ -301,6 +301,8 @@ fn navigation_helpers(
     let returns = authored && options.client_shell && plan.route_guards.is_empty();
     let choices = [
         ("page-fade", options.page_fade),
+        // This choice encloses `page-fade`.
+        ("leave", crate::leave::selected(plan)),
         ("hover", crate::active::events::hover(plan)),
         ("authored", authored),
         ("startup", startup),
@@ -349,7 +351,7 @@ fn navigation_helpers(
         "\nreturn true;};\nregionListen(navigation,'navigate',event=>{if(!regionLink(event))routeCapture(event);});\n",
         "\n});\n",
     ));
-    Ok(js)
+    Ok(crate::leave::asks(plan, js))
 }
 pub(crate) fn has_pattern_shell(plan: &Plan) -> bool {
     plan.routes.iter().any(|r| {
@@ -365,6 +367,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 pub(crate) fn enabled_unkeyed(plan: &Plan) -> bool {
     plan.router.is_some()
         && (has_navigate_handler(plan)
+            || crate::leave::selected(plan)
             || split::modal_session(plan)
             || retained(plan) && client(plan)
             || plan.reads_split()
@@ -928,6 +931,10 @@ pub(crate) fn joined(plan: &Plan) -> bool {
 }
 
 fn joined_unkeyed(plan: &Plan) -> bool {
+    // The question is about every page of the stack, so each of them stays in the document.
+    if crate::leave::selected(plan) {
+        return true;
+    }
     if plan.handlers.is_empty() {
         return plan.reads_split();
     }
