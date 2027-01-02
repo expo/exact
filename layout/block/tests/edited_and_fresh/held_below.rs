@@ -201,3 +201,45 @@ fn a_rollback_takes_back_marks_on_boxes_that_came_went_or_moved() {
     ];
     assert_all_undone(&[], 0, turns);
 }
+
+/// A list is asked again after an edit in a row of a given size. The other rows stand as they were
+/// placed. So does the edited one by its own record, and the text inside it is another.
+#[test]
+fn a_list_asked_again_takes_the_row_that_changed_inside() {
+    let given = |width, height, child| {
+        let mut s = sized(px(width), px(height));
+        s.flex_shrink = 0.;
+        node(s, vec![child])
+    };
+    let row = || given(200., 100., given(150., 60., text(style(Display::Block), 3)));
+    let text_of = |row: usize| 4 + 3 * row;
+    let beside = |words| Edit::Text(text_of(3) - 1, words);
+    let list = sized(px(200.), LengthValue::Auto);
+    let mut in_flex = list.clone();
+    (in_flex.display, in_flex.flex_direction) = (Display::Flex, FlexDirection::Column);
+    for list in [list, in_flex] {
+        let below = block(vec![text(style(Display::Block), 2)]);
+        let page = block(vec![node(list, vec![row(), row(), row()]), below]);
+        let again = |inside: Vec<Edit>| {
+            [
+                inside,
+                vec![beside(30), Edit::Text(text_of(0), 9), beside(1)],
+            ]
+            .concat()
+        };
+        // Another text, the same one, one of the same size, and one that is undone.
+        assert_fresh(page.clone(), &again(vec![Edit::Text(text_of(1), 30)]));
+        assert_fresh(page.clone(), &again(vec![Edit::Text(text_of(1), 3)]));
+        assert_fresh(
+            page.clone(),
+            &again(vec![Edit::Text(text_of(1), 30), Edit::Text(text_of(1), 3)]),
+        );
+        let undone = Edit::Undone(vec![Edit::Text(text_of(1), 30), beside(20)]);
+        assert_fresh(page.clone(), &again(vec![undone.clone()]));
+        let in_turn = Edit::Together(vec![Edit::Text(text_of(2), 30), beside(20)]);
+        assert_fresh(
+            page,
+            &again(vec![Edit::Text(text_of(1), 30), undone, in_turn]),
+        );
+    }
+}
