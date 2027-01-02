@@ -4486,7 +4486,7 @@ name = "exact-session"
 version = "0.1.0"
 dependencies = [
  "base64",
- "caltrain-data",
+ "caltrain",
  "chrono",
  "contract",
  "contract-lower",
@@ -4623,7 +4623,6 @@ dependencies = [
 name = "exact-session-verify"
 version = "0.1.0"
 dependencies = [
- "caltrain-data",
  "contract",
  "contract-analyze",
  "contract-certify",
@@ -4638,7 +4637,6 @@ dependencies = [
  "exact-core-plan",
  "exact-core-route",
  "exact-data-actor-api",
- "exact-data-seam",
  "exact-diag",
  "exact-engine-api",
  "exact-engine-carrier",

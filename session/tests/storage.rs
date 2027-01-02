@@ -95,10 +95,15 @@ fn passes(name: &str, grants: Option<&str>, steps: &str) {
     );
     let carrying: exact_session::Carrying = if let Some(grants) = grants {
         write("data/Cargo.toml", "[package]\nname = \"notes\"\n");
-        write(
-        "data/src/lib.rs",
-        &format!("impl DataSource for Notes {{\n    fn grants(&self) -> &str {{\n        \"{grants}\"\n    }}\n}}\n"),
-    );
+        let source = format!(
+            r#"impl DataSource for Notes {{
+    fn grants(&self) -> &str {{
+        "{grants}"
+    }}
+}}
+"#
+        );
+        write("data/src/lib.rs", &source);
         Arc::new(|_| {
             Ok(Box::new(|| {
                 let mut command = std::process::Command::new(std::env::current_exe().unwrap());
