@@ -808,8 +808,6 @@ fn select_parts<'a>(
     Ok(super::data_library::splice(source, 0..source.len(), &points, &cuts).into())
 }
 
-/// Splits every document whose activation was emitted in module form. A route whose
-/// documents emitted different activations keeps them inline, bound to their own script.
 /// Whether a field can open with a value that the document lacks.
 fn opens_filled(plan: &Plan) -> bool {
     let fills = |kind, id| {
@@ -825,6 +823,8 @@ fn opens_filled(plan: &Plan) -> bool {
         })
 }
 
+/// Splits every document whose activation was emitted in module form. A route whose
+/// documents emitted different activations keeps them inline, bound to their own script.
 pub(crate) fn split(
     plan: &Plan,
     documents: &[(String, String)],

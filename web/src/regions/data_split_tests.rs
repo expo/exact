@@ -109,7 +109,11 @@ component App:
 "#
         ))
         .unwrap();
-        assert_eq!(opens_filled(&Plan::new(&compiled)), filled, "{value}");
+        assert_eq!(
+            super::opens_filled(&crate::plan::Plan::new(&compiled)),
+            filled,
+            "{value}"
+        );
     }
 }
 
