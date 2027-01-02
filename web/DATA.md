@@ -614,7 +614,7 @@ The example takes a token argument. Keep real tokens out of published source. In
 
 ## Preview a selected Markdown document
 
-Turn on `"web_live_markdown": true` in the manifest and use `text event.text markup="markdown"` for a single reply. A keyed `for` can display the same preview in each row when the expression reads nothing from the row. For a transcript, read a list field directly from a live resource or pass the field to a component as a list prop. The resource can wait for startup with a `when` gate.
+Turn on `"web_live_markdown": true` in the manifest and use `text event.text markup="markdown"` for a single reply. A keyed `for` can display the same preview in each row when the expression reads nothing from the row. For a transcript, read a list field directly from a live resource, which the page component can own, or pass the field to a component as a list prop. The resource can wait for startup with a `when` gate.
 
 ```contract
 for entry in reply.entries key=entry.id:

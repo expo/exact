@@ -171,6 +171,36 @@ fn route_reached_ids(plan: &web_plan::Plan, url: &str) -> BTreeSet<u32> {
     crate::page_data::reached_resource_ids(plan, arms)
 }
 
+/// Whether `render=build` on a route of the app fixes the answer of `resource`, which then comes
+/// from compiled app code.
+pub(crate) fn a_route_fixes(
+    plan: &web_plan::Plan,
+    app: &Path,
+    resource: exact_plan::StrId,
+) -> bool {
+    let Some(id) = plan.resources.iter().position(|row| row.name == resource) else {
+        return false;
+    };
+    let source = plan.str(plan.resources[id].source);
+    let host = exact_library_build::Host::Web;
+    let compiled = exact_library_build::check_all_sources(app, host, &[source.to_owned()])
+        .is_ok_and(|langs| {
+            langs
+                .iter()
+                .any(|(_, names)| names.iter().any(|n| n == source))
+        });
+    compiled
+        && resource_steps(plan)
+            .is_ok_and(|reads| fixable_resources(plan, &reads, &BTreeSet::from([source]))[id])
+        && plan.routes.iter().any(|route| {
+            let pattern = plan.str(route.pattern);
+            route.render != RenderPolicy::Build
+                && !route.notfound
+                && !pattern.contains([':', '*'])
+                && route_reached_ids(plan, pattern).contains(&(id as u32))
+        })
+}
+
 enum EvalOutcome {
     Folded(Plan),
     Impure(BakeError),

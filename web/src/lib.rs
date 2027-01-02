@@ -374,7 +374,8 @@ fn prepare_inner(
     plan.expansions = Some(&expansions);
     plan.moved = Some(&moved);
     plan.places = Some((map, app));
-    readers.check_baked(&plan, &mut replies, map, app)?;
+    let live_entry = options.fragment.is_none() && manifest.get("web").is_none();
+    let refused_rows = readers.check_baked(&plan, &mut replies, live_entry, map, app, census)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
     #[cfg(test)]
@@ -468,7 +469,10 @@ fn prepare_inner(
     }
     let snapshot =
         snapshot::Snapshot::read(manifest.get("web"), app, &mut external_inputs, resolve)?;
-    if plan.facts.replies.enabled() && (snapshot.is_some() || options.fragment.is_some()) {
+    if plan.facts.replies.enabled()
+        && !refused_rows
+        && (snapshot.is_some() || options.fragment.is_some())
+    {
         return Err(invalid(
             "Live replies require a standalone web entry",
             "Remove snapshots and fragments from the live entry",

@@ -1021,6 +1021,8 @@ Only `render=build` and `web.url_states` ask Exact to fix an answer on the build
 
 Use a source whose answer depends only on its arguments. Exact blocks HTTP, repeats calls to catch changing answers and scans the source for common clock reads such as `SystemTime::now()`. These checks help find mistakes. They cannot prove purity. A dependency that reads the time or a local file could give every visitor the build machine’s answer.
 
+The web formats a list of Markdown rows from `app.rs` only when the answer is fixed here or the app sets `web_live_markdown`. See [Markdown in a list is refused](pitfalls.md#markdown-in-a-list-is-refused).
+
 ### Combining `app.rs` with other Exact features
 
 `app.rs` works alongside Exact's other features wherever the host supports them:

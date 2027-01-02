@@ -4,7 +4,9 @@ use std::fs;
 const HEAD: &str = "type Block = { id: number, body: string, visible: bool }\ntype Document = { blocks: Block[] }\ncomponent Reader:\n";
 const DOC: &str = "  resource doc = document() as shape Document\n";
 const MARKDOWN: &str = "          text block.body markup=\"markdown\"\n";
-const FIX: &str = "; read an ungated baked resource's list field directly or use constant Markdown";
+const FIX: &str = "; read the list field of a `data` file or an ungated baked resource directly, or use constant Markdown";
+const IN_BROWSER: &str = "Row Markdown reads `doc`, whose answer arrives in the browser";
+const LIVE: &str = "set `\"web_live_markdown\": true` in app.json";
 
 fn refuses(program: &str, cause: &str) {
     refuses_markup(program, &format!("Row Markdown {cause}{FIX}"));
@@ -205,9 +207,9 @@ fn row_markdown_names_the_condition_that_refuses_publication() {
         );
     }
     let fetched = "source document() -> Document:\n  url \"https://reader.example/doc\"\n";
-    refuses(
+    refuses_markup(
         &format!("{fetched}{HEAD}{DOC}{ordinary}{}", row("doc.blocks")),
-        "resource answer is not baked",
+        &format!("{IN_BROWSER}; {LIVE}"),
     );
     refuses(
         &format!("{HEAD}{DOC}  view:\n    list virtualized=true estimated-item-height=20 height=100:\n      for block in doc.blocks key=block.id:\n        text block.body markup=\"markdown\"\n"),
@@ -230,4 +232,110 @@ fn row_markdown_names_the_condition_that_refuses_publication() {
         &format!("{HEAD}{DOC}  view:\n    main:\n      for outer in doc.blocks key=outer.id:\n        column:\n          for block in doc.blocks key=block.id:\n            text block.body markup=\"markdown\"\n"),
         "list is nested in another loop",
     );
+}
+
+const ROWS: &str = "for block in doc.blocks key=block.id:";
+
+/// A tab app whose root reads the document, which the `read` tab shows.
+fn tabs(read: &str, hidden: &str) -> String {
+    let head = HEAD.replace("component Reader:\n", "");
+    format!(
+        "routes nav:\n  tab home \"/\"\n  tab read \"/read\"{read}\n\n{head}\ncomponent App:\n{DOC}  view:\n    main{hidden}:\n      for t in nav.tabs key=t.name:\n        column:\n          for entry in t.stack key=entry.id:\n            if entry.name == \"read\":\n              column:\n                {ROWS}\n                  text block.body markup=\"markdown\"\n            else:\n              text \"Home\"\n"
+    )
+}
+
+/// A routed app whose page component reads the document itself.
+fn page_component() -> String {
+    let head = HEAD.replace("component Reader:\n", "");
+    format!(
+        "routes nav:\n  home \"/\" Home\n\n{head}\ncomponent App:\n  view:\n    main:\n      outlet\n\ncomponent Home:\n{DOC}  view:\n    column:\n      {ROWS}\n        text block.body markup=\"markdown\"\n"
+    )
+}
+
+struct App(tempfile::TempDir);
+
+impl App {
+    fn new(program: &str, live: bool, file: (&str, &str)) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../apps/hello/app.json")).unwrap();
+        manifest["web_live_markdown"] = live.into();
+        fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
+        fs::write(dir.path().join("app.contract"), program).unwrap();
+        fs::write(dir.path().join(file.0), file.1).unwrap();
+        Self(dir)
+    }
+
+    fn options(&self) -> Build {
+        Build {
+            app: self.0.path().into(),
+            out: self.0.path().join("out"),
+            development: false,
+            fragment: None,
+        }
+    }
+
+    fn refusals(&self) -> Vec<String> {
+        let found = exact_static_web::check(&self.options());
+        found.into_iter().map(|finding| finding.message).collect()
+    }
+
+    fn publish(&self, page: &str) -> String {
+        let result = build(&self.options());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        fs::read_to_string(self.0.path().join("out").join(page)).unwrap()
+    }
+}
+
+const RUST: (&str, &str) = (
+    "app.rs",
+    r#"use exact_app::Error;
+use exact_types::{Block, Document};
+exact_app::export!(Reader: document);
+#[derive(Default)]
+struct Reader;
+impl Reader {
+    async fn document(&self) -> Result<Document, Error> {
+        let body = "**Bold** words".into();
+        Ok(Document { blocks: vec![Block { id: 1.0, body, visible: true }] })
+    }
+}
+"#,
+);
+const TYPESCRIPT: (&str, &str) = (
+    "app.ts",
+    "export function document() { return { blocks: [{ id: 1, body: \"**Bold** words\", visible: true }] } }\n",
+);
+
+#[test]
+fn an_unbaked_answer_is_refused_with_the_changes_that_publish_it() {
+    let fixed = "write `render=build` on the route that shows it if the answer never changes";
+    // One build also names what else the page needs.
+    let hidden = App::new(&tabs("", " system-bars-hidden=true"), false, RUST).refusals();
+    assert_eq!(hidden.len(), 2, "{hidden:?}");
+    assert_eq!(hidden[0], format!("{IN_BROWSER}; {LIVE}, or {fixed}"));
+    assert!(hidden[1].contains("systemBarsHidden"), "{hidden:?}");
+    let html = App::new(&tabs(" render=build", ""), false, RUST).publish("index.html");
+    assert!(!html.contains("**Bold**"), "{html}");
+
+    // The build machine does not run app.ts, so only the live reader helps.
+    for program in [tabs("", ""), page_component()] {
+        let refusals = App::new(&program, false, TYPESCRIPT).refusals();
+        assert_eq!(refusals, [format!("{IN_BROWSER}; {LIVE}")]);
+        App::new(&program, true, TYPESCRIPT).publish("index.html");
+    }
+}
+
+#[test]
+fn rows_of_a_data_file_are_published_without_a_reader() {
+    let file = r#"{"blocks":[{"id":1,"body":"**Bold** words","visible":true}]}"#;
+    let (types, _) = HEAD.split_once("component").unwrap();
+    let html = App::new(
+        &format!("{types}data doc: Document from \"./doc.json\"\n\ncomponent Reader:\n  view:\n    column:\n      {ROWS}\n        text block.body markup=\"markdown\"\n"),
+        false,
+        ("doc.json", file),
+    )
+    .publish("index.html");
+    assert!(html.contains("Bold</"), "{html}");
+    assert!(!html.contains("**") && !html.contains("<script"), "{html}");
 }

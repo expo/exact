@@ -40,11 +40,11 @@ fn refusal(
     map: &contract::SourceMap,
     app: &Path,
 ) -> Box<exact_diag::Diagnostic> {
-    let message = format!("Row Markdown {reason}; read an ungated baked resource's list field directly or use constant Markdown");
+    let message = format!("Row Markdown {reason}; read the list field of a `data` file or an ungated baked resource directly, or use constant Markdown");
     let mut diagnostic = crate::diagnostic::refusal(
         crate::diagnostic::STATIC,
         message,
-        "Read an ungated baked resource's list field directly or use constant Markdown",
+        "Read the list field of a `data` file or an ungated baked resource directly, or use constant Markdown",
     );
     diagnostic.range = crate::provenance::range(map, site, app).ok();
     Box::new(diagnostic)
@@ -63,6 +63,53 @@ fn mutable_markdown_refusal(
     diagnostic.doc = "web/DATA.md#preview-a-selected-markdown-document".into();
     diagnostic.range = crate::provenance::range(map, site, app).ok();
     Box::new(diagnostic)
+}
+
+/// Names the changes that format the rows of an answer that arrives in the browser of this app.
+fn unbaked_refusal(
+    site: usize,
+    plan: &Plan,
+    reader: &Reader,
+    live_entry: bool,
+    map: &contract::SourceMap,
+    app: &Path,
+) -> Box<exact_diag::Diagnostic> {
+    let mut ways = Vec::new();
+    if live_entry && !crate::static_pages::has_static_pages(plan) {
+        ways.push("set `\"web_live_markdown\": true` in app.json".to_owned());
+    }
+    if crate::app_data::code_bake::a_route_fixes(plan, app, reader.resource) {
+        ways.push(
+            "write `render=build` on the route that shows it if the answer never changes".into(),
+        );
+    }
+    if ways.is_empty() {
+        ways.push("read the rows from a file with `data` or use constant Markdown".into());
+    }
+    let ways = ways.join(", or ");
+    let mut diagnostic = crate::diagnostic::refusal(
+        crate::diagnostic::STATIC,
+        format!(
+            "Row Markdown reads `{}`, whose answer arrives in the browser; {ways}",
+            declared_name(plan.str(reader.resource))
+        ),
+        format!("{}{}", ways[..1].to_uppercase(), &ways[1..]),
+    );
+    diagnostic.doc = "web/DATA.md#preview-a-selected-markdown-document".into();
+    diagnostic.range = crate::provenance::range(map, site, app).ok();
+    Box::new(diagnostic)
+}
+
+const ROUTE_RESOURCE: &str = "@route_res:";
+const DATA: &str = "@data_";
+
+/// The name that the author gave a resource or `data` that the compiler renamed.
+fn declared_name(name: &str) -> &str {
+    let name = name
+        .strip_prefix(ROUTE_RESOURCE)
+        .or_else(|| name.strip_prefix(DATA))
+        .unwrap_or(name);
+    name.split_once('#').map_or(name, |(name, _)| name)
 }
 
 impl Readers {
@@ -144,13 +191,17 @@ impl Readers {
         self.deferred_refusals.get(&site)
     }
 
+    /// Whether a row of an answer that is not baked was refused. `live_entry` is a document that
+    /// can run the live reader, without fragments or snapshots.
     pub(crate) fn check_baked(
         &mut self,
         plan: &Plan,
         replies: &mut crate::live_replies::Replies,
+        live_entry: bool,
         map: &contract::SourceMap,
         app: &Path,
-    ) -> Result<(), Box<exact_diag::Diagnostic>> {
+        census: &mut Census,
+    ) -> Result<bool, Box<exact_diag::Diagnostic>> {
         // Baked rows replace the entire item with [key, children]. A sibling,
         // guard or test ID still needs the original item.
         for (&site, reader) in &self.readers {
@@ -166,16 +217,20 @@ impl Readers {
         replies.icons = crate::assets::atom_icons(plan);
         // Keep baked rows on the parser-free path, even with the opt-in.
         let live = replies.live && !crate::static_pages::has_static_pages(plan);
+        let mut refused = false;
         for (site, reader) in self
             .readers
             .extract_if(.., |_, reader| answer(plan, reader).is_none())
         {
             if !live {
-                return Err(refusal(site, "resource answer is not baked", map, app));
+                // Admission goes on as with a live reader, so one build names every refusal.
+                let diagnostic = unbaked_refusal(site, plan, &reader, live_entry, map, app);
+                census.record_refusal(format!("node:{site}"), *diagnostic);
+                refused = true;
             }
             replies.select_reader(site, reader.text);
         }
-        Ok(())
+        Ok(refused)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -434,7 +489,19 @@ fn inspect(
         }
         .into());
     };
-    let mut live_only = authored.check(site, region, base.op == Opcode::LoadResource)?;
+    let index = base.args[0] as usize;
+    // A page component's own resource and a `data` file reach the loop as derives.
+    let (route_resource, data) = match base.op {
+        Opcode::LoadDerive => {
+            let name = plan.str(plan.derives[index].name);
+            let route =
+                name.starts_with(ROUTE_RESOURCE) && !crate::static_pages::has_static_pages(plan);
+            (route, name.starts_with(DATA))
+        }
+        _ => (false, false),
+    };
+    let declared = base.op == Opcode::LoadResource || route_resource || data;
+    let mut live_only = authored.check(site, region, declared)?;
     let node = plan.node(NodesId(site as u32));
     if crate::live_replies::presses_atoms(plan, site) && !authored.live {
         return Err(
@@ -468,10 +535,27 @@ fn inspect(
     if item.op != Opcode::LoadItem || item.args[0] != 0 || key.is_empty() {
         return Err(KEY.into());
     }
-    let index = base.args[0] as usize;
     match base.op {
         Opcode::LoadSlot => Err("list comes from state".into()),
-        Opcode::LoadDerive => Err(derive_refusal(plan.str(plan.derives[index].name))),
+        Opcode::LoadDerive if (route_resource || data) && !list.is_empty() => Ok(Reader {
+            live_only,
+            region,
+            key,
+            field,
+            resource: plan.derives[index].name,
+            text,
+        }),
+        Opcode::LoadDerive => {
+            let name = plan.str(plan.derives[index].name);
+            Err(if name.starts_with(ROUTE_RESOURCE) {
+                format!(
+                    "list comes from `{}`, a resource of the page component",
+                    declared_name(name)
+                )
+            } else {
+                derive_refusal(declared_name(name))
+            })
+        }
         Opcode::LoadBound => Err("list comes from a match binding".into()),
         Opcode::LoadResource if !authored.live && !plan.resources[index].gate.is_empty() => {
             Err("resource has a gate".into())
@@ -529,7 +613,8 @@ fn answer(plan: &Plan, reader: &Reader) -> Option<(exact_plan::StrId, Vec<usize>
         return None;
     }
     let derive = &plan.derives[base.args[0] as usize];
-    (derive.name == reader.resource).then_some((derive.name, fields))
+    (derive.name == reader.resource && !plan.str(derive.name).starts_with(ROUTE_RESOURCE))
+        .then_some((derive.name, fields))
 }
 
 fn field<'a>(mut value: &'a Value, fields: &[usize]) -> Result<&'a Value, String> {
