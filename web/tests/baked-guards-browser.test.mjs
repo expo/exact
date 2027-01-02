@@ -180,6 +180,7 @@ for (const mode of ['release', 'development']) {
       }
     });
   }
+}
 
 const dot = '[data-testid="dot"]:not([inert] *,[hidden] *)';
 const colors = (page, selector, property) => page.locator(selector).evaluateAll(
