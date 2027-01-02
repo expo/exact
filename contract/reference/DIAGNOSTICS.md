@@ -1834,6 +1834,27 @@ component App:
 5:3 [syntax-store-arguments] `Desk` needs a value for `id`
 ```
 
+### `syntax-store-cycle`
+
+```contract
+store Cart():
+  store prices = Prices()
+  state dishes = 0
+
+store Prices():
+  store cart = Cart()
+  derive total = 10
+
+component App:
+  store cart = Cart()
+  view:
+    text `${cart.dishes}`
+```
+
+```text
+6:3 [syntax-store-cycle] `Cart` owns `Prices` and `Prices` owns `Cart`, so none of them can be made first. Move what they share into a store of its own, or pass values as arguments
+```
+
 ### `syntax-store-inject`
 
 ```contract
@@ -1855,7 +1876,7 @@ component Editor:
 ```
 
 ```text
-9:5 [syntax-store-inject] `Editor` injects `desk: Desk`, and no component above this use provides one. Write `store desk = Desk(…)` and `provide: desk` in the root or in the screen that should own it
+9:5 [syntax-store-inject] `Editor` injects `desk: Desk`, and no component above this use provides one. Write `store desk = Desk(…)` and `provide: desk` in the component above it that should own it
 ```
 
 ### `syntax-store-member`
@@ -1863,10 +1884,8 @@ component Editor:
 ```contract
 store Counter():
   state count = 0
-  action tick:
-    count = count + 1
-  task clock when count < 10:
-    every(1s, tick)
+  provide:
+    count
 
 component App:
   store counter = Counter()
@@ -1875,7 +1894,7 @@ component App:
 ```
 
 ```text
-5:3 [syntax-store-member] a store cannot have a `task`. Write `task clock` in the component that owns `Counter`, and let it start an action of that component that calls the store's
+3:3 [syntax-store-member] a store cannot have `provide`. Provide the store from the component that owns it
 ```
 
 ### `syntax-store-name`
@@ -1895,24 +1914,68 @@ component App:
 6:3 [syntax-store-name] `App` already has a `desk`. Give the store another name
 ```
 
-### `syntax-store-place`
+### `syntax-store-size`
 
 ```contract
-store Desk(id: string):
-  state draft = id
+store S0():
+  state count = 0
+
+store S1():
+  store left = S0()
+  store right = S0()
+
+store S2():
+  store left = S1()
+  store right = S1()
+
+store S3():
+  store left = S2()
+  store right = S2()
+
+store S4():
+  store left = S3()
+  store right = S3()
+
+store S5():
+  store left = S4()
+  store right = S4()
+
+store S6():
+  store left = S5()
+  store right = S5()
+
+store S7():
+  store left = S6()
+  store right = S6()
+
+store S8():
+  store left = S7()
+  store right = S7()
+
+store S9():
+  store left = S8()
+  store right = S8()
+
+store S10():
+  store left = S9()
+  store right = S9()
+
+store S11():
+  store left = S10()
+  store right = S10()
+
+store S12():
+  store left = S11()
+  store right = S11()
 
 component App:
+  store top = S12()
   view:
-    Editor()
-
-component Editor:
-  store desk = Desk("7")
-  view:
-    text desk.draft
+    text "a"
 ```
 
 ```text
-9:3 [syntax-store-place] `Editor` is neither the root component nor the screen of a route, so it cannot own a store. Write `store desk = Desk(…)` in the one that should keep it, add `provide: desk` there, and take it here with `inject:`
+46:3 [syntax-store-size] `S11` would have 6142 members of stores with this `S10`, and 4096 is the most. Each `store` line makes all the members again, also those of the stores inside. Own `S10` once, above its readers, and take it with `inject:`
 ```
 
 ### `syntax-store-unknown`
@@ -3345,6 +3408,7 @@ Use a string or an option of a string after `for`.
 ### `type-keep-owner-required`
 
 ```text
+A kept write to `…` uses a secret header. Write `for some(userId)` after the duration, where `userId` identifies the signed-in user.
 This app has sign-in. Add `for` with the account's string identity to `keep`.
 ```
 
@@ -3356,9 +3420,7 @@ Remove `parallel` from a kept mutation; use `queue` for ordered sends.
 
 ### `type-keep-root`
 
-```text
-Move this kept mutation to the root component and pass its action to the child.
-```
+Read the full message for this ID in the compiler output for your program.
 
 ### `type-keep-source`
 
@@ -4657,9 +4719,7 @@ component A:
 
 ### `type-route-resource-keep`
 
-```text
-route resource `…` is visit-owned and cannot declare `keep`
-```
+Read the full message for this ID in the compiler output for your program.
 
 ### `type-row-slot`
 
@@ -7217,6 +7277,7 @@ serve `…` from a named GraphQL root member, as in `pointer "/data/items"`
 
 ```text
 this target cannot open the origin collection `…`
+this target cannot open the origin collection `…` with an account or source. On the web use local collections without a partition or source.
 ```
 
 ### `lower-collection-refresh`
@@ -7294,6 +7355,7 @@ component App:
 ### `lower-collection-window`
 
 ```text
+Place one direct repeat over collection `…` under a virtualized list with literal estimated-item-height.
 place one direct collection repeat under a virtualized list with literal estimated-item-height
 ```
 
@@ -7530,6 +7592,12 @@ The `border-radius` of `decoration …` takes one nonnegative length in points. 
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
 `…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android, Linux or Windows.
 `…` cannot style a decoration. Use `color`, `background-color`, `border-radius`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
+```
+
+### `lower-decoration-unseen`
+
+```text
+`…` has no `decoration`, so this field draws none of its spans. `…` declares `…`. Import each one that the spans name, as in `use { … } from` the path of that file, or declare it in `…`
 ```
 
 ### `lower-default-surface`
@@ -9445,6 +9513,12 @@ component App:
 14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS, macOS and Android offer it as a swipe; the web, Linux and Windows refuse `delete` (`contract vocab list-rows`)
 ```
 
+### `lower-row-inset`
+
+```text
+a native app sets this row of a `list` in by 16 points at each side where the row's outermost element has no padding, and the web does not. Write the padding on this element, where `padding=0` makes the row as wide as the list, or write `listStyle="none"` on the list
+```
+
 ### `lower-row-lookup`
 
 ```contract
@@ -10145,6 +10219,13 @@ A password field gives no `TextRange`, because the range would lead back to the 
 `TextRange` requires the web, iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
 ```
 
+### `lower-text-untranslated`
+
+```text
+the view shows no screen for an unknown address, so the app gets one with the English words "Page not found" and "Go Home" in every language. … a screen for `notfound` with texts from `t("key")`
+these words stay as written in every language of this app's `strings` tables. Put them in the tables and write `t("key")`. If they are the same in every language, as a name is, give the element the `lang` they are in. `head` takes no `lang`: put them in the base table alone, which every other language falls back to
+```
+
 ### `lower-theme-name`
 
 ```text
@@ -10743,8 +10824,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-To read the stream `…` from `…` in app.ts on iOS, use a standalone app without collections.
-To read the stream `…` from `…` in app.ts on macOS, use a device collection or an app without collections.
+To read the stream `…` from `…` in app.ts on …, use a device collection or an app without collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
@@ -11590,6 +11670,12 @@ Set `…` for `…` to a nonempty string.
 Set packages["…"]["…"]["…"] to ….
 ```
 
+### `manifest-data-crate`
+
+```text
+Move the data crate's queries to async methods in app.rs beside app.contract. Replace exact_logic_abi::export! with exact_app::export!(App: sourceName). See https://exact.expo.dev/docs/learn/rust-data
+```
+
 ### `manifest-duplicate`
 
 ```text
@@ -11941,6 +12027,7 @@ app.json auth.kind `password` is not yet supported on `…`. It signs in on iOS,
 Android cannot fill `…` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {secret:…}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin. Use an ASCII DNS name (Punycode for international names) or a canonical IP address on both.
 The `…` host cannot fill the kept secret `…` for this app. Remove the header or use an account-capable host with `partition account keep-sealed` and `auth` in app.json.
 The web host cannot fill this app's source secret header with the kept secret `…`. Remove the header and use an `auth.web` cookie session with a same-origin backend that adds it.
+To send `…` from a local Mac collection, set app.id, declare `secret.keep …` without user presence in app.ts, choose a name other than auth.secret and use a non-streaming HTTPS source with a fixed origin.
 ```
 
 ### `unbounded-render-rows`

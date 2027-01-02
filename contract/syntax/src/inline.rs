@@ -267,6 +267,9 @@ pub enum Owner {
 pub struct Instance {
     /// The component instantiated.
     pub component: String,
+    /// The number in the names of its members (see [`lifted`]). It is 0 for the root and for a call
+    /// that is not expanded, whose members are not in the root.
+    pub number: u32,
     /// The instance whose view holds the use; `None` for the root.
     pub parent: Option<u32>,
     /// The call in the parent's view, which names the same use in two expansions of a file.
@@ -585,6 +588,7 @@ fn expand_once<'a>(
         string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
         hidden_data: std::cell::OnceCell::new(),
+        preparing: None,
         app_root,
         hidden_router: match root_kind {
             Root::Body(router) => router.filter(|name| source.declares(name)),
@@ -629,6 +633,7 @@ fn expand_once<'a>(
         visit_tasks: Vec::new(),
         task_frames: BTreeMap::new(),
         owned: Vec::new(),
+        held_work: Vec::new(),
         instance_mutations: BTreeSet::new(),
         requests: BTreeMap::new(),
         visits: BTreeMap::new(),
@@ -670,9 +675,11 @@ fn expand_once<'a>(
         wrapper_parent: vnext::WrapperParent::Other,
         reach: std::cell::OnceCell::new(),
         errors: routes::restoration_errors(file),
+        refused: 0,
         missing_injects: HashMap::new(),
         instances: vec![Instance {
             component: source.name.clone(),
+            number: 0,
             parent: None,
             call: source.span,
             span: None,
@@ -711,8 +718,10 @@ fn expand_once<'a>(
         &mut ctx.errors,
     );
     root.tasks.extend(ctx.extra_tasks);
-    owned::check_task_actions(&root, &owners, &ctx.requests, &mut ctx.errors);
-    let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
+    let mut refused = Refused::new();
+    owned::check_task_actions(&root, &owners, &ctx.requests, &mut refused);
+    let early = owned::early_states(&root, &owners, &ctx.owned, &ctx.errors, &mut refused);
+    refuse_members(refused, file, &ctx.instances, &mut ctx.errors);
     for action in &root.actions {
         routes::shared_refreshes(&action.body, &root.resources, &ctx.visits, &mut ctx.errors);
     }
@@ -730,7 +739,9 @@ fn expand_once<'a>(
             }
         }
     }
-    let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut ctx.errors);
+    let mut refused = Refused::new();
+    let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut refused);
+    refuse_members(refused, file, &ctx.instances, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
         root,
@@ -780,6 +791,9 @@ fn expand_once<'a>(
 
 /// What inlining carries down the tree besides the substitution.
 struct Ctx<'a> {
+    /// The component whose members are being lifted for a use. What is refused in a member is
+    /// that component's.
+    preparing: Option<usize>,
     string_inputs: BTreeMap<crate::Span, &'a TypeExpr>,
     clock_readers: std::cell::OnceCell<BTreeSet<use_node::Reader<'a>>>,
     hidden_data: std::cell::OnceCell<Vec<&'a str>>,
@@ -868,6 +882,9 @@ struct Ctx<'a> {
     task_frames: BTreeMap<String, crate::Span>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
+    /// What a fill of this expansion declares or names for one place alone, once for each later
+    /// place that holds it ([`repeats::work`]).
+    held_work: Vec<repeats::work::Lifted>,
     /// `Expanded::requests`.
     instance_mutations: BTreeSet<String>,
     requests: BTreeMap<String, (Owner, u32)>,
@@ -936,6 +953,8 @@ struct Ctx<'a> {
     missing_injects: HashMap<(crate::Span, &'a str), (usize, BTreeSet<usize>)>,
     /// Uses that could not be expanded, in the order met.
     errors: Vec<SyntaxError>,
+    /// How often [`Self::refuse`] was called, also for an error that `errors` has already.
+    refused: usize,
 }
 
 /// The outlet arm and the component that contains it. A subsection at the
@@ -1040,17 +1059,45 @@ impl<'a> Ctx<'a> {
     }
 
     fn refuse(&mut self, id: &'static str, message: impl Into<String>, span: crate::Span) {
+        self.refused += 1;
         // A fill inlined at two `children` nodes meets its errors twice.
         if self.errors.iter().any(|e| e.id == id && e.span == span) {
             return;
         }
-        self.errors.push(SyntaxError {
-            id,
-            message: message.into(),
-            span,
-        });
+        let mut message = message.into();
+        if let Some(index) = self.preparing {
+            message = (self.file).placed(&self.file.components[index], span, message);
+        }
+        self.errors.push(SyntaxError { id, message, span });
     }
 }
+
+/// The component that declares a member of the expanded root. The number in the member's `name` is
+/// that of its instance.
+pub fn declaring<'a>(file: &'a File, instances: &[Instance], name: &str) -> Option<&'a Component> {
+    let number = name.rsplit_once('#').and_then(|(_, n)| n.parse().ok());
+    let number = number.unwrap_or(0);
+    let component = &instances.iter().find(|i| i.number == number)?.component;
+    file.components.iter().find(|c| c.name == *component)
+}
+
+/// Add what is refused of members of the expanded root.
+fn refuse_members(
+    refused: Refused,
+    file: &File,
+    instances: &[Instance],
+    errors: &mut Vec<SyntaxError>,
+) {
+    for (name, mut e) in refused {
+        if let Some(c) = declaring(file, instances, &name) {
+            e.message = file.misplaced(c, &name, e.message, "");
+        }
+        errors.push(e);
+    }
+}
+
+/// Refusals of members of the expanded root, each with the member's name.
+type Refused = Vec<(String, SyntaxError)>;
 
 /// Descend the same edge in the checked view. Expanded calls and fills put their output
 /// directly among the caller's siblings, so they use [`inline_nodes`] instead.

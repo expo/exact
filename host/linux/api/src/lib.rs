@@ -241,7 +241,7 @@ mod window;
 #[cfg(any(feature = "activities", feature = "signed-live"))]
 pub(crate) use window::recolours;
 pub use window::{
-    before_unload, desktop_links, keydown, opened, opens_browser, reads_page, status_item,
+    before_unload, desktop_links, keydown, moves, opened, opens_browser, reads_page, status_item,
     window_links,
 };
 use window::{command_control, interactions, key_routes, Interactions};
@@ -1196,7 +1196,21 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         "Linux does not support the property `{name}`. Remove it from the Linux entry."
                     ));
                 }
-                if matches!(prop, Href | Command | SemanticTag) {
+                if prop == Command {
+                    let mut unsupported = None;
+                    let closed = exact_core_plan::closed_string_words(p, &b, |value| {
+                        if !matches!(value, "show-modal" | "close" | "request-close") {
+                            unsupported = Some(format!("unsupported Linux command {value:?}"));
+                        }
+                    });
+                    if let Some(reason) = unsupported {
+                        return Err(reason);
+                    }
+                    if !closed {
+                        return Err(r#"Linux needs to know every value of `command`. Use "show-modal", "close" or "request-close" in each branch."#.into());
+                    }
+                }
+                if matches!(prop, Href | SemanticTag) {
                     let Some(id) = exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str)
                     else {
                         if prop == Href {
@@ -1224,9 +1238,6 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                             return Err(
                                 "Linux links must name an in-app path or an HTTPS address".into()
                             )
-                        }
-                        Command if !matches!(value, "show-modal" | "close" | "request-close") => {
-                            return Err(format!("unsupported Linux command {value:?}"))
                         }
                         _ => {}
                     }

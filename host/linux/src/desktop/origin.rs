@@ -35,6 +35,7 @@ pub(super) mod links;
 mod local;
 #[cfg(feature = "popover-commands")]
 mod popovers;
+mod scrolls;
 #[cfg(feature = "collection-windows")]
 pub(super) mod several;
 pub(super) mod startup;
@@ -695,11 +696,6 @@ fn accepted(engine: &Collecting, node: u32, from: u64) -> bool {
     })
 }
 
-/// Whether a command scrolls a list to the row with a key.
-fn keyed(name: &str, args: &[Value]) -> bool {
-    name == "scrollIntoView" && args.len() == 7
-}
-
 impl Display {
     /// A view with no scene yet, of an app that shows `pictures` or of one that shows none.
     pub(super) fn showing(pictures: bool) -> Self {
@@ -840,37 +836,12 @@ impl Display {
         }
     }
 
-    /// Hand the scroll commands of the last turns to the window, which owns the offsets.
-    fn scroll(
-        &mut self,
-        engine: &exact_core_engine::CoreEngine,
-        commands: Vec<(String, Vec<Value>)>,
-    ) {
-        let inert = |node| {
-            self.nav.covered(&self.scene, node)
-                || self.nav.inert(&self.scene, &self.companion, node)
-                || self.menus.hidden(&self.scene, &self.companion, node)
-        };
-        for (name, args) in commands {
-            let aim = if keyed(&name, &args) {
-                reveal::row_aim(engine, &args).map(|(list, aim)| (list, Aimed::ScrollWithin(aim)))
-            } else if name == "scrollIntoView" {
-                let id = args.first().and_then(Value::as_str);
-                let node = id.and_then(|id| reveal::named(&self.companion, id, inert));
-                node.map(|node| (node, Aimed::Reveal(Align::read(&args[1..]))))
-            } else {
-                reveal::scroll_by(&args).and_then(|(id, delta)| {
-                    let (companion, scene) = (&self.companion, &self.scene);
-                    let node = reveal::scroller_in_front(engine, companion, scene, &id, inert)?;
-                    Some((node, Aimed::ScrollBy(delta)))
-                })
-            };
-            self.dirty |= aim.is_some();
-            self.aim.extend(aim);
-        }
-    }
-
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
+        // No display of this host has a motion sensor.
+        #[cfg(feature = "motion-answer")]
+        while engine.engine().motion_target().is_some() {
+            engine.engine_mut().answer_motion(Some(false));
+        }
         #[cfg(feature = "sounds")]
         {
             let now = engine.engine().now_ms();
@@ -891,7 +862,10 @@ impl Display {
             }
             let scrolls = engine.take_scroll_commands();
             // Mounted now, a row is in the revision that the scrolls after it read.
-            for (_, args) in scrolls.iter().filter(|(name, args)| keyed(name, args)) {
+            for (_, args) in scrolls
+                .iter()
+                .filter(|(name, args)| scrolls::keyed(name, args))
+            {
                 engine.engine_mut().mount_list_row(args);
             }
             if let Some((delta, companion)) =
@@ -1181,9 +1155,11 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
-            Action::Choice(target, text, typing, reply) => {
+            Action::Choice(target, text, typing, found) => {
                 let core = engine.engine_mut();
-                if let Some(node) = groups::seek(core, target, &text, typing, reply) {
+                let node = groups::seek(core, target, &text, typing);
+                groups::tell(found, node, target.node);
+                if let Some(node) = node {
                     self.aim.extend(groups::destination(core, node));
                     self.dirty = true;
                 }
@@ -1198,12 +1174,19 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
-            Action::Reach(owner, focused, stops, reach) => {
+            Action::Reach(owner, focused, stops, reach, found) => {
                 let core = engine.engine_mut();
                 let item = core.reach_item(owner.node, focused, &stops, &reach);
+                groups::tell(found, item.map(|(item, _)| item), focused);
                 self.dirty |= item.is_some();
                 let aims = item.map(|(item, _)| reveal::item_aims(item));
                 self.aim.extend(aims.into_iter().flatten());
+                return Ok(());
+            }
+            Action::Enter(owner, back) => {
+                let aims = reveal::entry_aims(engine.engine_mut(), owner.node, back);
+                self.aim.extend(aims);
+                self.dirty = true;
                 return Ok(());
             }
             #[cfg(feature = "tray")]

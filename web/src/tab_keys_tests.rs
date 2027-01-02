@@ -189,6 +189,9 @@ fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
         (r#"list virtualized=false role="tree":
         for i in range(200) key=i:
           text `${i}` role="treeitem""#.into(), true, false),
+        (r#"list virtualized=true role="listbox" height=96 estimated-item-height=24:
+        for i in range(200) key=i:
+          text `${i}` role="option""#.into(), true, false),
         (toolbar(two), true, false),
         (toolbar("button \"One\"\n        text \"Two\" role=\"button\" press=hear(\"press\")"), true, false),
         (toolbar("for n in [1, 2] key=n:\n          button `${n}`"), true, false),
@@ -220,6 +223,9 @@ fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
         assert!(!page.contains("cancelBubble"), "{view}");
         assert_eq!(page.contains("gridcell"), grids, "{view}");
         assert_eq!(page.contains("typedOn"), script.listbox || script.tree, "{view}");
+        // Only a virtualized listbox looks for an option outside its window.
+        let searches = view.contains("virtualized=true role=\"listbox\"");
+        assert_eq!(page.contains(".item(i)"), searches, "{view}");
         // A line comment would hide the rest of the script, whose lines are joined.
         assert!(!page.contains("/*") && !page.contains("//"), "{view}");
     }
@@ -801,6 +807,7 @@ component Item:
         widgets: false,
         tree: false,
         listbox: false,
+        rows: false,
         popups: false,
         grid: false,
         own_grid: false,
@@ -1073,5 +1080,40 @@ fn return_presses_requires_a_control_that_enter_can_activate() {
     for value in ["descendants", "none"] {
         let html = page(&format!(r#"{link} -exact-return-presses="{value}""#)).unwrap();
         assert_eq!(html, page(link).unwrap());
+    }
+}
+
+#[test]
+fn enum_and_fixed_row_roles_select_only_their_keyboard_groups() {
+    let sources = [
+        r#"enum Group = "tablist" | "toolbar"
+component App:
+  state kind: Group = "tablist"
+  action change:
+    kind = "toolbar"
+  view:
+    row role=kind:
+      button "First" role="tab" press=change
+      button "Second" role="tab"
+"#,
+        r#"type Tile = { kind: string, size: string }
+component App:
+  view:
+    column:
+      for tile in [Tile(kind="tablist", size="12px"), Tile(kind="toolbar", size="24px")] key=tile.kind:
+        row role=tile.kind padding=tile.size:
+          button "First" role="tab"
+          button "Second" role="tab"
+"#,
+    ];
+    for source in sources {
+        let raw = contract::compile(source).unwrap();
+        let script = select(&Plan::new(&raw)).script.expect(source);
+        assert!(script.keys.is_some());
+        assert_eq!(
+            script.groups,
+            std::array::from_fn(|i| matches!(ROLE_KEYS[i].role, "tablist" | "toolbar")),
+            "{source}"
+        );
     }
 }

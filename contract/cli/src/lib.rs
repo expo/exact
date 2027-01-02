@@ -49,6 +49,7 @@ pub use formatting::format_source_at;
 pub mod testing;
 pub use excerpt::cap_diagnostics;
 mod declaration;
+mod decorations;
 mod design_faults;
 mod dials;
 /// A faced tool's signature and digest (LLP 1133.023 D8).
@@ -115,6 +116,7 @@ mod route_pages;
 mod shape_schema;
 mod shortcuts;
 pub mod stack;
+mod store_lines;
 pub mod surfaces;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 pub use shortcuts::shortcut_findings;
