@@ -154,12 +154,14 @@ pub struct Archive {
     pub bottom_bar: bool,
     /// A guarded reset can revoke pending mutations in other windows.
     pub fenced_sends: bool,
+    /// Place inline flex containers alongside other boxes on a line.
+    pub inline_flex: bool,
     /// Read bodies that share a shape.
     pub code_shapes: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 36] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 37] {
         [
             (&mut self.resource_pages, "+resource-pages"),
             (&mut self.mutation_failures, "+mutation-failures"),
@@ -197,6 +199,7 @@ impl Archive {
             (&mut self.code_shapes, "+code-shapes"),
             (&mut self.pointer_capture, "+pointer-capture"),
             (&mut self.fenced_sends, "+fenced-sends"),
+            (&mut self.inline_flex, "+inline-flex"),
         ]
     }
 
@@ -243,6 +246,7 @@ impl Archive {
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
             FENCED_SENDS => self.fenced_sends,
+            INLINE_FLEX => self.inline_flex,
             SKIPPED_LISTS => self.skipped_lists,
             RESOURCE_PAGES => self.resource_pages,
             MUTATION_FAILURES => self.mutation_failures,
@@ -332,6 +336,9 @@ pub const GRID_ROWS: &str = "// grid row templates\n";
 
 /// Fixed products only need the `order` cascade when a box declares one.
 pub const ITEM_ORDER: &str = "// flex and grid item order\n";
+
+/// An inline flex container participates in its parent's line.
+pub const INLINE_FLEX: &str = "// inline flex boxes\n";
 
 /// Fixed products only need `safe` and `unsafe` alignment when a style can have it.
 pub const SAFE_ALIGNMENT: &str = "// safe alignment\n";

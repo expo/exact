@@ -242,6 +242,7 @@ fn readers(plan: &str) -> Selection {
             action_calls: general,
             bottom_bar: general,
             fenced_sends: general,
+            inline_flex: general,
             dials: general,
         };
         return Selection {
