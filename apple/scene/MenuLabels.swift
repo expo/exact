@@ -37,7 +37,9 @@ func menuLabels(_ snapshot: Snapshot, _ child: UInt32, fallback: String, hidden:
     if !value.isEmpty { texts.append(value) }
   }
   let face: ExactSceneButtonFace? = snapshot.row(child, .buttonface)
-  if texts.count == 2, column != nil || (face?.flags ?? 0) & 256 == 0 { return (texts[0], texts[1]) }
+  if texts.count == 2, column != nil || (face?.flags ?? 0) & 256 == 0 {
+    return (texts[0], texts[1])
+  }
   return (texts.isEmpty ? fallback : texts.joined(separator: " "), nil)
 }
 

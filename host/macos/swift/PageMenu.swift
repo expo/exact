@@ -115,7 +115,9 @@ private func fitsPageMenu(
           if scene.node(child)?.kind == SceneKind.text.rawValue { continue }
           if scene.node(child)?.kind == SceneKind.box.rawValue,
             menuCaptionColumn(scene, id, hidden: scene.displayNone) == child
-          { continue }
+          {
+            continue
+          }
           guard let kind = scene.node(child)?.kind, isImageSceneKind(kind) else {
             return reject(id, "has custom content. Use text and at most one image.")
           }
