@@ -144,6 +144,17 @@ final class ScrollZoomTest {
     }
 
     private static void remount() {
+        var tall = new ScrollZoomTest(1000);
+        check(tall.canvas.getAccessibilityNodeProvider().performAction(2,
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null), "reader at fit");
+        check("1.0,0.5,0.7".equals(tall.saved), "reader centre at fit " + tall.saved);
+        try {
+            readZoom(tall.scene, tall.port, ByteBuffer.allocate(20).putFloat(4).putFloat(1)
+                    .putFloat(.5f).putFloat(.5f).putFloat(2).flip());
+            throw new AssertionError("invalid zoom flag accepted");
+        } catch (IllegalStateException expected) {
+            check(expected.getMessage().contains("zoom"), "invalid zoom flag");
+        }
         var test = new ScrollZoomTest(600);
         test.pinch(100, 240, 2);
         check(test.saved == null, "no intermediate positions");
@@ -156,6 +167,7 @@ final class ScrollZoomTest {
         var row = ByteBuffer.allocate(20).putFloat(4);
         for (String field : fields) row.putFloat(Float.parseFloat(field));
         readZoom(test.scene, test.port, row.putFloat(1).flip());
+        test.resize(0, 0);
         test.resize(600, 400);
         test.shows("restored after a turn", 2, 150, 160);
         test.most(4);
@@ -163,6 +175,7 @@ final class ScrollZoomTest {
         test.photo.setImageUrl("next");
         test.canvas.onSceneUpdated();
         test.shows("new photo", 1, 0, 0);
+        check("2.0,0.375,0.45".equals(test.saved), "a source change is not a gesture");
     }
 
     private static void pinches() {

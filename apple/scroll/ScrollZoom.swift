@@ -9,6 +9,7 @@ private final class PhotoTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
   var frame = CGRect.zero
   var extent = CGSize.zero
   var focus: CGPoint?
+  var pending: (CGFloat, CGPoint)?
   var owner: UInt32?
   var applying = false
   var last: String?
@@ -253,6 +254,7 @@ private func zoomDoubleTap<T>(_: T, _: UInt32) -> Bool { true }
       scroll.setZoomScale(1, animated: false)
       scroll.contentOffset = .zero
       tap.focus = nil
+      tap.pending = nil
       tap.last = nil
       tap.child = child
       tap.generation = node.generation
@@ -270,18 +272,21 @@ private func zoomDoubleTap<T>(_: T, _: UInt32) -> Bool { true }
         scroll.accessibilityTraits.remove(.supportsZoom)
       }
     }
-    if mounting {
-      let (scale, centre, reports) = zoomSettings(scene, id)
-      tap.owner = reports ? id : nil
-      if scale > 1 {
-        scroll.setZoomScale(min(limit, scale), animated: false)
-        tap.focus = CGPoint(x: centre.x - 0.5, y: centre.y - 0.5)
-      }
+    let (scale, centre, reports) = zoomSettings(scene, id)
+    if !reports { tap.last = nil }
+    tap.owner = reports ? id : nil
+    if mounting && scale > 1 { tap.pending = (scale, centre) }
+    let restoring = tap.pending != nil
+    if let (initial, point) = tap.pending {
+      guard !scroll.bounds.isEmpty, !child.bounds.isEmpty else { continue }
+      tap.pending = nil
+      scroll.setZoomScale(min(limit, initial), animated: false)
+      tap.focus = CGPoint(x: point.x - 0.5, y: point.y - 0.5)
     }
     scroll.alignPhoto()
     if let focus = tap.focus {
       tap.focus = nil
-      let size = mounting ? child.bounds.size : tap.fitted(child)
+      let size = restoring ? child.bounds.size : tap.fitted(child)
       let port = scroll.bounds.size
       func offset(
         _ middle: CGFloat, _ fraction: CGFloat, _ length: CGFloat, _ p: CGFloat, _ end: CGFloat

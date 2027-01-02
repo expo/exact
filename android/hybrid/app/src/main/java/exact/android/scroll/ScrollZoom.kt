@@ -166,10 +166,13 @@ internal fun SceneState.readZoom(node: SceneNode, buf: ByteBuffer) {
     val x = buf.float
     val y = buf.float
     check(initial in 1f..most && x in 0f..1f && y in 0f..1f) { "invalid initial zoom" }
+    val reports = buf.float
+    check(reports == 0f || reports == 1f) { "invalid zoom reporting flag" }
     val zoom = zooms[node.id]?.takeIf { it.generation == node.generation }
         ?: Zoom(node.id, node.generation, initial, x, y).also { zooms[node.id] = it }
     zoom.most = most
-    zoom.reports = buf.float == 1f
+    if (zoom.reports != (reports == 1f)) zoom.last = null
+    zoom.reports = reports == 1f
     node.zoom = zoom
 }
 
@@ -187,6 +190,7 @@ internal fun SceneState.placeZooms(canvas: ExactCanvasView) {
             zoom.source == child.imageUrl
         if (!same) {
             canvas.stop(zoom)
+            if (zoom.child != null) zoom.initial = 1f
             zoom.scale = zoom.initial
             zoom.last = null
             zoom.aspect = 0f
@@ -198,7 +202,8 @@ internal fun SceneState.placeZooms(canvas: ExactCanvasView) {
         zoomedChildren[child.id] = zoom
         val centre = zoom.resize(node)
         zoom.place(node, zoom.scale)
-        if (!same && zoom.initial > 1f) {
+        if (zoom.initial > 1f) {
+            if (child.width <= 0f || child.height <= 0f || node.width <= 0f || node.height <= 0f) continue
             val x = zoom.x.start + zoom.centerX * child.width * zoom.scale - node.width / 2f
             val y = zoom.y.start + zoom.centerY * child.height * zoom.scale - node.height / 2f
             node.moveScroll(x.coerceIn(0f, node.maxScrollX), y.coerceIn(0f, node.maxScrollY))
@@ -490,7 +495,7 @@ private fun ExactCanvasView.panTo(node: SceneNode, x: Float, y: Float) {
 }
 
 internal fun ExactCanvasView.reportPan(node: SceneNode?) {
-    node?.zoom?.takeIf { it.scale > 1f }?.let { reportZoom(it) }
+    node?.zoom?.let { reportZoom(it) }
 }
 
 private fun ExactCanvasView.restPan(zoom: Zoom) {

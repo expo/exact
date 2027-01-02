@@ -93,11 +93,15 @@ MainActor.assumeIsolated {
   host.scrollViewDidEndZooming(scroll, with: photo, atScale: scroll.zoomScale)
   precondition(host.saved == [2, 230.0 / 600, 0.35])
   let mounted = ZoomScroll(frame: CGRect(x: 0, y: 0, width: 450, height: 300))
-  let box = UIView(frame: mounted.bounds)
+  let box = UIView(frame: .zero)
   mounted.addSubview(box)
   scene.row.pointee = ZoomRow(
     initial: Float(host.saved[0]), center_x: Float(host.saved[1]), center_y: Float(host.saved[2]))
+  scene.row.pointee.reports = 0
   host.views = [1: mounted, 2: box]
+  applyScrollZoom(host, Revision(), scene, [1])
+  scene.row.pointee = ZoomRow()
+  box.frame = mounted.bounds
   applyScrollZoom(host, Revision(), scene, [1])
   precondition(mounted.zoomScale == 2 && mounted.contentOffset == CGPoint(x: 120, y: 60))
   scene.row.pointee = ZoomRow()
@@ -137,9 +141,11 @@ MainActor.assumeIsolated {
   applyScrollZoom(host, Revision(), scene, [2])
   precondition(scroll.accessibilityZoomIn(at: point))
   rememberPhotoZoom(host, [1])
+  let reports = host.reports
   scene.limit = 0
   applyScrollZoom(host, Revision(), scene, [1])
   precondition(scroll.zoomScale == 1 && scroll.maximumZoomScale == 1 && photo.transform.isIdentity)
+  precondition(host.reports == reports)
   precondition(!scroll.accessibilityTraits.contains(.supportsZoom))
   precondition(host.viewForZooming(in: scroll) == nil && tap.view == nil)
   precondition(photo.frame.origin == .zero && scroll.contentSize == scene.size)
