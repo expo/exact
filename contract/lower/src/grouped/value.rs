@@ -72,8 +72,8 @@ pub(super) fn boxed(
     let rows = written(&children[title], class);
     // Two texts before a field are its labels, and that row wraps as a whole.
     let labels = || children.iter().any(|c| field_kind(c).is_some());
+    let values = written(&children[value], class);
     let columns = || {
-        let values = written(&children[value], class);
         let both = |f: &dyn Fn(&Attr) -> bool| rows.iter().any(f) && values.iter().any(f);
         both(&|a| growth(a) == Some(true)) || both(&|a| a.name == "width")
     };
@@ -95,6 +95,18 @@ pub(super) fn boxed(
         None
     };
     let moved = sized_by_box(&mut held[0], class, basis.as_ref(), span);
+    // On the web a single growing value takes the space after the title's words.
+    if text
+        && end == value
+        && tag(value) == Some("text")
+        && basis.is_none()
+        && class.cx.is_some_and(|cx| cx.web_target)
+        && values.iter().rev().find_map(growth) == Some(true)
+    {
+        if let Node::Element { attrs, .. } = &mut held[0] {
+            attrs.retain(|a| a.name.strip_prefix(MARK) != Some("flex-grow"));
+        }
+    }
     let instance = match &held[0] {
         Node::Element { instance, .. } => *instance,
         _ => 0,

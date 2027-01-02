@@ -165,6 +165,25 @@ ${Array.from({length: meters}, (_, i) => `    n${i} = n${i} + 1`).join('\n')}
     }
   });
 
+published('a growing grouped value takes the space after the title', 'growing-value', `component App:
+  view:
+    list listStyle="inset-grouped" width=320:
+      section:
+        row:
+          text "Server" testId="title"
+          text "us-west-2.internal.example.com" flex=1 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="value"
+`, '/', async page => {
+  const [extra, line, clipped] = await page.getByTestId('title').evaluate(title => {
+    const value = title.nextElementSibling, words = new Range();
+    words.selectNodeContents(title);
+    const box = title.getBoundingClientRect();
+    return [box.width - words.getBoundingClientRect().width, box.top === value.getBoundingClientRect().top,
+      value.scrollWidth > value.clientWidth && getComputedStyle(value).textOverflow === 'ellipsis'];
+  });
+  expect(extra).toBeCloseTo(0, 0);
+  expect(line && clipped).toBe(true);
+});
+
 published('a text in a grouped list with a changing role follows its state',
   'grouped-text', `component App:
   state word = "a"
