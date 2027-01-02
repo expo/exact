@@ -541,3 +541,24 @@ component Card(id: string):
         assert_eq!(refusals(source, "tvos"), [vec![], vec![]], "{source}");
     }
 }
+
+/// A store brings its task to the page that owns it. In the root, tvOS runs it.
+#[test]
+fn a_host_without_page_tasks_says_to_move_the_store_line() {
+    let app = |root: &str, page: &str| {
+        format!("routes nav:\n  home \"/\" Home\n\ncomponent App:\n{root}  view:\n    main:\n      outlet\n\ncomponent Home:\n{page}  view:\n    column:\n      text `${{clock.beats}}`\n\nstore Clock():\n  state beats = 0\n  action beat:\n    beats = beats + 1\n  task tick mount:\n    every(1000, beat)\n")
+    };
+    let owns = "  store clock = Clock()\n";
+    for found in refusals(&app("", owns), "tvos") {
+        let [(id, _, message)] = found.as_slice() else {
+            panic!("{found:?}")
+        };
+        assert_eq!(id, "lower-attr-tag");
+        assert!(message.contains("For a task of a store, move the `store` line"));
+    }
+    let moved = app(
+        &format!("{owns}  provide:\n    clock\n"),
+        "  inject:\n    clock: Clock\n",
+    );
+    assert_eq!(refusals(&moved, "tvos"), [vec![], vec![]]);
+}

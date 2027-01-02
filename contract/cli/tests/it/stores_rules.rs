@@ -2,6 +2,7 @@
 
 use crate::exact_runner::{DataError, DataSource, Event, Kernel, Runner};
 use crate::folder::Folder;
+use exact_plan::collection::{Admission, CollectionPlan};
 
 const SOURCE: &str = "source fetch(n: number) -> string:\n  url \"https://a.example/{n}\"\nsource pages(n: number, after: string) -> Page:\n  url \"https://a.example/{n}?after={after}\"\ntype Page = { text: string, next: string?, size: number }\nfn half(n: number where 0..10) -> number = n / 2\n\n";
 
@@ -306,5 +307,75 @@ fn a_store_does_not_take_the_prefix_of_the_compilers_names() {
     for app in [owner, reader] {
         let refused = contract::compile(&format!("{app}\n{store}")).unwrap_err();
         assert_eq!(refused.id, "syntax-store-name", "{refused}");
+    }
+}
+
+/// What a store can do with a write, and what its owner can read of it.
+#[test]
+fn each_store_line_has_its_own_status_of_a_write() {
+    let app = |members: &str, shown: &str| {
+        let source = format!("type Note = {{ id: string, title: string }}\n\ncollection notes: Note key id origin:\n  order (id)\n\ncomponent App:\n  store one = Desk()\n  store two = Desk()\n  view:\n    column:\n      {shown}\n      Side()\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          text n.title\n\ncomponent Side:\n  store one = Desk()\n  view:\n    button \"s\" press=one.add disabled=pending(one.added)\n\nstore Desk():\n  state last = \"\"\n{members}");
+        let root = Folder::app(&[("app.contract", &source)]);
+        let built = contract::CompileSession::new().compile_path_ported(&root);
+        built.map(|built| {
+            let contract::PortCompiled::Collection(app) = built else {
+                panic!("the app has a collection")
+            };
+            let plan = CollectionPlan::decode(&app.envelope, Admission::Open).unwrap();
+            let sites = plan
+                .declaration()
+                .sites
+                .iter()
+                .map(|s| s.pending.unwrap().0);
+            let mut slots: Vec<_> = sites.collect();
+            slots.sort();
+            slots
+        })
+    };
+    let add =
+        "  action add:\n    write added = notes.add(Note(title=\"a\"))\n    last = added.id\n";
+    let slots = app(
+        add,
+        "button \"x\" press=one.add disabled=pending(two.added)",
+    )
+    .unwrap();
+    assert_eq!(slots.len(), 3);
+    assert!(slots.windows(2).all(|pair| pair[0] < pair[1]), "{slots:?}");
+
+    for (members, shown, id, said) in [
+        (
+            add,
+            "text one.added.id",
+            "type-write-result-value",
+            "in the same action block",
+        ),
+        (
+            add,
+            "text one.added",
+            "type-write-result-value",
+            "`pending(one.added)`",
+        ),
+        (
+            add,
+            "text (current(one.added) ? \"a\" : \"b\")",
+            "type-current-argument",
+            "`one.added` names a write",
+        ),
+        (
+            "  action add:\n    write added = notes.add(Note(title=\"a\"))\n  action again:\n    write last = notes.add(Note(title=\"a\"))\n",
+            "text \"x\"",
+            "type-write-result-name",
+            "`last` is already visible here",
+        ),
+        (
+            "  action add:\n    write added = notes.add(Note(title=\"a\"))\n  action again:\n    write find = notes.add(Note(title=\"a\"))\n",
+            "text \"x\"",
+            "syntax-store-member",
+            "rename `find`",
+        ),
+    ] {
+        let refused = app(members, shown).unwrap_err();
+        assert_eq!(refused[0].id, id, "{refused:?}");
+        assert!(refused[0].message.contains(said), "{refused:?}");
     }
 }

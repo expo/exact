@@ -422,6 +422,65 @@ Each `write` goes in an action, as one of four operations. A `write` in a view i
 - The writes of one action make one change, which the store applies whole or not at all. One path through an action can make at most 8 writes (`lower-collection-write-limit`).
 - The store syncs each change to disk before it acknowledges the write.
 
+**Write from a store.** An action of a [`store`](contract.md#keep-one-feature-in-a-store) can write the collection, so a screen gets the writes of a feature and their status under one name. Here people add and rename books on a screen of its own and can leave it at once:
+
+```contract
+type Book = {
+  id: string,
+  title: string,
+}
+
+collection books: Book key id origin:
+  order (title)
+
+store Editor:
+  state draft = ""
+  action type(value: string):
+    draft = value
+  action add:
+    if draft != "" && !pending(added):
+      write added = books.add(Book(title=draft))
+      draft = ""
+  action rename(id: string):
+    if draft != "":
+      write renamed = books.set(id, title=draft)
+
+component App:
+  state adding = false
+  state selected = ""
+  action turn:
+    adding = !adding
+  action choose(id: string):
+    selected = id
+    adding = true
+  view:
+    column gap=8:
+      button (adding ? "Done" : "Edit books") press=turn
+      if adding:
+        Form(selected=selected)
+      list virtualized=true height=384 estimated-item-height=48:
+        for b in books:
+          row height=48:
+            button b.title press=choose(b.id)
+
+component Form(selected: string):
+  store editor = Editor()
+  view:
+    column gap=8:
+      input value=editor.draft input=editor.type aria-label="Title"
+      button "Add" press=editor.add
+      button "Rename" press=editor.rename(selected) disabled=(selected == "")
+      if pending(editor.added):
+        text "Saving…"
+      if failed(editor.added) || failed(editor.renamed):
+        text "The last change could not be saved." role="status"
+```
+
+- The write goes on when `Form` goes away. The list shows the change at once and takes it back if the host cannot save it. On the web, the list changes when the browser has saved it.
+- `draft` ends with `Form`. `pending(editor.added)` and `failed(editor.added)` do not, so the form shows a failed save when it opens again. The next `add` clears it.
+- Each `store` line has its own status. All rows that draw one component share the status of its line.
+- The store stands in the file that declares the collection.
+
 ### Read records
 
 A `for` placed directly in a `list virtualized=true` reads the collection, in the collection's order. The list needs a fixed `height` and an `estimated-item-height`, and the loop takes no `key=`: each record's key identifies its row.

@@ -3,6 +3,7 @@
 
 use crate::folder::Folder;
 use crate::stores_within::assert_store_line;
+use exact_plan::collection::{Admission, CollectionPlan};
 use std::path::Path;
 
 /// A kind of member. In each text `§draft` is `desk.draft` with a store and `draft` by hand, and
@@ -335,6 +336,39 @@ const KINDS: &[Kind] = &[
         ..NOTHING
     },
     Kind {
+        name: "writes of a collection",
+        members: "  state draft = \"\"\n  derive busy = pending(added)\n  action add:\n    write added = notes.add(Note(title=draft))\n    draft = added.id\n  action rename(to: string):\n    write renamed = notes.set(draft, title=to)\n    if to == \"\":\n      write notes.remove(draft)\n",
+        owner: "      if failed(§added):\n        text (failure(§added)?.message ?? \"\")\n      button \"Add\" press=§add disabled=§busy\n",
+        reader: "      if {pending(desk.added)|waits}:\n        text \"Wait\"\n      input value=§draft input=§rename aria-label=\"Title\"\n",
+        injects: &[
+            ("waits", "bool", "pending(added)"),
+            ("draft", "string", "draft"),
+            ("rename", "action(string)", "rename"),
+        ],
+        when: "§draft != \"\"",
+        call: "§rename(\"b\")",
+        alike: true,
+        ..NOTHING
+    },
+    Kind {
+        name: "writes of an inner store",
+        members: "  state draft = \"\"\n  {store inner = Inner(draft)|action add:\n    write added = notes.add(Note(title=draft))\n  derive busy = pending(added)}\n  derive waits = {inner.busy|busy}\n  action go:\n    draft = \"b\"\n    {inner.add()|add()}\n",
+        below: "store Inner(draft: string):\n  action add:\n    write added = notes.add(Note(title=draft))\n  derive busy = pending(added)\n",
+        owner: "      if §waits:\n        text \"Wait\"\n",
+        reader: "      button \"Go\" press=§go disabled=§waits\n",
+        injects: &[("go", "action()", "go"), ("waits", "bool", "waits")],
+        when: "§draft != \"\"",
+        call: "§go()",
+        ..NOTHING
+    },
+    Kind {
+        name: "write with a key that add makes",
+        members: "  action add:\n    write notes.add(Note(id=\"a\", title=\"b\"))\n",
+        owner: "      button \"Add\" press=§add\n",
+        call: "§add()",
+        ..NOTHING
+    },
+    Kind {
         name: "call of an inner store outside its where",
         members: "  {store inner = Inner(\"a\")|state count: number where 0..10 = 1\n  action put(to: number where 0..10):\n    count = to}\n  action go:\n    {inner.put(11)|put(11)}\n",
         below: "store Inner(draft: string):\n  state count: number where 0..10 = 1\n  action put(to: number where 0..10):\n    count = to\n",
@@ -437,6 +471,16 @@ source saveOrder(id: string, title: string) -> Saved:
   url "https://api.example/orders/{id}"
   body json
 "#;
+
+/// A collection and its one list, for the kinds that write it. A file writes only what it declares.
+const NOTES: &str = "type Note = { id: string, title: string }\n\ncollection notes: Note key id origin:\n  order (id)\n\ncomponent Notes:\n  view:\n    list virtualized=true height=384 estimated-item-height=48:\n      for n in notes:\n        text n.title\n";
+
+/// Whether the members of `kind` write the collection.
+fn writes(kind: &Kind) -> bool {
+    [kind.members, kind.below]
+        .iter()
+        .any(|text| text.contains("write "))
+}
 
 /// Members of each kind, which no store is part of.
 const MORE: &str = "members Screen\n  state more = \"m\"\n  derive moreLong = more.length > 3\n  resource moreText = getText(more) as shape string else empty()\n  mutation moreSaved as shape string\n  action moreEdit(value: string):\n    more = value\n";
@@ -647,6 +691,22 @@ fn app(kind: &Kind, used: Use, place: Place, by_hand: bool) -> Vec<(&'static str
         Use::Guard => format!("{owner}      main:\n        outlet\n"),
         _ => owner,
     };
+    let (owner, pages) = match (writes(kind), place, used) {
+        (false, ..) => (owner, pages),
+        (_, Place::Root, Use::Unowned) => {
+            let shown = "component App:\n  view:\n    text \"x\"\n";
+            let listed = "component App:\n  view:\n    column:\n      text \"x\"\n      Notes()\n";
+            (owner.replace(shown, listed), pages)
+        }
+        (_, Place::Root, _) => (format!("{owner}      Notes()\n"), pages),
+        (_, Place::Screen, _) => (
+            owner,
+            pages.replace("      outlet\n", "      outlet\n      Notes()\n"),
+        ),
+        _ => (owner, format!("{pages}      Notes()\n")),
+    };
+    let notes = if writes(kind) { NOTES } else { "" };
+    let (above, below) = if by_hand { (notes, "") } else { ("", notes) };
     let owner = if place != Place::Root {
         format!("{pages}\n{owner}")
     } else {
@@ -684,17 +744,26 @@ fn app(kind: &Kind, used: Use, place: Place, by_hand: bool) -> Vec<(&'static str
                 true => uses.replace("Reader", "Reader, Show"),
                 false => uses.to_owned(),
             };
+            let uses = match below {
+                "" => uses,
+                _ => uses.replace("Reader", "Reader, Notes"),
+            };
             vec![
                 (
                     "app.contract",
-                    format!("{uses}\n{SOURCES}\n{routes}\n{owner}\n{tail}"),
+                    format!("{uses}\n{SOURCES}\n{routes}\n{owner}\n{tail}\n{above}"),
                 ),
-                ("desk.contract", format!("{DATA}\n{store}\n{reader}")),
+                (
+                    "desk.contract",
+                    format!("{DATA}\n{store}\n{reader}\n{below}"),
+                ),
             ]
         }
         _ => vec![(
             "app.contract",
-            format!("{DATA}{SOURCES}\n{style}{routes}\n{owner}\n{reader}\n{store}\n{tail}"),
+            format!(
+                "{DATA}{SOURCES}\n{style}{routes}\n{owner}\n{reader}\n{store}\n{tail}\n{notes}"
+            ),
         )],
     };
     if more {
@@ -734,6 +803,7 @@ fn outcome(files: &[(&'static str, String)], used: Use) -> Result<String, String
             .replace("desk.", "")
             .replace("saved:pending", "savedPending")
             .replace("order:pending", "waits")
+            .replace("added:pending", "waits")
     };
     let refused = |e: &contract::CompileError| {
         assert_store_line(&texts, e);
@@ -747,6 +817,13 @@ fn outcome(files: &[(&'static str, String)], used: Use) -> Result<String, String
             .nth((e.span.line as usize).saturating_sub(1))
             .unwrap_or("");
         format!("{} at `{}`", e.id, plain(line.trim()))
+    };
+    let shown = |built: contract::PortCompiled| match built {
+        contract::PortCompiled::Ordinary(plan, _) => plain(&format!("{plan:#?}")),
+        contract::PortCompiled::Collection(app) => {
+            let app = CollectionPlan::decode(&app.envelope, Admission::Open).unwrap();
+            plain(&format!("{:#?}{:#?}", app.plan(), app.declaration()))
+        }
     };
     match used {
         Use::Previews => {
@@ -763,20 +840,16 @@ fn outcome(files: &[(&'static str, String)], used: Use) -> Result<String, String
         Use::Preview => {
             let mut session = contract::CompileSession::new();
             let built = session.compile_dev_preview(&root, "macos", "Shown");
-            let contract::PortCompiled::Ordinary(plan, _) = built.map_err(|e| refused(&e[0]))?
-            else {
-                panic!("an app without a collection")
-            };
-            Ok(plain(&format!("{plan:#?}")))
+            built.map(shown).map_err(|e| refused(&e[0]))
         }
         Use::Web | Use::OwnerArm | Use::ReaderArm => {
             let mut session = contract::CompileSession::for_target(None);
             let built = session.compile_path_ported(&root);
-            let contract::PortCompiled::Ordinary(plan, _) = built.map_err(|e| refused(&e[0]))?
-            else {
-                panic!("an app without a collection")
-            };
-            Ok(plain(&format!("{plan:#?}")))
+            built.map(shown).map_err(|e| refused(&e[0]))
+        }
+        _ if texts.iter().any(|(_, text)| text.contains("\ncollection ")) => {
+            let built = contract::CompileSession::new().compile_path_ported(&root);
+            built.map(shown).map_err(|e| refused(&e[0]))
         }
         _ => contract::compile_path(Path::new(&*root))
             .map(|plan| plain(&format!("{plan:#?}")))
@@ -803,7 +876,8 @@ fn compare(place: Place, uses: &[Use]) {
                     .as_ref()
                     .is_err_and(|e| e.starts_with("type-persist-child"));
             if used == Use::Unowned && (hand.is_ok() || placed) {
-                hand = outcome(&app(&NOTHING, used, place, true), used);
+                let below = if writes(kind) { "// write \n" } else { "" };
+                hand = outcome(&app(&Kind { below, ..NOTHING }, used, place, true), used);
             }
             if let Err(hand) = &hand {
                 refused.push(format!("{cell}: {hand}"));

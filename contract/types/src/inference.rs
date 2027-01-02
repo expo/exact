@@ -222,7 +222,9 @@ fn infer_name(name: &str, span: Span, scope: &Scope, shapes: &Shapes) -> Result<
                     }
                     return Err(collections::window_error(name, span));
                 }
-                if let Some(StatusRef::Write(_)) = collections.status(name, span) {
+                if let Some(StatusRef::Write(_)) = collections.status(name, span, scope.component())
+                {
+                    let name = contract_syntax::stores::member_shown(name);
                     return err(
                             "type-write-result-value",
                             format!("read `{name}` with `pending({name})`, `failed({name})` or `failure({name})`"),

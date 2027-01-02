@@ -297,7 +297,7 @@ impl Lowerer<'_> {
                 }
                 let shapes = &self.types.shapes;
                 if shapes.named_origin_add(*span) && uses_write_id(&stmts[i + 1..], *span, shapes) {
-                    self.origin_write(asm, args, *span, &scope, *locals, true)?;
+                    self.origin_write(asm, (name, args), *span, &scope, *locals, true)?;
                     let at = crate::next_local(locals, *span)?;
                     scope.push_write_id(*span, u32::from(at));
                     bound += 1;
@@ -915,13 +915,13 @@ impl Lowerer<'_> {
             // Hosts receive records positionally, so the field names are sent
             // as arguments: `observe(name, Shape(a=x), sev)` becomes
             // `name, sev, "a", x`, and `observeAttributes(Shape(a=x))` becomes `"a", x`.
-            Stmt::Command { args, span, .. }
+            Stmt::Command { name, args, span }
                 if self
                     .origin
                     .as_ref()
                     .is_some_and(|origin| origin.has_write(*span)) =>
             {
-                self.origin_write(asm, args, *span, scope, *locals, false)?;
+                self.origin_write(asm, (name, args), *span, scope, *locals, false)?;
             }
             Stmt::Command { name, args, span }
                 if name == "observe" || name == "observeAttributes" =>

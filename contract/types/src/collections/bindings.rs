@@ -9,7 +9,11 @@ impl Collections {
             return Ok(());
         };
         let binding = |name: &str, at: Span, action: Option<Span>| {
-            let Some(&site) = results.get(name).filter(|s| s.source_id == at.source_id) else {
+            // A member that a `store` line made is checked in its store.
+            let here = |site: &&Span| {
+                site.source_id == at.source_id && self.owner(at) == Some(component.span)
+            };
+            let Some(&site) = results.get(name).filter(here) else {
                 return Ok(());
             };
             let write = &self.writes[&site];

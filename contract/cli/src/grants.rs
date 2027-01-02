@@ -141,7 +141,7 @@ impl FetchGrants {
 }
 
 /// Directories that hold no source of the app's data module.
-const SKIP: &[&str] = &["node_modules", "target", "dist", "assets", "strings"];
+pub(crate) const SKIP: &[&str] = &["node_modules", "target", "dist", "assets", "strings"];
 
 /// The app's data-module source files, TypeScript and Rust, outside build
 /// output and dependencies, by path (so no answer depends on `read_dir`'s order).

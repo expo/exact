@@ -2,6 +2,7 @@
 //! served one whose rows come from a declared source.
 
 use crate::{err, expr, LowerError, Lowerer};
+use contract_syntax::stores::{member_shown, write_status};
 use contract_syntax::{
     Attr, CollectionDecl, CollectionOp, CollectionWrite, Expr, File, Node, ServedFrom, Span, Stmt,
 };
@@ -71,7 +72,8 @@ pub(super) struct OriginState {
     paging: Option<Paging>,
     writes: HashMap<Span, CollectionWrite>,
     reads: HashSet<Span>,
-    outcomes: HashMap<Span, Outcome>,
+    /// The status of each named write, by its place and by the name that a store's instance has.
+    outcomes: HashMap<(Span, String), Outcome>,
     statuses: Option<(SlotsId, SlotsId, SlotsId)>,
     types: Option<(TypesId, FieldsId, Option<TypesId>)>,
     /// Per field of the row shape, the entity an `Id` field names, else empty.
@@ -401,7 +403,7 @@ impl Lowerer<'_> {
                 .flat_map(|o| o.writes.iter().map(|(&at, w)| (at, w.clone())))
                 .collect();
             for action in &self.root.actions {
-                write_bound(&action.body, &writes, 0, None, &mut |_, _| {})?;
+                write_bound(&action.body, &writes, 0, None, &mut |_, _, _| {})?;
             }
         }
         self.prepare_origin(origin)?;
@@ -429,18 +431,29 @@ impl Lowerer<'_> {
         let mut seen = HashSet::new();
         let mut add = false;
         for action in &self.root.actions {
-            write_bound(&action.body, &origin.writes, 0, None, &mut |at, write| {
-                #[cfg(test)]
-                {
-                    origin.work.bounded_sites += 1;
-                }
-                add |= write.op == CollectionOp::Add;
-                if let Some((name, _)) = &write.result {
-                    if seen.insert(at) {
-                        names.push((at, name.clone()));
+            write_bound(
+                &action.body,
+                &origin.writes,
+                0,
+                None,
+                &mut |at, command, write| {
+                    #[cfg(test)]
+                    {
+                        origin.work.bounded_sites += 1;
                     }
-                }
-            })?;
+                    add |= write.op == CollectionOp::Add;
+                    if let Some((name, _)) = &write.result {
+                        let status = write_status(command).unwrap_or_default();
+                        if seen.insert((at, status.to_owned())) {
+                            let shown = match status {
+                                "" => name,
+                                status => member_shown(status),
+                            };
+                            names.push(((at, status.to_owned()), shown.to_owned()));
+                        }
+                    }
+                },
+            )?;
         }
 
         let plan = self.b.plan();
@@ -555,7 +568,9 @@ impl Lowerer<'_> {
                 }
             }
             StatusRef::Write(at) => {
-                let &(pending, failure) = origin.all().find_map(|o| o.outcomes.get(&at))?;
+                let status = if target.contains('.') { target } else { "" };
+                let key = (at, status.to_owned());
+                let &(pending, failure) = origin.all().find_map(|o| o.outcomes.get(&key))?;
                 if name == "pending" {
                     pending
                 } else {
@@ -582,7 +597,7 @@ impl Lowerer<'_> {
     pub(super) fn origin_write(
         &mut self,
         asm: &mut Asm,
-        args: &[Expr],
+        (command, args): (&str, &[Expr]),
         at: Span,
         scope: &Scope,
         locals: u16,
@@ -594,7 +609,8 @@ impl Lowerer<'_> {
             .expect("the write selected its collection");
         let origin = origin.all().find(|o| o.writes.contains_key(&at)).unwrap();
         let write = &origin.writes[&at];
-        let binding = origin.outcomes.get(&at).copied();
+        let status = write_status(command).unwrap_or_default();
+        let binding = origin.outcomes.get(&(at, status.to_owned())).copied();
         let action = origin.action;
         let operation = match write.op {
             CollectionOp::Add => Operation::Add,
@@ -859,7 +875,7 @@ fn write_bound<'a>(
     writes: &'a HashMap<Span, CollectionWrite>,
     mut count: u8,
     call: Option<Span>,
-    named: &mut impl FnMut(Span, &'a CollectionWrite),
+    named: &mut impl FnMut(Span, &str, &'a CollectionWrite),
 ) -> Result<u8, LowerError> {
     for statement in body {
         count = match statement {
@@ -879,7 +895,7 @@ fn write_bound<'a>(
             Stmt::Call { body, span, .. } => {
                 write_bound(body, writes, count, call.or(Some(*span)), named)?
             }
-            Stmt::Command { span, .. } if writes.contains_key(span) => {
+            Stmt::Command { name, span, .. } if writes.contains_key(span) => {
                 if count == 8 {
                     return err(
                         "lower-collection-write-limit",
@@ -887,7 +903,7 @@ fn write_bound<'a>(
                         call.unwrap_or(*span),
                     );
                 }
-                named(*span, &writes[span]);
+                named(*span, name, &writes[span]);
                 count + 1
             }
             Stmt::Let { .. }

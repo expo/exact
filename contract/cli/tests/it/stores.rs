@@ -1190,27 +1190,6 @@ fn an_app_without_a_store_hears_nothing_of_stores() {
     }
 }
 
-/// A component writes a collection in an app with a store too. A store cannot.
-#[test]
-fn a_component_beside_a_store_writes_a_collection() {
-    let write =
-        "  state title = \"b\"\n  action save:\n    write notes.put(Note(id=\"a\", title=title))\n";
-    let app = |own: &str, press: &str, store: &str| {
-        let source = format!("type Note = {{ id: string, title: string }}\n\ncollection notes: Note key id origin:\n  order (id)\n\ncomponent App:\n{own}  store desk = Desk()\n  view:\n    column:\n      button \"x\" press={press}\n      list virtualized=true height=384 estimated-item-height=48:\n        for n in notes:\n          text n.title\n\nstore Desk():\n{store}");
-        let root = Folder::app(&[("app.contract", &source)]);
-        contract::CompileSession::new()
-            .compile_path_ported(&root)
-            .map(|_| ())
-    };
-    app(write, "save", "  state draft = \"\"\n").unwrap();
-    let refused = app("", "desk.save", write).unwrap_err();
-    assert_eq!(refused[0].id, "syntax-store-member", "{refused:?}");
-    assert!(
-        refused[0].message.contains("a store cannot have a `write`"),
-        "{refused:?}"
-    );
-}
-
 /// A module is called in a store as in a component, whether or not anything owns the store.
 #[test]
 fn a_store_calls_a_module_with_named_arguments() {

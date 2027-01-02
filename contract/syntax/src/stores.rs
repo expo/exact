@@ -29,6 +29,8 @@ pub struct Stores {
     pub injected: Vec<Injected>,
     /// The `api`s of this file whose names are read as a store's.
     pub apis: Vec<String>,
+    /// The named writes of a store's actions, each by the name that it is read by here.
+    pub writes: Vec<NamedWrite>,
 }
 
 impl Stores {
@@ -58,6 +60,37 @@ impl Stores {
             .chain(self.injected.iter().map(|i| &i.alias))
             .map(String::as_str)
     }
+}
+
+/// `write added = notes.add(…)` in an action of a store. Each instance has a status of its own, so
+/// the place of the statement does not identify it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedWrite {
+    /// `added` in the store, `desk.added` in its owner.
+    pub name: String,
+    /// Where the statement is.
+    pub site: Span,
+}
+
+impl NamedWrite {
+    /// The name that no other component's write has, once every member is lifted.
+    fn apart(&self, owner: &str) -> String {
+        format!("{}@{owner}", self.name)
+    }
+}
+
+/// Between the operation of a lifted write and the name of its status.
+const STATUS_OF: char = '>';
+
+/// The name of the status of the write that a statement calls as `command`, if a store made it.
+pub fn write_status(command: &str) -> Option<&str> {
+    command.split_once(STATUS_OF).map(|(_, name)| name)
+}
+
+/// `command` with the name of its status.
+pub(crate) fn with_status(command: &str, name: &str) -> String {
+    let call = command.split(STATUS_OF).next().unwrap_or(command);
+    format!("{call}{STATUS_OF}{name}")
 }
 
 /// `store alias = Name(args)`.
@@ -188,7 +221,7 @@ pub(crate) fn member_of<'a>(name: &'a str, alias: &str) -> Option<&'a str> {
 }
 
 /// A member's name as its author reads it, without the marks of the compiler.
-fn member_shown(name: &str) -> &str {
+pub fn member_shown(name: &str) -> &str {
     let name = name.rsplit(':').next().unwrap_or(name);
     name.split(['@', '#']).next().unwrap_or(name)
 }
@@ -391,6 +424,7 @@ pub(crate) type Members = BTreeMap<String, Kind>;
 fn members(c: &Component) -> Members {
     let values = (c.derives.iter().map(|d| &d.name))
         .chain(c.mutations.iter().map(|m| &m.name))
+        .chain(c.stores.writes.iter().map(|w| &w.name))
         .map(|name| (name.clone(), Kind::Value))
         .chain((c.resources.iter()).map(|r| (r.name.clone(), Kind::Resource)));
     (c.states.iter().map(|s| (s.name.clone(), Kind::State)))
@@ -448,15 +482,19 @@ pub fn lift(file: &mut File) -> Result<(), SyntaxError> {
     crate::normalize_vnext::root_first(file)?;
     check_type_names(&[&*file])?;
     let mut stores = BTreeMap::new();
-    for c in file.components.iter().filter(|c| c.stores.declared) {
+    for c in (file.components.iter_mut()).filter(|c| c.stores.declared) {
+        let writes = file.names.collection_writes();
+        c.stores.writes = writes
+            .filter(|(_, write)| c.actions.iter().any(|a| a.span == write.action))
+            .filter_map(|(site, write)| {
+                let (name, _) = write.result.as_ref()?;
+                Some(NamedWrite {
+                    name: name.clone(),
+                    site: *site,
+                })
+            })
+            .collect();
         check(c)?;
-        let mut writes = file.names.collection_writes();
-        if let Some((at, write)) =
-            writes.find(|(_, write)| c.actions.iter().any(|a| a.span == write.action))
-        {
-            let what = format!("a store cannot have a `write`. Write `{}` in an action of the component that owns `{}`", write.target, c.declared_name());
-            return refuse("syntax-store-member", what, *at);
-        }
         stores.insert(c.name.clone(), members(c));
     }
     check_owners(file, &stores)?;
@@ -548,6 +586,7 @@ fn lift_into(file: &mut File, index: usize) -> Result<(), SyntaxError> {
         bounds(file, index, &store, &used.alias, &instance);
         inner.extend(instance.stores.lifted.iter().cloned());
         let owner = &mut file.components[index];
+        (owner.stores.writes).extend(instance.stores.writes.iter().cloned());
         inject_above(owner, &owned, used, &store)?;
         crate::members::splice(owner, used.at, instance);
     }
@@ -966,8 +1005,9 @@ fn check(c: &Component) -> Result<(), SyntaxError> {
     }
     // The parameters and the injects come first. They are private, so nobody writes `desk.`
     // before one.
-    for (member_name, _, span) in crate::members::declared(c).skip(c.props.len() + c.injects.len())
-    {
+    let members = crate::members::declared(c).skip(c.props.len() + c.injects.len());
+    let writes = (c.stores.writes.iter()).map(|w| (w.name.as_str(), w.site));
+    for (member_name, span) in members.map(|(name, _, span)| (name, span)).chain(writes) {
         let called = crate::idioms::is_method(member_name)
             || matches!(
                 member_name,
@@ -1049,6 +1089,8 @@ pub(crate) struct Reads {
     here: BTreeMap<String, String>,
     /// Once outcomes are written out: what each store is read for.
     found: Option<BTreeMap<String, BTreeSet<Read>>>,
+    /// Instead, what the status of each lifted write is renamed to.
+    pub(crate) writes: BTreeMap<String, String>,
 }
 
 impl Reads {
@@ -1305,7 +1347,30 @@ pub(crate) fn settle(file: &mut File) -> Result<(), SyntaxError> {
             }
         }
     }
+    name_writes(file)?;
     set_apart(file);
+    Ok(())
+}
+
+/// Two components can each own a store as `desk`, and both are expanded into the root. Name the
+/// status of each lifted write by its component too.
+fn name_writes(file: &mut File) -> Result<(), SyntaxError> {
+    for index in 0..file.components.len() {
+        let c = &mut file.components[index];
+        let mut writes = BTreeMap::new();
+        for w in (c.stores.writes.iter_mut()).filter(|w| w.name.contains('.')) {
+            let apart = w.apart(&c.name);
+            writes.insert(std::mem::replace(&mut w.name, apart.clone()), apart);
+        }
+        if writes.is_empty() {
+            continue;
+        }
+        let mut reads = Reads {
+            writes,
+            ..Reads::default()
+        };
+        crate::scope::collect_store_reads(file, index, &mut reads)?;
+    }
     Ok(())
 }
 
