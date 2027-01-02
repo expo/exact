@@ -289,7 +289,12 @@ Name the dialog so a screen reader announces its purpose when it opens. For a vi
 
 Bind `close=dismissed` on the `dialog` to handle Escape, light dismissal with `closedby="any"`, and a native `command="close"` button. To keep the modal open, bind `cancel` and call `preventDefault()` in that action. After a successful save, call `close("dialog-id")` from the mutation’s completion action. If two dialogs share a selection slot, clear it in the close handler only when it still identifies that dialog.
 
-In a dialog with `bind`, a `button` with a `value` and `command="close"` gives that value to the close action. See [Confirm before removing a row](../docs/site/pages/interactions.md#confirm-before-removing-a-row).
+In a modal dialog, a `button` with a `value`, `commandfor` and `command="close"` gives that value to the dialog's `close` action. Write the button in the same component as the dialog, or the web build refuses its `value`.
+
+- With `bind`, declare an optional parameter, such as `choice: string?`. Any other close that runs the action gives `none`.
+- Without `bind`, declare `choice: string`. Any other close gives `""`.
+
+See [Confirm before removing a row](../docs/site/pages/interactions.md#confirm-before-removing-a-row).
 
 ## Ask before leaving a page
 

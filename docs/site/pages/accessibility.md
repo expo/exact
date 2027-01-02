@@ -73,7 +73,7 @@ component App:
 - Name a `dialog` with `aria-label`, or with `aria-labelledby` and the `id` of its heading.
 - A `dialog role="alertdialog"` with at most three buttons, one of them a [Cancel](interactions.md#dialogs-menus-and-sheets) that only closes it or has `-exact-button-role="cancel"`, can take its name from its first text. On the web, that text must be a literal, and every text must come before the buttons. There, the dialog cannot set layout styles such as `gap`, and its texts and buttons cannot set a margin, position or size. In any other case, add `aria-label`.
 - `exact check` and the build refuse an image or a dialog that breaks these rules on every platform, and say what to add.
-- Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading. In a route's `header`, level 1 also makes the title large on iOS. [What a header becomes](navigation.md#what-a-header-becomes) says which scroller makes it shrink.
+- Use `h1` to `h6`, or `role="heading"` with `aria-level`. VoiceOver on a Mac and on an iPhone can then jump from heading to heading. In a list of articles, put the `link` of each headline in an `h2`, on a line of its own. Such a heading holds nothing but the `link`. In a route's `header`, level 1 also makes the title large on iOS. [What a header becomes](navigation.md#what-a-header-becomes) says which scroller makes it shrink.
 - Name a control with `aria-label` in an app that ships on Linux or Windows. Both refuse `aria-labelledby`.
 - On iOS, macOS and Android, `aria-labelledby` names a control from a `text` with that `id`. Write a literal `id`, or give both attributes the same expression, as in `` text label id=`t-${id}` `` and `` input aria-labelledby=`t-${id}` ``. A space separates two IDs. The web refuses a reference to an `id` with a space that it can read when it builds.
 - A control inside an `if` or `else` can use a `text` in its own arm or in the surrounding view. The `text` can come before or after the `if`, even in another component. Keep the control and its `text` in the same `match` arm or `for` row. If a component call has a `key`, put both inside that component or both outside it.
@@ -950,6 +950,10 @@ component App:
 - An element inside can only lower the limit. `accessibility-3` or `none` inside a group at `xxx-large` changes nothing.
 - `accessibilityTextSize` still reports the size that the reader chose.
 - `exact check macos` warns that Exact ignores the limit because it uses a fixed body size on macOS. `exact check` refuses the property for the web, Android, Linux and Windows.
+
+### Leave room to read in a magnified page
+
+At 400 % zoom, a browser window of 1280 by 1024 is a page of 320 by 256. A header, tabs and a player that stay in place can fill it and leave no room to read. On the web, put the header in the `scroll` with the content, so that it scrolls away, and try the page [at that size](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html).
 
 ## Windows and the terminal
 

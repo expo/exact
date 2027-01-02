@@ -347,7 +347,7 @@ fn seeded_live_gtk_drawing_claims_the_visible_offer_and_recovers_its_pin() {
     assert_eq!(turn(owner, &mut host, Event::Idle), Step::Start);
     turn(owner, &mut host, Event::Painted(Step::Start, 4, later));
     drop(guard);
-    let (input, _) = std::sync::mpsc::channel();
+    let (input, _) = mpsc::channel();
     active
         .control(input, Arc::new(AtomicBool::new(false)), |control| {
             assert_eq!(control(&mut host, Event::Idle)?, Step::Start);

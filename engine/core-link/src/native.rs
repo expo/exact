@@ -404,6 +404,7 @@ pub fn enable_plan_updates(links: &mut String) {
         SWIPE_GROUPS,
         BOTTOM_BAR,
         FENCED_SENDS,
+        RESET_INPUTS,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,

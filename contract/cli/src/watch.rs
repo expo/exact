@@ -386,12 +386,8 @@ fn declaration(app: &Path, file: &str, name: &str) -> Option<String> {
     let source = crate::read_source(&path).ok()?;
     let root = crate::app_root(&app.join("app.json")).ok()?;
     let (parsed, sources) = crate::sources::load(&path, &source, &root).ok()?;
-    let binding = parsed
-        .components
-        .first()?
-        .states
-        .iter()
-        .find(|state| state.name == name)?;
+    let root = parsed.components.first()?;
+    let binding = (root.states.iter()).find(|state| root.saved_name(&state.name) == name)?;
     let file = sources.path(binding.span).canonicalize().ok()?;
     let relative = file.strip_prefix(app.canonicalize().ok()?).ok()?;
     Some(format!("{}:{}", relative.display(), binding.span.line))

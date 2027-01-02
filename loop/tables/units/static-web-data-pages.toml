@@ -41,6 +41,8 @@ paths = [
   "contract/tests/fixtures/account/app.json",
   "engine/core-difftest/tests/fixtures/row-second-source.contract",
   "engine/core-engine/tests/support/pages.rs",
+  "engine/core-plan/tests/fixtures/scheme-root.contract",
+  "engine/core-plan/tests/fixtures/scheme-store.contract",
   "engine/stdlib/src/language_tags.tsv",
   "gpu/bake",
   "toolchain/shader",

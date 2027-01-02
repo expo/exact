@@ -144,6 +144,8 @@ paths = [
     "web/tests/reset-tabs-browser.test.mjs",
     "web/tests/restore-browser.test.mjs",
     "web/tests/sign-out-windows-browser.test.mjs",
+    "engine/core-engine/tests/shared_settings/auto.contract",
+    "engine/core-engine/tests/shared_settings/drafts.contract",
     "web/tests/support/browser.mjs",
     "web/tests/support/command-autofocus.mjs",
     "web/tests/support/maplibre.js",

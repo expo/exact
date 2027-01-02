@@ -9,9 +9,11 @@
 # A view that fails to load names its file for the page that recovers from it.
 # The page records a press before the modules of its views arrive, from its first control on
 # (LLP 1153.004 §8): +29 raw and +11 Brotli bytes of the document.
+# The loader hands the modules of the opening view to the runtime, which asks for none of them
+# again: +1 raw and +4 Brotli bytes of the loader, +23 Brotli bytes of the runtime.
 [routed_state]
-document = { raw = 2065, brotli = 681 }
-loader = { raw = 802, brotli = 357 }
+document = { raw = 2066, brotli = 681 }
+loader = { raw = 803, brotli = 361 }
 # Back focuses the opener in the task that shows its page (+2 Brotli bytes).
-runtime = { raw = 23550, brotli = 7410 }
+runtime = { raw = 23550, brotli = 7433 }
 home = { raw = 3541, brotli = 1294 }
