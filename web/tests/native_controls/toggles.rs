@@ -206,6 +206,8 @@ fn only_an_app_with_a_switch_carries_its_look() {
         assert!(input.split_once('>').unwrap().0.contains(" switch"));
         // An `accent-color` fills the track, also where no text reads the role.
         assert!(html.contains("accent-color:#cc4411ff;--exact-accent:#cc4411ff;"));
+        // A link beside the switch keeps the page's accent.
+        assert!(html.contains(":root{--exact-linktext:"));
         let boxes = source.replace(" switch ", " ");
         let html = publish(&format!("checkbox-look-{dev}"), &boxes, dev);
         for part in ["input[switch]", "switch:''", "--exact-accent"] {
