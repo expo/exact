@@ -98,7 +98,7 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
             ));
         }
     }
-    saved_apart(&expanded.root, sink);
+    saved_apart(file, &expanded.root, sink);
     let Some(ct) = types.components.first() else {
         return;
     };
@@ -117,7 +117,7 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
 
 /// Refuse a `key` that is also the name of another member. A saved value has one owner, and
 /// `web_settings`, tests and logs know the state by its key.
-fn saved_apart(root: &Component, sink: &mut Sink) {
+fn saved_apart(file: &File, root: &Component, sink: &mut Sink) {
     for (i, p) in root.persist.iter().enumerate() {
         let Some(key) = &p.key else { continue };
         let refused = |why: String| TypeError::new("type-persist-key", why, p.span);
@@ -137,7 +137,10 @@ fn saved_apart(root: &Component, sink: &mut Sink) {
             )));
             continue;
         }
+        // Expansion adds the route table to the root's states.
+        let routes = file.routes.iter().map(|r| &r.slot).collect();
         let kinds = [
+            ("route table", routes),
             ("state", names(&root.states)),
             ("derive", names(&root.derives)),
             ("resource", root.resources.iter().map(|r| &r.name).collect()),

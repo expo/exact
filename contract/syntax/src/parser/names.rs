@@ -265,8 +265,9 @@ impl Parser<'_> {
         let at = self.peek().span;
         let key = self.str_lit("the name of the saved value")?;
         let named = |part: &str| {
-            part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                && (part.bytes()).all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            let mut end = 0;
+            crate::lex_raw::scan_ident_tail(part.as_bytes(), &mut end);
+            part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && end == part.len()
         };
         if !key.split('.').all(named) {
             return Err(SyntaxError {

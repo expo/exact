@@ -79,7 +79,8 @@ fn other_owner(file: &File, error: &CompileError) -> Option<RelatedLocation> {
     let bindings = root.states.iter().chain(&root.derives);
     let mut members = (bindings.map(|b| (&b.name, b.span)))
         .chain(root.resources.iter().map(|r| (&r.name, r.span)))
-        .chain(root.mutations.iter().map(|m| (&m.name, m.span)));
+        .chain(root.mutations.iter().map(|m| (&m.name, m.span)))
+        .chain(file.routes.iter().map(|r| (&r.slot, r.span)));
     let (_, span) = members.find(|(n, _)| *n == name)?;
     let own = (span.source_id, span.line) == (error.span.source_id, error.span.line);
     (!own).then(|| RelatedLocation {

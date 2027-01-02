@@ -26,6 +26,9 @@ fn a_key_names_the_saved_value_whatever_the_alias() {
     let plain = STORE.replace(" key=\"scheme\"", "");
     assert_eq!(saved(&plain), ["appearance.scheme"]);
     assert_eq!(saved(&plain.replace("appearance", "look")), ["look.scheme"]);
+    // Any state name is a key, also one with a hyphen.
+    let hyphen = STORE.replace("key=\"scheme\"", "key=\"color-scheme\"");
+    assert_eq!(saved(&hyphen), ["color-scheme"]);
     // An alias that an installed app has already used is a key too.
     let renamed = STORE.replace("appearance", "look");
     let renamed = renamed.replace("key=\"scheme\"", "key=\"appearance.scheme\"");
@@ -73,6 +76,10 @@ fn a_key_is_the_name_of_no_other_member() {
         );
         assert!(error.related.iter().any(|r| r.span.line == 7), "{error:?}");
     }
+    let routes = "routes nav:\n  home \"/\" Home\n\ncomponent App:\n  state x = \"\" persist key=\"nav\"\n  view:\n    main:\n      outlet\n      text x\n\ncomponent Home:\n  view:\n    text \"Home\"\n";
+    let error = refused(routes);
+    assert!(error.message.ends_with("Rename the route table"), "{error}");
+    assert!(error.related.iter().any(|r| r.span.line == 1), "{error:?}");
     // Two states can trade their names.
     let traded = "component App:\n  state a = 1 persist key=\"b\"\n  state b = \"\" persist key=\"a\"\n  view:\n    text `${a}${b}`\n";
     assert_eq!(saved(traded), ["b", "a"]);
@@ -101,6 +108,7 @@ fn a_key_is_a_state_name_after_persist() {
         ("persist key=\"a/b\"", "name of a state"),
         ("persist key=\"@dial:hue\"", "name of a state"),
         ("persist key=\"a..b\"", "name of a state"),
+        ("persist key=\"a-\"", "name of a state"),
     ] {
         let source = STORE.replace("persist key=\"scheme\"", line);
         let error = contract::compile(&source).err().unwrap();

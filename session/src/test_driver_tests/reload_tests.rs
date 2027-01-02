@@ -962,3 +962,44 @@ test "fresh install":
         "1 tests, 0 failed"
     );
 }
+
+/// `forget` removes the value under the state's `key`, and not the one of a state with that name.
+#[test]
+fn forget_finds_a_keyed_state_in_a_store_and_beside_its_namesake() {
+    let store = include_str!("../../../engine/core-plan/tests/fixtures/scheme-store.contract");
+    let store = store.replace(
+        "    column:\n",
+        "    column:\n      button \"Forget\" press=appearance.clear() testId=\"forget\"\n",
+    );
+    let store = store.replace(
+        "\ncomponent App",
+        "  action clear:\n    forget scheme\n\ncomponent App",
+    );
+    let steps = r#"
+test "forgotten":
+  tap "light"
+  tap "forget"
+  reload
+  expect state appearance.scheme == "system"
+"#;
+    let out = run_inline(&format!("{store}{steps}"));
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+    let traded = r#"component App:
+  state a = "declared" persist key="b"
+  state b = "declared" persist key="a"
+  action both:
+    a = "kept"
+    b = "kept"
+    forget a
+  view:
+    button "Both" press=both testId="both"
+
+test "traded":
+  tap "both"
+  reload
+  expect state a == "declared"
+  expect state b == "kept"
+"#;
+    let out = run_inline(traded);
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}

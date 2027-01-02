@@ -883,7 +883,7 @@ Write the type of a state when its first value does not say it, as in `state ite
 
 `persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, a record of accepted types, or an option or list of those (`type-persist-type`).
 
-`persist key="scheme"` saves the value under that name instead of the state's own, so that [a state can move or be renamed](contract.md#move-a-saved-state-into-a-store) in an installed app. Write the key as a state's name. Dots can join several, as in `key="appearance.scheme"`. No other state, derived value, resource or mutation of the root can have that name (`type-persist-key`).
+`persist key="scheme"` saves the value under that name instead of the state's own, so that [a state can move or be renamed](contract.md#move-a-saved-state-into-a-store) in an installed app. Write the key as a state's name. Dots can join several, as in `key="appearance.scheme"`. No other state, derived value, resource or mutation of the root, nor its route table, can have that name (`type-persist-key`).
 
 `restore` keeps a value [with its window or browser tab](data.md#keep-a-value-with-its-window) instead, as in `state selection = "" restore`, until a `reset` of the router. Only the root's state takes it (`type-persist-child`). A state takes `persist` or `restore`, not both (`syntax-state-storage`).
 
