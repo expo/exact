@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) private func phoneSidebarAvailable(_: some UIViewController) -> Bool { false }
+
 // Work in tab coordinates throughout. A clipping ancestor can hide part
 // of the bar or keep one column from reaching the edge of the content.
 @MainActor
@@ -59,7 +61,11 @@ func readAdjacentBar(
 
   let content: CGRect
   let rail: CGRect
-  if root.traitCollection.userInterfaceIdiom == .pad, tabs.mode != .tabBar, !tabs.sidebar.isHidden {
+  if tabs.mode != .tabBar,
+    root.traitCollection.userInterfaceIdiom == .pad
+      || (band.sidebar_available == 0 ? phoneSidebarAvailable(tabs) : band.sidebar_available == 2),
+    !tabs.sidebar.isHidden
+  {
     func sides(_ page: UIViewController, _ view: UIView) -> UIEdgeInsets {
       guard let edges = captured(page) else { return view.safeAreaInsets }
       return UIEdgeInsets(top: 0, left: CGFloat(edges.left), bottom: 0, right: CGFloat(edges.right))

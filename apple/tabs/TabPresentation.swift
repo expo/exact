@@ -17,9 +17,7 @@ import UIKit
       let page = tabs.selectedViewController?.viewIfLoaded, view.isDescendant(of: page)
     else { return 0 }
     if tabs.sidebar.delegate == nil { tabs.sidebar.delegate = host }
-    if root.traitCollection.userInterfaceIdiom == .pad, tabs.mode != .tabBar,
-      !tabs.sidebar.isHidden
-    {
+    if showsTabSidebar(tabs) {
       let groups = tabs.tabs.contains { $0 is UITabGroup && !$0.isHidden }
       return groups ? 0xd0 : 0x50
     }

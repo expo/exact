@@ -128,6 +128,44 @@ fn native_tabs_link_only_the_behavior_the_list_uses() {
 }
 
 #[test]
+fn only_a_native_tab_accessory_links_its_layout() {
+    let selected = |placement: &str, bar: &str, reloadable| {
+        let source = page(bar).replace(
+            "text \"Home\"",
+            &format!("row {placement}:\n        text \"Home\""),
+        );
+        let plan = contract::compile(&source).unwrap();
+        let hooks = select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut Vec::new(),
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        super::super::host_defines(&hooks, &Default::default())
+            .into_iter()
+            .any(|(selected, flag)| selected && flag == "TAB_ACCESSORY")
+    };
+    assert!(selected("navigationTabAccessory=true", "", false));
+    assert!(selected(
+        r#"navigationTabAccessory=(nav.tab == "home")"#,
+        "",
+        false
+    ));
+    assert!(selected("", "", true));
+    assert!(!selected("", "", false));
+    assert!(!selected("navigationTabAccessory=false", "", false));
+    assert!(!selected(
+        "navigationTabAccessory=true",
+        r#" appearance="none""#,
+        false
+    ));
+}
+
+#[test]
 fn sidebar_content_links_each_slot_and_its_accessibility_presenter() {
     let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
     assert!(check(favorites, false, Some(true)).0);

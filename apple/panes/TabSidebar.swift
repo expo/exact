@@ -10,15 +10,6 @@ func sampleTabSidebar(_ host: SessionView, _ controller: UIViewController) -> UI
   return sidebar.isAvailable ? 2 : 1
 }
 
-@available(iOS 27.0, *)
-extension SessionView {
-  func tabBarController(
-    _ tabs: UITabBarController, sidebarAvailabilityDidChange sidebar: UITabBarController.Sidebar
-  ) {
-    reportTabOwners(self, tabs)
-  }
-}
-
 @MainActor func reportTabOwners(_ host: SessionView, _ tabs: UITabBarController) {
   reportSearchOwners(host, in: tabs)
   reportArrangedOwners(host, in: tabs)

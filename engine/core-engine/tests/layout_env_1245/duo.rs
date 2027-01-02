@@ -1,5 +1,86 @@
 use super::*;
 
+#[cfg(all(exact_native, not(exact_host_appkit)))]
+#[test]
+fn tab_accessory_fits_the_capsule_and_withdraws_its_allocation() {
+    let plan = compile(
+        r#"
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  action pick(tab: string):
+    nav = select(nav, tab)
+  view:
+    column navigationKey=`${top(nav).id}` width="100%" height="100%":
+      column flex=1 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` position="absolute" inset=0:
+                text t.name
+      row navigationTabAccessory=(nav.tab == "home") height=52 align-items="center" padding="0 16px":
+        text "250 ml" flex=1
+        button "Undo" width=56 height=36 press=pick("more")
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        for tab in ["home", "more"] key=tab:
+          button role="tab" aria-controls=`panel-${tab}` aria-selected=(nav.tab == tab) press=pick(tab):
+            image "symbol:book"
+            text tab
+"#,
+    );
+    let mut inputs = host(sample_at(466., 678.).viewport());
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let links = exact_core_link::dynamic(inputs.column);
+    const SELECT: u32 = u32::MAX & !exact_core_plan::MUTATION_OWNERS;
+    let mut engine =
+        CoreEngine::<true, true, true, SELECT>::product(&plan, 1, inputs, links).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let owner = |node| ContentOwnerId {
+        node,
+        generation: scene.item(node).unwrap().node.generation,
+    };
+    let (&node, _) = scene
+        .rows::<exact_scene::TabBarAccessory>()
+        .iter()
+        .next()
+        .unwrap();
+    let strip = owner(node as u32);
+    let undo = owner(scene.item(strip.node).unwrap().children[1]);
+    let frame = |scene: &Snapshot, id: ContentOwnerId| {
+        let n = &scene.item(id.node).unwrap().node;
+        (n.x, n.y, n.width, n.height)
+    };
+    let original = frame(&scene, strip);
+    for (width, height) in [(290., 48.), (190., 38.), (346., 48.)] {
+        let report = OwnerSample {
+            width,
+            height,
+            safe_area: SafeAreaInsets::default(),
+            cover: 1,
+        };
+        assert_eq!(engine.update_owner(undo, Some(report)), Verdict::AppRefused);
+        assert_eq!(engine.update_owner(strip, Some(report)), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(frame(&scene, strip), (0., 0., width, height));
+        let (x, y, w, h) = frame(&scene, undo);
+        assert_eq!(x + w, width - 16.);
+        assert_eq!(2. * y + h, height);
+        assert_eq!(engine.update_owner(strip, Some(report)), Verdict::Idle);
+    }
+    engine.post(exact_engine_api::Event::Press { node: undo.node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert!(scene
+        .row::<exact_scene::TabBarAccessory>(strip.node)
+        .is_none());
+    assert_eq!(engine.update_owner(strip, None), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(frame(&scene, strip), original);
+}
+
 #[test]
 fn duo_reading_body_tracks_the_strip_without_centering_the_opposite_margin() {
     // Compile the actual app styles without its native hatches or data sources.

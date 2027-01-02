@@ -61,7 +61,7 @@ fn compile(src: &str) -> Plan {
     Plan::decode(&contract::compile(src).expect("compiles").encode()).expect("decodes")
 }
 
-fn sync_snapshot(engine: &mut CoreEngine, scene: &mut Snapshot) -> usize {
+fn sync_snapshot(engine: &mut impl Engine, scene: &mut Snapshot) -> usize {
     let Some(rev) = engine.take_revision().expect("take revision") else {
         return 0;
     };

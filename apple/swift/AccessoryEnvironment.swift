@@ -1,7 +1,7 @@
 import UIKit
 
 @available(iOS 26, *)
-@MainActor private final class AccessoryReader: UIView {
+@MainActor private final class AccessoryReader: TabAccessoryLayout {
   weak var host: SessionView?
   private var observation: (any UITraitChangeRegistration)?
 
@@ -21,7 +21,7 @@ import UIKit
 }
 
 @available(iOS 26, *)
-@MainActor func accessoryContainer(_ host: SessionView, _ frame: CGRect) -> UIView {
+@MainActor func accessoryContainer(_ host: SessionView, _ frame: CGRect) -> TabAccessoryLayout {
   let wrapper = AccessoryReader(frame: frame)
   wrapper.host = host
   return wrapper

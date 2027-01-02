@@ -50,7 +50,7 @@ pub(super) fn sdk_version(sdk: &str) -> Result<(u32, u32)> {
 }
 
 /// Swift files that name declarations of iOS 27, with the first SDK that has them.
-const SDK_SOURCES: [(&str, (u32, u32)); 9] = [
+const SDK_SOURCES: [(&str, (u32, u32)); 10] = [
     ("fold/BarGuide", (27, 2)),
     ("panes/ReservedRegions", (27, 1)),
     ("panes/TabSidebar", (27, 0)),
@@ -58,6 +58,7 @@ const SDK_SOURCES: [(&str, (u32, u32)); 9] = [
     ("swift/ControllerBar", (27, 1)),
     ("swift/SheetPlacement", (27, 0)),
     ("tabs/SeparateTab", (27, 0)),
+    ("tabs/SidebarPlacement", (27, 0)),
     ("tool/tests/navigation/WalkBars", (27, 1)),
     ("tool/tests/navigation/WalkSheet", (27, 0)),
 ];
@@ -73,6 +74,12 @@ pub(super) fn sdk_readers(
 ) -> Result<()> {
     sources.sdk_swift(hooks.tab_placement, "tabs/SeparateTab", sdk)?;
     sources.sdk_swift(hooks.live_routes(), "swift/SheetPlacement", sdk)?;
+    let sidebar = sources.iter().any(|p| {
+        p.ends_with("tabs/SidebarTabs.swift")
+            || p.ends_with("tabs/SidebarVisibility.swift")
+            || p.ends_with("panes/AdjacentBar.swift")
+    });
+    sources.sdk_swift(sidebar, "tabs/SidebarPlacement", sdk)?;
     if !sdk.is_empty()
         && sources
             .iter()

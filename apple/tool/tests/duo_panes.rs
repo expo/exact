@@ -118,6 +118,39 @@ fn bar_axis_on_duo() -> Result<()> {
 }
 
 #[test]
+#[ignore = "opens and closes a sidebar on an owned iPhone Duo simulator"]
+fn tab_sidebar_and_its_actions_follow_the_display() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("app.contract");
+    fs::write(
+        dir.path().join("app.json"),
+        include_str!("navigation/sidebar/app.json"),
+    )?;
+    let decks = include_str!("../../../apps/duo-lab/favorites.contract").replace(
+        r#"testId="placement""#,
+        r#"testId="placement" width="calc(100px + var(--exact-bar-inset-start, 0px))""#,
+    );
+    let decks = decks.replace(
+        r#"      row role="tablist""#,
+        r#"      row navigationTabAccessory=true height=52 align-items="center" padding="0 16px":
+        text (extra ? "2 decks" : "1 deck") flex=1
+        button "Add deck" press=insert
+      row role="tablist""#,
+    );
+    fs::write(&source, decks)?;
+    let product = build::build_simulator_app("duo-sidebar", &source)?;
+    let out = build::product_directory("ui-tests").join("duo-sidebar");
+    let phone = own_simulator::acquire_duo_or_ios_simulator().ok_or("no iOS runtime")?;
+    observer::install(&phone.udid, &product.bundle)?;
+    let test = include_str!("duo_panes/Sidebar.swift").replace("BUNDLE_ID", &product.identifier);
+    let log = observer::observe(&phone.udid, &out, &test, "Test Case")?;
+    assert!(log
+        .lines()
+        .any(|line| line.contains(" testSidebar]") && line.contains("passed")));
+    Ok(())
+}
+
+#[test]
 #[ignore = "reads the dialog and banner of a hidden pane on an owned iPhone Duo simulator"]
 fn a_fold_hides_the_pane_but_keeps_its_presentations_reachable() -> Result<()> {
     let tests = root().join("apple/tool/tests/duo_panes");

@@ -719,31 +719,30 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.native_tab_bar, "tabs/TabBarLayout");
     sources.swift(hooks.native_tab_bar, "tabs/TabAccessory");
     sources.swift(hooks.remote_tab_icons, "tabs/TabPhotos");
-    let sidebar = hooks.native_tab_bar && (reloadable || link::plan_uses_sidebar_tabs(plan));
+    let tabs_use = |uses: fn(&Plan) -> bool| hooks.native_tab_bar && (reloadable || uses(plan));
+    hooks.tab_accessory = tabs_use(link::plan_uses_tab_accessory);
+    let sidebar = tabs_use(link::plan_uses_sidebar_tabs);
     sources.swift(sidebar, "tabs/SidebarTabs");
     hooks.tab_customization = sidebar && (reloadable || exact_core_plan::customizable_tabs(plan));
     sources.swift(hooks.tab_customization, "tabs/CustomizableTabs");
     let sections = sidebar && (reloadable || link::plan_uses_sidebar_sections(plan));
-    let compact = hooks.native_tab_bar && (reloadable || exact_core_plan::compact_tabs(plan));
+    hooks.compact_tabs = tabs_use(exact_core_plan::compact_tabs);
     sources.swift(sections, "tabs/SidebarSections");
     hooks.sidebar_content = sections && (reloadable || link::plan_uses_sidebar_content(plan));
     sources.swift(hooks.sidebar_content, "tabs/SidebarContent");
-    sources.swift(sections || compact, "tabs/TabPages");
-    sources.swift(compact, "tabs/CompactTabs");
-    hooks.tab_placement =
-        hooks.native_tab_bar && (reloadable || exact_core_plan::tab_placement(plan));
-    hooks.compact_tabs = compact;
-    let inert = hooks.native_tab_bar && (reloadable || super::prebuilt::authored_inert(plan));
-    sources.swift(inert, "tabs/InertTabs");
+    sources.swift(sections || hooks.compact_tabs, "tabs/TabPages");
+    sources.swift(hooks.compact_tabs, "tabs/CompactTabs");
+    hooks.tab_placement = tabs_use(exact_core_plan::tab_placement);
+    sources.swift(tabs_use(super::prebuilt::authored_inert), "tabs/InertTabs");
     let menus = hooks.native_tab_bar
         && (reloadable || own.config.uikit.bar_menus && selection::tab_menus(plan));
     sources.swift(menus, "tabs/TabMenus");
-    let presentation = hooks.native_tab_bar && (reloadable || selection::tab_presentation(plan));
+    let presentation = tabs_use(selection::tab_presentation);
     sources.swift(presentation, "tabs/TabPresentation");
     let visibility = presentation || hooks.sidebar_content;
     sources.swift(visibility, "tabs/SidebarVisibility");
     sources.sidebar_delegate(menus || visibility);
-    let context = hooks.native_tab_bar && (reloadable || selection::tab_contexts(plan));
+    let context = tabs_use(selection::tab_contexts);
     let drops = hooks.native_tab_bar
         && (reloadable
             || selection::hrefs(plan)
@@ -888,6 +887,7 @@ pub(super) fn host_defines(
         (hooks.tabs_acceptance, "TABS_ACCEPTANCE"),
         (hooks.images, "IMAGES"),
         (hooks.remote_tab_icons, "REMOTE_TAB_ICONS"),
+        (hooks.tab_accessory, "TAB_ACCESSORY"),
         (hooks.tab_customization, "CUSTOMIZABLE_TABS"),
         (flags.image_control_hit, "IMAGE_CONTROL_HIT"),
         (hooks.vectors, "VECTORS"),
