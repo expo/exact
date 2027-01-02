@@ -782,7 +782,9 @@ impl Literal {
                         work.count(bytes);
                         Some(x.encode_utf16().cmp(y.encode_utf16()))
                     }
-                    (Self::Bool(x), Self::Bool(y)) => Some(x.cmp(&y)),
+                    (Self::Bool(x), Self::Bool(y)) if matches!(op, Opcode::Eq | Opcode::Ne) => {
+                        Some(x.cmp(&y))
+                    }
                     _ => return Self::Other,
                 };
                 let answer = match op {

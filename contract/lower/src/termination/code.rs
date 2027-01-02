@@ -78,6 +78,8 @@ struct State {
     stack: Vec<Value>,
     locals: Vec<Value>,
     steps: Quantity,
+    /// Verification needs receiver types even where the branch contributes no steps or writes.
+    coverage_only: bool,
 }
 
 impl State {
@@ -242,6 +244,12 @@ impl Pass<'_> {
     }
 
     fn merge(&mut self, mut a: State, b: State) -> Option<State> {
+        if a.coverage_only {
+            return Some(b);
+        }
+        if b.coverage_only {
+            return Some(a);
+        }
         if a.stack.len() != b.stack.len() || a.locals.len() != b.locals.len() {
             return None;
         }
@@ -318,6 +326,7 @@ impl Pass<'_> {
         depth: usize,
         reads_scope: &mut bool,
     ) -> Option<Evaluation> {
+        let coverage_only = state.coverage_only;
         let mut state = Some(state);
         let mut targets: Vec<(usize, State)> = Vec::new();
         let mut returned: Option<Value> = None;
@@ -353,13 +362,23 @@ impl Pass<'_> {
                 Opcode::JumpIfFalse | Opcode::JumpIfNone => {
                     if ins.op == Opcode::JumpIfFalse {
                         if let Literal::Bool(condition) = work.stack.pop()?.literal {
-                            if !condition {
+                            if self.visited.is_some() && work.size() <= MAX_SNAPSHOT {
+                                self.graph.count(work.size());
+                                let mut other = work.clone();
+                                other.coverage_only |= condition;
+                                work.coverage_only |= !condition;
+                                self.arrival(&mut targets, a as usize, other)?;
+                            } else if !condition {
                                 self.arrival(&mut targets, a as usize, state.take()?)?;
                             }
                             continue;
                         }
                     }
                     if work.size() > MAX_SNAPSHOT {
+                        if work.coverage_only {
+                            state = None;
+                            continue;
+                        }
                         self.analysis_limit = Some(Input::AnalysisSnapshotLimit);
                         return None;
                     }
@@ -368,6 +387,10 @@ impl Pass<'_> {
                     continue;
                 }
                 Opcode::Return => {
+                    if work.coverage_only && !coverage_only {
+                        state = None;
+                        continue;
+                    }
                     returned_steps = self.graph.pair(Op::Maximum, returned_steps, work.steps);
                     if depth > 0 {
                         state = None;
@@ -394,6 +417,10 @@ impl Pass<'_> {
                         && callback_end < end
                         && exact_plan::bytecode::membership_count(reader.clone(), callback_end)
                             .is_some_and(|(_, local)| usize::from(local) == work.locals.len());
+                    if work.coverage_only && (depth >= 64 || work.locals.len() > MAX_SNAPSHOT - 2) {
+                        state = None;
+                        continue;
+                    }
                     if depth >= 64 {
                         self.analysis_limit = Some(Input::AnalysisCallbackLimit);
                         return None;
@@ -413,6 +440,7 @@ impl Pass<'_> {
                             stack: Vec::new(),
                             locals,
                             steps: ZERO,
+                            coverage_only: work.coverage_only,
                         },
                         depth + 1,
                         reads_scope,
@@ -570,8 +598,10 @@ impl Pass<'_> {
                 }
                 Opcode::StoreSlot => {
                     let v = work.stack.pop()?;
-                    self.record_write(SlotsId(a), v);
-                    self.origins.write();
+                    if !work.coverage_only {
+                        self.record_write(SlotsId(a), v);
+                        self.origins.write();
+                    }
                     continue;
                 }
                 Opcode::Command | Opcode::Send => {
@@ -580,11 +610,16 @@ impl Pass<'_> {
                     } else {
                         b as usize
                     })?;
-                    self.origins.write();
+                    if !work.coverage_only {
+                        self.origins.write();
+                    }
                     continue;
                 }
                 Opcode::CallActionProp => {
                     let params = work.take(b as usize)?;
+                    if work.coverage_only {
+                        continue;
+                    }
                     let target = ActionsId(a);
                     // The pass visits an action bound to a prop at its declaration.
                     if self.plan.component_action_prop(target).is_none() {
@@ -629,7 +664,9 @@ impl Pass<'_> {
                     continue;
                 }
                 Opcode::Refresh | Opcode::MoreResource | Opcode::RetryResource => {
-                    self.origins.write();
+                    if !work.coverage_only {
+                        self.origins.write();
+                    }
                     continue;
                 }
                 Opcode::PendingResource
@@ -649,14 +686,19 @@ impl Pass<'_> {
                 // as if it were written there.
                 Opcode::CallFn => {
                     let row = self.plan.functions.get(a as usize)?;
-                    self.visit_expression(super::Kind::Function, u64::from(a));
+                    let first = self.visit_expression(super::Kind::Function, u64::from(a));
                     let mut locals = work.take(usize::from(row.arity))?;
+                    if work.coverage_only && !first {
+                        work.stack.push(self.other());
+                        continue;
+                    }
                     for v in &mut locals {
                         *v = self.origins.bound(*v);
                     }
                     let mut body = Reader::new(self.plan.code(row.body));
                     let called = State {
                         locals,
+                        coverage_only: work.coverage_only,
                         ..State::default()
                     };
                     let len = row.body.len as usize;
@@ -676,6 +718,7 @@ impl Pass<'_> {
             return None;
         }
         self.join_at(&mut targets, end, &mut state)?;
+        let state = state.filter(|work| work.coverage_only == coverage_only);
         let completed = state.as_ref().map_or(ZERO, |work| work.steps);
         let steps = self.graph.pair(Op::Maximum, returned_steps, completed);
         let value = match (returned, state) {
