@@ -29,6 +29,27 @@ pub(crate) fn record_visit(counter: &std::cell::Cell<usize>) {
     counter.set(counter.get() + 1);
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum RouteResults {
+    #[default]
+    InOrder,
+    /// The last worker reports first.
+    Reversed,
+    /// The last worker reports nothing.
+    LastLost,
+}
+
+impl RouteResults {
+    pub(crate) fn of<T>(self, mut results: Vec<T>) -> Vec<T> {
+        match self {
+            Self::InOrder => {}
+            Self::Reversed => results.reverse(),
+            Self::LastLost => _ = results.pop(),
+        }
+        results
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct PublicationWork {
     pub(crate) asset_indexes: std::cell::Cell<usize>,
@@ -109,6 +130,8 @@ pub(crate) struct PublicationWork {
     /// Seed: disable ActivationCache to verify byte-identical cached vs uncached parity.
     pub(crate) disable_activation_cache: bool,
     pub(crate) available_threads: Option<usize>,
+    /// Seed: what becomes of the results of the route workers.
+    pub(crate) route_results: RouteResults,
     /// Apply the worker and memory limits of a plan over `LARGE_PLAN` nodes.
     pub(crate) large_plan: bool,
     /// The free memory of the machine, in bytes.

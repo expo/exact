@@ -745,6 +745,12 @@ grep '"web_views"' progress.txt
 
 The first pair of `web_views` lines measures the release projection. If it passes, the check also tries the development build. Compare `views` and `ms` on the ending lines. For memory, compare `rss_mib` at entry and exit. If `peak_rss_mib` is already high at entry, look earlier in the log for the first phase that reached that peak.
 
+On a large site `web_views` can take minutes. A `running` line tells how many pages are finished after each tenth of them, and more often when pages are slow:
+
+```text
+{"running":"web_views","finished":52,"documents":520,…}
+```
+
 The publisher projects pages on several threads, called workers. To see how many, and why not more, run this on a build or a check.
 
 ```sh
@@ -760,8 +766,8 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"web_views","ms":795,"views":
 
 - `processors`, `maximum` and `jobs`: the processors of the machine, the publisher's limit of eight and your `--jobs`.
 - `pages`: a site with fewer than 16 pages uses one worker, and a larger one at most one for every four pages.
-- `memory`: the plan has more than 16,384 nodes. A release uses two workers. A development build measures its first page, then adds to these two the workers that together need at most a quarter of the free memory. `document_mib` and `free_mib` are the two measurements. To use less memory, pass `--jobs` to `exact check web`.
-- Any other word names a feature whose pages must be projected one after another, such as `drawings` or `snapshot`.
+- `memory`: the plan has more than 16,384 nodes. A release is published by two workers. A check or a development build adds to these two the workers that together need at most a quarter of the free memory. `free_mib` is that memory and `document_mib` what it counts for each worker. A development build measures its first page for it. To use less memory, pass `--jobs` to `exact check web`.
+- Any other word names a feature whose pages must be projected one after another, such as `drawings`, `data_regions` or `snapshot`.
 
 Pages with the same script share it. `scripts` counts the scripts that were made and `script_ms` the time to make them. `script_wait_ms` is the time workers waited for a script that another worker was making. In the example, more workers would mostly wait longer. `script_memory_wait_ms` is the time a check held workers back to limit the memory of scripts made at once. Each time is a sum over all workers, so it can exceed `ms`.
 

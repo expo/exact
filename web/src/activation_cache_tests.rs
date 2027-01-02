@@ -486,6 +486,7 @@ fn a_check_keeps_a_bounded_amount_of_script() {
     let cache = SharedActivationCache::for_check();
     let keep = |n| {
         let mut claim = cache.output(key(n)).err().expect("a script not kept");
+        claim.printed = CHECK_BYTES / 2;
         claim.output = Some(ActivationOutput {
             activation: Arc::new("x".repeat(CHECK_BYTES / 2)),
             ..Default::default()
@@ -524,10 +525,9 @@ fn a_check_prints_a_bounded_amount_of_script_at_once() {
         let cache = SharedActivationCache::for_check();
         let mut first = cache.output(key(0)).err().expect("a script to print");
         assert!(!cache.lock().can_print());
-        first.output = Some(ActivationOutput {
-            activation: Arc::new("x".repeat(length)),
-            ..Default::default()
-        });
+        // The check has let the text go.
+        first.printed = length;
+        first.output = Some(ActivationOutput::default());
         drop(first);
         let mut claims = Vec::new();
         while cache.lock().can_print() && claims.len() < 9 {

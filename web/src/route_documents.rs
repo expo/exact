@@ -277,6 +277,7 @@ pub(crate) fn project_first(
     let findings = census.findings.clone();
     findings.before_documents(census, plan, shared.map, shared.app)?;
     let docs = findings.select(shared.routes, shared.drops_documents);
+    findings.start(docs.len());
     let workers = workers.min((docs.len() / 4).max(1), "pages");
     if workers.count > 1 {
         project_parallel(shared, plan, census, &docs, workers, out)?;
@@ -359,6 +360,9 @@ pub(crate) fn project(
         });
     let mut failed = None;
     for (index, doc) in docs.iter().enumerate() {
+        if index > 0 {
+            findings.finished();
+        }
         if findings.ended() {
             break;
         }
@@ -819,7 +823,7 @@ pub(crate) fn project(
         };
         // Group the finished scripts. Control hooks and launch code can differ by route.
         // A page of a data split without a module of its own can still wait for input.
-        let drops = shared.drops_documents && (page.activation_module || !census.data_regions);
+        let drops = shared.drops_documents && crate::activation_cache::drops_script(&page, census);
         if !page.activation.is_empty() && census.defer_activation() && !drops {
             out.development_scripts
                 .entry(std::mem::take(&mut page.activation))
@@ -1026,6 +1030,9 @@ pub(crate) fn project(
             exact_op::memory::release();
         }
     }
+    if !docs.is_empty() {
+        findings.finished();
+    }
     // After the documents, any refusal counts.
     census.refused_before = 0;
     if let Some(d) = failed {
@@ -1199,22 +1206,20 @@ pub(crate) fn workers(
     {
         return one("test");
     }
-    let embeds = shared.options.fragment.is_some() || census.embed.is_some();
-    let edits = shared.edit_measure
-        || shared.options.development && !census.shares_view()
-        || census.edit_scripts.is_some()
-        || census.paint.is_some()
-        || census.shadow_edit.is_some();
+    let own_views = shared.options.development && !census.shares_view();
     let sequential = [
         (shared.routes.len() < 16, "pages"),
-        (embeds, "embed"),
-        (edits, "edit"),
+        (shared.options.fragment.is_some(), "fragment"),
+        (census.embed.is_some(), "embed"),
+        (shared.edit_measure, "edit_measure"),
+        (own_views, "development_views"),
+        (census.edit_scripts.is_some(), "script_edit"),
+        (census.paint.is_some(), "paint_edit"),
+        (census.shadow_edit.is_some(), "shadow_edit"),
         (alone.snapshot.is_some(), "snapshot"),
         (!alone.readers.is_empty(), "row_readers"),
-        (
-            census.shared_region_url || census.data_regions,
-            "shared_modules",
-        ),
+        (census.shared_region_url, "shared_address"),
+        (census.data_regions, "data_regions"),
         (plan.facts.drawings.enabled(), "drawings"),
         (shared.viewport_meta.is_err(), "viewport"),
     ];
@@ -1234,12 +1239,12 @@ struct Room {
 }
 
 impl Room {
-    /// `before` is the process's memory before the first document.
-    fn measure(before: Option<u64>, nodes: usize) -> Option<Self> {
+    /// `grown` is what the first document added to the process, or none where all start at once.
+    fn measure(grown: u64, nodes: usize) -> Option<Self> {
         // The document can take pages that the allocator kept from an earlier step, which this
-        // does not see. The state of a worker grows with the plan.
+        // does not see. The state of a worker grows with the plan: each one added 500 to 700 bytes
+        // for a node in generated apps of 23,000 and 135,000 nodes.
         const NODE_BYTES: u64 = 1024;
-        let grown = exact_diag::memory::bytes()?.saturating_sub(before?);
         Some(Self {
             document: grown.max(nodes as u64 * NODE_BYTES),
             free: exact_diag::memory::available()?,
@@ -1275,9 +1280,11 @@ pub(crate) fn project_parallel(
     // The first development document supplies the sites and inspector for every script.
     let first = usize::from(shared.options.development);
     let mut failed = None;
-    if first == 0 {
-        out.works(census, workers, None);
-    } else {
+    // The check of a release starts all workers at once. A published release keeps two: where a
+    // page covers another, the script of a worker's first pages can differ from the later ones,
+    // and the files must not depend on the free memory.
+    let mut grown = census.check_only.then_some(0);
+    if first != 0 {
         let before = exact_diag::memory::bytes();
         let project_run = |docs, census: &mut census::Census, out: &mut Out| {
             let alone = Alone {
@@ -1301,22 +1308,25 @@ pub(crate) fn project_parallel(
             }
             return failed.map_or(Ok(()), Err);
         }
-        let room = (workers.limit == "memory")
-            .then(|| Room::measure(before, plan.nodes.len()))
-            .flatten();
-        #[cfg(test)]
-        let room = room.map(|room| Room {
-            free: census.publication_work.free_memory.unwrap_or(room.free),
-            ..room
-        });
-        if let Some(room) = room {
-            workers = census
-                .workers()
-                .min(routes.len() / 4, "pages")
-                .min(room.workers(), "memory");
-        }
-        out.works(census, workers, room);
+        grown = exact_diag::memory::bytes()
+            .zip(before)
+            .map(|(now, before)| now.saturating_sub(before));
     }
+    let room = grown
+        .filter(|_| workers.limit == "memory")
+        .and_then(|grown| Room::measure(grown, plan.nodes.len()));
+    #[cfg(test)]
+    let room = room.map(|room| Room {
+        free: census.publication_work.free_memory.unwrap_or(room.free),
+        ..room
+    });
+    if let Some(room) = room {
+        workers = census
+            .workers()
+            .min(routes.len() / 4, "pages")
+            .min(room.workers(), "memory");
+    }
+    out.works(census, workers, room);
     let routes = &routes[first..];
     let facts = plan.facts.worker();
     let (inspector, sites) = (&census.inspector, &census.sites);
@@ -1387,6 +1397,8 @@ pub(crate) fn project_parallel(
             .map(|handle| handle.join().expect("a route projection thread panicked"))
             .collect::<Vec<_>>()
     });
+    #[cfg(test)]
+    let results = census.publication_work.route_results.of(results);
     drop(worker_census);
     #[cfg(feature = "worker-counts")]
     census.jobs.record("project", results.len());
@@ -1477,3 +1489,7 @@ impl Out {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "projection_workers_tests.rs"]
+mod workers_tests;

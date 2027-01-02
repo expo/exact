@@ -975,7 +975,7 @@ fn web_progress(source: &str, args: &[&str]) -> (serde_json::Value, Vec<serde_js
         .filter(|row| {
             let web = |step: &str| row[step].as_str().is_some_and(|s| s.starts_with("web_"));
             let workers = row["limited_by"].is_string();
-            row["finding"].is_string() || workers || web("phase") || web("ended")
+            row["finding"].is_string() || workers || web("running") || web("phase") || web("ended")
         })
         .collect();
     (serde_json::from_slice(&output.stdout).unwrap(), rows)
@@ -1222,6 +1222,15 @@ fn each_build_reports_its_workers_once() {
     let choices = rows.iter().filter(|row| row["limited_by"].is_string());
     let builds = rows.iter().filter(|row| row["ended"] == "web_views");
     assert_eq!(choices.count(), builds.count(), "{rows:#?}");
+
+    // Each tenth of the 20 pages, until the end of the phase tells the last one.
+    let first = rows.iter().position(|row| row["ended"] == "web_views");
+    let running = rows[..first.unwrap()]
+        .iter()
+        .filter(|row| row["running"] == "web_views" && row["documents"] == 20);
+    let finished: Vec<_> = running.filter_map(|row| row["finished"].as_u64()).collect();
+    assert!(finished.is_sorted(), "{finished:?}");
+    assert!((9..20).contains(&finished.len()), "{finished:?}");
 }
 
 #[test]

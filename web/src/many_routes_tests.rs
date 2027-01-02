@@ -292,8 +292,6 @@ fn omitted_branches_of_a_client_shell_report_their_own_places() {
     check_reports_places(false, true);
 }
 
-/// A development build knows what a document takes when it has made the first one. A release starts
-/// with all its workers, so those of a large plan stay at two.
 #[test]
 fn large_plans_use_the_workers_that_fit_in_free_memory() {
     let (_temp, mut request) = fixture(&site(34, false));
@@ -310,14 +308,16 @@ fn large_plans_use_the_workers_that_fit_in_free_memory() {
         (threads.len(), site.files)
     };
     let (ample, none) = (1 << 50, 0);
-    for check_only in [false, true] {
-        let few = workers(true, check_only, true, none);
-        let many = workers(true, check_only, true, ample);
-        assert_eq!((few.0, many.0), (2, 8), "check_only: {check_only}");
-        assert!(few.1 == many.1, "the number of workers changed a file");
-        assert_eq!(workers(true, check_only, false, none).0, 8);
+    for (development, check_only) in [(false, false), (false, true), (true, false), (true, true)] {
+        let few = workers(development, check_only, true, none);
+        let many = workers(development, check_only, true, ample);
+        let kind = format!("development: {development}, check_only: {check_only}");
+        // What a release publishes does not depend on the free memory.
+        let most = if development || check_only { 8 } else { 2 };
+        assert_eq!((few.0, many.0), (2, most), "{kind}");
+        assert!(few.1 == many.1, "the number of workers changed a file, {kind}");
+        assert_eq!(workers(development, check_only, false, none).0, 8, "{kind}");
     }
-    assert_eq!(workers(false, false, true, ample).0, 2);
 }
 
 /// A script keeps a long text once and names it where it is used.
