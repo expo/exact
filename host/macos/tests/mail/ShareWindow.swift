@@ -28,6 +28,11 @@ extension ExactMacAppDelegate {
     precondition(named.png(Data(), index: 1).suggestedName == "月計🧑🏽‍🎓 2.png")
     let empty = AppleShareDecoder.Request(title: "../...")
     precondition(empty.png(Data(), index: 0).suggestedName == "Image.png")
+    let prefix = String(repeating: "a", count: 209)
+    let long = AppleShareDecoder.Request(title: prefix + "🧑🏽‍🎓")
+    precondition(long.png(Data(), index: 0).suggestedName == prefix + ".png")
+    let bidi = AppleShareDecoder.Request(title: "a\u{2066}b")
+    precondition(bidi.png(Data(), index: 0).suggestedName == "ab.png")
     window.colorSpace = .sRGB
     func find(_ name: String) -> UInt32? { host.testIds.first { $0.value == name }?.key }
     func until(_ label: String, _ ready: () -> Bool) {
@@ -92,7 +97,9 @@ extension ExactMacAppDelegate {
     window.colorSpace = .displayP3
     let report = press("reportButton").items
     precondition(report.count == 1)
-    let picture = sharedPNG(report[0], "Today")
+    let titled = report[0] as! NSPreviewRepresentingActivityItem
+    precondition(titled.imageProvider?.canLoadObject(ofClass: NSImage.self) == true)
+    let picture = sharedPNG(titled, "Today")
     let rep = picture.representations.first as! NSBitmapImageRep
     let png = NSBitmapImageRep(data: rep.representation(using: .png, properties: [:])!)!
     precondition(png.pixelsWide == 720 && png.pixelsHigh == 2060)

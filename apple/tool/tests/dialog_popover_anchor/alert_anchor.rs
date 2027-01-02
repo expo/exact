@@ -220,14 +220,20 @@ extension SessionView {{
             "share from the route without an invoker",
         ),
         (
+            "raw-image",
+            "items.append(png(data, index: index))",
+            "items.append(image)",
+            "send a named PNG",
+        ),
+        (
             "preview",
-            "let picture = shown?.render()",
-            "let picture = shown?.anchor.view === host ? nil : shown?.render()",
+            "var picture = shown?.render()",
+            "var picture = shown?.anchor.view === host ? nil : shown?.render()",
             "the report previews the text",
         ),
     ] {
         let mut files = [dialogs_path.clone(), share.clone(), template.clone()];
-        let file = if matches!(name, "preview" | "presenter") {
+        let file = if matches!(name, "preview" | "presenter" | "raw-image") {
             &mut files[1]
         } else {
             &mut files[2]

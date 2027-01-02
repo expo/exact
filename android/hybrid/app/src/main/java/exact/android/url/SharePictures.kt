@@ -90,7 +90,7 @@ internal fun commonType(types: Set<String>): String =
     types.singleOrNull() ?: "${types.map { it.substringBefore('/') }.distinct().singleOrNull() ?: "*"}/*"
 
 /** The receiver sees this name. Only the random identifier locates the file. */
-private fun pictureName(title: String, index: Int): String {
+internal fun pictureName(title: String, index: Int): String {
     val stem = StringBuilder()
     var bytes = 0
     var offset = 0
@@ -106,8 +106,13 @@ private fun pictureName(title: String, index: Int): String {
             c < 65536 -> 3
             else -> 4
         }
-        if (bytes > 220) break
         stem.appendCodePoint(c)
+        if (bytes > 220) {
+            val clusters = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
+            clusters.setText(stem.toString())
+            stem.setLength(clusters.preceding(stem.length))
+            break
+        }
     }
     val clean = stem.toString().trim { it == '.' || it.isWhitespace() }
     val base = if (clean.endsWith(".png", true)) clean.dropLast(4).trimEnd { it == '.' || it.isWhitespace() } else clean

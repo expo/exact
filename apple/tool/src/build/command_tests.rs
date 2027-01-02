@@ -399,18 +399,27 @@ fn only_a_selection_that_names_an_action_links_its_answer() {
 
 #[test]
 fn only_an_app_file_selects_the_share_reader() {
-    for (call, files) in [
-        (r#"share(text="Words")"#, false),
-        (r##"share(files=["#card"])"##, false),
+    let mut wrong_sheet = Vec::new();
+    for (call, files, sheet) in [
+        (r#"share(text="Words")"#, false, false),
+        (r##"share(files=["#card"])"##, false, false),
+        (
+            r##"share(text="Text")
+      if page.platform == "android":
+        share(title="Card", files=["#card"])"##,
+            false,
+            false,
+        ),
         (
             r##"send outcome = share(title="Card", files=["#card"], preview="#card")"##,
             false,
+            true,
         ),
-        (r#"share(files=["app:/data/words.csv"])"#, true),
-        (r#"send outcome = share(files=[path])"#, true),
+        (r#"share(files=["app:/data/words.csv"])"#, true, true),
+        (r#"send outcome = share(files=[path])"#, true, true),
     ] {
         let plan = contract::compile(&format!(
-            r#"type Page = {{ canShareFiles: bool }}
+            r#"type Page = {{ canShareFiles: bool, platform: string }}
 component App:
   resource page = exactPage() as shape Page
   state path = "app:/data/words.csv"
@@ -440,10 +449,9 @@ component App:
             &mut String::new(),
             &mut String::new(),
         );
-        assert_eq!(
-            sources.iter().any(|p| p.ends_with("Sheet.swift")),
-            call.contains("files=")
-        );
+        if sources.iter().any(|p| p.ends_with("Sheet.swift")) != sheet {
+            wrong_sheet.push(call);
+        }
         for name in [
             "ShareCopies.swift",
             "ShareFiles.swift",
@@ -456,6 +464,10 @@ component App:
             );
         }
     }
+    assert!(
+        wrong_sheet.is_empty(),
+        "wrong Sheet.swift selection: {wrong_sheet:?}"
+    );
 }
 
 #[test]

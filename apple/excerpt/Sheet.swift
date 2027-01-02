@@ -25,7 +25,8 @@ extension ShareExcerpt {
       })
     let file = items.count == 1 ? (items.first as? NSItemProvider)?.suggestedName : nil
     let title = title.isEmpty ? file ?? "" : title
-    let metadata = preview != nil || file != nil ? shareMetadata(nil, title, preview) : nil
+    let link = items.first { $0 is URL }
+    let metadata = preview != nil || file != nil ? shareMetadata(link, title, preview) : nil
     if !title.isEmpty || metadata != nil {
       configuration.metadataProvider = {
         switch $0 {

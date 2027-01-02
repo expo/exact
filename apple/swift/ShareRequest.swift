@@ -84,8 +84,11 @@ extension AppleShareDecoder.Request {
       {
         continue
       }
-      guard name.utf8.count + scalar.utf8.count <= 220 else { break }
       name.unicodeScalars.append(scalar)
+      if name.utf8.count > 220 {
+        name.removeLast()
+        break
+      }
     }
     name = name.trimmingCharacters(in: trim)
     if name.lowercased().hasSuffix(".png") { name.removeLast(4) }
