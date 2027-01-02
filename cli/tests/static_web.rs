@@ -1204,6 +1204,133 @@ fn check_reports_its_workers_and_the_time_they_wait_for_scripts() {
     }
 }
 
+/// The workers of each build in `rows`, and what kept them from being more.
+fn limits(rows: &[serde_json::Value]) -> Vec<(u64, &str)> {
+    rows.iter()
+        .filter_map(|row| Some((row["workers"].as_u64()?, row["limited_by"].as_str()?)))
+        .collect()
+}
+
+#[test]
+fn every_web_build_takes_a_limit_for_its_threads() {
+    let site = pages_with(&[]);
+    let commands: [&[&str]; 6] = [
+        &["check"],
+        &["dev", "web", "--once"],
+        &["dev", "--release", "--once"],
+        &["build", "web"],
+        &["build", "--release", "--plan"],
+        &["--static-web", "build", ".", "--out", "dist", "--dev"],
+    ];
+    for command in commands {
+        let run = |jobs| web_progress(&site, &[command, &["--json", "--jobs", jobs]].concat());
+        // A check without a host reads the web only where the manifest names it.
+        if command != ["check"] {
+            let (result, rows) = run("1");
+            assert_eq!(result["verdict"], "pass", "{command:?}: {result:#}");
+            let limited = limits(&rows);
+            assert!(!limited.is_empty(), "{command:?}: {rows:#?}");
+            assert!(
+                limited.iter().all(|limit| *limit == (1, "jobs")),
+                "{command:?}: {limited:?}"
+            );
+        }
+        for wrong in ["0", "two"] {
+            let (refused, _) = run(wrong);
+            assert_eq!(
+                refused["findings"][0]["message"],
+                format!("`--jobs` takes an integer from 1 to 9223372036854775807, not `{wrong}`"),
+                "{command:?}"
+            );
+        }
+    }
+    for verb in ["check", "dev", "build"] {
+        let (refused, _) = web_progress(&site, &[verb, "ios", "--jobs", "2", "--json"]);
+        assert_eq!(
+            refused["findings"][0]["message"],
+            format!("Use --jobs with exact {verb} web, or omit --jobs.")
+        );
+    }
+}
+
+#[test]
+fn a_check_of_every_configured_host_limits_the_web() {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"test.progress","name":"Progress"},"host":{"web":{}}}"#;
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    let site = constant_arm_site("", "");
+    std::fs::write(app.path().join("app.contract"), site).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["check", "--jobs", "1"])
+        .env("EXACT_FRAMING_CENSUS", "progress")
+        .current_dir(app.path())
+        .output()
+        .unwrap();
+    let progress = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{progress}");
+    assert!(
+        progress.contains(r#""workers":1,"limited_by":"jobs""#),
+        "{progress}"
+    );
+}
+
+/// Ends the server also when the test fails.
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn a_dev_server_keeps_the_thread_limit_for_each_rebuild() {
+    use std::io::BufRead;
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    let site = constant_arm_site("", "");
+    write(
+        "app.json",
+        r#"{"app":{"id":"test.progress","name":"Progress"}}"#,
+    );
+    write("app.contract", &site);
+    let mut server = Command::new(env!("CARGO_BIN_EXE_exact"));
+    server
+        .args(["dev", "--no-interactive", "--port", "0", "--jobs", "1"])
+        .env("EXACT_FRAMING_CENSUS", "progress")
+        .current_dir(app.path())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    let mut server = Server(server.spawn().unwrap());
+    let (send, lines) = std::sync::mpsc::channel();
+    let output = std::io::BufReader::new(server.0.stderr.take().unwrap());
+    std::thread::spawn(move || {
+        let mut lines = output.lines().map_while(Result::ok);
+        lines.try_for_each(|line| send.send(line))
+    });
+    let build = || {
+        let mut read = String::new();
+        while !read.contains("built (") {
+            let line = lines.recv_timeout(std::time::Duration::from_secs(60));
+            read += &(line.unwrap_or_else(|e| panic!("{e} after {read}")) + "\n");
+        }
+        read
+    };
+    for text in ["Page 0", "Home", "Start"] {
+        if text != "Page 0" {
+            write("app.contract", &site.replace("Page 0", text));
+        }
+        let progress = build();
+        let workers = progress.matches(r#""limited_by":"#).count();
+        let limited = progress
+            .matches(r#""workers":1,"limited_by":"jobs""#)
+            .count();
+        assert!(workers > 0 && workers == limited, "{text}: {progress}");
+    }
+}
+
 /// Two of the pages have buttons. A release projects them again to keep early presses.
 #[test]
 fn each_build_reports_its_workers_once() {

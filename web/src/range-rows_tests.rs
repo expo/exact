@@ -344,6 +344,8 @@ fn seeded_passive_range_tracks_both_count_and_style() {
     let (head, script) = release.split_once("</head>").unwrap();
     assert!(head.contains("position:absolute;"));
     assert!(!script.contains("position:absolute;"));
+    assert!(script.contains("$prior?.key??"));
+    assert!(!script.contains("[...kept('range:"));
     for other in [
         source.replace("key=i", "key=i % 2"),
         format!("{}:\n            text \"Child\"\n", source.trim_end()),
@@ -370,6 +372,7 @@ function check(count, tick) {
 }
 check(2, 0);
 const writes = [];
+for (const child of field.children) child.style.getPropertyPriority = () => '';
 Object.defineProperties(first.style, {
   left: {set(px) {
     writes.push(px);
@@ -379,8 +382,16 @@ Object.defineProperties(first.style, {
   length: {value: 1, writable: true},
 });
 const [move, resize] = buttons(root);
+let listener = null, resets = 0;
+Object.defineProperty(first, 'onclick', {
+  get() { return listener; },
+  set(value) { listener = value; resets++; },
+});
 const look = first.getAttribute('class');
 first.setAttribute('class', 'stale');
+const key = first.getAttribute('data-k');
+first.setAttribute('data-k', 'stale');
+assert.ok(!first._door);
 let walks = 0;
 Object.defineProperty(first, 'firstElementChild', {get() {
   walks++;
@@ -389,26 +400,32 @@ Object.defineProperty(first, 'firstElementChild', {get() {
 move.onclick(ev());
 check(2, 1);
 assert.equal(first.getAttribute('class'), look);
+assert.equal(first.getAttribute('data-k'), key);
 assert.equal(walks, 0);
 assert.deepEqual(writes, ['1px']);
+assert.equal(resets, 0);
+listener = () => { throw Error('stale listener'); };
+move.onclick(ev());
+check(2, 2);
+assert.equal(listener, null);
 const extra = document.createElement('span');
 first.insertBefore(extra, null);
 first.style.length = 2;
 first.setAttribute('style', 'color:red;left:33px;');
 move.onclick(ev());
-check(2, 2);
+check(2, 3);
 assert.equal(first.children.length, 0);
 assert.doesNotMatch(first.getAttribute('style'), /color/);
 resize.onclick(ev());
-check(3, 2);
+check(3, 3);
 resize.onclick(ev());
-check(2, 2);
+check(2, 3);
 "#,
     );
 
     let both = source.replace(
         "left=(i * 10 + tick)",
-        "left=(i * 10 + tick / 10000000) translate=`${i - tick}px ${tick}px`",
+        "top=(count + i) left=(i * 10 + tick / 10000000) translate=`${i - tick}px ${tick % 3}px`",
     );
     let page = crate::expr_tests::build(&both).unwrap();
     component_dom::run(
@@ -417,11 +434,31 @@ check(2, 2);
 const assert = require('node:assert/strict');
 const rows = root.firstElementChild.children[2];
 const style = rows.firstElementChild.style;
-Object.assign(style, {length: 2, translate: ''});
+let top = '2px', priority = '', writes = 0;
+Object.assign(style, {length: 3, translate: '', getPropertyPriority: () => priority});
+Object.defineProperty(style, 'top', {
+  get() { return top; },
+  set(px) { top = px; priority = ''; writes++; },
+});
 buttons(root)[0].onclick(ev());
 // The number's exponent must survive the property write.
 assert.equal(style.left, '1e-7px');
 assert.equal(style.translate, '-1px 1px');
+assert.equal(writes, 0);
+priority = 'important';
+buttons(root)[0].onclick(ev());
+assert.equal(priority, '');
+top = '99px';
+buttons(root)[0].onclick(ev());
+assert.equal(top, '2px');
+assert.equal(writes, 2);
+assert.equal(style.translate, '-3px 0px');
+Object.defineProperty(style, 'translate', {
+  get() { return '-3px'; },
+  set() { throw Error('rewrote a normalized translation'); },
+});
+buttons(root)[1].onclick(ev());
+assert.equal(top, '3px');
 "#,
     );
 }

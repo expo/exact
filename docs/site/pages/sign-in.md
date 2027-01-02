@@ -526,7 +526,7 @@ If the token is missing, unavailable or not usable in a header, nothing is sent 
 
 To catch accidental echoes from the server, the host rejects replies, including errors, that repeat the token in a header, the raw body or a decoded JSON string.
 
-Use a fixed HTTPS origin and a non-streaming source. The carrier refuses redirects. Requests with these headers bypass the HTTP response cache. Ship a new Mac executable to add a secret name or change its permitted origin. Local iOS collections have no HTTP carrier.
+Use a fixed HTTPS origin and a non-streaming source. The carrier refuses redirects. Requests with these headers bypass the HTTP response cache. Ship a new Mac executable to add a secret name or change its permitted origin. On iOS, an app with a local collection cannot send these headers.
 
 With an account partition and a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
 
@@ -563,7 +563,8 @@ source addNote(text: string) -> Note:
 - At most four reads are sent at once. Writes go one at a time, in the order in which the app sends them: the next one leaves when the app has the answer to the one before, also if that needed a new token. When the person signs out, a request that still waits is not sent, and the answer to one that has left does not reach the next account. The server can still have applied it.
 - Closing the window waits for a write that has left, until its timeout. If the connection of a write with the token fails, `failure(…)` says that the server may have the request. The app shows no notice about it at the next launch, as an app without an account does.
 - The window does not check whose data an answer holds. If your service returns the account's identifier with a profile, show the profile only while `profile.subject == account.subject`, where `account` holds [`exactAccount()`](#read-the-account).
-- The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with the token, show images and icons from its package, open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), and play transitions and animations. It cannot use an `iframe`, `readImage` or a gesture, nor a transition beside native packages or compiled code such as `app.rs`.
+- The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with the token, show images and icons from its package, open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), and play transitions and animations or use `visibility`. It cannot use an `iframe`, `readImage` or a gesture.
+- Beside `copyText` or native packages, the app can show no pictures from the network, with or without the token.
 
 ### Sign in to two APIs on Apple hosts
 

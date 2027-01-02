@@ -129,6 +129,54 @@ fn a_held_patch_claims_only_the_children_its_parent_lists() {
 }
 
 #[test]
+fn first_reply_mounts_passive_children_without_reading_attributes_or_binding_presses() {
+    let mut hooks = crate::control_emission::RowHooks::plain();
+    hooks.holds_leaving = true;
+    let dom = hooks
+        .runtime("", "node.onclick=row.press?node._door:null;", "")
+        .unwrap();
+    let mut dom = crate::bindings::dom(&dom, false, "", false, hooks.placement()).unwrap();
+    let held = super::Held {
+        reply_rows: true,
+        ..Default::default()
+    };
+    super::wire(&mut dom, &hooks, false, false, held).unwrap();
+    crate::tests::run_js(&format!(
+        r#"
+        let presses=0;
+        const document={{createElement:()=>({{
+          dataset:{{}},children:[],
+          get firstChild(){{if(!this.child)throw Error('read fresh text');return this.child}},
+          set textContent(data){{this.child={{data}}}},
+          getAttribute(){{throw Error('read a fresh attribute')}},
+          setAttribute(name,value){{this[name]=value}},
+          insertBefore(n){{this.children.push(n);this.firstElementChild=this.children[0]}}
+        }})}};
+        const r=document.createElement();
+        r.contains=()=>true;
+        {dom}
+        const row={{key:'a',tag:'button',attrs:{{}},children:[
+          {{key:'b',tag:'div',attrs:{{title:'caption'}},text:'text'}}
+        ]}};
+        patch(r,[row]);
+        const button=r.firstElementChild,label=button.firstElementChild;
+        if(label._door||button._door||label.title!=='caption'||label.firstChild.data!=='text')throw Error('first reply');
+        label.getAttribute=name=>label[name];
+        const text=label.firstChild;
+        const active={{...row,press:()=>presses++,children:[{{...row.children[0],text:'next'}}]}};
+        patch(r,[active]);
+        button.onclick({{}});
+        patch(r,[row]);
+        if(button.onclick||button._door({{}})!=='Dropped')throw Error('stale press');
+        patch(r,[active]);
+        button.onclick({{}});
+        if(text!==label.firstChild||text.data!=='next')throw Error('lost text');
+        if(presses!==2||button!==r.firstElementChild||label!==button.firstElementChild)throw Error('lost key or press');
+    "#
+    ));
+}
+
+#[test]
 fn only_a_departure_needs_the_parent_getter() {
     crate::tests::run_js(&format!(
         r#"let gone, Node;
