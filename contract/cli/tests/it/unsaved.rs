@@ -8,7 +8,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-fn run(dir: &Folder, args: &[&str], stdin: Option<&str>) -> Output {
+pub(super) fn run(dir: &Folder, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_contract"))
         .args(args)
         .current_dir(&dir)
