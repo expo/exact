@@ -10,12 +10,16 @@ pub struct LineLook {
     /// The colours of the lines that the font places, in RGBA order: the underline, and the line
     /// through the text.
     pub inks: [Option<u32>; 2],
-    /// The underlines that the host places. Each covers those before it.
-    pub underlines: Box<[Underline]>,
+    /// The lines that the host places, in the order that it draws them: each covers those before it,
+    /// and the strikes come last.
+    pub placed: Box<[Placed]>,
 }
 
+/// A line that the host places.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Underline {
+pub struct Placed {
+    /// Through the letters and not under them.
+    pub through: bool,
     /// Without one, the line has the colour of its letters.
     pub ink: Option<u32>,
     /// From the baseline to the top of the line, in layout pixels. Without one, the font decides.
@@ -32,17 +36,34 @@ pub struct Around {
 }
 
 impl LineLook {
-    /// Give the host the underline that the font places. Where a host places one in a part of a
-    /// text, it places them all, so that a line has one edge from end to end.
-    pub fn take_underline(&mut self, lines: &mut u8) {
-        *lines &= !1;
-        let line = Underline {
-            ink: self.inks[0].take(),
-            offset: None,
-            around: None,
-        };
-        self.underlines = [line].into();
+    /// Give the host the lines that the font places. Where a host places one in a part of a text, it
+    /// places them all, so that a line has one edge from end to end. `around` is the box that draws
+    /// the lines of the run, unless the run itself does.
+    pub fn take(&mut self, lines: &mut u8, around: Option<Around>) {
+        let mut placed = std::mem::take(&mut self.placed).into_vec();
+        for line in &mut placed {
+            line.around = line.around.or(around);
+        }
+        for (i, ink) in self.inks.iter_mut().enumerate() {
+            if *lines >> i & 1 != 0 {
+                placed.push(Placed {
+                    through: i == 1,
+                    ink: ink.take(),
+                    offset: None,
+                    around,
+                });
+            }
+        }
+        *lines &= !3;
+        placed.sort_by_key(|line| line.through);
+        self.placed = placed.into();
     }
+}
+
+/// What of a font gives a line its place and its thickness.
+pub fn line_font(face: ParagraphFacts) -> (f32, u16, u16) {
+    let weight = if face.weight == 0 { 400 } else { face.weight };
+    (face.size, face.family, weight)
 }
 
 /// A text whose runs can have lines.
@@ -102,13 +123,15 @@ impl Lined<'_> {
         (palette, ink)
     }
 
-    /// The underlines of the run `id`, from its own to the outermost.
-    fn underlines(&self, id: u32, palette: Palette, alpha: u32) -> Vec<Underline> {
+    /// The underlines of the run `id`, or the strikes through it, from its own to the outermost.
+    fn lines(&self, id: u32, through: bool, palette: Palette, alpha: u32) -> Vec<Placed> {
+        let kind = u32::from(through);
+        // Its box draws this line over the same one of a box around it, or apart from it.
+        let (again, apart) = (8 << (2 * kind), 16 << (2 * kind));
         let parent = |id| {
             let lined = |&id: &u32| {
-                self.companion
-                    .node(id)
-                    .is_some_and(|m| m.text_decoration_line & 1 != 0)
+                let meta = self.companion.node(id);
+                meta.is_some_and(|m| m.text_decoration_line >> kind & 1 != 0)
             };
             self.scene.parent(id).filter(lined)
         };
@@ -116,10 +139,9 @@ impl Lined<'_> {
         let mut next = Some(id);
         let mut inside = true;
         while let Some(shown) = next {
-            // A row says that its box draws a line over another one, or apart from it. Without that,
-            // the line is the one of the parent, if that has any.
+            // Without a start of its own, the line is the one of the parent, if that has any.
             let mut owner = shown;
-            while self.row(owner).lines & (8 | 16) == 0 {
+            while self.row(owner).lines & (again | apart) == 0 {
                 let Some(above) = parent(owner) else { break };
                 inside &= owner != self.node;
                 owner = above;
@@ -138,16 +160,21 @@ impl Lined<'_> {
                     .unwrap_or_default(),
             });
             // High contrast draws each line in the colour of its letters.
-            let own = row.lines & 1 != 0 && palette.contrast().is_none();
-            found.push(Underline {
-                ink: own.then(|| palette.pick([row.underline_light, row.underline_dark])),
-                offset: (row.lines & 4 != 0).then_some(row.underline_offset),
+            let own = row.lines >> kind & 1 != 0 && palette.contrast().is_none();
+            let pair = match through {
+                true => [row.through_light, row.through_dark],
+                false => [row.underline_light, row.underline_dark],
+            };
+            found.push(Placed {
+                through,
+                ink: own.then(|| palette.pick(pair)),
+                offset: (!through && row.lines & 4 != 0).then_some(row.underline_offset),
                 around,
             });
             inside &= owner != self.node;
-            next = parent(owner).filter(|_| self.row(owner).lines & 8 != 0);
+            next = parent(owner).filter(|_| self.row(owner).lines & again != 0);
         }
-        let letters = |line: &Underline| line.around.and_then(|around| around.letters);
+        let letters = |line: &Placed| line.around.and_then(|around| around.letters);
         found.retain(|line| line.ink.or(letters(line)).is_none_or(|ink| ink & 255 != 0));
         found
     }
@@ -161,48 +188,50 @@ impl Lined<'_> {
         ink: Option<u32>,
         alpha: u32,
     ) -> (u8, Option<LineLook>) {
-        let mut lines = (self.companion.node(id)).map_or(0, |m| m.text_decoration_line);
+        let all = (self.companion.node(id)).map_or(0, |m| m.text_decoration_line);
+        if all == 0 {
+            return (all, None);
+        }
+        let mut lines = all;
         let mut look = LineLook::default();
-        if lines == 0 {
-            return (lines, None);
-        }
-        let row = self.row(id);
-        if lines & 2 != 0 && row.lines & 2 != 0 && palette.contrast().is_none() {
-            let ink = palette.pick([row.through_light, row.through_dark]);
-            look.inks[1] = Some(ink);
-            lines &= !(u8::from(ink & 255 == 0) << 1);
-        }
-        if lines & 1 != 0 {
-            let size = self.face(id).map_or(0., |face| face.size);
-            let opacity = |ink: Option<u32>| ink.unwrap_or(255) & 255;
-            let drawn = |line: &Underline| {
-                let letters = line.around.map_or(ink, |around| around.letters);
-                let alpha = opacity(letters);
-                let ink = line.ink.map_or(letters, |ink| Some(ink & !255 | alpha));
-                let size = line.around.map_or(size, |around| around.face.size);
-                (ink, line.offset, size)
-            };
-            let mut found = self.underlines(id, palette, alpha);
+        let own = line_font(self.face(id).unwrap_or_default());
+        let opacity = |ink: Option<u32>| ink.unwrap_or(255) & 255;
+        let drawn = |line: &Placed| {
+            let letters = line.around.map_or(ink, |around| around.letters);
+            let alpha = opacity(letters);
+            let ink = line.ink.map_or(letters, |ink| Some(ink & !255 | alpha));
+            (
+                ink,
+                line.offset,
+                line.around.map_or(own, |a| line_font(a.face)),
+            )
+        };
+        let mut placed = Vec::new();
+        for i in (0..2).filter(|i| all >> i & 1 != 0) {
+            let mut found = self.lines(id, i == 1, palette, alpha);
             // An equal line is under the inner one.
             found.dedup_by(|outer, inner| drawn(outer) == drawn(inner));
             match &found[..] {
-                [] => lines &= !1,
                 // The font places it.
                 [line]
-                    if drawn(line).1.is_none()
-                        && drawn(line).2 == size
+                    if line.offset.is_none()
+                        && drawn(line).2 == own
                         // Its line is as opaque as the letters of the run.
                         && (line.ink.is_some() || opacity(drawn(line).0) == opacity(ink)) =>
                 {
-                    look.inks[0] = line.ink.or(drawn(line).0.filter(|own| Some(*own) != ink));
+                    look.inks[i] = line.ink.or(drawn(line).0.filter(|own| Some(*own) != ink));
                 }
                 _ => {
-                    lines &= !1;
-                    found.reverse();
-                    look.underlines = found.into();
+                    lines &= !(1 << i);
+                    placed.extend(found.into_iter().rev());
                 }
             }
         }
-        (lines, (look != LineLook::default()).then_some(look))
+        if !placed.is_empty() {
+            look.placed = placed.into();
+            look.take(&mut lines, None);
+        }
+        let changed = lines != all || look != LineLook::default();
+        (lines, changed.then_some(look))
     }
 }

@@ -52,10 +52,10 @@ fn meshes() -> Meshes {
 }
 
 /// Laws at 8,000 and 64,000 changed looks, stated before the run: each changed
-/// record is one record write of its 20 bytes; no record is removed; at most two
-/// steps a record find it; no use of its payload is counted again; and the look
-/// store takes two steps a look, the judge's probe in `present` and the renderer's
-/// at the slot its change names.
+/// record is written once, in 20 bytes. With one model and one part, one step
+/// finds the record. No record is removed and no payload use is counted again.
+/// The look store takes two steps per look, the judge's probe in `present` and
+/// the renderer's at the slot its change names.
 fn cost(fault: Option<RenderFault>) -> Check {
     for n in [8_000u32, 64_000] {
         let mut sim = Sim::new::<Blink>(n, 1, Identity::default()).unwrap();
@@ -85,7 +85,7 @@ fn cost(fault: Option<RenderFault>) -> Check {
              changed looks"
         );
         ensure!(
-            steps <= 2 * n,
+            steps <= n,
             "N={n}: {steps} record key steps for {n} records"
         );
         ensure!(uses == 0, "N={n}: {uses} uses recounted");

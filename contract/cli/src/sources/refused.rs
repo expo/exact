@@ -62,7 +62,7 @@ impl Refused {
 /// the component a member belongs to. An action passed down as an `action`
 /// prop is checked where the child calls it, so what says the name is no
 /// action is not held to the component.
-fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
+pub(crate) fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
     let passed = matches!(
         e.id.as_str(),
         "syntax-call-target"

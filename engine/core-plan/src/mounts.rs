@@ -4,6 +4,7 @@ use crate::vocab::NodeType;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{boxed::Box, vec, vec::Vec};
 use core::cell::{Cell, LazyCell, OnceCell, RefCell};
+use exact_core::keyed::tree::COMPONENT_CALLS;
 use exact_plan::{
     ArmsId, ComponentDefsId, ComponentSlotsRow, ComponentUsesRow, NodesId, NodesRow, Plan,
 };
@@ -186,9 +187,11 @@ impl<'p, const SELECT: u32> Mounts<'p, SELECT> {
     }
 
     // Checking the mask only at construction leaves the parent walk in
-    // products that hide text without mounting components.
+    // products that hide text without mounting components. A reader for every plan has the
+    // whole mask, and the product's plan can still have no call.
     fn selected_cache(&self) -> Option<&'p ComponentCache<'p>> {
-        self.components.filter(|_| SELECT & crate::COMPONENTS != 0)
+        let linked = COMPONENT_CALLS && SELECT & crate::COMPONENTS != 0;
+        self.components.filter(|_| linked)
     }
 
     pub(super) fn independent(&self, n: &NodesRow) -> bool {

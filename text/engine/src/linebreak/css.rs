@@ -290,6 +290,38 @@ async fn restore_breaks(
                 }
             }
         }
+        // The paragraph's last spaces are removed, and a place before them ends it too.
+        if both && b.kind == BreakKind::End && both_sides.is_none() {
+            let mut word = at;
+            while word > 0
+                && visible.cells[word - 1].ch() == ' '
+                && crate::whitespace::collapses(styles[visible.style(word - 1)].white_space)
+            {
+                charge!(work);
+                word -= 1;
+            }
+            if 0 < word && word < at {
+                let byte = original[word - 1] + visible.cells[word - 1].ch().len_utf8();
+                let config = CssLineBreakConfig::at(visible, word - 1, styles);
+                let place = flow
+                    .cells
+                    .get(flow.index(byte))
+                    .is_some_and(|c| c.is_place());
+                // `line-break: anywhere` already breaks before the spaces.
+                let earlier = restored.breaks.last().is_some_and(|last| last.byte >= byte);
+                if place
+                    && !earlier
+                    && !visible.cells[word - 1].is_forced_break()
+                    && wraps(config.white_space)
+                {
+                    both_sides = Some(CssBreak {
+                        byte,
+                        kind: BreakKind::Soft,
+                        ..b
+                    });
+                }
+            }
+        }
         // A closing edge can split a group between two emergency breaks.
         let inner = before_last.filter(|split| split.byte < b.byte);
         for mut next in [both_sides, inner, Some(b)].into_iter().flatten() {
@@ -497,7 +529,7 @@ async fn breaks_in_flow(
             WhiteSpace::BreakSpaces
                 if previous.is_atomic() && place.is_none() && wraps(left.white_space) =>
             {
-                return Some(BreakKind::Soft)
+                return Some(BreakKind::Soft);
             }
             WhiteSpace::BreakSpaces if !prior_space => {
                 return right.emergency().then_some(BreakKind::Emergency);
@@ -668,12 +700,22 @@ async fn tailored_from(
     };
     let can_skip = |c: CssLineBreakConfig| c.keeps_words() && !c.emergency();
     let bytes = text.as_bytes();
-    if matches!(clusters, grapheme::GraphemeBounds::EveryByte(n) if *n == bytes.len())
-        && is_plain_ascii_tokens(bytes, work).await
-    {
+    // The implicit boundaries before the first explicit one are ASCII. Keep
+    // four plain tokens for the stream so the last direct decision sees all
+    // three lookahead tokens before any LB9 suffix can change them.
+    let (plain, reserve) = match clusters {
+        grapheme::GraphemeBounds::EveryByte(n) => (*n, 0),
+        grapheme::GraphemeBounds::Explicit(rest) => (rest[0], 4),
+    };
+    let prefix = if is_plain_ascii_tokens(&bytes[..plain], work).await {
+        plain.saturating_sub(reserve)
+    } else {
+        0
+    };
+    if prefix > 0 {
         let mut byte = 1usize;
-        while byte <= bytes.len() {
-            let chunk_end = (byte + 255).min(bytes.len());
+        while byte <= prefix {
+            let chunk_end = (byte + 255).min(prefix);
             charge_chunk!(work, chunk_end - byte + 1);
             while byte <= chunk_end {
                 if let Some(emergency) = in_words {
@@ -722,22 +764,30 @@ async fn tailored_from(
                 byte += 1;
             }
         }
+    }
+    if prefix == bytes.len() {
         return;
     }
-    let mut stream = TokenStream::new(text, |i| {
-        matches!(at(i).line_break, LineBreak::Strict | LineBreak::Normal)
+    let mut stream = TokenStream::new(&text[prefix..], |i| {
+        matches!(
+            at(prefix + i).line_break,
+            LineBreak::Strict | LineBreak::Normal
+        )
     });
     stream.fill(work).await;
-    for byte in clusters.iter().skip(1) {
+    for byte in clusters.iter().skip(prefix + 1) {
         charge!(work);
-        while stream.get(0).is_some_and(|p| p.0 < byte) {
+        while stream.get(0).is_some_and(|p| p.0 + prefix < byte) {
             charge!(work);
             state.push(stream.pop().1);
             stream.fill(work).await;
         }
         let before = text[..byte].chars().next_back().unwrap();
         let next = [
-            stream.get(0).filter(|&(pos, _)| pos == byte).map(|p| p.1),
+            stream
+                .get(0)
+                .filter(|&(pos, _)| pos + prefix == byte)
+                .map(|p| p.1),
             stream.get(1).map(|p| p.1),
             stream.get(2).map(|p| p.1),
         ];

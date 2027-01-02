@@ -74,6 +74,7 @@ impl Selection {
 pub fn selected(plan: &str) -> Selection {
     println!("cargo:rustc-check-cfg=cfg(exact_ibex_raw_only)");
     let selection = readers(plan);
+    marked("exact_reset_inputs", code_links::RESET_INPUTS);
     println!("cargo:rustc-check-cfg=cfg(exact_fenced_sends)");
     if selection.fenced_sends && std::env::var_os("CARGO_CFG_EXACT_CORE_NO_STD").is_none() {
         println!("cargo:rustc-cfg=exact_fenced_sends");
@@ -242,6 +243,7 @@ fn readers(plan: &str) -> Selection {
             action_calls: general,
             bottom_bar: general,
             fenced_sends: general,
+            reset_inputs: general,
             inline_flex: general,
             dials: general,
         };

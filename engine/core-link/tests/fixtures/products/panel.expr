@@ -84,6 +84,7 @@ exact_core_plan::Links {
         Err("unlinked Contract body; regenerate the evaluator links".into())
     } },
     opcodes: |_| true,
+// computed values
 // out-of-flow layout
 // tab stack reads
 // keyed leaf refresh

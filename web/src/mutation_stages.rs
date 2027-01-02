@@ -202,6 +202,7 @@ pub(super) fn host_session(
     if plan.facts.test_hooks {
         js.push_str(&crate::test_hooks::runtime(plan, reached)?);
     }
+    js.push_str(&crate::live_page::runtime(plan, census, reached)?);
     let inline = js.len();
     host::push_host_style_schema(plan, js);
     js.push_str(&if routed {

@@ -326,8 +326,9 @@ fn only_a_sign_out_of_the_app_lets_its_text_outlive_the_login() {
     let wake = Arc::new(move || {
         let _ = woken.send(());
     });
-    let mut door = AccountDoor::open(fixture.config, &store, opener, wake).unwrap();
-    let mut inside = |door: &mut AccountDoor<_>| {
+    let door = AccountDoor::open(fixture.config, &store, opener, wake).unwrap();
+    let mut door = Alone::new(door);
+    let mut inside = |door: &mut Alone<_>| {
         while door.phase() != Phase::Inside {
             let steps = door.take_outbound().sign_in;
             let waits = steps.is_empty();
@@ -371,7 +372,7 @@ fn only_a_sign_out_of_the_app_lets_its_text_outlive_the_login() {
 }
 
 /// Presses the button `id`. Returns the tickets of the calls that the press made.
-fn ask(door: &mut AccountDoor<OAuthMemoryStore>, id: &str) -> std::ops::Range<Ticket> {
+fn ask(door: &mut Alone<OAuthMemoryStore>, id: &str) -> std::ops::Range<Ticket> {
     let engine = door.engine().unwrap();
     let from = engine.engine().next_ticket();
     let test_id = id.into();
@@ -400,10 +401,11 @@ fn the_door_withholds_a_read_that_no_press_made_and_a_cancelled_call() {
         #[cfg(feature = "event-streams")]
         String::new(),
     );
-    let mut door = AccountDoor::open(fixture.config, &store, opener, Arc::new(|| {})).unwrap();
+    let door = AccountDoor::open(fixture.config, &store, opener, Arc::new(|| {})).unwrap();
+    let mut door = Alone::new(door);
     let (input, _events) = mpsc::channel();
     let mut linked = linked::Linked::new(answers.services.unwrap(), input);
-    let mut release = |door: &mut AccountDoor<_>, copied: Option<std::ops::Range<Ticket>>| {
+    let mut release = |door: &mut Alone<_>, copied: Option<std::ops::Range<Ticket>>| {
         if let Some(copied) = copied {
             linked.press(door, copied);
         }

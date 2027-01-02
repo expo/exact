@@ -382,7 +382,7 @@ const BOXED: u32 = 1 << 8;
 
 impl LineOutput {
     /// `placeholders` says the line holds nothing but positioned boxes'
-    /// places: like a line of only empty inline boxes, it is a phantom line
+    /// places and removed spaces: like a line of only empty inline boxes, it is a phantom line
     /// (CSS 2 §9.4.2), zero-height and not in the flow.
     pub fn new(
         f: &mut MeasuredBlockFrame,

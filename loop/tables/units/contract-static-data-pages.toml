@@ -40,6 +40,7 @@ paths = [
   "contract/cli/src/vnext.rs",
   "contract/cli/tests/it/static_data_pages.rs",
   "data/storage.d.ts",
+  "engine/core-plan/tests/fixtures/scheme-store.contract",
   "forma/tests/fmt/bluesky-clone.forma",
   "forma/tests/import/shadcn-neutral.css",
   "host/trials/watchos/Counter.contract",

@@ -184,6 +184,7 @@ fn parallel_measure_matches_sequential() {
             .iter()
             .map(|(rev, bytes)| (rev.clone(), bytes.as_slice()))
             .collect(),
+        &Default::default(),
     )
     .unwrap();
     assert_eq!(

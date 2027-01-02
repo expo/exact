@@ -289,6 +289,41 @@ test('picked, pasted and dropped files wait for the app and reach only a mounted
   });
 }, 30000);
 
+test('choices reach the action in order when the app answers a later one first', async () => {
+  await withWebModule('Order', `export const implementation = () => ({
+    pickFiles: files => new Promise((resolve, reject) => {
+      (window.answers ??= []).push(refusal => refusal ? reject(Error(refusal))
+        : resolve(files.map(f => ({ path: f.name, name: f.name, type: f.type, size: f.size }))));
+    }),
+  });`, `component App:
+  state log = ""
+  action picked(files: Picked[]):
+    log = log + files.map(f => f.name).join(",") + ";"
+  view:
+    column:
+      text log testId="log"
+      input type="file" change=picked aria-label="Files"
+`, async page => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    for (const [i, name] of ['large', 'broken', 'small'].entries()) {
+      await page.getByLabel('Files').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('x') });
+      await page.waitForFunction(count => window.answers?.length === count, i + 1);
+    }
+    const answer = (i, refusal) => page.evaluate(async ([i, refusal]) => {
+      window.answers[i](refusal);
+      await new Promise(resolve => setTimeout(resolve));
+    }, [i, refusal]);
+    await answer(2);
+    await answer(1, 'no room');
+    expect(await page.getByTestId('log').textContent()).toBe('');
+    await answer(0);
+    expect(await page.getByTestId('log').textContent()).toBe('large;small;');
+    expect(errors).toEqual(['no room']);
+    expect(await page.getByLabel('Files').evaluate(n => !!n._picks)).toBe(false);
+  });
+}, 30000);
+
 // Keeps the path in the folder, as an app's own module does.
 const folderModule = `export const implementation = () => ({
   pickFiles: files => Array.from(files, f => ({

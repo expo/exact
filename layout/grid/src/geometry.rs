@@ -795,7 +795,9 @@ impl GridFrame {
             fallback,
             calc,
         )?;
-        let inner = (width - geom.edges[0]).max(LayoutUnit::ZERO);
+        let edges = geom.edges[0];
+        let least = style.least_border_size(0, geom.box_edges[0].max(edges));
+        let inner = width.max(least) - edges;
         geom.basis[0] = Some(inner);
         geom.limits[0] = [inner; 2];
         if style.display != Display::Table {

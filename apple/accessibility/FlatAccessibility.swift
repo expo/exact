@@ -70,7 +70,7 @@ extension SessionView {
       applyControlHint(element, node, snapshot)
       return element
     }
-    let spoken = withTaskBoxes(inlineSearchList(self, content))
+    let spoken = withTaskBoxes(listSearchList(self, inlineSearchList(self, content)))
     if !markers.isEmpty { return spoken + markers }
     return spoken
   }
@@ -81,6 +81,7 @@ private func rowAccessElement<T: UIView, N>(_: T, _: N, _ parent: UIView) -> UIA
 {
   UIAccessibilityElement(accessibilityContainer: parent)
 }
+private func listSearchList(_: some UIView, _ content: [Any]) -> [Any] { content }
 private func inlineSearchList(_: some UIView, _ content: [Any]) -> [Any] { content }
 private func hasButtonCaptions<T>(_: T) -> Bool { false }
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
