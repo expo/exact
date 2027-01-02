@@ -1425,11 +1425,20 @@ fn seeded_push_buttons_need_a_push_a_kept_login_and_a_phone() {
 
 #[test]
 fn development_shell_reuses_lowering_warnings_with_their_sites() {
+    check_web_warnings(true);
+    check_web_warnings(false);
+}
+
+fn check_web_warnings(shell: bool) {
     let tmp = Folder::new();
     let path = tmp.join("app.contract");
     fs::write(
         tmp.join("app.json"),
-        r#"{"app":{"id":"test.shell","name":"Shell"},"web_routes":{"client_shell":true}}"#,
+        serde_json::json!({
+            "app": {"id":"test.shell","name":"Shell"},
+            "web_routes": {"client_shell":shell}
+        })
+        .to_string(),
     )
     .unwrap();
     let source = r#"routes nav:

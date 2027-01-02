@@ -4,6 +4,7 @@
 //! shape of the result ([`LoweredPlan`]).
 
 use super::*;
+use crate::cache::{web_budget, web_bytes, PlanSites};
 use crate::cx::CompileCx;
 use contract_lower::{ComponentTier, DeclaredView, LowerOptions, LoweredPlan};
 use contract_syntax::{progress, ModuleKind, Span};
@@ -543,7 +544,7 @@ pub(crate) fn compile_file_lowered<'a>(
         let lines = crate::store_lines::StoreLines::of(file);
         all.iter_mut().for_each(|e| lines.add_to(e));
     }
-    result
+    result.map(|(plan, sites)| (plan, sites.map(PlanSites::into_sites)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -559,7 +560,7 @@ fn compile_file_lowered_with_holes<'a>(
     targets: (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
     mut costs: Option<&mut costs::Report>,
-) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
+) -> Result<(LoweredPlan, Option<PlanSites>), Vec<CompileError>> {
     contract_lower::FramingCensus::report_slot_expansion(file);
     // Each later try starts from what the build held before the first.
     let again = contract_syntax::inline::inlines_shared_calls(file) || has_keyed_call(file);
@@ -681,7 +682,7 @@ fn compile_file_as_shared<'a>(
     (host, web_target): (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
     costs: Option<&mut costs::Report>,
-) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
+) -> Result<(LoweredPlan, Option<PlanSites>), Vec<CompileError>> {
     // Every arm of the whole program is checked, those for the web too.
     let web_target = web_target || cx.selected.is_some();
     let mapped = capture.is_mapped();
@@ -704,9 +705,8 @@ fn compile_file_as_shared<'a>(
     contract_analyze::check_routes_root(file, true).map_err(CompileError::from)?;
     let web_mounted_references =
         host == Some("web") && manifest.is_some_and(|m| m["web_mounted_references"] == true);
-    let spaced_views = cx.spaced_views
-        && host == Some("web")
-        && manifest.is_some_and(|m| m["web_routes"]["client_shell"] == true);
+    let web_dev = cx.spaced_views && host == Some("web");
+    let spaced_views = web_dev && manifest.is_some_and(|m| m["web_routes"]["client_shell"] == true);
     let held = strings.clone();
     let verification = capture == CaptureSites::Verification;
     // Only ordinary plans can skip lowering. Other calls collect additional outputs
@@ -718,7 +718,7 @@ fn compile_file_as_shared<'a>(
         && holes_out.is_none()
         && !port
         && (warned.is_none()
-            || spaced_views && capture == CaptureSites::Publication { omissions: true })
+            || web_dev && capture == CaptureSites::Publication { omissions: true })
         && cx.retention.is_none())
     .then(|| crate::cache::LoweredKey {
         strings: held.clone(),
@@ -734,27 +734,38 @@ fn compile_file_as_shared<'a>(
         warnings: warned.is_some(),
         declared_views: declared_views.clone(),
     });
-    if let Some(key) = &cache_key {
-        if let Some(last) = cx
-            .cache
-            .as_deref_mut()
-            .and_then(|c| c.reuse_lowered(authored, key))
-        {
-            if let Some(warned) = warned {
-                if progress::asked() {
-                    progress::write(&format!(
-                        r#""boundary":"web_lower","reused_plan":1,"warnings":{}"#,
-                        last.warnings.len()
-                    ));
+    let mut miss = "empty";
+    if let (Some(key), Some(cache)) = (&cache_key, cx.cache.as_deref_mut()) {
+        let budget = if key.warnings {
+            web_budget(exact_diag::memory::available())
+        } else {
+            usize::MAX
+        };
+        match cache.reuse_lowered(authored, key, budget) {
+            Ok(last) => {
+                if let Some(warned) = warned {
+                    if progress::asked() {
+                        progress::write(&format!(
+                            r#""boundary":"web_lower","reused_plan":1,"warnings":{},"estimated_bytes":{}"#,
+                            last.warnings.len(),
+                            last.bytes
+                        ));
+                    }
+                    warned.extend_from_slice(&last.warnings);
                 }
-                warned.extend_from_slice(&last.warnings);
+                if let Some(paths) = &mut cx.observed_paths {
+                    paths.extend(last.icon_paths.iter().cloned());
+                }
+                return Ok((LoweredPlan::Ordinary(last.plan.clone()), last.sites.clone()));
             }
-            let (plan, sites) = (last.plan.clone(), last.sites.clone());
-            if let Some(paths) = &mut cx.observed_paths {
-                paths.extend(last.icon_paths.iter().cloned());
-            }
-            return Ok((LoweredPlan::Ordinary(plan), sites));
+            Err(reason) => miss = reason,
         }
+        if key.warnings {
+            cache.lowered = None;
+        }
+    }
+    if web_dev && warned.is_some() && cache_key.is_none() && progress::asked() {
+        progress::write(r#""boundary":"web_lower","reused_plan":0,"reason":"ineligible""#);
     }
     // The design server can reuse checked types while rebuilding the plan.
     let reused = if verification {
@@ -865,6 +876,10 @@ fn compile_file_as_shared<'a>(
     };
     let mut captured = contract_lower::LowerCapture::default();
     let shared = checked.expanded.shared_calls().clone();
+    let before_lower = cache_key
+        .as_ref()
+        .filter(|key| key.warnings)
+        .and_then(|_| exact_diag::memory::bytes());
     let result = match analysis {
         Ok(_) => {
             let schedules = contract_lower::declared_schedules(file);
@@ -1000,12 +1015,28 @@ fn compile_file_as_shared<'a>(
         }
         None => &[][..],
     };
+    let result = result.map(|(plan, sites)| (plan, sites.map(PlanSites::new)));
     if let (Some(key), Ok((LoweredPlan::Ordinary(plan), sites))) = (cache_key, &result) {
         if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), captured.reads.take()) {
-            // Do not copy a large plan just to discard it at publication.
-            let full = sites.as_ref().and_then(|s| s.unpruned.as_ref());
-            let nodes = plan.nodes.len() + full.map_or(0, |p| p.0.nodes.len());
-            cache.lowered = (!key.warnings || nodes <= crate::cache::WEB_VIEW_LIMIT).then(|| {
+            let mut bytes = 0;
+            let mut keep = true;
+            if key.warnings {
+                // The process can also grow through nested allocations outside the tables.
+                // Keep the table charge when the allocator reuses existing pages.
+                let growth = before_lower
+                    .zip(exact_diag::memory::bytes())
+                    .map_or(0, |(before, after)| after.saturating_sub(before) as usize);
+                bytes = web_bytes(authored, plan, sites.as_ref(), warnings).max(growth);
+                let budget = web_budget(exact_diag::memory::available());
+                keep = bytes <= budget;
+                if progress::asked() {
+                    let reason = if keep { miss } else { "budget" };
+                    progress::write(&format!(
+                        r#""boundary":"web_lower","reused_plan":0,"reason":"{reason}","estimated_bytes":{bytes},"budget_bytes":{budget}"#
+                    ));
+                }
+            }
+            cache.lowered = keep.then(|| {
                 Arc::new(crate::cache::Lowered {
                     file: authored.clone(),
                     key,
@@ -1014,6 +1045,7 @@ fn compile_file_as_shared<'a>(
                     sites: sites.clone(),
                     icon_paths: captured.icon_paths.clone(),
                     warnings: warnings.to_vec(),
+                    bytes,
                 })
             });
         }

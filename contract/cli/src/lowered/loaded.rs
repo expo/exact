@@ -312,7 +312,7 @@ pub(super) fn compile_loaded_once(
         let lowered = stored(cx, host, path, LoweredPlan::Ordinary(plan))?;
         let report = costs
             .zip(sites.as_ref())
-            .map(|(report, sites)| report.measure(&file, &lowered, sites));
+            .map(|(report, sites)| report.measure(&file, &lowered, &sites.selected));
         let map = sites.map(|sites| SourceMap::new(sites, sources, app_root, file));
         return Ok((lowered, map, report));
     }
@@ -708,7 +708,7 @@ pub(super) fn compile_loaded_once(
     let lowered = stored(cx, host, path, lowered)?;
     let report = costs
         .zip(sites.as_ref())
-        .map(|(report, sites)| report.measure(&file, &lowered, sites));
+        .map(|(report, sites)| report.measure(&file, &lowered, &sites.selected));
     // A web build counts the warnings that `exact check web` shows.
     let grouped = checking || matches!(capture, CaptureSites::Publication { .. });
     if let (true, Some(sites), Some(warnings)) = (grouped, &sites, warned) {
@@ -716,7 +716,14 @@ pub(super) fn compile_loaded_once(
             LoweredPlan::Ordinary(plan) => plan,
             LoweredPlan::Collection(plan, _) => plan.plan(),
         };
-        crate::termination::group(plan, &file, (sites, &sources), path, &app_root, warnings);
+        crate::termination::group(
+            plan,
+            &file,
+            (&sites.selected, &sources),
+            path,
+            &app_root,
+            warnings,
+        );
     }
     Ok((
         lowered,

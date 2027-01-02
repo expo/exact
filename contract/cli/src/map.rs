@@ -287,7 +287,7 @@ impl SourceMap {
     }
 
     pub(crate) fn new(
-        mut sites: Sites,
+        sites: crate::cache::PlanSites,
         sources: Sources,
         root: &std::path::Path,
         file: contract_syntax::File,
@@ -300,18 +300,10 @@ impl SourceMap {
                     .is_some_and(|rows| rows.as_array().is_none_or(|rows| !rows.is_empty()))
             })
         });
-        let mut unpruned = sites.unpruned.take();
-        let full = unpruned.as_deref_mut().map(|(_, sites)| sites);
-        for table in std::iter::once(&mut sites).chain(full) {
-            let Some(calls) = &mut table.commands else {
-                continue;
-            };
-            for span in calls.values_mut() {
-                if let Some(source) = file.names.sources.get(span) {
-                    *span = *source;
-                }
-            }
-        }
+        let crate::cache::PlanSites {
+            selected: sites,
+            unpruned,
+        } = sites.resolve_commands(&file);
         let graph_base = crate::sources::graph_base_from_compiled(&sources, root, &file);
         let collection = file.collections().first().map(|declaration| {
             std::sync::Arc::new(CollectionSites {
@@ -322,7 +314,7 @@ impl SourceMap {
         let mut map = Self {
             collection,
             unpruned: None,
-            sites: sites.into(),
+            sites,
             compiled_streams: file
                 .modules
                 .iter()
@@ -364,7 +356,7 @@ impl SourceMap {
         if let Some(full) = unpruned {
             let (plan, sites) = *full;
             let full_map = Self {
-                sites: sites.into(),
+                sites,
                 ..map.clone()
             };
             map.unpruned = Some((plan, full_map).into());

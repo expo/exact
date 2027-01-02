@@ -46,13 +46,138 @@ pub(crate) struct Lowered {
     pub(crate) key: LoweredKey,
     pub(crate) reads: contract_lower::LowerReads,
     pub(crate) plan: exact_plan::Plan,
-    pub(crate) sites: Option<contract_lower::Sites>,
+    pub(crate) sites: Option<PlanSites>,
+    pub(crate) bytes: usize,
     pub(crate) icon_paths: Vec<PathBuf>,
     pub(crate) warnings: Vec<crate::CompileError>,
 }
 
-/// Bound both the parsed views and the plans kept for a development shell.
-pub(crate) const WEB_VIEW_LIMIT: usize = 16_384;
+/// Admission finishes each plan independently. Its source locations can stay
+/// shared with the cache even while the publisher changes the plan.
+#[derive(Clone)]
+pub(crate) struct PlanSites {
+    pub(crate) selected: Arc<contract_lower::Sites>,
+    pub(crate) unpruned: Option<Box<(exact_plan::Plan, Arc<contract_lower::Sites>)>>,
+}
+
+impl PlanSites {
+    pub(crate) fn new(mut sites: contract_lower::Sites) -> Self {
+        let unpruned = sites.unpruned.take().map(|full| {
+            let (plan, sites) = *full;
+            Box::new((plan, Arc::new(sites)))
+        });
+        Self {
+            selected: Arc::new(sites),
+            unpruned,
+        }
+    }
+
+    pub(crate) fn resolve_commands(mut self, file: &File) -> Self {
+        let full = self.unpruned.as_deref_mut().map(|(_, sites)| sites);
+        for table in std::iter::once(&mut self.selected).chain(full) {
+            let Some(calls) = &table.commands else {
+                continue;
+            };
+            let source = |span: &contract_syntax::Span| {
+                file.names.sources.get(span).copied().unwrap_or(*span)
+            };
+            if calls.values().any(|span| source(span) != *span) {
+                if let Some(calls) = &mut Arc::make_mut(table).commands {
+                    for span in calls.values_mut() {
+                        *span = source(span);
+                    }
+                }
+            }
+        }
+        self
+    }
+
+    pub(crate) fn into_sites(self) -> contract_lower::Sites {
+        let mut sites = Arc::unwrap_or_clone(self.selected);
+        sites.unpruned = self.unpruned.map(|full| {
+            let (plan, sites) = *full;
+            Box::new((plan, Arc::unwrap_or_clone(sites)))
+        });
+        sites
+    }
+}
+
+const WEB_VIEW_LIMIT: usize = 16_384;
+const WEB_PLAN_BYTES: usize = 128 << 20;
+
+pub(crate) fn web_budget(available: Option<u64>) -> usize {
+    available.map_or(8 << 20, |free| {
+        (free / 8).min(WEB_PLAN_BYTES as u64) as usize
+    })
+}
+
+/// Charge the buffers shared with publication too. They stay live after it finishes.
+/// Allow 64 bytes per table row for rows of different widths and their indices.
+pub(crate) fn web_bytes(
+    file: &File,
+    plan: &exact_plan::Plan,
+    sites: Option<&PlanSites>,
+    warnings: &[crate::CompileError],
+) -> usize {
+    fn tables(plan: &exact_plan::Plan) -> usize {
+        std::mem::size_of_val(plan)
+            + plan.strings.iter().map(str::len).sum::<usize>()
+            + plan
+                .section_counts()
+                .into_iter()
+                .map(|(section, count)| match section {
+                    "pool.code" | "pool.data" => count,
+                    "pool.strings" => count * 16,
+                    _ => count * 64,
+                })
+                .sum::<usize>()
+    }
+    fn locations(sites: &contract_lower::Sites) -> usize {
+        fn buffer<T>(items: &Vec<T>) -> usize {
+            items.capacity() * std::mem::size_of::<T>()
+        }
+        std::mem::size_of_val(sites)
+            + buffer(&sites.nodes)
+            + buffer(&sites.instances)
+            + sites
+                .nodes
+                .iter()
+                .map(|node| {
+                    buffer(&node.rows)
+                        + buffer(&node.slot_hosts)
+                        + buffer(&node.omitted)
+                        + buffer(&node.looks)
+                        + node
+                            .looks
+                            .iter()
+                            .map(|(_, rows)| buffer(rows))
+                            .sum::<usize>()
+                })
+                .sum::<usize>()
+            + sites.selection_program.as_ref().map_or(0, tables)
+    }
+    let authored = file
+        .components
+        .iter()
+        .chain(&file.members)
+        .flat_map(|component| contract_syntax::Node::walk(&component.view))
+        .count();
+    let mut bytes = std::mem::size_of::<Lowered>()
+        + tables(plan)
+        + authored * std::mem::size_of::<contract_syntax::Node>()
+        + std::mem::size_of_val(warnings)
+        + warnings
+            .iter()
+            .map(|w| w.message.len() + w.related.iter().map(|r| r.note.len()).sum::<usize>())
+            .sum::<usize>();
+    if let Some(sites) = sites {
+        bytes += locations(&sites.selected);
+        if let Some((full, locations_full)) = sites.unpruned.as_deref() {
+            bytes += tables(full) + locations(locations_full);
+        }
+    }
+    bytes
+}
 
 /// Maximum retained entries per cache map before LRU eviction (`LLP 1243.003` D2).
 pub const MAX_CACHE_ENTRIES: usize = 1_024;
@@ -127,7 +252,7 @@ impl crate::CompileSession {
         (self.cache.lowered.as_ref()).map_or(0, |last| 1 + usize::from(sites(last)))
     }
 
-    /// Only a development shell can use a plan with its lowering warnings.
+    /// Only a web development session can use a plan with its lowering warnings.
     /// Keep the most recent parses that fit and report their authored view nodes.
     pub fn trim_for_web_publication(&mut self) -> usize {
         if !self.spaced_views
@@ -210,10 +335,21 @@ impl SessionCache {
         self.scripts.clear();
     }
 
-    pub(crate) fn reuse_lowered(&mut self, file: &File, key: &LoweredKey) -> Option<&Lowered> {
-        let last = self.lowered.as_deref()?;
-        if last.key != *key || last.file != *file {
-            return None;
+    pub(crate) fn reuse_lowered(
+        &mut self,
+        file: &File,
+        key: &LoweredKey,
+        budget: usize,
+    ) -> Result<&Lowered, &'static str> {
+        let last = self.lowered.as_deref().ok_or("empty")?;
+        if last.bytes > budget {
+            return Err("memory");
+        }
+        if last.key != *key {
+            return Err("options");
+        }
+        if last.file != *file {
+            return Err("program");
         }
         let root = key.asset_root.as_deref();
         let manifest = key.manifest.as_ref();
@@ -223,10 +359,10 @@ impl SessionCache {
             last.reads.reusable(root, manifest)
         };
         if !reusable {
-            return None;
+            return Err("inputs");
         }
         self.stats.plan_hits += 1;
-        Some(last)
+        Ok(last)
     }
 
     fn next_tick(&mut self) -> u64 {
@@ -453,4 +589,26 @@ fn web_publication_keeps_recent_parses_within_a_view_budget() {
     assert!(files
         .keys()
         .any(|(path, _)| path == Path::new("last.contract")));
+}
+
+#[test]
+fn web_budget_counts_omitted_pools_and_shares_locations() {
+    let file = File::default();
+    let plan = exact_plan::Plan::default();
+    let mut sites = contract_lower::Sites::default();
+    let mut full = exact_plan::Plan::default();
+    full.strings.push("a".repeat(64 * 1024));
+    sites.unpruned = Some(Box::new((full, Default::default())));
+    let sites = PlanSites::new(sites);
+    let next = sites.clone();
+    assert!(Arc::ptr_eq(&sites.selected, &next.selected));
+    assert!(Arc::ptr_eq(
+        &sites.unpruned.as_ref().unwrap().1,
+        &next.unpruned.as_ref().unwrap().1
+    ));
+    let budget = web_budget(Some(512 * 1024));
+    assert!(web_bytes(&file, &plan, None, &[]) < budget);
+    assert!(web_bytes(&file, &plan, Some(&sites), &[]) > budget);
+    assert_eq!(web_budget(Some(u64::MAX)), WEB_PLAN_BYTES);
+    assert_eq!(web_budget(Some(0)), 0);
 }
