@@ -375,6 +375,21 @@ fn check_ios_allows_combined_features_and_checks_source_ownership() {
         )
         .unwrap();
         assert!(!uses_any(dir.path(), &unused_plan));
+        // A module that `app.ts` imports can be the one that calls it.
+        for (file, name) in [("score.impl.ts", "score.impl"), ("score.ts", "score.js")] {
+            fs::write(
+                dir.path().join(file),
+                "import { best } from 'exact:app';\nexport const score = () => String(best());\n",
+            )
+            .unwrap();
+            fs::write(
+                dir.path().join("app.ts"),
+                format!("import {{ score }} from './{name}';\nexport function other() {{ return score(); }}\n"),
+            )
+            .unwrap();
+            assert!(uses_any(dir.path(), &unused_plan), "{name}");
+            fs::remove_file(dir.path().join(file)).unwrap();
+        }
         fs::write(
             dir.path().join("app.ts"),
             "import { best } from 'exact:app';\nexport function other() { return String(best()); }\n",

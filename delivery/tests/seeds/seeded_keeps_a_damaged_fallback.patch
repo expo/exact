@@ -1,11 +1,11 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -835,7 +835,7 @@
+@@ -854,7 +854,7 @@
          if !older {
              boot.healthy = boot.healthy.filter(|healthy| {
                  self.release_receipt(*healthy)
 -                    .is_ok_and(|receipt| self.compatible(*healthy, &receipt, schema))
 +                    .map_or(true, |receipt| self.compatible(*healthy, &receipt, schema))
              });
-             if let Some((active, receipt)) = boot.active.zip(active_receipt) {
-                 if !self.compatible(active, &receipt, schema) {
+             if let Some(active) = boot.active {
+                 if !active_receipt.is_some_and(|receipt| self.compatible(active, &receipt, schema))

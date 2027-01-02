@@ -837,7 +837,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     format!("Windows does not deliver the event `{}` yet. Use `scroll` for movement and `scrollend` when it stops.", handler.event.name())
                 } else if handler.event == EventKind::Accessibilityfocuschange {
                     "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
-                } else if matches!(handler.event, EventKind::Pinch | EventKind::Pinchrelease) {
+                } else if matches!(handler.event, EventKind::Pinch | EventKind::Pinchrelease | EventKind::Panupdate) {
                     format!("Windows does not deliver `{}` yet. Put buttons beside it that run the same action.", handler.event.name())
                 } else {
                     format!("Windows does not deliver the event `{}` yet.", handler.event.name())

@@ -1749,6 +1749,24 @@ A fixed box creates a stacking context. Set `z-index` on the box to place it abo
 
 An ancestor with a transform (`translate`, `scale`, `rotate` or `transform`) or a transition of one contains its fixed descendants. So does a dialog, popover or sheet. The fixed boxes move with that ancestor when the page scrolls. On the web, perspective, filters, backdrop filters and transitions of filters also contain fixed boxes. To pin a button to the window, put it outside these containers and beside any virtualized `list`.
 
+The box that a fixed button is written in still hears a press on it through [`pointerdown` and `pointerup`](interactions.md#track-one-hold), also while the button is disabled. Press **Send** in this example. The last line reads `down send up send`, and `sent` appears only after you enable the button:
+
+```contract
+component App:
+  state log = ""
+  state ready = false
+  action hear(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.target} `
+  action send:
+    log = `${log}sent `
+  view:
+    column gap=12 pointerdown=hear("down") pointerup=hear("up"):
+      button "Send" id="send" press=send disabled=(!ready) position="fixed" bottom=16 right=16 width=80 height=48
+      text "Messages"
+      input type="checkbox" id="ready" bind=ready aria-label="Enable Send"
+      text log
+```
+
 iOS, Android, macOS and Windows refuse `position="fixed"`. There, use `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside the pinned box.
 
 ## Safe areas and layout regions
