@@ -582,8 +582,8 @@ fn compiled_code_refreshes_a_plain_resource_and_one_of_a_family() {
         "const hidden=false,asked=[],resources=[{{appEsm:'status'}},{{appMember:()=>{{}}}}];\
          let forced=new Set();\
          const turn=body=>{{forced=new Set();body();asked.push([...forced].join());}};{}\
-         for(const names of [['status'],['chapter'],['status','chapter'],['other']])$wasmHost.refresh(names);\
-         if(asked.join(';')!=='0;1;0,1;')throw Error(asked.join(';'));",
+         for(const names of [['status'],['chapter'],['status','chapter'],['other'],[]])$wasmHost.refresh(names);\
+         if(asked.join(';')!=='0;1;0,1;;0,1')throw Error(asked.join(';'));",
         super::super::code::pkg::host_object(&plan)
     ));
 }

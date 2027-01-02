@@ -31,6 +31,7 @@ pub(in crate::app_data) fn host_object(plan: &crate::plan::Plan) -> String {
         String::new()
     };
     // A pushed screen and a `for` keep their rows in a family, which the resource's index names.
+    // No name means every resource, as in the library's work record.
     let rows = (0u32..)
         .zip(plan.resources.iter())
         .filter(|(_, row)| crate::app_data::esm::resource(plan, row))
@@ -38,7 +39,7 @@ pub(in crate::app_data) fn host_object(plan: &crate::plan::Plan) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "const $appAborts=new Map(),$wasmHost={{refresh(names){{if(hidden)return;turn(()=>{{for(const [i,name]of[{rows}])if(names.includes(name))forced.add(i);}});}}{pkg_hooks}}};"
+        "const $appAborts=new Map(),$wasmHost={{refresh(names){{if(hidden)return;turn(()=>{{for(const [i,name]of[{rows}])if(!names.length||names.includes(name))forced.add(i);}});}}{pkg_hooks}}};"
     )
 }
 
