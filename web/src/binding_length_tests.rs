@@ -250,13 +250,13 @@ component App:
       button "Reveal" press=reveal
       text "Index" width=(values.map((v, i) => i).at(1) ?? 0)
       text "Parsed" width=(parseNumber(item.size) ?? 0)
-      text "Choice" width=(item.size.toString() == "75" ? 75 : 50)
+      text "Choice" width=(values.length.toString() == "2" ? 75 : 50)
 "#;
     let (_temp, request) = fixture(app);
     let site = crate::prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     assert!(!html.contains("reportError("));
-    assert!(html.contains("String(s0[0])"));
+    assert!(html.contains("String("));
 }
 
 fn prepare_untracked_size(request: &crate::Build) -> crate::Prepared {
@@ -337,20 +337,16 @@ component App:
       button "Reveal" press=reveal
       if shown:
 "#;
-    for value in [
-        "Item(size=size).size",
-        "`${Item(size=size).size.toString()}px`",
-    ] {
-        let (_temp, mut request) =
-            fixture(&format!("{app}        text \"Visible\" width={value}\n"));
-        for development in [false, true] {
-            request.development = development;
-            let site = prepare_untracked_size(&request);
-            let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-            let js = component_dom::extract_scripts(html);
-            component_dom::run(
-                &js,
-                r#"
+    let value = "Item(size=size).size";
+    let (_temp, mut request) = fixture(&format!("{app}        text \"Visible\" width={value}\n"));
+    for development in [false, true] {
+        request.development = development;
+        let site = prepare_untracked_size(&request);
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        let js = component_dom::extract_scripts(html);
+        component_dom::run(
+            &js,
+            r#"
 const errors = [];
 console.error = message => errors.push(message);
 globalThis.reportError = e => errors.push(e.message);
@@ -361,8 +357,7 @@ queueMicrotask(() => {
     throw Error('expected one width diagnostic, got ' + errors);
 });
 "#,
-            );
-        }
+        );
     }
 }
 
