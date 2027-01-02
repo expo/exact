@@ -1,6 +1,6 @@
 //! What a bundle must have from either bundler. esbuild takes injected globals, aliases and maps
 //! of its inputs as options. For Bun, the build writes them into the staged modules.
-use exact_js_ts_build::{factory_esm, Factory, MapWriter, Tools};
+use exact_js_ts_build::{factory_esm, AppBundleCache, Factory, MapWriter, Tools};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -218,7 +218,10 @@ fn a_page_factory_has_the_places_of_its_modules() {
             entry.copy(link);
             let mut maps = vec![entry.finish("entry.ts"), page.finish("page.ts")];
             let files = [("m0.mjs", link.as_bytes()), ("m1.mjs", module.as_bytes())];
-            let js = factory_esm(tools, factory, "m0.mjs", files, Some(&mut maps)).unwrap();
+            let (maps_out, mut cache) = (Some(&mut maps), AppBundleCache::default());
+            let js = factory_esm(tools, factory, "m0.mjs", files, maps_out, Some(&mut cache));
+            let js = js.unwrap();
+            assert!(!cache.times.bundle.is_zero());
             let js = String::from_utf8(js).unwrap();
             assert!(js.starts_with("export async function create(__exactLogin){"));
             assert_eq!(js.contains("@actor."), factory == Factory::Client, "{js}");
@@ -249,7 +252,7 @@ fn a_commonjs_package_of_a_page_gets_the_timers_of_its_actor() {
     ];
     let bun = tools.clone().with_bundler(Path::new("bun")).unwrap();
     for tools in [&tools, &bun] {
-        let js = factory_esm(tools, Factory::Client, "m0.mjs", files, None).unwrap();
+        let js = factory_esm(tools, Factory::Client, "m0.mjs", files, None, None).unwrap();
         let script = r#"
 const { create } = await import("./page.mjs");
 const calls = [];

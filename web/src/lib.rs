@@ -696,6 +696,7 @@ fn prepare_inner(
             &plan,
             manifest,
             &collected.head_sources,
+            &census.jobs,
         ) {
             if omitted {
                 preparing.end(|| work.check(tools));

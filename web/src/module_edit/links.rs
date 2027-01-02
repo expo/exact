@@ -3,7 +3,8 @@
 //! A file is named by its contents, so a new address changes the files that hold it, then the
 //! files that name those. One scan finds every place, and an edit rewrites only these.
 
-use super::{Edit, Files};
+use super::Edit;
+use crate::output_measure::{in_parallel, CheckJobs};
 use crate::Prepared;
 use aho_corasick::{AhoCorasick, MatchKind};
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -76,13 +77,17 @@ fn replaced(
 
 impl Links {
     /// Read a `site` whose files of the module in `last` are gone.
-    pub(super) fn read(site: &Prepared, last: &Edit) -> Self {
+    pub(super) fn read(site: &Prepared, last: &Edit, jobs: &CheckJobs) -> Self {
         let files = &site.files;
+        let texts: Vec<_> = files.iter().collect();
+        let size = |(_, bytes): &(&String, &Vec<u8>)| bytes.len();
         let mut rows = Rows::default();
         let first = [&last.entry, &site.inputs_sha256].map(|name| rows.add(name.clone()));
         assert_eq!(first, [ENTRY, INPUTS]);
         let mut owners = BTreeMap::new();
-        let digests: Vec<[u8; 32]> = each(files, |_, bytes| Sha256::digest(bytes).into());
+        let digests: Vec<[u8; 32]> = in_parallel(&texts, jobs, size, |(_, bytes)| {
+            Sha256::digest(bytes).into()
+        });
         let mut own: Vec<Vec<usize>> = (files.keys().zip(&digests).enumerate())
             .map(|(file, (path, digest))| {
                 let names = names(path, digest, digest).into_iter();
@@ -94,7 +99,7 @@ impl Links {
                 own
             })
             .collect();
-        let chunks: BTreeMap<_, _> = (last.module.keys().filter(|path| **path != last.entry))
+        let chunks: Vec<_> = (last.module.keys().filter(|path| **path != last.entry))
             .map(|path| {
                 let name = path.rsplit('/').next().unwrap_or(path);
                 (rows.add(name.into()), path)
@@ -115,7 +120,9 @@ impl Links {
         };
         let regions = (site.regions.as_ref())
             .map_or_else(Vec::new, |regions| marks(regions.to_string().as_bytes()));
-        let found = each(files, |path, bytes| (marks(path.as_bytes()), marks(bytes)));
+        let found = in_parallel(&texts, jobs, size, |(path, bytes)| {
+            (marks(path.as_bytes()), marks(bytes))
+        });
         let held: BTreeSet<usize> = (found.iter())
             .flat_map(|(path, text)| path.iter().chain(text))
             .chain(&regions)
@@ -212,27 +219,6 @@ impl Links {
         }
         changed
     }
-}
-
-/// The result of `work` for each file, in order, with the files spread over the processors.
-fn each<T: Send>(files: &Files, work: impl Fn(&str, &[u8]) -> T + Sync) -> Vec<T> {
-    let files: Vec<_> = files.iter().collect();
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    std::thread::scope(|scope| {
-        let parts: Vec<_> = (files.chunks(files.len().div_ceil(threads).max(1)))
-            .map(|part| {
-                let work = &work;
-                scope.spawn(move || {
-                    let results = part.iter().map(|(path, bytes)| work(path, bytes));
-                    results.collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        let parts = parts.into_iter();
-        parts
-            .flat_map(|part| part.join().expect("a scan of the site"))
-            .collect()
-    })
 }
 
 /// The names of a site, each once.

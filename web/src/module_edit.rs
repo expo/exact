@@ -5,7 +5,8 @@
 //! addresses of the scripts that hold it and in the digest of the inputs.
 
 use crate::{
-    app_data::esm::AppModule, chunk_api, modules::Modules, plan::Plan, ColdEntries, Prepared,
+    app_data::esm::AppModule, chunk_api, modules::Modules, output_measure::CheckJobs, plan::Plan,
+    ColdEntries, Prepared,
 };
 use exact_js_ts_build::{timed, ToolTimes};
 use links::Links;
@@ -219,13 +220,14 @@ impl Cache {
         plan: &Plan,
         manifest: &serde_json::Value,
         head: &chunk_api::HeadSources,
+        jobs: &CheckJobs,
     ) -> Option<(Prepared, Work)> {
         let edit = self.matching(edit, omitted)?;
         if omitted {
             projection(true, "reuse", "omitted arms already checked");
             return Some(Default::default());
         }
-        let site = self.readdress(edit, inputs_sha256, plan, manifest, head);
+        let site = self.readdress(edit, inputs_sha256, plan, manifest, head, jobs);
         if site.is_some() {
             projection(false, "reuse", "only module contents may differ");
         } else {
@@ -242,10 +244,11 @@ impl Cache {
         plan: &Plan,
         manifest: &serde_json::Value,
         head: &chunk_api::HeadSources,
+        jobs: &CheckJobs,
     ) -> Option<(Prepared, Work)> {
         let mut work = Work::default();
         let mut site = timed(&mut work.readdress, || {
-            let (site, rewritten) = self.renamed(edit, inputs_sha256)?;
+            let (site, rewritten) = self.renamed(edit, inputs_sha256, jobs)?;
             work.rewritten = rewritten;
             Some(site)
         })?;
@@ -261,7 +264,12 @@ impl Cache {
 
     /// The last site with the module of `edit`, except for its policies, and how many of its files
     /// hold a new address.
-    fn renamed(&mut self, edit: &Edit, inputs_sha256: &str) -> Option<(Prepared, usize)> {
+    fn renamed(
+        &mut self,
+        edit: &Edit,
+        inputs_sha256: &str,
+        jobs: &CheckJobs,
+    ) -> Option<(Prepared, usize)> {
         let Base {
             edit: last,
             site,
@@ -278,7 +286,7 @@ impl Cache {
                 {
                     self.scans += 1;
                 }
-                Links::read(&site, last)
+                Links::read(&site, last, jobs)
             });
             // The bundler may rename and reorder lazy chunks. Replace them as a set. If a
             // document also names a disappearing chunk, only projection can update that link.

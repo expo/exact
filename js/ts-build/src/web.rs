@@ -118,6 +118,7 @@ pub fn factory_esm<'a>(
     entry: &str,
     files: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     maps: Option<&mut Vec<crate::SourceMap>>,
+    cache: Option<&mut AppBundleCache>,
 ) -> Result<Vec<u8>, BuildError> {
     let stage = tempfile::tempdir()?;
     for (i, (name, bytes)) in files.into_iter().enumerate() {
@@ -139,16 +140,22 @@ pub fn factory_esm<'a>(
             fs::write(path, bytes)?;
         }
     }
-    let mut files = emit(
-        tools,
-        Bindings::default(),
-        Vec::new(),
-        stage.path(),
-        entry,
-        Some(factory),
-        &[],
-        maps.is_some(),
-    )?;
+    let mut spent = Duration::ZERO;
+    let mut files = timed(&mut spent, || {
+        emit(
+            tools,
+            Bindings::default(),
+            Vec::new(),
+            stage.path(),
+            entry,
+            Some(factory),
+            &[],
+            maps.is_some(),
+        )
+    })?;
+    if let Some(cache) = cache {
+        cache.times.bundle = spent;
+    }
     if let Some(inputs) = maps {
         crate::maps::compose(
             &stage.path().join("__exact_web/index.mjs.map"),

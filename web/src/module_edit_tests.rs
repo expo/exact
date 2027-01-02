@@ -1,4 +1,4 @@
-use crate::{Build, DevSession, Prepared};
+use crate::{build_entry::build_dev_with_census, Build, DevSession, Prepared};
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine as _,
@@ -184,9 +184,8 @@ fn site<const N: usize>(files: [(String, Vec<u8>); N]) -> Prepared {
     }
 }
 
-/// The files of `site` after its module `entry` moved to `new`, and how many were rewritten.
-fn renamed(site: &Prepared, entry: &str, new: &str) -> (Files, usize) {
-    let edit = super::Edit {
+fn edit(entry: &str) -> super::Edit {
+    super::Edit {
         key: super::Projection {
             inputs: [0; 32],
             requirements: [0; 32],
@@ -194,8 +193,12 @@ fn renamed(site: &Prepared, entry: &str, new: &str) -> (Files, usize) {
         },
         entry: entry.into(),
         module: Files::new(),
-    };
-    let links = super::Links::read(site, &edit);
+    }
+}
+
+/// The files of `site` after its module `entry` moved to `new`, and how many were rewritten.
+fn renamed(site: &Prepared, entry: &str, new: &str) -> (Files, usize) {
+    let links = super::Links::read(site, &edit(entry), &Default::default());
     let mut next = super::copied(site);
     let rewritten = links.readdress(&mut next, new, &site.inputs_sha256);
     (next.files, rewritten)
@@ -224,6 +227,46 @@ fn an_edit_rewrites_what_names_the_module_through_other_files() {
         let (files, rewritten) = renamed(&first, "assets/app.one.mjs", module);
         assert_eq!(files, made(module).files);
         assert_eq!(rewritten, 4);
+    }
+}
+
+#[test]
+fn a_document_keeps_the_names_of_chunks_in_every_directory() {
+    let site = site([("index.html".into(), b"import('chunk.mjs')".to_vec())]);
+    let paths = ["a/chunk.mjs", "b/chunk.mjs"].map(String::from);
+    let edit = super::Edit {
+        module: paths.clone().map(|path| (path, Vec::new())).into(),
+        ..edit("app.mjs")
+    };
+    assert_eq!(
+        super::Links::read(&site, &edit, &Default::default()).chunks,
+        paths.into()
+    );
+}
+
+#[test]
+fn a_scan_for_names_keeps_to_the_jobs_of_the_session() {
+    let mut app = App::new(BUNDLED, &routed(), &greet("Hello"));
+    for (jobs, word) in [(1, "Welcome"), (2, "Good day")] {
+        app.session = DevSession::default();
+        app.write("app.ts", &greet("Hello"));
+        app.build();
+        app.session.jobs = std::num::NonZeroUsize::new(jobs);
+        app.write("app.ts", &greet(word));
+        let options = Build {
+            app: app.temp.path().join("app"),
+            out: app.temp.path().join(format!("jobs-{jobs}")),
+            development: true,
+            fragment: None,
+        };
+        let mut census = crate::census::Census::default();
+        let counts = std::sync::Arc::<std::sync::Mutex<Vec<_>>>::default();
+        census.jobs.counts = Some(counts.clone());
+        let result = build_dev_with_census(&options, &mut app.session, &mut census);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(app.session.site_scans(), 1);
+        // The digests of the files, then the names in them.
+        assert_eq!(*counts.lock().unwrap(), [("encode", jobs); 2]);
     }
 }
 
