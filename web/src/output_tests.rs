@@ -227,7 +227,9 @@ fn native_shell_props_publish_the_authored_tree() {
     let page = build(live).unwrap();
     assert_eq!(build(&glass).unwrap(), page);
     assert!(!page.contains("data-toolbar-placement"));
-    assert!(build(&bound).unwrap().contains("[data-toolbar-placement=bottom]"));
+    assert!(build(&bound)
+        .unwrap()
+        .contains("[data-toolbar-placement=bottom]"));
 }
 
 #[test]
