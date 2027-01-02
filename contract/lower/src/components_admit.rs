@@ -89,22 +89,15 @@ fn placed(a: &Attr) -> bool {
 /// Whether a declaration's own view can be lowered once, away from its uses. `classes`:
 /// whether a `class` may appear, which holds when no style brings a [`placed`] row.
 fn display_only(c: &Component, classes: bool) -> bool {
-    let Some(root_tag) = c.view.first().and_then(|root| {
-        (c.view.len() == 1)
-            .then(|| match root {
-                Node::Element { tag, .. } if ROOTS.contains(&tag.as_str()) => Some(tag.as_str()),
-                _ => None,
-            })
-            .flatten()
-    }) else {
-        return false;
+    let in_svg = match c.view.as_slice() {
+        [Node::Element { tag, .. }] if ROOTS.contains(&tag.as_str()) => tag == "svg",
+        labels @ [_, _, ..] if labels.iter().all(crate::components_frames::whole_text) => false,
+        _ => return false,
     };
-    let in_svg = root_tag == "svg";
     Node::walk(&c.view).all(|n| match n {
         Node::Element { tag, attrs, .. } => {
             crate::style_names::contains!(BODY_TAGS, tag.as_str())
-                && (in_svg || !SVG_INNER_TAGS.contains(&tag.as_str()))
-                && (!in_svg || tag == "svg" || SVG_INNER_TAGS.contains(&tag.as_str()))
+                && (tag == "svg" || in_svg == SVG_INNER_TAGS.contains(&tag.as_str()))
                 && attrs.iter().all(|a| {
                     a.name != "a11y-merge"
                         && !placed(a)
@@ -114,19 +107,10 @@ fn display_only(c: &Component, classes: bool) -> bool {
                         })
                 })
         }
-        // Build-time SVG vector baking (`exact-vector`) requires constant geometry and branch
-        // selection; keep `<svg>` components with conditional children inlined so literal call
-        // arguments fold before vector lowering.
-        Node::When { .. } | Node::Match { .. } | Node::Each { .. } if in_svg => false,
-        Node::Use { .. }
-        | Node::Children { .. }
-        | Node::WithStyle { .. }
-        | Node::MatchArms { .. }
-        | Node::Empty(_)
-        | Node::Section { .. }
-        | Node::Slot { .. }
-        | Node::Hole(_) => false,
-        _ => true,
+        // A baked SVG needs fixed geometry and branch selection.
+        Node::When { .. } | Node::Match { .. } | Node::Each { .. } => !in_svg,
+        Node::Let { .. } => true,
+        _ => false,
     })
 }
 
@@ -361,13 +345,8 @@ fn use_contexts<'a>(
         }
         // This also visits the calls in the children of a call.
         for (kids, binds) in n.scoped_child_lists().into_iter().rev() {
-            let next_shadowed = if binds.is_empty() {
-                shadowed.clone()
-            } else {
-                let mut s = shadowed.clone();
-                s.extend(binds.iter());
-                s
-            };
+            let mut next_shadowed = shadowed.clone();
+            next_shadowed.extend(binds.iter());
             stack.extend(kids.iter().rev().map(|c| (c, at, next_shadowed.clone())));
         }
     }
@@ -567,10 +546,8 @@ impl Prepared {
     }
 }
 
-/// Select pure display components with two or more uses reachable from the entry,
-/// retaining every `(component, ContextKey)` variant with `>= 2` uses (capped at 2
-/// variants per component) while selectively inlining singleton or tainted uses.
-/// `None` keeps the whole file on inline expansion.
+/// Share at most two contexts per component, each with enough reachable uses.
+/// Expand all calls on `None`.
 #[cfg(test)]
 pub(crate) fn prepare(
     checked: &Checked<'_>,
@@ -993,8 +970,7 @@ pub(crate) fn prepare_with_expanded_tier(
     if keep.is_empty() {
         return None;
     }
-    // Precompute derive-hygienic a11y-merge templates for candidates so uses under
-    // `a11y-merge=true` can compile once when extraction succeeds cleanly.
+    // Calls under `a11y-merge=true` need a label the caller can build.
     let mut a11y_templates: BTreeMap<String, Option<Expr>> = BTreeMap::new();
     for c in file.components.iter().skip(1) {
         if !keep.contains(&c.name) || no_label_template.contains(c.name.as_str()) {
@@ -1028,6 +1004,14 @@ pub(crate) fn prepare_with_expanded_tier(
     loop {
         pass += 1;
         if keep.is_empty() || over(pass) {
+            return None;
+        }
+        // Sibling labels alone do not repay the first web factory.
+        let single = |c: &Component| c.view.len() == 1 && keep.contains(&c.name);
+        if options.web_target && !file.components.iter().any(single) {
+            if let Some(cs) = census.as_deref_mut() {
+                cs.reject_all_unset("only-text-fragments");
+            }
             return None;
         }
         let retain =

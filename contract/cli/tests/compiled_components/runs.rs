@@ -34,11 +34,24 @@ fn runs_share_one_body() {
     );
     let styled = "      with style(font-size=20):\n        text:\n          Chip(name=\"a\")\n          Chip(name=\"b\")\n";
     shares_alike("styled", &page(styled, CHIP), &[]);
-    let merged = format!(
-        "      row a11y-merge=true:\n{}",
-        TWO.replace("      ", "        ")
-    );
-    shares_alike("merged", &page(&merged, CHIP), &[("Chip$a11y$text", 2)]);
+    let merge = |rows: &str| {
+        format!(
+            "      row a11y-merge=true:\n{}",
+            rows.replace("      ", "        ")
+        )
+    };
+    shares_alike("merged", &page(&merge(TWO), CHIP), &[("Chip$a11y$text", 2)]);
+    let pair = format!("{CHIP}    text `(${{name}})` font-size=16\n");
+    let labels = page(&format!("{regions}{boxed}{boxed}"), &pair);
+    shares_alike("sibling labels", &labels, &[("Chip", 4), ("Chip$text", 4)]);
+    let (solo, _) = super::framed_bodies::lowered_for(&labels, true);
+    assert!(solo.component_defs.is_empty());
+    let other = boxed.replace("Chip", "Mark");
+    let both = page(&format!("{other}{boxed}{boxed}"), &pair) + &CHIP.replace("Chip", "Mark");
+    let (web, _) = super::framed_bodies::lowered_for(&both, true);
+    assert!(super::bare_actions::uses(&web).contains(&("Chip", 4)));
+    let merged = merge(&boxed.repeat(2));
+    shares_alike("merged labels", &page(&merged, &pair), &[("Chip$a11y", 4)]);
     for (around, pad) in [
         ("ul:\n        li", 4),
         ("table:\n        tr:\n          td", 6),

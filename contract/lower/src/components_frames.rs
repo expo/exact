@@ -444,7 +444,7 @@ fn grouped_list(
 }
 
 /// Whether a row is a `text` with its words alone.
-fn whole_text(row: &Node) -> bool {
+pub(crate) fn whole_text(row: &Node) -> bool {
     matches!(row, Node::Element { tag, children, .. } if tag == "text" && children.is_empty())
 }
 
@@ -572,6 +572,7 @@ pub(crate) fn panel_parts(file: &contract_syntax::File) -> BTreeSet<&str> {
 pub(crate) fn min_uses(c: &Component, nested: bool) -> usize {
     match root_element_tag(&c.view) {
         Some("if") => 4,
+        None if c.view.len() > 1 && c.view.iter().all(whole_text) => 4,
         _ if nested => 1,
         _ => 2,
     }
