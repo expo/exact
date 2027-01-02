@@ -878,14 +878,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let ready =
       owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
       && owner.presentedViewController == nil && existing?.presentingViewController == nil
-    // Finish reporting the old mode even if UIKit can present the new one immediately.
-    if panel {
+    // Let the posted turn deliver close and toggle before another open of the same mount.
+    if panel || declaredDialog(id)?.reportsToggle == true {
       func sameMount(_ shown: NativeTarget) -> Bool {
         shown.target.node == id && shown.target.generation == presentedTarget.target.generation
       }
       if pendingPostedCloses.values.contains(where: { batch in
-        batch.contains { $0.popover == asSheet && sameMount($0.shown) }
-      }) || (!asSheet && deferredRetirements.contains { sameMount($0.1) }) {
+        batch.contains { sameMount($0.shown) }
+      }) || deferredRetirements.contains(where: { sameMount($0.1) }) {
         return queueShow()
       }
     }
@@ -993,13 +993,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       presented[id] = (nextSeq, presentedTarget, dialog?.kind == 3)
       if dialog?.kind == 2 { actionSheetOpeners[id] = opener }
       // This presentation can close again before the previous Close reaches the main queue.
-      let reopens = pendingPostedCloses.values.contains { $0.contains(where: reopened) }
       for seq in pendingPostedCloses.keys {
         pendingPostedCloses[seq]?.removeAll(where: reopened)
       }
       dialogMenuChanged(self)
       reportStack()
-      if opens && reopens { reportPopover(self, presentedTarget, open: false) }
       if opens { reportPopover(self, presentedTarget, open: true) }
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {

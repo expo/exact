@@ -574,7 +574,12 @@ fn customization_links_only_for_editable_bars_and_reloadable_hosts() {
 
 #[test]
 fn a_menu_toggle_links_only_for_a_menu_that_hears_it() {
-    for (panel, menu) in [(false, false), (true, false), (false, true)] {
+    for (panel, menu, role) in [
+        (false, false, r#""menu""#),
+        (true, false, r#""menu""#),
+        (false, true, r#""menu""#),
+        (false, true, r#"(open ? "menu" : "menu")"#),
+    ] {
         let heard = |on: bool| if on { " toggle=changed" } else { "" };
         let plan = contract::compile(&format!(
             r#"component App:
@@ -589,13 +594,14 @@ fn a_menu_toggle_links_only_for_a_menu_that_hears_it() {
       column id="panel" popover="auto"{}:
         text "Panel"
       button "Menu" popovertarget="menu"
-      column id="menu" popover="auto" role="menu"{}:
+      column id="menu" popover="auto" role={role}{}:
         button "Pick" press=pick popovertarget="menu" popovertargetaction="hide"
 "#,
             heard(panel),
             heard(menu)
         ))
         .unwrap();
+        crate::admit::admit_ios_plan(&plan, &root(), false).unwrap();
         let mut hooks = swift_hooks::SwiftHooks::default();
         hooks.configure_window_hosts(&plan, false, false, false, false, false);
         let mut sources = Vec::new();

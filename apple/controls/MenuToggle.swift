@@ -2,29 +2,20 @@ import UIKit
 
 private let openMenuKey = NSObject()
 
-/// Reports `toggle` of the menu that a page button opens. The menu stays the same until it closes,
-/// even if the button names another one meanwhile.
+/// A recycled button can show a new menu before the old one's dismissal completes.
+/// Keep the target with the configuration UIKit gives back at dismissal.
 @MainActor private func reportMenu(
-  _ button: UIButton, _ host: SessionView?, _ control: UIControl?, open: Bool
+  _ configuration: UIContextMenuConfiguration, _ host: SessionView?, _ control: UIControl?
 ) {
   let key = Unmanaged.passUnretained(openMenuKey).toOpaque()
-  let held = objc_getAssociatedObject(button, key) as? MenuMount
-  guard let host, let scene = host.snapshot, open == (held == nil) else { return }
-  let shown =
-    held
-    ?? control.flatMap { UInt32(exactly: $0.tag) }.flatMap { menuTarget(scene, $0) }
-    .flatMap { scene.node($0) }.map { MenuMount($0.node, $0.generation) }
-  objc_setAssociatedObject(button, key, open ? shown : nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-  guard let shown, scene.node(shown.node)?.generation == shown.generation,
-    !scene.inert(shown.node), let target = scene.nativeTarget(shown.node)
+  guard let host, let scene = host.snapshot, let control, let id = UInt32(exactly: control.tag),
+    host.views[id] === control, let menu = menuTarget(scene, id),
+    let row: ExactSceneDialog = scene.row(menu, .dialog), row.reportsToggle,
+    !scene.inert(menu), let target = scene.nativeTarget(menu),
+    objc_getAssociatedObject(configuration, key) == nil
   else { return }
-  host.nativeInput(target, .toggle, value: open ? "closed,open" : "open,closed", reportError: false)
-}
-
-private final class MenuMount {
-  let node: UInt32
-  let generation: UInt32
-  init(_ node: UInt32, _ generation: UInt32) { (self.node, self.generation) = (node, generation) }
+  objc_setAssociatedObject(configuration, key, target, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  host.nativeInput(target, .toggle, value: "closed,open", reportError: false)
 }
 
 extension SceneButton {
@@ -35,7 +26,7 @@ extension SceneButton {
   ) {
     super.contextMenuInteraction(
       interaction, willDisplayMenuFor: configuration, animator: animator)
-    reportMenu(self, host, self, open: true)
+    reportMenu(configuration, host, self)
   }
 
   override func contextMenuInteraction(
@@ -43,7 +34,7 @@ extension SceneButton {
     animator: UIContextMenuInteractionAnimating?
   ) {
     super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
-    reportMenuEnd(self, host, self, animator)
+    reportMenuEnd(configuration, host, animator)
   }
 }
 
@@ -55,7 +46,7 @@ extension ControlMenuButton {
   ) {
     super.contextMenuInteraction(
       interaction, willDisplayMenuFor: configuration, animator: animator)
-    reportMenu(self, host, control, open: true)
+    reportMenu(configuration, host, control)
   }
 
   override func contextMenuInteraction(
@@ -63,15 +54,25 @@ extension ControlMenuButton {
     animator: UIContextMenuInteractionAnimating?
   ) {
     super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
-    reportMenuEnd(self, host, control, animator)
+    reportMenuEnd(configuration, host, animator)
   }
 }
 
 /// UIKit runs the chosen action while the menu leaves, and the action's `press` comes first.
 @MainActor private func reportMenuEnd(
-  _ button: UIButton, _ host: SessionView?, _ control: UIControl?,
+  _ configuration: UIContextMenuConfiguration, _ host: SessionView?,
   _ animator: UIContextMenuInteractionAnimating?
 ) {
-  let report = { reportMenu(button, host, control, open: false) }
+  let key = Unmanaged.passUnretained(openMenuKey).toOpaque()
+  guard let shown = objc_getAssociatedObject(configuration, key) as? NativeTarget else { return }
+  objc_setAssociatedObject(configuration, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  let report = { [weak host] in
+    let id = shown.target.node
+    guard let host, let scene = host.snapshot,
+      scene.node(id)?.generation == shown.target.generation, !scene.inert(id),
+      let target = dialogTarget(shown, in: host)
+    else { return }
+    host.nativeInput(target, .toggle, value: "open,closed", reportError: false)
+  }
   if let animator { animator.addCompletion(report) } else { report() }
 }

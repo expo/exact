@@ -147,11 +147,15 @@ fn a_command_closes_only_what_it_can_have_opened() {
 #[test]
 fn a_popover_command_closes_a_native_alert() {
     let source = r#"component App:
+  state log = ""
+  action changed(e: ToggleEvent):
+    log = `${log} ${e.newState}`
   view:
     main:
+      text log testId="log"
       button "Toggle" popovertarget="d" testId="toggle"
       button "Hide" popovertarget="d" popovertargetaction="hide" testId="hide"
-      column id="d" popover="auto" role="alertdialog" aria-label="Saved":
+      column id="d" popover="auto" role="alertdialog" aria-label="Saved" toggle=changed:
         text "The file is saved."
         button "OK" popovertarget="d" popovertargetaction="hide"
 "#;
@@ -170,6 +174,8 @@ fn a_popover_command_closes_a_native_alert() {
         let tail = scene.dialogs.as_ref().unwrap();
         assert_ne!(tail.dialogs[0].kind, 3, "a native alert");
         assert_eq!(tail.open_stack.len(), open, "{presses:?}");
+        let log = scene.texts_under(scene.any_by_test_id("log")[0]).concat();
+        assert_eq!(log, if open == 1 { " open" } else { " open closed" });
     }
 }
 

@@ -6,6 +6,10 @@ import UIKit
   modal != nil
 }
 
+extension ExactSceneDialog {
+  var reportsToggle: Bool { commanded == 2 }
+}
+
 extension DialogHost {
   func declaredDialog(_ id: UInt32) -> ExactSceneDialog? {
     let dialog: ExactSceneDialog? = host?.snapshot?.row(id, .dialog)

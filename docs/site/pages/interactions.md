@@ -1255,7 +1255,11 @@ component App:
         button "Hide" popovertarget="info-popover" popovertargetaction="hide"
 ```
 
-On iOS and Android, add `popover` to a native alert (`role="alertdialog"`) to hear when it opens and closes. `toggle` runs after an action, after Back on Android or a tap outside a list of choices, and after your own `close`. When one alert leads to another, each reports its own changes. Adding, renaming or removing an action leaves the alert open and sends nothing. This app shows whether the question is open:
+On iOS and Android, add `popover` to a native alert (`role="alertdialog"`) to hear when it opens and closes. Open it with `showModal` and close it with `close`. The alert also reports a close when someone chooses an action, presses Back on Android or taps outside a list of choices. On Android a button that hides the alert with `popovertargetaction="hide"` or toggles it shut also triggers `toggle`.
+
+Changing the alert's actions leaves it open and sends no event. On iOS, close an alert with a text field before renaming, moving or removing an action. Native alerts on macOS send `close` but do not send `toggle`.
+
+This app shows whether the question is open.
 
 ```contract
 component App:
@@ -1278,9 +1282,9 @@ component App:
         button "Cancel" commandfor="question" command="close"
 ```
 
-On the phones, as on the web, the action's `press` runs first, then the alert's `close`, then `toggle`.
+On both phones, as on the web, the action's `press` runs first, then the alert's `close`, then `toggle`. If the action opens another alert, the phones report the first closing before the second opens. Chromium reports the second opening first. If one action calls `close` and `showModal` on the same alert, the phones report both changes. Chromium sends one `toggle` with `oldState` and `newState` both `"open"`.
 
-Put `toggle` on a `role="menu"` in the same way. iOS tells it only for a menu that buttons in the page open, by a tap or with `contextPopover` by a hold. It does not tell when the menu of a navigation bar, a submenu, or the menu of a row, a link or a tab closes, so `exact check ios` refuses `toggle` there. Change your state in the `press` of the menu's items instead.
+On the web, Android and iOS, put `toggle` on a popover with `role="menu"` to hear when it opens and closes. On iOS, open it only from page buttons, with `popovertarget` for a tap or `contextPopover` for a hold. For a menu in a navigation bar or toolbar, a submenu, or the menu of a row, link or tab, `exact check ios` refuses `toggle`. Change your state in the menu items' `press` actions instead.
 
 For content that can be taller than the panel, set a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout. To cut the content off instead, add `overflow="hidden"`.
 

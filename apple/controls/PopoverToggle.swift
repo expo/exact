@@ -2,7 +2,7 @@
   let id = shown.target.node
   guard let host = dialogs.host, let scene = host.snapshot,
     scene.node(id)?.generation == shown.target.generation, !scene.inert(id),
-    let kind = dialogs.declaredDialog(id)?.kind, kind != 1,
+    dialogs.declaredDialog(id)?.reportsToggle == true,
     let target = dialogTarget(shown, in: host)
   else { return }
   host.nativeInput(target, .toggle, value: open ? "closed,open" : "open,closed", reportError: false)
