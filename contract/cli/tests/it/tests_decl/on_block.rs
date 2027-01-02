@@ -41,7 +41,7 @@ test "a"
         ),
         ("linux", &["Tap"], &[1, 3, 7, 9, 13]),
     ] {
-        let test = contract::app_tests(src, &entry, platform)
+        let test = contract::app_tests(src, &entry, Some(platform))
             .unwrap()
             .remove(0);
         let ran: Vec<_> = test.steps.iter().map(|s| s.kind()).collect();
@@ -57,7 +57,7 @@ fn a_launch_line_for_one_platform_leaves_the_shared_line_on_the_others() {
     let src = "size 390x844\ntest \"a\"\n  on macos\n    size 700x500\n  tap \"b\"\n";
     let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("app.contract");
     for (platform, expected) in [("macos", vec![700.]), ("web", vec![390.])] {
-        let test = contract::app_tests(src, &entry, platform)
+        let test = contract::app_tests(src, &entry, Some(platform))
             .unwrap()
             .remove(0);
         let widths = test.steps.iter().filter_map(|step| match step {

@@ -16,7 +16,7 @@ mod stream;
 pub(super) mod stream_tests;
 #[cfg(test)]
 mod tests;
-use super::{raster, worker::Target, Action, Control};
+use super::{mpsc::Sender, raster, worker::Target, Action, Control};
 use exact_core_engine::{CoreEngine, VideoFacts};
 use exact_plan::EventKind;
 use exact_scene::{Paint, Snapshot};
@@ -26,7 +26,7 @@ use gtk4::{cairo, gdk, gio, glib, graphene, prelude::*, subclass::prelude::*, Ov
 use player::{Player, Said};
 use std::{
     cell::{Cell, RefCell},
-    sync::{mpsc::Sender, Arc, Mutex},
+    sync::{Arc, Mutex},
 };
 pub(super) use stream::Rates;
 use stream::{Guide, Room};

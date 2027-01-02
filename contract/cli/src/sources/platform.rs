@@ -1,21 +1,55 @@
 //! `use … by platform`: the target's own sibling of the named file is loaded in its
 //! place, and answers to the declarations of the named file (LLP 1091). Admission also
 //! leaves out what a condition on `page.platform` never runs (LLP 1258.003 D4).
+//! `members … by platform` chooses its file in the same way.
 
 use super::helpers::declarations;
 use super::preflight::Calls;
-use super::{described, name_error, use_error, Loader};
+use super::{described, name_error, Loader};
+use crate::platform_files::platform_siblings;
 use crate::preflight::{selected_targets, PackageUse};
 use crate::resolve::{resolve_reading_in, Origin, Refusal, ResolveInputs, Resolved, Unreadable};
 use crate::{CompileError, Manifest, PreflightDiagnostic, RelatedLocation, MODULE_TARGETS};
 use contract_syntax::ast::vnext::{RefinementKind, RefinementTarget};
-use contract_syntax::members::{splice, Splice};
+use contract_syntax::members::{splice, MembersLine, Splice};
 use contract_syntax::scope::Kind;
 use contract_syntax::{Component, File, Node, Span, TypeExpr, UseDecl, UseName};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// The file a `use` line loads.
+/// A line that names a file and can end in `by platform`.
+pub(super) struct Line<'l> {
+    path: &'l str,
+    by_platform: bool,
+    /// The line as a refusal names it.
+    pub(super) described: String,
+    pub(super) span: Span,
+    members: bool,
+}
+
+impl<'l> Line<'l> {
+    pub(super) fn of(u: &'l UseDecl) -> Self {
+        Line {
+            path: &u.path,
+            by_platform: u.by_platform,
+            described: described(u),
+            span: u.span,
+            members: false,
+        }
+    }
+
+    pub(super) fn of_members(line: &'l MembersLine) -> Self {
+        Line {
+            path: &line.path,
+            by_platform: line.by_platform,
+            described: format!("`members \"{}\"`", line.path),
+            span: line.span,
+            members: true,
+        }
+    }
+}
+
+/// The file that a line loads.
 pub(super) struct Selected {
     pub(super) resolved: Resolved,
     /// The specifier that names it from the importing file.
@@ -58,8 +92,11 @@ impl EntryCalls {
 
 impl Loader<'_, '_> {
     pub(super) fn chooses_by_platform(&self) -> bool {
-        let mut uses = self.units.iter().flat_map(|unit| &unit.file.uses);
-        uses.any(|u| u.by_platform)
+        self.units.iter().any(|unit| {
+            let components = unit.file.components.iter();
+            let mut members = components.flat_map(|c| &c.members.lines);
+            unit.file.uses.iter().any(|u| u.by_platform) || members.any(|line| line.by_platform)
+        })
     }
 
     /// `file` with only what the target shows and runs, if that leaves out something.
@@ -306,52 +343,44 @@ impl Loader<'_, '_> {
         Ok(resolved)
     }
 
-    /// Resolve the file `u` names, then its sibling for this target. Only a
-    /// sibling that does not exist leaves the named file selected.
+    /// Resolve the file that `line` names, then the first of its siblings for this target
+    /// (`platform_files`). Only siblings that do not exist leave the named file selected.
     pub(super) fn select(
         &mut self,
-        u: &UseDecl,
+        line: Line<'_>,
         dir: &Path,
         from: &Origin,
     ) -> Result<Selected, Vec<CompileError>> {
         let mut unreadable = None;
         let refuse = |loader: &Self, (id, message): Refusal, unreadable| {
-            let error = use_error(id, format!("{}: {message}", described(u)), u);
+            let error = name_error(id, format!("{}: {message}", line.described), line.span);
             loader.reference_error(error, from, unreadable)
         };
-        let named = match self.resolve_line(&u.path, dir, from, &mut unreadable) {
+        let named = match self.resolve_line(line.path, dir, from, &mut unreadable) {
             Ok(resolved) => resolved,
             Err(refusal) => return Err(refuse(self, refusal, unreadable)),
         };
-        let target = self.cx.page_target.as_deref();
-        let sibling = target
-            .filter(|target| u.by_platform && MODULE_TARGETS.contains(target))
-            .zip(u.path.strip_suffix(".contract"))
-            .map(|(target, stem)| format!("{stem}.{target}.contract"));
-        let Some(sibling) = sibling else {
-            return Ok(Selected {
-                resolved: named,
-                specifier: u.path.clone(),
-                interface: None,
-            });
-        };
-        match self.resolve_line(&sibling, dir, from, &mut unreadable) {
-            Ok(resolved) => Ok(Selected {
-                resolved,
-                specifier: sibling,
-                interface: Some(named),
-            }),
-            Err(("contract-use-unreadable", _))
-                if crate::cx::missing_file_key(&dir.join(&sibling)).is_some() =>
-            {
-                Ok(Selected {
-                    resolved: named,
-                    specifier: u.path.clone(),
-                    interface: None,
-                })
+        let target = self.cx.page_target.clone().filter(|_| line.by_platform);
+        for sibling in platform_siblings(line.path, target.as_deref().unwrap_or_default()) {
+            let mut unreadable = None;
+            match self.resolve_line(&sibling, dir, from, &mut unreadable) {
+                Ok(resolved) => {
+                    return Ok(Selected {
+                        resolved,
+                        specifier: sibling,
+                        interface: Some(named),
+                    })
+                }
+                Err(("contract-use-unreadable", _))
+                    if crate::cx::missing_file_key(&dir.join(&sibling)).is_some() => {}
+                Err(refusal) => return Err(refuse(self, refusal, unreadable)),
             }
-            Err(refusal) => Err(refuse(self, refusal, unreadable)),
         }
+        Ok(Selected {
+            resolved: named,
+            specifier: line.path.to_owned(),
+            interface: None,
+        })
     }
 
     /// Refuse a `by platform` line of unit `index` whose selected unit `used` a
@@ -371,7 +400,7 @@ impl Loader<'_, '_> {
         if !self.refused.errors.is_empty() {
             return Ok(());
         }
-        let expected = &self.parse_interface(u, &interface)?;
+        let expected = &self.parse_interface(&Line::of(u), &interface)?;
         let actual = &self.units[used].file;
         let shown = self.shown(used);
         let mut errors = Vec::new();
@@ -454,13 +483,18 @@ impl Loader<'_, '_> {
         }
     }
 
-    fn parse_interface(
+    /// The file that `line` names, which another file replaces on this target.
+    pub(super) fn parse_interface(
         &mut self,
-        u: &UseDecl,
+        line: &Line<'_>,
         interface: &Resolved,
     ) -> Result<File, Vec<CompileError>> {
         let refuse = |id: &str, message: String| {
-            vec![use_error(id, format!("{}: {message}", described(u)), u)]
+            vec![name_error(
+                id,
+                format!("{}: {message}", line.described),
+                line.span,
+            )]
         };
         let text = match self.cx.held_contract_text(&interface.key) {
             Some(text) => text,
@@ -470,6 +504,10 @@ impl Loader<'_, '_> {
         };
         // Its text is an input of this program: a link's target is watched too.
         self.sources.consulted.push(interface.key.clone());
+        // No source of the program has it, and an error can point into it.
+        if let Some(sources) = &mut self.cx.diagnostic_sources {
+            sources.insert(interface.key.clone(), text.as_str().into());
+        }
         let parsed = match self
             .cx
             .try_parse_cached(&mut self.file_load, &interface.key, &text, 0)
@@ -481,10 +519,16 @@ impl Loader<'_, '_> {
             let first = partial.errors.first().map_or_else(String::new, |e| {
                 format!(" at {}:{}: {}", e.span.line, e.span.col, e.message)
             });
-            refuse(
-                "contract-use-interface",
-                format!("the file does not parse{first}"),
-            )
+            match line.members {
+                true => refuse(
+                    "contract-members-interface",
+                    format!("the file does not parse{first}"),
+                ),
+                false => refuse(
+                    "contract-use-interface",
+                    format!("the file does not parse{first}"),
+                ),
+            }
         })
     }
 }

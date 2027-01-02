@@ -4,6 +4,8 @@ use crate::{paint, Host, Rect};
 use backend::{Backend, Surface};
 use exact_engine_api::Engine;
 use exact_scene::{flag, state, Authored, Role, Text};
+use futures_util::FutureExt;
+use std::future::Future;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -50,7 +52,39 @@ use updates::live::{Control as DeliveryControl, Event as Update, Step};
 const TOGETHER: f64 = 100.;
 const FAR: f64 = 1000.;
 
+/// Finish the worker of the only window on this thread, which waits in place.
+pub(super) fn alone(worker: impl Future<Output = Result<(), String>>) -> Result<(), String> {
+    let done = worker.now_or_never();
+    done.expect("the only window of a thread never suspends")
+}
+
+/// [`run`] for the only window on this thread.
 pub(super) fn drive<const MOTION: bool, B: Backend>(
+    host: B,
+    interactions: Interactions,
+    catalogue: vector::Catalogue,
+    images: impl Into<raster::Opening>,
+    symbol_size: f32,
+    origin: Instant,
+    channels: Channels,
+    #[cfg(feature = "signed-live")] update: Option<&mut DeliveryControl<'_, B>>,
+) -> Result<(), String> {
+    alone(run::<MOTION, B>(
+        host,
+        interactions,
+        catalogue,
+        images,
+        symbol_size,
+        origin,
+        channels,
+        #[cfg(feature = "signed-live")]
+        update,
+    ))
+}
+
+/// Run one window until it closes. It suspends only in [`Backend::next`], so that several windows
+/// can take turns on one thread.
+pub(super) async fn run<const MOTION: bool, B: Backend>(
     mut host: B,
     mut interactions: Interactions,
     #[cfg_attr(not(feature = "signed-live"), expect(unused_mut))] mut catalogue: vector::Catalogue,
@@ -119,12 +153,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let mut visits = Visits::default();
     let mut opened = 0;
     visits.rows = exact_core_plan::lists::program::Visit::new(opening);
-    let mut session = |host: &mut B,
-                       serial: &mut u64,
-                       #[cfg(feature = "signed-live")] update: &mut Option<
+    let mut session = async |host: &mut B,
+                             serial: &mut u64,
+                             #[cfg(feature = "signed-live")] update: &mut Option<
         &mut DeliveryControl<'_, B>,
     >|
-     -> Result<(), String> {
+           -> Result<(), String> {
         let mut receipt = Receipt {
             id: *serial,
             ..Default::default()
@@ -317,9 +351,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         fence.retire(visits.serial);
                     }
                     let blank = Frame {
-                        size: (1, 1),
-                        screen: account::Screen::Waiting,
-                        ..Default::default()
+                        #[cfg(feature = "collection-windows")]
+                        left: host.left(),
+                        ..Frame::blank()
                     };
                     if frames.unbounded_send(Ok(blank)).is_err() {
                         return Ok(());
@@ -330,13 +364,21 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if draining {
                         break;
                     }
-                    match account::wait(&events, &frames, host, clock()) {
+                    match account::wait(&events, &frames, host, clock()).await {
                         Action::End => break,
                         action
                         @ (Action::Appearance(_) | Action::Screen(_) | Action::Turned(_)) => {
                             seen.hear(&action)
                         }
                         Action::Image(url, serial, image) => cache.finish(url, serial, image),
+                        #[cfg(feature = "collection-windows")]
+                        action @ Action::Open(..) => {
+                            // That page goes before what the window had.
+                            if let Some(record) = &mut record {
+                                record.take();
+                            }
+                            queued.push_back(action);
+                        }
                         action @ (Action::Size(..) | Action::Retry(_)) => host.input(action)?,
                         _ => host.settle()?,
                     }
@@ -358,11 +400,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             if scrolled {
-                #[cfg(feature = "commands")]
-                let Some(_images) = ticket.enter()?
-                else {
-                    return Ok(());
-                };
                 let surface = host.surface();
                 let images = surface.media.map_or(&[][..], |media| &media.images);
                 moved.look(&mut cache, &surface, images, seen.page, false);
@@ -751,6 +788,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
+                    #[cfg(all(feature = "account", feature = "collection-windows"))]
+                    left: None,
                     #[cfg(feature = "commands")]
                     commands: if commands {
                         commands::Bindings::read(&surface, active)
@@ -853,13 +892,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 action
             } else if draining {
                 break;
-            } else if let Some(deadline) = {
+            } else {
                 let shows = pictures.0.filter(|_| pending.is_none());
-                host.deadline().into_iter().chain(shows).reduce(f64::min)
-            } {
-                match events.recv_timeout(Duration::from_secs_f64(
-                    ((deadline - clock()) / 1000.).max(0.),
-                )) {
+                let due = host.deadline().into_iter().chain(shows).reduce(f64::min);
+                let within =
+                    due.map(|at| Duration::from_secs_f64(((at - clock()) / 1000.).max(0.)));
+                match host.next(&events, within).await {
                     Ok(a) => a,
                     Err(RecvTimeoutError::Timeout) => {
                         #[cfg(feature = "commands")]
@@ -872,8 +910,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
-            } else {
-                events.recv().unwrap_or(Action::End)
             };
             #[cfg(feature = "commands")]
             let Some(_turn) = ticket.enter()?
@@ -959,7 +995,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     break;
                 }
                 #[cfg(feature = "commands")]
-                Action::Open(issuing, _) if issuing != epoch => continue,
+                Action::Open(issuing, _) if !ticket.admits(issuing) => continue,
                 #[cfg(any(feature = "commands", feature = "app-code-life"))]
                 Action::Active(_) => {
                     host.input(action)?;
@@ -1381,7 +1417,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             &mut serial,
             #[cfg(feature = "signed-live")]
             &mut update,
-        );
+        )
+        .await;
         #[cfg(feature = "signed-live")]
         if result.is_err()
             && update

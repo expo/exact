@@ -1059,7 +1059,7 @@ pub(super) fn guarded_turn(
     enforce.push_if(
         crate::resource::sources::resets_rows(plan)?,
         choose(
-            plan.facts.blur_redirects(),
+            plan.facts.blur_redirects() || plan.has_waiting_sends(),
             "$resetRows(saved);",
             "$resetRows();",
         ),

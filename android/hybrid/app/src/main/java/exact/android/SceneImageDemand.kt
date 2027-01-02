@@ -39,6 +39,9 @@ internal fun SceneState.takeReadyImages(images: ImageStore, urls: ArrayList<Stri
 /** How many screens away a picture is decoded before it is shown. The fastest fling needs a fifth of a second for them. */
 private const val NEAR = 2f
 
+/** The same while nothing is scrolled. A fling has one more chosen before it has passed these. */
+private const val NEAR_AT_REST = 1f
+
 private class PictureBox(
     val spec: ImageDemandSpec,
     /** Where it is in the window while nothing is scrolled. */
@@ -101,7 +104,8 @@ internal class PictureBoxes(
             val down = maxOf(scrolledY - box.y - box.node.height, box.y - scrolledY - box.boundH)
             val spec = box.spec
             spec.away = minOf(spec.away, maxOf(across - 40f, down - 40f, 0f))
-            if (box.moves || across <= NEAR * box.boundW && down <= NEAR * box.boundH) spec.isNear = true
+            val near = if (scrolledX == 0f && scrolledY == 0f) NEAR_AT_REST else NEAR
+            if (box.moves || across <= near * box.boundW && down <= near * box.boundH) spec.isNear = true
         }
         for (spec in specs) spec.priority = if (spec.away == 0f) HTTP_PRIORITY_HIGH else HTTP_PRIORITY_NORMAL
     }

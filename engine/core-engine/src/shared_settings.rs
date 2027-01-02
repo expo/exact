@@ -116,13 +116,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Read again each slot another window saved, and settle the values that
     /// differ in one turn. A removal carries the new default. An unreadable
     /// save and a refused turn leave this window's value alone.
-    pub(crate) fn adopt_saved_settings(&mut self) {
+    pub(crate) fn adopt_saved_settings(&mut self, _reset: bool) -> bool {
         let Some(shared) = &self.shared_settings else {
-            return;
+            return false;
         };
         let (saves, seen) = (&shared.app.saves, shared.seen.load(Ordering::Relaxed));
         if saves.epoch.load(Ordering::Acquire) == seen {
-            return;
+            return false;
         }
         struct Change {
             id: SlotsId,
@@ -146,7 +146,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         // A session that has not opened reads the store when it boots.
         let Some(session) = self.session.as_ref() else {
-            return;
+            return false;
         };
         let plan = &self.plan;
         let writes: Vec<(SlotsId, Value)> = slots
@@ -165,17 +165,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             })
             .collect();
         if writes.is_empty() {
-            return;
+            return false;
         }
         let shared = shared.clone();
         *shared.adopting.lock().unwrap() = writes.iter().map(|(id, _)| *id).collect();
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         let session = self.session.as_mut().expect("open session");
+        #[cfg(exact_reset_inputs)]
+        let settled = if _reset {
+            session.end_inputs(writes).expect("nonempty settings")
+        } else {
+            session.write_slots(writes, Vec::new())
+        };
+        #[cfg(not(exact_reset_inputs))]
         let settled = session.write_slots(writes, Vec::new());
         shared.adopting.lock().unwrap().clear();
-        if self.record_root_state(settled) == Verdict::Accepted {
+        let accepted = self.record_root_state(settled) == Verdict::Accepted;
+        if accepted {
             shared.adopted.store(true, Ordering::Relaxed);
         }
+        accepted
     }
 }

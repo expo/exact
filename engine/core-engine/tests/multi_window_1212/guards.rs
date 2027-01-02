@@ -180,7 +180,10 @@ component App:
         let [first] = engine.take_calls().try_into().ok().expect("first send");
         let reply = Reply::Called(Ok(Value::Number(1.).to_bytes()));
         assert_eq!(engine.deliver(&first.capability, reply), Verdict::Accepted);
-        assert_eq!(engine.take_calls().len(), 1, "next queue head");
+        assert!(
+            engine.take_calls().is_empty(),
+            "the sign-out ended the queue"
+        );
         assert_eq!(engine.url(), "/login");
         let h = take_and_ack(&mut engine).header;
         assert_eq!(engine.navigation_epoch(), 1);
@@ -804,4 +807,50 @@ component Child(id: string):
         assert_eq!(window.deliver(&call.capability, reply), Verdict::Accepted);
     }
     assert_eq!(text(&mut window, "started"), "new|ok|ok|false|false");
+}
+
+#[test]
+fn a_reset_ends_only_sends_already_waiting() {
+    use exact_engine_api::Calls;
+    use exact_plan::Value;
+
+    for change in [r#"nav = reset(nav, "/login")"#, "allowed = false"] {
+        let source = format!(
+            r#"routes nav:
+  tab home "/"
+  tab other "/other":
+    when allowed else redirect login
+  login "/login"
+component App:
+  state allowed = true
+  mutation saved as shape number queue
+  action save:
+    send saved = oldValue()
+    send saved = oldValue()
+  action switch:
+    send saved = signOut()
+    {change}
+  view:
+    column:
+      button "Save" press=save testId="save"
+      button "Switch" press=switch testId="switch"
+"#
+        );
+        let app = ExactApp::new(contract::compile(&source).unwrap());
+        let (mut window, _) = siblings(&app);
+        press(&mut window, "save");
+        let [first] = window.take_calls().try_into().ok().expect("first send");
+        press(&mut window, "switch");
+        assert_eq!(window.url(), "/login");
+        assert_eq!(app.auth_epoch(), 1);
+        let reply = Reply::Called(Ok(Value::Number(1.).to_bytes()));
+        assert_eq!(
+            window.deliver(&first.capability, reply.clone()),
+            Verdict::Accepted
+        );
+        let [next] = window.take_calls().try_into().ok().expect("sign out");
+        assert_eq!(next.source, "signOut", "{change}");
+        assert_eq!(window.deliver(&next.capability, reply), Verdict::Accepted);
+        assert!(window.take_calls().is_empty());
+    }
 }

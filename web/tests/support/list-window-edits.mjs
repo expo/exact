@@ -270,7 +270,7 @@ document.querySelector('[data-testid=draft]').readOnly=false;
           .toEqual({ task:['a','b','c'], settled:'c' });
       };
       await check();
-      const defer = html => once(html, 'if(changed[0]<before.length&&state.slots.size)windowPatchBand', 'if(false)windowPatchBand');
+      const defer = html => once(html, 'if(moved&&state.slots.size)windowPatchBand', 'if(false)windowPatchBand');
       expect(await rejectionMessage(check(defer))).toMatch('the leading key follows both accepted tasks before the frame');
     });
     test(`${mode} literal window rows omit the content patch helper`, async () => {
