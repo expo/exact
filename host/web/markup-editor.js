@@ -774,9 +774,9 @@ function installMarkupEditor(textarea, host) {
       ? new Map([...el.querySelectorAll('.md-hide, .md-collapsed')].map(node => [node, node.textContent])) : null;
   }
   function selectionChanged(defer) {
-    if (destroyed || composing || !host.live(el)) return 0;
+    if (destroyed || composing || !host.live(el)) return null;
     const selObj = document.getSelection(), points = domPoints(selObj), patch = patchEcho;
-    if (!points) { if (defer !== true) patchEcho = null; lastDom = null; return 0; }
+    if (!points) { if (defer !== true) patchEcho = null; lastDom = null; return null; }
     if (patch && selObj.rangeCount === 1 && samePoints(points, patch)) {
       if (defer !== true) { patchEcho = null; placed = null; }
       lastDom = points;
@@ -823,16 +823,15 @@ function installMarkupEditor(textarea, host) {
     const url = window.prompt('Link URL', current || 'https://');
     if (url !== null) run('link', url);
   };
-  function copied() {
-    if (!wasm.mde_copy(h)) return null;
-    const o = new Uint32Array(wasm.memory.buffer, wasm.mde_out(), 2);
-    return source.slice(o[0], o[1]);
-  }
-  // ⌘⇧C: the copy range's plain text, each atom the editor recognized in the whole source its label.
-  const copyPlain = () => {
-    if (!wasm.mde_copy(h)) return;
+  // A clipboard event can precede selectionchange, or follow a selection that left the field.
+  function copied(plain = false) {
+    if (selectionChanged(true) === null || !wasm.mde_copy(h)) return null;
     const [a, b] = new Uint32Array(wasm.memory.buffer, wasm.mde_out(), 2);
-    navigator.clipboard?.writeText(text(wasm.mde_plain(h, a, b))).catch(error => console.warn('exact: plain copy failed', error));
+    return plain ? text(wasm.mde_plain(h, a, b)) : source.slice(a, b);
+  }
+  const copyPlain = () => {
+    const label = copied(true);
+    if (label !== null) navigator.clipboard?.writeText(label).catch(error => console.warn('exact: plain copy failed', error));
   };
   function configure() {
     const disabled = el.hasAttribute('disabled'), readonly = el.hasAttribute('readonly');
@@ -930,8 +929,7 @@ function installMarkupEditor(textarea, host) {
     after(wasm.mde_before_input(h, kindOf('deleteByDrag'), put(''), a, b, now()), { inputType: 'deleteByDrag' });
   }
   if (plainAtoms) el.addEventListener('dragstart', e => {
-    if (destroyed || !e.dataTransfer) return;
-    selectionChanged();
+    if (!e.dataTransfer) return;
     const text = copied();
     if (text === null) return;
     e.dataTransfer.setData('text/plain', text);

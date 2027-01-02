@@ -389,7 +389,14 @@ for (const engine of engines) {
       await page.evaluate(() => { window.copied = []; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: t => { copied.push(t); return Promise.resolve(); } } }); });
       await island(field).click(); await settle(page);
       await page.keyboard.press('ControlOrMeta+Shift+C'); await settle(page);
+      await field.evaluate(() => getSelection().removeAllRanges());
+      await page.keyboard.press('ControlOrMeta+Shift+C');
       expect(await page.evaluate(() => window.copied)).toEqual(['Ex']);
+      expect(await field.evaluate(el => {
+        const cut = new ClipboardEvent('cut', { clipboardData: new DataTransfer(), cancelable: true });
+        el.dispatchEvent(cut);
+        return [cut.defaultPrevented, el.value];
+      })).toEqual([false, 'hi @x now']);
     }, { faceList: [['@x', 'Ex']] });
   }, 60000);
 
