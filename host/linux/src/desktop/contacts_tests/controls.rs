@@ -372,26 +372,40 @@ const COVERED: &str = r#"component App:
   action say(what: string):
     log = `${log}${what}; `
   view:
-    column width=400 height=300:
+    column width=400 height=400:
       text "Page" width=100 height=40
       button "Behind" press=say("press") width=300 height=40
       box pointerdown=say("down") width=300 height=40
       box position="relative" width=300 height=40:
         button "Under" press=say("under") width=300 height=40
         button "Over" disabled=true position="absolute" left=150 top=0 width=100 height=40
+      box pointerdown=say("around") position="relative" width=300 height=40:
+        button "Within" press=say("within") width=300 height=40
+        button "Front" disabled=true position="absolute" left=150 top=0 width=100 height=40
+      scroll width=300 height=60:
+        column position="relative" width=300 height=600:
+          button "Deep" press=say("deep") width=300 height=600
+          button "Lid" disabled=true position="absolute" left=150 top=0 width=100 height=60
       button "Clear" press=clear width=100 height=40
       text `Log ${log}.`
       button "Off" disabled=true position="fixed" left=150 top=40 width=100 height=80
-      button "Inert" inert=true position="fixed" left=20 top=40 width=100 height=80
+      button "Inert" inert=true position="fixed" left=20 top=40 width=50 height=80
+      button disabled=true pointer-events="none" position="fixed" left=80 top=40 width=50 height=80:
+        text "Pass"
 "#;
 
-/// A disabled button keeps a press from what lies behind it. An inert one lets it through.
+/// A disabled button keeps a press from what lies behind it, and not from what holds both. An inert
+/// one and one without pointer events let it through.
 async fn press_covered() {
     use gdk::EventType::{TouchBegin, TouchEnd};
     let hand = Hand::opened("Page").await;
-    for (top, log) in [(40., "press; "), (80., "down; "), (120., "under; ")] {
-        // The first place is free, the second is under the disabled button.
-        for (x, log) in [(270., log), (200., "")] {
+    for (top, free, covered) in [
+        (40., "press; ", ""),
+        (80., "down; ", ""),
+        (120., "under; ", ""),
+        (160., "around; within; ", "around; "),
+    ] {
+        for (x, log) in [(270., free), (200., covered)] {
             at(&hand, top, [x, 20.], &["click", "1"]).await;
             at(&hand, 80., [270., 20.], &["click", "1"]).await;
             logs(&hand, &format!("{log}down; ")).await;
@@ -405,9 +419,13 @@ async fn press_covered() {
         }
     }
     for top in [40., 80.] {
-        at(&hand, top, [60., 20.], &["click", "1"]).await;
+        for x in [45., 105.] {
+            at(&hand, top, [x, 20.], &["click", "1"]).await;
+        }
     }
-    logs(&hand, "press; down; ").await;
+    logs(&hand, "press; press; down; down; ").await;
+    swipes(&hand, [200., 250.]).await;
+    assert!(scrolled(&hand, [270., 230.]) > 0.);
     hand.0.close();
 }
 
