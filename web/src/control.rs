@@ -1261,7 +1261,7 @@ impl Hooks {
         }
     }
 
-    pub(crate) fn restores_at_startup(&self) -> bool {
+    pub(crate) fn has_field_readers(&self) -> bool {
         self.input || self.change
     }
 

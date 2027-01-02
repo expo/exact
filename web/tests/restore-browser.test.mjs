@@ -114,6 +114,29 @@ component Fields(name: string):
         option "b" value="b" selected=(tags.includes("b"))
       text(\`\${note} \${done} \${tags.join(",")}\`, testId=\`\${name}-kept\`)
 `;
+// The field has both readers. Clearing it refuses the turn, so composition must put the title back.
+const editor=`routes nav:
+  home "/" Home
+  item "/item" Home
+component App:
+  state title = "A"
+  action edit(value: string):
+    title = value
+  view:
+    main:
+      input value=title input=edit change=edit aria-label="Title"
+      text \`\${range(title.length == 0 ? 0.5 : 1).length}\`
+      outlet
+component Home:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add
+      link "Item" href="/item"
+      text count.toString() testId="count"
+`;
 // The hourly units also run this file in Firefox and WebKit.
 const engine=process.env.EXACT_WINDOW_BROWSER||'chromium';
 const key='exact:persist:v1:dev.exact.tabs:selection';
@@ -135,6 +158,14 @@ beforeAll(async()=>{
   servers.pages=publish('pages',guarded.replaceAll('  tab ','  '));
   servers.session=publish('session',session);
   servers.screens=publish('screens',screens);
+  // A large page with an initial read can start after the browser restores the fields.
+  servers.large=publish('large',screens.replace('component App:',`source info() -> string:
+  origin serving
+  url "/info"
+component App:
+  resource label = info() as shape string else empty()`).replace('      outlet\n',
+    '      outlet\n      text label\n      if top(nav).name == "home":\n'+'        text "."\n'.repeat(1200)));
+  servers.editor=publish('editor',editor);
   browser=await suiteBrowser(engine);
 },120000);
 afterAll(async()=>{
@@ -155,6 +186,7 @@ function publish(name,source,flags=[],edit=html=>html){
   return Bun.serve({hostname:'127.0.0.1',port:0,fetch:async request=>{
     const {pathname}=new URL(request.url);
     if(pathname==='/elsewhere')return new Response('<p>Elsewhere',{headers:{'Content-Type':'text/html'}});
+    if(pathname==='/info')return Response.json('Ready');
     if(pathname==='/me')return Response.json({signedIn});
     const {body}=(await serve(pathname)).found;
     if(/\.m?js$/.test(pathname))return new Response(body,{headers:{'Content-Type':'text/javascript'}});
@@ -252,7 +284,28 @@ test('every frame after Back from another page has the kept value',()=>tabs(serv
   expect(await page.evaluate(()=>frames_)).toEqual(Array(5).fill('A true A 3'));
 }));
 
-test('Back from another page leaves the fields of each screen to that screen',()=>tabs(servers.screens,async open=>{
+test('a refused composition restores the bound text in an app that keeps screens',()=>tabs(servers.editor,async open=>{
+  const page=await open(),field=page.getByLabel('Title');
+  await field.focus();
+  await field.evaluate(n=>{
+    n.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+    n.value='';
+    n.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+  });
+  expect(await field.inputValue()).toBe('A');
+}));
+test('Back ignores a silent field restoration before the load listener',()=>tabs(servers.editor,async open=>{
+  const page=await open();
+  await press(page,'Add');
+  await page.goto(new URL('/elsewhere',servers.editor.url).href);
+  await page.addInitScript(()=>addEventListener('load',()=>{
+    document.querySelector('input').value='other';
+  },true));
+  await page.goBack({waitUntil:'load'});
+  expect(await page.getByLabel('Title').inputValue()).toBe('A');
+  expect(await read(page,'count')).toBe('1');
+}));
+for(const name of ['screens','large'])test(name+' Back leaves each screen its own fields',()=>tabs(servers[name],async open=>{
   const page=await open(),fill=async(name,note,done,tags)=>{
     await page.getByTestId(name+'-note').fill(note);
     await page.getByTestId(name+'-done').setChecked(done);
@@ -261,7 +314,7 @@ test('Back from another page leaves the fields of each screen to that screen',()
   await fill('home','first',true,['a','b']);
   await press(page,'Open');
   await fill('item','second',false,['b']);
-  await page.goto(new URL('/elsewhere',servers.screens.url).href);
+  await page.goto(new URL('/elsewhere',servers[name].url).href);
   await page.goBack({waitUntil:'load'});
   expect(await read(page,'item-kept')).toBe('second false b');
   expect(await page.getByTestId('item-note').inputValue()).toBe('second');

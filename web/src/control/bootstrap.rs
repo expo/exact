@@ -9,14 +9,14 @@ impl Hooks {
             admission::writer();
         }
         let gestures = !self.ordinary && self.routed && (self.presses || choices);
+        let settle = self.settle();
         if self.input_text() && !startup && !gestures {
-            return Ok(self.settle() + &self.text_history());
+            return Ok(if settle.is_empty() { self.text_history() } else { settle });
         }
         // A select without a value has nothing to repair.
         let free = pick(self.select_default, "&&!(n.localName==='select'&&n.model===undefined)");
         let unread = optional(self.unread, || format!("const controlObserve=e=>{{const n=e.target;if(n._control===1&&!n._reader{free})controlRepair(n)}};r.addEventListener('input',controlObserve,true);"));
-        let settle = self.settle();
-        let restore = self.input || self.change;
+        let restore = self.has_field_readers();
         let select = pick(self.select, if self.ordinary {
             "n.localName==='select'?n.options[n._choices?.get(n.model)??0]?.value:"
         } else {
@@ -24,7 +24,7 @@ impl Hooks {
         });
         let range = pick(self.range, "n._painted??");
         let bound = pick(self.unbound_text, "if(n._control===2&&n.model===undefined)continue;");
-        let early = startup && restore;
+        let early = startup && restore && !self.keeps_visits;
         let observation = if early && self.ordinary {
             "const p=snapshots?snapshots.get(n):controlRead(n);if(!p)continue;"
         } else if early {
@@ -98,10 +98,12 @@ impl Hooks {
             (argument,read.replace("controlRead(n);", "(shown??controlRead(n));"))
         } else { ("",read) };
         let read = argument.to_owned() + click_read + &read;
-        let restored = self.selected.then(|| compact_parts(include_str!("../control-snapshot.js"), &[
+        let restored = (self.selected && (gestures || !self.keeps_visits)).then(|| compact_parts(include_str!("../control-snapshot.js"), &[
             ("snapshot-open", &open),
             // A start that refuses its address leaves `hidden` unset, and this listener stays.
-            ("snapshot-guard", if gestures {
+            ("snapshot-guard", if self.keeps_visits {
+                "if(hidden)return;"
+            } else if gestures {
                 "if(e?.persisted||e?.type==='pageshow'&&performance.getEntriesByType('navigation')[0]?.type!=='back_forward'||hidden)return;"
             } else if early {
                 "if(e?.persisted||performance.getEntriesByType('navigation')[0]?.type!=='back_forward'||hidden)return;"
@@ -114,7 +116,7 @@ impl Hooks {
                 "if(adoption){captureControls();return;}const snapshots=controlRestored;"
             }),
                 pick(restore, order))),
-            ("snapshot-close", if early || gestures { "}addEventListener('pageshow',controlSnapshot);" } else { "});" }),
+            ("snapshot-close", if self.keeps_visits { "}" } else if early || gestures { "}addEventListener('pageshow',controlSnapshot);" } else { "});" }),
             ("snapshot-read", &read),
             ("snapshot-repair", if restore && all_read { "" } else if gestures { "if(!e||e.type==='pageshow')controlRepair(n);" } else { "controlRepair(n);" }),
             ("snapshot-targets", &format!("{}r.querySelectorAll('{targets}')",pick(gestures,"nodes??"))),
@@ -136,6 +138,7 @@ impl Hooks {
             "if(n._control===1){controlSnapshot(e,[...controlFields()].filter(other=>other!==n));return;}".to_owned()
         } else { String::new() };
         let observations = observations.replace("/*control.targets*/", self.textarea_targets())
+            .replace("/*control.return*/", pick(self.keeps_visits, "if(e.type!=='pagehide'&&restoreVisitFields(e))return;"))
             .replace("/*control.gesture-events*/", gesture_events)
             .replace("/*control.choice-peers*/", &peers)
             .replace("/*control.fields*/", if self.gesture_targets.is_empty() { "[]" } else { "controlFields()" })
@@ -157,7 +160,7 @@ impl Hooks {
         let read = if settle.is_empty() {
             "controlSnapshot()"
         } else {
-            "{controlSettle();controlSnapshot()}"
+            "restoreVisitFields()"
         };
         let parsed = optional(!early, || "if(performance.getEntriesByType('navigation')[0]?.type==='back_forward'){const parsed=()=>setTimeout(()=>setTimeout(()=>/*control.read*/));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',parsed,{once:true});else parsed();}".replace("/*control.read*/", read));
 
