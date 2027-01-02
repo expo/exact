@@ -618,6 +618,23 @@ component App:
               text "Mail"
               Count(value=3)
             button "Read" id="read" width=80 flex-shrink=0 press=change
+          scroll swipeContent="mail" swipeLeading=SwipeActions(ids=["read"]):
+            link href="/notes" id="mail" width="100%" flex-shrink=0 testId="led":
+              text "Archive"
+            button "Read" id="read" width=80 flex-shrink=0 press=change
+"#
+            .into(),
+        );
+        emit(
+            format!("growing-values-{development}"),
+            r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        for title in ["Server", "Primary database server", "The address of the primary database server"] key=title:
+          row testId=title:
+            text title
+            text "us-west-2.internal.example.com/a/path/longer/than/any/of/the/windows/that/show/it/in/this/test/of/one/line" flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
 "#
             .into(),
         );
