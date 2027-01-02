@@ -339,6 +339,20 @@ test('a client shell keeps an early draft when it refuses answers for another ad
   },
 }), 30000);
 
+test('a reload with a saved login asks for what the server could not know', () => visit(async (page, reads) => {
+  await reads('left', '3 left');
+  assert.deepEqual(asked, []);
+  await page.getByRole('button', {name: 'Sign in'}).click();
+  left = 5;
+  try {
+    await page.reload({waitUntil: 'networkidle'});
+    await reads('left', '5 left');
+    assert.deepEqual(asked, ['/api/stock/7', '/api/stock/7']);
+  } finally {
+    left = 3;
+  }
+}, {session: 'signed'}), 30000);
+
 async function opens(page, reads) {
   assert.deepEqual(asked, [], 'the browser asks for nothing it was sent');
   await reads('name', 'Lamp 7');

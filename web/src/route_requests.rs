@@ -268,6 +268,7 @@ pub(crate) fn document(
         ",referrer",
         plan.has_timeouts(),
         false,
+        sources::requests::private_reads(plan),
         plan.facts.development,
     );
     let unsent = (!plan.mutations.is_empty()).then_some(!crate::admission::auth::declared(&draft));
@@ -572,6 +573,8 @@ pub(crate) struct Transport<'a> {
     /// Whether a mutation takes the end of a `loadModel` or an `unloadModel`.
     pub models: bool,
     pub timeouts: bool,
+    /// Whether a read stays out of the browser's cache (`sources::requests::private_read`).
+    pub private: bool,
     /// Whether a source answers an `Image`.
     pub pictures: bool,
     /// Whether the page keeps some of them.
@@ -1138,6 +1141,7 @@ pub(crate) fn wire_transport(
                 ",referrer",
                 transport.timeouts,
                 transport.bare,
+                transport.private,
                 transport.development,
             );
             format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}{before}{}{response};}}", fetched(transport.kept))
@@ -1156,6 +1160,7 @@ pub(crate) fn wire_transport(
                 "",
                 transport.timeouts,
                 transport.bare,
+                transport.private,
                 transport.development,
             );
             format!("{options}{}", fetched(transport.kept))
@@ -1280,7 +1285,16 @@ const TIME_LIMIT: &str = concat!(
 /// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
 const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
 
-fn request_options(referrer: &str, timeouts: bool, bare: bool, development: bool) -> String {
+/// A private read names its own cache mode ([`sources::requests::private_reads`]).
+pub(crate) const PRIVATE_READ: &str = "if(request.cache)options.cache=request.cache;";
+
+fn request_options(
+    referrer: &str,
+    timeouts: bool,
+    bare: bool,
+    private: bool,
+    development: bool,
+) -> String {
     let limit = pick(timeouts, TIME_LIMIT).replacen(
         "setTimeout",
         crate::admission::clock::deadline(development),
@@ -1290,7 +1304,8 @@ fn request_options(referrer: &str, timeouts: bool, bare: bool, development: bool
         !bare,
         "if(request.method==='GET')options.cache=forced?'reload':'default';",
     );
-    format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};{cache}")
+    let private = pick(private, PRIVATE_READ);
+    format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};{cache}{private}")
 }
 
 fn proof_capture(unsent: Option<bool>) -> &'static str {

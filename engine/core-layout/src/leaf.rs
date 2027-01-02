@@ -672,6 +672,12 @@ impl MeasureLeaf for CoreLeaf {
         matches!(self.kind, LayoutKind::Text | LayoutKind::AbsentText)
     }
 
+    fn is_picture(&self) -> bool {
+        let is_size = |v: f32| v.is_finite() && v >= 0.;
+        self.kind == LayoutKind::Image
+            && self.natural().is_none_or(|(w, h)| is_size(w) && is_size(h))
+    }
+
     fn is_one_line_wherever_it_fits(&self) -> bool {
         self.line_holds(None)
     }

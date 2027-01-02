@@ -6,6 +6,12 @@ import UIKit
   }
 }
 
+@inline(__always) private func returnToRouteRow(
+  _: some UIView, _: UIViewController, _: UIViewControllerTransitionCoordinator?
+) {}
+
+@inline(__always) private func syncRouteRows(_: some UIView) {}
+
 @inline(__always) private func finishSheetSelection(
   _: some UIView, blocked: @autoclosure () -> Bool
 ) {}
@@ -285,6 +291,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     for visit in Array(controllers.keys) where !liveVisits.contains(visit) {
       controllers.removeValue(forKey: visit)
     }
+    syncRouteRows(self)
   }
   func hostViewController(for view: UIView? = nil) -> UIViewController? {
     sequence(first: (view ?? self) as UIResponder, next: \.next).first { $0 is UIViewController }
@@ -598,6 +605,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
     // A displacement retries the presentation before calling onSettled.
     guard retired else { return }
+    syncRouteRows(self)
     guard modals.needsEntryReconcile else { return presentWaitingModals() }
     modals.needsEntryReconcile = false
     reconcileEntriesWithoutAnimation()
@@ -623,6 +631,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     installing = true
     defer { installing = false }
     presentModals(desired, animateTransitions: animate)
+    syncRouteRows(self)
     if transitionView == nil && requested && snapshot?.header.whole == 0 && waiting() {
       modals.pendingAnimated = true
     }
@@ -1198,7 +1207,10 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       postedPops[id] = nil
     }
     let stack = installing ? nil : popStack(nav)
-    historyPops[id] = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
+    let history = stack.flatMap { HistoryPop(self, $0, page, change, animated) }
+    historyPops[id] = history
+    // A history jump can still be refused at didShow. Wait for its published stack.
+    if history == nil { returnToRouteRow(self, page, change) }
     followShownPage(self, nav, page)
     VoiceOverPlace.keep(nav)
     #if NAV_CHROME

@@ -23,6 +23,12 @@ impl SwiftHooks {
         dynamic: bool,
         sources: &mut Vec<PathBuf>,
     ) {
+        sources.swift(
+            self.window_host
+                && self.hrefs
+                && (dynamic || selection::has_node(plan, exact_schema::NodeType::List)),
+            "list-placement/RouteRow",
+        );
         self.pinned_headers = self.appearance && (dynamic || selection::pinned_headers(plan));
         self.grouped_rows =
             self.appearance && (dynamic || exact_core_plan::presentation::has_grouped_rows(plan));
@@ -544,6 +550,14 @@ impl SwiftHooks {
             simulator && matches!(app, "combobox-palette" | "combobox-probe"),
             "tool/tests/accessibility/ComboWitness",
         );
+        sources.swift(
+            simulator && development && matches!(app, "keyboard-focus" | "window-keys"),
+            "tool/tests/accessibility/GridPress",
+        );
+        sources.swift(
+            simulator && development && app == "window-keys",
+            "tool/tests/accessibility/WindowKeys",
+        );
         let accessibility_fixture = matches!(
             app,
             "product-tabs"
@@ -554,6 +568,7 @@ impl SwiftHooks {
                 | "disclosure-access"
                 | "sidebar-disclosure"
                 | "keyboard-focus"
+                | "window-keys"
                 | "collection-items"
                 | "radio-size"
                 | "system-actions"

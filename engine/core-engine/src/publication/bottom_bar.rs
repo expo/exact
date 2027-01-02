@@ -12,13 +12,10 @@ pub(super) fn takes_space(kind: Kind) -> bool {
     matches!(kind, Kind::Scroll | Kind::NativeView)
 }
 
-fn bar<R>(row: &TextNode, read: impl FnOnce(&str, f32) -> R) -> Option<R> {
+fn inset<R>(row: &TextNode, read: impl FnOnce(&str) -> R) -> Option<R> {
     let set = row.properties.carried()?;
     let text = carried::column_text(set.as_ref(), PropId::ScrollContentInset)?;
-    text.with_str(|value| {
-        let (id, gap) = exact_schema::safe_area::bottom_bar(value)?;
-        Some(read(id, gap))
-    })
+    Some(text.with_str(read))
 }
 
 fn parent(row: &TextNode) -> Option<SlotId> {
@@ -40,15 +37,28 @@ fn matching_bars<'a>(
     reader: &'a ReaderProjection,
     scope: SlotId,
     id: &'a str,
-) -> impl Iterator<Item = (f32, f32)> + 'a {
+) -> impl Iterator<Item = (f32, [f32; 2])> + 'a {
     let order = reader.child_order(scope);
     (0..order.len()).filter_map(move |i| {
         reader.with_row(order.get(i)?, |row| {
             if row.layout?.display == Display::None {
                 return None;
             }
-            bar(row, |target, gap| {
-                (id == target && parent(row) == Some(scope)).then(|| (row.frame()[3], gap))
+            inset(row, |value| {
+                let (target, gaps) = exact_schema::safe_area::bottom_bar(value)?;
+                if id != target || parent(row) != Some(scope) {
+                    return None;
+                }
+                let [x, y, width, height] = row.frame();
+                let [_, _, pane_width, pane_height] = reader.with_row(scope, TextNode::frame)?;
+                if height <= 0.
+                    || y >= pane_height
+                    || y + height <= 0.
+                    || (width > 0. && (x >= pane_width || x + width <= 0.))
+                {
+                    return None;
+                }
+                Some((height, gaps))
             })?
         })?
     })
@@ -73,8 +83,7 @@ fn unique(reader: &ReaderProjection, scope: SlotId, port: SlotId, target: &str) 
     unique
 }
 
-/// Overlapping bars occupy one band. Only the document needs the gap after
-/// its last row, so measure the content and indicator reservations separately.
+/// Overlapping bars can have different gaps, so each edge takes its own maximum.
 pub(crate) fn reservation(reader: &ReaderProjection, port: &TextNode) -> (f32, f32) {
     let Some(id) = port.properties.string(StringProperty::Id) else {
         return (0., 0.);
@@ -86,11 +95,9 @@ pub(crate) fn reservation(reader: &ReaderProjection, port: &TextNode) -> (f32, f
             if bars.peek().is_none() || !unique(reader, scope, port.id, id) {
                 continue;
             }
-            for (height, gap) in bars {
-                if height > 0. {
-                    content = content.max(height + gap);
-                    track = track.max(height);
-                }
+            for (height, [content_gap, indicator_gap]) in bars {
+                content = content.max(height + content_gap);
+                track = track.max(height + indicator_gap);
             }
         }
         (content, track)
@@ -131,8 +138,18 @@ pub(crate) fn refresh(
 ) {
     let mut dirty = BTreeSet::new();
     let mut candidates = BTreeSet::new();
+    let previous_kind = |id| {
+        last.rows
+            .index(id)
+            .and_then(|at| Kind::of(last.tables.items[at].node.kind))
+    };
     let mut include = |row: &TextNode| {
-        if bar(row, |_, _| ()).is_some() {
+        // Only an existing bar can have an old target to release when its ID is empty.
+        let changed_bar = |value: &str| match previous_kind(row.id) {
+            Some(kind) => !takes_space(kind),
+            None => exact_schema::safe_area::bottom_bar(value).is_some(),
+        };
+        if inset(row, changed_bar) == Some(true) {
             dirty.extend(parent(row));
         }
         // Adding or renaming a second target can change the first one's inset.
@@ -164,10 +181,7 @@ pub(crate) fn refresh(
     }
     if !dirty.is_empty() || !candidates.is_empty() {
         reader.for_each_named(|row| {
-            let Some(at) = last.rows.index(row.id) else {
-                return;
-            };
-            if !Kind::of(last.tables.items[at].node.kind).is_some_and(takes_space) {
+            if !previous_kind(row.id).is_some_and(takes_space) {
                 return;
             }
             // Only inspect parents on a port's path. A changed list can
