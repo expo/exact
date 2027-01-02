@@ -240,3 +240,19 @@ export const keyedWidgets = ({node, focus, key, canceled, walk}) => async p => {
   await focus(p, 'three');
   await key(p, 'ArrowRight', 'four');
 };
+
+export function segmentDrags({node, mouseClick}) {
+  return async p => {
+    await p.evaluate(`self.hits=[];
+      for(const b of document.querySelectorAll('[role=radio]'))
+        b.addEventListener('click',()=>hits.push(b.dataset.testid))`);
+    await mouseClick(p,'red','blue');
+    assert.equal(await p.evaluate(`${node('blue')}.ariaChecked`),'true');
+    await mouseClick(p,'blue');
+    assert.deepEqual(await p.evaluate('hits'),['blue','blue']);
+    await p.evaluate(`${node('blue')}.parentNode.style.direction='rtl'`);
+    await mouseClick(p,'blue','red');
+    await mouseClick(p,'red','before');
+    assert.deepEqual(await p.evaluate('hits'),['blue','blue','red']);
+  };
+}

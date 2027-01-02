@@ -35,6 +35,7 @@ pub(crate) struct Script {
     /// Include nested groups even when they handle their own keys.
     pub(crate) groups: [bool; ROLE_KEYS.len()],
     pub(crate) press: bool,
+    pub(crate) segments: bool,
     /// Close an automatic menu popover when Tab leaves it.
     pub(crate) menu: bool,
     pub(crate) fieldset: bool,
@@ -251,6 +252,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut keyed = BTreeSet::new();
     let mut supplied = BTreeSet::new();
     let mut invokers = BTreeSet::new();
+    let mut segments = false;
     let mut seen_toolbars = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
         arms.entry(id).or_insert(arm);
@@ -603,6 +605,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
+            segments |= (radio
+                || tab
+                    && crate::mode::ancestry(plan, plan.node(parent).parent).any(|site| {
+                        props::direct(plan, site.0 as usize, PropId::SemanticTag) == Some("header")
+                    }))
+                && plan.events(&node).any(|event| event == EventKind::Press);
             let menu = groups.contains("menu");
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
@@ -676,7 +684,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     if automatic.is_empty() || own_groups {
         group_keys.clear();
     }
-    let script = (keys.is_some() || menu || press).then_some(Script {
+    let script = (keys.is_some() || menu || press || segments).then_some(Script {
+        segments,
         keys,
         groups,
         menu,
@@ -843,6 +852,12 @@ fn menu_listener(root: &str) -> String {
 fn install(script: Script, fragment: bool) -> String {
     let root = if fragment { "r" } else { "document" };
     let mut out = String::new();
+    // After a drag the browser clicks the common parent, or the starting button
+    // under pointer capture. Wait for that click so a scroll or cancellation wins.
+    if script.segments {
+        out.extend(include_str!("segment-drag.js").lines().map(str::trim));
+        out.push_str(&format!("({root});"));
+    }
     if script.press {
         out.push_str(&crate::press_keys::install(root));
     }
