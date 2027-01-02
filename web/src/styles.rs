@@ -312,11 +312,13 @@ const SUMMARY: &str = "[data-exact-layout=s]{display:inline}[data-exact-layout=c
 /// direction of the author needs no other rule. Where the author's `display` is no grid, the margin
 /// moves it. The grey of the track has a contrast of 3:1 with a light page, a dark page and the
 /// white thumb. A browser that does not know the system's accent takes the light side of Exact's own,
-/// because an unknown keyword would leave the track clear. Layout containment keeps the larger target
-/// of a finger out of the scrollable area around the switch.
+/// because an unknown keyword would leave the track clear. In forced colours the person's palette
+/// replaces the author's track too, or the thumb could vanish in it. Layout containment keeps the
+/// larger target of a finger out of the scrollable area around the switch. The author's `appearance:auto`
+/// asks for the drawn switch too, and would otherwise put the checkbox behind the thumb.
 const SWITCH: &str = "input[switch]{margin:0;flex-shrink:0}\
 @supports not ((hanging-punctuation:first) and (font:-apple-system-body) and (color:light-dark(red,red))){\
-input[switch]{appearance:none;box-sizing:border-box;position:relative;contain:layout;\
+input[switch]{appearance:none!important;box-sizing:border-box;position:relative;contain:layout;\
 display:inline-grid;grid-template:100%/0fr auto 1fr;padding:3px;width:38px;height:22px;border-radius:99px;background:#86868b;print-color-adjust:exact}\
 input[switch]:checked{grid-template-columns:1fr auto 0fr;background:var(--exact-accent,AccentColor)}\
 input[switch]:disabled{opacity:.5}\
@@ -325,13 +327,13 @@ input[switch]::before{content:'';display:block;grid-column:2;height:100%;aspect-
 input[switch]:checked::before{margin-inline-start:auto;background:var(--exact-accent-text,AccentColorText)}\
 @supports not (color:AccentColor){input[switch]:checked{background:var(--exact-accent,#0b66d6)}\
 input[switch]:checked::before{background:var(--exact-accent-text,#fff)}}\
-@media(pointer:coarse){input[switch]::after{content:'';position:absolute;inset:-11px 0}}\
+@media(pointer:coarse){input[switch]::after{content:'';position:absolute;inset:min(0px,50% - 22px)}}\
 @media(prefers-reduced-motion:no-preference){input[switch]{transition:.15s;transition-property:background-color,grid-template-columns}}\
-@media(forced-colors:active){input[switch]{forced-color-adjust:none;background:Canvas;border:1px solid ButtonText;padding:2px}\
+@media(forced-colors:active){input[switch]{forced-color-adjust:none;background:Canvas!important;border:1px solid ButtonText;padding:2px}\
 input[switch]::before{background:ButtonText}\
-input[switch]:checked{background:Highlight;border-color:Highlight}\
+input[switch]:checked{background:Highlight!important;border-color:Highlight}\
 input[switch]:checked::before{background:HighlightText}\
-input[switch]:disabled{opacity:1;background:Canvas;border-color:GrayText}\
+input[switch]:disabled{opacity:1;background:Canvas!important;border-color:GrayText}\
 input[switch]:disabled::before{background:GrayText}}}";
 
 impl crate::census::Census {

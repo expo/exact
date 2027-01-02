@@ -191,6 +191,9 @@ fn only_an_app_with_a_switch_carries_its_look() {
         input type="checkbox" switch checked=true aria-label="Right to left" testId="rtl"
       input type="checkbox" switch checked=true disabled=true aria-label="Disabled" testId="disabled"
       input type="checkbox" switch checked=true width=60 height=30 background-color="#008000" aria-label="Author" testId="author"
+      input type="checkbox" switch appearance="none" checked=true width=40 height=30 background-color="#008000" aria-label="Drawn" testId="drawn"
+      input type="checkbox" switch appearance=(on ? "auto" : "none") checked=true width=40 height=30 background-color="#008000" aria-label="Turned" testId="turned"
+      input type="CHECKBOX" switch appearance="auto" checked=true aria-label="Auto" testId="auto"
       input type="checkbox" switch checked=true display=(on ? "flex" : "block") aria-label="Shown" testId="shown"
       button "Add" press=add testId="add"
       if more:

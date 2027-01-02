@@ -186,6 +186,8 @@ async function switchLook(view,colours){
  expect(await size('author')).toEqual([60,30]);
  expect(await colours('author',.25,.6,.9)).toEqual([[0,128,0],white,white]);
  expect(await colours('shown',.75)).toEqual([white]);
+ expect(await size('auto')).toEqual([38,22]);
+ expect(await colours('auto',.25,.75,.95)).toEqual([filled,white,filled]);
  await view.locator('[data-testid=add]').click();
  expect(await size('added')).toEqual([38,22]);
  expect(await colours('added',.75)).toEqual([white]);
@@ -202,6 +204,11 @@ for(const engine of ['chromium','firefox']){
   expect(corner).toEqual(ground);
   for(const beside of [corner,thumb])expect(contrast(track,beside)).toBeGreaterThan(3);
  },{colorScheme}),hang);
+ test(`${engine} leaves a switch without an appearance to its author`,()=>switches(engine,async(view,colours)=>{
+  const green=[0,128,0];
+  for(const id of ['drawn','turned'])expect(await colours(id,[0,0],.25,.75)).toEqual([green,green,green]);
+  expect(await view.getByRole('switch',{name:'Drawn'}).isChecked()).toBe(true);
+ }),hang);
  test(`${engine} fills a switch that is on without knowing the accent of the system`,()=>switches(engine,async(view,colours)=>{
   expect(await colours('rtl',.75,.25)).toEqual([[11,102,214],white]);
  },{seed:s=>s.replaceAll(/\bAccentColor(Text)?\b/g,'UnknownColor')}),hang);
@@ -211,15 +218,26 @@ for(const engine of ['chromium','firefox']){
   // The person's own palette fills a switch that is on.
   const [fill,ink]=await colours('own',.25,.75);
   for(const other of [ink,track,[204,68,17]])expect(fill).not.toEqual(other);
+  // So it does where the author gave the track a colour.
+  expect(await colours('author',.25,.8)).toEqual([fill,ink]);
  },{forcedColors:'active'}),hang);
- test(`${engine} moves the thumb at once with reduced motion, and a finger has a taller target`,async()=>{
+ test(`${engine} moves the thumb at once with reduced motion, and a finger has a target of 44 pixels`,async()=>{
   const lasts=view=>view.locator('[data-testid=plain]').evaluate(n=>getComputedStyle(n).transitionDuration);
   await switches(engine,async view=>expect(await lasts(view)).toBe('0.15s'));
   await switches(engine,async view=>{
    expect(await lasts(view)).toBe('0s');
-   const {x,y}=await view.locator('[data-testid=plain]').boundingBox();
+   const place=id=>view.locator(`[data-testid=${id}]`).boundingBox();
+   const {x,y}=await place('plain');
    await view.touchscreen.tap(x+19,y-8);
    expect(await view.getByRole('switch',{name:'Plain'}).isChecked()).toBe(true);
+   // Chromium gives a tap beside a control to the nearest one, so a hit test reads the edges.
+   const hits=async(id,dx,dy)=>{
+    const {x,y}=await place(id);
+    return view.evaluate(([id,x,y])=>document.elementFromPoint(x,y).dataset.testid===id,[id,x+dx,y+dy]);
+   };
+   expect([await hits('plain',-2,11),await hits('plain',-4,11),await hits('plain',19,-12)]).toEqual([true,false,false]);
+   // A switch 30 pixels high needs 7 more on each side.
+   expect([await hits('author',30,-6),await hits('author',30,-9)]).toEqual([true,false]);
   },{reducedMotion:'reduce',hasTouch:true});
  },hang);
 }
