@@ -6,8 +6,7 @@ const feeds=new Map();
 const feedHolds=new Map();
 /*writes{*/let feedWrites=[];/*}else{*//*}writes*/
 /*servers{*/// The origin that a request goes to. An argument can name the server of a source.
-// A refused address, `//`, has none.
-const feedServer=request=>request?.url?.[2]&&new URL(request.url,location).origin;/*}else{*//*}servers*/
+const feedServer=request=>request?.url&&new URL(request.url,location).origin;/*}else{*//*}servers*/
 function feedWait(f,ms){
   clearTimeout(f.timer);
   f.timer=/*deadline*/(()=>{if(feedStart(f))release();},ms);

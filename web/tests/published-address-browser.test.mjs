@@ -1090,6 +1090,51 @@ component App:
   expect(warnings.some(text => text.startsWith('Unset canonical'))).toBe(mode === 'development');
 });
 
+published('a refused canonical address takes its tag away in a page without links', 'canonical-alone', `component App:
+  state site = "/one"
+  action edit(value: string):
+    site = value
+  view:
+    column:
+      head canonical=site
+      input value=site input=edit aria-label="Site"
+      text site testId="site"
+`, '/', async page => {
+  const tag = () => page.locator('link[rel=canonical]').evaluateAll(nodes => nodes.map(n => n.getAttribute('href')));
+  for (const [site, href] of [['javascript:alert(1)', []], ['/two', ['/two']]]) {
+    await page.getByLabel('Site').fill(site);
+    await page.getByTestId('site').getByText(site, {exact: true}).waitFor();
+    expect(await tag()).toEqual(href);
+  }
+});
+
+published('a refused address in a long list clears only its own link', 'long-list-addresses', `routes nav:
+  home "/" render=build
+  page "/:id"
+source sites() -> string[]:
+  url "https://site.example/sites"
+component App:
+  resource rows = sites() as shape string[] else empty()
+  view:
+    column height=400:
+      list virtualized=true height=300 estimated-item-height=30:
+        for site in rows key=site:
+          row height=30:
+            link href=site testId="row":
+              text site
+            link "Page" href=("/" + encodeURIComponent(site)) testId="page"
+`, null, async (page, mode, html) => {
+  const sites = ['/fine', 'javascript:alert(1)', '..', '/last', ...Array.from({length: 40}, (_, i) => '/more/' + i)];
+  await page.route('https://site.example/', route => route.fulfill({contentType: 'text/html', body: html}));
+  await page.route('https://site.example/sites', route => route.fulfill({json: sites}));
+  await page.goto('https://site.example/');
+  await page.getByText('/last', {exact: true}).waitFor();
+  const read = name => page.getByTestId(name).evaluateAll(nodes => nodes.slice(0, 4).map(n => n.getAttribute('href')));
+  expect(await read('row')).toEqual(['/fine', null, '..', '/last']);
+  // A parameter of a route takes no slash and no dot segment.
+  expect(await read('page')).toEqual([null, '/javascript%3Aalert%281%29', null, null]);
+});
+
 published('an error beside the address of a canonical link still cancels the turn', 'canonical-error', `component App:
   state n = 1
   action more:

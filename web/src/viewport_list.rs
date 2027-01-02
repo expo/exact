@@ -528,12 +528,14 @@ pub(crate) fn dom(
                     "if(attrs.autofocus!==prior.autofocus)return false;",
                 )?;
             }
-            if plan.view_bindings().any(|b| {
-                b.kind == exact_plan::BindingKind::Prop
-                    && exact_kernel_style::PropId::from_wire(b.id)
-                        .is_some_and(|id| id.widget_aria().is_some())
-                    && !crate::projection::nodes::widget_literal(plan, b.expr)
-            }) {
+            let clears = plan.facts.live_rows.borrow().clears_href
+                || plan.view_bindings().any(|b| {
+                    b.kind == exact_plan::BindingKind::Prop
+                        && exact_kernel_style::PropId::from_wire(b.id)
+                            .is_some_and(|id| id.widget_aria().is_some())
+                        && !crate::projection::nodes::widget_literal(plan, b.expr)
+                });
+            if clears {
                 fill.before(
                     "node.setAttribute(name,attrs[name]);",
                     "if(attrs[name]===null)node.removeAttribute(name);else ",

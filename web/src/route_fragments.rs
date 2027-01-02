@@ -79,7 +79,11 @@ fn can_hold(plan: &Plan, code: exact_plan::Code, ask: Ask) -> bool {
         if match ask {
             Ask::Fragment => sources.raw,
             Ask::Unmatched => texts.any(|text| !matched(plan, text)),
-            Ask::Refused => texts.any(|text| !admitted(text)),
+            Ask::Refused => texts.any(|text| {
+                // A parameter of a route takes no `.` and no `..`.
+                let path = text.split(['?', '#']).next().unwrap_or_default();
+                super::enabled(plan) && path.contains(PLAIN) || !admitted(text)
+            }),
             Ask::Dots => texts.any(|text| {
                 text.contains(UNKNOWN) || text.contains(PLAIN) || text.starts_with('.')
             }),

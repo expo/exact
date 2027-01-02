@@ -34,7 +34,7 @@ function keptMutationPrepare() {
     /*servers{*/let request;
     try {
       request = keptMutationSources[source](args, id);
-      /*dots{*/if (request.url === '//') throw Error(/*kept.dots*/, {cause: 'error'});/*}else{*//*}dots*/
+      /*dots{*/if (request.url === /*kept.refused*/) throw Error(/*kept.dots*/, {cause: 'error'});/*}else{*//*}dots*/
     } catch (error) {
       if (error?.cause !== 'error' && error?.cause !== 'refused') throw error;
       step.record = {id, mutation: row.name, owner};

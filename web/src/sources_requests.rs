@@ -124,9 +124,12 @@ fn makes_dots(plan: &Plan, f: &exact_plan::FetchesRow) -> bool {
     })
 }
 
+/// Stands for a refused address. It parses, and no browser sends a request to it.
+pub(crate) const REFUSED: &str = "'about:'";
+
 /// The check of `exact_plan::resolves_away`, written after the expression of an address. It puts
-/// an address that the browser cannot parse in place of a refused one, so that the request fails
-/// on its own. A kept write looks for that address, as it would wait for a network.
+/// `REFUSED` in place of a refused one, so that the request fails on its own. A kept write looks
+/// for it, as it would wait for a network.
 pub(crate) fn unmoved(plan: &Plan, f: &exact_plan::FetchesRow) -> String {
     crate::resource::optional(makes_dots(plan, f), || {
         let path = plan.str(f.url).split('?').next().unwrap_or_default();
@@ -135,10 +138,10 @@ pub(crate) fn unmoved(plan: &Plan, f: &exact_plan::FetchesRow) -> String {
         let dot = choose(path.contains("%2e"), "(?:[.]|%2[eE])", "[.]");
         let dots = |s: &&str| matches!(s.replace("%2e", ".").as_str(), "." | "..");
         match path.split('/').filter(dots).count() {
-            0 => format!(r".replace(/^[^?]*\/{dot}{{1,2}}([/?#].*|$)/,'//')"),
+            0 => format!(r".replace(/^[^?]*\/{dot}{{1,2}}([/?#].*|$)/,{REFUSED})"),
             // The segments that the source itself declares stay.
             own => format!(
-                r".replace(/^([^?]*?\/{dot}{{1,2}}(?=[/?]|$)){{{}}}.*/,'//')",
+                r".replace(/^([^?]*?\/{dot}{{1,2}}(?=[/?]|$)){{{}}}.*/,{REFUSED})",
                 own + 1
             ),
         }
@@ -334,7 +337,9 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
             ",{cause:'refused'}",
         );
         // A refused address stays as it is.
-        let whole = pick(makes_dots(plan, f), "if(path==='//')return path;");
+        let whole = crate::resource::optional(makes_dots(plan, f), || {
+            format!("if(path==={REFUSED})return path;")
+        });
         url = format!(
             "((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});{whole}return new URL(origin+path).href}})({url})"
         );

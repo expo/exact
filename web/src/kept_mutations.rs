@@ -129,6 +129,10 @@ pub(crate) fn wire(plan: &Plan, reached: &[u32], mut runtime: String) -> Checked
     let mut bridge = crate::routes::select_template(&select(&bridge), "refresh", refreshes);
     if dots {
         bridge.patch("/*kept.dots*/", &quote(exact_plan::DOT_SEGMENT))?;
+        bridge.patch(
+            "/*kept.refused*/",
+            crate::resource::sources::requests::REFUSED,
+        )?;
     }
     bridge.patch("/*kept.app*/", &quote(&plan.app_id))?;
     bridge.patch(

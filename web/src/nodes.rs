@@ -723,6 +723,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
                     || super::props::literal(plan, site, PropId::Type).as_deref() == Some("select"))
         }
         Some(PropId::Href) => plan.facts.live_rows.borrow().clears_href,
+        Some(PropId::HeadCanonical) => crate::plan::literal_string(plan, b.expr).is_none(),
         Some(PropId::SemanticTag) => crate::grouped::part(plan, site).optional_header.is_some(),
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
         Some(PropId::Wakelock) => crate::wakelock::constant(plan, site).is_none(),
