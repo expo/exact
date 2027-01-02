@@ -1059,6 +1059,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                                     space,
                                     epoch,
                                     !state.txn.active,
+                                    true,
                                 );
                                 proof = Some(f_proof);
                                 provisional = f_prov;

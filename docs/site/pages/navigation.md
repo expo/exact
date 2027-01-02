@@ -99,7 +99,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Win
 
 ## Give a full-screen stack a height
 
-Screens with `position="absolute" inset=0` add nothing to the height of `main`. If nothing else gives `main` a height, it is zero points tall, and so is a list with `flex=1` in one of its screens. On iOS the window is then blank, without even the title. `exact check` does not report this. Give `main` `height="100%"` so that the list fills the window below the header and scrolls.
+Screens with `position="absolute" inset=0` add nothing to the height of `main`. If nothing else gives `main` a height, it is zero points tall, and so is a list with `flex=1` in one of its screens. On iOS the window is then blank, without even the title. Give `main` `height="100%"` so that the list fills the window below the header and scrolls.
 
 ```contract
 routes nav:
@@ -128,7 +128,7 @@ test "the list has a positive height":
   expect layout "books" height >= 1
 ```
 
-To see the test fail, remove `height="100%"` from `main` and run it again. The list measures zero points tall. The test computes the layout without a device, so it does not show whether the title appears in the iOS navigation bar.
+To see the test fail, remove `height="100%"` from `main` and run it again. The list measures zero points tall. For this standalone app, `exact check ios` also warns about the height of `main`. The test computes the layout without a device, so it does not show whether the title appears in the iOS navigation bar.
 
 ## What a header becomes
 
@@ -510,6 +510,25 @@ For a header search on iOS, you can also request `searchBarPlacement="button"`. 
 
 An `option` with `disabled` stays visible and cannot be chosen, on macOS and in a page on iOS. The search bar of an iOS `header` cannot show that, so leave the option out with an `if` there.
 
+### Put the system search bar in a list
+
+On iOS, a list can start with the system search bar, which scrolls with the rows. Make an `input type="search"` the first child of the `list` and set `searchBarPlacement="list-header"`:
+
+```contract
+component App:
+  state query = ""
+  view:
+    list width="100%" height="100%":
+      input type="search" bind=query aria-label="Find" searchBarPlacement="list-header" height=56
+      text "First"
+```
+
+Write the value literally, and put the field directly inside the `list`, not inside an `if`. The list can also have `listStyle="grouped"`, `"inset-grouped"` or `"plain"`, with its sections after the field.
+
+- **iOS** shows Cancel while the person edits. Cancel clears the query and dismisses the keyboard. The build of a UIKit app of your own that embeds an Exact session refuses this placement, so leave it out there.
+- **Web, macOS and Android** show the `input` as you wrote it, at the top of the list.
+- **Linux and Windows** refuse `searchBarPlacement`. Leave it out of the entry for those hosts. In a list with one of those styles, also move the field into a row of a `section`, because without the attribute such a list takes only sections.
+
 ### Hide the bar or make it clear
 
 `navigationBar` on the route's outer element takes one of five values:
@@ -737,7 +756,7 @@ To give a screen a movement of its own, such as a fade, [choose how it opens and
 
 On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
 
-Within the same web document, Back and Forward also return focus to the control that had it, such as the link that opened the next page. If that control is gone, hidden or disabled, focus moves to the page's first heading. An action that goes back can focus another control instead with `focus` or `selectText`, as [Sheets](#sheets) shows.
+On the web, a page that opens takes the focus, so that a screen reader starts there. So does the page that `reset` opens, as after sign-in. A tab that the person selects keeps the focus. Within the same web document, Back and Forward also return focus to the control that had it, such as the link that opened the next page. If that control is gone, hidden or disabled, focus moves to the page's first heading. An action that goes back can focus another control instead with `focus` or `selectText`, as [Sheets](#sheets) shows.
 
 To link to a part of a page, give the part an `id`, as in `h2 "Install" id="install"`, and write `link "Install" href="/guide#install"`. On a standalone web page or an embedded app with document history, the link scrolls the window and any scroll box around the part, if the part is there when the page opens. In an app with an `outlet`, one of its links must also name the part in full, as here. For a computed name, such as `` `/guide#${name}` ``, or a part that appears later, such as with its data, read `fragment(top(nav))` in the view. The page then scrolls when the part appears, unless the reader clicks, types or scrolls first.
 

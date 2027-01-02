@@ -15,6 +15,13 @@ style Moved:
 
 component App:
   state ends = ""
+  state midpoint = "none"
+  state resets = 0
+  action position(scale: number, x: number, y: number):
+    midpoint = `${round(x)},${round(y)}`
+  action observe(dx: number, dy: number, clause: number, cancelled: bool):
+    if cancelled:
+      resets = resets + 1
   action ended(key: string, scale: number, x: number, y: number):
     ends = `${ends}${key}${round(scale * 100)}`
   state step = 0
@@ -56,3 +63,7 @@ component App:
       box testId="chart" width=100 height=24 gesture="pinch" pinchrelease=ended("b")
       box testId="mixed" width=100 height=24 gesture="pan(x, scroll=block); pinch" pinchrelease=ended("c")
       text ends testId="ends"
+      box testId="observed" width=200 height=100
+        gesture="pan(y); photo-transform(); pinch(min-delta=0); simultaneous(0,1); simultaneous(1,2); exclusive(2,0)"
+        panupdate=observe pinch=position pinchrelease=position
+      text `${midpoint}/${resets}` testId="midpoint"

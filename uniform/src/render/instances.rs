@@ -97,9 +97,9 @@ pub(super) struct KeptTexts {
     pages: u32,
 }
 
-/// The instances of one text.
+/// The instances of one text, each with the box of its mark.
 struct KeptText {
-    data: Vec<u8>,
+    shown: Vec<Shown>,
     marks: Vec<Mark>,
     parts: Vec<KeptPart>,
     /// The text's group and those around it as they were.
@@ -108,13 +108,19 @@ struct KeptText {
     page: u32,
 }
 
+/// What an instance of a text shows in its box.
+enum Shown {
+    /// The mask with this word, in this colour.
+    Letter(u32, [u8; 4]),
+    /// One of the text's quads.
+    Line(u32),
+}
+
 /// Consecutive instances of a text that one chunk can hold.
 struct KeptPart {
     instances: Range<usize>,
     /// How many groups around the text's own the one is that cuts these.
     out: usize,
-    /// Where that was among the slots.
-    slot: u32,
     needs: Needs,
     bounds: [f32; 4],
     /// The texture of the atlas that has the letters. None for a line.
@@ -397,23 +403,28 @@ impl<'a> Instances<'a> {
             None => KeptText::of(text, groups, around().collect(), atlas, masks)?,
         };
         known.page = page;
-        for part in &mut known.parts {
+        for part in &known.parts {
             let group = outward(groups, text.group as usize)
                 .nth(part.out)
                 .expect("as many groups as before");
             let slot = self.slot(group);
-            let bytes =
-                part.instances.start * STRIDE as usize..part.instances.end * STRIDE as usize;
-            if slot != part.slot {
-                part.slot = slot;
-                for instance in known.data[bytes.clone()].chunks_exact_mut(STRIDE as usize) {
-                    instance[STRIDE as usize - 4..].copy_from_slice(&slot.to_le_bytes());
-                }
-            }
             let at = self.next();
-            self.data.extend_from_slice(&known.data[bytes]);
-            self.marks
-                .extend_from_slice(&known.marks[part.instances.clone()]);
+            let marks = &known.marks[part.instances.clone()];
+            for (mark, shown) in marks.iter().zip(&known.shown[part.instances.clone()]) {
+                let bytes = match *shown {
+                    Shown::Letter(mask, colour) => Quad::square(mark.edges, colour, mask, slot),
+                    Shown::Line(nth) => {
+                        let quad = text.letters.quads[nth as usize];
+                        Quad {
+                            group: slot,
+                            ..quad
+                        }
+                        .bytes(NO_MASK)
+                    }
+                };
+                self.data.extend_from_slice(&bytes);
+            }
+            self.marks.extend_from_slice(marks);
             self.chunk(Chunk {
                 needs: part.needs,
                 around: (part.texture.is_none() && part.instances.len() == 1).then_some(Shape {
@@ -622,7 +633,7 @@ impl KeptText {
     ) -> Option<Self> {
         let items = &text.letters.items;
         let mut out = Self {
-            data: Vec::with_capacity(items.len() * STRIDE as usize),
+            shown: Vec::with_capacity(items.len()),
             marks: Vec::with_capacity(items.len()),
             parts: vec![],
             around,
@@ -637,11 +648,15 @@ impl KeptText {
                 }
                 _ => (LINE, [0; 2], [0; 4]),
             };
-            let (quad, mask, texture) = match (item, held.place) {
-                (Item::Quad(nth), _) => (text.letters.quads[*nth as usize], NO_MASK, None),
+            let (quad, mask, texture, shown) = match (item, held.place) {
+                (Item::Quad(nth), _) => {
+                    let quad = text.letters.quads[*nth as usize];
+                    (quad, NO_MASK, None, Shown::Line(*nth))
+                }
                 (_, Some(place)) => {
-                    let quad = masked(origin, 0, colour, place);
-                    (quad, place.word(), Some(place.texture))
+                    let (quad, word) = (masked(origin, 0, colour, place), place.word());
+                    let shown = Shown::Letter(word, colour);
+                    (quad, word, Some(place.texture), shown)
                 }
                 _ => continue,
             };
@@ -655,12 +670,11 @@ impl KeptText {
             let next = KeptPart {
                 instances: out.marks.len()..out.marks.len() + 1,
                 out: steps.count(),
-                slot: 0,
                 needs: Needs::of(&quad, mask),
                 bounds: edges,
                 texture,
             };
-            out.data.extend_from_slice(&quad.bytes(mask));
+            out.shown.push(shown);
             out.marks.push(Mark {
                 edges,
                 hash: plain(name, edges, quad.colour),

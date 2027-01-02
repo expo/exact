@@ -2,7 +2,9 @@
 use super::{esm::Inputs, source_names};
 use crate::diagnostic::{input_error, tools_unavailable};
 use exact_diag::{Class, Diagnostic, Id, Range, Severity};
-use exact_js_ts_build::{check_collected_with_direct, direct::DirectSurface, BuildError, Tools};
+use exact_js_ts_build::{
+    check_collected_with_direct, direct::DirectSurface, timed, AppBundleCache, BuildError, Tools,
+};
 use std::path::Path;
 
 // Only a release without a pin may use the contributor's tools or skip a check.
@@ -68,6 +70,7 @@ pub(crate) fn check(
     inputs: &Inputs,
     expected_sources: Option<&[String]>,
     direct: Option<&DirectSurface>,
+    cache: Option<&mut AppBundleCache>,
 ) -> Result<Option<Diagnostic>, Box<Diagnostic>> {
     let installed = pinned(app).map_err(tools_unavailable)?;
     let resolved = installed.map_or_else(Tools::resolve_checker, |tools| {
@@ -84,7 +87,14 @@ pub(crate) fn check(
     let (text, all_names) =
         signatures(plan, map).map_err(input_error("Check the Contract sources"))?;
     let names = expected_sources.unwrap_or(&all_names);
-    check_collected_with_direct(app, &checker, inputs, &text, names, direct).map_err(|error| {
+    let mut spent = std::time::Duration::ZERO;
+    let checked = timed(&mut spent, || {
+        check_collected_with_direct(app, &checker, inputs, &text, names, direct)
+    });
+    if let Some(cache) = cache {
+        cache.times.check = spent;
+    }
+    checked.map_err(|error| {
         if error.code.starts_with("toolchain.") {
             return tools_unavailable(error);
         }

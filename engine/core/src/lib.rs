@@ -250,21 +250,14 @@ impl CoreSession {
             .get(self.refusal_end.checked_sub(1)?)
             .copied()
     }
-    /// Forget the outcome of every settled transaction but the last refusal's, which
-    /// [`status`](Self::status) reports; the unsettled ones stay pending.
-    pub fn forget_settled_outcomes(&mut self) {
-        let settled = self.settled_records;
-        let forgotten = self
-            .protocol
-            .forget(settled, self.refusal_end.checked_sub(1));
-        self.settled_records -= forgotten;
-        if self.refusal_end > 0 {
-            self.refusal_end = if self.refusal_end <= settled {
-                1
-            } else {
-                self.refusal_end - forgotten
-            };
-        }
+    /// Forget the outcome of every transaction but the last refusal's, which
+    /// [`status`](Self::status) reports and which stays pending until a turn settles.
+    pub fn forget_outcomes(&mut self) {
+        let pending = self.pending_status_marker();
+        let all = self.outcomes().len();
+        self.protocol.forget(all, self.refusal_end.checked_sub(1));
+        self.refusal_end = self.outcomes().len();
+        self.settled_records = self.refusal_end - usize::from(pending);
     }
     pub fn pending_status_marker(&self) -> bool {
         self.outcomes().len() != self.settled_records
@@ -648,7 +641,8 @@ impl Turn<'_> {
     pub fn pending_status(&self) -> Option<TurnRecord> {
         self.pending_statuses().last().copied()
     }
-    /// All status changes since the last successful settlement, in admission order.
+    /// The status changes since the last successful settlement that the session has not
+    /// forgotten, in admission order.
     pub fn pending_statuses(&self) -> &[TurnRecord] {
         &self.session.outcomes()[self.session.settled_records..]
     }

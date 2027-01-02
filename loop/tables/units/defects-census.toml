@@ -331,6 +331,7 @@ paths = [
     "markdown/tests",
     "modules/android-runtime/tests",
     "modules/packages/convex/tests",
+    "modules/packages/ink/tests",
     "modules/packages/local-server/tests",
     "modules/packages/maps/tests",
     "modules/packages/notifications/tests",

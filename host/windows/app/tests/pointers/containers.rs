@@ -562,3 +562,50 @@ fn a_slider_that_its_listener_takes_away_ends_the_press() {
         assert_eq!(log, "down; cancel; ", "{gone}{opens}");
     }
 }
+
+/// The logs are those of Chromium.
+#[test]
+fn seeded_a_container_hears_a_press_on_a_disabled_button_outside_its_box() {
+    let source = r##"component App:
+  state log = ""
+  action clear:
+    log = ""
+  action hear(what: string, e: PointerEvent):
+    log = `${log}${what} ${e.target} ${e.offsetX},${e.offsetY} ${e.buttons}; `
+  action say(what: string):
+    log = `${log}${what}; `
+  view:
+    column id="page" width=400 height=400 PAGE:
+      box width=100 height=40
+      column id="all" position="relative" pointerdown=hear("down") pointerup=hear("up") width=300 height=40:
+        button "Off" id="off" position="absolute" left=150 top=160 width=100 height=40 disabled=true press=say("press")
+        button "On" id="on" position="absolute" left=150 top=210 width=100 height=40 press=say("press")
+        button "Open" id="open" popovertarget="panel" width=100 height=40
+        box id="panel" popover="auto" position-area="bottom" width=100 height=40:
+          button "In" press=say("in") width=100 height=40
+      box ELSEWHERE width=100 height=10
+      text log testId="log"
+      button press=clear testId="clear" position="absolute" top=380 left=0 width=40 height=20:
+        text "x"
+"##;
+    let capture = r#"pointerdowncapture=say("elsewhere")"#;
+    // The column is nearer than the page, which the button is in too.
+    for (page, elsewhere) in [("", ""), ("", capture), ("pointerdown=say(\"page\")", "")] {
+        let source = source.replace("PAGE", page);
+        let mut display = open(&source.replace("ELSEWHERE", elsewhere));
+        send(&mut display, [Resize((400, 400), 96), Expose]);
+        let off = press_at(&mut display, (200, 220));
+        let case = format!("{page}{elsewhere}");
+        assert_eq!(off, "down off 200,180 1; up off 200,180 0;", "{case}");
+        let on = press_at(&mut display, (200, 270));
+        let expected = "down on 200,230 1; up on 200,230 0; press;";
+        assert_eq!(on, expected, "{case}");
+        // An open panel keeps its press.
+        let open = press_at(&mut display, (20, 60));
+        assert_eq!(open, "down open 20,20 1; up open 20,20 0;", "{case}");
+        support::show(&mut display);
+        let within = press_at(&mut display, (50, 100));
+        let alone = within.ends_with("in;") && !within.contains("down");
+        assert!(alone, "{case}: {within}");
+    }
+}

@@ -350,10 +350,13 @@ pub fn bundle_local_esm(
     modules: &[&str],
     maps: Option<&mut Vec<crate::SourceMap>>,
     direct: Option<&crate::direct::DirectSurface>,
+    cache: Option<&mut crate::AppBundleCache>,
 ) -> Result<String, BuildError> {
+    let mut times = crate::ToolTimes::default();
     let mut snapshot = crate::snapshot::copy(req)?;
-    let stage =
-        crate::web::check_snapshot(tools, req, &mut snapshot, None, direct, &|c| c.output())?;
+    let stage = crate::timed(&mut times.check, || {
+        crate::web::check_snapshot(tools, req, &mut snapshot, None, direct, &|c| c.output())
+    })?;
     let bun = tools.bundles_with_bun();
     // Only bundle the modules the browser compiler has admitted and linked.
     let linked = tempfile::tempdir_in(&stage)?;
@@ -411,12 +414,13 @@ pub fn bundle_local_esm(
     if maps.is_some() {
         command.arg("--sourcemap=external");
     }
-    let out = command
-        .current_dir(linked.path())
-        .arg("--minify")
-        .env_remove("NODE_PATH")
-        .output()
+    command.current_dir(linked.path());
+    command.arg("--minify").env_remove("NODE_PATH");
+    let out = crate::timed(&mut times.bundle, || command.output())
         .map_err(|error| crate::cannot_start(tools.bundler(), error))?;
+    if let Some(cache) = cache {
+        cache.times = times;
+    }
     if !out.status.success() {
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }

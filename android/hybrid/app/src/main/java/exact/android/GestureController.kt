@@ -392,10 +392,16 @@ class GestureController(
                 }
                 composedTransforms.remove(id)
                 handoffBounds.remove(id)
-                if (id.toLong() in activeHitChain) lostTouchTarget = true
+                if (id.toLong() in activeHitChain) {
+                    // An id can already name the next mount by the time unregister cancels the pan.
+                    if (scene.nodes[id]?.generation != registered.generation) drainCommits(discard = id)
+                    lostTouchTarget = true
+                }
             }
         }
-        if (lostTouchTarget) retireTouch(now)
+        if (lostTouchTarget || (activeTargetNodeId != 0 && scene.isHiddenByCoverOrInert(activeTargetNodeId, canvasRoot))) {
+            retireTouch(now)
+        }
         if (detachedNonIdentity) {
             onTransformsChanged()
         }
@@ -1296,7 +1302,7 @@ class GestureController(
         if (registrations.isNotEmpty() || styles.isNotEmpty() || reorderActive || hasReorderLists()) update()
     }
 
-    private fun drainCommits() {
+    private fun drainCommits(discard: Int? = null) {
         val h = handle
         if (h == 0L) return
         val flat = Native.gestureTakeCommits(h) ?: return
@@ -1306,7 +1312,7 @@ class GestureController(
             val wireKind = flat[i + 1].toIntOrNull()
             val payload = flat[i + 2]
             i += 3
-            if (nodeId != null && wireKind != null) {
+            if (nodeId != null && nodeId != discard && wireKind != null) {
                 onCommit(nodeId, wireKind, pinchInPage(wireKind, payload, hostView, anchorCenterXDp, anchorCenterYDp))
             }
         }

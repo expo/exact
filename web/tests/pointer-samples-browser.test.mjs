@@ -201,3 +201,46 @@ test('a scrolled button and the capture listener each measure the down and its s
     expect(await log.textContent()).toBe('35/35 shift 25/25');
   });
 }, 30000);
+
+test('a pen draws while the side of the hand rests on the same pad', async () => {
+  await withBrowserApp('palm', async (app, browser) => {
+    await Bun.write(resolve(app, 'app.json'), JSON.stringify({app: {id: 'org.exact.palm', name: 'Palm'}}));
+    await Bun.write(resolve(app, 'app.contract'), `component App:
+  state log = ""
+  action note(mark: string, e: PointerEvent):
+    if !log.endsWith(\`\${e.pointerType}\${mark} \`):
+      log = \`\${log}\${e.pointerType}\${mark} \`
+  view:
+    column pointerdown=note("(") pointerup=note(")"):
+      view id="pad" aria-label="Pad" width=300 height=200 touch-action="none" pointerdown=note("+") pointermove=note("~") pointerup=note("-") pointercancel=note("!")
+      text log testId="log"
+`);
+    const page = await publishedPage(app, resolve(app, 'site'), browser);
+    const client = await page.context().newCDPSession(page);
+    const {x, y} = await page.locator('#pad').boundingBox();
+    const palm = (type, ...at) => client.send('Input.dispatchTouchEvent', {type, touchPoints: at.map(([x, y]) => ({x, y, radiusX: 30}))});
+    const pen = (type, x, y, buttons = 1) => client.send('Input.dispatchMouseEvent',
+      {type, x, y, buttons, button: 'left', clickCount: 1, pointerType: 'pen'});
+    const heard = expected => page.waitForFunction(expected =>
+      document.querySelector('[data-testid=log]').textContent.trim() === expected, expected).catch(async () =>
+      expect((await page.getByTestId('log').textContent()).trim()).toBe(expected));
+    await palm('touchStart', [x + 200, y + 150]);
+    await heard('touch+ touch(');
+    await pen('mousePressed', x + 50, y + 40);
+    await pen('mouseMoved', x + 90, y + 60);
+    await pen('mouseReleased', x + 90, y + 60, 0);
+    await heard('touch+ touch( pen+ pen( pen~ pen- pen)');
+    // The pen takes neither the end of the palm nor its drag outside the pad.
+    await palm('touchMove', [x + 200, y + 260]);
+    await palm('touchEnd');
+    await heard('touch+ touch( pen+ pen( pen~ pen- pen) touch~ touch- touch)');
+    // A palm that drags keeps its own capture when the pen lifts.
+    await palm('touchStart', [x + 200, y + 150]);
+    await palm('touchMove', [x + 200, y + 170]);
+    await pen('mousePressed', x + 50, y + 40);
+    await pen('mouseReleased', x + 50, y + 40, 0);
+    await palm('touchMove', [x + 200, y + 260]);
+    await palm('touchEnd');
+    await heard('touch+ touch( pen+ pen( pen~ pen- pen) touch~ touch- touch) touch+ touch( touch~ pen+ pen( pen- pen) touch~ touch- touch)');
+  });
+}, 30000);

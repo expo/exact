@@ -423,6 +423,29 @@ component App:
 }
 
 #[test]
+fn a_repeated_refusal_holds_what_one_refusal_holds() {
+    const SRC: &str = r#"component App:
+  state n = 0
+  action divide:
+    n = 1 / n
+  view:
+    text `${n}`
+"#;
+    let plan = compile_frames(SRC);
+    let size = Constraints::new(400 * 64, 300 * 64);
+    let mut s = boot_selected(&plan, 1, size, "/", 0., dynamic_links()).unwrap();
+    let mut refuse = |times: usize| {
+        for _ in 0..times {
+            s.action(ActionsId(0), &[]).unwrap_err();
+            drain(&mut s);
+        }
+        live_bytes()
+    };
+    let held = refuse(20);
+    assert_eq!(refuse(2_000), held);
+}
+
+#[test]
 fn settlement_direct_loads_dynamic_reads_and_multi_write_last_write_wins() {
     const SRC: &str = r#"component App:
   state flag = true

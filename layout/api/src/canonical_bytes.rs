@@ -181,6 +181,7 @@ record!(Fragment {
     border,
     bfc_block_offset,
     self_collapsing,
+    measured,
     end_margin_strut,
     exclusions_out,
     break_token,

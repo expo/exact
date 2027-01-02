@@ -71,6 +71,11 @@ impl Libraries {
         let _ = self.http.set(hooks);
     }
 
+    #[cfg(all(exact_app_direct, feature = "app-sources"))]
+    pub fn direct(&self) -> Vec<exact_library_session::Library> {
+        self.inner.libraries()
+    }
+
     pub fn follow(&mut self, scope: Scope) {
         if self.scope.is_some_and(|prior| prior != scope) {
             self.inner.reset("the account changed");
