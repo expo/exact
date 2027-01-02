@@ -1,6 +1,16 @@
 //! The hooks that the UIKit host calls, chosen by what the app uses.
 use super::*;
 
+pub(in crate::build) fn app_group_id(manifest: &serde_json::Value) -> Option<String> {
+    manifest
+        .pointer("/host/ios/appGroups/0")
+        .and_then(|v| {
+            v.as_str()
+                .or_else(|| v.get("id").and_then(|id| id.as_str()))
+        })
+        .map(str::to_owned)
+}
+
 impl SwiftHooks {
     pub(crate) fn select_event_fields(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
         let reads = |record, name| reloadable || plan.optional_fields(record).any(|f| f == name);
@@ -42,6 +52,10 @@ impl SwiftHooks {
             sources.swift(true, "development/LiveReload");
             sources.swift(!self.phone_live, "development/LiveServer");
             if self.phone_live {
+                if self.ibex_carrier {
+                    own.config.uikit.phone_revisions = true;
+                    *header += "int32_t exact_phone_open_status(void *);\n";
+                }
                 sources.group("phone", &["SaveConnection", "PhoneSaves", "PhoneRevisions"]);
             }
         } else if own.phone || saves {
@@ -760,6 +774,20 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             crate::build::APP_DOWNLOAD_STUB,
         );
         out.when(self.app_upload || self.app_download, "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: nil) }\n");
+        if self.phone_live {
+            out.push_str(swift(
+                self.ibex_carrier,
+                r#"
+@MainActor func phoneWorkerOpening(_ view: SessionView) -> Bool {
+  let carrier = IbexCarrierHost.attached(to: view)
+  let status = carrier?.withWorker { exact_phone_open_status($0.raw) } ?? -1
+  if status < 0 { view.refuse("Cannot run the bundled app bytecode") }
+  return status == 0
+}
+"#,
+                "@MainActor func phoneWorkerOpening(_: SessionView) -> Bool { false }\n",
+            ));
+        }
         if self.ibex_carrier {
             out.push_str("@MainActor func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) {\n  let carrier = screen.prepareIbexCarrier() as? IbexCarrierHost\n");
             out.when(self.window_host && self.in_app_abi && !self.resident && (shared_delivery || self.delivery == DeliveryHooks::None),

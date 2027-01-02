@@ -20,7 +20,7 @@ import UIKit
       return refusal == nil
     }
     if refusal == nil {
-      let shown = await settled { screen.sessions.first }
+      let shown = await settled(waiting: phoneWorkerOpening) { screen.sessions.first }
       if let failure = shown?.failure {
         refusal = failure.text ?? "The app refused this revision."
         reloader.reopen(previous)

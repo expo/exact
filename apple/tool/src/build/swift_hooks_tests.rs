@@ -1468,14 +1468,12 @@ fn linked_live_hosts_select_the_reloader_and_keep_the_bundled_launch_path() {
         assert_eq!(has("SimulatorSaves.swift"), !linked_live);
         assert_eq!(has("LiveServer.swift"), linked_live && !phone_live);
         assert_eq!(has("PhoneRevisions.swift"), phone_live);
+        let flags = host.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_phone_revisions"), phone_live);
+        assert_eq!(header.contains("exact_phone_open_status"), phone_live);
         assert_eq!(has("SimulatorLaunch.swift"), !phone_live);
         assert_eq!(header.contains("exact_phone_save"), !linked_live);
-        assert_eq!(
-            host.config
-                .product_rustflags()
-                .contains(&"exact_phone_saves"),
-            !linked_live
-        );
+        assert_eq!(flags.contains(&"exact_phone_saves"), !linked_live);
         let flags = swift_link::host_defines(&hooks, &Default::default());
         assert_eq!(
             flags

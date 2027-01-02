@@ -197,11 +197,14 @@ enum Host {
 }
 
 /// Whether the prebuilt phone host runs the app. It has no Swift and no app code of an app.
-fn runs_template(app: &Path) -> Result<bool> {
+fn runs_template(request: &Request) -> Result<bool> {
     let sdk = SdkTarget::Device;
     let classification = classify(&ClassifyRequest {
-        app_dir: app,
-        overrides: Default::default(),
+        app_dir: &request.cwd,
+        overrides: exact_apple_stamp::plist::BundleOverrides {
+            bundle_id: request.string("bundle-id"),
+            ..Default::default()
+        },
         sdk,
         host_target: release::current_target(),
         host_env: release::detect_host_env(exact_toolchain_api::ReleasePlatform::Ios),
@@ -210,9 +213,12 @@ fn runs_template(app: &Path) -> Result<bool> {
             part_pin: None,
         }),
         keeps_secrets: false,
-    })
-    .map_err(|e| e.to_string())?;
-    Ok(classification.stampable)
+    });
+    match classification {
+        Ok(app) => Ok(app.stampable),
+        Err(error) if error.code == "stamp.minimum-os-too-low" => Ok(false),
+        Err(error) => Err(error.to_string().into()),
+    }
 }
 
 pub(super) struct Phone {
@@ -234,7 +240,7 @@ impl Phone {
         }
         let work = private.tempdir()?;
         let pair = pair::Pair::bind(address)?;
-        let (host, bundle, identifier) = if links_whole_apps() && !runs_template(&request.cwd)? {
+        let (host, bundle, identifier) = if links_whole_apps() && !runs_template(request)? {
             let driver = sign::development_driver;
             let (whole, bundle, id) =
                 whole::Whole::launch(request, sdk, work.path(), &pair, driver)?;

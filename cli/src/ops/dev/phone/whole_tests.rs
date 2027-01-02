@@ -88,8 +88,8 @@ fn request(dir: &Path, more: &str) -> Request {
 #[test]
 fn an_app_with_its_own_swift_view_is_linked_whole() {
     let (app, _) = fixture();
-    assert!(!runs_template(app.path()).unwrap());
-    assert!(runs_template(Path::new("../apps/hello")).unwrap());
+    assert!(!runs_template(&request(app.path(), "")).unwrap());
+    assert!(runs_template(&request(Path::new("../apps/hello"), "")).unwrap());
     let pair = pair::Pair::bind(Ipv4Addr::LOCALHOST).unwrap();
     let request = request(app.path(), "--bundle-id org.example.other");
     let refusal = Whole::launch(
@@ -269,11 +269,27 @@ fn only_the_phone_launch_links_the_save_client() {
     let dir = app.path();
     let work = tempfile::tempdir().unwrap();
     let pair = pair::Pair::bind(Ipv4Addr::LOCALHOST).unwrap();
+    edit(
+        dir,
+        "app.json",
+        r#""start_url""#,
+        r#""host":{"ios":{"minimumOS":"16.0"}},"start_url""#,
+    );
     let phone = request(dir, "");
+    assert!(!runs_template(&phone).unwrap());
     let (whole, bundle, _) =
         Whole::launch(&phone, SdkTarget::Device, work.path(), &pair, accepts).unwrap();
     edit(dir, "app.contract", ": label", ": changed");
     assert!(!whole.save(&phone).unwrap().is_empty());
+    edit(dir, "app.json", "/sheet", "/");
+    let refusal = whole.save(&phone).unwrap_err().to_string();
+    assert!(refusal.contains("app.json changed"), "{refusal}");
+    edit(
+        dir,
+        "app.json",
+        r#""start_url":"/""#,
+        r#""start_url":"/sheet""#,
+    );
     edit(
         dir,
         SWIFT,
@@ -309,7 +325,12 @@ fn check_client(bundle: &Path, out: &Path, expected: bool) {
     assert!(build.contains("platform IOS\n"), "{build}");
     let symbols = fs::read_to_string(out.join("symbols.txt")).unwrap();
     assert!(symbols.contains("SessionView"));
-    for client in ["PhoneSaves", "LiveDevReloader", "LiveDevRevision"] {
+    for client in [
+        "PhoneSaves",
+        "LiveDevReloader",
+        "LiveDevRevision",
+        "exact_phone_open_status",
+    ] {
         assert_eq!(symbols.contains(client), expected, "{client}");
     }
     assert_eq!(bundle.join(PHONE_PAIRING).exists(), expected);
@@ -317,4 +338,63 @@ fn check_client(bundle: &Path, out: &Path, expected: bool) {
     let info = text("/usr/bin/plutil", &["-p", plist.to_str().unwrap()]);
     assert_eq!(info.contains("NSLocalNetworkUsageDescription"), expected);
     assert!(!info.contains("NSAppTransportSecurity"), "{info}");
+}
+
+#[test]
+fn a_phone_template_uses_the_bundle_id_supplied_for_signing() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::copy("../apps/hello/app.contract", dir.join("app.contract")).unwrap();
+    let launch = request(dir, "--bundle-id org.example.hello");
+    assert!(runs_template(&launch).unwrap());
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"unqualified","name":"Hello"}}"#,
+    )
+    .unwrap();
+    assert!(runs_template(&launch)
+        .unwrap_err()
+        .to_string()
+        .contains("/app/id"));
+}
+
+#[test]
+fn an_older_deployment_target_uses_a_per_app_link() {
+    let (app, _) = fixture();
+    edit(
+        app.path(),
+        "app.json",
+        r#""start_url""#,
+        r#""host":{"ios":{"minimumOS":"16.0"}},"start_url""#,
+    );
+    assert!(!runs_template(&request(app.path(), "")).unwrap());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_phone_launch_refuses_multiple_windows_and_widget_extensions() {
+    let (app, _) = fixture();
+    let dir = app.path();
+    edit(
+        dir,
+        "app.contract",
+        "modal Sheet",
+        "modal Sheet window=reuse",
+    );
+    let refusal = refused_launch(dir);
+    assert!(refusal.contains("one window"), "{refusal}");
+    edit(dir, "app.contract", " window=reuse", "");
+    fs::create_dir(dir.join("Widgets")).unwrap();
+    fs::write(dir.join("Widgets/Card.swift"), "import WidgetKit").unwrap();
+    edit(
+        dir,
+        "app.json",
+        r#""start_url""#,
+        r#""host":{"ios":{"widgetBundle":"Widgets"}},"start_url""#,
+    );
+    let refusal = refused_launch(dir);
+    assert!(
+        refusal.contains("embeds") && refusal.contains(".appex"),
+        "{refusal}"
+    );
 }

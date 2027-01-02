@@ -1,6 +1,12 @@
 //! Link the compiled app with its archives, sign it for the simulator and finish its bundle.
 use super::*;
 
+pub(super) fn write_edit_link(bundle: &Path, token: [u8; 16]) -> Result<()> {
+    // The signer rejects arbitrary bytes beginning with a script or executable header.
+    fs::write(bundle.join(actor::EDIT_LINK), prebuilt::digest(&token))?;
+    Ok(())
+}
+
 /// The archive worker and release packaging need line tables before the executable is stripped.
 pub(in crate::build) fn device_symbols(
     args: &mut Vec<String>,

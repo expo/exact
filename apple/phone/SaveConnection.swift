@@ -63,7 +63,9 @@ extension NWConnection {
 }
 
 /// Wait until the scene shows its last frame and no dialog moves. A scene that closes ends the wait.
-@MainActor func settled(_ scene: () -> SessionView?) async -> SessionView? {
+@MainActor func settled(
+  waiting: (SessionView) -> Bool = { _ in false }, _ scene: () -> SessionView?
+) async -> SessionView? {
   while !Task.isCancelled, let host = scene() {
     host.layoutIfNeeded()
     host.take()
@@ -72,7 +74,7 @@ extension NWConnection {
     #else
       let moving = false
     #endif
-    if !moving, host.presentationIsSettled { return host }
+    if !moving, host.presentationIsSettled, host.failure != nil || !waiting(host) { return host }
     try? await Task.sleep(nanoseconds: 10_000_000)
   }
   return nil

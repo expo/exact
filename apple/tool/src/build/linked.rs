@@ -340,7 +340,6 @@ fn inputs(
         ),
         (own, flags, hooks),
         (selected_inputs, session_archive, catalogue, piece),
-        &manifest.json,
     );
     let mut features = format!("{settings:?}").into_bytes();
     for path in [&out.join("Links.h"), &out.join("Scene.h")]
@@ -521,6 +520,7 @@ fn widget_inputs(app: &Path, manifest: &contract::Manifest, inputs: &mut Digests
 
 /// The files that `app.json` names, such as an icon. One can be in a folder that `app_files` skips.
 fn named_files(app: &Path, value: &serde_json::Value, inputs: &mut Digests) -> Result<()> {
+    inputs.insert("app.json".into(), digest(&serde_json::to_vec(value)?));
     let resources = &value["host"]["ios"]["resources"];
     let mut directory = |source: &serde_json::Value| -> Result<()> {
         if let Some(name) = source.as_str() {

@@ -54,11 +54,8 @@ fn the_key_bar_names_only_the_keys_that_act_on_the_phone() {
     }
 }
 
-/// The client of the phone host, linked for this Mac with the scene of `PhoneSavesTest.swift`.
 #[cfg(target_os = "macos")]
-#[test]
-fn the_client_reconnects_and_waits_for_its_scene() {
-    let work = tempfile::tempdir().unwrap();
+fn build_client(work: &TempDir, sources: &[&str]) -> PathBuf {
     let sdk = Command::new("xcrun")
         .args(["--sdk", "macosx", "--show-sdk-path"])
         .output()
@@ -81,12 +78,8 @@ fn the_client_reconnects_and_waits_for_its_scene() {
         .arg(ios.join("System/Library/Frameworks"))
         .arg("-L")
         .arg(ios.join("usr/lib"))
-        .args([
-            "../apple/phone/SaveConnection.swift",
-            "../apple/phone/SessionSaves.swift",
-            "../apple/phone/PhoneSaves.swift",
-        ])
-        .arg("src/ops/dev/phone/PhoneSavesTest.swift")
+        .arg("../apple/phone/SaveConnection.swift")
+        .args(sources)
         .arg("-o")
         .arg(&bin)
         .output()
@@ -97,6 +90,36 @@ fn the_client_reconnects_and_waits_for_its_scene() {
         String::from_utf8_lossy(&built.stderr)
     );
 
+    bin
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_phone_revision_waits_for_the_worker_after_the_frame_is_ready() {
+    let work = tempfile::tempdir().unwrap();
+    let bin = build_client(
+        &work,
+        &[
+            "../apple/phone/PhoneRevisions.swift",
+            "src/ops/dev/phone/PhoneRevisionsTest.swift",
+        ],
+    );
+    assert!(Command::new(bin).status().unwrap().success());
+}
+
+/// The client of the phone host, linked for this Mac with the scene of `PhoneSavesTest.swift`.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_client_reconnects_and_waits_for_its_scene() {
+    let work = tempfile::tempdir().unwrap();
+    let bin = build_client(
+        &work,
+        &[
+            "../apple/phone/SessionSaves.swift",
+            "../apple/phone/PhoneSaves.swift",
+            "src/ops/dev/phone/PhoneSavesTest.swift",
+        ],
+    );
     assert!(Command::new(&bin)
         .arg("--fragments")
         .status()
