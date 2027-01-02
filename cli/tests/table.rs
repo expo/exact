@@ -145,7 +145,7 @@ fn typescript_press_refusal_locates_the_import_that_reads_the_operation() {
 
 #[test]
 fn host_refusal_locates_the_typescript_that_asks_through_a_reexport() {
-    let (out, _) = run("exact check ios app.contract", &[
+    let (out, _) = run("exact check linux app.contract", &[
         ("app.json", br#"{"app":{"id":"example.clip","name":"Clip"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#),
         ("app.contract", b"component App:\n  view:\n    text \"Hello\"\n"),
         ("app.ts", b"// app\nimport { writeText } from './paste';\n"),
@@ -329,7 +329,11 @@ fn macos_accepts_directional_touch_action_on_pans_and_canvases() {
         finding_sites(&out, "host.macos.touch-action"),
         [7].map(|line| ("app.contract", line))
     );
-    assert_eq!(out.result["errors"], 1, "{:?}", out.findings);
+    assert_eq!(
+        finding_sites(&out, "host.macos.undrawn-canvas"),
+        [12, 13, 14, 15, 16].map(|line| ("app.contract", line))
+    );
+    assert_eq!(out.result["errors"], 2, "{:?}", out.findings);
     let (out, _) = run("exact check android", &[("app.contract", app)]);
     assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
 }

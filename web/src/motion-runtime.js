@@ -55,8 +55,7 @@ function defaultInertAncestor(el) {
 }
 
 function transformValues({style}) {
-  return [style?.translate || '0px 0px', parseFloat(style?.scale) || 1, parseFloat(style?.rotate) || 0,
-    parseFloat(style?.opacity) || 1, style?.transition || null, null];
+  return [style?.translate, style?.scale, style?.rotate, style?.opacity, style?.transition || null, null];
 }
 
 function translationAxis(px, percent) {
@@ -156,17 +155,25 @@ export async function engine({
         }
       })
     : null;
-  const watchVis = (id) => {
+  const unwatchVis = (id) => {
+    // A view can leave the registry before its motion node is retired.
+    const n = nodes.get(id);
+    if (!n?.observed) return;
+    observedEls.delete(n.observed);
+    visObserver.unobserve(n.observed);
+    n.observed = undefined;
+  };
+  const watchVis = (id, n) => {
     if (!visObserver) return;
     const el = views.get(id);
-    if (!el || observedEls.has(el)) return;
+    if (el === n.observed) return;
+    unwatchVis(id);
+    if (!el) return;
+    const previous = observedEls.get(el);
+    if (previous != null) unwatchVis(previous);
+    n.observed = el;
     observedEls.set(el, id);
     visObserver.observe(el);
-  };
-  const unwatchVis = (id) => {
-    const el = views.get(id);
-    if (el && observedEls.delete(el)) visObserver.unobserve(el);
-    else for (const [k, v] of observedEls) if (v === id) { observedEls.delete(k); visObserver.unobserve(k); }
   };
 
   const lower = () => {
@@ -209,7 +216,8 @@ export async function engine({
 
   const observe = (id, [tr, scale, rotate, opacity, transition, velocity], cause) => {
     let n = nodes.get(id);
-    if (!n) { nodes.set(id, n = {}); watchVis(id); }
+    if (!n) nodes.set(id, n = {});
+    watchVis(id, n);
     const parts = typeof tr === 'string' ? tr.trim().split(/\s+/) : [];
     const axis = (p) => (p?.endsWith('%') ? [0, num(p.slice(0, -1), 0)] : [num(p, 0), 0]);
     const [[x, px], [y, py]] = [axis(parts[0] ?? '0'), axis(parts[1] ?? '0')];
@@ -883,8 +891,7 @@ export async function engine({
         for (const d of [...(gpDetachers.get(id) ?? [])]) d();
       }
       gpDetachers.clear();
-      for (const [el] of [...observedEls]) visObserver?.unobserve(el);
-      observedEls.clear();
+      for (const id of observedEls.values()) unwatchVis(id);
     },
   };
 }

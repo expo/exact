@@ -162,3 +162,32 @@ fn a_text_in_what_casts_a_shadow_is_not_kept() {
     let page = lower(&list, &[], &pictures, &vectors, Scheme::Light, 2.);
     assert_eq!(kept(&list, &[]), page.unwrap());
 }
+
+#[test]
+fn a_dominant_text_keeps_the_buffer_and_the_page_keeps_its_prefix() {
+    let short = written("A", &FontStyle::default());
+    let mut long = written("A longer line of text", &FontStyle::default());
+    long.node = short.node + 1;
+    for (first, decorated) in [(true, false), (false, false), (false, true)] {
+        run(&mut long).decorations = u8::from(decorated);
+        let mut list = vec![long.clone()];
+        if !first {
+            list.insert(0, short.clone());
+        }
+        let page = kept(&list, &[]);
+        let text = &page.texts.last().unwrap().letters;
+        if !decorated {
+            assert!(page.items.capacity() < text.items.len());
+        }
+        let direct = lower(
+            &list,
+            &[],
+            &Pictures::default(),
+            &Vectors::default(),
+            Scheme::Light,
+            2.,
+        )
+        .unwrap();
+        assert_eq!(page.spelled(), direct);
+    }
+}

@@ -291,8 +291,9 @@ component App:
     let json = super::decode(&plan, ty, "v", None).unwrap();
     crate::tests::run_js(&format!(
         r#"{}{}
-        const fields = new Set();
+        const fields = new Set(), records = new Set();
         const count = read => (value, table, app, ...rest) => {{
+          records.add(value);
           fields.add(rest[0] ?? table);
           return read(value, table, app, ...rest);
         }};
@@ -300,10 +301,13 @@ component App:
         $record = count($record);
         for (const decode of [v=>{app},v=>{json}]) {{
           fields.clear();
-          const rows = decode([
+          records.clear();
+          const items = [
             {{label:{{text:'a'}},other:{{text:'b'}}}},
             {{label:{{text:'c'}},other:{{text:'d'}},visible:false}}
-          ]);
+          ];
+          const rows = decode(items);
+          if (!items.every(item=>records.has(item))) throw Error('copied a record to supply defaults');
           if (JSON.stringify(rows) !== '[[["a"],["b"],true],[["c"],["d"],false]]') throw Error(rows);
           if (fields.size !== 2) throw Error('field tables: ' + fields.size);
         }}"#,
@@ -433,7 +437,7 @@ component App:
         if(row!=='["id","constructor","toString",true,"last"]')throw Error(row);
         if(trace.join()!=='id,constructor,toString,last')throw Error(trace);
         for(const decode of [http,plain]){{
-          const full=decode({{id:'a',constructor:'b',last:'c'}});
+          const full=decode({{__proto__:base,id:'a',constructor:'b',last:'c'}});
           if(JSON.stringify(full)!=='["a","b",null,true,"c"]')throw Error(full);
           let error;
           try{{decode({{id:'a',last:'c'}})}}catch(e){{error=e.message}}
