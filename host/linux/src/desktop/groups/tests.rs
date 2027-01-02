@@ -166,6 +166,8 @@ fn aria_disabled_does_not_stop_a_press_on_gtk() {
     let name = "groups::tests::aria_disabled_does_not_stop_a_press_on_gtk";
     in_window(name, contract::compile(OFF).unwrap(), async {
         let hand = Hand::opened("Fig").await;
+        hand.click("1", "Fig").await;
+        hand.focused("Fig").await;
         for name in ["Pear", "Plum"] {
             hand.click("1", name).await;
             hand.shows(&format!("Took {name}")).await;
