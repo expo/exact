@@ -1155,6 +1155,29 @@ impl LayoutDriver for CoreLayoutDriver {
         self.intrinsic.get(&id) == Some(&(0., 0.))
     }
 
+    #[cfg(any(not(exact_core_product), exact_radio_segments))]
+    fn set_segment_height(&mut self, id: SlotId, height: Option<f32>) -> Result<(), CoreFault> {
+        unmounted!(self, "set_segment_height");
+        if let Some(height) = height {
+            if exact_core::layout_seam::point_units(height)? == 0 {
+                return Err(CoreFault::OutOfBounds);
+            }
+        }
+        let next = height.map(|h| (0., h));
+        if self.intrinsic.get(&id).copied() == next {
+            return Ok(());
+        }
+        let old = match next {
+            Some(size) => self.intrinsic.insert(id, size),
+            None => self.intrinsic.remove(&id),
+        };
+        if self.txn_active {
+            self.undo.push(DriverUndo::Intrinsic(id, old));
+        }
+        self.mark_button_dirty(id);
+        Ok(())
+    }
+
     fn set_intrinsic_size(
         &mut self,
         id: SlotId,

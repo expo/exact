@@ -156,6 +156,8 @@ enum WorkerSignal {
     RestoreWindow(Vec<u8>),
     #[cfg(exact_button_metrics)]
     Buttons(exact_apple_session::button_metrics::Snapshot),
+    #[cfg(any(not(exact_core_product), exact_radio_segments))]
+    RadioHeights(u64, Vec<exact_apple_session::radio_heights::RadioHeight>),
     #[cfg(exact_delivery_check)]
     Delivery(exact_apple_session::DeliveryStatus, u64, bool),
     Deadline(ArmedDeadline, f64),
@@ -395,6 +397,11 @@ impl WorkerCore {
                 Some(WorkerSignal::Rows(signal)) => self.answer_rows(signal),
                 #[cfg(exact_button_metrics)]
                 Some(WorkerSignal::Buttons(snapshot)) => snapshot.install(&mut self.loaded.engine),
+                #[cfg(any(not(exact_core_product), exact_radio_segments))]
+                Some(WorkerSignal::RadioHeights(session, rows)) => {
+                    use exact_apple_session::radio_heights;
+                    radio_heights::apply(&mut self.loaded.engine, session, &rows)
+                }
                 #[cfg(exact_wall_clock)]
                 Some(WorkerSignal::WallClock) => match self.loaded.engine.refresh_wall_clock() {
                     Ok(_) => Verdict::Accepted,

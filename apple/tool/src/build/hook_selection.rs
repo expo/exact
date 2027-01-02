@@ -420,7 +420,14 @@ impl SwiftHooks {
             sources.swift(true, "accessibility/FlatAccessibility");
             sources.group(
                 "tool/tests/accessibility",
-                &["Checks", "Reading", "Reference", "RotorChecks", "Tree"],
+                &[
+                    "Checks",
+                    "RadioSize",
+                    "Reading",
+                    "Reference",
+                    "RotorChecks",
+                    "Tree",
+                ],
             );
         }
         Ok(())

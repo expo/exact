@@ -1079,6 +1079,8 @@ pub mod button_metrics;
 mod core_product;
 #[cfg(exact_native_measure)]
 pub mod native_destination;
+#[cfg(any(not(exact_core_product), exact_radio_segments))]
+pub mod radio_heights;
 #[cfg(any(
     test,
     all(exact_button_metrics, any(exact_core_dynamic, not(exact_core_product)))

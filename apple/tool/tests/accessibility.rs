@@ -593,7 +593,7 @@ fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
 fn radio_picker_keeps_its_selection_and_control_when_resized() -> Result<()> {
     assert_eq!(
         accessibility_steps("radio-size")?.as_array().unwrap().len(),
-        5
+        6
     );
     Ok(())
 }

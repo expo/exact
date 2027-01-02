@@ -459,3 +459,22 @@ pub unsafe extern "C" fn exact_worker_button_metrics(
         .queue_signal(WorkerSignal::Buttons(snapshot))
         .is_ok()
 }
+
+/// # Safety
+/// Main owns the worker and lends `count` contiguous rows until copied into its mailbox.
+#[cfg(any(not(exact_core_product), exact_radio_segments))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_worker_radio_heights(
+    raw: *mut c_void,
+    session: u64,
+    rows: *const exact_apple_session::radio_heights::RadioHeight,
+    count: usize,
+) -> bool {
+    if raw.is_null() || rows.is_null() || count == 0 {
+        return false;
+    }
+    let rows = slice::from_raw_parts(rows, count).to_vec();
+    (*raw.cast::<WorkerSession>())
+        .queue_signal(WorkerSignal::RadioHeights(session, rows))
+        .is_ok()
+}

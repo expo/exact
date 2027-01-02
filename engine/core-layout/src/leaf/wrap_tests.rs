@@ -120,6 +120,38 @@ fn height(lines: i32) -> i32 {
 }
 
 #[test]
+fn a_joined_radio_uses_the_picker_height_until_it_splits() {
+    let mut row = Fixture::new(&[NORMAL, points(P::WIDTH, 124)], &[TITLE]);
+    let natural = row.size();
+    let button = row.button;
+    assert_eq!(natural, [124 * 64, height(3)]);
+    for h in [45.5, 53.] {
+        row.session
+            .turn(|t| t.set_segment_height(button, Some(h)))
+            .unwrap();
+        assert_eq!(row.size(), [natural[0], (h * 64.) as i32]);
+    }
+    row.set(button, P::HEIGHT, Some(V::Length(66 * 64)));
+    assert_eq!(row.size(), [natural[0], 66 * 64]);
+    row.set(button, P::HEIGHT, None);
+    assert!(row
+        .session
+        .turn(|t| {
+            t.set_segment_height(button, Some(29.))?;
+            t.set_segment_height(button, Some(f32::NAN))
+        })
+        .is_err());
+    row.set(button, P::WIDTH, Some(V::Length(125 * 64)));
+    assert_eq!(row.size(), [125 * 64, 53 * 64]);
+    row.set(button, P::WIDTH, Some(V::Length(124 * 64)));
+    assert_eq!(row.size(), [natural[0], 53 * 64]);
+    row.session
+        .turn(|t| t.set_segment_height(button, None))
+        .unwrap();
+    assert_eq!(row.size(), natural);
+}
+
+#[test]
 fn a_button_grows_to_the_lines_of_a_title_that_its_width_breaks() {
     let [natural, one] = button(&[], &[], &[TITLE]);
     assert_eq!([natural, one], [(240 + 24) * 64, height(1)]);

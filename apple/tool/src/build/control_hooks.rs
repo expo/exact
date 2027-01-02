@@ -250,6 +250,31 @@ impl SwiftHooks {
         }
     }
 
+    /// The call that gives layout the height of a segmented control over its radio buttons.
+    pub(in crate::build) fn emit_radio_heights(
+        &self,
+        linked: bool,
+        worker: bool,
+        header: &mut String,
+        out: &mut String,
+    ) {
+        if !linked || !self.radio_segments || self.canvas {
+            return;
+        }
+        let prefix = swift(worker, "exact_worker_", "exact_session_");
+        *header += &format!(
+            "typedef struct {{ uint32_t node, generation; float height; }} ExactRadioHeight;\n\
+             bool {prefix}radio_heights(void *, uint64_t, const ExactRadioHeight *, size_t);\n"
+        );
+        *out += &format!(
+            r#"@MainActor func sendRadioHeights(_: SessionView, _ raw: UnsafeMutableRawPointer, _ session: UInt64, _ heights: [RadioHeight]) -> Bool? {{
+  let rows = heights.map {{ ExactRadioHeight(node: $0.node, generation: $0.generation, height: $0.height) }}
+  return rows.withUnsafeBufferPointer {{ {prefix}radio_heights(raw, session, $0.baseAddress, $0.count) }}
+}}
+"#
+        );
+    }
+
     pub(super) fn emit_control_hooks(&self, out: &mut String) {
         out.when(self.header_search && self.field_selection, HEADER_SELECTION);
         out.when(

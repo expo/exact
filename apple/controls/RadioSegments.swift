@@ -1,5 +1,7 @@
 import UIKit
 
+@inline(__always) private func hasLeafClip(_: some UIView) -> Bool { false }
+
 @MainActor func applyRadioGroups(
   _ host: SessionView, _ scene: Snapshot, _ whole: Bool, _ removed: [UInt32], _ changed: Set<UInt32>
 ) {
@@ -10,17 +12,58 @@ import UIKit
   host.radioGroups.refresh()
 }
 
+@MainActor func flushRadioHeights(_ host: SessionView) {
+  host.radioGroups.report(host)
+}
+
+/// The natural height of the picker over one mounted button. Zero returns the button to its own.
+struct RadioHeight {
+  let node: UInt32
+  let generation: UInt32
+  let height: Float
+}
+
+// Links.swift supplies the overload for a session whose layout takes these heights.
+// False asks for another attempt.
+@MainActor @inline(__always) private func sendRadioHeights(
+  _: some UIView, _: UnsafeMutableRawPointer, _: UInt64, _: [RadioHeight]
+) -> Bool? { nil }
+
 // The group can be viewless. Keep the control beside the buttons in their
 // mounted coordinate space and leave their accessibility elements in place.
 @MainActor final class RadioGroups {
   private var groups: [UInt32: RadioSegments] = [:]
+  private var sent: [UInt32: RadioHeight] = [:]
+  private var pending: [UInt32: RadioHeight] = [:]
+  private struct Tall: Equatable {
+    let sizes: [CGSize]
+    let height: CGFloat
+  }
+  // A shorter row can leave unequal buttons that no longer join. Such a group keeps the height
+  // of its buttons until their sizes or the picker change, or it would join and split forever.
+  // The value is nil from the split until the buttons join again.
+  private var uneven: [UInt32: Tall?] = [:]
+  private var session: UInt64 = 0
+  private var posted = false
+  private var refusals = 0
 
   func apply(
     _ host: SessionView, _ scene: Snapshot, _ whole: Bool, _ removed: [UInt32],
     _ changed: Set<UInt32>
   ) {
     var dirty = whole ? Set(groups.keys) : Set<UInt32>()
-    for id in removed where groups[id] != nil { dirty.insert(id) }
+    if session != scene.header.session {
+      session = scene.header.session
+      sent.removeAll()
+      pending.removeAll()
+      uneven.removeAll()
+    }
+    for id in removed {
+      if groups[id] != nil { dirty.insert(id) }
+      sent[id] = nil
+      pending[id] = nil
+      uneven.removeValue(forKey: id)
+    }
     for id in changed {
       if groups[id] != nil || scene.role(id) == .radiogroup { dirty.insert(id) }
       if let parent = UInt32(exactly: scene.parent(id)), scene.role(parent) == .radiogroup {
@@ -34,14 +77,91 @@ import UIKit
       #endif
       if let old = groups[id], !old.matches(items) {
         groups[id] = nil
+        if old.hasUnevenButtons, old.ids.contains(where: { sent[UInt32($0)] != nil }) {
+          uneven.updateValue(nil, forKey: id)
+        }
+        queue(old, scene, height: 0)
         if !host.keepsDepartingAttachment(old.layer) { old.detach() }
       }
       guard let last = items.last, let owner = last.superview else { continue }
-      let control = groups[id] ?? RadioSegments(items, group: id)
-      groups[id] = control
-      control.update()
-      owner.insertSubview(control, aboveSubview: last)
+      // The natural height follows the traits of the owner.
+      if let control = groups[id] {
+        owner.insertSubview(control, aboveSubview: last)
+        control.update()
+      } else {
+        let control = RadioSegments(items, group: id)
+        groups[id] = control
+        owner.insertSubview(control, aboveSubview: last)
+        UIView.performWithoutAnimation { control.update() }
+      }
+      refusals = 0
+      if let control = groups[id] { measure(control, scene) }
     }
+    post(host)
+  }
+
+  func resized(_ control: RadioSegments, _ host: SessionView) {
+    guard let scene = host.snapshot, groups[control.group] === control else { return }
+    measure(control, scene)
+    post(host)
+  }
+
+  private func measure(_ control: RadioSegments, _ scene: Snapshot) {
+    let id = control.group
+    let height = control.naturalHeight
+    if let held = uneven[id] {
+      let tall = Tall(sizes: control.buttonSizes, height: height)
+      if held == nil || held == tall {
+        uneven.updateValue(tall, forKey: id)
+        return
+      }
+      uneven.removeValue(forKey: id)
+    }
+    queue(control, scene, height: Float(height))
+  }
+
+  private func queue(_ control: RadioSegments, _ scene: Snapshot, height: Float) {
+    for case let id? in control.ids.map({ UInt32(exactly: $0) }) {
+      pending[id] = nil
+      guard let generation = scene.node(id)?.generation else { continue }
+      let known = sent[id].flatMap { $0.generation == generation ? $0.height : nil } ?? 0
+      if known != height {
+        pending[id] = RadioHeight(node: id, generation: generation, height: height)
+      }
+    }
+  }
+
+  private func post(_ host: SessionView, after delay: Double = 0) {
+    guard !posted, !pending.isEmpty else { return }
+    posted = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak host] in
+      guard let self, let host else { return }
+      self.posted = false
+      self.report(host)
+    }
+  }
+
+  func report(_ host: SessionView) {
+    guard !pending.isEmpty, let raw = host.session else { return }
+    // A block queued at once would keep the run loop from acknowledging this revision.
+    guard host.acknowledgement == nil, !host.applyingRevision, !host.publication.unapplied else {
+      return post(host, after: 1 / 60)
+    }
+    let rows = Array(pending.values)
+    guard let accepted = sendRadioHeights(host, raw, session, rows) else {
+      pending.removeAll()
+      return
+    }
+    // A full queue drains. Stop asking a session that has ended.
+    guard accepted else {
+      refusals += 1
+      if refusals < 20 { post(host, after: 0.05) }
+      return
+    }
+    refusals = 0
+    pending.removeAll()
+    for row in rows { sent[row.node] = row.height == 0 ? nil : row }
+    host.take()
   }
 
   private func buttons(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> [SceneButton] {
@@ -71,7 +191,7 @@ import UIKit
       }
       guard scene.role(child) == .radio, plain(child),
         let button = host.views[child] as? SceneButton, button.superview != nil,
-        !button.isHidden, !button.bounds.isEmpty,
+        !button.isHidden, !button.bounds.isEmpty, !hasLeafClip(button),
         button.faceSignature?.face.map({
           $0.style == 0 && $0.cornerStyle == 0
             && $0.flags & ((1 << 4) | (1 << 5)) == 0 && $0.tintPair == nil
@@ -107,6 +227,9 @@ import UIKit
   func dispose() {
     for control in groups.values { control.detach() }
     groups.removeAll()
+    sent.removeAll()
+    pending.removeAll()
+    uneven.removeAll()
   }
 }
 
@@ -117,17 +240,30 @@ extension SceneButton {
   }
 }
 
+private final class SegmentMask: CALayer {}
+
+@MainActor func radioHit(_ button: SceneButton, _ point: CGPoint) -> Bool {
+  guard button.layer.mask is SegmentMask, let owner = button.superview else { return false }
+  let extra = max(0, (44 - button.bounds.height) / 2)
+  guard button.bounds.insetBy(dx: 0, dy: -extra).contains(point) else { return false }
+  let location = button.convert(point, to: owner)
+  return !owner.subviews.contains {
+    $0 !== button && $0 is UIControl && !$0.isHidden && $0.isUserInteractionEnabled
+      && $0.frame.contains(location)
+  }
+}
+
 final class RadioSegments: RepeatTapSegments {
-  private let group: UInt32
+  let group: UInt32
   private let buttons: [SceneButton]
-  private let ids: [Int]
+  let ids: [Int]
   private let masks: [CALayer]
 
   init(_ items: [SceneButton], group: UInt32) {
     self.group = group
     buttons = items
     ids = items.map(\.tag)
-    masks = items.map { _ in CALayer() }
+    masks = items.map { _ in SegmentMask() }
     super.init(frame: .zero)
     applySegmentAccent(self)
     for (index, button) in items.enumerated() {
@@ -142,6 +278,31 @@ final class RadioSegments: RepeatTapSegments {
 
   func matches(_ items: [SceneButton]) -> Bool {
     buttons.elementsEqual(items, by: ===) && ids.elementsEqual(items.lazy.map(\.tag))
+  }
+
+  // UIKit has no controlSize. The large and extra-large pickers measure 48 points.
+  var naturalHeight: CGFloat {
+    buttons[0].segmentSize >= 4 ? 48 : intrinsicContentSize.height
+  }
+
+  var buttonSizes: [CGSize] { buttons.map(\.frame.size) }
+
+  /// Whether buttons of one size have different frames.
+  var hasUnevenButtons: Bool {
+    let first = buttons[0]
+    return buttons.allSatisfy { $0.segmentSize == first.segmentSize }
+      && buttons.contains {
+        $0.frame.height != first.frame.height || $0.frame.minY != first.frame.minY
+      }
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    guard previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory,
+      superview != nil, let host = buttons[0].host
+    else { return }
+    update()
+    host.radioGroups.resized(self, host)
   }
 
   func detach() {
@@ -194,8 +355,7 @@ final class RadioSegments: RepeatTapSegments {
       if isEnabledForSegment(at: i) != enabled { setEnabled(enabled, forSegmentAt: i) }
     }
     restoreSelection()
-    // UIKit has no controlSize. The large and extra-large pickers measure 48 points.
-    let height = min(row.height, first.segmentSize >= 4 ? 48 : intrinsicContentSize.height)
+    let height = min(row.height, naturalHeight)
     frame = CGRect(x: row.minX, y: row.midY - height / 2, width: row.width, height: height)
   }
 }
