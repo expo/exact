@@ -1,6 +1,6 @@
 use super::origin::Origin;
 use super::{Assumptions, Bound, Input, Site, SiteBound, LIST_STEP_LIMIT};
-use exact_plan::{DerivesId, Plan, StrId, TypeKind, TypesId};
+use exact_plan::{DerivesId, Opcode, Plan, StrId, TypeKind, TypesId};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -692,6 +692,9 @@ pub(super) enum Form {
 pub(super) enum Literal {
     Number(f64),
     Text(StrId),
+    Bool(bool),
+    /// A flat slice of possible scalars in the pass, limited to eight per comparison operand.
+    Choices(usize, u8),
     Other,
 }
 
@@ -700,9 +703,70 @@ impl PartialEq for Literal {
         match (*self, *other) {
             (Self::Number(a), Self::Number(b)) => a.to_bits() == b.to_bits(),
             (Self::Text(a), Self::Text(b)) => a == b,
+            (Self::Bool(a), Self::Bool(b)) => a == b,
+            (Self::Choices(a, _), Self::Choices(b, _)) => a == b,
             (Self::Other, Self::Other) => true,
             _ => false,
         }
+    }
+}
+
+impl Literal {
+    fn alternatives<'a>(&'a self, pool: &'a [Literal]) -> &'a [Literal] {
+        match *self {
+            Self::Choices(start, count) => &pool[start..start + usize::from(count)],
+            Self::Other => &[],
+            _ => std::slice::from_ref(self),
+        }
+    }
+
+    pub(super) fn join(self, other: Self, pool: &mut Vec<Literal>) -> Self {
+        if self == other {
+            return self;
+        }
+        let a = self.alternatives(pool).len();
+        let b = other.alternatives(pool).len();
+        if a == 0 || b == 0 || a + b > 8 {
+            return Self::Other;
+        }
+        let start = pool.len();
+        for value in [self, other] {
+            match value {
+                Self::Choices(i, n) => pool.extend_from_within(i..i + usize::from(n)),
+                _ => pool.push(value),
+            }
+        }
+        Self::Choices(start, (a + b) as u8)
+    }
+
+    pub(super) fn compare(self, op: Opcode, other: Self, pool: &[Literal], plan: &Plan) -> Self {
+        let mut result = None;
+        for &a in self.alternatives(pool) {
+            for &b in other.alternatives(pool) {
+                let order = match (a, b) {
+                    (Self::Number(x), Self::Number(y)) => x.partial_cmp(&y),
+                    (Self::Text(x), Self::Text(y)) if x == y => Some(std::cmp::Ordering::Equal),
+                    (Self::Text(x), Self::Text(y)) => {
+                        Some(plan.str(x).encode_utf16().cmp(plan.str(y).encode_utf16()))
+                    }
+                    (Self::Bool(x), Self::Bool(y)) => Some(x.cmp(&y)),
+                    _ => return Self::Other,
+                };
+                let answer = match op {
+                    Opcode::Eq => order.is_some_and(|o| o.is_eq()),
+                    Opcode::Ne => !order.is_some_and(|o| o.is_eq()),
+                    Opcode::Lt => order.is_some_and(|o| o.is_lt()),
+                    Opcode::Le => order.is_some_and(|o| o.is_le()),
+                    Opcode::Gt => order.is_some_and(|o| o.is_gt()),
+                    Opcode::Ge => order.is_some_and(|o| o.is_ge()),
+                    _ => return Self::Other,
+                };
+                if result.replace(answer).is_some_and(|old| old != answer) {
+                    return Self::Other;
+                }
+            }
+        }
+        result.map_or(Self::Other, Self::Bool)
     }
 }
 

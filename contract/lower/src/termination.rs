@@ -251,6 +251,7 @@ struct Pass<'a> {
     graph: Graph,
     text_sizes: HashMap<StrId, Quantity, FnvBuildHasher>,
     values: Vec<Value>,
+    alternatives: Vec<Literal>,
     code_cache: HashMap<(u32, u32), Cached, FnvBuildHasher>,
     slots: Vec<Slot>,
     owned_slots: Vec<Vec<SlotsId>>,
@@ -283,6 +284,7 @@ impl<'a> Pass<'a> {
             graph: Graph::new(),
             text_sizes: HashMap::with_hasher(FnvBuildHasher),
             values: Vec::new(),
+            alternatives: Vec::new(),
             code_cache: HashMap::with_hasher(FnvBuildHasher),
             slots: Vec::new(),
             owned_slots: vec![Vec::new(); plan.regions.len()],
@@ -1234,11 +1236,7 @@ impl<'a> Pass<'a> {
         };
         let size = self.graph.pair(Op::Maximum, a.size, b.size);
         let input = prefer(a.input, b.input);
-        let literal = if a.literal == b.literal {
-            a.literal
-        } else {
-            Literal::Other
-        };
+        let literal = a.literal.join(b.literal, &mut self.alternatives);
         Value {
             size,
             form,

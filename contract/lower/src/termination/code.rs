@@ -347,7 +347,12 @@ impl Pass<'_> {
                 }
                 Opcode::JumpIfFalse | Opcode::JumpIfNone => {
                     if ins.op == Opcode::JumpIfFalse {
-                        work.stack.pop()?;
+                        if let Literal::Bool(condition) = work.stack.pop()?.literal {
+                            if !condition {
+                                self.arrival(&mut targets, a as usize, state.take()?)?;
+                            }
+                            continue;
+                        }
                     }
                     if work.size() > MAX_SNAPSHOT {
                         self.analysis_limit = Some(Input::AnalysisSnapshotLimit);
@@ -428,7 +433,11 @@ impl Pass<'_> {
                 }
                 Opcode::Number => self.number(ins.number),
                 Opcode::Str => self.text(StrId(a)),
-                Opcode::Bool | Opcode::Unit => self.other(),
+                Opcode::Bool => Value {
+                    literal: Literal::Bool(a != 0),
+                    ..self.other()
+                },
+                Opcode::Unit => self.other(),
                 Opcode::None => Value::measured(ZERO, Form::Absent, Input::PlanValue),
                 Opcode::Some => {
                     let v = work.stack.pop()?;
@@ -524,12 +533,19 @@ impl Pass<'_> {
                     }
                 }
                 Opcode::Eq | Opcode::Ne | Opcode::Lt | Opcode::Le | Opcode::Gt | Opcode::Ge => {
-                    work.discard(2)?;
-                    self.other()
+                    let right = work.stack.pop()?.literal;
+                    let left = work.stack.pop()?.literal;
+                    Value {
+                        literal: left.compare(ins.op, right, &self.alternatives, self.plan),
+                        ..self.other()
+                    }
                 }
                 Opcode::Not => {
-                    work.discard(1)?;
-                    self.other()
+                    let mut value = self.other();
+                    if let Literal::Bool(b) = work.stack.pop()?.literal {
+                        value.literal = Literal::Bool(!b);
+                    }
+                    value
                 }
                 Opcode::Call => {
                     let f = Stdlib::from_wire(a as u8)?;

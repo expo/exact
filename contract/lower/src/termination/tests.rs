@@ -973,3 +973,25 @@ fn nodes_in_one_loop_share_the_enclosing_frames() {
     assert_eq!(buffers.len(), 4);
     assert!(buffers.iter().all(|&buffer| buffer == buffers[0]));
 }
+
+#[test]
+fn callback_entry_steps_remain_when_a_comparison_excludes_a_split() {
+    let steps = action_steps(
+        r#"component App:
+  state count = 0
+  action eight(v: string):
+    count = [1, 2, 3, 4, 5, 6, 7, 8].filter(n => n == 9 ? v.split("").length > 0 : false).length
+  action nine(v: string):
+    count = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(n => n == 9 ? v.split("").length > 0 : false).length
+  view:
+    text count.toString()
+"#,
+    );
+    assert_eq!(
+        steps,
+        [
+            Bound::AtMost(8),
+            Bound::FromInput(Input::Parameter(ActionsId(1), 0))
+        ]
+    );
+}
