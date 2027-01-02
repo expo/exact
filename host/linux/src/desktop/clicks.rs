@@ -22,9 +22,17 @@ pub(super) fn keep(window: &Window) {
     let pressed = Cell::new(false);
     let events = EventControllerLegacy::new();
     events.set_propagation_phase(PropagationPhase::Capture);
-    events.connect_event(move |_, event| {
+    events.connect_event(move |events, event| {
         match event.event_type() {
-            EventType::ButtonPress => pressed.set(true),
+            EventType::ButtonPress => {
+                pressed.set(true);
+                // GTK asks the controller that was added last first, and the gestures of the window
+                // can have come after this one.
+                if let Some(window) = events.widget() {
+                    window.remove_controller(events);
+                    window.add_controller(events.clone());
+                }
+            }
             EventType::ButtonRelease | EventType::GrabBroken => pressed.set(false),
             EventType::MotionNotify if !event.modifier_state().intersects(buttons) => {
                 // A motion of the pointer has a time.
@@ -43,12 +51,13 @@ pub(super) fn keep(window: &Window) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::desktop::{
         entry::new_window,
         focus::{give, xdotool},
     };
-    use gtk4::{glib, prelude::*};
-    use std::{cell::Cell, process::Command, rc::Rc, time::Duration};
+    use gtk4::glib;
+    use std::{process::Command, rc::Rc, time::Duration};
 
     async fn until(what: &str, ready: impl Fn() -> bool) {
         for _ in 0..1000 {
@@ -72,6 +81,13 @@ mod tests {
             let clicks = Rc::new(Cell::new(0));
             let count = clicks.clone();
             button.connect_clicked(move |_| count.set(count.get() + 1));
+            // The page adds such a gesture to the window for the presses that it hears early.
+            let early = gtk4::GestureDrag::new();
+            early.set_propagation_phase(PropagationPhase::Capture);
+            let cancels = Rc::new(Cell::new(0));
+            let count = cancels.clone();
+            early.connect_cancel(move |_, _| count.set(count.get() + 1));
+            window.add_controller(early);
             let down = |button: &gtk4::Button| {
                 let flags = button.state_flags();
                 flags.contains(gtk4::StateFlags::ACTIVE)
@@ -108,7 +124,7 @@ mod tests {
             button.queue_allocate();
             until("the button is up", || lifted.get() && !down(&button)).await;
             clock.disconnect(handler);
-            assert_eq!(clicks.get(), 1);
+            assert_eq!((clicks.get(), cancels.get()), (1, 0));
         });
         window.destroy();
     }

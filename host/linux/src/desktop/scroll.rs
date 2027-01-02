@@ -925,7 +925,7 @@ pub(super) fn retire_press(button: &Widget, parent: &Fixed) {
 struct Caret {
     field: glib::WeakRef<Widget>,
     applying: Rc<Cell<bool>>,
-    /// The next idle shows the caret.
+    /// The next idle, or the one after the next frame, shows the caret.
     pending: Cell<bool>,
     /// The field got the focus. GTK itself scrolls to it then.
     entered: Cell<bool>,
@@ -979,13 +979,16 @@ impl Caret {
             }
         }
         self.stood.replace(Self::stands(&field));
-        if self.pending.replace(true) {
-            return;
-        }
         self.entered.set(entered);
+        if !self.pending.replace(true) {
+            self.wait();
+        }
+    }
+
+    /// GTK can move the insertion mark several times while replacing a selection. Read its final
+    /// position after the input signal returns.
+    fn wait(self: &Rc<Self>) {
         let caret = self.clone();
-        // GTK can move the insertion mark several times while replacing a
-        // selection. Read its final position after the input signal returns.
         glib::idle_add_local_once(move || caret.show());
     }
 
@@ -1002,15 +1005,16 @@ impl Caret {
         };
         // A later scroll wins.
         let near = |a: &Stand, b: &Stand| (0..2).all(|i| (a.offsets[i] - b.offsets[i]).abs() < 0.5);
-        let entered = self.entered.get();
-        if !entered && !all(near) {
+        if !self.entered.get() && !all(near) {
             return;
         }
         // GTK has yet to place the rows that were measured.
         if !all(|a, b| a.carried == b.carried) {
+            self.stood.replace(now);
+            self.pending.set(true);
             let caret = self.clone();
             field.add_tick_callback(move |_, _| {
-                caret.request(entered);
+                caret.wait();
                 glib::ControlFlow::Break
             });
             return;

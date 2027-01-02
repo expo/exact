@@ -23,7 +23,7 @@ pub(super) fn keep() {
     }
 }
 
-fn find(widget: &Widget, class: &str) -> Option<Widget> {
+pub(super) fn find(widget: &Widget, class: &str) -> Option<Widget> {
     if widget.type_().name() == class {
         return Some(widget.clone());
     }

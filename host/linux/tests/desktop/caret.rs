@@ -127,6 +127,16 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
         settle_composition();
         assert_eq!(axis.value(), 300.);
 
+        // Also while the field has just got the focus.
+        cover(215.);
+        heading.grab_focus();
+        settle_composition();
+        editor.grab_focus();
+        move_cursor(1);
+        axis.set_value(300.);
+        settle_composition();
+        assert_eq!(axis.value(), 300.);
+
         // The field has the focus again when the window is active again. The view stays.
         cover(215.);
         let other = Window::builder().title("Other").build();
@@ -256,11 +266,30 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
     layout();
     layout();
     check();
+    let first = || {
+        list.apply(&port(Some(Box::new(scroll::MountedRows {
+            bounds: (400, 800),
+            shift: 0.,
+        }))));
+        list.content.move_(&native.widget, 420., 550.);
+    };
+    first();
+    layout();
+
+    // A scroll between the wait for that frame and the frame wins.
+    cover(600.);
+    editor.set_position(2);
     list.apply(&port(Some(Box::new(scroll::MountedRows {
-        bounds: (400, 800),
-        shift: 0.,
+        bounds: (600, 1000),
+        shift: 200.,
     }))));
-    list.content.move_(&native.widget, 420., 550.);
+    list.content.move_(&native.widget, 420., 750.);
+    let later = axis.clone();
+    glib::idle_add_local_once(move || later.set_value(840.));
+    layout();
+    layout();
+    assert_eq!(axis.value(), 840.);
+    first();
     layout();
 
     cover(0.);
