@@ -736,6 +736,9 @@ impl Modules {
         // A local command still looks up its target to reject a missing view.
         runtime = select_template(&runtime, "targets", local || !views.is_empty());
         runtime = select_template(&runtime, "views", !views.is_empty());
+        // A package's own event brings values to an action, also where no view does.
+        let decodes = !views.is_empty() || !plan.module_events.is_empty();
+        runtime = select_template(&runtime, "decode", decodes);
         let runtime = inert.guard(&runtime).into_owned().into_bytes();
         let host = format!("exact-modules.{}.mjs", digest([("", &*runtime)]));
         assets.insert(host.clone(), runtime);
