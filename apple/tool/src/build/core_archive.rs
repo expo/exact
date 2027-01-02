@@ -1132,8 +1132,7 @@ impl CoreArchivePlan {
     }
 }
 
-/// Build the exact `cargo rustc` arguments for a single Apple Core-product staticlib
-/// archive (`session`, `shown`, `inputs`, or `transport`), shared by iOS and macOS (`P11`).
+/// iOS and macOS share this `cargo rustc` recipe for each static archive (P11).
 pub fn core_archive_recipe(
     directory: &str,
     plan: &CoreArchivePlan,

@@ -81,7 +81,11 @@ pub(super) fn sdk_readers(
     if adaptive && !samples && linked("panes/AdjacentBar.swift") {
         sources.sdk_swift(true, "panes/TabSidebar", sdk)?;
     }
-    sources.sidebar_delegate(sources.iter().any(|p| p.ends_with("panes/TabSidebar.swift")));
+    sources.sidebar_delegate(
+        sources
+            .iter()
+            .any(|p| p.ends_with("panes/TabSidebar.swift")),
+    );
     sources.sdk_swift(adaptive || samples, "tabs/SidebarPlacement", sdk)?;
     if !sdk.is_empty()
         && sources
