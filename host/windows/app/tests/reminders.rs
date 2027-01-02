@@ -823,7 +823,10 @@ impl Pc {
         drop(page);
         let start = Instant::now();
         while Arc::strong_count(&self.0) > 1 {
-            assert!(start.elapsed() < Duration::from_secs(20), "the app still runs");
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the app still runs"
+            );
             std::thread::sleep(Duration::from_millis(2));
         }
     }

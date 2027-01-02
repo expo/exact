@@ -1,4 +1,6 @@
 //! Open menus and hints, and how a menu or a dialog closes.
+#[cfg(feature = "status-item")]
+use super::focus::Mount;
 #[cfg(feature = "popover-actions")]
 use super::popovers::{Page, Step};
 use super::*;

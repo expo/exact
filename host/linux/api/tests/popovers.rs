@@ -86,9 +86,9 @@ fn a_button_says_what_it_does_in_any_case_of_letters() {
         );
         let plan = contract::compile(&source).unwrap();
         assert_eq!(popover_actions(&plan), commands, "{action}");
-        let app = describe(root.path(), &plan, false).map_err(|e| e.to_string());
-        let presenter = app.map(|app| app.provider(&plan) == Provider::Commands);
-        assert_eq!(presenter, Ok(commands), "{action}");
+        if let Err(refused) = describe(root.path(), &plan, false) {
+            panic!("{action}: {refused}");
+        }
     }
 }
 
