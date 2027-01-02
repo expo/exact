@@ -1,9 +1,9 @@
 --- a/delivery/src/boot.rs
 +++ b/delivery/src/boot.rs
-@@ -207,20 +207,6 @@
-                 }
-             } else {
-                 lease = self.launch_lease(boot.activation)?;
+@@ -215,20 +215,6 @@
+                     }
+                     lease => lease?,
+                 };
 -                if lease.is_none() {
 -                    if !active.schema.reads(schema_version) {
 -                        return Err(Error::Schema("selected release cannot read on-disk state"));

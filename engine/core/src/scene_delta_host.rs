@@ -63,6 +63,13 @@ impl HostPublication {
     pub fn in_flight(&self) -> bool {
         self.flight.is_some()
     }
+    /// Whether the host is staging this revision from the current reader.
+    pub fn presenting_head(&self, core: &CoreSession, revision: u64) -> bool {
+        self.flight == Some((revision, core.scene.reader.epoch()))
+            && !self.dirty
+            && !self.recovering()
+            && !core.scene.pending.any()
+    }
     /// Preparation may inspect the scene before geometry readers have settled.
     /// Only the publication step can discard a change with no visible delta.
     pub fn has_scene(&self, core: &CoreSession) -> bool {
