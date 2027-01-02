@@ -261,10 +261,16 @@ for (const engine of engines) {
     await page.close();
   });
 
-  test(`${engine}: a suppression checkbox leaves focus and Return on the default`, async () => {
+  test(`${engine}: a cancelled opening releases autofocus before a suppression alert reopens`, async () => {
     const page = await (await suiteBrowser(engine)).newPage();
     await page.goto(`http://127.0.0.1:${server.port}/site/`);
-    await page.getByRole('button', {name: 'Suppress'}).click();
+    const open = page.getByRole('button', {name: 'Suppress'});
+    const dialog = page.locator('#suppress');
+    await dialog.evaluate(d => d.addEventListener('beforetoggle', e => e.preventDefault(), {once: true}));
+    await open.click();
+    expect(await dialog.isVisible()).toBe(false);
+    await dialog.locator('[autofocus]').waitFor({state: 'detached', timeout: 2000});
+    await open.click();
     expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Rename');
     await page.keyboard.press('Enter');
     expect(await page.getByTestId('who').textContent()).toBe('Sam');
