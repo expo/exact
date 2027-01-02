@@ -376,7 +376,11 @@ fn prepare_inner(
     plan.expansions = Some(&expansions);
     plan.moved = Some(&moved);
     plan.places = Some((map, app));
-    readers.check_baked(&plan, &mut replies, map, app)?;
+    let live_entry = options.fragment.is_none() && manifest.get("web").is_none();
+    let live_replies = replies.enabled();
+    routes::codec::read_options(&mut plan, manifest)
+        .map_err(input_error("Check web route options in app.json"))?;
+    let refused_rows = readers.check_baked(&plan, &mut replies, live_entry, map, app, census)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
     #[cfg(test)]
@@ -389,8 +393,6 @@ fn prepare_inner(
     plan.facts.kept_pictures =
         kept_pictures::read(manifest, &plan).map_err(input_error(kept_pictures::FIX))?;
     output::check_declared_paths(&plan, manifest)?;
-    routes::codec::read_options(&mut plan, manifest)
-        .map_err(input_error("Check web route options in app.json"))?;
     plan.facts.route_options.embedded = census.embed.is_some();
     plan.facts.route_options.hosted = census.embed.is_some() || options.fragment.is_some();
     if census.embed.is_none() && census.fragment.is_none() && routes::declared(&plan).reset {
@@ -470,7 +472,10 @@ fn prepare_inner(
     }
     let snapshot =
         snapshot::Snapshot::read(manifest.get("web"), app, &mut external_inputs, resolve)?;
-    if plan.facts.replies.enabled() && (snapshot.is_some() || options.fragment.is_some()) {
+    // A refused row counts as live from here on, but its own refusal already names the remedy.
+    if (live_replies || plan.facts.replies.enabled() && !refused_rows)
+        && (snapshot.is_some() || options.fragment.is_some())
+    {
         return Err(invalid(
             "Live replies require a standalone web entry",
             "Remove snapshots and fragments from the live entry",

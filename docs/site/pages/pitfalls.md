@@ -456,6 +456,32 @@ No iOS build accepts a hatch with Swift in `modules/apple/` in an app that uses 
 
 `web.repeated-active-site` names a button or a changing text in a `for` loop on a site that lists its pages in `web.url_states`. The script of such a page can't distinguish the rows. Write each button out, and move a text that is the same in each row out of the loop. Other sites accept both.
 
+### Markdown in a list is refused
+
+`web.static-required` refuses `markup="markdown"` in a `for` loop when the rows come from a resource that the browser asks for, because a page has no Markdown reader by default. The message names the changes that work for the app:
+
+- Set `"web_live_markdown": true` in `app.json` to format the rows in the browser. It works for every kind of source and adds the reader to the page's download. It is not available to a site that lists pages with `pages=` on a route or with `web.url_states`, or to an app that is published as a fragment.
+- Write `render=build` on the route that shows the rows when a source in compiled app code, such as `app.rs`, always gives the same answer. The build machine then writes the formatted rows into the page. The component that holds the routes must read the resource. The route can have no guard and no parameter, and the app cannot set `web_routes.client_shell`. `app.ts` does not run at build time.
+
+Rows in a file need neither. Read the file with `data`:
+
+```json doc.json
+{ "blocks": [{ "id": 1, "text": "**Fold** the page" }] }
+```
+
+```contract
+type Block = { id: number, text: string }
+type Document = { blocks: Block[] }
+
+data doc: Document from "./doc.json"
+
+component App:
+  view:
+    column:
+      for block in doc.blocks key=block.id:
+        text block.text markup="markdown"
+```
+
 ### Markdown shows its `##` and `**`
 
 On a page with `web_live_markdown`, one link in a changing `text` with `markup="markdown"` leaves the whole text as it was written, while native apps format it. To format such a text, add `markdown-links` to the `data` list of `app.json` and write `data-markdown-links="true"` on the `text`. The console of a development page names this cause.
