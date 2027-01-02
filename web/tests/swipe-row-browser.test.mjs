@@ -300,6 +300,38 @@ for (const engine of ['chromium', 'firefox']) test(engine + ': a row with leadin
   window.frames1 = [...document.querySelectorAll('[data-exact-swipe]')].map(row => row.scrollLeft);
 }))));
 
+test('the first swipe opens a row whose first snap came before the script', () => withPage(edges, async page => {
+  await page.evaluate(() => { window.late = false; });
+  await page.getByTestId('ltr').hover();
+  await page.mouse.wheel(-150, 0);
+  await shows(page, 'log open');
+  await page.mouse.click(180, 600);
+  await shows(page, 'log open closed');
+}, 'chromium', () => {
+  // The script hears nothing of the first snap, as when the page's end arrives after its rows are drawn.
+  window.late = true;
+  for (const type of ['scroll', 'scrollend']) addEventListener(type, event => {
+    if (window.late) event.stopImmediatePropagation();
+  }, true);
+}));
+
+const padded = edges.replace('scroll direction=turned', 'scroll direction=turned scroll-padding="0 10%"')
+  .replace('press=act(name):', 'press=act(name) scroll-margin="0 12":');
+
+test('scroll padding and margins leave the row at its content', () => withPage(padded, async page => {
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  expect(await rests(page)).toEqual([0, 0, 0]);
+  let log = 'log';
+  for (const [id, toward] of [['ltr', 1], ['rtl', -1]]) {
+    await page.getByTestId(id).hover();
+    await page.mouse.wheel(-toward * 150, 0);
+    await shows(page, log += ' open');
+    await page.mouse.click(180, 600);
+    await shows(page, log += ' closed');
+    await restAt(page, [id, 0]);
+  }
+}));
+
 test('a row with leading actions rests at its content without script', () => withPage(edges, async page => {
   const quiet = await page.context().browser().newContext({javaScriptEnabled: false});
   try {

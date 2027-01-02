@@ -37,8 +37,13 @@ const RULE: &str = concat!(
 /// The animation takes this position away for the first layout, so the browser rests the row at its
 /// content before it paints, and follows the content from then on. An `!important` declaration wins
 /// over an animation of the same property, so the animation sets a variable.
+///
+/// A scroll padding or margin at the start would rest the row beside its content, with a part of an
+/// action in view.
 const LEADING: &str = concat!(
-    "[data-exact-swipe]:not([data-exact-swipe=\"0\"])>*{scroll-snap-stop:always}",
+    "[data-exact-swipe]:not([data-exact-swipe=\"0\"]){scroll-padding-inline-start:0!important}",
+    "[data-exact-swipe]:not([data-exact-swipe=\"0\"])>*",
+    "{scroll-snap-stop:always;scroll-margin-inline-start:0!important}",
     "[data-exact-swipe]:not([data-exact-swipe=\"0\"])>:first-child",
     "{scroll-snap-align:var(--exact-swipe,start)!important;animation:exact-swipe 1ms!important}",
     "@keyframes exact-swipe{0%,to{--exact-swipe:none}}",

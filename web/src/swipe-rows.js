@@ -8,19 +8,18 @@ const key=node=>node._k??node.dataset.k;
 /*leading{*/// How far the row is from its rest, where its content starts at its own start edge.
 function away(node){
   const content=node.children[node.dataset.exactSwipe].getBoundingClientRect(),start=node.getBoundingClientRect().left+node.clientLeft;
-  const {direction,scrollPaddingInlineStart}=getComputedStyle(node),inset=parseFloat(scrollPaddingInlineStart)||0;
-  return direction==='rtl'?content.right-start-node.clientWidth+inset:content.left-start-inset;
+  return getComputedStyle(node).direction==='rtl'?content.right-start-node.clientWidth:content.left-start;
 }
 const reset=(node,behavior)=>node.scrollTo({left:node.scrollLeft+away(node),behavior});
-// The first scroll of a row with leading actions is the browser's, which rests the row at its content.
-// A page of many rows gets one from each, so it reads no layout for them.
-const placed=new WeakMap();
-function places(node,ended){
-  if(node.dataset.exactSwipe==='0')return;
-  const first=!(ended?placed.get(node):placed.has(node));
-  placed.set(node,ended||!first);
-  return first;
-}
+// The browser scrolls a new row with leading actions to its content. A page of many rows gets this scroll
+// from each, so it reads no layout for them. Input in a row ends the wait, because the scroll can come
+// before this script.
+const placed=new WeakSet();
+const places=node=>node.dataset.exactSwipe!=='0'&&!placed.has(node);
+for(const type of ['pointerdown','wheel','keydown','focusin'])on(type,({target})=>{
+  const node=swipe(target);
+  if(node)placed.add(node);
+});
 /*}else{*/const away=node=>node.scrollLeft;
 const reset=(node,behavior)=>node.scrollTo({left:0,behavior});
 /*}leading*/const shown=node=>Math.abs(away(node))>=1;
@@ -72,7 +71,8 @@ on('scroll',({target})=>{
   dismiss(target);
 });
 on('scrollend',({target})=>{
-  if(target!==swipe(target)/*leading{*/||places(target,true)/*}else{*//*}leading*/)return;
+  if(target!==swipe(target))return;
+  /*leading{*/if(places(target)){placed.add(target);return}/*}else{*//*}leading*/
   const row=open.get(target);
   if(row)row.closing=undefined;
   rest(target,shown(target));
