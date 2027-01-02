@@ -331,3 +331,22 @@ fn platform_accent_spelling() {
         assert_eq!(f.value("AccentColor", 0).unwrap().css(), fold(branch).1);
     }
 }
+
+#[test]
+fn platform_accent_checks_pairs_before_omitting_the_override() {
+    let source = "forma t\n\ntheme\n  AccentColor = -exact-platform-color(ios #e8833a, AccentColor)  pair=missing\n";
+    check(&source.replace("missing", "Canvas"), &common::vocab()).unwrap();
+    assert_eq!(
+        check(source, &common::vocab()).unwrap_err()[0].id,
+        "forma-pair"
+    );
+}
+
+#[test]
+fn platform_accent_needs_a_custom_colour_for_a_fixed_mark() {
+    let source = "forma t\n\ntheme\n  AccentColor = -exact-platform-color(ios AccentColor, AccentColor)  scheme=fixed\n";
+    assert_eq!(
+        check(source, &common::vocab()).unwrap_err()[0].id,
+        "forma-scheme-fixed"
+    );
+}

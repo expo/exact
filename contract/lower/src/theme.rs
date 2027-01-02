@@ -434,14 +434,6 @@ impl Lowerer<'_> {
         }
         let roots = retention.retain_native_params(&design);
         let profiled = profiles(self, &mut design, &origin);
-        if let Some((accent, _)) = &scoped {
-            if let Err(errors) = accent.check_system(&design, vocab_ref()) {
-                for error in errors {
-                    self.design_refusal(&error, &origin, &[]);
-                }
-                return declared_colours(file.theme.as_ref());
-            }
-        }
         // An expression over a profile's colour is not the build's to fold.
         said.synthetic.retain(|s| {
             let named = scan::words(&s.expr).any(|w| profiled.iter().any(|p| same_name(&p.name, w)));
@@ -457,6 +449,19 @@ impl Lowerer<'_> {
         // A synthetic token from a literal no colour row is known to read
         // (a `fn`'s, a state's) is dropped when it does not fold.
         let mut refused: Vec<(forma::Diagnostic, Vec<scan::Synthetic>)> = Vec::new();
+        if let Some(other) = scoped
+            .as_ref()
+            .and_then(|(accent, _)| accent.alternate_design(&design))
+        {
+            let mut failed = false;
+            fold(&other, &mut said.synthetic, &mut |d, synthetic| {
+                self.design_refusal(d, &origin, synthetic);
+                failed = true;
+            });
+            if failed {
+                return declared_colours(file.theme.as_ref());
+            }
+        }
         let capture =
             self.sites.is_some() && (file.design.is_some() || !file.package_designs.is_empty());
         let trace = capture && design.tokens.iter().any(|t| !t.whens.is_empty());

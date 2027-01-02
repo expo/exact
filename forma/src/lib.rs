@@ -10,7 +10,7 @@
 #![deny(missing_docs)]
 
 mod accent;
-pub use accent::{select_accent, PlatformAccent};
+pub use accent::{select_accent, select_accent_for, PlatformAccent};
 mod apple_colours;
 pub use apple_colours::apple_class_colours;
 mod bound;
@@ -268,7 +268,9 @@ fn check_uncached(mut design: Design, vocab: &Vocab) -> Result<Folding, Vec<Diag
         return Err(over);
     }
     if let Some(accent) = select_accent(&mut design, "").map_err(|d| vec![d])? {
-        accent.check_system(&design, vocab)?;
+        if let Some(other) = accent.alternate_design(&design) {
+            check_design(other, vocab)?;
+        }
     }
     // An icon naming another is read as that one, whoever folds the design
     // (`params::laid` did this alone, so `check` and an export refused it).

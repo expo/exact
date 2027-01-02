@@ -1223,9 +1223,9 @@ fn platform_accent_keeps_portable_plans_independent_of_the_manifest() {
     assert_eq!(exact_core_link::app_accent(&plan), None);
     let (_, warnings) = contract::compile_path_all_warned(&path, false);
     assert!(
-        warnings
-            .iter()
-            .any(|w| w.id == "lower-colour-one-scheme" && w.message.contains("e8833a")),
+        warnings.iter().any(|w| w.id == "lower-colour-one-scheme"
+            && w.message.contains("e8833a")
+            && !w.message.contains("some app modes")),
         "{warnings:?}"
     );
 }
@@ -1235,6 +1235,8 @@ fn platform_accent_checks_system_references_on_fixed_targets_too() {
     let design = "  AccentColor = -exact-platform-color(ios #e8833a, web light-dark(#112233, #eeeeee), AccentColor)";
     for (suffix, expected) in [
         ("  scheme=fixed", Some("forma-scheme-fixed")),
+        ("  pair=missing", Some("forma-pair")),
+        ("  pair=Canvas", None),
         (
             "\n  brand.soft = color-mix(in srgb, AccentColor 20%, white)",
             Some("forma-residual"),
@@ -1262,4 +1264,37 @@ fn platform_accent_checks_system_references_on_fixed_targets_too() {
             );
         }
     }
+}
+
+#[test]
+fn platform_accent_in_a_style_must_fold_with_the_system_role() {
+    let path = app(
+        r#""ios": {}, "macos": {}"#,
+        "  AccentColor = -exact-platform-color(ios #e8833a, macos AccentColor, AccentColor)\n  brand.bg = #ffffff\n",
+        "component App\n  view\n    text \"Ink\" background-color=\"color-mix(in srgb, AccentColor 20%, brand.bg)\"\n",
+    );
+    for host in [None, Some("macos"), Some("ios")] {
+        let built = contract::compile_path_for_build(&path, Default::default(), host).unwrap();
+        let errors = built.compiled.0.err().unwrap_or_default();
+        assert!(
+            errors.iter().any(|e| e.id == "forma-residual"),
+            "{host:?} {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn platform_accent_warns_for_custom_schemes_across_targets() {
+    let path = app(
+        r#""ios": {}, "macos": {}, "web": {}"#,
+        "  AccentColor = -exact-platform-color(ios #e8833a, macos AccentColor, web light-dark(#112233, #eeeeee), AccentColor)\n",
+        "component App\n  view\n    text \"Ink\" color=\"AccentColor\"\n",
+    );
+    let (_, warnings) = contract::compile_path_all_warned(&path, false);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.id == "lower-colour-one-scheme" && w.message.contains("e8833a")),
+        "{warnings:?}"
+    );
 }
