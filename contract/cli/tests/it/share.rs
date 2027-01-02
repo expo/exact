@@ -248,8 +248,6 @@ fn a_share_names_one_element_for_its_preview() {
         contract::compile(&alone).unwrap_err().id,
         "type-share-argument"
     );
-    let sent = APP.replace(SHARE, r##"share(text="Word", preview="#card")"##);
-    contract::compile(&sent).unwrap();
     contract::compile(&APP.replace(
         SHARE,
         r##"share(title="Week", files=["#card"], preview="#card")"##,
@@ -269,13 +267,24 @@ fn a_host_that_picks_its_own_preview_refuses_another_where_it_can_run() {
         assert_eq!(checked.err(), built, "{host}");
         built.unwrap_or_default()
     };
+    let sent = APP.replace(SHARE, r##"share(text="Word", preview="#card")"##);
     let text = PREVIEW.replace(r##"files=["#report"]"##, r#"text="Week""#);
     let guarded = |test: &str| text.replace("    share(", &format!("    if {test}:\n      share("));
     for host in ["ios", "macos"] {
-        assert!(refused(PREVIEW, host).is_empty() && refused(&text, host).is_empty());
+        assert!(refused(PREVIEW, host).is_empty());
     }
-    assert!(refused(&text, "web").is_empty());
-    for host in ["android", "windows"] {
+    for host in ["ios", "macos", "web"] {
+        assert!(refused(&text, host).is_empty(), "{host}");
+        assert!(refused(&sent, host).is_empty(), "{host}");
+    }
+    for host in ["windows", "android"] {
+        let errors = refused(&sent, host);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.id == "share-preview-target" && e.span.line == 4),
+            "{host}: {errors:?}"
+        );
         let errors = refused(&text, host);
         let [error] = &errors[..] else {
             panic!("{host}: {errors:?}");
