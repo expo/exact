@@ -612,6 +612,7 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Censu
         || census.region_template && !plan.facts.tx_split
         || census.session_selection && !plan.component_uses.is_empty()
         || crate::control::submit::repeated(plan)
+        || !crate::control::history_fields(plan).is_empty()
     {
         return true;
     }

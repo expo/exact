@@ -859,6 +859,14 @@ pub(super) fn open(
             live_key('g')
         ));
     }
+    let field = site.0 as usize;
+    let named = *live && crate::control::history_fields(plan).contains(&field);
+    if named {
+        let path = crate::component_factories::qualified_path(plan, occurrences());
+        // A JSON path has several double quotes per step. Leave them literal inside single quotes.
+        let path = escape(&path).replace("&quot;", "\"");
+        attrs.push_str(&format!(" name='{field}{path}'"));
+    }
     let login = submit::cold(plan, site, census, occurrences, &mut attrs);
     page.cold.login |= !*live && login.is_some() && census.embed.is_none();
     if form {
@@ -866,7 +874,13 @@ pub(super) fn open(
             crate::control::admission::writer();
             attrs.push_str(" data-submit");
         }
-        submit::open(&mut page.html, form_attrs, login.as_deref(), live_key('f'));
+        submit::open(
+            &mut page.html,
+            form_attrs,
+            login.as_deref(),
+            live_key('f'),
+            named,
+        );
     }
     if census.development {
         page.elements

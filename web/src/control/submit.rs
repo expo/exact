@@ -313,10 +313,20 @@ pub(crate) fn cold<'a, I: DoubleEndedIterator<Item = SsrOccurrence<'a>>>(
     }
 }
 
-pub(crate) fn open(html: &mut String, pane: Option<String>, login: Option<&str>, key: String) {
+pub(crate) fn open(
+    html: &mut String,
+    pane: Option<String>,
+    login: Option<&str>,
+    key: String,
+    named: bool,
+) {
     let mut wrapper = pane
         .filter(|a| !a.is_empty())
         .unwrap_or_else(|| format!(" style=\"{}\"", crate::projection::SUBMIT_FORM_STYLE));
+    // Even before activation, Enter must never put the named field in a GET URL.
+    if named {
+        wrapper.push_str(" method=dialog");
+    }
     if let Some(id) = login {
         wrapper.push_str(&format!(" id=\"{id}\""));
     }
@@ -364,11 +374,15 @@ pub(crate) fn form_row(
     pane: Option<Vec<String>>,
     inert: &str,
     login: Option<Login>,
+    named: bool,
 ) -> String {
     let mut attrs = pane.map_or_else(
         || format!("style:'{}'", crate::projection::SUBMIT_FORM_STYLE),
         |attrs| attrs.join(","),
     );
+    if named {
+        attrs.push_str(",method:'dialog'");
+    }
     let mut children = row;
     if let Some(owner) = login {
         attrs.push(',');

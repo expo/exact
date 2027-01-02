@@ -5,12 +5,60 @@ use super::{pick, textarea, ColdControls, Hooks, Inert, Picks, RowHooks};
 use crate::{plan::Plan, projection::props};
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind::{Change, Input};
+use std::collections::BTreeSet;
 
 /// Whether a node is mounted once and for the page's life: no region arm (`if`, `match`, `for`,
 /// a keyed region, a component instance under one) and no list window is among its ancestors.
 /// What a region's subject reads is not asked.
 pub(crate) fn unconditional(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     node.arm.is_none() && !crate::list_window::contains_node(plan, node)
+}
+
+/// Browsers match unnamed fields by position on a history return. A field that can
+/// leave or move needs its own name even if it has no reader, since its saved value
+/// could otherwise reach a sibling. Radio names already identify their groups.
+pub(crate) fn history_fields<'a>(plan: &'a Plan) -> &'a BTreeSet<usize> {
+    plan.facts.history_fields.get_or_init(|| {
+        let mut sites = BTreeSet::new();
+        if plan.regions.is_empty() {
+            return sites;
+        }
+        let mut changes = crate::leaving::changing(plan);
+        let mut fields = 0;
+        let mut repeated = false;
+        for (site, node) in plan.view_nodes() {
+            if !matches!(
+                NodeType::from_wire(node.node_type),
+                Some(NodeType::TextInput | NodeType::Control)
+            ) || !crate::projection::nodes::plan_element(plan, &node)
+                .is_ok_and(|(tag, _)| matches!(tag.as_str(), "input" | "select" | "textarea"))
+                || props::has_prop(plan, site, PropId::Name)
+                || props::direct(plan, site, PropId::Type) == Some("file")
+            {
+                continue;
+            }
+            let (places, count) = plan.places_of(&[site]);
+            fields += count;
+            for (_, arm) in places {
+                let fill = plan.in_keyed_fill(arm);
+                repeated |= fill || plan.repeated(arm);
+                if fill || plan.arm_path(arm).any(|(_, id)| changes(id)) {
+                    sites.insert(site);
+                }
+            }
+        }
+        // A lone conditional field has no peer to trade places with. A visit that keeps
+        // its own state already restores every field from that state.
+        if fields < 2 && !repeated
+            || !sites.is_empty()
+                && plan.router.is_some()
+                && crate::routes::InstanceSlots::select(plan, plan.facts.development, true)
+                    .is_ok_and(|slots| slots.keeps())
+        {
+            sites.clear();
+        }
+        sites
+    })
 }
 
 /// Whether a control's row, as the emitter lowered it, gives `controlListen` a reader. A lowered

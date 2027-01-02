@@ -207,7 +207,7 @@ impl Server {
             changing_slots, delayed_slots, length_stops, color_literals, fixed_values, bodies,
             scalar_derives, slot_reads, derive_checks, validation_writes, guarded,
             artwork_guarded, finite_writes, effects, commands, controlled, direct_form,
-            login_forms, scalar_fallback, mouse_record, mouse_offsets, derive_transaction,
+            history_fields, login_forms, scalar_fallback, mouse_record, mouse_offsets, derive_transaction,
             dynamic_setter, changing_mode, mode_literals, mode_tuples, window_pins,
             list_windows, window_regions, outlet_key, ink_boundaries, local_actions,
             mounted_turn, live_length, dead_length_arms, height_drag, disabled_fieldsets,

@@ -6,7 +6,7 @@ mod bootstrap;
 #[path = "control/facts.rs"]
 mod facts;
 mod inert;
-pub(crate) use facts::{holds_dialog, unconditional};
+pub(crate) use facts::{history_fields, holds_dialog, unconditional};
 #[path = "control/gesture-values.rs"]
 pub(crate) mod gesture_values;
 pub(crate) mod large_presses;

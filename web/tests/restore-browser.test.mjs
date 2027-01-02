@@ -137,6 +137,144 @@ component Home:
       link "Item" href="/item"
       text count.toString() testId="count"
 `;
+
+// Both lists use the same keys. Moving a row must carry the list and field identities too.
+function rowEditor(lists,reader) {
+  let state='',view='';
+  for (const list of lists) {
+    state+=`  state ${list}: Row[] = [Row(id="a", qty="${list}1"), Row(id="b", qty="${list}2"), Row(id="c", qty="${list}3")]
+  action edit${list}(id: string, value: string):
+    ${list} = ${list}.map(r => r.id == id ? r with { qty: value } : r)
+  action drop${list}(id: string):
+    ${list} = ${list}.filter(r => r.id != id)
+  action move${list}(id: string):
+    ${list} = ${list}.filter(r => r.id == id).concat(${list}.filter(r => r.id != id))
+  action add${list}:
+    ${list} = [Row(id="d", qty="${list}4")].concat(${list})
+`;
+    view+=`      button "Add" press=add${list} testId="${list}-add"
+      for r in ${list} key=r.id:
+        input value=r.qty ${reader}=edit${list}(r.id) aria-label=\`${list}-\${r.id}\`
+        button "Drop" press=drop${list}(r.id) testId=\`${list}-drop-\${r.id}\`
+        button "Move" press=move${list}(r.id) testId=\`${list}-move-\${r.id}\`
+        text r.qty testId=\`${list}-\${r.id}\`
+`;
+  }
+  return `type Row = { id: string, qty: string }
+component App:
+${state}  view:
+    column:
+${view}`;
+}
+
+async function returnToRows(page,lists,seed) {
+  let state=seed;
+  const pick=items=>{
+    state=(Math.imul(1664525,state)+1013904223)>>>0;
+    return items[(state>>>8)%items.length];
+  };
+  const rows=new Map(lists.map(list=>[list,['a','b','c']]));
+  const url=page.url(),away=new URL('/elsewhere',url).href;
+  await page.goto(away);
+  await page.goto(url);
+  const start=await readRows(page);
+  expect(Object.keys(start)).toHaveLength(lists.length*3);
+  const steps=[];
+  for(let step=0;step<6;step++) {
+    const list=pick(lists),ids=rows.get(list),id=pick(ids);
+    const op=step===5?'edit':pick(['edit','move',...(ids.length>1?['drop']:[]),...(!ids.includes('d')?['add']:[])]);
+    steps.push([op,list,id]);
+    if(op==='edit') {
+      const field=page.getByLabel(list+'-'+id,{exact:true});
+      await field.fill('edit-'+step);
+      await field.blur();
+    }else{
+      const button=op==='add'?list+'-add':list+'-'+op+'-'+id;
+      await page.getByTestId(button).evaluate(n=>n.click());
+      if(op==='drop')ids.splice(ids.indexOf(id),1);
+      if(op==='add')ids.unshift('d');
+    }
+  }
+  const before=await readRows(page);
+  const how=pick(['back','forward','reload']);
+  if(how==='back') {
+    await page.goto(away);
+    await page.goBack();
+  }else if(how==='forward') {
+    await page.goBack();
+    await page.goForward();
+  }else await page.reload();
+  const after=await readRows(page);
+  for(const [key,[initial]] of Object.entries(start)) {
+    const prior=before[key]?.[0];
+    const label=JSON.stringify({seed,steps,how,key});
+    const [value,model]=after[key];
+    expect(value,label).toBe(model);
+    // The browser can leave the markup alone. On traversal these two engines restore edited text.
+    if(how!=='reload'&&engine!=='firefox'&&prior!==undefined)expect(value,label).toBe(prior);
+    else expect([initial,prior??initial],label).toContain(value);
+  }
+}
+
+function readRows(page) {
+  return page.locator('input').evaluateAll(nodes=>Object.fromEntries(nodes.map(n=>{
+    const key=n.getAttribute('aria-label');
+    return [key,[n.value,document.querySelector('[data-testid="'+key+'"]').textContent]];
+  })));
+}
+
+// A condition can remove one field even when its list is constant.
+const order=`component App:
+  state hide = false
+  state first = "1"
+  state second = "2"
+  state sent = ""
+  action drop:
+    hide = true
+  action edit(id: string, value: string):
+    if id == "a":
+      first = value
+    else:
+      second = value
+  action save(id: string):
+    sent = id + ":" + first + ":" + second
+  view:
+    column:
+      button "Drop" press=drop
+      for id in ["a", "b'&"] key=id:
+        if !hide || id != "a":
+          input value=(id == "a" ? first : second) input=edit(id) submit=save(id) aria-label=id
+      text sent testId="sent"
+`;
+
+const swapped=`component App:
+  state flip = false
+  action move:
+    flip = true
+  view:
+    column:
+      button "Move" press=move
+      if flip:
+        Second()
+        First()
+      else:
+        First()
+        Second()
+component First:
+  state qty = "1"
+  view:
+    column:
+      input bind=qty aria-label="a"
+      text qty testId="a"
+component Second:
+  state qty = "2"
+  view:
+    column:
+      input bind=qty aria-label="b"
+      text qty testId="b"
+`;
+const variants=[['red'],['red','blue']].flatMap(lists=>['input','change'].map(reader=>({lists,reader})));
+
 // The hourly units also run this file in Firefox and WebKit.
 const engine=process.env.EXACT_WINDOW_BROWSER||'chromium';
 const key='exact:persist:v1:dev.exact.tabs:selection';
@@ -168,6 +306,11 @@ component App:
   resource label = info() as shape string else empty()`).replace('      outlet\n',
     '      outlet\n      text label\n      if top(nav).name == "home":\n'+'        text "."\n'.repeat(1200)));
   servers.editor=publish('editor',editor);
+  servers.swapped=publish('swapped',swapped);
+  servers.order=publish('order',order);
+  for(const [i,{lists,reader}] of variants.entries()){
+    servers[i]=publish('rows'+i,rowEditor(lists,reader));
+  }
   browser=await suiteBrowser(engine);
 },120000);
 afterAll(async()=>{
@@ -296,6 +439,40 @@ test('a refused composition restores the bound text in an app that keeps screens
   });
   expect(await field.inputValue()).toBe('A');
 }));
+// Run 300 seeds in Chromium and 60 in each other engine with EXACT_ROW_SEEDS.
+for(const [i,{lists,reader}] of variants.entries()) {
+  test(`row drafts with ${lists.join(" and ")} and the ${reader} reader`,()=>tabs(servers[i],async open=>{
+    const page=await open();
+    const count=Number(process.env.EXACT_ROW_SEEDS??8);
+    for(let seed=i||4;seed<=count;seed+=variants.length)await returnToRows(page,lists,seed);
+  }),120000);
+}
+
+test('Back keeps a submitted row with its key when a condition removes its peer',()=>tabs(servers.order,async open=>{
+  const page=await open();
+  const second=page.getByLabel("b'&",{exact:true});
+  await press(page,'Drop');
+  await second.fill('99');
+  await page.goto(new URL('/elsewhere',page.url()).href);
+  await page.goBack();
+  expect(await page.getByLabel('a',{exact:true}).inputValue()).toBe('1');
+  expect(await second.inputValue()).toBe('99');
+  expect(await second.evaluate(n=>n.form.method)).toBe('dialog');
+  await second.press('Enter');
+  expect(await read(page,'sent')).toBe("b'&:1:99");
+}));
+
+test('Back never delivers one component’s draft to the other',()=>tabs(servers.swapped,async open=>{
+  const page=await open();
+  await press(page,'Move');
+  await page.getByLabel('b',{exact:true}).fill('99');
+  expect(await read(page,'b')).toBe('99');
+  await page.goto(new URL('/elsewhere',page.url()).href);
+  await page.goBack();
+  expect(await page.getByLabel('a',{exact:true}).inputValue()).toBe('1');
+  expect(await read(page,'a')).toBe('1');
+}));
+
 test('Back ignores a silent field restoration before the load listener',()=>tabs(servers.editor,async open=>{
   const page=await open();
   await press(page,'Add');

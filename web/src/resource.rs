@@ -307,6 +307,10 @@ impl<'a> NodeContext<'a> {
         crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {
             attrs.push(format!("'{name}':'{value}'"));
         });
+        let named = crate::control::history_fields(plan).contains(&id);
+        if named {
+            attrs.push(format!("name:'{id}'+k"));
+        }
         census.sides.pair |= crate::live_replies::pairs_face_colors(plan, id);
         let mut editor = crate::live_replies::editor(plan, id, tag, &mut attrs);
         let mut editor_rows = None;
@@ -1294,7 +1298,7 @@ impl<'a> NodeContext<'a> {
                 None => row,
             };
             let row = if form {
-                crate::control::submit::form_row(id, row, pane, &form_inert, login)
+                crate::control::submit::form_row(id, row, pane, &form_inert, login, named)
             } else {
                 row
             };

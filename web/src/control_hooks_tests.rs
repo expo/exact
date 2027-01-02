@@ -55,6 +55,37 @@ fn published(state: &str, actions: &str, view: &str) -> (String, Vec<String>) {
 }
 
 #[test]
+fn only_fields_that_can_trade_places_need_history_names() {
+    let check = |rows: &str, names| {
+        let view = format!(
+            r#"      button "Drop" press=drop
+      for key in {rows} key=key:
+        input value=key aria-label=key
+        textarea value=key aria-label=key
+        input type="checkbox" checked=false aria-label=key
+        select value=key aria-label=key:
+          option "First" value="a"
+          option "Last" value="b"
+      input aria-label="Fixed"
+      text rows.join(",")
+"#
+        );
+        let (html, _) = published(
+            "  state rows = [\"a\", \"b\"]\n",
+            "  action drop\n    rows = rows.filter(k => k != \"a\")\n",
+            &view,
+        );
+        let fields = html.split('<').filter(|tag| {
+            tag.starts_with("input ") || tag.starts_with("textarea ") || tag.starts_with("select ")
+        });
+        let named = fields.filter(|tag| tag.split('>').next().unwrap().contains(" name="));
+        assert_eq!(named.count(), names);
+    };
+    check("rows", 8);
+    check(r#"["a", "b"]"#, 0);
+}
+
+#[test]
 fn seeded_login_form_needs_both_roles_and_a_password_submit() {
     let fields = r#"      input autocomplete="username" aria-label="User"
       input type="password" autocomplete="current-password" submit=send aria-label="Password"
