@@ -88,6 +88,25 @@ test "search, open a note, swipe to delete":
   composer), blurred as iOS does. A caption or a filled row there stops the rows in a hard
   line (`lower-list-beside-fixed`): put it in a section's `header` or `footer`.
 
+For a directory, put a short, unique `sectionIndexLabel` on each section
+you want in the index. On iPhone and iPad, drag along the trailing edge
+or adjust “Section index” with VoiceOver. The list reserves 24 points for
+the index. Android, macOS, web, Linux and Windows show the list without it.
+
+Keep the list directly below the route header so the large title can collapse.
+For a virtualized list, loop over the groups that still have matches. Each
+key identifies a section even before its rows mount. If the first group holds
+a search field, use an empty label for it and add `searchSectionIndex=true`
+to show a magnifier there.
+
+```text
+list listStyle="plain" virtualized=true flex=1 min-height=0:
+  for group in groups key=group.id:
+    section sectionIndexLabel=group.letter:
+      for person in group.people key=person.id:
+        text person.name
+```
+
 ## Add a long-press menu
 
 One menu serves every row. The row notes which one was pressed (`aim`), and each item

@@ -1,0 +1,31 @@
+component Rail:
+  state railSelected = ""
+  state railHeight = 0
+  derive railLabels = []
+  derive railKeys = []
+  derive railSearch = false
+  derive railList = ""
+  derive railCount = railLabels.length
+  derive railStep = min(18, railHeight / max(1, railCount))
+  derive railCurrent = max(0, railLabels.indexOf(railSelected))
+  action railSize(w: number, h: number):
+    railHeight = h
+  action railChoose(n: number):
+    let next = min(max(0, n), railCount - 1)
+    match railKeys.at(next):
+      case some(k):
+        railSelected = railLabels.at(next) ?? ""
+        scrollIntoView(railList, k, block="start", behavior="instant")
+      case none:
+        railSelected = ""
+  action railTouch(e: PointerEvent):
+    railChoose(floor((e.offsetY - (railHeight - railStep * railCount) / 2) / max(1, railStep)))
+  action railAdjust(key: string):
+    if key == "ArrowUp":
+      railChoose(railCurrent + 1)
+    elif key == "ArrowDown":
+      railChoose(railCurrent - 1)
+  view:
+    column display=(railCount > 0 ? "flex" : "none") position="absolute" top=0 bottom=0 inset-inline-end=0 width=24 justify-content="center" resize=railSize role="spinbutton" tabindex=0 aria-label="Section index" aria-valuetext=(railSearch && railCurrent == 0 ? "Search" : (railLabels.at(railCurrent) ?? "")) keydown=railAdjust touch-action="none" pointerdown=railTouch pointermove=railTouch testId="railIndex":
+      for label, i in railLabels key=i:
+        text (railSearch && i == 0 ? "🔍" : label) height=railStep font-size=min(13, railStep) text-align="center" color="-exact-link" pointer-events="none"

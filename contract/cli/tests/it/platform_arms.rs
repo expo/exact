@@ -376,3 +376,60 @@ component App:
         assert_eq!((errors.len(), errors[0].0), (1, at), "{line}: {errors:?}");
     }
 }
+
+#[test]
+fn section_index_is_an_ios_projection() {
+    let dir = Folder::new();
+    let path = dir.join("app.contract");
+    let src = r#"component App:
+  state groups: string[3] = ["", "A", "B"]
+  view:
+    column height=180:
+      list id="words" listStyle="plain" virtualized=true height=180 searchSectionIndex=true:
+        for g in groups key=g:
+          section sectionIndexLabel=g:
+            text g height=150
+"#;
+    std::fs::write(&path, src).unwrap();
+    for host in HOSTS {
+        let mut session = contract::CompileSession::new();
+        let compiled = session
+            .check_target(&path, Some(host), &mut Default::default())
+            .unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            panic!("{host}")
+        };
+        assert_eq!(
+            plan.strings.iter().any(|s| s == "Section index"),
+            host == "ios",
+            "{host}"
+        );
+    }
+}
+
+#[test]
+fn section_index_keeps_the_route_list_under_its_header() {
+    let app = super::fixed_beside::route(
+        r#"list flex=1 min-height=0 listStyle="plain" searchSectionIndex=true
+  section sectionIndexLabel=""
+    input value=q input=edit aria-label="Search"
+  section
+    text "Favorites"
+  section sectionIndexLabel="A"
+    text "Apple""#,
+    );
+    assert_eq!(refused(&app, Some("ios")), []);
+}
+
+#[test]
+fn a_section_index_preserves_a_single_root() {
+    let app = r#"component App:
+  view:
+    list height=150 listStyle="plain":
+      section sectionIndexLabel="A":
+        text "Apple"
+      section sectionIndexLabel="B":
+        text "Berry"
+"#;
+    assert_eq!(refused(app, Some("ios")), []);
+}
