@@ -574,3 +574,34 @@ fn section_index_checks_the_extra_space_on_each_host() {
         assert_eq!(refused(&conditional, Some(host)), [], "{host}");
     }
 }
+
+#[test]
+fn only_ios_and_macos_keep_the_glass_choice_and_its_page_reader() {
+    let dir = Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(
+        &path,
+        r#"type Page = { platform: string, liquidGlass: bool }
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    text (page.liquidGlass ? "Glass" : "Classic")
+"#,
+    )
+    .unwrap();
+    for target in exact_plan::page::PLATFORMS {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, target).unwrap()
+        else {
+            panic!("expected an ordinary plan")
+        };
+        let chooses = matches!(target, "ios" | "macos");
+        assert_eq!(plan.resources.len(), usize::from(chooses), "{target}");
+        assert_eq!(
+            plan.strings.iter().any(|s| s == "Glass"),
+            chooses,
+            "{target}"
+        );
+        assert!(plan.strings.iter().any(|s| s == "Classic"), "{target}");
+    }
+}

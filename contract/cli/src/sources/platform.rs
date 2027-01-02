@@ -108,8 +108,23 @@ impl Loader<'_, '_> {
         let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
         let known = &exact_plan::page::PLATFORMS;
         let mut selected = contract_syntax::select_platform(file, target, known, &started)?;
-        // A desktop links a provider for each source of the plan, read or not.
-        if super::data::selects_scripts(Some(target)) {
+        // A desktop links a provider for each source. After folding a glass
+        // choice, even a host without a page provider can run the fallback.
+        let reads_glass = || {
+            let mut resources = file.components.iter().flat_map(|c| &c.resources);
+            resources.any(|r| {
+                let TypeExpr::Named(name, _) = &r.shape else {
+                    return false;
+                };
+                r.source == exact_plan::page::SOURCE
+                    && file.shapes.iter().any(|shape| {
+                        &shape.name == name && shape.fields.iter().any(|f| f.name == "liquidGlass")
+                    })
+            })
+        };
+        if super::data::selects_scripts(Some(target))
+            || !matches!(target, "ios" | "macos") && reads_glass()
+        {
             contract_syntax::inline::drop_unread_pages(&mut selected);
         }
         Some(selected)
