@@ -758,7 +758,8 @@ component Icon(path: string):
 "#
         )
     };
-    let button = r#"button appearance="none" press=pick popovertarget="more" popovertargetaction="hide""#;
+    let button =
+        r#"button appearance="none" press=pick popovertarget="more" popovertargetaction="hide""#;
     let direct = format!(
         r#"        {button}:
           Icon(path="assets/menu.png")
