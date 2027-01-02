@@ -516,7 +516,7 @@ In the component, use `resource name = profile() as shape string else empty()`. 
 
 If the component’s action sends a kept mutation to that source, or the mutation names it in `closes`, declare the owner with `keep 5m for some(userId)`, where `userId` is the signed-in user’s stable string ID. If the ID can be absent, use `keep 5m for currentUserId` with an optional string.
 
-A missing or unavailable token leaves the write queued. Each retry waits for the same owner and reads the token again. The host refuses the write without retrying if the handle or origin is invalid, or if the token is empty or contains control characters.
+If the token is missing, unavailable or not usable in a header, nothing is sent and the write stays queued. Each retry waits for the same owner and reads the token again, until the time after `keep` has passed.
 
 To catch accidental echoes from the server, the host rejects replies, including errors, that repeat the token in a header, the raw body or a decoded JSON string.
 

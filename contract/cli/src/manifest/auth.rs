@@ -773,7 +773,7 @@ fn check_kept_header_owners(
     for component in &file.components {
         for mutation in &component.mutations {
             let Some(keep) = &mutation.keep else { continue };
-            if keep.owner.is_none()
+            if matches!(keep.owner, None | Some(contract_syntax::Expr::None(_)))
                 && (mutation
                     .closes
                     .as_ref()
@@ -786,7 +786,7 @@ fn check_kept_header_owners(
                 return Err(vec![sources.resolve(CompileError {
                     pass: "target",
                     id: "type-keep-owner-required".into(),
-                    message: format!("A kept write to `{}` uses a secret header. Add `for some(userId)` after the duration, where `userId` identifies the signed-in user.", mutation.name),
+                    message: format!("A kept write to `{}` uses a secret header. Write `for some(userId)` after the duration, where `userId` identifies the signed-in user.", mutation.name),
                     span: keep.span,
                     file: None,
                     related: Box::new([]),

@@ -67,7 +67,7 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
       address = origin
       handle = token
       let answer = send("POST", "/invalid", "first-test-value")
-      if answer.kind != 1 || !answer.message.contains("did not seal") || keychain.opens != 0 {
+      if answer.kind != 4 || !answer.message.contains("did not seal") || keychain.opens != 0 {
         print(token.hasSuffix("other") ? "name" : "seal")
         exit(1)
       }
@@ -105,13 +105,13 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
     let escaped = send("GET", "/escaped", "echo/value")
     let error = send("GET", "/error", "echo/value")
     let empty = send("POST", "/empty", "")
-    if escaped.kind != 1 || error.kind != 1 || empty.kind != 1 {
+    if escaped.kind != 1 || error.kind != 1 || empty.kind != 4 {
       print("escaped=\(escaped.kind) error=\(error.kind) empty=\(empty.kind)")
       exit(1)
     }
     precondition(!String(describing: carrier.released).contains("test-value"))
     let malformed = send("POST", "/messages", "bad\r\nvalue")
-    precondition(malformed.kind == 1)
+    precondition(malformed.kind == 4)
     keychain.unavailable = true
     let unavailable = send("POST", "/messages", nil)
     keychain.unavailable = false

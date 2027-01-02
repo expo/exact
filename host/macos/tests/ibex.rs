@@ -766,11 +766,13 @@ component Notebook:
     )
     .unwrap();
     check().unwrap();
-    fs::write(&entry, write).unwrap();
-    assert!(check()
-        .err()
-        .expect("owner required")
-        .contains("for some(userId)"));
+    for keep in ["keep 5m", "keep 5m for none"] {
+        fs::write(&entry, write.replace("keep 5m", keep)).unwrap();
+        assert!(check()
+            .err()
+            .expect("owner required")
+            .contains("for some(userId)"));
+    }
     let config = exact_macos::MacosAppConfig::defaults_for("Rooms");
     let mut selected = exact_macos::select::select_for_plan(&plan, &config, true);
     assert!(selected.archive_plan.clipboard_writer);
