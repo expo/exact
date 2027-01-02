@@ -51,7 +51,7 @@ const exactNeeds=/*needs*/;
       if(!row)continue;
       if(row.chunks){if(value?.chunks){
         // As after `refresh`, the loaded pages stay until the first page has answered.
-        pageReset(row);Object.assign(row,value);forced.add(asks.indexOf(row));
+        Object.assign(row,value,{views:new Map(),version:{},previous:null});forced.add(asks.indexOf(row));
       }continue;}
       if(!members){if(!row.entries)row.value=value;continue;}
       if(!row.entries)continue;

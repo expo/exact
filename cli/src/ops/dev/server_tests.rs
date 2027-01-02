@@ -1307,6 +1307,7 @@ fn seeded_a_save_during_a_requested_build_is_a_save() {
 #[test]
 fn a_spare_connection_closes_without_an_http_response() {
     let state = Publication {
+        reloaded: Mutex::default(),
         ios_requested: None,
         active: Mutex::default(),
         changed: Condvar::new(),
