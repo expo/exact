@@ -446,6 +446,8 @@ pub(crate) struct Facts {
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
     pub(crate) tx_split: bool,
+    /// The opening document supplies styles and scripts for later route templates.
+    pub(crate) shared_templates: bool,
     /// The opening address can select a different view from the published one.
     pub(crate) variable_address: bool,
     /// Mounted views whose scroll paths must resolve before the first patch.
@@ -462,9 +464,9 @@ pub(crate) struct Facts {
     pub(crate) asset_urls: Arc<BTreeMap<String, String>>,
     /// The fonts of an embedded app that has some.
     pub(crate) embedded_faces: Option<Arc<crate::embed_build::Faces>>,
-    pub(crate) templates: Arc<BTreeMap<String, crate::projection::props::artwork::Symbol>>,
+    pub(crate) templates: Arc<crate::projection::props::artwork::Templates>,
     pub(crate) image_sources:
-        RefCell<HashMap<(Option<ArmsId>, Code), crate::projection::props::artwork::Sources>>,
+        RefCell<HashMap<(Option<ArmsId>, Code, bool), crate::projection::props::artwork::Sources>>,
     pub(crate) live_images: RefCell<HashMap<(Option<ArmsId>, Code), bool>>,
     /// Whether the app's data names a symbol.
     pub(crate) data_symbols: bool,
@@ -511,6 +513,7 @@ impl Facts {
             app_id,
             kept_pictures,
             tx_split,
+            shared_templates,
             release_single_session,
             asset_dims,
             asset_urls,
@@ -532,6 +535,7 @@ impl Facts {
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
         target.window_slots.clone_from(&self.window_slots);
+        target.shared_templates = self.shared_templates;
         target.app_id.clone_from(&self.app_id);
         target.kept_pictures.clone_from(&self.kept_pictures);
         target.dead_length_arms.clone_from(&self.dead_length_arms);
