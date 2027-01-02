@@ -273,7 +273,7 @@ resource caption = transcript("general") when signedIn as shape string else empt
 
 On iOS and macOS each window reads its own captions. A token refresh keeps the stream open. Changing the login drops pending captions in all windows.
 
-For Android, run `exact dev android` or `exact build android` from a clone of the Exact repository on macOS or Linux, and read [how the client lives there](#keep-a-client-on-android). The APK fixes the source list. Use a standalone APK without a host pack, the Play profile or `delivery.json`. Android supports `dataActor` with a device collection. Android cannot keep a collection per account. Use [host sign-in](sign-in.md#sign-in-on-android) without a collection to read streams for the current login.
+For Android, run `exact dev android` or `exact build android` from a clone of the Exact repository on macOS or Linux, and read [how the client lives there](#keep-a-client-on-android). The APK fixes the source list. Use a standalone APK without a host pack, the Play profile or `delivery.json`. Android supports `dataActor` with a device collection, but then `app.ts` cannot import `exact:secrets` or use `exactBodyFrom` or `exactBodyTo`. For those, use an app without a collection. Android cannot keep a collection per account. Use [host sign-in](sign-in.md#sign-in-on-android) without a collection to read streams for the current login.
 
 An Android actor can keep a client and await `exact:http` for a resource. It can also await the `async` operations that app-owned modules and [standard packages expose to TypeScript on Android](../../@main/modules/PACKAGES.md#call-a-package-from-typescript). For example, with the `storage.files` grant, a source can read a persistent preference with `getItem` from [`local/kv-storage`](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences).
 
@@ -620,7 +620,7 @@ component App:
       button "Sign out" press=leave
 ```
 
-A new price can arrive while a row is saved, and the saved rows stay after a reset. Test such an app with `exact test --target linux`.
+A new price can arrive while a row is saved, and the saved rows stay after a reset. Run `exact test` to test such an app, or `exact test --target linux` to check Linux limits.
 
 A request can have a time limit beside the collection. Here `dataActor.sources` names `quote`, and the app saves each price that arrives within five seconds:
 
@@ -1661,7 +1661,7 @@ export async function addKey(key: string): Promise<number> {
 - To let one prompt serve the reads of a list that refreshes, end the line with `hold=` and a time of at most 5 minutes, after `apple.accessible=whenUnlockedThisDeviceOnly` or `apple.accessible=whenPasscodeSetThisDeviceOnly`, as in `secret.keep totp.entries user-presence apple.accessible=whenUnlockedThisDeviceOnly hold=5m`. Call `authenticate` with `secret` and `hold="foreground"`. Each `read` then uses the unlock until the time passes, the screen goes to the background or the device locks. A `write` or `remove` still needs its own prompt. Adding a hold or making it longer needs approval in an update.
 - iOS refuses `optional`, `apple.orWatch` and `apple.orCompanion`. macOS and Android builds refuse every presence policy. Under `exact test`, a call on a protected name fails with `PresenceRequired` before the store is read.
 - An answer, a console line or an error that holds a string the call read or wrote fails instead, and the failure names the secret but not the value. In development the failure also says where the string lies in the value, as `[0].key`, with `*` for an object key of 8 or more characters. The console lines of a call that fails are dropped. The check looks for the last eight values of each name, and a session actor remembers them in later calls. An error that belongs to no call is checked too. A host does not show the console of a session actor. A failed hostless `exact test` [reports console lines](testing.md#run-the-tests) from both failed calls and actors and applies the same check to each line.
-- A [session actor](#share-typescript-state-across-calls) can keep a secret on Linux, in a standalone Android APK, in a standalone macOS app with or without a local collection, in a standalone iOS app without a collection, and in `exact test`. Linux keeps it in the desktop keyring and refuses every presence policy. In an [account app](sign-in.md#keep-records-per-account), the host keeps the login and adds it to requests, and the build refuses the import beside `dataActor`. [Keep the Convex sign-in](#keep-the-convex-sign-in-on-linux-ios-and-macos) is a complete example.
+- A [session actor](#share-typescript-state-across-calls) can keep a secret on Linux, in a standalone Android APK without a collection, in a standalone macOS app with or without a local collection, in a standalone iOS app without a collection, and in `exact test`. Linux keeps it in the desktop keyring and refuses every presence policy. In an [account app](sign-in.md#keep-records-per-account), the host keeps the login and adds it to requests, and the build refuses the import beside `dataActor`. [Keep the Convex sign-in](#keep-the-convex-sign-in-on-linux-ios-and-macos) is a complete example.
 
 Keep what the screen shows outside the secret. An authenticator app keeps issuer and account names in ordinary storage and only the keys in `totp.entries`, because an answer that held a name from the secret is refused.
 
@@ -1711,7 +1711,9 @@ ibex has no global `fetch`. In an ordinary app a call that uses it fails.
 
 If the app declares `dataActor`, both app code and packages can test for global `fetch` with `typeof fetch` or `typeof (fetch)`. Both return `"undefined"`. The build rejects reads of global `fetch` in app code and at package load. A package function that reads it later throws when it does. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
 
-For HTTP reads, use a Contract source with a `url`. In `exact dev ios`, a standalone iOS app without a collection, a standalone macOS app or an Android, Linux or Windows app, you can use `import { fetch } from "exact:http"` for a mutation. For a resource, list the source in [`dataActor.sources`](#share-typescript-state-across-calls) and use `await fetch(url, {})`. This works in standalone Android APKs built from source, on Linux, and in standalone macOS and iOS builds. Windows supports only the mutation form. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
+For HTTP reads, use a Contract source with a `url`. For a mutation, use `import { fetch } from "exact:http"`. Without a collection, this works in `exact dev ios`, in standalone iOS and macOS apps and on Android, Linux and Windows. With a device-local collection, it works on macOS, Android and Linux. With an [account collection](sign-in.md#keep-records-per-account), use a session actor in a standalone macOS or iOS build.
+
+For a resource, list the source in [`dataActor.sources`](#share-typescript-state-across-calls) and use `await fetch(url, {})`. This works in standalone Android APKs built from source, on Linux, and in standalone macOS and iOS builds. Windows supports only the mutation form. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
 
 On Linux, an app that imports `exact:http` can also have a [device collection](data.md#check-which-hosts-run-it) or a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), but not both. It cannot have an account or any other Contract HTTP source, and it needs [`dataActor`](#keep-a-client-on-linux) to have a document store or native modules. Without a collection, an app with `app.ts` cannot read `exactTime()` or `exactViewport()` on Linux. The import needs [a presenter with an HTTP client](platforms/linux.md#install-the-tools).
 
@@ -1727,7 +1729,7 @@ On Windows, an `app.ts` that imports `exact:http` cannot also call a native modu
 | Show an empty state | [`use EmptyState from "exact:content"`](controls.md#content-helpers) in a Contract file |
 | Animate a loading indicator | [Contract keyframes](motion.md#play-a-sequence-with-keyframes). No host plays the shared clock from `exact:motion` yet. |
 
-The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. An actor source can send one on any one-shot call. In an app without a collection, any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource outside the actor cannot send a request, even when it calls the same function as the mutation.
+The `fetch` URL must match a `net.fetch` grant in `app.ts`. Module initialization cannot send requests. An actor source can send one on any one-shot call. Any other function can send one only for a non-durable mutation that a Contract action issued with `send`. A resource outside the actor cannot send a request, even when it calls the same function as the mutation.
 
 With `exact:http`, use `fetch(url, method?, body?)` to send text and read the response as text. To set headers, send bytes or read the status, pass an options object. An app with `dataActor` has only the options form of `exact:http`, and every function in its `app.ts` must `await` the result.
 
@@ -1921,7 +1923,7 @@ A build reads this value without running the file. It can come from strings, tem
 
 A `secret.keep` name needs a simpler value in two places:
 
-- A source in an iOS app with `auth` in `app.json` [uses the secret in a header](sign-in.md#use-another-secret-in-a-header).
+- A source in an iOS or macOS app with `auth` in `app.json` [uses the secret in a header](sign-in.md#use-another-secret-in-a-header).
 - A hostless test names the secret in `stored secret`, `expect stored secret` or `fail secret`.
 
 There, write all the grants in one plain string literal, such as `export const grants = "secret.keep device.key"`, or in one template without `${…}`. If you use `+`, `join` or a constant, the compiler reports `app-auth-source-secret` for the header, and `exact test` refuses the test steps.

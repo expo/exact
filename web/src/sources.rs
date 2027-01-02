@@ -32,7 +32,7 @@ pub(crate) use resets::{fences_sends, mark_reset, may_reset, resets_rows};
 #[path = "sources_platform.rs"]
 mod platform_sources;
 #[path = "sources_requests.rs"]
-mod requests;
+pub(crate) mod requests;
 pub(crate) use initial_state::{constant, delayed_roots, initial, root_initializers};
 use requests::request_helpers;
 pub(crate) use requests::{carried, graphql, limit, request, request_helpers_js};
@@ -296,9 +296,10 @@ fn at(
                 });
             }
             let input = value;
-            let has_defaults =
-                app.is_none() && row.fields.iter().any(|id| plan.default_for(id).is_some());
-            let value = if has_defaults { "v" } else { input };
+            let project = !strict
+                && app.is_none()
+                && row.fields.iter().any(|id| plan.default_for(id).is_some());
+            let value = if project { "v" } else { input };
             let mut defaults = String::new();
             // Keep app record metadata in columns. A scalar needs just its type name,
             // so a list can read each row without making a closure per scalar field.
@@ -318,16 +319,17 @@ fn at(
                     let default = plan.default_for(id);
                     let param = if let Some(row) = default {
                         let literal = plan.default_value(row).ok_or("invalid field default")?;
-                        defaults.push_str(&format!("[{name}]:undefined,"));
+                        if project {
+                            defaults.push_str(&format!("[{name}]:undefined,"));
+                        }
                         format!("(v={})", self::value(&literal)?)
                     } else {
                         "v".into()
                     };
                     let ty = plan.type_(f.ty);
                     let plain = !page && ty.fields.is_empty() && default.is_none();
+                    let kind = default.map_or((ty.kind == TypeKind::Option) as u8, |_| 2);
                     Ok(if app.is_some() {
-                        let optional = ty.kind == TypeKind::Option;
-                        let kind = if default.is_some() { 2 } else { optional as u8 };
                         names.push(name);
                         kinds.push(kind.to_string());
                         match form(ty.kind) {
@@ -338,8 +340,7 @@ fn at(
                             _ => format!("{param}=>{decode}"),
                         }
                     } else if strict {
-                        let optional = ty.kind == TypeKind::Option;
-                        format!("[{name},{param}=>{decode},{}]", optional as u8)
+                        format!("[{name},{param}=>{decode},{kind}]")
                     } else if structured {
                         match form(ty.kind) {
                             Form::Scalar(t) if plain => {
@@ -380,7 +381,7 @@ fn at(
             } else {
                 record
             };
-            if !has_defaults {
+            if !project {
                 record
             } else {
                 // Forward reads to the reply as each field is decoded. An omitted
@@ -415,13 +416,12 @@ pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> 
     }
 }
 const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',object:'an object',undefined:'undefined'})[typeof v]||'a '+typeof v}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}";
-const RECORD: &str = "function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
 const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
 pub(crate) fn common_helpers(plan: &Plan) -> String {
     let pointer = pick(has_pointers(plan) || plan.has_kept_mutations(), POINTER);
     let requests = crate::resource::optional(request_helpers(plan), || request_helpers_js(plan));
-    let record = pick(has_record(plan), RECORD);
+    let record = crate::resource::optional(has_record(plan), || shared::record(plan));
     let skip = pick(plan.has_skipped_lists(), skipped::HELPER);
     format!("{HELPERS}{record}{skip}{pointer}{requests}")
 }

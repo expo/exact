@@ -111,6 +111,10 @@ impl Parser<'_> {
             span,
         };
         if !matches!(self.peek_kind(), TokenKind::Indent) {
+            if block {
+                // The file of a target that needs none of the members.
+                return Ok(c);
+            }
             return self.err("syntax-empty-component", "a component needs a body");
         }
         self.bump();
@@ -393,9 +397,15 @@ impl Parser<'_> {
                             };
                             let path = path.clone();
                             self.bump();
+                            let by_platform = self.by_platform()?;
                             self.newline()?;
                             let at = crate::members::Splice::after(&c);
-                            c.members.lines.push(MembersLine { path, at, span });
+                            c.members.lines.push(MembersLine {
+                                path,
+                                by_platform,
+                                at,
+                                span,
+                            });
                         }
                         "params" => c.params.list = self.params_section()?,
                         "parts" => c.anatomy.parts = self.parts_section()?,

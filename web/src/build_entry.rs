@@ -58,6 +58,8 @@ pub fn build_recorded_with_test_hooks(
 /// Only the publisher owns these files, under one run on one filesystem.
 #[derive(Default)]
 pub struct DevSession {
+    /// The most threads that work at once in each build. The caller counts.
+    pub jobs: Option<std::num::NonZeroUsize>,
     compiler: contract::CompileSession,
     cache: DevCache,
 }
@@ -147,9 +149,16 @@ impl DevSession {
     /// Report the actual lookups of this generation even when publication fails.
     pub fn build_observed(&mut self, options: &Build) -> (Envelope, Vec<PathBuf>) {
         self.cache.site.translation = None;
-        let result = self.compiler.observe_source_paths(|session| {
-            build_cached(options, session, Measure::RawOnly, Some(&mut self.cache))
+        let mut result = self.compiler.observe_source_paths(|session| {
+            let mut census = census::Census::default();
+            census.jobs.limit = self.jobs;
+            let cache = Some(&mut self.cache);
+            build_cached_in(options, session, Measure::RawOnly, cache, &mut census)
         });
+        // The compiler checks the imports of app.ts even if no script of the page holds them.
+        if let (0, Ok(app)) = (result.0.exit_code, options.app.canonicalize()) {
+            result.1.extend(self.cache.app_bundle.scripts(&app));
+        }
         if result.0.exit_code != 0 {
             self.cache.site.translation = None;
         }
@@ -161,20 +170,15 @@ impl DevSession {
 }
 
 pub fn build_dev(options: &Build, dev: &mut DevSession) -> Envelope {
-    build_cached(
-        options,
-        &mut dev.compiler,
-        Measure::RawOnly,
-        Some(&mut dev.cache),
-    )
+    build_dev_with_census(options, dev, &mut Default::default())
 }
 
-#[cfg(test)]
 pub(crate) fn build_dev_with_census(
     options: &Build,
     dev: &mut DevSession,
     census: &mut census::Census,
 ) -> Envelope {
+    census.jobs.limit = dev.jobs;
     build_cached_in(
         options,
         &mut dev.compiler,
@@ -191,17 +195,7 @@ pub fn build_in_session(
     session: &mut contract::CompileSession,
     measure: Measure,
 ) -> Envelope {
-    build_cached(options, session, measure, None)
-}
-
-fn build_cached(
-    options: &Build,
-    session: &mut contract::CompileSession,
-    measure: Measure,
-    cache: Option<&mut DevCache>,
-) -> Envelope {
-    let mut census = census::Census::default();
-    build_cached_in(options, session, measure, cache, &mut census)
+    build_cached_in(options, session, measure, None, &mut Default::default())
 }
 
 fn build_cached_in(
@@ -312,6 +306,9 @@ pub(crate) fn build_for(
     let start = Instant::now();
     census.offline = true;
     census.surfaces = crate::world::Compiler::new(recording.and_then(|r| r.surfaces));
+    if let Some(recording) = recording {
+        census.jobs.limit = recording.jobs;
+    }
     let prepared = prepare_for(
         options,
         census,
@@ -361,6 +358,7 @@ fn publish(
                     prepared.receipt,
                     &mut prepared.assets,
                     measure,
+                    &census.jobs,
                     server,
                 )
             });

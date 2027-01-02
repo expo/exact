@@ -97,6 +97,24 @@ pub(crate) fn helpers(plan: &Plan) -> String {
     script
 }
 
+/// A missing field of kind 2 takes its reader's default argument. An inherited
+/// property must not shadow that default, even for a name such as `constructor`.
+pub(super) fn record(plan: &Plan) -> String {
+    let (missing, value) = if plan.declared_defaults().is_empty() {
+        ("if(!Object.hasOwn(v,n))", "v[n]")
+    } else {
+        (
+            "const own=Object.hasOwn(v,n);if(!own&&o!==2)",
+            "own?v[n]:undefined",
+        )
+    };
+    format!(
+        "function $record(v,fields){{if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));\
+         return fields.map(([n,f,o])=>{{{missing}{{if(o)return null;throw Error('field `'+n+'` is missing')}}\
+         try{{return f({value})}}catch(e){{throw Error('field `'+n+'`: '+e.message)}}}})}}"
+    )
+}
+
 /// Writes the readers that make the script smaller, and records them for the answers after it.
 pub(crate) fn readers(plan: &Plan, selected: Option<&BTreeSet<usize>>) -> String {
     if !super::extended(plan) {

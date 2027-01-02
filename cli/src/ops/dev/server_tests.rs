@@ -180,7 +180,7 @@ fn dev_server_serves_single_byte_ranges() {
     }
     let (status, _, page) = request(&server, "GET", "/missing", "Range: bytes=1-2\r\n");
     assert_eq!(status, 404);
-    assert!(page.contains("/__exact_dev/version"));
+    assert!(page.contains("<script data-exact-dev="));
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn dev_server_streams_html_with_reload() {
     let (status, headers, body) = request(&server, "GET", "/", "Range: bytes=0-5\r\n");
     assert_eq!(status, 200);
     assert!(body.starts_with(&start));
-    assert!(body.contains("/__exact_dev/version"));
+    assert!(body.contains("<script data-exact-dev="));
     assert!(body.ends_with(&format!("</script>{end}")));
     assert!(headers.contains(&format!("Content-Length: {}\r\n", body.len())));
     let added = body.len() - start.len() - end.len();
@@ -263,7 +263,9 @@ fn a_preview_loads_only_in_a_frame_of_the_same_host() {
             &format!("Host: {host}:{}\r\n", server.port()),
         );
         assert!(
-            page.contains(&format!("<head>http://{host}:{port}</head>")),
+            page.contains(&format!(
+                "<head>http://{host}:{port}<script data-exact-dev="
+            )),
             "{page}"
         );
     }
@@ -1013,7 +1015,8 @@ component Card:
     );
     let detail = "node_modules/details/detail.contract";
     write(detail, "component Detail:\n  view:\n    text \"First\"\n");
-    write("app.ts", "import { suffix } from 'suffix';\nexport const shout = (word: string): string => word + suffix;\n");
+    write("helper.ts", "export { suffix } from 'suffix';");
+    write("app.ts", "import { suffix } from './helper';\nexport const shout = (word: string): string => word + suffix;\n");
     write(
         "../node_modules/suffix/package.json",
         r#"{"name":"suffix","version":"1.0.0","main":"index.ts"}"#,
@@ -1062,7 +1065,10 @@ component Card:
     assert_ne!(third, second, "missed iOS-only Contract package");
     assert_eq!(current, edited, "iOS-only edit reloaded the browser");
     write(suffix, "export const suffix = '!!!!';\n");
-    assert_ne!(publish(false).1, third, "missed hoisted TypeScript package");
+    let fourth = publish(false).1;
+    assert_ne!(fourth, third, "missed hoisted TypeScript package");
+    write("helper.ts", "export const suffix = '?';");
+    assert_ne!(publish(false).1, fourth, "missed local TypeScript import");
 }
 
 /// The release preview splits the routes that the published site does. Seeds: the development
@@ -1203,11 +1209,11 @@ fn seeded_a_newer_save_keeps_the_published_site() {
             let only = changed.first().filter(|_| changed.len() == 1).cloned();
             let newer = then.take();
             let held = newer.is_some();
-            let built = server.publish(false, only.as_deref(), || {
+            let built = server.publish(false, only.as_deref(), |paths| {
                 if let Some((path, text)) = newer {
                     write(path, text);
                 }
-                inputs.superseded()
+                inputs.superseded_by(paths)
             });
             assert_eq!(built.superseded, held, "{}", built.summary);
             let now = request(&server, "GET", "/__exact_dev/version?", "").2;
@@ -1305,6 +1311,7 @@ fn seeded_a_save_during_a_requested_build_is_a_save() {
 #[test]
 fn a_spare_connection_closes_without_an_http_response() {
     let state = Publication {
+        reloaded: Mutex::default(),
         ios_requested: None,
         active: Mutex::default(),
         changed: Condvar::new(),

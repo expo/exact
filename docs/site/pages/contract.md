@@ -274,13 +274,51 @@ component App:
       Hint(name="Notes")
 ```
 
-A build for iOS reads `hint.ios.contract` if it exists beside `hint.contract`. A build for a platform without its own file reads `hint.contract`.
+A build reads the first of these files that exists beside `hint.contract`:
 
-- The name before `.contract` can end in `.ios`, `.macos`, `.android`, `.web`, `.linux`, `.windows` or `.tvos`. Use `exact check tvos` for an [Apple TV game](platforms/index.md).
+| Platform | Files, in order |
+| --- | --- |
+| iOS | `hint.ios.contract`, `hint.apple.contract`, `hint.native.contract`, `hint.contract` |
+| macOS | `hint.macos.contract`, `hint.apple.contract`, `hint.native.contract`, `hint.contract` |
+| Android, Linux, Windows and tvOS | the platform's own, such as `hint.android.contract`, then `hint.native.contract`, `hint.contract` |
+| Web | `hint.web.contract`, `hint.contract` |
+
+- `.apple` is for iOS and macOS, as `modules/<name>/apple/` is. An [Apple TV game](platforms/index.md) reads `.tvos` or `.native`.
 - `hint.contract` must exist. `exact check` without a host reads it, so run `exact check ios app.contract` to check the iOS file.
-- Declare the component with the same props, callbacks and slots in both files (`contract-use-interface`). A prop with a default in `hint.contract` needs a default in the platform's file too, and a `where` in the platform's file must accept every value that `hint.contract` accepts. The platform's file can add a prop that has a default.
+- Declare the component with the same props, callbacks and slots in both files (`contract-use-interface`). Every file is compared with `hint.contract`. A prop with a default there needs a default in the platform's file too, and a `where` in the platform's file must accept every value that `hint.contract` accepts. The platform's file can add a prop that has a default.
 - A `by platform` line loads only the chosen file and that file's own imports, so an iOS file can use a `local/` module that has no web version.
 - The line can also name styles, functions, types, enums, data and keyframes. See [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
+
+### Give a platform its own members
+
+A component can take some of its state, resources and actions from a [members file](contract-grammar.md). With `by platform` at the end of the `members` line, each platform reads its own file, chosen in the order above:
+
+```text
+component App:
+  members "./panes.contract" by platform
+  view:
+    column padding=16:
+      text (wide ? "Two panes" : "One pane")
+      button "Change" press=change
+```
+
+```text panes.contract
+members App:
+  state wide = false
+  action change:
+    wide = !wide
+```
+
+```text panes.apple.contract
+members App:
+  state wide = true
+  action change:
+    wide = !wide
+```
+
+- Each file holds one `members App` block. A platform that needs none of the members has the line `members App:` alone. The files can have different members, but a name that the rest of the component reads must be in the file of each platform that reads it. The error names the platform and the file that lacks it.
+- A name that a platform's file shares with `panes.contract` is an action in both, with as many parameters and the same types where both files write them, or a value in both (`contract-members-interface`).
+- If another file names a component or function of `panes.contract` in a `use` line, end that line with `by platform` too.
 
 ## Values and types
 
@@ -2318,7 +2356,7 @@ component App:
 - The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder. On [Linux](platforms/linux.md#show-heic-and-avif-photos), [Windows](platforms/windows.md#use-a-rust-crate) and [the web](../../@main/modules/AUTHORING.md#decode-pictures-on-the-web), a decoder in one of the app's modules reads the formats that the host cannot. Such a picture can have 8 MiB.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
-- On iOS, macOS and Linux, an app with an [account partition](sign-in.md) can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
+- On iOS, macOS and Linux, an app with an [account partition](sign-in.md) can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures. On Linux, such an app can show no pictures from the network beside `copyText` or native packages.
 - On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the person is signed in. If the provider issued a refresh token, Android renews the access token at most once per request: before sending if the token has expired, or after a 401. After a 401 it asks for the picture once more if it gets a new token. Without a refresh token, sign in again when the access token expires or the activity is recreated.
 - On Windows, and on Linux without an account partition, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These apps refuse `{secret:…}` in a picture source.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
@@ -2891,12 +2929,12 @@ component ArticlePage(slug: string):
 
 ### Collections
 
-`collection notes: Note key id origin:` declares a set of records that the app keeps, keyed by `id`. A collection can also be backed by a source with `from source()`.
+`collection notes: Note key id origin:` declares a set of records that the app keeps, keyed by `id`. To list rows from a source, read it with a `resource`. The web, iOS, macOS, Android, Linux and Windows all refuse a collection declared with `from source()`.
 
 - In an action, change records with `write notes.add(...)`, `write notes.put(...)`, `write notes.set(key, ...)` or `write notes.remove(key)`. Use `write result = notes.add(...)` to inspect `pending(result)`, `failed(result)` and `failure(result)`.
 - Read the rows in one `list virtualized=true` with literal `height` and `estimated-item-height`. Write `for row in notes:` without `key=` because the collection already declares its key (`type-collection-window`).
 
-On iOS and macOS, use `origin:` for local rows. To show rows supplied by a server, read a `resource` and list its items instead of declaring a collection with `from`. A local collection can [load pictures for the visible rows](data.md#read-records). To keep a refusal across launches, write the failure code or message to the row in the mutation’s `on failed` handler.
+On the web, a page can have several local collections, each with its own list. On iOS and macOS, a local collection can [load pictures for the visible rows](data.md#read-records). To keep a refusal across launches, write the failure code or message to the row in the mutation’s `on failed` handler.
 
 To [keep each account's notes separate](sign-in.md#keep-records-per-account), add `partition account keep-sealed` to the collection, declare `resource account = exactAccount()` in the root component and configure `auth` in `app.json` as in the [Notes example](notes.md).
 
@@ -2904,8 +2942,8 @@ Use `exact check <host>` to check the collection for a specific host.
 
 | `origin` collection | Accepted by `exact check` | Refused by `exact check` |
 | --- | --- | --- |
-| Unpartitioned | `ios`, `macos`, `linux`, `android` | `web` |
-| Partitioned by account | `ios`, `macos`, `linux` | `web`, `android` |
+| Unpartitioned | [`web`](../../@main/web/DATA.md#offline-data-on-the-web), `ios`, `macos`, `linux`, `android` | `windows` |
+| Partitioned by account | `ios`, `macos`, `linux` | `web`, `android`, `windows` |
 
 ## Time and localization
 

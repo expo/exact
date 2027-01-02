@@ -2,6 +2,7 @@
 use super::*;
 
 const DISPLAYS: [Display; 3] = [Display::Block, Display::Flex, Display::Grid];
+const MIN: LengthValue = LengthValue::Keyword(SizeKeyword::MinContent);
 
 /// A box that always shows the scrollbar at its bottom, or the one at its right.
 fn scroller(display: Display, bottom: bool, edit: fn(&mut BoxStyle)) -> BoxStyle {
@@ -36,7 +37,7 @@ fn assert_sizes(page: impl Fn(f32) -> Node, wanted: [[i32; 2]; 2], name: &str) {
 #[test]
 fn a_scrollbar_makes_no_box_larger_than_its_own_size() {
     type Case = (bool, fn(&mut BoxStyle), [i32; 2]);
-    let cases: [Case; 6] = [
+    let cases: [Case; 9] = [
         (true, |s| s.size[1] = px(6.), [5, 6]),
         (true, |s| s.max_size[1] = px(6.), [5, 6]),
         (
@@ -56,6 +57,34 @@ fn a_scrollbar_makes_no_box_larger_than_its_own_size() {
                 (s.size, s.padding[1]) = ([px(6.), px(30.)], px(3.));
             },
             [6, 30],
+        ),
+        // The whole padding counts, where a ratio gives less than it.
+        (
+            true,
+            |s| {
+                s.box_sizing = BoxSizing::BorderBox;
+                s.size = [px(6.), LengthValue::Keyword(SizeKeyword::FitContent)];
+                (s.max_size[1], s.padding[0]) = (px(30.), px(24.));
+                s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            },
+            [6, 24],
+        ),
+        // The ratio counts the scrollbar as content.
+        (
+            true,
+            |s| {
+                (s.size[0], s.min_size[1]) = (px(6.), MIN);
+                s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            },
+            [6, 6],
+        ),
+        (
+            false,
+            |s| {
+                (s.size[1], s.min_size[0]) = (px(6.), MIN);
+                s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            },
+            [6, 6],
         ),
     ];
     for display in DISPLAYS {
@@ -77,12 +106,12 @@ fn a_scrollbar_makes_no_box_larger_than_its_own_size() {
 }
 
 /// A box that fills a grid area or its containing block of 8 by 8px is as large as that, or as its
-/// padding. An intrinsic minimum holds the scrollbar beside the content, which is 5px wide. Sizes
-/// from Chromium and Firefox.
+/// padding. An intrinsic minimum holds the scrollbar beside the content, which is 5px wide, unless a
+/// ratio gives the size. Sizes from Chromium and Firefox.
 #[test]
 fn a_scrollbar_makes_no_box_larger_than_what_it_fills() {
     type Case = (bool, fn(&mut BoxStyle), [i32; 2]);
-    let cases: [Case; 5] = [
+    let cases: [Case; 7] = [
         (true, |_| {}, [8, 8]),
         (true, |s| s.padding[2] = px(24.), [8, 24]),
         (false, |_| {}, [8, 8]),
@@ -90,10 +119,25 @@ fn a_scrollbar_makes_no_box_larger_than_what_it_fills() {
         (
             false,
             |s| {
-                s.size[0] = px(6.);
-                s.min_size[0] = LengthValue::Keyword(SizeKeyword::MinContent);
+                (s.size[0], s.min_size[0]) = (px(6.), MIN);
             },
             [17, 8],
+        ),
+        (
+            true,
+            |s| {
+                (s.size[0], s.min_size[1]) = (px(6.), MIN);
+                s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            },
+            [6, 6],
+        ),
+        (
+            false,
+            |s| {
+                (s.size[1], s.min_size[0]) = (px(6.), MIN);
+                s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            },
+            [6, 6],
         ),
     ];
     for display in DISPLAYS {
@@ -118,6 +162,54 @@ fn a_scrollbar_makes_no_box_larger_than_what_it_fills() {
                 assert_sizes(page, [wanted, [8; 2]], &name);
             }
         }
+    }
+}
+
+/// A box with a ratio that grows to its content, which is 5px wide, leaves the content that width
+/// beside the scrollbar. Sizes from Chromium and Firefox.
+#[test]
+fn a_scrollbar_takes_no_room_from_content_that_is_the_minimum() {
+    for display in DISPLAYS {
+        let page = |width| {
+            let scroller = scroller(display, false, |s| {
+                (s.size[0], s.min_size[0]) = (px(6.), MIN);
+                s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            });
+            let content = node(sized(px(width), px(4.)), vec![]);
+            let fills = node(style(Display::Block), vec![content]);
+            let block = node(style(Display::Block), vec![node(scroller, vec![fills])]);
+            node(style(Display::Block), vec![block])
+        };
+        assert_sizes(
+            page,
+            [
+                [5, if display == Display::Block { 4 } else { 17 }],
+                [17, 17],
+            ],
+            &format!("{display:?}"),
+        );
+    }
+}
+
+/// A box that the ratio makes higher than its own height keeps its padding and its scrollbar, and
+/// gives its content what is left. Sizes from Chromium; Firefox makes the box as high as the padding.
+#[test]
+fn a_scrollbar_keeps_its_room_in_a_box_that_the_ratio_makes_higher() {
+    for (display, content) in DISPLAYS.into_iter().zip([[90, 4], [5, 9], [90, 9]]) {
+        let page = |width| {
+            let scroller = scroller(display, true, |s| {
+                s.box_sizing = BoxSizing::BorderBox;
+                (s.size, s.min_size[1], s.padding[2]) = ([px(90.), px(6.)], MIN, px(24.));
+                s.aspect_ratio = Some(AspectRatio::new(2., 1.));
+            });
+            let fills = node(
+                style(Display::Block),
+                vec![node(sized(px(width), px(4.)), vec![])],
+            );
+            let block = node(style(Display::Block), vec![node(scroller, vec![fills])]);
+            node(style(Display::Block), vec![block])
+        };
+        assert_sizes(page, [content, [90, 45]], &format!("{display:?}"));
     }
 }
 

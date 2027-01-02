@@ -683,7 +683,7 @@ component App:
       text "Hello"
 ```
 
-An iOS build reads `styles.ios.contract`, and every other build reads `styles.contract`. The suffix is `ios`, `macos`, `tvos`, `android`, `web`, `linux` or `windows`. Both files must declare each name in the line, and a style takes the same parameters in both. Any declaration that a `use` line can name works in the same way: a component, a `fn`, a `type`, an `enum`, `data` or `keyframes`. A `fn` can have another body, and `data` other content.
+An iOS build reads `styles.ios.contract`, and every other build reads `styles.contract`. To share the styles of iOS and macOS, name the file `styles.apple.contract`. [The order of the files](contract.md#use-another-file-on-one-platform) has one for every platform except the web too. Both files must declare each name in the line, and a style takes the same parameters in both. Any declaration that a `use` line can name works in the same way: a component, a `fn`, a `type`, an `enum`, `data` or `keyframes`. A `fn` can have another body, and `data` other content.
 
 A platform's file can also `use` a package that the other files do not. List the package in `packages` in `app.json`. A build links it only if its own files use it.
 
@@ -1157,7 +1157,7 @@ component Reply:
 
 In this example the green line runs under the whole sentence. The red line starts under “the” and ends under “point”.
 
-On iOS, macOS and Android, a strike through a label keeps the colour and size of the element that declares it. A smaller word can add its own underline. The green strike in this example continues across both words, even when they wrap. The blue underline belongs to “today” alone.
+A strike through a label keeps the colour and size of the element that declares it, and its height in the line. A smaller word can add its own underline. The green strike in this example continues across both words, even when they wrap. The blue underline belongs to “today” alone.
 
 ```contract
 component Offer:
@@ -1167,9 +1167,11 @@ component Offer:
       text "today" font-size=18 color="#222222" text-decoration="underline #245bcc"
 ```
 
-On Linux and Windows, set the strike colour explicitly if the letters change colour. Each run places the strike using its own font and shows only the innermost strike.
+A `column` can strike the words inside it in the same way, and an inner `text` can add a strike of its own.
 
-A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
+A box with `position="absolute"` or `position="fixed"` shows its own lines and none of the boxes around it.
+
+The [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) does not do this yet. It places each line with the font size of the word and shows only the innermost one.
 
 Every host draws the colour. On Linux and Windows, the line is as opaque as the letters above it, and high contrast draws it in their colour.
 

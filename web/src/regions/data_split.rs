@@ -89,14 +89,14 @@ fn runtime(
     // A shell hands the loader its manifest. Bind the resulting importer to this session.
     let (begin, export, argument) = if shell {
         (
-            "let regionOpening=null;export default function(regionScript,routes,door,regionPaths){",
+            "let regionOpening=null;export default function(regionScript,routes,door,opened,regionPaths){",
             "",
             ",Object.assign(regionLibrary.bind(null,regionModule),{start:regionLibrary.start})",
         )
     } else {
         (
             "",
-            "let regionOpening=null;export default function(regionScript,routes,door){",
+            "let regionOpening=null;export default function(regionScript,routes,door,opened){",
             library.map_or("", |_| ",regionLibrary"),
         )
     };
@@ -211,6 +211,9 @@ fn runtime(
             "{begin}function regionModule(name){{return regionLoads[name]??={import}",
             ".then({module}=>{{regionLoaded.set(name,m);return m}},e=>{{delete regionLoads[name];throw Object.assign(e,{{path:{path}regionPaths[name]}})}})}}",
             "{export}{take_texts}{views_door}",
+            // Boot loads the runtime, then the opening views, then any texts. Save the
+            // views before history and groups append routes that still need an import.
+            "routes.forEach((n,i)=>{{const m=opened[i+1];regionLoaded.set(n,m);regionLoads[n]=Promise.resolve(m)}});",
             "{history}",
             "{saved}{context}",
             "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({views}=>{{",
@@ -394,7 +397,7 @@ fn boot(
         None => Default::default(),
     };
     let open = format!(
-        "{start}Promise.all([import({runtime}){imports}{load}]).then(([m])=>m.default(s,{names},d))"
+        "{start}Promise.all([import({runtime}){imports}{load}]).then(m=>m[0].default(s,{names},d,m))"
     );
     capture(&setup, &open, mouse, drawings, cold, markup, versioned)
 }
@@ -603,7 +606,7 @@ fn shell_boot(
             "Promise.resolve().then(()=>{{{inspect}let names;try{{names=opening()}}",
             "catch(e){{r.removeEventListener('click',d,1);{unsubmit}r.textContent=JSON.stringify(e);return}}",
             "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n])){load}])",
-            ".then(([m])=>m.default(s,names,d,regionPaths))}})"
+            ".then(m=>m[0].default(s,names,d,m,regionPaths))}})"
         ),
         unsubmit = pick(cold.module_controls.submit, "r.removeEventListener('submit',d,1);"),
         inspect = inspect,
@@ -954,7 +957,10 @@ pub(crate) fn split(
     early.extend(view_texts::parts(true));
     let standalone = &plan.facts.app_module;
     let providers = &plan.facts.modules;
-    let app = if providers.bundled_app_ts {
+    // An open page of `exact dev` keeps its import map, so its modules name the address.
+    let app = if census.dev_split {
+        None
+    } else if providers.bundled_app_ts {
         Some(providers.loaders["app"].as_str())
     } else {
         standalone

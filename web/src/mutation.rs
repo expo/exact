@@ -611,7 +611,7 @@ pub(crate) fn script(
         permissions: commands.permission_send,
         models: commands.model_send,
         timeouts: plan.has_timeouts(),
-        token: crate::routes::requests::sends_token(plan),
+        private: crate::resource::sources::requests::private_reads(plan),
         pictures: plan.has_pictures(),
         kept: plan.facts.kept_pictures.is_some(),
         split_reads: &split_reads,
@@ -687,6 +687,7 @@ pub(crate) fn script(
                 ""
             },
         )?;
+        crate::live_page::turn(plan, census, &mut template)?;
         let template = crate::admission::auth::reply_fields(plan, &template)?;
         let template = reply_recovery(&template, reply_source, reply_cause)?;
         let template = crate::resource::request_mount(&template, plan)?;
@@ -1235,6 +1236,7 @@ pub(crate) fn script(
             routed,
             (&instance_slots, paths),
         )?;
+        crate::live_page::writes(plan, census, &mut head)?;
     }
     if cold_patch && plan.route_guards.is_empty() {
         js = crate::tx_opt::skip_cold_snapshot(plan, &js);

@@ -475,6 +475,11 @@ pub(super) fn emit(
                 )
             };
             let compared = plan.facts.compared_rows.borrow();
+            let nested = || {
+                plan.lexical_arms(plan.regions[id].arm)
+                    .into_iter()
+                    .any(|(_, region)| plan.region(region).kind == RegionKind::Each)
+            };
             let instance = if scope.qualified_keys {
                 if compared.contains_key(&id) {
                     // A root item supplies the complete key. Its numeric spelling
@@ -482,15 +487,15 @@ pub(super) fn emit(
                     format!(
                         r#"typeof {item}==='number'?'[[{id},"'+key+'"]]':JSON.stringify([[{id},key]])"#
                     )
-                } else if compact && scope.component_def.is_some() {
+                } else if compact && scope.component_def.is_some()
+                    || joined && !census.development && nested()
+                {
+                    // As in membership, a nested row extends a nonempty encoded path.
                     format!("parentKey.slice(0,-1)+',[{id},'+JSON.stringify(key)+']]'")
                 } else if compact
                     && (plan.facts.release_single_session || !plan.component_uses.is_empty())
                     && plan.keyed_fills().is_empty()
-                    && !plan
-                        .lexical_arms(plan.regions[id].arm)
-                        .into_iter()
-                        .any(|(_, region)| plan.region(region).kind == RegionKind::Each)
+                    && !nested()
                 {
                     format!("'[[{id},'+JSON.stringify(key)+']]'")
                 } else if plan.facts.tx_split || plan.facts.release_single_session {

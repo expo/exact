@@ -2304,7 +2304,8 @@ component App
 `use Sections from "./sections.contract" by platform` lets one target load its own file: a
 build for iOS reads `sections.ios.contract` when it exists beside the named file, and
 `sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
-`linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
+`linux` or `windows`. After its own file, iOS and macOS look for `sections.apple.contract`, and
+every target except `web` for `sections.native.contract`. A check without a target reads the named file. Only the chosen file's own
 `use` lines load, so another target needs no stub for a `local/` package it does not use. List a
 package that one platform's file uses in `packages` as usual: the other targets accept it and link
 nothing for it. The named file must exist. Both files declare each name of the line. A component keeps its props,
@@ -2347,6 +2348,8 @@ component TypingRow
   view
     text who
 ```
+
+`by platform` at its end chooses a target's file, as in `use`.
 
 More: docs/site/pages/contract-grammar.md (members files)
 

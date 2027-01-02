@@ -162,7 +162,7 @@ fn a_web_bundle_measures_only_its_largest_page() {
             development,
             fragment: None,
         };
-        let site = web::publish_web(&options, "test", None);
+        let site = web::publish_web(&options, "test", None, None);
         let files = site.result["files"].as_array().unwrap();
         assert!(!files.is_empty());
         assert!(files.iter().all(|f| f.get("brotli").is_none()));
