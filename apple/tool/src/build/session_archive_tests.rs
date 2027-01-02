@@ -1374,6 +1374,14 @@ fn only_a_tipped_control_selects_tipkit() {
         ))
         .unwrap();
         let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let mut links = String::new();
+        let mut hooks = crate::build::swift_hooks::SwiftHooks::default();
+        hooks.tips = archive.tips;
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("import TipKit"), selected);
+        if selected {
+            assert!(links.starts_with("import TipKit"));
+        }
         for (catalogue, piece) in [("rust", "session"), ("rust-images", "images_shown")] {
             let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, piece);
             assert_eq!(args.iter().any(|a| a.contains("exact_tips")), selected);
