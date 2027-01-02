@@ -59,7 +59,7 @@ fn usage() -> String {
   contract migrate <file.contract>
   contract symbols <file.contract> [--stdin] [--editor] [--name <exact-name>]
   contract sources <file.contract>
-  contract fmt [--canonical] [--check | --stdout] <file.contract>
+  contract fmt [--stdin] [--canonical] [--check | --stdout] <file.contract>
   contract fmt --uses <file.contract>
   contract types <file.contract> [-o <app.d.ts>] [--check]
   contract rust <file.contract> [-o <shapes.rs>] [--sources [--source-dir <dir>]]
@@ -668,7 +668,7 @@ fn tests(args: &[String]) -> ExitCode {
 /// Explicit formatting, with read-only preview and check modes; `--uses` writes the `use`
 /// lines each file of the program lacks (LLP 1091 D1).
 fn fmt(args: &[String]) -> ExitCode {
-    const USAGE: &str = "usage: contract fmt [--canonical] [--check | --stdout] <file.contract>\n       contract fmt --uses <file.contract>";
+    const USAGE: &str = "usage: contract fmt [--stdin] [--canonical] [--check | --stdout] <file.contract>\n       contract fmt --uses <file.contract>";
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
@@ -679,39 +679,54 @@ fn fmt(args: &[String]) -> ExitCode {
         }
         _ => {}
     }
-    let mut input: Option<&String> = None;
+    let mut paths = Vec::new();
     let mut mode = "";
     let mut canonical = false;
+    let mut stdin = false;
     for arg in args {
         match arg.as_str() {
+            "--stdin" if !stdin => stdin = true,
             "--canonical" => canonical = true,
             "--check" | "--stdout" if mode.is_empty() => mode = arg.as_str(),
-            s if !s.starts_with('-') && input.is_none() => input = Some(arg),
+            s if !s.starts_with('-') => paths.push(s),
             _ => {
                 eprintln!("{USAGE}");
                 return ExitCode::from(2);
             }
         }
     }
-    let Some(input) = input else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+    let input = match paths.as_slice() {
+        &[path] if !stdin || !Path::new(path).is_dir() => path,
+        _ => {
+            if stdin {
+                eprintln!("contract fmt --stdin requires exactly one file path.");
+            } else {
+                eprintln!("{USAGE}");
+            }
+            return ExitCode::from(2);
+        }
     };
-    let result = std::fs::read_to_string(input)
-        .map_err(|e| format!("{input}:{e}"))
-        .and_then(|before| {
-            let after = contract::format_source_at(Path::new(input), &before, canonical, |file| {
-                contract_lower::check_collection_port(file).map_err(contract::CompileError::from)
-            })
-            .map_err(|e| {
-                if e.file.is_some() {
-                    e.to_string()
-                } else {
-                    format!("{input}:{e}")
-                }
-            })?;
-            Ok((before, after))
-        });
+    let source = if stdin {
+        if mode.is_empty() {
+            mode = "--stdout";
+        }
+        std::io::read_to_string(std::io::stdin()).map_err(|e| format!("contract fmt: stdin: {e}"))
+    } else {
+        std::fs::read_to_string(input).map_err(|e| format!("{input}:{e}"))
+    };
+    let result = source.and_then(|before| {
+        let after = contract::format_source_at(Path::new(input), &before, canonical, |file| {
+            contract_lower::check_collection_port(file).map_err(contract::CompileError::from)
+        })
+        .map_err(|e| {
+            if e.file.is_some() {
+                e.to_string()
+            } else {
+                format!("{input}:{e}")
+            }
+        })?;
+        Ok((before, after))
+    });
     match result {
         Ok((before, after)) => match mode {
             "--stdout" => {

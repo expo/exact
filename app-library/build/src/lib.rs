@@ -585,8 +585,16 @@ fn resolve_local_ts(dir: &Path, spec: &str) -> Option<PathBuf> {
     if base.is_file() {
         return Some(base);
     }
+    // `./score.impl` names `score.impl.ts`, while `./score.js` can name `score.ts`.
+    let script = Path::new(spec)
+        .extension()
+        .is_some_and(|ext| ext == "js" || ext == "mjs");
     for ext in ["ts", "tsx", "mts", "js", "mjs"] {
-        let p = base.with_extension(ext);
+        let p = if script {
+            base.with_extension(ext)
+        } else {
+            dir.join(format!("{spec}.{ext}"))
+        };
         if p.is_file() {
             return Some(p);
         }

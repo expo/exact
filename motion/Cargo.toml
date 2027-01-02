@@ -34,6 +34,7 @@ pinch = []
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_core_product)',
+  'cfg(exact_pan_updates)',
   'cfg(exact_pinch)',
   'cfg(exact_mac_swipes)',
   'cfg(exact_tile_reorder)',

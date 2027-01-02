@@ -228,6 +228,7 @@ impl Features {
         flags.extend(snap_changes.then_some("--cfg=exact_snap_changes"));
         let pinch = exact_core_plan::pinches(plan);
         flags.extend(pinch.then_some("--cfg=exact_pinch"));
+        flags.extend(exact_core_plan::pan_updates(plan).then_some("--cfg=exact_pan_updates"));
         let pointer_events = link::android_pointer_events(plan);
         flags.extend(pointer_events.then_some("--cfg=exact_pointer_events"));
         let focus_groups = link::plan_uses_focus_groups(plan);

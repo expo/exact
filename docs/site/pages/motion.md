@@ -1462,6 +1462,18 @@ A one-finger drag then runs `panrelease` before `transformrelease`. A pinch runs
 
 A `PanEvent` needs a literal `gesture` and no `pan` handler on the element. Linux accepts it with `long-press(...); pan; sequence(0, 1)` and with a `pan(x)` beside a `pan(y)`, as in both examples. On macOS a mouse drag reports the winning pan and its travel. Windows refuses the record.
 
+On iOS and Android, add `panupdate=track` beside `panrelease` to follow the winning pan while the finger is down. Use the same literal `gesture` and leave off `pan`. The first sample has zero travel. Each later sample measures from that same point. For a sheet that starts closed below a photo, bind its height to `panel` and let the photo fill the space above it.
+
+```text
+action track(dx: number, dy: number, clause: number, cancelled: bool):
+  if clause == 1:
+    panel = cancelled ? 0 : min(240, max(0, -dy))
+```
+
+If the system interrupts the drag or a pinch takes over, the action runs once with `cancelled` true and the pan gets no release. On an ordinary lift, choose the final height in `panrelease`.
+
+Only a mounted element can hear cancellation. If an action removes the photo, clear the preview in that action too. When the photo also handles `pinch` or `pinchrelease`, those actions still receive the midpoint in viewport coordinates.
+
 ### Pinch a grid or a map
 
 On the web, Android, iOS and macOS, `gesture="pinch(...)"` with a `pinch` action lets two fingers change something that your app draws: the columns of a photo grid, or the scale of a map or a chart. `pinch` runs while the fingers move, at most once per frame. `pinchrelease` runs once at the end. In this grid, spreading the fingers makes the photos larger:
