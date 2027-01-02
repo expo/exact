@@ -3,6 +3,113 @@
 
 use crate::warnings::{tabs, warned};
 
+#[test]
+fn only_a_native_tab_bar_can_host_a_sidebar_or_accessory_on_ios() {
+    use crate::vocab::{stdout, vocab};
+
+    let help: serde_json::Value =
+        serde_json::from_str(&stdout(&vocab(&["--json", "duo"]))).unwrap();
+    let source = help["concept"]["contract"][0].as_str().unwrap();
+    let lookup: serde_json::Value =
+        serde_json::from_str(&stdout(&vocab(&["--json", "accessory"]))).unwrap();
+    assert_eq!(lookup["concept"]["name"], "duo");
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, source).unwrap();
+    contract::check_plan_target(&plan, "ios", Some(&map), path).unwrap();
+    let notices = |source: &str, host| {
+        let plan = contract::compile(source).unwrap();
+        contract::unheeded_uses(&plan, host)
+            .into_iter()
+            .map(|(_, message)| message)
+            .collect::<Vec<_>>()
+    };
+    assert!(notices(source, "ios").is_empty());
+    let plain = source.replace("image \"symbol:list\"", "");
+    let action = format!("{source}\n        button \"Undo\" press=undo\n");
+    let third = format!(
+        "{}\n        button role=\"tab\" press=pick(\"more\"):\n          text \"More\"\n",
+        source.replace("  tab log", "  tab more \"/more\"\n  tab log")
+    );
+    for broken in [
+        &plain,
+        &third,
+        &action,
+        &source.replace(
+            "image \"symbol:list\"",
+            "image \"symbol:list\" display=\"none\"",
+        ),
+        &source.replace("role=\"tablist\"", "role=\"tablist\" appearance=\"none\""),
+        &source.replace(
+            "role=\"tablist\"",
+            "role=\"tablist\" aria-orientation=\"vertical\"",
+        ),
+    ] {
+        let found = notices(broken, "ios");
+        assert_eq!(found.len(), 2, "{found:?}");
+        for word in ["sidebar-adaptable", "navigationTabAccessory"] {
+            assert!(found
+                .iter()
+                .any(|s| s.contains(word) && s.contains("symbol:")));
+        }
+        assert!(notices(broken, "web").is_empty());
+    }
+    let drawn = plain
+        .replace(" navigationTabAccessory=true", "")
+        .replace(" toolbarPlacement=\"sidebar-adaptable\"", "");
+    assert!(notices(&drawn, "ios").is_empty());
+    let hidden = third.replace(
+        "press=pick(\"more\")",
+        "press=pick(\"more\") display=\"none\"",
+    );
+    assert!(notices(&hidden, "ios").is_empty());
+    let conditional = action.replace(
+        "        button \"Undo\" press=undo",
+        "        if glasses > 0:\n          button \"Undo\" press=undo",
+    );
+    assert!(notices(&conditional, "ios").is_empty());
+    let labeled = source
+        .replace(
+            "press=pick(\"log\")",
+            "press=pick(\"log\") aria-label=\"Log\"",
+        )
+        .replace("text \"Log\"", "");
+    assert!(notices(&labeled, "ios").is_empty());
+    let (pages, tail) = source
+        .split_once("      row navigationTabAccessory")
+        .unwrap();
+    let (accessory, tabs) = tail.split_once("      row role=\"tablist\"").unwrap();
+    let in_page = format!(
+        "{pages}                row navigationTabAccessory{}      row role=\"tablist\"{tabs}",
+        accessory.replace("\n        ", "\n                  ")
+    );
+    let found = notices(&in_page, "ios");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("navigationTabAccessory"));
+    let desktop = r#"component App:
+  view:
+    aside toolbarPlacement="sidebar":
+      text "Account"
+"#;
+    assert!(notices(desktop, "ios").is_empty());
+
+    let favorites = include_str!("../../../../apps/duo-lab/favorites.contract");
+    assert!(notices(favorites, "ios").is_empty());
+    let wrapped = source.replace(
+        "      row role=\"tablist\"",
+        "      column:\n        column toolbarPlacement=\"sidebar\":\n          header:\n            text \"Profile\"\n      row role=\"tablist\"",
+    );
+    assert_eq!(notices(&wrapped, "ios").len(), 1);
+    let sibling = wrapped.replace(
+        "      column:\n        column",
+        "      if glasses > 0:\n        column",
+    );
+    assert!(notices(&sibling, "ios").is_empty());
+    let detached = favorites.replace(" toolbarPlacement=\"sidebar-adaptable\"", "");
+    let found = notices(&detached, "ios");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("sidebar-adaptable"));
+}
+
 /// LLP 1141.002 D1: a root tab that says `rel="search"` is the app's search
 /// tab. Written last it compiles quietly; anywhere else, or a second one,
 /// is named. `rel` off a tab, a link or a form, and `role="search"` on a

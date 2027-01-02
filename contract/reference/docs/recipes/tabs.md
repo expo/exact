@@ -8,6 +8,18 @@ Give an app tabs that each keep their own stack, or draw your own tab bar over t
 
 [The tabs starter](../patterns/tabs/app.contract) (`contract vocab tabs`) gives tabs with separate stacks. iPhone and iPad draw a native tab bar. The web draws the row as you write it.
 
+On iPhone Duo, keep that horizontal `row role="tablist"` and give each tab a direct
+`image "symbol:…"` and `text`. UIKit moves the bar to the side on the cover.
+The starter sets `toolbarPlacement="sidebar-adaptable"` on iOS so opening the phone
+in landscape can show a sidebar. Omit the placement to keep the tab bar.
+
+The starter puts Save in the detail page's first `header`. The button has an
+`aria-label` and a bookmark symbol in both states, so it can move to the side.
+On iOS 26 or later, saving or removing a place offers Undo for eight seconds,
+even if you switch tabs. Put this kind of shared action in one
+`row navigationTabAccessory=true` beside the `tablist`. `contract vocab duo`
+shows a smaller example with no data source.
+
 The Mac also draws the starter's row as written, because its tabs have
 symbols. A tab row in the page becomes a segmented control there only
 when it has at least two tabs, each tab holds only text, one is
@@ -48,6 +60,7 @@ after sign-out. Bind a symbol such as `"symbol:person"` while signed out
 to keep the native bar.
 
 For an **app-drawn bar**, use `appearance="none"`: iOS lays routes full-height.
+This opts out of the native rail, sidebar and tab accessory on iPhone Duo.
 Overlay the bar and pad **every route** by its height plus the bottom safe inset.
 Root `viewport-fit="cover"` exposes the insets. Label the badge for VoiceOver.
 

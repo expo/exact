@@ -11,6 +11,8 @@ routes nav:
   tab saved "/saved":
     savedPlace "/saved/:id"
 
+type Page = { platform: string }
+
 type Place = {
   id: string,
   name: string,
@@ -23,8 +25,11 @@ fn matches(p: Place, q: string) -> bool = p.name.toLowerCase().includes(q.trim()
 
 component App:
   state saved = [] persist
+  state previous = []
+  state showUndo = false
   state placesQuery = ""
   state savedQuery = ""
+  resource page = exactPage() as shape Page
   resource places = loadPlaces() as shape Place[] else empty()
   derive placesShown = places.filter(p => matches(p, placesQuery))
   derive savedShown = places.filter(p => saved.includes(p.id) && matches(p, savedQuery))
@@ -39,7 +44,17 @@ component App:
     else:
       placesQuery = v
   action toggle(id: string):
+    if page.platform == "ios":
+      previous = saved
+      showUndo = true
     saved = saved.includes(id) ? saved.filter(s => s != id) : saved.concat([id])
+  action undo:
+    saved = previous
+    showUndo = false
+  action dismissUndo:
+    showUndo = false
+  task expireUndo when showUndo key=saved.length:
+    after(8000, dismissUndo)
   view:
     main navigationKey=`${top(nav).id}`
       navigate=follow
@@ -109,7 +124,11 @@ component App:
                       section:
                         row padding-top=10 padding-bottom=10:
                           text p.about flex=1 min-width=0 testId=`about-${t.name}`
-      row role="tablist" testId="tabs":
+      if page.platform == "ios" && showUndo:
+        row navigationTabAccessory=true height=48 align-items="center" padding="0 16px":
+          text (saved.length > previous.length ? "Added to Saved" : "Removed from Saved") flex=1 min-width=0
+          button "Undo" press=undo testId="undo-save"
+      row role="tablist" toolbarPlacement=(page.platform == "ios" ? "sidebar-adaptable" : "") testId="tabs":
         button role="tab"
           aria-controls="panel-places"
           aria-selected=(nav.tab == "places")

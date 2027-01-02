@@ -149,7 +149,7 @@ ops: exact <verb> [web|ios] (target = test ID)
   no host: checkpoint · verify [--depth <n>] [--states <n>]
 
 how
-a second screen, a sheet: Bind Cancel to `navigationBack` (`pattern list-detail`).
+a second screen, a sheet: Cancel: `navigationBack` (`list-detail`).
   routes nav:
     home "/":
       edit "/edit"
@@ -164,14 +164,15 @@ a second screen, a sheet: Bind Cancel to `navigationBack` (`pattern list-detail`
       if e.name == "home":
         column(navigationKey=`${e.id}`, position="absolute", inset=0):
           header:
-            text("Notes", role="heading", aria-level=1)
-            button("New", press=open)
+            h1("Notes")
+            button(press=open, aria-label="New"):
+              image("symbol:add")
       if e.name == "edit":
         column(navigationKey=`${e.id}`, navigationPresentation="modal", position="absolute", inset=0):
           header:
             button#back(press=back, aria-label="Cancel"):
               image("symbol:close")
-            text("New", role="heading")
+            h2("New")
             button(press=save, buttonStyle="bordered-prominent", aria-label="Save"):
               image("symbol:checkmark")
 a confirmation: Or `showModal(id)`.
@@ -249,11 +250,11 @@ component App:
       input(value=low, input=edit, inputmode="decimal", min=-40, aria-label="Low")
       input(type="checkbox", switch, bind=on, aria-label="On")
 ```
-- `select(value=v, change=set)` holds `option("A", value="a")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
+- `select(value=v, change=set)`: `option("A", value="a")`. Tabs: `row(role="tablist")`, `button(role="tab", aria-controls="x", aria-selected=…, press=…)`, `column#x(role="tabpanel")`; `routes nav:`, `tab`, `select(nav, name)`. iOS: icon + name (`vocab duo`).
 - A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
-idioms (vocab): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist form guard swipe task mutation resource source match for if let fn shape props inject store derive action stepper native-stepper color-picker gradients menu search keyboard menubar icon-menu selection-menu text-range ::placeholder glass bar-buttons haptics status-bar toast titlebar showFile share use members camera svg env safe-area var media css cache rtl data pages aria aria-actions aria-details files
+idioms (vocab): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist form guard swipe task mutation resource source match for if let fn shape props inject store derive action stepper native-stepper color-picker gradients menu search keyboard menubar icon-menu selection-menu text-range ::placeholder glass duo bar-buttons haptics status-bar toast titlebar showFile share use members camera svg env safe-area var media css cache rtl data pages aria aria-actions aria-details files
 symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history archive; with <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag
 ````

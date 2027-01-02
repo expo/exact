@@ -989,9 +989,9 @@ So the example has a native tab bar on iOS and a drawn row on the Mac. Without t
 - On a web page, a `button role="tab"` accepts `rel=""`, `rel="search"` and `rel="search action"`. The words can come in either order. Case and repetition make no difference. The HTML button omits `rel`. A link keeps its link types.
 - iOS 26 sets the search tab apart from the others. iOS 27 keeps it among them. Write `tabPlacement="separate"` on the tab to set it apart there too. Before iOS 26 there is no such look. The other hosts refuse the word, and so does a tab without `rel="search"`.
 - `appearance="none"` on the `tablist` keeps your own drawing on iOS. There or on a `tab`, it also removes the line that Android draws under the selected tab, as a border of your own does.
-- iOS does not show a row between the pages and its tab bar, such as "No connection" or a player. The bar covers the row, and its space stays empty. Write `navigationTabAccessory=true` on the row, and iOS 26 and later show it in a capsule above the tabs. For an earlier iOS, put the row inside each page.
+- iOS does not show a row between the pages and its tab bar, such as "No connection" or a player. The bar covers the row, and its space stays empty. Write `navigationTabAccessory=true` on the row, and iOS 26 and later show it in a capsule. The row lays out at the capsule's size, not the window's. Give the label `flex=1 min-width=0` to leave room for a trailing button. For an earlier iOS, put the row inside each page.
 - To adapt a player in a standalone UIKit app without Canvas, give the accessory row `id="player"` and declare `type Bars = { tabAccessoryEnvironment: string? }`. Inside the component, read `resource bars = exactGeometry("player") as shape Bars`. Keep Play in the row and hide secondary text when `(bars.tabAccessoryEnvironment ?? "regular") == "inline"`. UIKit reports `"regular"` when the accessory has its own row. Before iOS 26 or outside an active accessory, the value is `none`. To test both placements, override the accessory trait on the mounted UIKit strip. In the iOS 27 simulator probe, programmatic scrolling kept the strip regular at both text sizes. Explicit trait overrides changed the reading to inline and back while Play kept focus.
-- `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iOS 18 and later a person can turn the tab bar of a wide iPad window into one and back. iPadOS picks the one that shows first. The selected tab and the screens in it stay, also if other tabs come, go or change their names. A narrow window and an iPhone keep the ordinary bar.
+- `toolbarPlacement="sidebar-adaptable"` on the `tablist` asks for a sidebar. On iPadOS 18 and later a person can turn the tab bar of a wide window into one and back. On [iPhone Duo](#buttons-and-tabs-on-iphone-duo), UIKit prefers the sidebar on the inner display and keeps the tab bar on the cover. The selected tab and its stack survive changes to the other tabs.
 - On iPadOS 18 and later, use `row role="tablist" id="workspace" toolbarPlacement="sidebar-adaptable customizable"` for the first native tab bar outside the keyed screens. Each visible tab needs an icon and a name, either visible text or an `aria-label`. Keep the row’s literal `id` and each tab’s distinct literal `id` stable across updates. For example, give Library `id="library" toolbarPlacement="fixed"` to keep it in place and Stats `id="stats" toolbarPlacement="optional"` to start it in the sidebar. UIKit remembers where people put Stats even if you translate its label. Reset restores the current defaults. One `rel="search"` tab can omit its ID and uses the system placement.
 - A long press or a secondary click on a tab opens the menu that its [`contextPopover`](interactions.md#open-a-menu-from-a-tab) names, and a tab with `dropAccept` [takes what is dragged](interactions.md#drop-on-a-tab), in the bar and in the sidebar.
 - On iOS 18 and later, a tab of the native bar can leave the bar while the window has a compact width. For example, give Library `id="library"` and History `id="history" toolbarPlacement="compact-in(library)"`. At a compact width, the bar leaves History out and highlights Library while History is selected. Put a link to History on a Library page, so people can still reach it. While Library itself is hidden, History shows in the bar.
@@ -1006,7 +1006,7 @@ For a sidebar with your own controls, use [`aside toolbarPlacement="sidebar"`](.
 
 The page gets the remaining space, but `exactViewport()` reports the full window width. If you show the aside at 700 points or wider, opening it in an 860-point window or dragging the divider leaves the reported width at 860. Narrowing the window below 700 hides the aside.
 
-On macOS and in a wide iPad window on iPadOS 18 or later, the sidebar can list links below the tabs, such as favorites. After the `tablist` with `toolbarPlacement="sidebar-adaptable"`, add one `column toolbarPlacement="sidebar"` in the same parent. Name each section with `aria-label`:
+On macOS, iPadOS 18 or later and the inner display of iPhone Duo, the sidebar can list links below the tabs, such as favorites. Beside the `tablist` with `toolbarPlacement="sidebar-adaptable"`, add one `column toolbarPlacement="sidebar"` in the same parent. Name each section with `aria-label`:
 
 ```text
 column toolbarPlacement="sidebar":
@@ -1019,10 +1019,10 @@ column toolbarPlacement="sidebar":
 - Put each `link` and `button` directly in the section. A `link` becomes a row, and a `button` becomes an action of the section.
 - `sidebar-collapsed` starts the section closed on macOS and iPadOS 26.1 or later. Give each section a stable, unique `id` so a Mac window remembers whether you left it open.
 - On Mac, click the disclosure triangle or use Up and Down to reach the heading. Right opens it and Left closes it. From a link, Left moves to the heading. Hover over the heading to show its buttons, or press Return on the heading for the first action. Opening a sheet keeps the deck selected.
-- These rows appear only in the sidebar. Repeat important links in a page for an iPhone and for windows that show the tab bar.
+- These rows appear only in the sidebar. Keep important links on the page whenever the sidebar isn't visible.
 - The web, Android, Linux and Windows refuse `sidebar` on the column and `sidebar-collapsed` on its sections. In a shared app, write the column under `if page.platform == "ios" || page.platform == "macos":`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md), and show ordinary links in the page on the other hosts.
 
-On macOS and iPadOS 18 or later, the same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
+The same sidebar column can also hold one `header`, one `footer` and one toolbar with your own content. Put each one directly in the column:
 
 ```text
 column toolbarPlacement="sidebar":
@@ -1039,7 +1039,7 @@ column toolbarPlacement="sidebar":
 
 - The `header` shows above the tabs and the `footer` below the sections. Both scroll with the rows.
 - The toolbar stays at the bottom of the sidebar while the rows scroll. It needs both `role="toolbar"` and `toolbarPlacement="bottom"`.
-- Hiding the sidebar removes its controls from the focus order. On Mac, Command-J still opens Account. On iPad the shortcut works only while the sidebar is visible. Repeat Account on the page for people using the top bar or an iPhone.
+- Hiding the sidebar removes its controls from the focus order. On Mac, Command-J still opens Account. On iPad and iPhone Duo the shortcut works only while the sidebar is visible. Keep Account available on the page too.
 
 The `tablist` itself can keep `sidebar-adaptable` on both iOS and macOS.
 
@@ -1059,12 +1059,37 @@ component Library:
 ```
 
 - On iOS, `tabBarPlacement` is `"top"`, `"bottom"`, `"leading"`, `"trailing"` or `"sidebar"`. On macOS it is `"sidebar"` while the sidebar of the window shows the tabs.
-- `isTabBarShowingSections` is true while a Mac or iPad sidebar shows sections, even when they are closed. For any other visible bar or sidebar it is false.
+- `isTabBarShowingSections` is true while a Mac, iPad or iPhone Duo sidebar shows sections, even when they are closed. For any other visible bar or sidebar it is false.
 - Both are `none` before iOS 18, while the native bar or sidebar is hidden, and for an element outside the page of the selected tab. On macOS they are also `none` while the tabs stay in the page.
 
 The web, Android, Linux and Windows refuse these two fields. So do an iOS app with a `canvas` and a UIKit app of your own that embeds an Exact session. For an app that also runs on the other hosts, put this `Library` in `library.ios.contract` and one that always shows the link in `library.contract`, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
 
 [Recipe: tabs](../../@main/contract/reference/docs/recipes/tabs.md) has a tab bar that shrinks as the page scrolls.
+
+### Buttons and tabs on iPhone Duo
+
+Build with Xcode 27.1 or later. UIKit can put buttons and tabs along the side of the cover display and the open display in landscape. In open portrait the buttons return to horizontal bars. Keep the same routes and controls in all three layouts.
+
+| What the control does | Where to put it |
+| --- | --- |
+| Acts on this screen, like Compose or Save | In the route's first `header` or its [bottom toolbar](#put-actions-and-search-at-the-bottom). Give the button a symbol and an accessible name. |
+| Acts on something shared across tabs, like Pause | In one `row navigationTabAccessory=true` beside the root `tablist`. Keep the action visible when the accessory shrinks. |
+| Switches destinations | In a horizontal `row role="tablist"` outside the route pages. Give every tab a direct `image` and a name. |
+
+For example, keep Save on the same edge as its state changes. The symbol changes with the spoken name. The axis preference lets UIKit move the button to the vertical bar. High priority keeps it visible longer when other actions move into More.
+
+```text
+header:
+  h2 "Article"
+  button press=toggleSaved aria-label=(saved ? "Remove bookmark" : "Save") -exact-bar-axis="vertical-preferred" -exact-visibility-priority="high":
+    image (saved ? "symbol:bookmark-fill" : "symbol:bookmark")
+```
+
+For a sidebar on the inner display, write `toolbarPlacement="sidebar-adaptable"` on the `tablist`. Without it UIKit keeps the tab bar. Give each route a heading in its `header` so UIKit has a place for the button that reopens the sidebar. In portrait, the sidebar can open over the page instead of beside it.
+
+Keep actions out of the `tablist`: one visible child that isn't a tab can prevent the whole row from becoming a native bar. Use `isTabBarShowingSections` to decide when to hide duplicate links, not the screen width or the hinge angle. For a single list and its detail, [use a split](#show-a-list-beside-its-detail) instead of adding tabs.
+
+Run `contract vocab duo` for a complete iOS example. Try the primary button on the cover, open in landscape, change tabs and use the shared accessory. Rotate to portrait and close the phone. Check that the same tab and state remain and every action is still reachable. See [Adjusting bar behavior on iPhone Duo](https://developer.apple.com/documentation/technologyoverviews/adjusting-bar-behavior-on-iphone-duo).
 
 ## Show a list beside its detail
 

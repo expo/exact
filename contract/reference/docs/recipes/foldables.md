@@ -1,5 +1,12 @@
 # Recipe: foldables
 
+For navigation on iPhone Duo, start with `contract vocab duo`. Put frequent actions
+in a route's first `header` as buttons with a symbol and an accessible name. For
+several destinations, give each tab a symbol and text and put
+`toolbarPlacement="sidebar-adaptable"` on the root `row role="tablist"` in the iOS
+app. UIKit moves actions to the side and offers a sidebar on the inner display.
+Neither needs a fold sensor or a width breakpoint.
+
 On native Duo hosts, `exactViewport()` reports `devicePosture="folded"` and
 `horizontalViewportSegments=2` (book) or `verticalViewportSegments=2` (laptop).
 Web pages need browser support for these signals; a feature flag alone does not

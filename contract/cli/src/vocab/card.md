@@ -98,7 +98,7 @@ component App:
       input(value=low, input=edit, inputmode="decimal", min=-40, aria-label="Low")
       input(type="checkbox", switch, bind=on, aria-label="On")
 ```
-- `select(value=v, change=set)` holds `option("A", value="a")`. Tabs: `row(role="tablist")` + `button(role="tab", aria-controls="panel-x", aria-selected=…, press=…)`, panel `column(role="tabpanel", id="panel-x")`; `routes nav:`, `tab`, `select(nav, name)`.
+- `select(value=v, change=set)`: `option("A", value="a")`. Tabs: `row(role="tablist")`, `button(role="tab", aria-controls="x", aria-selected=…, press=…)`, `column#x(role="tabpanel")`; `routes nav:`, `tab`, `select(nav, name)`. iOS: icon + name (`vocab duo`).
 - A negative `min` adds ± to `inputmode="decimal"`.
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
@@ -106,7 +106,7 @@ component App:
 
 ## how
 ### a second screen, a sheet
-Bind Cancel to `navigationBack` (`pattern list-detail`).
+Cancel: `navigationBack` (`list-detail`).
 ```contract
 routes nav:
   home "/":
@@ -122,14 +122,15 @@ main(navigationKey=`${top(nav).id}`, navigationBack="back"):
     if e.name == "home":
       column(navigationKey=`${e.id}`, position="absolute", inset=0):
         header:
-          text("Notes", role="heading", aria-level=1)
-          button("New", press=open)
+          h1("Notes")
+          button(press=open, aria-label="New"):
+            image("symbol:add")
     if e.name == "edit":
       column(navigationKey=`${e.id}`, navigationPresentation="modal", position="absolute", inset=0):
         header:
           button#back(press=back, aria-label="Cancel"):
             image("symbol:close")
-          text("New", role="heading")
+          h2("New")
           button(press=save, buttonStyle="bordered-prominent", aria-label="Save"):
             image("symbol:checkmark")
 ```
