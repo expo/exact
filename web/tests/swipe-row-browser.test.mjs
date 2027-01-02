@@ -237,3 +237,29 @@ for (const engine of ['chromium', 'firefox']) test(engine + ': a windowed row th
   await log.click();
   await says('log 1:open 1:closed 1:open 1:closed');
 }, engine));
+
+test('a grouped disclosure stays at the trailing inset when its row has swipe actions', () => withPage(`component App:
+  state n = 0
+  action archive:
+    n = n + 1
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="#detail":
+          text "First" flex=1
+          image "symbol:forward-chevron"
+        scroll swipeContent="mail" swipeTrailing=SwipeActions(ids=["archive"]):
+          link href="#detail" id="mail":
+            text "Second" flex=1
+            image "symbol:forward-chevron"
+          button "Archive" id="archive" press=archive
+        text \`Count \${n}\` id="detail"
+`, async page => {
+  const [plain, swiped] = await page.locator('a svg').evaluateAll(icons => icons.map(icon => {
+    const {x, width, height} = icon.getBoundingClientRect();
+    const {color, fontWeight} = getComputedStyle(icon);
+    return [x, width, height, color, fontWeight];
+  }));
+  expect(plain).toBeDefined();
+  expect(swiped).toEqual(plain);
+}));

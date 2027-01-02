@@ -971,7 +971,8 @@ fn stylesheet(plan: &Plan, leaves_copies: bool, fold_borders: bool) -> String {
         let swipe = crate::swipes::ATTRIBUTE;
         write!(
             css,
-            "@layer{{a[{ROW}],[{ROW}][{swipe}]>a{{text-decoration:none;outline-offset:-3px}}}}"
+            "@layer{{a[{ROW}],[{ROW}][{swipe}]>a{{text-decoration:none;outline-offset:-3px}}\
+             [{ROW}][{swipe}]>a{{width:100%;flex-shrink:0}}}}"
         )
         .unwrap();
     }
