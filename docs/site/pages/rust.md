@@ -156,6 +156,7 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 | `T?` | `Option<T>` |
 | `type Trip = { .. }` | `struct Trip`, with the same fields in Rust's spelling |
 | `enum Size = Small \| Large` | `enum Size { Small, Large }` |
+| `enum Kind = "" \| "Empty"` | `enum Kind { Empty_, Empty }`: `""` is `Empty`, and of two values with one Rust name, the one written differently takes a `_` |
 | `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans and strings, otherwise `Vec<T>` |
 
 A `Table` is a list that Exact and your code share without a copy. Read it with `trips.iter()`, `trips.get(0)` or `trips.to_vec()`. Make one from any iterator with `.collect()`, from a `Vec` with `Table::from(rows)`, or row by row with `TableBuilder`. `trips.edit()` gives you a table to change, and copies the rows only if someone else still holds them.
