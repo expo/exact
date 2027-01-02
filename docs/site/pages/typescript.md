@@ -725,7 +725,7 @@ adb reverse tcp:8787 tcp:8787
 
 ### Keep a client on the web
 
-A page starts the client at the first call to a source that `dataActor` names. Push and back keep it. A reset, a reload and leaving the page end it. Tabs do not share a client. A guarded reset ends the client in every tab.
+A page starts the client at the first call to a source that `dataActor` names. Push and back keep it. A reset, a reload and leaving the page end it. Tabs do not share a client. A guarded reset ends the client in every tab. An ended client can still run code that was waiting. Its calls to `fetch` are refused, so nothing more is sent with the last person's credentials.
 
 The limits, events and grants of timers and sockets are those above, with these differences:
 

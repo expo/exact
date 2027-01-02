@@ -74,7 +74,56 @@ function persistOpen(name) {
   row.saved = persistSnapshot(value);
   return value;
 }
-/*origin{*/function persistChange({storageArea, key, newValue}) {
+/*origin{*//*shares{*/// What another tab has saved since. `named` is the key of an event, whose value can be gone.
+function persistNews(named) {
+  const news = [];
+  /*account{*/if (!persistPartition) return news;
+  /*}else{*//*}account*/try {
+    for (const row of PERSIST_SLOTS) {
+      /*window{*/if (row[4]) continue;/*}else{*//*}window*/
+      const raw = globalThis.localStorage.getItem(row[1]);
+      // An imported value is saved under its own key until it changes.
+      if (raw === null && named !== row[1]/*settings{*/ && globalThis.localStorage.getItem(row[1] + ':import')/*}else{*//*}settings*/) continue;
+      const value = raw === null ? row.initial : persistDecode(row, raw);
+      if (value === undefined) continue;
+      const next = persistSnapshot(value);
+      if (next !== row.saved) news.push([row, value, next]);
+    }
+  } catch { return []; }
+  return news;
+}
+// `heard` keeps `persistSave` from storing the value again. A refused turn leaves `saved` alone.
+function persistHear(named) {
+  for (const [row, value, next] of persistNews(named)) {
+    row.heard = next;
+    write(row[0], value);
+  }
+}
+/*late{*/let persistLate;
+/*}else{*//*}late*/function persistAdopt(body, named) {
+  const run = () => {
+    /*late{*/persistLate = null;
+    /*}else{*//*}late*/persistHear(named);
+    body?.();
+  };
+  /*late{*/// The turn waits for a view. Another that waits takes its place, so the next accepted turn runs it again.
+  if (turn(run) === 'Deferred') persistLate = [body, named];
+  /*}else{*/turn(run);
+  /*}late*/
+}
+function persistChange({storageArea, key}) {
+  if (hidden || !r.isConnected) return;
+  try {
+    if (storageArea !== globalThis.localStorage) return;
+    /*fences{*/// The event of the `reset` itself comes after these values, and takes them together.
+    if (Date.now() - globalThis.localStorage.getItem('exact:saves:' + routeAfKey) < 1000) return;
+    /*}else{*//*}fences*/
+  } catch { return; }
+  /*fences{*/// The storage can be ahead of its events.
+  if (typeof $hearReset === 'function') $hearReset();
+  /*}else{*//*}fences*/if (persistNews(key).length) persistAdopt(null, key);
+}
+/*}else{*/function persistChange({storageArea, key, newValue}) {
   if (/*account{*/!persistPartition || /*}else{*//*}account*/hidden || !r.isConnected) return;
   const updates = [];
   try {
@@ -102,7 +151,7 @@ function persistOpen(name) {
     for (const [row, , , previous] of updates) row.saved = previous;
   }
 }
-addEventListener('storage', persistChange);
+/*}shares*/addEventListener('storage', persistChange);
 /*}else{*//*}origin*/
 /*hears{*/// The restored states belong to the person before the `reset` of another tab. The history entry
 // takes the number of that reset, so that `past-page.js` keeps what is chosen from here on.
@@ -148,7 +197,20 @@ function persistRemove(index, initial) {
     console.warn(key + ' was not forgotten. The next start reads the last saved value. ' + why);
   }
 }
-/*}else{*//*}forgets*/function persistSave(/*forget{*/rows/*}else{*//*}forget*/) {/*account{*/
+/*}else{*//*}forgets*//*fences{*/// Another tab takes the values with the `reset`, so they are stored before it hears of that.
+function persistFence(commit) {
+  const saves = 'exact:saves:' + routeAfKey;
+  try { globalThis.localStorage.setItem(saves, Date.now()); } catch {}
+  /*forget{*/for (const [run, ...args] of browserCommands ?? []) if (run === persistRemove) run(...args);
+  /*}else{*//*}forget*/persistSave();
+  commit();
+  try { globalThis.localStorage.removeItem(saves); } catch {}
+}
+// The tab that sent this stored its `reset` beside the values. Without that record they can come later.
+function persistTold(sent) {
+  return !sent.s || routeAfNum(routeAfRead()?.g) >= routeAfNum(sent.g);
+}
+/*}else{*//*}fences*/function persistSave(/*forget{*/rows/*}else{*//*}forget*/) {/*account{*/
   if (!persistPartition) return;/*}else{*//*}account*/
   const values = read();
   for (const row of /*forget{*/rows ?? /*}else{*//*}forget*/PERSIST_SLOTS) {
@@ -158,7 +220,13 @@ function persistRemove(index, initial) {
       const value = values[index];
       const next = persistSnapshot(value);
       if (next === undefined || row.saved === next) continue;
-      /*settings{*/const stable = row[3];/*}else{*//*}settings*/
+      /*shares{*/const heard = row.heard;
+      row.heard = undefined;
+      if (heard === next) {
+        row.saved = next;
+        continue;
+      }
+      /*}else{*//*}shares*//*settings{*/const stable = row[3];/*}else{*//*}settings*/
       const limit = /*settings{*/stable ? SETTING_BYTES : /*}else{*//*}settings*/65536;
       const tooLong = 'Keep its JSON within ' + limit / 1024 + ' KiB.';
       // Even without escapes, JSON adds two quotes. UTF-8 needs at least one byte per code unit.
@@ -174,4 +242,9 @@ function persistRemove(index, initial) {
       row.lost = 1;
     }
   }
-}
+  /*late{*/if (persistLate) {
+    const late = persistLate;
+    persistLate = null;
+    queueMicrotask(() => persistAdopt(...late));
+  }
+  /*}else{*//*}late*/}

@@ -240,6 +240,10 @@ pub(crate) fn wire(
             &format!("{WAIT},globalThis.exactClock?D.at:Math.ceil(D.at-n)"),
         )?;
     }
+    helper.after(
+        "s=-1;if(hidden||!r.isConnected)return;",
+        crate::routes::slide::settle(plan),
+    )?;
     if instances {
         helper.before(SELECT_TASK, "if(clockRunning)return;")?;
         helper.patch(

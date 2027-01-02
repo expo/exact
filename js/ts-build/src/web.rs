@@ -456,7 +456,11 @@ fn emit(
         fs::write(stage.join(entry), source)?;
         banner += "export async function create(__exactLogin){";
         if factory == Factory::Client {
-            fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
+            let globals = concat!(
+                include_str!("exact-actor.mjs"),
+                include_str!("exact-actor-fetch.mjs")
+            );
+            fs::write(stage.join(ACTOR_GLOBALS), globals)?;
             bindings.inject.push(ACTOR_GLOBALS);
             banner += "const __exact_turn_host=__exactLogin.host;";
         }
