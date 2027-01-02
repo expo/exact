@@ -168,6 +168,28 @@ fn a_name_this_file_declares_and_uses_is_refused_and_as_renames_it() {
 }
 
 #[test]
+fn a_press_of_an_action_named_like_an_import_says_that_two_things_have_the_name() {
+    let dir = Folder::new();
+    std::fs::write(
+        dir.join("lib.contract"),
+        "fn pick(n: number) -> number = n\n",
+    )
+    .unwrap();
+    let app = |import: &str| {
+        format!("use {import} from \"./lib.contract\"\ncomponent App:\n  state n = 0\n  action pick(x: number):\n    n = x\n  view:\n    button `${{n}}` press=pick(3)\n")
+    };
+    std::fs::write(dir.join("app.contract"), app("pick")).unwrap();
+    let e = contract::compile_path(&dir.join("app.contract")).unwrap_err();
+    assert!(
+        e.message
+            .starts_with("`pick` is an action here and also a name that a `use` brings"),
+        "{e}"
+    );
+    std::fs::write(dir.join("app.contract"), app("pick as choose")).unwrap();
+    contract::compile_path(&dir.join("app.contract")).unwrap();
+}
+
+#[test]
 fn uses_are_dot_relative_contained_and_relative_to_the_using_file() {
     let base = Folder::new();
     let app = base.join("app");
