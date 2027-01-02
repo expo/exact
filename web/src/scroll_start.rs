@@ -55,6 +55,8 @@ impl BoxScript {
             "split",
             crate::routes::split::selected(plan),
         );
+        let source =
+            crate::routes::select_template(&source, "leading", crate::swipes::leading(plan));
         let source = source
             .replace("/*covered*/", &crate::output::covered_under_modals(plan))
             .replace("/*added*/", &(pick(live, self.added).to_owned() + more));
@@ -81,7 +83,7 @@ impl BoxScript {
         if census.embed.is_some() {
             return self.selected(plan);
         }
-        if !self.wanted(plan, page, census) {
+        if !self.wanted(plan, page) {
             return false;
         }
         let live = !page.activation.is_empty();
@@ -93,14 +95,16 @@ impl BoxScript {
     }
 
     /// Whether this page has or can come to have a box for the script.
-    pub(crate) fn wanted(&self, plan: &Plan, page: &Page, census: &crate::census::Census) -> bool {
+    pub(crate) fn wanted(&self, plan: &Plan, page: &Page) -> bool {
         let live = !page.activation.is_empty();
-        let shared = plan.facts.tx_split || census.shared_region_url;
-        let later = || {
-            (self.sites(plan).iter())
-                .any(|&id| shared || crate::regions::emitted_node(plan, &plan.node(NodesId(id))))
-        };
-        page.html.contains(self.attribute) || live && later()
+        page.html.contains(self.attribute) || live && self.emitted(plan)
+    }
+
+    pub(crate) fn emitted(&self, plan: &Plan) -> bool {
+        self.sites(plan).iter().any(|&id| {
+            plan.facts.shared_templates
+                || crate::regions::emitted_node(plan, &plan.node(NodesId(id)))
+        })
     }
 }
 
