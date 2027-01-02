@@ -171,7 +171,7 @@ for (const count of [4, 40, 400]) {
 }
 
 for (const mode of ['release', 'development']) {
-  for (const links of [14, 30, 90]) {
+  for (const links of [14, 30, 90, 200, 1000]) {
     test(`two calls of a component each show ${links} derived values in ${mode}`, async () => {
       const server = await serve(join(root, 'conditions', 'component', mode, `${links}`));
       const page = await browser.newPage();

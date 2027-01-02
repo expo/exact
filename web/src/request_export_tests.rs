@@ -637,7 +637,7 @@ fn request_export_checks_the_staged_server_before_publishing() {
         prepared.receipt,
         &mut prepared.assets,
         crate::Measure::RawOnly,
-        &census.jobs,
+        &census,
         Some(server),
     )
     .err()

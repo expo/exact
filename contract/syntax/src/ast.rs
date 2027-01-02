@@ -1330,6 +1330,20 @@ impl Node {
     /// can append a fresh suffix to the binder when it renames a child's view.
     pub(crate) const USE_BINDER: &str = "@componentKey";
 
+    /// The region that gives `call` the identity `key`.
+    pub(crate) fn keyed_use(call: Node, key: Expr) -> Node {
+        let span = call.span();
+        Node::Each {
+            tag: 0,
+            var: Node::USE_BINDER.into(),
+            index: None,
+            list: Expr::List(vec![Expr::Bool(true, span)].into(), span),
+            key,
+            body: vec![call].into(),
+            span,
+        }
+    }
+
     /// The `children` of the retained call at `span` in a region that always shows. Its arm owns
     /// the state that they declare, so each place that mounts them starts that state afresh.
     pub(crate) fn owning_fill(tag: u32, children: Vec<Node>, span: Span) -> Node {

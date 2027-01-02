@@ -477,7 +477,7 @@ fn only_the_tracking_scroll_view_starts_a_drag() {
     column width=300:
       text `Events${trace}` testId="report"
       button "More" testId="more" press=more
-      scroll height=160 testId="page" scrolldragstart=grab("P") scroll=moved:
+      scroll height=160 testId="page" aria-hidden=true scrolldragstart=grab("P") scroll=moved:
         list virtualized=true height=100 flex-shrink=0 testId="notes" scrolldragstart=grab("N") scroll=moved:
           for n in range(20) key=n:
             text `Row ${n}` height=50

@@ -1447,3 +1447,27 @@ test('repeated grouped titles keep their IDs and follow the authored role', asyn
     }
   }
 });
+
+test('a leading swipe keeps grouped symbols and link focus on the content', async () => {
+  await routed('swipe-symbols', async () => {
+    const result = await page.evaluate(`(() => {
+      const link = document.querySelector('a');
+      const read = node => {
+        const {width, height, fontWeight, color} = getComputedStyle(node);
+        return [width, height, fontWeight, color];
+      };
+      return {
+        plain: read(document.querySelector('svg:last-child')),
+        star: read(document.querySelector('svg')),
+        leads: [...document.querySelectorAll('[data-exact-swipe] > :not(button) > svg:first-child')].map(read),
+        arrows: [...document.querySelectorAll('[data-exact-swipe] > :not(button) > svg:last-child')].map(read),
+        markers: document.querySelectorAll('[data-exact-swipe] [data-exact-grouped-symbol]').length,
+        link: [getComputedStyle(link).textDecorationLine, getComputedStyle(link).outlineOffset],
+      };
+    })()`);
+    expect(result.arrows).toEqual(Array(3).fill(result.plain));
+    expect(result.leads).toEqual([result.star, result.star]);
+    expect(result.markers).toBe(0);
+    expect(result.link).toEqual(['none', '-3px']);
+  });
+});

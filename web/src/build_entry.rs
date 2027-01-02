@@ -358,7 +358,7 @@ fn publish(
                     prepared.receipt,
                     &mut prepared.assets,
                     measure,
-                    &census.jobs,
+                    census,
                     server,
                 )
             });

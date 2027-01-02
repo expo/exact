@@ -89,17 +89,40 @@ pub(super) fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
     if let Expr::Typed(value, ty, span) = expr {
         return Expr::Typed(Box::new(with_lets(*value, lets)), ty, span);
     }
-    for (name, value) in lets.iter().rev() {
-        if expr_mentions_free(&expr, &BTreeSet::from([name.as_str()])) {
-            expr = Expr::Let {
-                name: name.clone(),
-                value: Box::new(value.clone()),
-                span: expr.span(),
-                body: Box::new(expr),
-            };
+    for (at, (name, value)) in lets.iter().enumerate().rev() {
+        if !expr_mentions_free(&expr, &BTreeSet::from([name.as_str()])) {
+            continue;
+        }
+        if derives::links::linked(name).is_some() {
+            // A link runs only where something reads it.
+            let held = held_link(name, expr.span(), &lets[..=at]);
+            expr = derives::bind_reads(&expr, name, &held);
+        } else {
+            expr = bind_let(name, value, expr);
         }
     }
     expr
+}
+
+/// A read of the link `name`, the last of `lets`, inside those that it needs. It reads each of
+/// the earlier links on every path, or the expansion refuses it (`Ctx::links`).
+fn held_link(name: &str, span: crate::Span, lets: &[(String, Expr)]) -> Expr {
+    let read = Expr::Ident(name.to_owned(), span);
+    (lets.iter().rev()).fold(read, |held, (name, value)| {
+        match expr_mentions_free(&held, &BTreeSet::from([name.as_str()])) {
+            true => bind_let(name, value, held),
+            false => held,
+        }
+    })
+}
+
+fn bind_let(name: &str, value: &Expr, body: Expr) -> Expr {
+    Expr::Let {
+        name: name.to_owned(),
+        value: Box::new(value.clone()),
+        span: body.span(),
+        body: Box::new(body),
+    }
 }
 
 /// Protect file data and the page's router only where the destination would capture the name.
@@ -150,6 +173,8 @@ struct Prepared<'a> {
     instance: u32,
     /// The callee's `provide` bindings, in this use's scope.
     provides: Vec<Provided>,
+    /// The callee's links, for a `let` each around its view.
+    links: Vec<(String, Expr)>,
     /// This use, if a later one can hold its nodes.
     call: Option<(u64, super::shared_calls::Call)>,
 }
@@ -206,15 +231,33 @@ pub(super) fn inline_use(
         View::Written(nodes) => *nodes,
         View::Rewritten(nodes) => nodes.as_slice(),
     };
+    // A `let` takes a level of the passes that walk the view, as a site does.
+    let (links, lets) = (prepared.links.len(), ctx.lets.len());
+    ctx.site_depth += links;
+    ctx.binders
+        .extend(prepared.links.iter().map(|(n, _)| n.clone()));
+    ctx.lets.extend(prepared.links);
     ctx.enter_component(name);
     let body = inline_nodes(view, &mut child, ctx);
     ctx.leave_component();
+    ctx.site_depth -= links;
+    ctx.binders.truncate(ctx.binders.len() - links);
     ctx.in_element = in_element;
     ctx.path.pop();
     ctx.depth -= 1;
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     let mut body = finish_use(body, ctx);
+    let read = derives::links::read_by(&body, &ctx.lets[lets..]);
+    let links = ctx.lets.drain(lets..).zip(read);
+    for ((name, value), _) in links.rev().filter(|(_, read)| *read) {
+        body = vec![Node::Let {
+            name,
+            value,
+            body: body.into(),
+            span: node.span(),
+        }];
+    }
     if let Some(call) = prepared.call {
         ctx.end_call(call, &body);
     }
@@ -502,6 +545,8 @@ fn prepare_use<'a>(
     };
     let owner = ctx.owner();
     let instance = ctx.instances.len() as u32;
+    ctx.sites_of_calls.resize(instance as usize, Owner::Root);
+    ctx.sites_of_calls.push(owner);
     if unknown {
         ctx.bodies.insert(instance);
     }
@@ -644,23 +689,21 @@ fn prepare_use<'a>(
     // one is substituted against the same props, states and actions.
     let store_calls = ctx.store_calls;
     let records = ctx.records;
-    let derives = if let Some(cached) = ctx.resolved_derives_cache.get(c.name.as_str()) {
+    let resolved = if let Some(cached) = ctx.resolved_derives_cache.get(c.name.as_str()) {
         Rc::clone(cached)
     } else {
-        let resolved = match resolved_derives(c) {
-            Ok(list) => {
-                let rc = Rc::new(list);
-                ctx.resolved_derives_cache
-                    .insert(c.name.as_str(), Rc::clone(&rc));
-                rc
-            }
-            Err(e) => {
-                ctx.errors.push(e);
-                Rc::new(c.derives.iter().map(|d| (d, absent(d.span))).collect())
-            }
-        };
+        let resolved = derives::links::resolve(c).unwrap_or_else(|e| {
+            ctx.errors.push(e);
+            Rc::new(derives::links::Resolved::absent(c))
+        });
+        ctx.resolved_derives_cache
+            .insert(c.name.as_str(), Rc::clone(&resolved));
         resolved
     };
+    let derives = &resolved.view;
+    let linked = !resolved.links.is_empty();
+    // What the component's members outside its view read.
+    let outside = if linked { &resolved.outside } else { derives };
     // Visit-owned resources declared on a declarative route component: lift
     // each non-device resource into a root `each` resource keyed by `@rv.id`
     // over the route's active visits, so concurrent visits own independent
@@ -788,7 +831,7 @@ fn prepare_use<'a>(
             asked.names.insert(r.name.clone(), visit_name(&r.name));
             asked.visits.insert(r.name.clone(), asking);
         }
-        for (d, dexpr) in derives.iter() {
+        for (d, dexpr) in outside {
             let mut vs = Subst::new(&visit_subst, records)
                 .with_value_only(&value_names)
                 .with_resources(&asked);
@@ -953,44 +996,45 @@ fn prepare_use<'a>(
         visits: action_visits,
         ..lifted_resources.clone()
     };
-    let mut resolve = |map: &BTreeMap<String, Expr>, view: bool| {
-        let resources = if view {
-            &lifted_resources
-        } else {
-            &action_resources
+    let mut resolve =
+        |derives: &[(&'a Binding, Expr)], map: &BTreeMap<String, Expr>, view: bool| {
+            let resources = if view {
+                &lifted_resources
+            } else {
+                &action_resources
+            };
+            let mut base = Subst::new(map, records)
+                .with_value_only(&value_names)
+                .with_kept(store_calls)
+                .with_resources(resources);
+            derives
+                .iter()
+                .map(|(d, expr)| {
+                    // Place repeated props inside the derive so its readers match the same
+                    // body. The view checks placement limits on the full binding below.
+                    // An action can still use a derive the view never reads.
+                    let bound = if view && expr_mentions_free(expr, &shared_refs) {
+                        let result = derives::share_props(expr, &shared, &c.name);
+                        placed &= result.is_ok();
+                        result.ok()
+                    } else {
+                        None
+                    };
+                    if let Some(body) = bound
+                        .as_ref()
+                        .filter(|e| e.walk().any(|node| matches!(node, Expr::Arrow { .. })))
+                    {
+                        charged.extend(
+                            shared_refs
+                                .iter()
+                                .copied()
+                                .filter(|n| derives::callback_loads(body, n)),
+                        );
+                    }
+                    (*d, subst_expr(bound.as_ref().unwrap_or(expr), &mut base))
+                })
+                .collect::<Vec<_>>()
         };
-        let mut base = Subst::new(map, records)
-            .with_value_only(&value_names)
-            .with_kept(store_calls)
-            .with_resources(resources);
-        derives
-            .iter()
-            .map(|(d, expr)| {
-                // Place repeated props inside the derive so its readers match the same
-                // body. The view checks placement limits on the full binding below.
-                // An action can still use a derive the view never reads.
-                let bound = if view && expr_mentions_free(expr, &shared_refs) {
-                    let result = derives::share_props(expr, &shared, &c.name);
-                    placed &= result.is_ok();
-                    result.ok()
-                } else {
-                    None
-                };
-                if let Some(body) = bound
-                    .as_ref()
-                    .filter(|e| e.walk().any(|node| matches!(node, Expr::Arrow { .. })))
-                {
-                    charged.extend(
-                        shared_refs
-                            .iter()
-                            .copied()
-                            .filter(|n| derives::callback_loads(body, n)),
-                    );
-                }
-                (*d, subst_expr(bound.as_ref().unwrap_or(expr), &mut base))
-            })
-            .collect::<Vec<_>>()
-    };
     let mut actions = Vec::with_capacity(c.actions.len());
     if let Some(mut scope) = action_data {
         // A copied action has no frame from which UIKit can prove the IDs.
@@ -1028,7 +1072,7 @@ fn prepare_use<'a>(
                 .entry(name.clone())
                 .or_insert_with(|| Expr::Ident(root.clone(), *span));
         }
-        for (d, expr) in resolve(&scope, false) {
+        for (d, expr) in resolve(outside, &scope, false) {
             scope.insert(d.name.clone(), expr);
         }
         let mut shared = Subst::new(&scope, records)
@@ -1110,8 +1154,39 @@ fn prepare_use<'a>(
             }
         }
     }
-    for (derive, expr) in resolve(&child_subst, true) {
-        if ctx.records_thunks() {
+    let mut members = None;
+    let mut links = Vec::with_capacity(resolved.links.len());
+    if linked {
+        let mut map = child_subst.clone();
+        for (d, expr) in outside {
+            let mut base = Subst::new(&child_subst, records)
+                .with_value_only(&value_names)
+                .with_kept(store_calls)
+                .with_resources(&lifted_resources);
+            map.insert(d.name.clone(), subst_expr(expr, &mut base));
+        }
+        members = Some(map);
+        for link in &resolved.links {
+            let name = derives::links::link_name(&link.derive.name, n);
+            ctx.links
+                .insert(name.clone(), (index, link.derive, link.open));
+            let read = Expr::Ident(name, link.derive.span);
+            child_subst.insert(link.derive.name.clone(), read);
+        }
+        let values: Vec<_> = (resolved.links.iter())
+            .map(|link| (link.derive, link.value.clone()))
+            .collect();
+        let values = resolve(&values, &child_subst, true);
+        links.extend(
+            (values.into_iter()).map(|(d, value)| (derives::links::link_name(&d.name, n), value)),
+        );
+    }
+    for (derive, expr) in resolve(derives, &child_subst, true) {
+        // A link has a row of its own, and a value with one reader needs none.
+        let shares = !linked
+            || resolved.shared.contains(derive.name.as_str())
+                && !matches!(&expr, Expr::Ident(name, _) if derives::links::linked(name).is_some());
+        if ctx.records_thunks() && shares {
             ctx.thunks.push(Thunk {
                 name: lifted(&derive.name, n),
                 expr: expr.clone(),
@@ -1122,6 +1197,7 @@ fn prepare_use<'a>(
         }
         child_subst.insert(derive.name.clone(), expr);
     }
+    let members = members.as_ref().unwrap_or(&child_subst);
     // A row runs a task in the frame of the component that declares it.
     let row_task = !c.tasks.is_empty()
         && !visit_task
@@ -1153,20 +1229,25 @@ fn prepare_use<'a>(
             n,
             &owned,
             &lifted_resources,
-            &child_subst,
+            members,
             &value_names,
             *span,
             routed,
             (state_owner, request_owner),
             ctx,
         )?;
-        ctx.requests.extend(
-            owned
-                .values()
-                .map(|r| (r.clone(), (request_owner, instance))),
-        );
+        // A read in a keyed call has the row of that call, also under a condition inside it.
+        let keyed = ctx.request_row(c).is_some().then(|| ctx.keyed_arm());
+        let reader = keyed.flatten().map_or(request_owner, |at| ctx.arms[at]);
+        ctx.requests.extend(owned.iter().map(|(name, r)| {
+            let sent = c.mutations.iter().any(|m| m.name == *name);
+            (
+                r.clone(),
+                (if sent { request_owner } else { reader }, instance),
+            )
+        }));
     }
-    let mut child = Subst::new(&child_subst, records)
+    let mut child = Subst::new(members, records)
         .with_value_only(&value_names)
         .with_kept(store_calls)
         .with_resources(&lifted_resources);
@@ -1238,12 +1319,16 @@ fn prepare_use<'a>(
     if !children.is_empty() && !c.slot {
         ctx.refuse("syntax-no-slot", c.no_slot_message(), children[0].span());
     }
+    let mut child = Subst::new(&child_subst, records)
+        .with_value_only(&value_names)
+        .with_kept(store_calls)
+        .with_resources(&lifted_resources);
     // The fill is the use site's: inlined in this scope, at each
     // `children` node (or named `@slot` placeholder) of the child's view.
     let filled = c.slot && !ctx.discarded_slots.contains(name);
     let exposes = if filled {
         let origin = Origin::Slot(index);
-        providers::place(&c.exposes, origin, c, &derives, &mut child, &shared, ctx)
+        providers::place(&c.exposes, origin, c, derives, &mut child, &shared, ctx)
     } else {
         Vec::new()
     };
@@ -1274,7 +1359,7 @@ fn prepare_use<'a>(
         &c.provides,
         Origin::View,
         c,
-        &derives,
+        derives,
         &mut child,
         &shared,
         ctx,
@@ -1303,7 +1388,7 @@ fn prepare_use<'a>(
         } else {
             Cow::Borrowed(c.view.as_slice())
         };
-        if let Err(e) = share_instance_props(c, &mut view, &charged, &derives, &shared, placed, ctx)
+        if let Err(e) = share_instance_props(c, &mut view, &charged, derives, &shared, placed, ctx)
         {
             ctx.refuse(e.id, e.message, e.span);
             return None;
@@ -1333,6 +1418,7 @@ fn prepare_use<'a>(
         fill,
         instance,
         provides,
+        links,
         call,
     })
 }

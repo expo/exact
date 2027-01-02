@@ -139,17 +139,27 @@ fn measure(screens: usize) -> (usize, usize) {
             assert_eq!(row["document"], "index.html");
         }
     }
+    // Count the work at every inspector position, even when the file shares a row.
+    // Only the bytes actually stored come off the peak.
+    let path = result.result["development_sites"].as_str().unwrap();
+    let table = fs::read(request.out.join(path)).unwrap();
+    let (version, rows, indices): (u32, Vec<&serde_json::value::RawValue>, Vec<usize>) =
+        serde_json::from_slice(&table).unwrap();
+    assert_eq!(version, 1);
+    let payload = indices.iter().map(|&i| rows[i].get().len()).sum::<usize>();
+    assert!(table.len() < payload);
+    let logical = bytes - table.len() + payload;
     eprintln!(
-        "{screens} screens: peak {peak}, site {bytes}, extra {}",
+        "{screens} screens: peak {peak}, site {bytes}, logical {logical}, extra {}",
         peak - bytes
     );
-    (peak - bytes, bytes)
+    (peak - bytes, logical)
 }
 
 #[test]
 fn publication_space_grows_with_the_finished_site() {
     let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-    // Bound the extra live bytes per additional output byte at both
+    // Bound the extra live bytes per additional logical byte at both
     // doublings. Fixed costs of starting a shell cancel in each difference.
     let samples = [20, 40, 80].map(measure);
     for pair in samples.windows(2) {

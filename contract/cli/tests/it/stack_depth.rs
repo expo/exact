@@ -550,8 +550,10 @@ fn child_derive_dags_and_long_derive_chains_fit_a_small_stack() {
     let started = std::time::Instant::now();
     assert_small_stack(vec![
         (conditional, Some("syntax-derive-size")),
-        (linear_child(3_000, false), Some("syntax-derive-depth")),
-        (linear_child(3_000, true), Some("syntax-derive-depth")),
+        (linear_child(1_000, false), None),
+        (linear_child(1_000, true), None),
+        (linear_child(4_000, false), Some("syntax-derive-depth")),
+        (linear_child(4_000, true), Some("syntax-derive-depth")),
         (linear_root(3_000, false), None),
         (linear_root(3_000, true), None),
     ]);
