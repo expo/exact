@@ -684,6 +684,9 @@ pub(crate) fn script(
         if transport.ranges {
             template.before("/*persist.commit*/", "seeRanges();")?;
         }
+        if crate::local_collection::writable(plan).next().is_some() {
+            template.before("/*persist.commit*/", "localCommit();")?;
+        }
         let template = crate::web_persist::wire_commit(!persisted_slots.is_empty(), &template)?;
         let template = checkpoint(
             &template,
@@ -1191,6 +1194,7 @@ pub(crate) fn script(
             stages::press_door(&mut windows, &row_hooks, retire)?;
         }
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
+        crate::local_collection::windows(plan, &mut windows)?;
         js.push_str(&windows);
     }
     js = crate::leaf_updates::wire(plan, js)?;

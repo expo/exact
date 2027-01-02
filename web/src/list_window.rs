@@ -129,6 +129,9 @@ impl Window {
         } else {
             format!(",windowPitch:{own}{}", self.pitch)
         };
+        if let Some(local) = crate::local_collection::row(plan, self.row_root) {
+            fields.push_str(&local);
+        }
         match self.widget {
             Some(Widget::Set) => fields.push_str(",windowWidget:'set'"),
             Some(Widget::Grid) => fields.push_str(",windowWidget:'grid'"),
