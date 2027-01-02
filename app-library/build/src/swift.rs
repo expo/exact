@@ -86,13 +86,6 @@ pub(crate) fn collect_swift_sources(
 
 /// Renders `(ExactTypes.swift, ExactEntry.swift, Option<ExactPackages.swift>)` for `app.swift`
 /// from `plans` via the shared language-neutral [`ir::AppIr`].
-pub(crate) fn render_swift_generated(
-    app: &Path,
-    plans: &ContractPlans,
-) -> Result<(String, String, Option<String>), String> {
-    render_swift_generated_for(app, plans, "aarch64-apple-darwin")
-}
-
 pub(crate) fn render_swift_generated_for(
     app: &Path,
     plans: &ContractPlans,
@@ -115,7 +108,7 @@ pub(crate) fn render_swift_generated_for(
 
 /// Combined generated Swift source for cache-key stamping in `host_test.rs`.
 pub fn swift_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    let (types, entry, packages) = render_swift_generated(app, plans)?;
+    let (types, entry, packages) = render_swift_generated_for(app, plans, "aarch64-apple-darwin")?;
     let mut out = format!("{types}\n// --- ENTRY ---\n{entry}");
     if let Some(pkg) = packages {
         out.push_str("\n// --- PACKAGES ---\n");
@@ -178,7 +171,8 @@ impl Package<'_> {
             false,
         )?;
 
-        let (types_src, entry_src, packages_src) = render_swift_generated(self.app, plans)?;
+        let (types_src, entry_src, packages_src) =
+            render_swift_generated_for(self.app, plans, self.target)?;
         let _ = ensure_exact_types_module(
             &types_out,
             &sdk_out,
@@ -276,7 +270,8 @@ impl Package<'_> {
             release,
         )?;
 
-        let (types_src, entry_src, packages_src) = render_swift_generated(self.app, plans)?;
+        let (types_src, entry_src, packages_src) =
+            render_swift_generated_for(self.app, plans, self.target)?;
         let types_lib = ensure_exact_types_module(
             &types_out,
             &sdk_out,

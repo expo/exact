@@ -26,12 +26,7 @@ pub(crate) fn detect(
     let ty = ty
         .trim_start_matches("crate::")
         .trim_start_matches("self::");
-    let imported = file.items.iter().find_map(|item| {
-        let Item::Use(import) = item else { return None };
-        enabled(&import.attrs, target)
-            .then(|| imported_type(&import.tree, ty))
-            .flatten()
-    });
+    let imported = resolve_import(&file.items, ty, "", target);
     let mut scan = Scan {
         owner: imported.as_deref().unwrap_or(ty),
         methods: sources
@@ -54,16 +49,50 @@ struct Scan<'a> {
     found: &'a mut BTreeMap<String, StreamSourceIr>,
 }
 
+fn resolve_import(
+    items: &[Item],
+    name: &str,
+    module: &str,
+    target: Option<&cfg_expr::targets::TargetInfo>,
+) -> Option<String> {
+    items.iter().find_map(|item| {
+        let Item::Use(import) = item else { return None };
+        if !enabled(&import.attrs, target) {
+            return None;
+        }
+        let path = imported_type(&import.tree, name)?;
+        let local = path.starts_with("self::") || path.starts_with("super::");
+        Some(resolve_path(
+            if local { module } else { "" },
+            path.split("::"),
+        ))
+    })
+}
+
+fn resolve_path<'a>(module: &str, parts: impl Iterator<Item = &'a str>) -> String {
+    let mut path = module.trim_end_matches("::").to_owned();
+    for part in parts {
+        match part {
+            "crate" => path.clear(),
+            "self" => {}
+            "super" => path.truncate(path.rfind("::").unwrap_or(0)),
+            name => {
+                if !path.is_empty() {
+                    path.push_str("::");
+                }
+                path.push_str(name);
+            }
+        }
+    }
+    path
+}
+
 fn imported_type(tree: &syn::UseTree, ty: &str) -> Option<String> {
     use syn::UseTree;
     match tree {
         UseTree::Path(path) => {
             let rest = imported_type(&path.tree, ty)?;
-            if path.ident == "crate" || path.ident == "self" {
-                Some(rest)
-            } else {
-                Some(format!("{}::{rest}", path.ident))
-            }
+            Some(format!("{}::{rest}", path.ident))
         }
         UseTree::Group(group) => group.items.iter().find_map(|item| imported_type(item, ty)),
         UseTree::Name(name) if name.ident == ty => Some(ty.to_string()),
@@ -122,24 +151,22 @@ impl Scan<'_> {
             let syn::Type::Path(tp) = imp.self_ty.as_ref() else {
                 continue;
             };
-            let mut path = module.to_owned();
-            for part in &tp.path.segments {
-                match part.ident.to_string().as_str() {
-                    "crate" => path.clear(),
-                    "self" => {}
-                    "super" => {
-                        path.truncate(path.trim_end_matches("::").rfind("::").map_or(0, |i| i + 2))
-                    }
-                    name => {
-                        path.push_str(name);
-                        path.push_str("::");
-                    }
-                }
+            let parts: Vec<_> = tp
+                .path
+                .segments
+                .iter()
+                .map(|p| p.ident.to_string())
+                .collect();
+            let mut names = parts.iter().map(String::as_str);
+            let import = names
+                .clone()
+                .next()
+                .and_then(|name| resolve_import(items, name, module, self.target));
+            if import.is_some() {
+                names.next();
             }
-            if imp.trait_.is_some()
-                || path.trim_end_matches("::") != self.owner
-                || !enabled(&imp.attrs, self.target)
-            {
+            let path = resolve_path(import.as_deref().unwrap_or(module), names);
+            if imp.trait_.is_some() || path != self.owner || !enabled(&imp.attrs, self.target) {
                 continue;
             }
             for member in &imp.items {

@@ -808,7 +808,7 @@ pub fn active_stream<'a>(
             Language::Rust => crate::direct::rust_exports(&read()?, Some(app), target)?,
             Language::Swift => crate::swift::swift_exports(app, target)?.0,
             Language::Kotlin => crate::kotlin::kotlin_exports(app, target)?.0,
-            Language::Cpp => crate::direct_cpp::parse_cpp_export_header(&read()?)?,
+            Language::Cpp => crate::direct_cpp::cpp_exports(app, target)?,
             _ => continue,
         };
         if let Some(name) = plan

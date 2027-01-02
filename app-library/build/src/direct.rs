@@ -878,22 +878,30 @@ pub(crate) fn type_bodies(clean: &str) -> Vec<(&str, &str, &str)> {
                 depth -= 1;
                 if depth == 0 {
                     let header = &clean[start..open];
+                    start = i + 1;
                     let mut words = header
                         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
                         .filter(|s| !s.is_empty());
-                    if let Some(kind) =
-                        words.find(|w| matches!(*w, "class" | "struct" | "extension"))
-                    {
-                        if let Some(name) = words.next() {
-                            let base = if kind == "class" && header.contains(':') {
-                                words.next().unwrap_or("")
-                            } else {
-                                ""
-                            };
-                            bodies.push((name, base, &clean[open..=i]));
+                    let Some(kind) = words.find(|w| {
+                        matches!(*w, "class" | "struct" | "extension" | "actor" | "namespace")
+                    }) else {
+                        continue;
+                    };
+                    if kind == "namespace" {
+                        let namespace = words.next().unwrap_or("");
+                        for (owner, base, body) in type_bodies(&clean[open + 1..i]) {
+                            if namespace.is_empty()
+                                || clean.contains(&format!("using {namespace}::{owner};"))
+                                || clean.contains(&format!("using namespace {namespace};"))
+                            {
+                                bodies.push((owner, base, body));
+                            }
                         }
+                    } else if let Some(name) = words.next() {
+                        let after_name = &header
+                            [name.as_ptr() as usize - header.as_ptr() as usize + name.len()..];
+                        bodies.push((name, base_type(after_name), &clean[open..=i]));
                     }
-                    start = i + 1;
                 }
             }
             ";" if depth == 0 => start = i + 1,
@@ -901,6 +909,27 @@ pub(crate) fn type_bodies(clean: &str) -> Vec<(&str, &str, &str)> {
         }
     }
     bodies
+}
+
+// A generic constraint can contain a colon before the inheritance list.
+fn base_type(header: &str) -> &str {
+    let mut angles = 0usize;
+    for (at, ch) in header.char_indices() {
+        match ch {
+            '<' => angles += 1,
+            '>' => angles = angles.saturating_sub(1),
+            ':' if angles == 0 => {
+                return header[at + 1..]
+                    .split(['<', ','])
+                    .next()
+                    .and_then(|base| base.split_whitespace().last())
+                    .and_then(|base| base.rsplit('.').next())
+                    .unwrap_or("");
+            }
+            _ => {}
+        }
+    }
+    ""
 }
 
 #[cfg(test)]

@@ -570,8 +570,12 @@ pub fn check_all_sources(
     let mut owned: BTreeMap<String, Language> = BTreeMap::new();
     let mut by_lang = Vec::with_capacity(langs.len());
     for (lang, path) in langs {
-        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let exported = lang.sources_in(&text)?;
+        let exported = if lang == Language::Cpp {
+            direct_cpp::cpp_exports(app, "")?.sources
+        } else {
+            let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            lang.sources_in(&text)?
+        };
         for name in &exported {
             if let Some(prev) = owned.insert(name.clone(), lang) {
                 return Err(format!(

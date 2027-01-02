@@ -124,26 +124,101 @@ pub(crate) fn parse_cpp_export_header(text: &str) -> Result<ExportDecl, String> 
         );
     }
 
-    let mut decl = ExportDecl {
+    Ok(ExportDecl {
         app_type,
         sources,
         direct,
         stream_sources: Default::default(),
+    })
+}
+
+pub(crate) fn cpp_exports(app: &std::path::Path, target: &str) -> Result<ExportDecl, String> {
+    let root = app.canonicalize().unwrap_or_else(|_| app.to_owned());
+    let files = crate::code_text::cpp_files(&root, crate::code_config::load(app, "cpp", target)?);
+    let entry = files
+        .iter()
+        .find(|(path, _)| path == &root.join("app.cpp"))
+        .ok_or("Cannot read app.cpp")?;
+    let mut decl = parse_cpp_export_header(&entry.1)?;
+    let Some(owner) = decl.app_type.clone() else {
+        return Ok(decl);
     };
-    let clean = strip_cpp_comments_and_strings(text);
-    for (owner, _, body) in crate::direct::type_bodies(&clean) {
-        if Some(owner) == decl.app_type.as_deref() {
-            read_methods(&clean, body, &mut decl)?;
-        }
+    let mut clean = String::new();
+    let mut offsets = Vec::new();
+    for (path, raw) in &files {
+        offsets.push((clean.len(), path.strip_prefix(&root).unwrap_or(path)));
+        clean.push_str(&strip_cpp_comments_and_strings(raw));
+        clean.push_str("\n;\n");
+    }
+    let bodies = crate::direct::type_bodies(&clean);
+    let mut current = owner.as_str();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut remaining: std::collections::BTreeMap<_, _> = decl
+        .sources
+        .iter()
+        .map(|name| (crate::codegen_cpp::cpp_ident(name), name.as_str()))
+        .collect();
+    while !current.is_empty() && seen.insert(current) {
+        let Some((_, base, body)) = bodies.iter().find(|(name, _, _)| *name == current) else {
+            break;
+        };
+        read_methods(
+            &clean,
+            body,
+            &mut remaining,
+            &mut decl.stream_sources,
+            &offsets,
+        )?;
+        current = base;
     }
     Ok(decl)
 }
 
-fn read_methods(clean: &str, body: &str, decl: &mut ExportDecl) -> Result<(), String> {
+fn sender_type(clean: &str, ty: &str) -> String {
+    let (name, args) = ty.split_once('<').unwrap_or((ty, ""));
+    for statement in clean.split(';') {
+        let Some((_, alias)) = statement.rsplit_once("using ") else {
+            continue;
+        };
+        let Some((key, value)) = alias.split_once('=') else {
+            continue;
+        };
+        if key.trim() != name {
+            continue;
+        }
+        let value = compact_type(value);
+        if !args.is_empty() {
+            if let Some((wrapper, _)) = value.split_once('<') {
+                return format!("{wrapper}<{args}");
+            }
+        }
+        return value;
+    }
+    ty.to_owned()
+}
+
+fn read_methods(
+    clean: &str,
+    body: &str,
+    remaining: &mut std::collections::BTreeMap<String, &str>,
+    streams: &mut std::collections::BTreeMap<String, crate::ir::StreamSourceIr>,
+    offsets: &[(usize, &std::path::Path)],
+) -> Result<(), String> {
     use crate::ir::{StreamMode, StreamSourceIr};
     let mut depth = 0usize;
     let mut start = 0;
-    for (i, token) in body.match_indices(['{', '}', ';']) {
+    let mut parens = 0usize;
+    for (i, token) in body.match_indices(['{', '}', ';', '(', ')']) {
+        if depth == 1 {
+            match token {
+                "(" => parens += 1,
+                ")" => parens = parens.saturating_sub(1),
+                _ => {}
+            }
+            if parens > 0 || token == ")" {
+                continue;
+            }
+        }
         let member = depth == 1 && token != "}";
         match token {
             "{" => depth += 1,
@@ -165,28 +240,43 @@ fn read_methods(clean: &str, body: &str, decl: &mut ExportDecl) -> Result<(), St
             .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
             .next()
             .unwrap();
-        let Some(name) = decl
-            .sources
-            .iter()
-            .find(|name| crate::codegen_cpp::cpp_ident(name) == method)
-        else {
+        // A declaration on the derived type hides the same name on its base.
+        let Some(name) = remaining.remove(method) else {
             continue;
         };
-        let Some((params, suffix)) = rest.rsplit_once(')') else {
+        let mut nested = 0usize;
+        let Some((end, _)) = rest.match_indices(['(', ')']).find(|(_, token)| {
+            match *token {
+                "(" => nested += 1,
+                ")" if nested == 0 => return true,
+                _ => nested -= 1,
+            }
+            false
+        }) else {
             continue;
         };
+        let (params, suffix) = rest.split_at(end);
         if prefix[..prefix.len() - method.len()]
             .trim_end()
-            .ends_with("auto")
+            .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .next()
+            == Some("auto")
             && !suffix.contains("->")
         {
             let offset = method.as_ptr() as usize - clean.as_ptr() as usize;
-            let line = 1 + clean[..offset].matches('\n').count();
-            return Err(format!("app.cpp:{line}: write the return type of `{method}` explicitly. Use `exact::Task<T>` for one answer or `exact::Task<void>` with a final `exact::Stream<T>` or `exact::EveryStream<T>` for a stream."));
+            let &(start, path) = offsets
+                .iter()
+                .rev()
+                .find(|(start, _)| *start <= offset)
+                .unwrap();
+            let path = path.display();
+            let line = 1 + clean[start..offset].matches('\n').count();
+            return Err(format!("{path}:{line}: write the return type of `{method}` explicitly. Use `exact::Task<T>` for one answer or `exact::Task<void>` with a final `exact::Stream<T>` or `exact::EveryStream<T>` for a stream."));
         }
         let args = split_top_level(params, ',');
         let Some(last) = args.last() else { continue };
-        let ty = compact_type(&strip_param_name(last));
+        let ty = compact_type(&strip_param_name(last.split('=').next().unwrap()));
+        let ty = sender_type(clean, ty.trim_start_matches("::"));
         let ty = ty.trim_start_matches("::");
         let (mode, sample) =
             if let Some(t) = strip_wrapper(ty, &["exact::EveryStream<", "EveryStream<"]) {
@@ -196,8 +286,8 @@ fn read_methods(clean: &str, body: &str, decl: &mut ExportDecl) -> Result<(), St
             } else {
                 continue;
             };
-        decl.stream_sources.insert(
-            name.clone(),
+        streams.insert(
+            name.to_owned(),
             StreamSourceIr {
                 mode,
                 is_bytes: matches!(sample.as_str(), "exact::Bytes" | "Bytes"),

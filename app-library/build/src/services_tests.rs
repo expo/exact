@@ -730,7 +730,70 @@ exact_app::export!(App: title, live);"#;
     const CHILD: &str =
         "mod outer { pub mod inner; }\nexact_app::export!(outer::inner::App: title);";
     let auto = CPP.replace("exact::Task<std::string>", "auto");
+    let namespace = CPP
+        .replace("struct Rooms", "namespace feed { struct Rooms")
+        .replace("EXACT_EXPORT", "} using feed::Rooms;\nEXACT_EXPORT");
+    let alias = CPP
+        .replace(
+            "struct Rooms",
+            "template <class T> using Out = exact::EveryStream<T>;\nstruct Rooms",
+        )
+        .replace("exact::EveryStream<double>", "Out<double>");
+    let fixed_alias = CPP
+        .replace("exact::EveryStream<double> out", "Ticks out")
+        .replace(
+            "struct Rooms",
+            "using Ticks = exact::EveryStream<double>;\nstruct Rooms",
+        );
+    let header = "#include \"feed/rooms.hpp\"\nEXACT_EXPORT(Rooms, title, ticks);";
+    let explicit = CPP.replace(
+        "exact::Task<std::string> title()",
+        "exact::Task<std::string> answer(); auto title() -> decltype(answer())",
+    );
+    let named = CPP.replace(
+        "exact::Task<std::string>",
+        "using My_auto = exact::Task<std::string>; My_auto",
+    );
+    let actor = "actor Rooms { func title(_ out: Stream<String>) async throws {} }\nlet exactApp = exactExport(Rooms.self, \"title\")";
+    let generic = SWIFT.replace(
+        "final class Rooms: Base",
+        "class Middle<T: Equatable>: Base {} final class Rooms: Middle<Int>",
+    );
+
+    let imported = "mod feed { pub struct App; } use feed::App; impl App { fn title(&self, out: Stream<String>) {} }\nexact_app::export!(feed::App: title);";
+    let sibling = "mod feed { pub struct App; } mod other { use crate::feed::App; impl App { pub fn title(&self, out: Stream<String>) {} } }\nexact_app::export!(feed::App: title);";
+    let inherited = "struct Base { exact::Task<void> ticks(exact::EveryStream<double>); }; struct Rooms: Base {};\nEXACT_EXPORT(Rooms, ticks);";
+    let hidden = "struct Base { exact::Task<void> ticks(exact::EveryStream<double>); }; struct Rooms: Base { exact::Task<double> ticks(); };\nEXACT_EXPORT(Rooms, ticks);";
+    let default_sender = CPP.replace("double> out)", "double> out = {})");
+    let outside = "struct Rooms { exact::Task<void> ticks(exact::EveryStream<double>); }; exact::Task<void> Rooms::ticks(exact::EveryStream<double> out) { co_return; }\nEXACT_EXPORT(Rooms, ticks);";
     for (target, lang, code, name, stream) in [
+        (MAC, Language::Cpp, namespace.as_str(), "ticks", Some(true)),
+        (MAC, Language::Cpp, alias.as_str(), "ticks", Some(true)),
+        (
+            MAC,
+            Language::Cpp,
+            fixed_alias.as_str(),
+            "ticks",
+            Some(true),
+        ),
+        (MAC, Language::Cpp, header, "ticks", Some(true)),
+        (MAC, Language::Cpp, inherited, "ticks", Some(true)),
+        (
+            MAC,
+            Language::Cpp,
+            default_sender.as_str(),
+            "ticks",
+            Some(true),
+        ),
+        (MAC, Language::Cpp, hidden, "ticks", Some(false)),
+        (MAC, Language::Cpp, outside, "ticks", Some(true)),
+        (MAC, Language::Cpp, explicit.as_str(), "title", Some(false)),
+        (MAC, Language::Cpp, named.as_str(), "title", Some(false)),
+        (MAC, Language::Swift, actor, "title", Some(true)),
+        (MAC, Language::Swift, generic.as_str(), "title", Some(true)),
+        (IOS, Language::Swift, IOS_APP, "title", Some(true)),
+        (MAC, Language::Rust, imported, "title", Some(true)),
+        (MAC, Language::Rust, sibling, "title", Some(true)),
         (MAC, Language::Cpp, CPP, "title", Some(false)),
         (MAC, Language::Cpp, CPP, "ticks", Some(true)),
         (MAC, Language::Cpp, auto.as_str(), "title", None),
@@ -748,6 +811,17 @@ exact_app::export!(App: title, live);"#;
         let tmp = tempfile::tempdir().unwrap();
         let app = tmp.path();
         fs::write(app.join(lang.file_name()), code).unwrap();
+        if code == header {
+            fs::create_dir(app.join("feed")).unwrap();
+            fs::write(
+                app.join("feed/rooms.hpp"),
+                CPP.split_once("EXACT_EXPORT").unwrap().0,
+            )
+            .unwrap();
+        }
+        if code == IOS_APP {
+            write_phone_base(app);
+        }
         if code.contains("mod outer") {
             fs::create_dir(app.join("outer")).unwrap();
             fs::write(app.join("outer/inner.rs"), "pub struct App; impl App { pub fn title(&self, out: exact_app::Stream<String>) {} }").unwrap();
@@ -792,4 +866,51 @@ exact_app::export!(App: title, live);"#;
         assert_eq!(generated.unwrap(), expected, "{target} {name} {code}");
         assert_eq!(linked.unwrap().streams, expected, "{target} {name} {code}");
     }
+}
+
+const IOS_APP: &str = r#"import ExactApp
+final class Rooms: Base {}
+let exactApp = exactExport(Rooms.self, "title")
+"#;
+
+fn write_phone_base(app: &std::path::Path) {
+    fs::create_dir(app.join("phone")).unwrap();
+    fs::write(app.join("phone/base.swift"), "import ExactApp\nclass Base { func title(_ out: Stream<String>) async throws { try await out.send(\"Room\") } }").unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"code":{"swift":{"ios":{"sources":["phone/base.swift"]}}}}"#,
+    )
+    .unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "checks and compiles a release Swift library for the iOS Simulator"]
+fn ios_stream_in_target_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::write(app.join("app.swift"), IOS_APP).unwrap();
+    write_phone_base(app);
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let ty = b.primitive(exact_plan::TypeKind::String);
+    b.source("title", &[], ty);
+    let plans = crate::ContractPlans::from_plan(b.finish().unwrap());
+    let pkg = crate::Package {
+        root: std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap(),
+        app,
+        work: &app.join("work"),
+        target: "aarch64-apple-ios-sim",
+        crate_type: crate::CrateType::StaticLib,
+        env: &[],
+        plans: Some(&plans),
+    };
+    pkg.check_swift(&app.join("app.swift"), true).unwrap();
+    assert!(pkg
+        .build_lang(Language::Swift, true)
+        .unwrap()
+        .library
+        .is_file());
 }

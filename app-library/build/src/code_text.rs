@@ -28,6 +28,19 @@ pub(crate) fn compiled_code(app: &Path) -> Vec<CodeText> {
     files.read_all()
 }
 
+/// C++ declarations visible through the entry file and configured sources.
+pub(crate) fn cpp_files(app: &Path, cfg: crate::code_config::CodeConfig) -> Vec<(PathBuf, String)> {
+    let mut files = Files::new(app);
+    files.includes = cfg.includes;
+    for source in cfg.sources {
+        files.add(&source, Language::Cpp);
+    }
+    files.add(&app.join("app.cpp"), Language::Cpp);
+    std::iter::from_fn(|| files.next_file())
+        .map(|(path, _, raw)| (path, raw))
+        .collect()
+}
+
 fn language_keys(language: Language) -> &'static [&'static str] {
     match language {
         Language::C | Language::Cpp => &["c", "cpp"],
@@ -148,8 +161,7 @@ impl<'a> Files<'a> {
         }
     }
 
-    fn read_all(mut self) -> Vec<CodeText> {
-        let mut out: Vec<CodeText> = Vec::new();
+    fn next_file(&mut self) -> Option<(PathBuf, Language, String)> {
         while let Some((path, language)) = self.left.pop() {
             let Ok(raw) = fs::read_to_string(&path) else {
                 continue;
@@ -157,6 +169,14 @@ impl<'a> Files<'a> {
             for file in self.included(&path, &raw, language) {
                 self.add(&file, language);
             }
+            return Some((path, language, raw));
+        }
+        None
+    }
+
+    fn read_all(mut self) -> Vec<CodeText> {
+        let mut out: Vec<CodeText> = Vec::new();
+        while let Some((_, language, raw)) = self.next_file() {
             let text = plain_text(&raw, language);
             match out.iter_mut().find(|code| code.language == language) {
                 Some(code) => {
