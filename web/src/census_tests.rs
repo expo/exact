@@ -50,8 +50,24 @@ impl RouteResults {
     }
 }
 
+/// Who says whether a client shell can have a view of its own before all of it is printed.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Draft {
+    #[default]
+    Judged,
+    /// Nobody: the whole draft is printed.
+    Whole,
+    /// Seed: every draft is dropped.
+    Refused,
+}
+
 #[derive(Default)]
 pub(crate) struct PublicationWork {
+    pub(crate) draft: Draft,
+    /// Seed: a draft in literal regions refuses the documents at these addresses.
+    pub(crate) refuse_in_draft: &'static [&'static str],
+    /// The documents that each dropped draft printed, and why it was dropped.
+    pub(crate) drafts: std::cell::RefCell<Vec<(usize, String)>>,
     pub(crate) asset_indexes: std::cell::Cell<usize>,
     pub(crate) asset_writers: std::cell::Cell<usize>,
     pub(crate) location_checks: std::cell::Cell<usize>,

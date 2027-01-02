@@ -122,6 +122,8 @@ pub(crate) struct Census {
     pub(crate) data_regions: bool,
     /// `exact dev` splits the views of a client shell as the release does (LLP 1243.001 D6).
     pub(crate) dev_split: bool,
+    /// Why the site is projected again, for the progress records.
+    pub(crate) again: Option<&'static str>,
     /// The last split of a session of `exact dev`.
     pub(crate) kept_split: Option<crate::regions::kept::Kept>,
     /// A split client shell shares the opening URL reader with its activation.

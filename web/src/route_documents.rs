@@ -8,6 +8,7 @@ use crate::output_measure::{Room, Workers};
 use exact_plan::RenderPolicy;
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 
 /// What every route of one publication reads.
@@ -43,6 +44,10 @@ pub(crate) struct Shared<'a> {
     pub(crate) control_sides: projection::styles::Sides,
     /// A check lets each document go once it knows what is wrong with it ([`drops_documents`]).
     pub(crate) drops_documents: bool,
+    /// The first run of documents with a refusal, in a draft in literal regions.
+    pub(crate) refused_run: AtomicUsize,
+    #[cfg(test)]
+    pub(crate) refuse_in_draft: &'static [&'static str],
 }
 
 /// Whether a check can let each document go before it projects the next one. The steps after the
@@ -77,6 +82,12 @@ pub(crate) type Modules = BTreeMap<String, Arc<String>>;
 /// What projecting routes publishes, merged in route order.
 #[derive(Default)]
 pub(crate) struct Out {
+    /// The draft cannot become the site, so its other documents are not printed.
+    pub(crate) dropped: bool,
+    /// The first script still has to tell whether the draft of a client shell can become the site.
+    pub(crate) judges: bool,
+    /// Which run of documents a worker projects.
+    pub(crate) run: usize,
     /// The threads that project the documents.
     pub(crate) workers: usize,
     pub(crate) files: BTreeMap<String, Vec<u8>>,
@@ -147,6 +158,33 @@ impl Out {
     }
 }
 
+/// Begins the phase that projects the documents, and names the pass. A draft is printed again in
+/// another form if none of its views gets a file of its own or if it is refused.
+pub(crate) fn begin(
+    plan: &plan::Plan<'_>,
+    census: &census::Census,
+    client_shell: bool,
+) -> contract_syntax::progress::Phase {
+    let pass = if census.unpublished {
+        "check"
+    } else if census.literal_regions || client_shell && census.data_regions {
+        "draft"
+    } else {
+        "site"
+    };
+    let again = census.again.map(|reason| ("again", reason));
+    let words: Vec<_> = [("pass", pass)].into_iter().chain(again).collect();
+    contract_syntax::progress::phase_with(census.jobs.progress, "web_views", &words, || {
+        [("nodes", plan.nodes.len()), ("regions", plan.regions.len())]
+    })
+}
+
+/// Whether the draft in literal regions has a refusal. Then the full session is published, so that
+/// no other document of the draft is needed.
+fn refuses_draft(shared: &Shared<'_>, census: &census::Census) -> bool {
+    shared.literal_regions && !census.refusals.is_empty()
+}
+
 /// Projects the documents that this build or check wants.
 pub(crate) fn project_first(
     shared: &Shared<'_>,
@@ -158,6 +196,11 @@ pub(crate) fn project_first(
 ) -> Result<(), Box<Diagnostic>> {
     let findings = census.findings.clone();
     findings.before_documents(census, plan, shared.map, shared.app)?;
+    out.judges = shared.client_shell && census.data_regions;
+    out.dropped = refuses_draft(shared, census);
+    if out.dropped {
+        return Ok(());
+    }
     let docs = findings.select(shared.routes, shared.drops_documents);
     let partial = docs.len() < shared.routes.len();
     let docs = shared.variants.representatives(docs);
@@ -255,7 +298,7 @@ pub(crate) fn project(
         if std::mem::take(&mut began) {
             findings.finished();
         }
-        if findings.ended() {
+        if findings.ended() || out.dropped || shared.refused_run.load(Relaxed) < out.run {
             break;
         }
         began = true;
@@ -599,12 +642,19 @@ pub(crate) fn project(
                 d
             });
         census.css_sheet.enabled = classes;
+        #[cfg(test)]
+        if shared.literal_regions && shared.refuse_in_draft.contains(&url.as_str()) {
+            census.refuse("seed", format!("{url} is refused"));
+        }
         let (mut page, route_proof, route_draws, own_selection, tx_doc) = match projected {
             Ok(projected) => projected,
             Err(d) => {
                 // The other documents can have mistakes of their own.
                 findings.failed(&d, doc);
                 census.fail_document(&mut failed, d);
+                if shared.literal_regions {
+                    out.drop_draft(shared);
+                }
                 continue;
             }
         };
@@ -947,6 +997,14 @@ pub(crate) fn project(
                 exact_op::memory::release();
             }
         }
+        if refuses_draft(shared, census) {
+            out.drop_draft(shared);
+        }
+        if let Some(script) = out.modules.values().next().filter(|_| out.judges) {
+            out.judges = false;
+            out.dropped = index + 1 < docs.len()
+                && !regions::data_split::can_hold_view(whole, census, script, docs);
+        }
     }
     if began {
         findings.finished();
@@ -1241,7 +1299,8 @@ pub(crate) fn project_parallel(
     let results = std::thread::scope(|scope| {
         let handles = runs
             .iter()
-            .map(|run| {
+            .enumerate()
+            .map(|(at, run)| {
                 let docs = &routes[run.clone()];
                 let (routing, checked_locations) = (&routing, &checked_locations);
                 let (facts, worker_census) = (&facts, &worker_census);
@@ -1277,7 +1336,10 @@ pub(crate) fn project_parallel(
                         without_drawing: None,
                         readers: &mut Default::default(),
                     };
-                    let mut part = Out::default();
+                    let mut part = Out {
+                        run: at,
+                        ..Out::default()
+                    };
                     let projected = project(shared, &plan, &mut census, docs, alone, &mut part);
                     (projected, part, census.into_worker_delta())
                 };
@@ -1301,6 +1363,11 @@ pub(crate) fn project_parallel(
         if let Err(d) = projected {
             census.fail_document(&mut failed, d);
         }
+        // How far the later runs came depends on the machine.
+        if shared.literal_regions && (failed.is_some() || !census.refusals.is_empty()) {
+            out.dropped = true;
+            break;
+        }
     }
     failed.map_or(Ok(()), Err)
 }
@@ -1319,6 +1386,13 @@ fn forget_scripts(
 }
 
 impl Out {
+    /// Ends this run of a refused draft and every later one. The earlier ones go on, so that the
+    /// refusal of the first refused document is told whatever the number of workers.
+    fn drop_draft(&mut self, shared: &Shared<'_>) {
+        self.dropped = true;
+        shared.refused_run.fetch_min(self.run, Relaxed);
+    }
+
     /// Notes how many workers project the documents, and reports why it is not more.
     fn works(&mut self, census: &census::Census, workers: Workers, room: Option<Room>) {
         self.workers = workers.count;

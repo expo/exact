@@ -18,9 +18,10 @@
 //! A change of login does not wait for a view: the old login's page and requests end at once. The
 //! page then draws without the view (`turn.bare`) until it arrives, and tries a failed fetch
 //! again each second (`view-late.js`).
-use super::data_library::{splice, through};
+use super::data_library::{splice, through, Activation, Use};
 use super::derive_tables::join;
 use super::kept::Kept;
+use crate::chunk_api::CONTEXT;
 use crate::control_emission::{choose, pick};
 use crate::output_measure::in_parallel;
 use crate::{census::Census, plan::Plan};
@@ -299,6 +300,25 @@ impl RouteTargets {
         direct.chain(possible.map(|(&id, _)| (id as u32, 1)))
     }
 
+    /// These targets after every route of `documents` is observed, as the projection of all of them
+    /// leaves them. `None` if a page does not open.
+    pub(super) fn complete(&self, plan: &Plan, documents: &[(String, String)]) -> Option<Self> {
+        let mut all = self.clone();
+        if all.possible.is_empty() {
+            return Some(all);
+        }
+        let fallback = plan.route_index().fallback();
+        let mut opened = BTreeSet::new();
+        for (url, _) in documents {
+            // Without a guard the address alone names the route that opens.
+            let new = opened.insert(plan.route_pattern(url).or(fallback));
+            if new || !plan.route_guards.is_empty() {
+                all.observe(plan, &plan.boot(url).ok()?);
+            }
+        }
+        Some(all)
+    }
+
     pub(super) fn target(&self, id: usize, total: usize) -> Option<String> {
         if let Some(route) = self.direct.get(&id) {
             return Some(route.clone());
@@ -350,6 +370,172 @@ struct View {
     own: BTreeSet<usize>,
 }
 
+/// The library as one function with the bindings that it declares.
+fn open(library: &str, kept: Option<&mut Kept>) -> Result<Activation, String> {
+    let body = library
+        .strip_prefix(HEAD)
+        .and_then(|rest| rest.strip_suffix('}'))
+        .ok_or("The shared library does not open as one function")?;
+    let module = format!("export default function($c){{{body}}}");
+    let mut a = Kept::read(kept, LIBRARY, &module)?;
+    for entry in a.statements.iter_mut().filter(|s| s.table.is_some()) {
+        entry.settle();
+    }
+    Ok(a)
+}
+
+/// The functions of a library that draw the view of a route, and what the page needs at once.
+struct Arms<'a> {
+    turn: usize,
+    declares: BTreeMap<&'a str, usize>,
+    references: Vec<Vec<(&'a str, &'a Use)>>,
+    /// The statements that each statement reads.
+    edges: Vec<BTreeSet<usize>>,
+    /// By the route, or the group of routes, that selects them.
+    roots: BTreeMap<String, Vec<usize>>,
+    all: BTreeSet<usize>,
+    base: BTreeSet<usize>,
+}
+
+impl<'a> Arms<'a> {
+    /// `None` if the library declares no `turn` to refuse with. `carries` says whether a route has
+    /// a module for its view.
+    fn select(
+        a: &'a Activation,
+        plan: &Plan,
+        census: &Census,
+        targets: &RouteTargets,
+        carries: impl Fn(&str) -> bool,
+    ) -> Option<Self> {
+        let turn = a
+            .statements
+            .iter()
+            .position(|s| s.hoisted && s.names == ["turn"])?;
+        if a.bound["turn"].uses.iter().any(|u| u.write)
+            || !a.statements.iter().any(|s| s.names == ["routeTop"])
+        {
+            return None;
+        }
+        let declares: BTreeMap<_, _> = a.declarations().collect();
+        let references = a.references();
+        let mut edges: Vec<BTreeSet<_>> = references
+            .iter()
+            .map(|uses| {
+                uses.iter()
+                    .filter_map(|(n, _)| declares.get(n).copied())
+                    .collect()
+            })
+            .collect();
+        for (edges, s) in edges.iter_mut().zip(&a.statements) {
+            edges.extend(s.numbered.iter().filter_map(|n| declares.get(n.as_str())));
+        }
+        // Move a function only when every call selects the same route set.
+        let mut sites = BTreeMap::<&str, Vec<String>>::new();
+        for (pair, _) in &a.dispatches {
+            if let Some(&id) = census.route_selectors.get(pair) {
+                if let Some(route) = targets.target(id, plan.routes.len()) {
+                    sites.entry(&pair.1).or_default().push(route);
+                }
+            }
+        }
+        let mut roots = BTreeMap::<String, Vec<usize>>::new();
+        for (callee, uses) in &sites {
+            let route = uses[0].as_str();
+            let members = route.strip_prefix(GROUP).unwrap_or(route);
+            let Some(&at) = declares.get(callee) else {
+                continue;
+            };
+            // Each dispatch is a distinct reference bound in the library's scope.
+            if uses.len() == a.bound[*callee].uses.len()
+                && uses.iter().all(|r| r == route)
+                && a.statements[at].hoisted
+                && at != turn
+                && (plan.facts.route_options.client_shell || members.split('+').all(&carries))
+            {
+                #[cfg(test)]
+                if census.publication_work.keep_data_views
+                    || census.publication_work.one_data_arm && roots.contains_key(route)
+                {
+                    continue;
+                }
+                roots.entry(route.to_owned()).or_default().push(at);
+            }
+        }
+        let all: BTreeSet<usize> = roots.values().flatten().copied().collect();
+        let entries: Vec<usize> = (0..a.statements.len())
+            .filter(|&i| a.statements[i].names.is_empty())
+            .collect();
+        let base = reach(&edges, &entries, |i| all.contains(&i));
+        Some(Self {
+            turn,
+            declares,
+            references,
+            edges,
+            roots,
+            all,
+            base,
+        })
+    }
+}
+
+/// The least code for which `route`, or a group of routes, gets a module for its view.
+fn least(separate: &[String], route: &str) -> usize {
+    if route.starts_with(GROUP) {
+        32 * 1024
+    } else if separate.iter().any(|r| r == route) {
+        0
+    } else {
+        ARM_BYTES
+    }
+}
+
+/// Whether a statement of the library can move into the module of a view.
+fn movable(s: &super::data_library::Statement) -> bool {
+    s.hoisted || !s.live
+}
+
+/// Whether `split` can move a view out of the library of a client shell, when `library` has all
+/// that the first document shares and the other documents are not printed yet.
+///
+/// They can only take statements out of the library (`share`). The page needs what such a statement
+/// reads at once, so a view never gains code by it, with two exceptions that this counts in:
+/// a read of the statement goes through the handle and is longer, and a function whose test reads
+/// it no longer draws a view of its own, so that its code belongs to the view around it.
+pub(super) fn can_split(
+    library: &str,
+    plan: &Plan,
+    census: &Census,
+    targets: &RouteTargets,
+) -> Result<bool, String> {
+    let a = open(library, None)?;
+    let Some(arms) = Arms::select(&a, plan, census, targets, |_| true) else {
+        return Ok(false);
+    };
+    let mut readers = vec![Vec::new(); a.statements.len()];
+    for &arm in &arms.all {
+        for i in reach(&arms.edges, &[arm], |i| arms.all.contains(&i)) {
+            readers[i].push(arm);
+        }
+    }
+    let separate = &plan.facts.route_options.separate;
+    Ok(arms.roots.iter().any(|(route, at)| {
+        // What lies behind code that the page needs at once stays with the page as well.
+        let whole = reach(&arms.edges, at, |i| arms.base.contains(&i));
+        let own = whole.iter().filter(|&&i| {
+            movable(&a.statements[i])
+                && !arms.base.contains(&i)
+                && readers[i].iter().all(|arm| whole.contains(arm))
+        });
+        let bytes = own.map(|&i| {
+            let handles = arms.references[i].iter();
+            let handles = handles.flat_map(|(name, u)| through(CONTEXT, name, u));
+            let handles: usize = handles.map(|(_, text)| text.len()).sum();
+            a.statements[i].bytes() + handles
+        });
+        bytes.sum::<usize>() >= least(separate, route)
+    }))
+}
+
 /// Moves each route's view into its module, given each routed module by route name and the
 /// conditionals the view emitted that select a route, and returns the library that remains.
 /// Nothing moves when the library declares no `turn` to refuse with, or binds a name the move
@@ -362,81 +548,24 @@ pub(super) fn split(
     census: &Census,
     mut kept: Option<&mut Kept>,
 ) -> Result<Option<String>, String> {
-    let body = library
-        .strip_prefix(HEAD)
-        .and_then(|rest| rest.strip_suffix('}'))
-        .ok_or("The shared library does not open as one function")?;
-    let module = format!("export default function($c){{{body}}}");
-    let mut a = Kept::read(kept.as_deref_mut(), LIBRARY, &module)?;
-    for entry in a.statements.iter_mut().filter(|s| s.table.is_some()) {
-        entry.settle();
-    }
-    let a = a;
-    let turn = a
-        .statements
-        .iter()
-        .position(|s| s.hoisted && s.names == ["turn"]);
-    let Some(turn) = turn.filter(|_| {
-        !a.bound["turn"].uses.iter().any(|u| u.write)
-            && a.statements.iter().any(|s| s.names == ["routeTop"])
-            && !NAMES.iter().chain([&ARMS]).any(|n| a.takes(n))
-    }) else {
+    let a = open(library, kept.as_deref_mut())?;
+    let carries = |route: &str| modules.contains_key(route);
+    let arms = Arms::select(&a, plan, census, &census.route_targets, carries);
+    let Some(arms) = arms.filter(|_| !NAMES.iter().chain([&ARMS]).any(|n| a.takes(n))) else {
         return Ok(None);
     };
-    let declares: BTreeMap<_, _> = a.declarations().collect();
-    let references = a.references();
-    let mut edges: Vec<BTreeSet<_>> = references
-        .iter()
-        .map(|uses| {
-            uses.iter()
-                .filter_map(|(n, _)| declares.get(n).copied())
-                .collect()
-        })
-        .collect();
-    for (edges, s) in edges.iter_mut().zip(&a.statements) {
-        edges.extend(s.numbered.iter().filter_map(|n| declares.get(n.as_str())));
-    }
-    // Move a function only when every call selects the same route set.
-    let mut sites = BTreeMap::<&str, Vec<String>>::new();
-    for (pair, _) in &a.dispatches {
-        if let Some(&id) = census.route_selectors.get(pair) {
-            if let Some(route) = census.route_targets.target(id, plan.routes.len()) {
-                sites.entry(&pair.1).or_default().push(route);
-            }
-        }
-    }
-    let mut roots = BTreeMap::<&str, Vec<usize>>::new();
-    for (callee, uses) in &sites {
-        let route = uses[0].as_str();
-        let members = route.strip_prefix(GROUP).unwrap_or(route);
-        let Some(&at) = declares.get(callee) else {
-            continue;
-        };
-        // Each dispatch is a distinct reference bound in the library's scope.
-        if uses.len() == a.bound[*callee].uses.len()
-            && uses.iter().all(|r| r == route)
-            && a.statements[at].hoisted
-            && at != turn
-            && (plan.facts.route_options.client_shell
-                || members.split('+').all(|name| modules.contains_key(name)))
-        {
-            #[cfg(test)]
-            if census.publication_work.keep_data_views
-                || census.publication_work.one_data_arm && roots.contains_key(route)
-            {
-                continue;
-            }
-            roots.entry(route).or_default().push(at);
-        }
-    }
-    let arms: BTreeSet<usize> = roots.values().flatten().copied().collect();
-    let entries: Vec<usize> = (0..a.statements.len())
-        .filter(|&i| a.statements[i].names.is_empty())
-        .collect();
-    let base = reach(&edges, &entries, |i| arms.contains(&i));
+    let Arms {
+        turn,
+        declares,
+        references,
+        edges,
+        roots,
+        all: arms,
+        base,
+    } = arms;
     let reached: BTreeMap<&str, BTreeSet<usize>> = roots
         .iter()
-        .map(|(route, at)| (*route, reach(&edges, at, |i| arms.contains(&i))))
+        .map(|(route, at)| (route.as_str(), reach(&edges, at, |i| arms.contains(&i))))
         .collect();
     // How many route sets reach each statement.
     let mut readers = vec![0; a.statements.len()];
@@ -453,17 +582,10 @@ pub(super) fn split(
             .iter()
             .copied()
             .filter(|i| !base.contains(i) && readers[*i] == 1)
-            .filter(|&i| a.statements[i].hoisted || !a.statements[i].live)
+            .filter(|&i| movable(&a.statements[i]))
             .collect();
         let bytes: usize = own.iter().map(|&i| a.statements[i].bytes()).sum();
-        let minimum = if route.starts_with(GROUP) {
-            32 * 1024
-        } else if separate.iter().any(|r| r == route) {
-            0
-        } else {
-            ARM_BYTES
-        };
-        if bytes < minimum {
+        if bytes < least(separate, route) {
             return Ok(None);
         }
         let mut reads = BTreeMap::new();
@@ -508,18 +630,18 @@ pub(super) fn split(
     };
     // An app with many routes waits for this at each save, and no view depends on another.
     let work: Vec<_> = roots.iter().collect();
-    let size = |(route, _): &(_, _)| reached[*route].len();
+    let size = |(route, _): &(&String, _)| reached[route.as_str()].len();
     let results = in_parallel(&work, &census.jobs, size, |(route, at)| view(route, at));
     for ((route, at), result) in work.into_iter().zip(results) {
         let Some(View { text, reads, own }) = result? else {
             continue;
         };
-        views.insert((*route).into(), text);
+        views.insert(route.clone(), text);
         for (name, written) in reads {
             *context.entry(name).or_insert(false) |= written;
         }
         moved.extend(own);
-        stubs.extend(at.iter().map(|&i| (i, *route)));
+        stubs.extend(at.iter().map(|&i| (i, route.as_str())));
     }
     if stubs.is_empty() {
         return Ok(None);

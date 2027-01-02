@@ -49,8 +49,21 @@ pub fn phase_for<const N: usize>(
     name: &'static str,
     counts: impl FnOnce() -> [(&'static str, usize); N],
 ) -> Phase {
+    phase_with(requested, name, &[], counts)
+}
+
+/// [`phase_for`] with words that tell this run of the phase from others. They need no escape.
+pub fn phase_with<const N: usize>(
+    requested: bool,
+    name: &'static str,
+    words: &[(&str, &str)],
+    counts: impl FnOnce() -> [(&'static str, usize); N],
+) -> Phase {
     Phase((requested || asked()).then(|| {
-        record("phase", name, &counts(), "");
+        let words = words
+            .iter()
+            .map(|(key, word)| format!(",\"{key}\":\"{word}\""));
+        record("phase", name, &counts(), &words.collect::<String>());
         (name, Instant::now())
     }))
 }

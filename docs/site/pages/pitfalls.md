@@ -781,6 +781,23 @@ grep '"web_views"' progress.txt
 
 The first pair of `web_views` lines measures the release projection. If it passes, the check also tries the development build. Compare `views` and `ms` on the ending lines. For memory, compare `rss_mib` at entry and exit. If `peak_rss_mib` is already high at entry, look earlier in the log for the first phase that reached that peak.
 
+The line that starts `web_views` names the pass:
+
+```sh
+grep '"phase":"web_views"' progress.txt
+```
+
+```text
+EXACT_FRAMING_PROGRESS {"provisional":true,"phase":"web_views","nodes":1261,"regions":265,"pass":"draft","rss_mib":92}
+EXACT_FRAMING_PROGRESS {"provisional":true,"phase":"web_views","nodes":1261,"regions":265,"pass":"site","again":"no_separate_view","rss_mib":95}
+```
+
+- `check` looks for errors in a plan that still has the branches your arguments leave out. None of its pages is published.
+- `draft` prints pages whose views load from files of their own. If that works, the draft is the site and no other pass follows.
+- `site` prints the pages as they are published.
+
+`again` says why the pages are printed a second time. With `no_separate_view`, no view of the client shell is large enough for a file of its own. The draft usually stops after its first page then, and the ending line has `"views":1`. With `refused`, a page cannot be printed in that form. The draft stops at that page, and the `web.region-fallback` warning gives the reason.
+
 On a large site `web_views` can take minutes. A `running` line tells how many pages are finished after each tenth of them, and more often when pages are slow:
 
 ```text

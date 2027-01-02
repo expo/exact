@@ -984,6 +984,61 @@ fn web_progress(source: &str, args: &[&str]) -> (serde_json::Value, Vec<serde_js
     (serde_json::from_slice(&output.stdout).unwrap(), rows)
 }
 
+/// No view of this shell is large enough for a file of its own. The draft ends after one page.
+#[test]
+fn a_second_projection_says_why() {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "test.shell", "name": "Shell"},
+        "web_routes": {"client_shell": true},
+        "web_entries": (1..8).map(|i| format!("/page{i}/a")).collect::<Vec<_>>(),
+    });
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let mut source = String::from("routes nav:\n  home \"/\" render=client\n");
+    for i in 1..8 {
+        source.push_str(&format!("  page{i} \"/page{i}/:id\" render=client\n"));
+    }
+    source.push_str(
+        r#"component App:
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      button "Open" press=visit("/page1/a")
+"#,
+    );
+    for i in 1..8 {
+        source.push_str(&format!(
+            "      if top(nav).name == \"page{i}\":\n        text \"Page {i}\"\n"
+        ));
+    }
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app.path())
+        .args(["dev", "web", "--once", "--no-interactive"])
+        .env("EXACT_FRAMING_CENSUS", "progress")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let rows = String::from_utf8(output.stderr).unwrap();
+    let rows = (rows.lines())
+        .filter_map(|line| line.strip_prefix("EXACT_FRAMING_PROGRESS "))
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap());
+    let views: Vec<_> = rows
+        .filter(|row| row["phase"] == "web_views" || row["ended"] == "web_views")
+        .map(|row| serde_json::json!([row["pass"], row["again"], row["views"]]))
+        .collect();
+    assert_eq!(
+        serde_json::json!(views),
+        serde_json::json!([
+            ["draft", null, null],
+            [null, null, 1],
+            ["site", "no_separate_view", null],
+            [null, null, 8],
+        ])
+    );
+}
+
 /// Whether a finding comes before the second check.
 fn tells_first(rows: &[serde_json::Value]) -> bool {
     let finding = rows.iter().position(|row| row["finding"].is_string());

@@ -19,6 +19,8 @@ const STACK_ROUTES: &str = "web/tests/route-loading/stack-routes";
 mod client_shell;
 #[path = "data_split_tests/derive_table_tests.rs"]
 mod derive_tables;
+#[path = "data_split_tests/draft_tests.rs"]
+mod draft;
 #[path = "data_split_tests/drawn_routes_tests.rs"]
 mod drawn_routes;
 #[path = "data_split_tests/fixture_tests.rs"]

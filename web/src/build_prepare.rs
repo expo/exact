@@ -426,6 +426,11 @@ fn prepare_plan(
         } else {
             "The navigation bindings emitted no cold activation".into()
         };
+        #[cfg(test)]
+        {
+            let printed = (census.findings.projected(), reason.clone());
+            census.publication_work.drafts.borrow_mut().push(printed);
+        }
         let entries = reset_for_retry(census, unsplit_shell, cold_entries);
         drop(result);
         result = prepare(census, entries, begin());
@@ -486,6 +491,10 @@ fn reset_for_retry(
     cold_entries: ColdEntries,
 ) -> ColdEntries {
     let previous = std::mem::take(census);
+    census.again = Some(match unsplit_shell {
+        true => "no_separate_view",
+        false => "refused",
+    });
     census.title = previous.title;
     census.lang = previous.lang;
     census.edit_scheme = previous.edit_scheme;

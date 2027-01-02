@@ -239,7 +239,7 @@ impl Server {
             layout_defaults, editable_button_layout, input, shared_buttons, view_functions,
             view_outlet, emitted_component_defs, preemitted_arms, member_tables,
             region_view_code, row_markup, row_tables, covered, events_multiple, list_windows,
-            activation_cache, regions, weight_waived, map_in_head, dev_split, kept_split,
+            activation_cache, regions, weight_waived, map_in_head, dev_split, again, kept_split,
             shell_codec, cooperative_boot, cold_documents, shared_log, own_scripts,
             route_targets, route_selectors, region_template, defer_art, defer_route_links,
             boots, defer_cover, markup_only, request_placement, answered, pattern_cover,

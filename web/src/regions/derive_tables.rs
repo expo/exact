@@ -12,7 +12,7 @@ use std::ops::Range;
 
 /// The entries by number, as a derive of a factory can read them.
 const ENTRIES: &str = "$D";
-const FACTORY: &str = "$df";
+pub(super) const FACTORY: &str = "$df";
 /// What a library holds only while its entries stand apart.
 pub(super) const APART: &str = "var [d";
 

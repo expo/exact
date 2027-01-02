@@ -797,6 +797,45 @@ fn select_parts<'a>(
     Ok(super::data_library::splice(source, 0..source.len(), &points, &cuts).into())
 }
 
+/// Whether `split` can still give a client shell a view of its own, judged by the script of the
+/// first document, before the others are printed. A yes can turn out wrong at the end, a no cannot.
+pub(crate) fn can_hold_view(
+    plan: &Plan,
+    census: &Census,
+    script: &Arc<String>,
+    documents: &[(String, String)],
+) -> bool {
+    #[cfg(test)]
+    match census.publication_work.draft {
+        crate::census_tests::Draft::Judged => {}
+        crate::census_tests::Draft::Whole => return true,
+        crate::census_tests::Draft::Refused => return false,
+    }
+    // Early media events can replace this script at the end (`route_documents::project_again`).
+    if plan.facts.media.enabled() {
+        return true;
+    }
+    let judge = || -> Result<Option<bool>, String> {
+        let body = activation_body(&[], 0..0, Some(script), "the first document")?;
+        let modules = BTreeMap::from([(START, route_module(body, census))]);
+        let shared = super::data_library::share(&modules, &RUNTIME_NAMES, true, None)?;
+        let Some((library, _)) = shared else {
+            return Ok(Some(false));
+        };
+        // With more scripts the entries of these tables could still move.
+        let tables = modules[START].contains(super::derive_tables::FACTORY);
+        if tables && !library.contains(super::derive_tables::APART) {
+            return Ok(None);
+        }
+        let Some(targets) = census.route_targets.complete(plan, documents) else {
+            return Ok(None);
+        };
+        super::data_arms::can_split(&library, plan, census, &targets).map(Some)
+    };
+    // The projection and the split report what is wrong with a page or a script.
+    judge().ok().flatten().unwrap_or(true)
+}
+
 /// Splits every document whose activation was emitted in module form. A route whose
 /// documents emitted different activations keeps them inline, bound to their own script.
 pub(crate) fn split(

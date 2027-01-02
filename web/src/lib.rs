@@ -1028,6 +1028,9 @@ fn prepare_inner(
         baked_stack,
         control_sides,
         drops_documents,
+        refused_run: usize::MAX.into(),
+        #[cfg(test)]
+        refuse_in_draft: census.publication_work.refuse_in_draft,
     };
     if page_data::enabled(&plan, &shared) {
         census.own_resources();
@@ -1044,9 +1047,7 @@ fn prepare_inner(
         ]
     });
     let progress = census.jobs.progress;
-    let views = phase_for(progress, "web_views", || {
-        [("nodes", plan.nodes.len()), ("regions", plan.regions.len())]
-    });
+    let views = route_documents::begin(&plan, census, client_shell);
     let alone = route_documents::Alone {
         snapshot: snapshot.as_ref(),
         without_drawing: without_drawing.as_ref(),
@@ -1055,11 +1056,11 @@ fn prepare_inner(
     let workers = route_documents::workers(&plan, census, &shared, &alone);
     let projected =
         route_documents::project_first(&shared, &plan, census, workers, alone, &mut out);
-    if let Err(error) = projected {
-        let projected = ("views", census.findings.projected());
+    if projected.is_err() || out.dropped {
+        let views_made = ("views", census.findings.projected());
         let [workers, made, took, wait, held] = census.work(out.workers);
-        views.end(|| [projected, workers, made, took, wait, held]);
-        return Err(error);
+        views.end(|| [views_made, workers, made, took, wait, held]);
+        return projected.map(|()| Prepared::default());
     }
     OpenStage::Assemble.report(options, census)?;
     route_documents::project_early(
