@@ -468,10 +468,13 @@ public final class DeliveryHost: @unchecked Sendable {
   }
 
   /// Opens the bundled host for this launch, or logs why it did not open and returns nil so
-  /// the app runs its embedded plan (LLP 1172.014 E5).
+  /// the app runs its embedded plan (LLP 1172.014 E5). A crash from here on counts against the
+  /// release that runs.
   public static func launchBundled() -> DeliveryHost? {
     do {
-      return try loadBundled()
+      let host = try loadBundled()
+      exact_delivery_catch_crashes(host.marker)
+      return host
     } catch {
       NSLog("ExactDelivery: running the embedded release: %@", error.localizedDescription)
       return nil

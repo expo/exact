@@ -154,8 +154,10 @@ impl Listener {
         let Some(owner) = &self.owner else {
             return forms::contact(widget, event);
         };
-        let root = widget.root()?;
-        let shown = owner.upgrade().filter(|w| w.is_ancestor(&root));
+        let held = owner.upgrade();
+        // The press can have removed the box.
+        let root = widget.root().or_else(|| held.as_ref()?.root())?;
+        let shown = held.filter(|w| w.is_ancestor(&root));
         let shown = shown.or_else(|| {
             let found = native::named(root.upcast_ref(), self.target)?;
             owner.set(Some(&found));
@@ -183,7 +185,12 @@ impl Listener {
         let second = event
             .downcast_ref::<gdk::TouchEvent>()
             .is_some_and(|touch| !touch.is_emulating_pointer());
-        let hit = gesture::hit(widget, event)
+        // A disabled box is here only for the element around it.
+        let flags = match widget.is_sensitive() {
+            true => gtk4::PickFlags::DEFAULT,
+            false => gtk4::PickFlags::INSENSITIVE,
+        };
+        let hit = gesture::pick(widget, event, flags)
             .filter(|hit| hit == widget || hit.is_ancestor(widget))
             .filter(|hit| {
                 !inside(widget, hit).any(|w| w.is::<gtk4::Scrollbar>() || hears(&w, PRESSES))
@@ -398,15 +405,30 @@ pub(super) fn attach(
         Over::Fixed => Some(glib::WeakRef::new()),
         Over::Dialog(content) => Some(content.downgrade()),
     };
-    let listener = Rc::new(Listener {
+    let fixed = matches!(over, Over::Fixed);
+    let listener = Listener {
         target,
         owner,
         hears,
         tx,
         held: RefCell::default(),
         trail,
-        fixed: matches!(over, Over::Fixed),
-    });
+        fixed,
+    };
+    if fixed {
+        // It holds its own press, which goes on when the widget goes.
+        let blocked = Rc::new(Listener {
+            owner: Some(glib::WeakRef::new()),
+            tx: listener.tx.clone(),
+            trail: listener.trail.clone(),
+            held: RefCell::default(),
+            ..listener
+        });
+        // SAFETY: `BLOCKED` holds this type, written and read only on this GTK thread.
+        unsafe { widget.set_data(BLOCKED, blocked) }
+        hear_blocked(widget, queue);
+    }
+    let listener = Rc::new(listener);
     if hears.moves {
         hover(widget, listener.clone(), queue.clone());
     }
@@ -415,43 +437,59 @@ pub(super) fn attach(
     }
     let gesture = GestureDrag::new();
     gesture.set_name(Some(PRESSES));
-    gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    // GTK tells a gesture nothing when its widget goes away during the press.
     let to = listener.clone();
+    let unmap = widget.connect_unmap(move |_| to.end(ContactEdge::Cancel));
+    let to = listener.clone();
+    let begin = move |widget: &Widget, event: &gdk::Event| to.press(widget, event);
+    follow_presses(widget, gesture, begin, move |widget| {
+        Some((widget.clone(), listener.clone()))
+    });
+    Some(unmap)
+}
+
+/// Follow each press that `begin` takes. `holds` gives the box that the press is on and its listener.
+fn follow_presses(
+    widget: &Widget,
+    gesture: GestureDrag,
+    begin: impl Fn(&Widget, &gdk::Event) -> bool + 'static,
+    holds: impl Fn(&Widget) -> Option<(Widget, Rc<Listener>)> + Clone + 'static,
+) {
+    gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let held = holds.clone();
+    let held = move |gesture: &GestureDrag| held(&gesture.widget()?);
+    let of = held.clone();
     gesture.connect_drag_begin(move |gesture, _, _| {
         // It begins again once a second finger is gone.
-        if to.held.borrow().is_some() {
+        if of(gesture).is_some_and(|(_, to)| to.held.borrow().is_some()) {
             return;
         }
         let (widget, event) = (gesture.widget(), gesture.current_event());
         if !widget
             .zip(event)
-            .is_some_and(|(widget, event)| to.press(&widget, &event))
+            .is_some_and(|(widget, event)| begin(&widget, &event))
         {
             gesture.set_state(Denied);
         }
     });
-    // GTK tells a gesture nothing when its widget goes away during the press.
-    let to = listener.clone();
-    let unmap = widget.connect_unmap(move |_| to.end(ContactEdge::Cancel));
-    let to = listener.clone();
-    gesture.connect_cancel(move |_, sequence| {
-        if to.held_by(sequence) {
+    let of = held.clone();
+    gesture.connect_cancel(move |gesture, sequence| {
+        if let Some((_, to)) = of(gesture).filter(|(_, to)| to.held_by(sequence)) {
             to.end(ContactEdge::Cancel);
         }
     });
-    let to = listener.clone();
     gesture.connect_end(move |gesture, sequence| {
         // A second finger ends the gesture too, and the first goes on.
-        if !to.held_by(sequence) {
+        let Some((widget, to)) = held(gesture).filter(|(_, to)| to.held_by(sequence)) else {
             return;
-        }
+        };
         // Text or a control that claims the press ends the other gestures on it, and from GTK 4.22
         // also those around it. As in a browser, the element hears the rest of that press.
-        let selects = gesture.widget().is_some_and(|widget| {
+        let selects = {
             let held = to.held.borrow();
             held.as_ref()
                 .is_some_and(|hold| hold.selecting(&widget).is_some())
-        });
+        };
         if !selects {
             to.end(ContactEdge::Cancel);
         }
@@ -464,7 +502,8 @@ pub(super) fn attach(
     let gesture = gesture.downgrade();
     events.connect_event(move |events, event| {
         use gdk::EventType::*;
-        if let Some((widget, gesture)) = events.widget().zip(gesture.upgrade()) {
+        let held = events.widget().and_then(|widget| holds(&widget));
+        if let Some(((widget, listener), gesture)) = held.zip(gesture.upgrade()) {
             match event.event_type() {
                 MotionNotify | TouchUpdate => listener.follow(&widget, &gesture, event),
                 ButtonRelease | TouchEnd => listener.release(&widget, &gesture, event),
@@ -476,7 +515,65 @@ pub(super) fn attach(
         glib::Propagation::Proceed
     });
     widget.add_controller(events);
-    Some(unmap)
+}
+
+/// The listener of the element that a fixed box is written in, for a press on the box while it is
+/// disabled.
+const BLOCKED: &str = "exact-blocked";
+
+/// The disabled fixed box under a press, and its listener.
+fn blocked(root: &Widget, event: &gdk::Event) -> Option<(Widget, Rc<Listener>)> {
+    let hit = gesture::pick(root, event, gtk4::PickFlags::INSENSITIVE)?;
+    let mut boxes = std::iter::successors(Some(hit), WidgetExt::parent);
+    let listener = |widget: &Widget| {
+        // SAFETY: As in `attach`. The value is copied before GTK can drop it.
+        unsafe { Some(widget.data::<Rc<Listener>>(BLOCKED)?.as_ref().clone()) }
+    };
+    let (widget, listener) = boxes.find_map(|w| Some((w.clone(), listener(&w)?)))?;
+    // Behind a modal dialog the page around the box is off too, and nothing there hears a press.
+    let alone = !widget.is_sensitive() && widget.parent().is_some_and(|p| p.is_sensitive());
+    alone.then_some((widget, listener))
+}
+
+/// Follow the presses on the disabled fixed boxes of the window. GTK ends a press at a disabled
+/// widget, and only what holds that widget hears it before.
+fn hear_blocked(widget: &Widget, queue: &Rc<native::crossing::Queue>) {
+    let attach = |root: &Widget| {
+        let held = Rc::new(RefCell::<Option<(Widget, Rc<Listener>)>>::default());
+        let begun = held.clone();
+        let begin = move |root: &Widget, event: &gdk::Event| {
+            let found = blocked(root, event).filter(|(widget, to)| to.press(widget, event));
+            let takes = found.is_some();
+            begun.replace(found);
+            takes
+        };
+        let held = move |_: &Widget| held.borrow().clone();
+        follow_presses(root, GestureDrag::new(), begin, held);
+    };
+    once(widget, queue, |queue| &queue.blocked, attach);
+}
+
+/// Attach to the window of `widget` once it has one, unless `flag` says that this was done.
+fn once(
+    widget: &Widget,
+    queue: &Rc<native::crossing::Queue>,
+    flag: fn(&native::crossing::Queue) -> &Cell<bool>,
+    attach: impl Fn(&Widget) + 'static,
+) {
+    if flag(queue).get() {
+        return;
+    }
+    let queue = queue.clone();
+    let attach = move |widget: &Widget| {
+        if let Some(root) = widget.root().filter(|_| !flag(&queue).replace(true)) {
+            attach(root.upcast_ref());
+        }
+    };
+    if widget.is_mapped() {
+        attach(widget);
+    } else {
+        widget.connect_map(attach);
+    }
 }
 
 /// Follow a pointer with no button down. Only the innermost element tells of a move, which goes on
@@ -554,14 +651,11 @@ pub(super) fn hear_early(
     queue: &Rc<native::crossing::Queue>,
     tx: &Sender<Action>,
 ) {
-    if queue.early.get() {
-        return;
-    }
-    let (queue, tx) = (queue.clone(), tx.clone());
-    let attach = move |widget: &Widget| {
-        let Some(root) = widget.root().filter(|_| !queue.early.replace(true)) else {
-            return;
-        };
+    // The newest controller of a window hears an event first, and the engine needs the early press
+    // before any other.
+    hear_blocked(widget, queue);
+    let tx = tx.clone();
+    let attach = move |root: &Widget| {
         let events = gtk4::EventControllerLegacy::new();
         events.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let pressed = Rc::new(RefCell::<Option<Pressed>>::default());
@@ -599,11 +693,7 @@ pub(super) fn hear_early(
         });
         root.add_controller(events);
     };
-    if widget.is_mapped() {
-        attach(widget);
-    } else {
-        widget.connect_map(attach);
-    }
+    once(widget, queue, |queue| &queue.early, attach);
 }
 
 /// A press that the engine heard early.

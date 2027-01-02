@@ -1114,3 +1114,158 @@ fn a_translated_layer_matches_the_box_laid_out_there() {
     assert_ne!(placed[5 * 64 + 5], placed[27 * 64 + 32]);
     assert!(draw(0, 0, true) == placed);
 }
+
+#[cfg(feature = "poses")]
+#[test]
+fn resting_translation_uses_only_the_current_display() {
+    let source = r#"component App:
+  state x = 0.25
+  action moveIt:
+    x = 17.75
+  view:
+    column:
+      button "Move" press=moveIt testId="go"
+      view width=32 height=20 translate=`${x}px 25%` testId="moving" background-color="blue"
+      view width=16 height=20 translate="1px 2px" scale=2 transform-origin="0 0" testId="pivot"
+      view width=16 height=20 transform="translateX(4px) scale(2)" testId="list"
+      view width=16 height=20 scale=(x < 1 ? 2 : 1) testId="shrink"
+"#;
+    let mut host: Host =
+        Host::boot(contract::compile(source).unwrap(), "/", (), (), (240, 150)).unwrap();
+    let moving = host.find("moving").unwrap();
+    let [pivot, scaled] = ["pivot", "list"].map(|key| host.find(key).unwrap());
+    let pose = |host: &Host, id| host.pose(id).unwrap().matrix();
+    let mounted = |host: &Host, id| {
+        let n = host.snapshot.item(id).unwrap().node;
+        let size = [n.width, n.height];
+        let (_, paint) = host.engine.painted_motion(id, size).unwrap();
+        exact_core_engine::resting_pose(&paint.unwrap(), size).unwrap()
+    };
+    let first = mounted(&host, moving);
+    assert_eq!(first, [1., 0., 0., 1., 0.25, 5.]);
+    assert_eq!(pose(&host, moving), first);
+    assert_eq!(pose(&host, scaled), mounted(&host, scaled));
+    let saved = host.companion.clone();
+    assert!(host.staged_transform(moving).is_some());
+    assert!(host.staged_transform(pivot).is_none());
+    assert_eq!(pose(&host, pivot), mounted(&host, pivot));
+    // An unreduced list and a rotation both require the full style.
+    for list in [true, false] {
+        let m = std::sync::Arc::make_mut(host.companion.nodes.get_mut(&moving).unwrap());
+        let style = m.motion.as_mut().unwrap();
+        style.translate[0] = 8.;
+        if list {
+            style.list = Some("translateX(4px)".into());
+        } else {
+            style.degrees = 20.;
+        }
+        assert_eq!(pose(&host, moving), first);
+        host.companion = saved.clone();
+    }
+    host.companion.nodes.remove(&moving);
+    assert_eq!(pose(&host, moving), first);
+    host.companion = saved.clone();
+    host.companion.revision = 0;
+    assert!(host.staged_transform(moving).is_none());
+    assert_eq!(pose(&host, moving), first);
+    host.companion = saved.clone();
+    let shrink = host.find("shrink").unwrap();
+    assert_eq!(pose(&host, shrink), mounted(&host, shrink));
+    host.press(host.find("go").unwrap()).unwrap();
+    assert!(host.pose(shrink).is_none());
+    let pending = mounted(&host, moving);
+    assert_eq!(pending[4], 17.75);
+    assert_eq!(host.companion.revision, saved.revision);
+    assert_eq!(pose(&host, moving), pending);
+    host.frame().unwrap();
+    assert!(host.pose(shrink).is_none());
+    assert_ne!(host.companion.revision, saved.revision);
+    assert!(host.staged_transform(moving).is_some());
+    host.frame().unwrap();
+    assert!(host.staged_transform(moving).is_none());
+    let second = mounted(&host, moving);
+    assert_eq!(second[4], 17.75);
+    assert_eq!(pose(&host, moving), second);
+    host.companion = saved;
+    assert_eq!(pose(&host, moving), second);
+}
+
+#[cfg(feature = "poses")]
+#[test]
+fn resting_offsets_follow_the_viewport_during_and_after_a_resize() {
+    let source = r#"component App:
+  view:
+    column width=100 height=60:
+      view width=32 height=20 translate="min(10vw, 100px)" testId="box"
+"#;
+    let mut host: Host = Host::boot_product(
+        contract::compile(source).unwrap(),
+        "/",
+        (),
+        (),
+        (240, 150),
+        exact_linux_api::desktop_links(),
+    )
+    .unwrap();
+    let id = host.find("box").unwrap();
+    let check = |host: &Host| {
+        assert!(host.staged_transform(id).is_none());
+        let (_, paint) = host.engine.painted_motion(id, [32., 20.]).unwrap();
+        let pose = host.pose(id).unwrap().matrix();
+        assert_eq!(
+            Some(pose),
+            exact_core_engine::resting_pose(&paint.unwrap(), [32., 20.])
+        );
+        pose[4]
+    };
+    assert_eq!(check(&host), 24.);
+    host.resize((400, 150)).unwrap();
+    check(&host);
+    host.frame().unwrap();
+    assert_eq!(check(&host), 40.);
+    host.frame().unwrap();
+    assert_eq!(check(&host), 40.);
+}
+
+#[cfg(feature = "poses")]
+#[test]
+fn a_removed_layer_stops_moving_before_its_old_frame_is_presented() {
+    let source = r#"component App:
+  state kept = true
+  action toggle:
+    kept = !kept
+  view:
+    column:
+      button "Toggle" press=toggle testId="go"
+      if kept:
+        view width=32 height=20 scale=2 testId="box"
+"#;
+    let mut host: Host =
+        Host::boot(contract::compile(source).unwrap(), "/", (), (), (240, 150)).unwrap();
+    let id = host.find("box").unwrap();
+    let generation = host.live_generation(id).unwrap();
+    let go = host.find("go").unwrap();
+    assert_eq!(
+        host.pose(id).unwrap().matrix(),
+        [2., 0., 0., 2., -16., -10.]
+    );
+    host.press(go).unwrap();
+    assert!(host.live_generation(id).is_none());
+    assert!(host.pose(id).is_none());
+    host.frame().unwrap();
+    host.frame().unwrap();
+    host.press(go).unwrap();
+    let next = host.find("box").unwrap();
+    assert_ne!((id, Some(generation)), (next, host.live_generation(next)));
+    assert!(host.staged_transform(next).is_some());
+    let revision = host.unshown.unwrap();
+    assert_eq!(
+        host.engine.refuse(host.acknowledgement(revision)),
+        Verdict::Accepted
+    );
+    assert!(host.staged_transform(next).is_none());
+    assert_eq!(
+        host.pose(next).unwrap().matrix(),
+        [2., 0., 0., 2., -16., -10.]
+    );
+}

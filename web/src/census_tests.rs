@@ -101,6 +101,8 @@ pub(crate) struct PublicationWork {
     /// Steps from an arm to the one around it.
     pub(crate) arm_visits: std::cell::Cell<usize>,
     pub(crate) reach_walks: std::cell::Cell<usize>,
+    /// Nodes and regions visited to find what a kept row reads.
+    pub(crate) row_visits: std::cell::Cell<usize>,
     pub(crate) argument_tables: std::cell::Cell<usize>,
     pub(crate) arm_emissions: std::cell::Cell<usize>,
     pub(crate) row_label_scans: std::cell::Cell<usize>,
