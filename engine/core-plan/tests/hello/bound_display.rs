@@ -1,4 +1,4 @@
-use super::{admit, compile, Plan};
+use super::{admit, compile, layout, Plan};
 
 #[test]
 fn bound_block_display_requires_a_supported_layout_in_every_branch() {
@@ -667,6 +667,31 @@ fn only_a_plain_button_with_one_caption_can_choose_block() {
             Some(&1),
             "{button}: {missing:?}"
         );
+    }
+}
+
+#[test]
+fn a_bound_block_button_has_the_box_of_a_fixed_one() {
+    for button in [
+        r#"button "Save" height=60 display=D"#,
+        r#"link "Save" height=60 display=D"#,
+        r#"button height=60 display=D:
+        text:
+          text "Save"
+          if hidden:
+            text "Now""#,
+    ] {
+        for parent in ["flex", "block"] {
+            let page = |display| {
+                let button = button.replace('D', display);
+                compile(&format!("component App:\n  state hidden = false\n  view:\n    view display=\"{parent}\" width=200:\n      {button}\n"))
+            };
+            let bound = page(r#"(hidden ? "none" : "block")"#);
+            let missing = admit(&bound).unwrap().missing;
+            assert!(missing.is_empty(), "{button}: {missing:?}");
+            let fixed = page(r#""block""#);
+            assert_eq!(layout(&bound), layout(&fixed), "{parent}: {button}");
+        }
     }
 }
 
