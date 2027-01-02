@@ -328,7 +328,7 @@ pub(crate) fn is_ident(arg: &str) -> bool {
 
 mod providers;
 use providers::{detect_for_target, provider_package};
-pub use providers::{provider_conflict, provider_root, provider_roots_for};
+pub use providers::{provider_conflict, provider_root, provider_roots_for, supplies_missing};
 
 /// Each static archive has one entry. The matching host and compiler walk the
 /// libraries in manifest order. A standalone dynamic library keeps the SDK name.

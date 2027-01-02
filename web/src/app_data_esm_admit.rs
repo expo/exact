@@ -515,7 +515,11 @@ pub(super) fn check_imports(
         let at = (name, source, span.start as usize..span.end as usize);
         if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
             let hosts = exact_js_ts_build::package_hosts(root, specifier);
-            if client || hosts.1.is_some() {
+            // A compiled entry is the web implementation that the declaration misses.
+            let lacks = hosts.1.as_ref().is_some_and(|why| {
+                !exact_library_build::supplies_missing(root, "web", specifier, why)
+            });
+            if client || lacks {
                 let bundling = client.then_some("dataActor");
                 return Err(Refused::package_import(bundling, specifier, hosts, at));
             }

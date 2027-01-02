@@ -1,7 +1,8 @@
 //! The stage of a development session stays between builds, so a build writes only what changed.
 use super::{
-    fs, scan_module, BTreeMap, BTreeSet, BuildError, CachedModule, Digest, ModuleRefs, Path,
-    PathBuf, Sha256, Snapshot, SourceType, StageCache, Stager, MAX_STAGE_CACHE_ENTRIES,
+    fs, scan_module, Allocator, BTreeMap, BTreeSet, BuildError, CachedModule, Cow, Digest,
+    ModuleRefs, Path, PathBuf, Sha256, Snapshot, SourceType, StageCache, Stager,
+    MAX_STAGE_CACHE_ENTRIES,
 };
 use exact_filesystem::Stamp;
 use std::time::SystemTime;
@@ -69,7 +70,7 @@ impl Stager<'_> {
             let mut text = String::from_utf8(bytes)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             // Saved source map offsets refer to the text after imports are bound.
-            normalized = super::bind_imports(&mut text);
+            normalized = bind_imports(&mut text);
             let refs = if let Some(refs) = previous
                 .filter(|m| m.raw == raw)
                 .and_then(|m| m.refs.as_ref())
@@ -189,6 +190,21 @@ pub(super) fn remove_others(
 }
 
 /// Where names differ only for a reader, a write of `word.ts` keeps the entry `Word.ts`.
+
+pub(crate) fn strip_map_directives(text: &str, ty: SourceType) -> Result<String, BuildError> {
+    let mut text = text.to_owned();
+    scan_module(&Allocator::default(), &mut text, ty)?;
+    Ok(text)
+}
+
+pub(super) fn bind_imports(text: &mut String) -> bool {
+    if let Cow::Owned(bound) = crate::direct::module_imports(text) {
+        *text = bound;
+        return true;
+    }
+    false
+}
+
 #[test]
 fn a_stage_with_another_spelling_of_a_name_is_refused() {
     let stage = tempfile::tempdir().unwrap();

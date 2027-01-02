@@ -33,8 +33,9 @@ impl Loader<'_, '_> {
                 };
                 let (why, hosts) = metadata.as_ref()?.lacks_web()?;
                 let imported = self.units[index].file.modules.iter().any(|m| m.imported);
-                let only_here =
-                    !compiled.contains(name) && !self.sources.linked_locals.contains(name);
+                let only_here = !compiled.contains(name)
+                    && !self.sources.linked_locals.contains(name)
+                    && !exact_library_build::supplies_missing(self.app_root, "web", name, why);
                 (imported && only_here).then(|| (index, name.clone(), why.to_owned(), hosts))
             })
             .collect();

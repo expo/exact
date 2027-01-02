@@ -19,6 +19,7 @@ use std::path::{Component, Path, PathBuf};
 
 mod kept;
 mod links;
+pub(super) use kept::strip_map_directives;
 
 const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
 
@@ -524,7 +525,7 @@ impl Stager<'_> {
             self.cached_file(rel, canonical, &dest, ty)?
         } else if let Some(ty) = ty {
             let mut text = fs::read_to_string(&canonical)?;
-            bind_imports(&mut text);
+            kept::bind_imports(&mut text);
             self.arena.reset();
             let refs = scan_module(&self.arena, &mut text, ty)?;
             refs.prepare_declarations(rel, &mut text);
@@ -1372,20 +1373,6 @@ impl<'a> Visit<'a> for ModuleRefs {
         }
         walk::walk_call_expression(self, it);
     }
-}
-
-pub(super) fn strip_map_directives(text: &str, ty: SourceType) -> Result<String, BuildError> {
-    let mut text = text.to_owned();
-    scan_module(&Allocator::default(), &mut text, ty)?;
-    Ok(text)
-}
-
-fn bind_imports(text: &mut String) -> bool {
-    if let Cow::Owned(bound) = crate::direct::module_imports(text) {
-        *text = bound;
-        return true;
-    }
-    false
 }
 
 fn scan_module(

@@ -100,6 +100,13 @@ fn provider_roots_in(
         .collect()
 }
 
+/// Whether `reason` only says that the package `name` has no implementation for `target`, and a
+/// compiled entry is one. Another reason, such as a host without child processes, stands.
+pub fn supplies_missing(app: &Path, target: &str, name: &str, reason: &str) -> bool {
+    reason.starts_with(&format!("{name} needs a {target} implementation under "))
+        && provider_root(app, Host::for_target(Some(target)), name).is_some()
+}
+
 pub fn provider_root(app: &Path, host: Host, name: &str) -> Option<PathBuf> {
     let (scope, slug) = name.split_once('/')?;
     if slug.is_empty()

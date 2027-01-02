@@ -853,16 +853,8 @@ impl ModuleRequirements {
         }
         let browser = name == local::webview::PACKAGE_ID
             && package.operations.contains_key(local::webview::VIEW);
-        // A compiled entry supplies the implementation, but cannot waive a
-        // host restriction such as the inability to launch child processes.
         let missing = |target: &str, reason: &str| {
-            reason.starts_with(&format!("{name} needs a {target} implementation under "))
-                && exact_library_build::provider_root(
-                    app,
-                    exact_library_build::Host::for_target(Some(target)),
-                    name,
-                )
-                .is_some()
+            exact_library_build::supplies_missing(app, target, name, reason)
         };
         for target in targets {
             let host = exact_library_build::Host::for_target(Some(target));
