@@ -1293,7 +1293,7 @@ pub(crate) fn project_parallel(
     #[cfg(test)]
     let results = census.publication_work.route_results.of(results);
     drop(worker_census);
-    #[cfg(feature = "worker-counts")]
+    #[cfg(any(test, feature = "worker-counts"))]
     census.jobs.record("project", results.len());
     for (run, (projected, part, delta)) in runs.iter().zip(results) {
         census.merge_worker(delta, first + run.start);

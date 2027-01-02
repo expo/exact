@@ -233,6 +233,7 @@ impl CompileSession {
             spaced_views: self.spaced_views,
             verification_entry: None,
             page_target: self.target.clone(),
+            collection_host: None,
             publishing: false,
             selected: None,
             selected_ready: None,

@@ -32,8 +32,11 @@ private const val REST_MS = 1000L
 /** How long the host still draws a page that the renderer has begun to draw, if that makes pictures for it. */
 private const val LACKS_MS = 500L
 
-/** How often the pixels of pictures are let go while pages are drawn. A scroll brings many, and each is a megabyte. */
-private const val PIXELS_MS = 250L
+/**
+ * How often the pixels of pictures are let go while pages are drawn. A scroll brings many, each is a megabyte or more, and
+ * the next one is decoded into the memory of one that is let go.
+ */
+private const val PIXELS_MS = 50L
 /** The most device pixels that the picture of a control that moves has, as that is drawn and copied for each refresh. */
 private const val LARGE = 1 shl 18
 
