@@ -63,7 +63,7 @@ ${['start', 'both', 'plain', 'nudgeRows', 'nudgeBox', 'empty', 'hide', 'unmark',
       scroll id="box" testId="box" height=150 width=200 scroll-padding-top=10:
         box height=900 flex-shrink=0
         if marked:
-          box id="mark" testId="target" height=40 width=50 flex-shrink=0 scroll-margin-top=5
+          box id="mark" testId="target" aria-hidden=true height=40 width=50 flex-shrink=0 scroll-margin-top=5
         box height=900 flex-shrink=0
       if shown:
         Card(report=ended)

@@ -764,6 +764,39 @@ for (const mode of modes) {
     }
   });
 
+  test(`${mode} a scroll reaches an aria-hidden page without focusing it`, async () => {
+    await page(mode, `component App:
+  action next:
+    scrollIntoView("second", inline="start", behavior="instant")
+    focus("second")
+  action missing:
+    scrollIntoView("absent")
+  action last:
+    scrollIntoView("third", inline="start", behavior="instant")
+  view:
+    column:
+      button "Last" press=last testId="last"
+      button "Next" press=next testId="next"
+      button "Missing" press=missing testId="missing"
+      scroll id="pager" overflow-x="auto" width=300 height=100:
+        row:
+          column width=300 flex-shrink=0
+          column width=300 flex-shrink=0 aria-hidden=true:
+            button "Second" id="second"
+          column width=300 flex-shrink=0 inert=true:
+            text "Third" id="third"
+`, async p => {
+      await press(p, '[data-testid=next]');
+      expect(await p.evaluate('document.querySelector("#pager").scrollLeft')).toBe(300);
+      expect(await activeTestId(p)).toBe('next');
+      await press(p, '[data-testid=last]');
+      expect(await p.evaluate('document.querySelector("#pager").scrollLeft')).toBe(600);
+      await press(p, '[data-testid=missing]');
+      expect(await p.evaluate('focusWarnings')).toEqual(mode === 'development'
+        ? [expect.stringMatching(/second.*aria-hidden/), expect.stringMatching(/absent.*missing/)] : []);
+    });
+  });
+
   test(`${mode} a refused focus names its reason once in development`, async () => {
     for (const reason of ['missing','outside the mount','inert','aria-hidden']) {
       let source = focusSource(reason === 'inert' ? 'input' : reason === 'outside the mount' ? 'absent' : reason === 'missing' ? 'absent' : 'aria-hidden');

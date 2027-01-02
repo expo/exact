@@ -16,6 +16,7 @@ fn only_pages_that_restore_a_row_ship_the_offset_calculation() {
 "#
         );
         let code = crate::expr_tests::build(&source).unwrap();
+        assert!(!code.contains("revealById"));
         assert_eq!(
             code.contains("offsetAt(at)+offset"),
             !arg.is_empty(),
