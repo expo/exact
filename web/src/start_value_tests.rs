@@ -146,3 +146,99 @@ fn a_style_refuses_a_state_without_known_start_values() {
         }
     }
 }
+
+/// A component compiled once reads its arguments from its frame, also where a state starts from
+/// them. A state can start from another such state.
+#[test]
+fn a_framed_component_and_a_chain_of_states_keep_their_start_values() {
+    for states in [
+        "state ink = size > 2 ? \"red\" : \"blue\"",
+        "state first = size > 2 ? \"red\" : \"blue\"\n  state ink = first",
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      Badge(size=1)
+      Badge(size=3)
+component Badge(size: number):
+  state open = false
+  {states}
+  action toggle:
+    open = !open
+  view:
+    button (open ? "Hide" : "Show") press=toggle color=ink
+"#
+        );
+        assert_eq!(contract::compile(&source).unwrap().component_defs.len(), 1);
+        for development in [false, true] {
+            let (_temp, mut request) = fixture(&source);
+            request.development = development;
+            let built = crate::build(&request);
+            let found = &built.findings;
+            assert!(found.is_empty(), "{development} {source}: {found:#?}");
+        }
+    }
+}
+
+/// Only a style, a role or a material prints the strings that a state can have. A label costs
+/// nothing.
+#[test]
+fn a_release_checks_a_restored_string_only_if_a_style_reads_it() {
+    let source = r#"routes nav:
+  home "/" render=build
+  shop "/shop" render=build
+component App:
+  action leave:
+    nav = push(nav, "/shop")
+  view:
+    main:
+      button "Leave" press=leave
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          Note()
+        if visit.name == "shop":
+          text "shop"
+component Note:
+  state label = "blue"
+  view:
+    column:
+      text label
+      READER
+component Word(ink: string):
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    button (open ? "Hide" : "Show") press=toggle color=ink
+"#;
+    let readers = [
+        ("text \"x\" aria-label=label", false),
+        ("text \"x\" color=label", true),
+        (
+            "text \"x\" role=(label == \"blue\" ? \"note\" : \"alert\")",
+            true,
+        ),
+        (
+            "for ink in [label] key=ink:\n        text \"x\" color=ink",
+            true,
+        ),
+        ("Word(ink=label)\n      Word(ink=\"red\")", true),
+    ];
+    for (reader, checked) in readers {
+        let (_temp, mut request) = fixture(&source.replace("READER", reader));
+        request.development = false;
+        let built = crate::build(&request);
+        assert!(built.findings.is_empty(), "{reader}: {:#?}", built.findings);
+        let page = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        assert!(
+            page.contains("routeOwn="),
+            "{reader}: no state of a visit is kept"
+        );
+        assert_eq!(
+            page.contains("[\"blue\"].includes(row["),
+            checked,
+            "{reader}"
+        );
+    }
+}

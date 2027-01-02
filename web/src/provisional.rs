@@ -241,8 +241,8 @@ impl Findings {
             return Ok(());
         };
         again.refused.store(true, Relaxed);
-        let refusal = census.refusals.values().next().expect("a refusal");
-        Err(Box::new(refusal.clone()))
+        // Another worker can have refused the script of this document. It tells why.
+        (census.refusals.values().next()).map_or(Ok(()), |refusal| Err(Box::new(refusal.clone())))
     }
 
     fn sites(
@@ -389,6 +389,25 @@ component App:
             "{full:?}"
         );
         assert_eq!(check(true), full);
+    }
+
+    /// Workers share the scripts that cannot be printed. Only the one that tried knows why.
+    #[test]
+    fn a_recheck_ends_at_a_script_that_another_worker_refused() {
+        let (_dir, options) = fixture("component App:\n  view:\n    text \"x\"\n");
+        let source = options.app.join("app.contract");
+        let (raw, map) = contract::compile_path_mapped(&source).unwrap();
+        let plan = Plan::new(&raw);
+        let findings = Findings::again(Vec::new(), true, Accounted::default());
+        let doc = ("/".into(), "index.html".into());
+        let end = |census: &Census| findings.document(census, &plan, &map, &options.app, &doc);
+        let mut census = Census::default();
+        census.refused = 1;
+        assert!(end(&census).is_ok());
+        assert!(findings.ended());
+        let why = Diagnostic::new(exact_diag::ids::CHECK_FINDING, "why");
+        census.record_refusal("script", why);
+        assert_eq!(end(&census).unwrap_err().message, "why");
     }
 
     #[test]

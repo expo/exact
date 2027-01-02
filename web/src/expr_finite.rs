@@ -11,7 +11,7 @@ use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Default)]
 pub(crate) struct StyleFacts {
@@ -22,6 +22,8 @@ pub(crate) struct StyleFacts {
     passed: RefCell<HashMap<u32, Option<Value>>>,
     /// The strings that an unwritten state can start with.
     started: RefCell<HashMap<u32, Option<Value>>>,
+    /// The states whose strings a style, a role or a material can read.
+    styled: OnceCell<BTreeSet<u32>>,
 }
 
 #[derive(Clone, Default)]
@@ -250,8 +252,60 @@ fn started(plan: &Plan, id: u32) -> Option<Value> {
     known
 }
 
-/// The same strings as a script array.
+/// Every state whose value can reach a style, a role or a material. Only these print the strings
+/// that a state can have.
+fn styled(plan: &Plan) -> BTreeSet<u32> {
+    use exact_kernel_style::PropId::{AccessibilityRole, BackgroundMaterial};
+    let closed_props = [AccessibilityRole, BackgroundMaterial].map(|id| id as u16);
+    let closed = |b: &exact_plan::BindingsRow| {
+        b.kind == exact_plan::BindingKind::Style || closed_props.contains(&b.id)
+    };
+    // A row or a match can carry the value to what stands in its arm.
+    let around = |arm| {
+        plan.arm_path(arm)
+            .map(|(_, region)| plan.region(region).subject)
+    };
+    let mut pending = Vec::new();
+    for node in plan.nodes.iter() {
+        let before = pending.len();
+        pending.extend(
+            crate::plan::bindings(plan, &node)
+                .filter(closed)
+                .map(|b| b.expr),
+        );
+        if pending.len() > before {
+            pending.extend(around(node.arm));
+        }
+    }
+    let mut found = BTreeSet::new();
+    let mut props = BTreeSet::new();
+    crate::active::visit(plan, pending, |ops, pending| {
+        for op in ops {
+            let id = op.args[0] as u32;
+            if op.op == Opcode::LoadSlot && found.insert(id) {
+                let slot = &plan.slots[id as usize];
+                pending.push(slot.init);
+                pending.extend(around(slot.owner));
+            }
+            let prop = (op.op == Opcode::LoadDerive).then(|| plan.component_prop(id));
+            let Some((def, prop)) = prop.flatten().filter(|_| props.insert(id)) else {
+                continue;
+            };
+            for call in plan.component_uses.iter().filter(|call| call.def == def) {
+                pending.push(plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr);
+                pending.extend(around(plan.caller_arm(call)));
+            }
+        }
+    });
+    found
+}
+
+/// The strings that a style knows for a state that nothing writes, as a script array.
 pub(crate) fn start_strings(plan: &Plan, id: u32) -> Option<String> {
+    let styles = &plan.facts.styles;
+    if !styles.styled.get_or_init(|| styled(plan)).contains(&id) {
+        return None;
+    }
     let Some(Value::List(items)) = started(plan, id) else {
         return None;
     };
@@ -1014,7 +1068,10 @@ pub(crate) fn finite_lower(
             let mut unfolded = evidence(cx.plan, id, owner, cx.scope, cx.traps)?;
             unfolded.option = value.option;
             visit(&unfolded, dimension, path, cx, map)
-        } else if let Some(slot) = value.slot.filter(|_| cx.scope.validate_only) {
+        } else if let Some(slot) = value
+            .slot
+            .filter(|_| cx.scope.validate_only && (value.option || !value.closed))
+        {
             // No CSS is emitted, so a mutable slot needs only a check of its possible strings.
             let names = crate::option_color::literals(cx.plan, slot)
                 .ok_or("choose between literal strings for this style")?;
@@ -1083,7 +1140,7 @@ pub(crate) fn finite_lower(
                 return map(&items[0]);
             }
             let mut arms = String::new();
-            let mut seen = std::collections::BTreeSet::new();
+            let mut seen = BTreeSet::new();
             for item in items.iter() {
                 if item.as_str().is_some_and(|text| !seen.insert(text)) {
                     continue;

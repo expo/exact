@@ -685,7 +685,7 @@ The first pair of `web_views` lines measures the release projection. If it passe
 
 Each `finding` gives the error ID and message. Look for `file` and `line` when the error has a source location. A page error also names the first `page` that reported it. A width the publisher cannot compute can appear before it checks any page. The `exact dev web` command above writes the same records when you set `EXACT_FRAMING_CENSUS=progress`.
 
-One run names the mistakes of every page, whatever `--jobs` is, and every missing image or sound. Each page is checked even if an earlier one has an error. An error that stops a page hides the later errors of that page until you fix it.
+One run names the mistakes of every page, whatever `--jobs` is, and every missing image. Each page is checked even if an earlier one has an error. An error that stops a page hides the later errors of that page until you fix it.
 
 These errors are provisional. A second check can clear an error that depends on state inside a constant condition such as `if true`, for example a colour that reads the first item of a list in state. The `web_recheck` phase starts with the pages that had errors and stops if one still fails. When the second check passes, the terminal clears the notice and the ending record has `"cleared":1`. Use the command's final result to tell whether the app passed.
 
