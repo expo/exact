@@ -267,7 +267,7 @@ pub(crate) fn runtime(
     let travel = optional(start && window_rows, || {
         // A mounted first row can still be waiting for its measured bounds.
         let pending = pick(measured_end, "if(b===0&&s.slots.has(0))return;");
-        format!("if(start&&{state}){{const s={state};{pending}if(!within)armed=true;if(!s.towardStart&&(s.port===n?n[s.extent||'scrollHeight']:s.offsetAt(len))>port)return;s.towardStart=false;}}")
+        format!("if(start&&{state}){{const s={state};{pending}if(!within)armed=true;s.startExtent=s.port[s.extent||'scrollHeight'];if(!s.towardStart&&s.startExtent>port)return;s.towardStart=false;}}")
     });
     let source = crate::control_emission::parts(
         RUNTIME,

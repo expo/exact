@@ -29,8 +29,9 @@ function windowRows(node,row){
       const y=port===node?port.scrollTop/*padded{*/-(state.inset??0)/*}else{*//*}padded*/:scrollY;
       const h=port.clientHeight||innerHeight;
       /*start{*/if(node._startQueue){
-        const at=port.scrollTop;
-        if(at<state.startAt&&h===state.height&&at<port.scrollHeight-h)state.towardStart=true;
+        // A fractional step can still be at the rounded limit. Only a shrinking range can clamp it.
+        const at=port.scrollTop,extent=port.scrollHeight;
+        if(at<state.startAt&&h===state.height&&(extent>=state.startExtent||at<extent-h-1))state.towardStart=true;
         state.startAt=at;
       }
       /*}else{*//*}start*/if(h&&state.rows&&Math.abs(y-state.offset)>h*0.35){

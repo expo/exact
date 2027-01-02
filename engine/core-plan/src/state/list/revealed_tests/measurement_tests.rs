@@ -1435,7 +1435,8 @@ fn saving_only_window_labels_skips_the_outer_render() {
 
 #[test]
 fn reachstart_waits_for_travel_when_the_rows_overflow() {
-    for (count, top) in [(23, 2167.), (1, 0.)] {
+    for (count, top, pad) in [(1, 0., 100), (1, 0., 0), (23, 2167., 0)] {
+        let opening = if pad > 0 { "start" } else { "end" };
         let plan = contract::compile(
             &format!(
                 r#"component App:
@@ -1443,7 +1444,7 @@ fn reachstart_waits_for_travel_when_the_rows_overflow() {
   action earlier:
     count = count + 1
   view:
-    list testId="window" height=133 width=120 listStyle="none" virtualized=true estimated-item-height=100 reach-margin="2400px" scroll-start="end" reachstart=earlier:
+    list testId="window" height="100%" box-sizing="border-box" padding-top={pad} width=120 listStyle="none" virtualized=true estimated-item-height=100 reach-margin="2400px" scroll-start="{opening}" reachstart=earlier:
       for i in range(count) key=(count - i):
         view height=100
 "#
@@ -1461,7 +1462,11 @@ fn reachstart_waits_for_travel_when_the_rows_overflow() {
             Constraints::new(120 * 64, 133 * 64),
             "/",
             0.,
-            links.in_column(crate::StyleColumn::Neutral),
+            if pad > 0 {
+                crate::DYNAMIC.in_column(crate::StyleColumn::Ios)
+            } else {
+                links.in_column(crate::StyleColumn::Neutral)
+            },
         )
         .unwrap();
         let id = s.target("window").unwrap();
@@ -1474,10 +1479,15 @@ fn reachstart_waits_for_travel_when_the_rows_overflow() {
         let start = Some(EventKind::Reachstart);
         assert_eq!(
             report(&mut s, top),
-            (count == 1).then_some(EventKind::Reachstart)
+            (count == 1 && pad == 0).then_some(EventKind::Reachstart)
         );
         assert_eq!(report(&mut s, top), None);
         if count == 23 {
+            s.resize_roots(&[id], Constraints::new(120 * 64, 233 * 64))
+                .unwrap();
+            drain(&mut s);
+            let top = top - 100.;
+            assert_eq!(report(&mut s, top), None);
             assert_eq!(report(&mut s, top - 1.), start);
             assert_eq!(report(&mut s, top - 2.), None);
             s.action(exact_plan::ActionsId(0), &[]).unwrap();

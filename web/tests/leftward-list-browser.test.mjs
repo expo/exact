@@ -120,6 +120,7 @@ published('a strip from the right builds the items near the screen', 'leftward',
     for (const [key, [from]] of Object.entries(seen.items)) near(from, key * 104 - at, key);
     if (at === 50_000) expect(await text(page, 'edges')).not.toContain('end');
     if (at === end) expect(await text(page, 'edges')).toContain('end');
+    expect((await text(page, 'edges')).includes('start')).toBe(at === 300);
   }
 }, [], {}, engine);
 

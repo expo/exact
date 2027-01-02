@@ -534,6 +534,8 @@ impl List {
         marks: [f32; 2],
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
+        let limit = index.max_offset(height);
+        let maximum = limit + index.leading();
         let measured = index.bands_measured(bands) && self.sections_measured();
         // Preparation can rearm a consumed edge even when it cannot fire one.
         let mut edge = None;
@@ -564,16 +566,19 @@ impl List {
             let settled = measured && !self.stepping_back();
             if settled && !start {
                 self.start_edge = StartEdge::Waiting;
-            } else if handles_start && toward_start && self.start_edge == StartEdge::Waiting {
+            } else if handles_start
+                && toward_start
+                && self.offset < limit
+                && self.start_edge == StartEdge::Waiting
+            {
+                // A smaller range can move the reader back to its limit without a scroll.
                 self.start_edge = StartEdge::Ready;
             }
             self.edge_armed |= settled && !end;
             if handles_start
                 && start
                 && (self.start_edge == StartEdge::Ready
-                    || self.start_edge == StartEdge::Waiting
-                        && measured
-                        && index.scroll_extent() <= height)
+                    || self.start_edge == StartEdge::Waiting && measured && maximum == 0.)
             {
                 self.start_edge = StartEdge::Fired;
                 edge = Some(EventKind::Reachstart);
@@ -591,7 +596,7 @@ impl List {
         }
         Ok(WindowFeedback {
             offset: (self.offset + index.leading()).max(0.0),
-            maximum: index.max_offset(height) + index.leading(),
+            maximum,
             measured: measured && (extent == before || stands && extent.0 == before.0),
             edge,
         })
