@@ -301,7 +301,7 @@ structs! {
     Members { lines, props, outer }
     Deferred { name, if_action, in_block, error }
     SyntaxError { id, message, span }
-    MembersLine { path, at, span }
+    MembersLine { path, by_platform, at, span }
     Anatomy { parts, marks }
     PartDecl { name, groups, span }
     Mark { part, span, node, own }
