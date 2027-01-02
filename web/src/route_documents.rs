@@ -151,6 +151,9 @@ pub(crate) fn sheets(
     let mut sides = page.sides;
     sides |= control_sides;
     sides |= accent.sides;
+    sides.pair |= page
+        .part_style
+        .contains(contract_lower::dataset::BAR_ACTION_KEY);
     // Inside another page, system colours and materials follow that page.
     let paint_scheme =
         sides.pair || whole && sides.system && !sides.fixed || census.edit_scheme != "light dark";

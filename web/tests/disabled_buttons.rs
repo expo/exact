@@ -26,10 +26,16 @@ fn disabled_button_publications() {
     for (name, source) in [
         ("each", include_str!("fixtures/disabled-buttons.contract")),
         ("alike", ALIKE),
+        ("bar", include_str!("fixtures/bar-actions.contract")),
         ("captions", CAPTIONS),
     ] {
         for (mode, development) in [("release", false), ("development", true)] {
             let html = publish(source, development);
+            assert_eq!(
+                html.contains("data-exact-bar-action"),
+                name == "bar",
+                "{name} {mode}"
+            );
             if let Some(dest) = std::env::var_os("EXACT_DISABLED_BUTTONS") {
                 let file = Path::new(&dest).join(format!("{name}-{mode}.html"));
                 fs::write(file, html).unwrap();

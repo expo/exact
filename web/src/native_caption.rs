@@ -51,6 +51,14 @@ pub(crate) fn place(plan: &Plan, site: usize, id: StyleId, css: String) -> Strin
     {
         return css;
     }
+    // The header supplies its own defaults. Keep the author's layout and appearance.
+    if matches!(id, Display | Appearance)
+        && mode::style(plan, &node, id).is_some_and(|b| !b.written)
+        && crate::expr::dataset::has_key(plan, site, contract_lower::dataset::BAR_ACTION_KEY)
+            == Ok(true)
+    {
+        return String::new();
+    }
     let Some(caption) = caption(plan, site, &node) else {
         return css;
     };
