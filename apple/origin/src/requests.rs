@@ -52,6 +52,10 @@ impl Requests {
 }
 
 impl Presentation {
+    pub(super) fn close_requests(&mut self) {
+        self.started.engine.0.close_served();
+    }
+
     /// A reply or a cached answer can write rows, which the collection then owes its store.
     fn requested<T>(&mut self, run: impl FnOnce(&mut Requests, &mut ViewEngine) -> T) -> T {
         let result = run(&mut self.requests, &mut self.started.engine.0);
@@ -91,7 +95,8 @@ entry!(exact_carrier_poll(s, context: *mut c_void, start: Start, abort: Abort) -
                 asker.picture.clone(),
                 s.started.engine.0.engine().request_limit(asker),
             ),
-            _ => (None, None),
+            Some(Capability::Source(source)) => (None, s.started.engine.0.served_request_limit(source)),
+            None => (None, None),
         };
         let request = Box::new(CarrierRequest(picture, work));
         start(context, Box::into_raw(request).cast(), limit.unwrap_or(0));

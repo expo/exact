@@ -272,6 +272,14 @@ impl Served {
 
     pub(super) fn response(&self, reply: Reply) -> Result<exact_data_seam::Response, PortRefusal> {
         match http(reply).map_err(|why| refusal(FailureCode::Error.name(), &why, ""))? {
+            Outcome::Response(response) if matches!(response.status, 204..=206) => Err(refusal(
+                FailureCode::Error.name(),
+                &format!(
+                    "{}: HTTP {} cannot supply a complete list",
+                    self.source, response.status
+                ),
+                "",
+            )),
             Outcome::Response(response) if (200..300).contains(&response.status) => Ok(response),
             outcome => Err(self.ordinary(outcome)),
         }
@@ -546,6 +554,14 @@ impl Collecting {
         };
         served.work = Some(work);
         self.engine.push_log(line);
+    }
+
+    /// The limit of the source that owns this outstanding request.
+    pub fn served_request_limit(&self, capability: &SourceCapability) -> Option<u32> {
+        self.admit_served(capability).ok()?;
+        let served = self.served.as_ref()?;
+        let plan = &served.decoding;
+        plan.request_timeout(plan.fetches[served.row.0 as usize].source)
     }
 
     /// Close the served collection: its outstanding request is cancelled, so its reply

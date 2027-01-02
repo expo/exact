@@ -1263,28 +1263,53 @@ fn served_rows_survive_restart_refusal_and_cancellation() {
     use exact_engine_api::{Reply, Work};
     use exact_loader::Exchange;
     type Request = CarrierRequest<Work<Exchange>>;
-    extern "C" fn start(context: *mut c_void, request: *mut c_void, _: u32) {
-        unsafe { (*context.cast::<Vec<Box<Request>>>()).push(Box::from_raw(request.cast())) }
+    #[derive(Default)]
+    struct Carrier {
+        sent: Vec<Box<Request>>,
+        limits: Vec<u32>,
+        aborted: Vec<u64>,
     }
-    extern "C" fn abort(_: *mut c_void, _: u64) {}
-    let app = clock_fixture(
-        r#"type Product = { id: number, title: string }
+    extern "C" fn start(context: *mut c_void, request: *mut c_void, limit: u32) {
+        let carrier = unsafe { &mut *context.cast::<Carrier>() };
+        carrier.sent.push(unsafe { Box::from_raw(request.cast()) });
+        carrier.limits.push(limit);
+    }
+    extern "C" fn abort(context: *mut c_void, ticket: u64) {
+        unsafe { (*context.cast::<Carrier>()).aborted.push(ticket) }
+    }
+    let source = r#"type Product = { id: number, title: string }
 source products() -> Product[]:
   url "https://products.example/items"
+  timeout 60000
 collection items: Product key id from products():
   order (id)
 component App:
   view:
-    list virtualized=true height=384 estimated-item-height=48:
-      for item in items:
-        row height=48:
-          text item.title
-"#,
-    );
+    column:
+      if failed(items):
+        text "Refresh failed"
+      list virtualized=true height=384 estimated-item-height=48:
+        for item in items:
+          row height=48:
+            text item.title
+"#;
+    let long = clock_fixture(source);
+    let short = clock_fixture(&source.replace("60000", "1500"));
+    let mut carrier = Carrier::default();
     let directory = tempfile::tempdir().unwrap();
     let good = r#"[{"id":1,"title":"Tea"}]"#;
-    for (id, body) in [good, "{}", "", "[]"].into_iter().enumerate() {
-        let (raw, wakes) = mount_in(&app, directory.path(), id as u64 + 1);
+    for (id, (status, body)) in [
+        (200, good),
+        (200, "{}"),
+        (200, ""),
+        (206, "[]"),
+        (200, "[]"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let app = if id == 0 { &long } else { &short };
+        let (raw, wakes) = mount_in(app, directory.path(), id as u64 + 1);
         unsafe {
             assert!(exact_origin_view_open(raw, b"/".as_ptr(), 1));
             let wait = || {
@@ -1299,24 +1324,27 @@ component App:
             {
                 wait();
             }
+            let tea_saved = || {
+                matches!(slot(raw, "items"), Some(Value::List(rows))
+                if matches!(&rows[..], [Value::Record(fields)] if fields[1].as_str() == Some("Tea")))
+            };
             if id != 0 {
-                let Some(Value::List(rows)) = slot(raw, "items") else {
-                    panic!("missing saved list")
-                };
-                assert!(
-                    matches!(&rows[..], [Value::Record(fields)] if fields[1].as_str() == Some("Tea"))
-                );
+                assert!(tea_saved());
             }
-            let mut sent = Vec::<Box<Request>>::new();
+            let context = ptr::from_mut(&mut carrier).cast();
             for _ in 0..2 {
-                exact_carrier_poll(raw, ptr::from_mut(&mut sent).cast(), start, abort);
+                exact_carrier_poll(raw, context, start, abort);
             }
-            assert_eq!(sent.len(), 1);
-            let request = sent.pop().unwrap();
+            assert_eq!(carrier.sent.len(), 1);
+            let request = carrier.sent.pop().unwrap();
             assert_eq!(request.1.url, "https://products.example/items");
-            if !body.is_empty() {
+            if body.is_empty() {
+                (*raw.cast::<Presentation>()).close_requests();
+                exact_carrier_poll(raw, context, start, abort);
+                assert_eq!(carrier.aborted, [request.1.capability.info().ticket]);
+            } else {
                 let reply = Reply::Response {
-                    status: 200,
+                    status,
                     headers: vec![],
                     body: body.as_bytes().to_vec(),
                 };
@@ -1327,13 +1355,28 @@ component App:
                     Box::into_raw(Box::new(reply)).cast(),
                     &mut len,
                 );
-                let expected = usize::from(body != "[]");
-                while !matches!(slot(raw,"items"), Some(Value::List(rows)) if rows.len() == expected)
-                {
-                    wait();
+                if status == 206 || body == "{}" {
+                    // failed(items) tests for a populated failure slot.
+                    while !matches!(
+                        slot(raw, "#collection:failure:items"),
+                        Some(Value::Option(Some(_)))
+                    ) {
+                        wait();
+                    }
+                    assert!(tea_saved());
+                } else if body == good {
+                    while !tea_saved() {
+                        wait();
+                    }
+                } else {
+                    while !matches!(slot(raw,"items"), Some(Value::List(rows)) if rows.is_empty()) {
+                        wait();
+                    }
                 }
             }
             exact_origin_view_free(raw);
         }
     }
+    assert_eq!(carrier.limits, [60000, 1500, 1500, 1500, 1500]);
+    assert_eq!(carrier.aborted.len(), 1);
 }

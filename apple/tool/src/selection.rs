@@ -132,7 +132,7 @@ pub(crate) fn opener(entries: ClockEntries) -> &'static str {
 }
 
 mod origin;
-pub use origin::check_served;
+pub use origin::{check_served, COLLECTION_ID};
 pub(crate) use origin::{OriginArchive, OriginCollection};
 
 fn border_width(b: &exact_plan::BindingsRow) -> bool {

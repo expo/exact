@@ -831,3 +831,41 @@ component Rooms:
         &["Before", "One", "General", "Random"],
     );
 }
+
+#[test]
+fn served_collection_refuses_signed_mac_updates_before_linking() {
+    let mut boot = mobile::linux_bootstrap(&mut mobile::common::Fixture::new());
+    boot["target"] = "macos-arm64".into();
+    let source = br#"type Product = { id: number }
+source products() -> Product[]:
+  url "https://products.example/items"
+collection items: Product key id from products():
+  order (id)
+component App:
+  view:
+    list virtualized=true height=240 estimated-item-height=48:
+      for item in items:
+        row height=48:
+          text item.id
+"#;
+    let (out, _) = run(
+        "exact check macos",
+        &[
+            ("app.contract", source),
+            (
+                "app.json",
+                br#"{"app":{"id":"org.example.shop","name":"Shop"}}"#,
+            ),
+            ("delivery.json", boot.to_string().as_bytes()),
+        ],
+    );
+    assert!(
+        out.exit_code != 0
+            && out
+                .findings
+                .iter()
+                .any(|f| f.message.contains("Remove delivery.json")),
+        "{:?}",
+        out.findings
+    );
+}

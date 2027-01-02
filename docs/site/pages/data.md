@@ -422,7 +422,7 @@ component App:
           text item.title
 ```
 
-The app reads saved rows and asks for a fresh list each time it opens. A valid reply replaces the whole list, including when the array is empty. If the device is offline or the reply fails validation, the saved rows stay in place. Use one key, order by that key and return all rows in one reply with fields named as declared. Leave out sign-in, kept mutations and field mappings.
+The app reads saved rows and asks for a fresh list each time it opens. A valid reply replaces the whole list, including when the array is empty. If the device is offline, the server returns HTTP 204, 205 or 206, or the reply fails validation, the saved rows stay in place. Use `failed(items)` to show that the refresh failed. Use one key, order by that key and return all rows in one reply with fields named as declared. Leave out sign-in, kept mutations and field mappings. On macOS, use a device-local `origin` collection if your app needs signed updates through `delivery.json`.
 
 ### Change records
 
@@ -543,7 +543,7 @@ On hosts that show the app sooner, `pending(books)` is true while the store open
   - A button can open or close a `dialog` with `commandfor` and `command`. The `dialog` accepts `cancel` and `close`.
   - The app accepts `press`, `input`, `change`, `scroll`, `hover` and `contextmenu`, plus `focusin` and `focusout` on containers. Text fields accept `focus` and `blur`, and single-line fields accept `submit`. Elements accept [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](interactions.md#track-one-hold), and a file input accepts `cancel` and `error`.
   - An app that uses `@exact/notifications`, for reminders or a badge, has the [limits of Linux reminders](../../@main/modules/PACKAGES.md#exactnotifications) too.
-- **iOS** keeps an `origin` collection on the device without sign-in. Leave out `partition` and build a standalone app with `exact build ios --sdk simulator`. For an app that signs in, add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
+- **iOS** requires an `app.id` in `app.json` and keeps an `origin` collection on the device without sign-in. Leave out `partition` and build a standalone app with `exact build ios --sdk simulator`. For an app that signs in, add `partition account keep-sealed` after `order` and [configure sign-in](sign-in.md#keep-records-per-account).
   - To open the reading list twice on iPad, declare `routes nav:` with an indented `library "/"` before `component Books:`. Put `link "New" href="/" target="_blank"` in the column. Both windows see each saved book. Keep the selected key in `state selection = "" restore` on `Books` so it returns with its window.
   - A local collection can use HTTP sources declared in Contract, [pictures from a source](contract.md#show-a-picture-that-needs-a-header) and [kept mutations](orders.md). Saving those pictures between launches with `host.ios.pictureCache` requires an account partition.
   - A local collection can use [module streams in `app.ts`](typescript.md#wait-for-a-promise) or [compiled streams](migrate.md#move-app-logic-and-data). Leave out `dataActor`. The app cannot use SVG, dialogs, alerts or `exactPage()`.

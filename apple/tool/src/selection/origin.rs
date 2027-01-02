@@ -140,13 +140,32 @@ impl OriginCollection {
     }
 }
 
+pub const COLLECTION_ID: &str =
+    "Apple hosts do not support a collection without the app's id. Set `app.id` in app.json.";
+
 /// The single-window carrier can refresh one public snapshot per launch.
-pub fn check_served(opened: &CollectionPlan, shared: bool) -> std::result::Result<(), String> {
+pub fn check_served(
+    compiled: &contract::CompiledCollection,
+    shared: bool,
+    host: &str,
+) -> std::result::Result<(), String> {
+    let opened = &compiled.plan;
     let declaration = opened.declaration();
     if declaration.served.is_none() {
         return Ok(());
     }
     let name = &declaration.name;
+    if opened.plan().account_call().is_some()
+        || compiled
+            .map
+            .admitted_manifest()
+            .map(|(manifest, _)| manifest.auth_on(host))
+            .transpose()?
+            .flatten()
+            .is_some()
+    {
+        return Err(format!("Remove sign-in from the served collection `{name}` or use an `origin` collection with `partition account keep-sealed`."));
+    }
     if shared || opened.plan().has_kept_mutations() {
         return Err(format!("The served collection `{name}` needs one window. Remove extra windows and kept mutations or use an `origin` collection."));
     }

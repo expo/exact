@@ -264,6 +264,7 @@ pub(super) fn select_collection(
     if !origin.account_sources {
         super::app_bytecode::admit_origin(&plan.0, &plan.1)?;
     }
+    reject_if!(plan.0.app_id.is_empty() => refusal(source, origin.range, crate::selection::COLLECTION_ID.into()));
     Ok((plan, origin))
 }
 
@@ -357,8 +358,9 @@ impl Origin {
             (ORIGIN | SERVED, Target::Standalone(app_dir, compile_only)) => {
                 let plan = compiled.plan.plan();
                 crate::selection::check_served(
-                    &compiled.plan,
+                    &compiled,
                     super::publication::supports_multiple_scenes(plan),
+                    "ios",
                 )
                 .map_err(|why| refusal(source, range.clone(), why))?;
                 if !crate::selection::app_drawers_requested(plan, app_dir, compile_only) {

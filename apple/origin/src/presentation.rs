@@ -902,6 +902,8 @@ entry!(exact_origin_view_image_sizes(
 /// The applier owns the session, transfers it once and performs no further calls.
 #[no_mangle]
 pub(super) unsafe extern "C" fn exact_origin_view_free(raw: *mut c_void) {
+    #[cfg(feature = "requests")]
+    (*raw.cast::<Presentation>()).close_requests();
     drop(Box::from_raw(raw.cast::<Presentation>()));
 }
 

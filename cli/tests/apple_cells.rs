@@ -357,3 +357,97 @@ fn each_apple_cell_that_the_check_takes_links() {
         assert!(text.contains(&format!("_exact_carrier_{entry}")), "{text}");
     }
 }
+
+#[test]
+fn served_collection_admission() {
+    let stage = tempfile::tempdir().unwrap();
+    let mut wrong = Vec::new();
+    for host in ["ios", "macos"] {
+        let cell = Cell {
+            host,
+            signed_in: false,
+            collection: Served,
+            kept: false,
+            pictures: Pictures::Without,
+        };
+        let app = stage.path();
+        cell.write(app);
+        let path = app.join("app.contract");
+        let source = fs::read_to_string(&path).unwrap();
+        let header = |value: &str| {
+            source.replace(
+                "collection notes",
+                &format!("  header {value}\ncollection notes"),
+            )
+        };
+        let shape = "Remove field mappings and paging";
+        let window = "needs one window";
+        let mut check = |case: &str, expected: &str| {
+            let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+            let admission = match host {
+                "ios" => exact_apple_tool::build::admit_ios_collection(&path, compiled)
+                    .map(drop)
+                    .map_err(|why| why.to_string()),
+                _ => exact_macos::admit::admit_collection(&compiled),
+            };
+            let text = admission.err().unwrap_or_else(|| "accepted".into());
+            if !text.contains(expected) {
+                wrong.push(format!("{host} {case} expected {expected}, got {text}"));
+            }
+        };
+        let paging = source.replace(
+            "collection notes",
+            "  pointer \"/items\"\n  next from \"/next\" query \"cursor\"\n  max-pages 4\ncollection notes",
+        );
+        let composite = source
+            .replace("key id", "key (id, title)")
+            .replace("order (id)", "order (id, title)");
+        let mapping = source.replace("order (id)", "order (id)\n  title from \"/name\"");
+        let scenes = source
+            .replace(
+                "component App:",
+                "routes nav:\n  library \"/\"\ncomponent App:",
+            )
+            .replace(
+                "      text \"Ready\"",
+                "      link \"New\" href=\"/\" target=\"_blank\"",
+            );
+        for (case, input, expected) in [
+            (
+                "literal",
+                header(r#""Authorization" "example""#),
+                "remove the `Authorization` header",
+            ),
+            (
+                "secret",
+                header(r#""X-Key" "{secret:shop.token}""#),
+                "names no kept secret",
+            ),
+            ("paging", paging, shape),
+            ("key", composite, shape),
+            ("order", source.replace("order (id)", "order served"), shape),
+            ("mapping", mapping, shape),
+            ("scenes", scenes, window),
+        ] {
+            fs::write(&path, input).unwrap();
+            check(case, expected);
+        }
+        Cell { kept: true, ..cell }.write(app);
+        check("kept", window);
+        Cell {
+            signed_in: true,
+            ..cell
+        }
+        .write(app);
+        check(
+            "sign-in",
+            "use an `origin` collection with `partition account keep-sealed`",
+        );
+        for collection in [Local, Served] {
+            Cell { collection, ..cell }.write(app);
+            fs::remove_file(app.join("app.json")).unwrap();
+            check("identity", "Set `app.id` in app.json");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

@@ -57,6 +57,11 @@ impl App {
         fs::create_dir(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         fs::write(dir.join("app.contract"), text).unwrap();
+        fs::write(
+            dir.join("app.json"),
+            r#"{"app":{"id":"org.example.rows","name":"Rows"}}"#,
+        )
+        .unwrap();
         Self(dir)
     }
 
@@ -507,11 +512,6 @@ fn a_collection_declaration_in_a_string_leaves_the_plan_ordinary() {
 #[test]
 fn a_served_collection_selects_the_carrier() {
     let app = App::new("served", SERVED);
-    fs::write(
-        app.0.join("app.json"),
-        r#"{"app":{"id":"org.example.products","name":"Products"}}"#,
-    )
-    .unwrap();
     let ((plan, _), selected) = origin::compile_for_build(
         None,
         &app.source(),
