@@ -1069,6 +1069,80 @@ component App:
 }
 
 #[test]
+fn grouped_leading_symbol_can_switch_between_two_roles() {
+    use exact_core_plan::{presentation::resolve_for, AdmissionHost, BindingKey};
+
+    let cases = [
+        (r#""symbol:star""#, true, true),
+        (r#"`symbol:${on ? "star" : "star-fill"}`"#, true, true),
+        (r#"(on ? "symbol:star" : "symbol:star-fill")"#, true, true),
+        (
+            r#"(on ? "symbol:select-fill" : "symbol:circle")"#,
+            true,
+            true,
+        ),
+        (
+            r#"(on ? "symbol:star" : "symbol:star-fill") height=24"#,
+            true,
+            false,
+        ),
+        (r#"(on ? "symbol:star" : "symbol:check")"#, false, false),
+        (r#"(on ? "symbol:sf/star" : "symbol:star")"#, false, false),
+        (
+            r#"(on ? "symbol:chevron-right" : "symbol:star")"#,
+            false,
+            false,
+        ),
+        (r#"(on ? "symbol:star" : "/cover.png")"#, false, false),
+        (r#"(on ? src : "symbol:star")"#, false, false),
+        (r#""/cover.png""#, false, false),
+    ];
+    let rows: String = cases
+        .iter()
+        .map(|(source, ..)| {
+            format!(
+                "        row:\n          image {source} alt=\"\"\n          text \"Favorites\"\n"
+            )
+        })
+        .collect();
+    let plan = compile(&format!(
+        r#"component App:
+  state on = true
+  state src = "symbol:star"
+  view:
+    list listStyle="inset-grouped" direction="rtl":
+      section:
+{rows}"#
+    ));
+    let images: Vec<_> = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.node_type == exact_schema::NodeType::Image as u8)
+        .collect();
+    assert_eq!(images.len(), cases.len());
+    let ios = resolve_for(&plan, None, AdmissionHost::UIKit);
+    let mac = resolve_for(&plan, None, AdmissionHost::AppKit);
+    for ((id, image), (source, slot, automatic)) in images.into_iter().zip(cases) {
+        let width = image
+            .bindings
+            .iter()
+            .map(|b| plan.binding(b))
+            .any(|b| b.direct_text(&plan) == Some("-exact-grouped-symbol-width"));
+        let cell = |policy: &exact_core_plan::presentation::Policies| {
+            policy
+                .iter()
+                .any(|(i, row)| *i == id as u32 && row.grouped_edges & 8 != 0)
+        };
+        assert_eq!(
+            (width, cell(&ios), cell(&mac)),
+            (slot, automatic, false),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn grouped_image_size_belongs_to_the_cell_only_when_implicit() {
     for (attrs, automatic) in [
         ("", true),

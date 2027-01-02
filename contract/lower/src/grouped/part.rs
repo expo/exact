@@ -7,6 +7,25 @@ use super::{
 };
 use contract_syntax::{Attr, Expr, Node};
 
+fn leading_symbol(name: Option<&str>, source: Option<&Expr>) -> bool {
+    if let Some(name) = name {
+        return accessory(name).is_none();
+    }
+    let Some(Expr::Ternary(_, yes, no, _)) = source else {
+        return false;
+    };
+    [yes, no].iter().all(|arm| {
+        let Expr::Str(source, _) = arm.as_ref() else {
+            return false;
+        };
+        source
+            .strip_prefix("symbol:")
+            .and_then(exact_kernel_style::generated::symbol_role)
+            .and_then(exact_kernel_style::generated::symbol)
+            .is_some_and(|(name, ..)| accessory(name).is_none())
+    })
+}
+
 /// A row's part at `i` of `last + 1`: a leading icon, a trailing
 /// accessory, the title and its value, a subtitle stack. An `if` is read
 /// through, so a checkmark shown by a condition is styled as one.
@@ -128,7 +147,13 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
             span: *span,
         };
     }
-    let Node::Element { tag, span: at, .. } = child else {
+    let Node::Element {
+        tag,
+        positional,
+        span: at,
+        ..
+    } = child
+    else {
         return child.clone();
     };
     let at = *at;
@@ -140,7 +165,7 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         }
         // The leading symbol: at the row's inset, in UIKit's cell and the
         // Mac's form alike, its text after it. Its tint is the platform's too.
-        ("image", Some(name)) if i == 0 && accessory(name).is_none() => with(
+        ("image", name) if i == 0 && leading_symbol(name, positional.first()) => with(
             child,
             vec![
                 m("width", "symbol-width", at),
