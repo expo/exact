@@ -399,7 +399,9 @@ fn describe_build(
     {
         app.images.cache = PictureCache::read(&json["host"]["linux"])?;
     }
-    let saves = app.provider(plan).submits() || plan.root_settings_required();
+    let saves = app.provider(plan).submits()
+        || plan.root_settings_required()
+        || plan.has_restoration_state();
     if declared.is_none() && (saves || frames::keeps(plan)) {
         return Err("set app.id in app.json so that what this Linux app saves is its own".into());
     }
@@ -618,7 +620,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             provider if DATA && provider.data_commands() => {}
             #[cfg(feature = "wall-clock")]
-            _ if presenter == Provider::TimedCommands => {}
+            _ if presenter.still() == Provider::TimedCommands => {}
             #[cfg(feature = "query-clock")]
             _ if presenter == Provider::QueryCommands => {}
             #[cfg(feature = "script")]
@@ -887,7 +889,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             match PropId::from_wire(prop.id) {
                 Some(PropId::TabIndex) => {
                     let presses = button
-                        || kind == NodeType::View && exact_core_plan::has_press_action(p, &n);
+                        || matches!(kind, NodeType::View | NodeType::Text)
+                            && exact_core_plan::has_press_action(p, &n);
                     if !(presses && refusal::button_stop(p, &prop))
                         && (kind != NodeType::View
                             || literal(PropId::SemanticTag, "dialog")
@@ -895,7 +898,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                             || exact_core_plan::binding_literal_value(p, &prop)
                                 != Some(exact_plan::Value::Number(0.)))
                     {
-                        return Err("On Linux, put literal `tabindex=0` on an ordinary view, `0` or `-1` on a button or a view with `press`, or remove `tabindex`.".into());
+                        return Err("On Linux, put literal `tabindex=0` on an ordinary view, `0` or `-1` on a button, a link, or a view or a text with `press`, or remove `tabindex`.".into());
                     }
                     checked_bindings.insert(id.0);
                 }

@@ -5,7 +5,7 @@ use super::*;
 const SIZE: [usize; 2] = [240, 100];
 
 /// The pixels that green and then blue leads in, as column and row. The letters are red.
-fn lines(view: &str, scale: f32) -> [Vec<(usize, usize)>; 2] {
+pub(super) fn lines(view: &str, scale: f32) -> [Vec<(usize, usize)>; 2] {
     let source = format!(
         "component App\n  view\n    column width=240 height=100 background-color=\"#ffffff\" color=\"#ff0000\" font-size=20 line-height=\"40px\"\n{view}"
     );
@@ -23,12 +23,12 @@ fn lines(view: &str, scale: f32) -> [Vec<(usize, usize)>; 2] {
     })
 }
 
-fn underline(ink: &str, offset: &str) -> String {
+pub(super) fn underline(ink: &str, offset: &str) -> String {
     format!("text-decoration=\"underline {ink}\" text-underline-offset=\"{offset}\"")
 }
 
 /// Three words in `outer`, where the second one is in `inner`.
-fn nested(outer: &str, inner: &str) -> String {
+pub(super) fn nested(outer: &str, inner: &str) -> String {
     format!("      text {outer}:\n        text \"HHH \"\n        text \"HHH\" {inner}\n        text \" HHH\"\n")
 }
 
@@ -188,7 +188,7 @@ fn a_line_that_changes_on_a_box_changes_under_the_text_inside_it() {
 }
 
 /// How many pixels the lowest row of these has.
-fn lowest(pixels: &[(usize, usize)]) -> usize {
+pub(super) fn lowest(pixels: &[(usize, usize)]) -> usize {
     let bottom = pixels.iter().map(|p| p.1).max().unwrap_or(0);
     pixels.iter().filter(|p| p.1 == bottom).count()
 }

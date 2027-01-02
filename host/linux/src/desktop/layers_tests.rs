@@ -208,6 +208,33 @@ impl Hand {
         self.click_in(button, &widget, 0.5).await;
     }
 
+    /// Click `button`, and see `text` fade from its full opacity to none over about a second.
+    pub async fn fades(&self, button: &str, text: &str) {
+        gtk4::Settings::default()
+            .unwrap()
+            .set_gtk_enable_animations(true);
+        self.shows(text).await;
+        let faded = labelled(self.0.upcast_ref(), text).unwrap();
+        // The text or a box around it fades.
+        let shown = || {
+            std::iter::successors(Some(faded.clone()), |w| w.parent())
+                .map(|w| w.opacity())
+                .fold(1., f64::min)
+        };
+        assert_eq!(shown(), 1.);
+        self.click("1", button).await;
+        let mut between = 0;
+        for _ in 0..500 {
+            match shown() {
+                0. => break,
+                now => between += usize::from((0.2..0.8).contains(&now)),
+            }
+            glib::timeout_future(Duration::from_millis(20)).await;
+        }
+        assert_eq!(shown(), 0.);
+        assert!(between > 2, "{text} jumped to its end");
+    }
+
     /// Click `widget` at a part of its width.
     pub async fn click_in(&self, button: &str, widget: &Widget, across: f32) {
         self.over(widget, across, &["click", button]).await;
@@ -234,8 +261,10 @@ impl Hand {
         }
     }
 
-    /// Wait for the next frame. A change of the page moves its boxes only then.
+    /// Wait for the next frame. A change of the page moves its boxes only then, and GTK follows a
+    /// motion that the display server has told it of.
     pub async fn drawn(&self) {
+        WidgetExt::display(&self.0).sync();
         let clock = self.0.frame_clock().unwrap();
         let frame = clock.frame_counter();
         self.0.queue_draw();

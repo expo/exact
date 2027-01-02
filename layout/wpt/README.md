@@ -222,14 +222,14 @@ with `EXACT_WPT_REFRESH=1` and `--ignored --exact`. Both modes reject lost match
 - **[Flex items and lines](flex-columns.md).** Keep the grow and shrink
   factors together. Resolve the flex basis before balancing lines.
   Distribute free space separately on each line.
-- **Size containment.** A horizontal inline block directly under an
-  unstyled body can use `contain: size`. Its generated contents can still
-  overflow. With `content-visibility: hidden` the box skips those contents.
-  See [intrinsic sizing](containment.md) for blocks, controls, columns,
-  flex items and replaced elements.
+- **[Size containment](containment.md).** A horizontal inline block directly
+  under an unstyled body can use `contain: size`. Its generated contents can
+  still overflow. With `content-visibility: hidden` the box skips them.
 - **[Balanced columns](containment.md#balanced-columns).** Keep each
   size-contained block whole. Check the height of the column set and
-  local offsets of blocks separated by forced column breaks.
+  local offsets of blocks separated by forced column breaks. For
+  [text in columns](containment.md#text-in-columns), measure intrinsic
+  widths before resolving percentage gaps.
 - **Empty controls.** A default text `input`, `textarea` or `button` can be
   measured alone in a fixed-size, top-aligned inline block directly inside
   an unstyled body. Both sizes and their limits must use pixels or `stretch`,
@@ -497,17 +497,17 @@ with `EXACT_WPT_REFRESH=1` and `--ignored --exact`. Both modes reject lost match
   generated boxes, forced breaks or a collapse that depends on layout.
   The browser reading retains the declaration and the computed margins.
   [CSS Box 4 §3.3.1](https://drafts.csswg.org/css-box-4/#margin-trim-block)
-- **[Named anchors](https://drafts.csswg.org/css-anchor-position-1/).** In
-  unfragmented block flow, absolute boxes use `anchor-size()` for sizes,
-  limits, insets and margins. An `anchor()` inset names a physical side,
-  center or percentage of the last eligible border box (LLP 1186.000 S8.2).
-  A missing name or perpendicular side selects the pixel fallback, if any.
-  A zero translation makes a static block a containing block for absolute boxes.
-  Require independent anchors, explicit containing blocks and one static
-  check. Keep queries in the reading. Exclude zoom and boxless queries.
-  After parsing, confine absolute positioning to the body and exclude geometry
-  the harness log can change. Allow one literal `checkLayoutForAnchorPos` call
-  on body load. Refuse scripts or IDs that could mask the pinned helper.
+- **[Named anchors](https://drafts.csswg.org/css-anchor-position-1/).** In unfragmented
+  block flow, absolute boxes use `anchor-size()` for sizes, limits, insets and margins.
+  An `anchor()` inset measures a side, center or percentage of the last eligible border box.
+  Missing names and perpendicular sides use the pixel fallback, if present. A zero
+  translation or unit scale can establish the containing block (LLP 1186.000 S8.2).
+  Keep queries and up to four named `@position-try` options in the reading. Use
+  the first fit, testing the assigned area in fixed grids (LLP 1236.001 D2).
+  Require one static check, independent anchors and explicit containing blocks.
+  Exclude zoom and boxless queries. After parsing, require containing blocks inside
+  the body and geometry independent of the harness log. Allow one literal
+  `checkLayoutForAnchorPos` on body load. Refuse scripts or IDs that mask it.
 - **Scripts.** The pinned `testharness.js`, `testharnessreport.js`, and
   `check-layout-th.js` must load in that order before a check. A literal checker
   sequence can run at the end of the body, from the body's load event, or inside a
@@ -768,15 +768,14 @@ with `EXACT_WPT_REFRESH=1` and `--ignored --exact`. Both modes reject lost match
   a preferred ratio, static positioning throughout and no floats or generated
   content. Check only the target's border-box sizes. Both browser documents
   keep the text and run the original measurement and checker call.
-- **Fonts.** Measure text with the pinned regular Ahem face or, for the
-  digit paragraphs below, regular serif. Ahem requires its stylesheet.
-  The page can wait for `document.fonts.ready`. A static single-axis
-  subgrid or a flex line can also check geometry in a load handler.
-  For Ahem checks at load, require the sole
+- **Fonts.** Use pinned regular Ahem with its stylesheet, or regular serif
+  for the digit paragraphs below. Pages can wait for `document.fonts.ready`.
+  Static single-axis subgrids, flex lines and text columns can also check
+  geometry at load. For columns, visit a paragraph in a set with a fixed
+  count and automatic column width. At each call in both documents, the sole
   [font face](https://www.w3.org/TR/css-font-loading-3/#dom-fontface-status)
-  to be Ahem with status `loaded` at the start of every checker call in
-  both documents. Observe the face without requesting it or delaying
-  the check.
+  must already be Ahem with status `loaded`. The replay observes this
+  without requesting the face or delaying the check.
 
   Check the face at load for visible regular Ahem text the checker
   visits inside a flex container. Resolve inherited family and weight
@@ -787,9 +786,8 @@ with `EXACT_WPT_REFRESH=1` and `--ignored --exact`. Both modes reject lost match
   Ahem differ by 8 px.
 
   The same call can check independent sizes under size containment.
-  Keep a strictly contained label’s Ahem family even at bold weight.
-  Its text cannot size the item, but the browser observes the label’s
-  scroll width.
+  Preserve Ahem even on bold, strictly contained labels because the
+  browser observes their scroll widths.
 
   The pinned browser truncates the face size to hundredths of a pixel
   for glyph advances and line metrics. It rounds ascent and descent
