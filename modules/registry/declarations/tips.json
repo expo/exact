@@ -81,11 +81,14 @@
         },
         {
           "doc": "",
-          "name": "message",
+          "name": "detail",
           "optional": false,
           "type": {
-            "kind": "string",
-            "max_bytes": null
+            "inner": {
+              "kind": "string",
+              "max_bytes": null
+            },
+            "kind": "option"
           }
         },
         {
@@ -93,8 +96,11 @@
           "name": "symbol",
           "optional": false,
           "type": {
-            "kind": "string",
-            "max_bytes": null
+            "inner": {
+              "kind": "string",
+              "max_bytes": null
+            },
+            "kind": "option"
           }
         },
         {
@@ -102,7 +108,10 @@
           "name": "done",
           "optional": false,
           "type": {
-            "kind": "bool"
+            "inner": {
+              "kind": "bool"
+            },
+            "kind": "option"
           }
         },
         {
@@ -110,8 +119,11 @@
           "name": "primary",
           "optional": false,
           "type": {
-            "kind": "string",
-            "max_bytes": null
+            "inner": {
+              "kind": "string",
+              "max_bytes": null
+            },
+            "kind": "option"
           }
         },
         {
@@ -119,8 +131,11 @@
           "name": "secondary",
           "optional": false,
           "type": {
-            "kind": "string",
-            "max_bytes": null
+            "inner": {
+              "kind": "string",
+              "max_bytes": null
+            },
+            "kind": "option"
           }
         }
       ],
