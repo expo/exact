@@ -73,26 +73,69 @@ enum RowStep {
 @MainActor private final class RowStartup: RowOrigin {
   var prepared: UnsafeMutableRawPointer?
   var failed = false
+  var attached = false
+  let limit: ContinuousClock.Instant
 
-  override func mount(_ raw: UnsafeMutableRawPointer, first: UInt64) { prepared = raw }
-  override func refuse(_ message: String) { failed = true }
+  init(until limit: ContinuousClock.Instant) { self.limit = limit }
 
-  func present(_ app: ExactMacAppDelegate, _ route: String) throws {
-    app.startIfNeeded(at: route, presentation: .restore) { _, view in
-      view.originStartupStorage = self
-      self.attachFirst(view)
+  // The writer closes its store on its own thread after the window retires.
+  override func retryBusy(_ start: OpaquePointer, _ message: String) -> Bool {
+    guard exact_origin_retry(start) == ExactOriginBusy else { return false }
+    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
+      guard let self else { return }
+      guard ContinuousClock.now < self.limit else { return self.refuse(message) }
+      self.begin(first: 1, size: ExactWindow.openingRect.size)
     }
-    guard let raw = prepared, let view = app.sessionView,
-      view.originStartupStorage === self, let window = view.window as? ExactWindow
-    else { throw RefusedRowAddress() }
-    prepared = nil
-    super.mount(raw, first: 1)
-    guard view.protocolOpens.booted else {
-      window.close()
-      throw RefusedRowAddress()
-    }
-    showMacWindow(window)
+    return true
   }
+
+  override func mount(_ raw: UnsafeMutableRawPointer, first: UInt64) {
+    if attached { super.mount(raw, first: first) } else { prepared = raw }
+  }
+
+  override func refuse(_ message: String) {
+    failed = true
+    if attached { super.refuse(message) }
+  }
+
+  func attach(_ view: SessionView) {
+    attached = true
+    view.originStartupStorage = self
+    attachFirst(view)
+    if let raw = prepared {
+      prepared = nil
+      super.mount(raw, first: 1)
+    }
+  }
+}
+
+/// A normal launch can reach the store while a windowless request is opening it.
+@MainActor func adoptRowWriter(_ view: SessionView) -> Bool {
+  guard view.isPrimaryWindow, let app = NSApp.delegate as? ExactMacAppDelegate else { return false }
+  if let cold = RowSource.of(app).opening, !cold.attached, !cold.failed {
+    cold.attach(view)
+  } else {
+    let writer = RowStartup(until: .now + .seconds(10))
+    writer.attach(view)
+    writer.begin(first: view.sessionId, size: view.bounds.size)
+  }
+  return true
+}
+
+@MainActor private func presentRowWindow(_ view: SessionView) {
+  view.protocolOpens.epoch = protocolEpoch(view)
+  view.protocolOpens.accepted = true
+  view.protocolOpens.finish(view)
+}
+
+@MainActor func reopenWindowlessCollection(_ app: ExactMacAppDelegate, at route: String? = nil)
+  -> Bool
+{
+  guard app.sessionView == nil, app.windowRegistryStorage == nil || appLiveWindowCount(app) == 0
+  else { return false }
+  app.startIfNeeded(at: route, presentation: .restore)
+  if let view = app.sessionView { presentRowWindow(view) }
+  return true
 }
 
 @MainActor final class RowSource {
@@ -101,7 +144,20 @@ enum RowStep {
     case link(String)
   }
   private var queue: [Arrival] = []
-  fileprivate var live: LiveRows?
+  var pendingCount: Int { queue.count }
+  private var latest: LiveRows?
+  var live: LiveRows? {
+    guard let latest, exact_rows_active(latest.raw) else { return nil }
+    return latest
+  }
+  fileprivate weak var opening: RowStartup?
+
+  @discardableResult func accept(_ rows: LiveRows) -> Bool {
+    guard exact_rows_active(rows.raw) else { return false }
+    latest = rows
+    return true
+  }
+
   fileprivate var index: CollectionIndex?
 
   static func of(_ app: ExactMacAppDelegate) -> RowSource {
@@ -121,11 +177,7 @@ enum RowStep {
   }
 
   private func deliver(_ app: ExactMacAppDelegate, _ route: String) {
-    if app.sessionView == nil && (app.windowRegistryStorage == nil || appLiveWindowCount(app) == 0)
-    {
-      app.startIfNeeded(at: route, presentation: .restore)
-      app.showPrimaryWindow()
-    } else {
+    if !reopenWindowlessCollection(app, at: route) {
       _ = receiveMacProtocol(app, route)
     }
   }
@@ -144,7 +196,11 @@ enum RowStep {
     queue.append(ticket)
     var cold: RowStartup?
     defer {
-      if let raw = cold?.prepared { exact_session_free(raw) }
+      if let cold, !cold.attached {
+        opening = nil
+        latest = nil
+        if let raw = cold.prepared { exact_session_free(raw) }
+      }
       cold = nil
       queue.removeAll { $0 == ticket }
       while case .link(let route) = queue.first {
@@ -157,6 +213,7 @@ enum RowStep {
       let views = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }.filter {
         !$0.retired
       }
+      if cold?.attached == true { cold = nil }
       let store: RowStep.Store
       if let cold {
         store = cold.failed ? .failed : cold.prepared != nil && live != nil ? .ready : .opening
@@ -183,15 +240,24 @@ enum RowStep {
       case .refuse: throw RefusedRowAddress()
       case .missing: throw MissingCollectionRow()
       case .start:
-        live = nil
+        latest = nil
         app.startIfNeeded(presentation: .auxiliariesOnly)
-        cold = RowStartup()
+        cold = RowStartup(until: deadline)
+        opening = cold
         cold?.begin(first: 1, size: ExactWindow.openingRect.size)
         continue
       case .present:
         guard let live, let id, let route = rowRoute(id) else { throw RefusedRowAddress() }
         if let cold {
-          try cold.present(app, route)
+          app.startIfNeeded(at: route, presentation: .restore)
+          guard let view = app.sessionView, view.originStartupStorage === cold else {
+            throw RefusedRowAddress()
+          }
+          guard view.protocolOpens.booted else {
+            view.window?.close()
+            throw RefusedRowAddress()
+          }
+          presentRowWindow(view)
         } else if !receiveMacProtocol(app, route) {
           throw RefusedRowAddress()
         }
@@ -214,7 +280,7 @@ func collectionRowsChanged(_ raw: UnsafeRawPointer?) {
     guard let app = NSApp.delegate as? ExactMacAppDelegate else { return }
     let source = RowSource.of(app)
     let first = source.live?.raw != rows.raw
-    source.live = rows
+    guard source.accept(rows) else { return }
     if let index = source.index {
       Task { await index.update(rows) }
       return

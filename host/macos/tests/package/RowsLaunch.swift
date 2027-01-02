@@ -112,6 +112,14 @@ private final class IndexDouble: NSObject {
   }
 }
 
+/// Keep the real directory leased after the window disappears.
+@MainActor private final class HeldWriter: RowOrigin {
+  var session: UnsafeMutableRawPointer?
+
+  override func mount(_ raw: UnsafeMutableRawPointer, first: UInt64) { session = raw }
+  override func refuse(_ message: String) { fatalError(message) }
+}
+
 enum DoubleLaunch: ExactLaunchDefaults {
   static var step: String { ProcessInfo.processInfo.environment["STEP"]! }
 
@@ -182,6 +190,47 @@ enum DoubleLaunch: ExactLaunchDefaults {
       check(!app.started)
 
       Task { @MainActor in
+        let source = RowSource.of(app)
+        let held = HeldWriter()
+        held.begin(first: 1, size: ExactWindow.openingRect.size)
+        await until("writer lease") { held.session != nil }
+        let expires = ContinuousClock.now + .milliseconds(200)
+        do {
+          _ = try await RowSource.request(nil, until: expires)
+          fatalError("read from the previous writer")
+        } catch is RefusedRowAddress {} catch { fatalError("\(error)") }
+        check(ContinuousClock.now >= expires, "gave up before the lease deadline")
+        exact_session_free(held.session!)
+        let previous = try! await RowSource.request(nil, until: .now + .seconds(10))
+        check(source.live == nil, "kept a retired writer")
+        let delegate: NSApplicationDelegate = app
+        _ = delegate.applicationShouldHandleReopen?(system, hasVisibleWindows: false)
+        guard let home = app.sessionView else { fatalError("Dock reopen left the app windowless") }
+        check(home.firstFrameTime != nil || home.window?.isVisible == false, "empty Dock window")
+        await until("Dock home") { app.sessionView?.stepTarget("add").id != nil }
+        check(home.window?.isVisible == true)
+        source.accept(previous)
+        check(source.live?.raw != previous.raw, "accepted a retired writer")
+        home.window!.close()
+        await until("retired") { app.retiringSessions.isEmpty }
+        let opening = Task { try await RowSource.request("general", until: .now + .seconds(10)) }
+        await until("cold writer") { source.pendingCount == 1 }
+        app.finishWindowLaunch(
+          Notification(
+            name: NSApplication.didFinishLaunchingNotification,
+            userInfo: [NSApplication.launchIsDefaultUserInfoKey: true]))
+        check(app.sessionView != nil, "default launch skipped the primary window")
+        _ = try! await opening.value
+        await until("racing window") { app.sessionView?.stepTarget("opened-general").id != nil }
+        app.sessionView!.window!.close()
+        await until("closed") { app.retiringSessions.isEmpty }
+        openMacProtocol(app, "/rooms/general")
+        let linked = app.sessionView!
+        check(
+          linked.firstFrameTime != nil || linked.window?.isVisible == false, "empty link window")
+        await until("visible link") { linked.window?.isVisible == true }
+        check(linked.stepTarget("opened-general").id != nil)
+        linked.window!.close()
         let query = CollectionRowQuery()
         check(try! await query.entities(matching: "Quiet").map(\.id) == ["a b"])
         check(try! await query.suggestedEntities().allSatisfy { !$0.id.isEmpty })
@@ -195,6 +244,22 @@ enum DoubleLaunch: ExactLaunchDefaults {
         try! await open("general")
         await until("cold") { app.sessionView?.stepTarget("opened-general").id != nil }
         let view = app.sessionView!
+        check(view.firstFrameTime != nil && view.window?.isVisible == true)
+        view.protocolOpens.waiting = 1
+        let first = Task { try await RowSource.request("a b", until: .now + .seconds(10)) }
+        await until("first request") { source.pendingCount == 1 }
+        openMacProtocol(app, "/rooms/old")
+        check(source.pendingCount == 2 && view.protocolOpens.pending.isEmpty, "link bypassed Open")
+        let limit = ContinuousClock.now + .milliseconds(100)
+        do {
+          _ = try await RowSource.request(nil, until: limit)
+          fatalError("query overtook Open")
+        } catch is RefusedRowAddress {} catch { fatalError("\(error)") }
+        check(ContinuousClock.now >= limit && source.pendingCount == 2)
+        view.protocolOpens.waiting = 0
+        _ = try! await first.value
+        await until("drained link") { view.stepTarget("opened-old").id != nil }
+        check(source.pendingCount == 0)
         view.protocolOpens.waiting = 1
         do {
           _ = try await RowSource.request("a b", until: .now + .milliseconds(100))

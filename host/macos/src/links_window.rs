@@ -180,7 +180,8 @@ struct MacPickerFocus {
         @MainActor "waitingForRecords(_ host: SessionView, _ session: UnsafeMutableRawPointer) -> Bool" =>
             "host.firstFrameTime == nil && exact_origin_view_waiting_for_records(session)", "false";
     }
-    let retains_window = selected.account.is_some()
+    let retains_window = selected.rows.is_some()
+        || selected.account.is_some()
         || selected.archive_plan.mac_before_unload
         || selected.keep_running
         || selected.status_items

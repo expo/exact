@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::ffi::{c_void, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::{fs, io, ptr};
 
@@ -152,6 +153,7 @@ struct Current {
 }
 
 pub(crate) struct Rows {
+    active: AtomicBool,
     path: PathBuf,
     search: bool,
     current: Mutex<Current>,
@@ -177,6 +179,7 @@ impl Rows {
             pending.extend(given.into_keys().map(|id| (id, None)));
         }
         Self {
+            active: AtomicBool::new(true),
             path,
             search,
             current: Mutex::new(Current {
@@ -354,6 +357,21 @@ impl Reader {
 struct Tracker {
     reader: Reader,
     rows: Arc<Rows>,
+}
+
+impl Drop for Tracker {
+    fn drop(&mut self) {
+        self.rows.active.store(false, Ordering::Release);
+    }
+}
+
+/// A callback queued on the main thread can outlive the writer that sent it.
+///
+/// # Safety
+/// The caller owns a live reference.
+#[no_mangle]
+pub(crate) unsafe extern "C" fn exact_rows_active(rows: *const Rows) -> bool {
+    (*rows).active.load(Ordering::Acquire)
 }
 
 impl Tracker {

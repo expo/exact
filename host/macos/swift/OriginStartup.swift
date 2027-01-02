@@ -55,6 +55,7 @@ class MacOriginStartup {
   func attachFirst(_ view: SessionView) { hostView = view }
 
   func begin(in hostView: SessionView) {
+    if adoptRowWriter(hostView) { return }
     attachFirst(hostView)
     begin(first: hostView.sessionId, size: hostView.bounds.size)
   }
@@ -87,6 +88,8 @@ class MacOriginStartup {
     hostView.mountPreparedOriginSession(raw)
   }
 
+  func retryBusy(_ start: OpaquePointer, _ message: String) -> Bool { false }
+
   func refuse(_ message: String) {
     if let hostView { showRefusal(message, in: hostView) }
   }
@@ -118,9 +121,12 @@ class MacOriginStartup {
       mount(session, first: first)
     default:
       let msg = exact_origin_message(start).map { String(cString: $0) } ?? "origin refused"
+      let retrying = retryBusy(start, msg)
       exact_origin_drop(start)
       self.start = nil
-      refuse(msg)
+      if !retrying { refuse(msg) }
     }
   }
 }
+
+@inline(__always) private func adoptRowWriter(_: some NSView) -> Bool { false }

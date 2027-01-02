@@ -104,6 +104,7 @@ typedef void (*ExactRow)(void *, const uint8_t *, size_t, const uint8_t *, size_
 void exact_origin_links_rows(void *, const char *, const char *, uint32_t, uint32_t, bool, void (*)(const void *));
 bool exact_rows_read(const void *, void *, ExactRow);
 int32_t exact_rows_contains(const void *, const uint8_t *, size_t);
+bool exact_rows_active(const void *);
 void exact_rows_drop(const void *);
 void *exact_rows_owed(const void *, bool, bool *, void *, ExactRow);
 bool exact_rows_finish(void *, bool);

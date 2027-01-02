@@ -45,6 +45,7 @@
     guard view.firstFrameTime != nil, let win = view.window as? ExactWindow else { return }
     if accepted {
       accepted = false
+      win.displayIfNeeded()
       showMacWindow(win)
     }
     if waiting == 0, !pending.isEmpty {

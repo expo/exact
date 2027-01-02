@@ -64,6 +64,7 @@ extension ExactMacAppDelegate: NSWindowDelegate {
   @MainActor func applicationShouldHandleReopen(
     _ sender: NSApplication, hasVisibleWindows flag: Bool
   ) -> Bool {
+    if !flag && reopenWindowlessCollection(self) { return false }
     guard keptWindow.active, let window = keptWindow.window else { return true }
     clearMacReopen(window)
     if !ProcessInfo.processInfo.arguments.contains("--exact-background") {

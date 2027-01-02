@@ -242,6 +242,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     {
       return
     }
+    if started && reopenWindowlessCollection(self) { return }
     startIfNeeded()
   }
 
@@ -504,3 +505,4 @@ extension ExactMacAppDelegate {
 }
 
 @inline(__always) private func offersRows(_: some NSObject) -> Bool { false }
+@inline(__always) func reopenWindowlessCollection(_: some NSObject) -> Bool { false }

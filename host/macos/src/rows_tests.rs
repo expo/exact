@@ -39,7 +39,8 @@ fn rooms(source: &str, entities: Value) -> Result<Option<Rows>, String> {
         "intents": {"entities": entities},
     });
     fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
-    let compiled = contract::compile_path_ported_for_target(&entry, "macos").unwrap();
+    let compiled = contract::compile_path_ported_for_target(&entry, "macos")
+        .map_err(|errors| errors[0].message.clone())?;
     let PortCompiled::Collection(compiled) = compiled else {
         panic!("expected a collection")
     };
@@ -93,6 +94,16 @@ fn a_kind_that_cannot_offer_its_rows_says_what_to_change() {
         json!({ "room": room })
     };
     for (source, entities, remedy) in [
+        (
+            ROOMS,
+            json!({"room": {"rows": "rooms", "url": "/rooms/%s"}}),
+            "/intents/entities/room/title: Add the required member",
+        ),
+        (
+            ROOMS,
+            with("title", json!("  \t")),
+            "intents.entities.room.title needs a name",
+        ),
         (
             ROOMS,
             json!({"room": {"title": "Room", "rows": "rooms"}}),
