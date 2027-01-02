@@ -1342,3 +1342,47 @@ published('a canceled reset keeps a visit and its scheduled autosave', 'draft-vi
     expect(await page.getByLabel('Draft').inputValue()).toBe('private');
     expect(await requests()).toEqual([['/save', 'Bearer old', '{"text":"private"}']]);
   });
+
+published('a field passed an action by its caller ends its requests on reset', 'draft-forwarded',
+  drafts.replace(/input value=draft input=edit.*/, 'Field(id="draft", onEdit=edit)\n      Field(id="next", onEdit=edit)') + `
+component Field(id: string, onEdit: action(string)):
+  view:
+    view:
+      input input=onEdit aria-label=id testId=id
+`, '/', async page => {
+    const requests = await watchDraft(page);
+    await page.getByLabel('draft').fill('private');
+    await press(page, 'Switch');
+    await page.clock.runFor(201);
+    expect(await requests()).toEqual([
+      ['/search/inbox', 'Bearer old', ''],
+      ['/search/inbox', 'Bearer new', ''],
+    ]);
+  });
+
+for (const [kind, control] of [
+  ['text', 'input input=edit aria-label="Draft"'],
+  ['checkbox', 'input type="checkbox" checked=(draft != "") change=tick aria-label="Draft"'],
+]) {
+  published(`a ${kind} edit during a reset fade leaves the control at its initial value`, 'draft-' + kind,
+    drafts.replace('    column:', '    main navigationKey=`${top(nav).id}`:')
+      .replace('  action enqueue:', '  action tick(value: bool):\n    draft = value ? "private" : ""\n  action enqueue:')
+      .replace(/input value=draft input=edit.*/, control), '/', async page => {
+      await page.emulateMedia({reducedMotion: 'no-preference'});
+      const requests = await watchDraft(page, {fade: true});
+      const field = page.getByLabel('Draft');
+      await field.focus();
+      await page.getByTestId('switch').evaluate(button => button.click());
+      expect(await page.getByTestId('token').textContent()).toBe('old');
+      if (kind === 'checkbox') await field.press('Space');
+      else await field.fill('private');
+      await page.clock.runFor(201);
+      expect(await page.getByTestId('token').textContent()).toBe('new');
+      expect(await requests()).toEqual([
+        ['/search/inbox', 'Bearer old', ''],
+        ['/search/inbox', 'Bearer new', ''],
+      ]);
+      if (kind === 'checkbox') expect(await field.isChecked()).toBe(false);
+      else expect(await field.inputValue()).toBe('');
+    }, [], fade);
+}

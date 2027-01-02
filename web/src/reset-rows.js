@@ -16,7 +16,25 @@ function $resetRows(/*snapshot{*/saved/*}else{*//*}snapshot*/){
     /*}else{*//*}pages*/$dropped=null;
   }/*}else{*//*}blur*/
 }
-/*}else{*//*}rows*/function $resetEnd(){
+/*}else{*//*}rows*//*fade{*/function $discardEdit(event,n){
+  event.stopImmediatePropagation();
+  const repair=()=>{
+    if(!n.isConnected)return;
+    if(n.model!==undefined&&typeof controlRepair==='function')controlRepair(n);
+    else if(n.type==='checkbox')n.checked=n.defaultChecked;
+    else if(n.localName==='select'){
+      for(const option of n.options)option.selected=option.defaultSelected;
+      if(!n.multiple&&n.selectedIndex<0)n.selectedIndex=0;
+    }else if('defaultValue' in n)n.value=n.defaultValue;
+  };
+  /* Cancel the click before it produces input and change. The browser
+     restores the previous check after the click returns. */
+  if(event.type==='click'){
+    event.preventDefault();
+    setTimeout(repair,0);
+  }else repair();
+}
+/*}else{*//*}fade*/function $resetEnd(){
   /*fade{*/if($ended())slideResets++;
   /*}else{*//*}fade*/$didReset=false;
   $resetNext=nav.next;

@@ -159,6 +159,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(exact_route_results)]
         let mut opening = None;
         let mut turn_did_reset = false;
+        #[cfg(all(exact_reset_inputs, not(exact_core_no_std)))]
+        let mut adopting = false;
         let mut turn_asked = Vec::new();
         let mut turn_restarted = BTreeSet::new();
         let mut pane_styles_before = None;
@@ -345,6 +347,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
             #[cfg(exact_reset_inputs)]
             let reset_inputs = did_reset || sibling_reset;
+            #[cfg(all(exact_reset_inputs, not(exact_core_no_std)))]
+            {
+                adopting = sibling_reset || fenced;
+            }
             let mutation_changes = if DATA {
                 state
                     .data
@@ -560,7 +566,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 staging.ask_visits(|id| locals.values().any(|writes| writes.contains_key(&id)))?;
             }
             // A demand can wake other requests through a root resource's flags.
+            #[cfg(not(exact_reset_inputs))]
+            let reset_inputs = false;
             let local_only = edited_visit
+                && !reset_inputs
                 && demands.is_empty()
                 && staging.candidate.changes.is_empty()
                 && !clock_changed;
@@ -1450,6 +1459,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     continue;
                 }
                 if row.persist && row.owner.is_none() {
+                    // Only the window that reset the login saves the cleared draft.
+                    // Another window may already have saved a new edit.
+                    #[cfg(exact_reset_inputs)]
+                    if adopting {
+                        continue;
+                    }
                     store.save(&self.plan, id, &state.graph.slots[id.0 as usize].value);
                 }
             }

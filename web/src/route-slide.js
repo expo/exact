@@ -31,14 +31,13 @@ slideMotion.addEventListener('change',()=>{
   }
 });
 /*drafts{*/let slideResets=0;
-for(const type of ['input','change'])r.addEventListener(type,event=>{
-  if(!slideUpdate)return;
+for(const type of ['input','change','click'])r.addEventListener(type,event=>{
+  const n=event.target;
+  if(!slideUpdate||type==='click'&&n.type!=='checkbox')return;
   const resets=slideResets;
   slideFlush();
   if(slideResets===resets)return;
-  event.stopImmediatePropagation();
-  const n=event.target;
-  if(n.isConnected&&'model' in n&&typeof controlRepair==='function')controlRepair(n);
+  $discardEdit(event,n);
 },true);
 /*}else{*//*}drafts*/r.addEventListener('click',event=>{
   if(!slideUpdate)return/*page-fade{*/ slideAnimation?.skipTransition()/*}else{*//*}page-fade*/;
