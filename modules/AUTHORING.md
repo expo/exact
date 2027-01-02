@@ -350,7 +350,8 @@ call fails or the user declines.
   image decodes at thumbnail size. This can miss damage elsewhere in the file.
   The result is `"saved"` after publication, `"refused"` if the system denies
   access or `"failed"` if the image cannot be read or written. The module
-  never asks to read the library.
+  never asks to read the library. The call needs no press, so a Save button
+  can download the picture first and call `saveImage` when the file is written.
 - `findContacts(query="Lin")` returns up to 50 matching `AddressEntry`
   values with an identifier, name, first phone number and first email.
   An absent phone number or address is an empty string.
@@ -4699,8 +4700,8 @@ component App:
 
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
-Contract cannot hold. On macOS you can use a device collection alongside the
-stream. On iOS use an app without collections. Apple account collections
+Contract cannot hold. On Android, iOS and macOS you can use a device collection alongside
+the stream. On iOS omit `dataActor` in that case. Apple account collections
 cannot read module streams in `app.ts`.
 On Android, [a session client and a page](../docs/site/pages/typescript.md#wait-for-a-promise) can each open a reader. A successful `exactSignOut` closes the client’s readers in that window.
 
