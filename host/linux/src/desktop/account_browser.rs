@@ -20,7 +20,9 @@ impl Browser {
     pub(super) fn authorize(&self, name: &str, notices: UnboundedSender<Notice>) -> Authorize {
         let (route, title) = (self.route.clone(), name.to_owned());
         Arc::new(move |step, cancel| match step {
-            SignInStep::Authorize { url } => route.authorize(url, &notices).map(Proof::Callback),
+            SignInStep::Authorize { url } => {
+                route.authorize(url, &notices, cancel).map(Proof::Callback)
+            }
             _ => route.ask(&title, &notices, cancel),
         })
     }
@@ -105,6 +107,15 @@ pub(super) fn listen(
 }
 
 impl Route {
+    pub(super) fn new(id: &str, auth: api::account::AuthConfig, read: product::Read) -> Self {
+        Self {
+            id: id.to_owned(),
+            auth,
+            read,
+            pending: Default::default(),
+        }
+    }
+
     fn installed(&self) -> Result<(), String> {
         product::verify_install(&self.id, &self.auth, self.read)?;
         let remedy = || {
@@ -147,40 +158,72 @@ impl Route {
         receive.recv().unwrap_or(Err(AuthError::AccessDenied))
     }
 
-    pub(super) fn authorize(
+    /// Sign in at `url` in the browser. `cancel` ends it, and a reply that comes later is refused.
+    fn authorize(
         &self,
         url: &str,
         notices: &UnboundedSender<Notice>,
+        cancel: &gio::Cancellable,
     ) -> Result<String, AuthError> {
         let problem = |reason| {
             let _ = notices.unbounded_send(Notice::Problem(reason));
             AuthError::AuthorizationRefused
         };
         self.installed().map_err(problem)?;
-        let state = state(url).ok_or(AuthError::InvalidCallback)?;
-        let (send, receive) = mpsc::channel();
-        *self.pending.lock().unwrap() = Some(Pending {
-            state: state.clone(),
-            send: send.clone(),
+        let result = self.wait(url, notices, cancel, || {
+            AppInfo::launch_default_for_uri(url, AppLaunchContext::NONE)
         });
-        let cancel = gio::Cancellable::new();
-        let _ = notices.unbounded_send(Notice::Waiting(cancel.clone(), send));
-        let result = AppInfo::launch_default_for_uri(url, AppLaunchContext::NONE)
-            .map_err(|_| problem("Choose a default web browser and try again.".into()))
-            .and_then(|_| {
-                receive
-                    .recv_timeout(Duration::from_secs(180))
-                    .map_err(|_| problem("Sign-in timed out. Try again.".into()))?
-            });
-        self.pending.lock().unwrap().take_if(|p| p.state == state);
-        cancel.cancel();
         if result.is_ok() {
             self.installed().map_err(problem)?;
         }
         result
     }
 
-    fn deliver(&self, uri: &str) -> bool {
+    /// Wait for the reply to `url`, which `open` shows in the browser.
+    pub(super) fn wait(
+        &self,
+        url: &str,
+        notices: &UnboundedSender<Notice>,
+        cancel: &gio::Cancellable,
+        open: impl FnOnce() -> Result<(), glib::Error>,
+    ) -> Result<String, AuthError> {
+        let problem = |reason: &str| {
+            let _ = notices.unbounded_send(Notice::Problem(reason.into()));
+            AuthError::AuthorizationRefused
+        };
+        let state = state(url).ok_or(AuthError::InvalidCallback)?;
+        let (send, receive) = mpsc::channel();
+        *self.pending.lock().unwrap() = Some(Pending {
+            state: state.clone(),
+            send: send.clone(),
+        });
+        let (pending, own, ended) = (self.pending.clone(), state.clone(), send.clone());
+        // This runs at once if the window has closed already.
+        let watch = cancel.connect_cancelled(move |_| {
+            pending.lock().unwrap().take_if(|p| p.state == own);
+            let _ = ended.send(Err(AuthError::AccessDenied));
+        });
+        if cancel.is_cancelled() {
+            return Err(AuthError::AccessDenied);
+        }
+        let _ = notices.unbounded_send(Notice::Waiting(cancel.clone(), send));
+        let result = open()
+            .map_err(|_| problem("Choose a default web browser and try again."))
+            .and_then(|_| {
+                receive
+                    .recv_timeout(Duration::from_secs(180))
+                    .map_err(|_| problem("Sign-in timed out. Try again."))?
+            });
+        self.pending.lock().unwrap().take_if(|p| p.state == state);
+        if let Some(watch) = watch {
+            cancel.disconnect_cancelled(watch);
+        }
+        // Close the dialog.
+        cancel.cancel();
+        result
+    }
+
+    pub(super) fn deliver(&self, uri: &str) -> bool {
         let Some((route, _)) = uri.split_once('?') else {
             return false;
         };
@@ -220,12 +263,7 @@ pub(super) fn launch(
     }
     let app = Application::new(Some(&bus_id), ApplicationFlags::HANDLES_OPEN);
     let browser = Browser {
-        route: Route {
-            id: id.to_owned(),
-            auth,
-            read,
-            pending: Default::default(),
-        },
+        route: Route::new(id, auth, read),
         window: Rc::default(),
     };
     let primary = browser.clone();

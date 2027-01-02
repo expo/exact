@@ -14,6 +14,8 @@ use std::sync::{
 enum Event {
     Update(u64, u64, String, Vec<WindowIntent>),
     Reset(u64, u64),
+    /// A window closes, but its thread can still have work.
+    Closes(u64),
     Retire(u64),
     /// Ask the app of each window whether it can close.
     #[cfg(feature = "tray")]
@@ -40,8 +42,8 @@ pub(super) struct Account {
     pub logins: Arc<AtomicU64>,
     /// Hears the input of each window.
     pub hears: Arc<dyn Fn(u64, Action) + Send + Sync>,
-    /// Where the account keeps its data.
-    pub folder: std::path::PathBuf,
+    /// What they come back with.
+    pub returns: Option<Arc<Returns>>,
 }
 
 impl Group {
@@ -79,15 +81,6 @@ impl Group {
             lane: None,
             account: Some(account),
         })
-    }
-
-    /// Where the records of the windows are, if they are not in the folder of the app.
-    fn folder(&self) -> Option<std::path::PathBuf> {
-        #[cfg(all(feature = "account", feature = "collection-windows"))]
-        if let Some(account) = &self.account {
-            return Some(account.folder.clone());
-        }
-        None
     }
 
     /// What a request to open a page is counted under. A sign-out ends the requests before it.
@@ -387,14 +380,28 @@ impl Port {
     }
 }
 
+/// Tells the list of windows that one closes.
+pub(super) struct Closing {
+    id: u64,
+    flag: Arc<AtomicBool>,
+    updates: UnboundedSender<Event>,
+}
+
+impl Closing {
+    /// Nothing keeps the window open any more.
+    pub fn accept(&self) {
+        self.flag.store(true, Ordering::Release);
+        let _ = self.updates.unbounded_send(Event::Closes(self.id));
+    }
+}
+
 pub(super) struct Member {
     pub window: Window,
     pub input: Sender<Action>,
     pub events: mpsc::Receiver<Action>,
     pub port: Port,
     pub kept: Rc<Cell<bool>>,
-    /// Set once the window closes, so that no request reuses it.
-    pub closing: Arc<AtomicBool>,
+    pub closing: Closing,
 }
 
 struct Entry {
@@ -405,7 +412,10 @@ struct Entry {
     /// The person quit the app, and the page has not declined. Then the window comes back.
     quits: bool,
     ticket: Ticket,
+    /// Set once the window closes, so that no request reuses it.
     closing: Arc<AtomicBool>,
+    /// It was decided whether the window comes back at the next launch.
+    left: bool,
     /// Shared with the window's `Options::before_unload`.
     asks: Rc<Cell<bool>>,
     window: Window,
@@ -424,12 +434,18 @@ impl Entry {
         let input = port.ticket.joint_input().unwrap_or(input);
         let closing = Arc::new(AtomicBool::new(false));
         let kept = Rc::new(Cell::new(false));
+        let closes = Closing {
+            id: port.id,
+            flag: closing.clone(),
+            updates: port.updates.clone(),
+        };
         let entry = Self {
             place,
             kept: kept.clone(),
             quits: false,
             ticket: port.ticket.clone(),
-            closing: closing.clone(),
+            closing,
+            left: false,
             asks: Rc::new(Cell::new(port.asks)),
             window: window.clone(),
             input: input.clone(),
@@ -444,7 +460,7 @@ impl Entry {
                 events,
                 port,
                 kept,
-                closing,
+                closing: closes,
             },
         )
     }
@@ -510,6 +526,29 @@ fn request(
         }
     }
     launch.push((issued_epoch, url));
+}
+
+/// Window `id` closes. It comes back at the next launch if the person quit the app or if no other
+/// window is open, and then it is the `last` one.
+fn leave(
+    id: u64,
+    live: &mut BTreeMap<u64, Entry>,
+    returns: Option<&Arc<Returns>>,
+    last: &mut Option<usize>,
+) {
+    let Some(entry) = live.get_mut(&id).filter(|entry| !entry.left) else {
+        return;
+    };
+    entry.left = true;
+    let (place, quits) = (entry.place, entry.quits);
+    if quits {
+        return;
+    }
+    if live.values().all(|entry| entry.left) {
+        *last = Some(place);
+    } else if let Some(returns) = returns {
+        returns.forget(place);
+    }
 }
 
 /// Take a window that has closed off the list. Returns the address that its page did not take.
@@ -661,16 +700,19 @@ where
         let mut launch = vec![(0, entry.url().to_owned())];
         // The launch brings back every window that was open when the app ended. An address that it
         // asks for goes before what the first one had.
-        let folder = || match group.as_ref().and_then(|group| group.folder()) {
-            Some(folder) => Ok(folder),
-            None => data_dir(app),
+        let own = || (!dev).then(|| Returns::open(plan, || data_dir(app)))?;
+        #[cfg(all(feature = "account", feature = "collection-windows"))]
+        let returns = match group.as_ref().and_then(|group| group.account.as_ref()) {
+            Some(account) => account.returns.clone(),
+            None => own(),
         };
-        let returns = (!dev).then(|| Returns::open(plan, folder));
-        let returns = returns.flatten();
+        #[cfg(not(all(feature = "account", feature = "collection-windows")))]
+        let returns = own();
         let mut places: VecDeque<_> = returns.iter().flat_map(|r| r.places()).collect();
         for _ in places.iter().skip(1) {
             launch.push((0, LaunchUrl::default().url().to_owned()));
         }
+        let mut last = None;
         let mut stopping = false;
         let mut status = Ok(());
         loop {
@@ -680,6 +722,10 @@ where
                 }
                 next += 1;
                 let id = next;
+                // The app goes on after its last window.
+                if let (Some(returns), Some(place)) = (&returns, last.take()) {
+                    returns.forget(place);
+                }
                 let returning = places.pop_front();
                 let place = returning.unwrap_or_else(|| {
                     let taken = |n: &usize| live.values().any(|e: &Entry| e.place == *n);
@@ -754,15 +800,12 @@ where
                 }
             };
             match event {
+                Some(Event::Closes(id)) => leave(id, &mut live, returns.as_ref(), &mut last),
                 Some(Event::Retire(id)) => {
-                    let (place, quits) = (live[&id].place, live[&id].quits);
+                    // An error ends a window that nobody closed.
+                    leave(id, &mut live, returns.as_ref(), &mut last);
                     let asked = retire(id, &mut live);
                     launch.extend(asked.filter(|_| !stopping));
-                    // Closing the last window ends the app, and then that window comes back.
-                    let goes_on = !(live.is_empty() && launch.is_empty());
-                    if let Some(returns) = returns.as_ref().filter(|_| goes_on && !quits) {
-                        returns.forget(place);
-                    }
                 }
                 Some(Event::Reset(issuer, epoch)) if current(epoch) => {
                     for (&id, entry) in &live {

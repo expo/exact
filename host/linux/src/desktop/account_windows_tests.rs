@@ -1,3 +1,4 @@
+use super::super::browser::{self, Route};
 use super::super::tests::{config, granted};
 use super::*;
 use crate::desktop::close_tests::window_tests::{showing, until};
@@ -329,6 +330,108 @@ async fn come_back(app: Rc<App>) {
     press(&first, "Leave").await;
 }
 
+/// A window closes while its request writes, and then the other one. Only the last one to close comes
+/// back, and after `sign_out` nothing of the person before.
+async fn close_both(service: Receiver<Call>, app: Rc<App>, sign_out: bool) {
+    let windows = Windows::default();
+    let first = windows.next("Page /").await;
+    press(&first, "Sign in").await;
+    shows(&[&first], &["north"]).await;
+    press(&first, "More").await;
+    let second = windows.next("Page /more").await;
+    press(&second, "Add").await;
+    press(&second, "Add").await;
+    shows(&[&second], &["Made 2"]).await;
+    press(&second, "Ask").await;
+    let calls = requests(&service, 2).await;
+    let record = app.data.get().unwrap().join("windows/1");
+    until("the record", || record.exists()).await;
+
+    press(&second, "Leave").await;
+    until("the closing window", || !second.is_visible()).await;
+    if sign_out {
+        press(&first, "Sign out").await;
+        shows(&[&first], &["Nobody"]).await;
+        assert!(!record.exists(), "a record outlived the sign-out");
+        press(&first, "Sign in").await;
+    }
+    let person = if sign_out { "south" } else { "north" };
+    shows(&[&first], &[person]).await;
+    press(&first, "Add").await;
+    shows(&[&first], &["Made 1"]).await;
+    press(&first, "Leave").await;
+    until("the last window", || !first.is_visible()).await;
+    let open = || Window::list_toplevels().contains(second.upcast_ref());
+    assert!(open(), "the window waits for its reply");
+    for call in calls {
+        call.answer("200 OK", JSON, r#"{"name":"late"}"#);
+    }
+
+    until("the next launch", || app.launches.get() == 2).await;
+    until("a window", || !showing("Leave").is_empty()).await;
+    let back = showing("Leave").remove(0);
+    shows(&[&back], &[person, "Page /", "Made 1"]).await;
+    assert_eq!(showing("Leave").len(), 1, "one window comes back");
+    press(&back, "Leave").await;
+}
+
+/// The window closes before it shows that nobody is signed in.
+async fn sign_out_and_close(app: Rc<App>) {
+    let first = Windows::default().next("Page /").await;
+    press(&first, "Sign in").await;
+    shows(&[&first], &["north"]).await;
+    press(&first, "Add").await;
+    shows(&[&first], &["Made 1"]).await;
+    let record = app.data.get().unwrap().join("windows/0");
+    until("the record", || record.exists()).await;
+    click(&first, "Sign out");
+    first.close();
+    until("the next launch", || app.launches.get() == 2).await;
+    let first = Windows::default().next("Page /").await;
+    shows(&[&first], &["Nobody", "Made 0"]).await;
+    press(&first, "Leave").await;
+}
+
+/// A reply of the browser, as the desktop delivers it.
+fn replied(url: &str, person: &str) -> String {
+    let step = SignInStep::Authorize { url: url.into() };
+    match granted(&step, person) {
+        Ok(Proof::Callback(reply)) => reply,
+        _ => panic!("no reply"),
+    }
+}
+
+/// The window that asked the browser closes before the person has answered there.
+async fn close_asking(asked: Receiver<String>, app: Rc<App>) {
+    let windows = Windows::default();
+    let first = windows.next("Page /").await;
+    press(&first, "More").await;
+    let second = windows.next("Page /more").await;
+    let url = || {
+        let url = OnceCell::new();
+        async {
+            until("the browser", || {
+                asked.try_recv().map(|next| url.set(next)).is_ok()
+            })
+            .await;
+            url.into_inner().unwrap()
+        }
+    };
+    press(&first, "Sign in").await;
+    let late = url().await;
+    first.close();
+    let open = || Window::list_toplevels().contains(first.upcast_ref());
+    until("the end of the window", || !open()).await;
+    let route = app.route.get().unwrap();
+    assert!(!route.deliver(&replied(&late, "north")), "a late reply");
+
+    press(&second, "Sign in").await;
+    let next = url().await;
+    assert!(route.deliver(&replied(&next, "south")));
+    shows(&[&second], &["south", "Page /"]).await;
+    press(&second, "Leave").await;
+}
+
 /// What the hand knows of the app that runs beside it.
 #[derive(Default)]
 struct App {
@@ -340,6 +443,9 @@ struct App {
     fixture: OnceCell<fixture::Notebook>,
     /// What a second launch brings forward.
     front: Rc<glib::WeakRef<Window>>,
+    /// Signs in through a browser, which `asks` stands for.
+    route: OnceCell<Route>,
+    asks: OnceCell<Sender<String>>,
 }
 
 /// Run `source` `times` over the same data, with `hand` beside it.
@@ -376,6 +482,26 @@ fn launched<H: Future<Output = ()> + 'static>(
             let open = move |_| Ok((store, ()));
             let setup = |_: &mut Options, window: &Window| {
                 keep_front(window, &shown.front);
+                if let Some(asks) = shown.asks.get().cloned() {
+                    let auth = fixture.config.auth.clone();
+                    let route = || Route::new("dev.exact.account", auth, api::account::decode);
+                    let route = shown.route.get_or_init(route).clone();
+                    let (notices, heard) = unbounded();
+                    let over = Rc::new(window.downgrade());
+                    drop(browser::listen(over, shown.front.clone(), heard));
+                    let authorize: Authorize = Arc::new(move |step, cancel| {
+                        let SignInStep::Authorize { url } = step else {
+                            panic!("Notes signs in through the browser")
+                        };
+                        let open = || {
+                            asks.send(url.clone()).unwrap();
+                            Ok(())
+                        };
+                        let reply = route.wait(url, &notices, cancel, open);
+                        reply.map(Proof::Callback)
+                    });
+                    return Ok((Answers::default(), authorize));
+                }
                 let people = people.clone();
                 let authorize: Authorize = Arc::new(move |step, _| {
                     let person = people.lock().unwrap().next().unwrap();
@@ -451,9 +577,105 @@ fn a_window_that_closes_waits_for_its_reply_out_of_sight() {
 fn the_windows_of_an_account_come_back_until_a_sign_out() {
     launched(
         "account::several::tests::the_windows_of_an_account_come_back_until_a_sign_out",
-        NOTES.replacen("state made = 0", "state made = 0 restore", 1),
+        keeping(),
         2,
         |_| {},
         |_, app| come_back(app),
     );
+}
+
+fn keeping() -> String {
+    NOTES.replacen("state made = 0", "state made = 0 restore", 1)
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn only_the_last_window_to_close_comes_back() {
+    launched(
+        "account::several::tests::only_the_last_window_to_close_comes_back",
+        keeping(),
+        2,
+        |_| {},
+        |service, app| close_both(service, app, false),
+    );
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn a_sign_out_forgets_a_window_that_waits_to_close() {
+    launched(
+        "account::several::tests::a_sign_out_forgets_a_window_that_waits_to_close",
+        keeping(),
+        2,
+        |_| {},
+        |service, app| close_both(service, app, true),
+    );
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn a_sign_out_forgets_the_window_that_closes_with_it() {
+    launched(
+        "account::several::tests::a_sign_out_forgets_the_window_that_closes_with_it",
+        keeping(),
+        2,
+        |account| {
+            let record = account.config.base.join("windows/0");
+            assert!(!record.exists(), "a record outlived the sign-out");
+        },
+        |_, app| sign_out_and_close(app),
+    );
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn a_browser_sign_in_ends_with_its_window() {
+    let (asks, asked) = mpsc::channel();
+    launched(
+        "account::several::tests::a_browser_sign_in_ends_with_its_window",
+        NOTES.into(),
+        1,
+        |_| {},
+        move |_, app| {
+            assert!(app.asks.set(asks).is_ok());
+            close_asking(asked, app)
+        },
+    );
+}
+
+#[test]
+fn a_cancelled_browser_sign_in_takes_no_reply() {
+    let auth = fixture::notebook(fixture::NOTES).unwrap().config.auth;
+    let back = auth.callback_uri.clone();
+    let route = Route::new("dev.exact.account", auth, api::account::decode);
+    let (notices, _heard) = unbounded();
+    let refused = |reply| matches!(reply, Err(AuthError::AccessDenied));
+    let url = |state: &str| format!("https://notes.example/?state={state}");
+    let reply = |state: &str| format!("{back}?code=1&state={state}");
+
+    let cancel = Cancellable::new();
+    let ended = route.wait(&url("a"), &notices, &cancel, || {
+        cancel.cancel();
+        assert!(!route.deliver(&reply("a")), "a late reply");
+        Ok(())
+    });
+    assert!(refused(ended));
+    // The window can close before the browser opens.
+    let ended = route.wait(&url("b"), &notices, &cancel, || {
+        panic!("the browser opened")
+    });
+    assert!(refused(ended) && !route.deliver(&reply("b")));
+
+    // An attempt that ends later leaves the next one alone.
+    let first = Cancellable::new();
+    let ended = route.wait(&url("c"), &notices, &first, || {
+        let next = route.wait(&url("d"), &notices, &Cancellable::new(), || {
+            first.cancel();
+            assert!(!route.deliver(&reply("c")) && route.deliver(&reply("d")));
+            Ok(())
+        });
+        assert_eq!(next.ok(), Some(reply("d")));
+        Ok(())
+    });
+    assert!(refused(ended));
 }

@@ -3,8 +3,10 @@
 use super::seat::{Door, Seat};
 use super::*;
 use crate::desktop::windows::{self, grouped, Group};
+use crate::returns::Returns;
 use api::account::AuthConfig;
 use exact_auth_door::{AccountEngine, Many, Outbound, WindowOpener};
+use exact_auth_oauth::AccountState;
 use exact_core_engine::ExactApp;
 use exact_store_file_host::NativeDirectory;
 use std::collections::BTreeMap;
@@ -409,6 +411,8 @@ struct Account {
     app: Arc<ExactApp>,
     /// How many logins the windows have left.
     logins: Arc<AtomicU64>,
+    /// What the windows come back with.
+    returns: Option<Arc<Returns>>,
     said: Sender<Said>,
     dev: bool,
     #[cfg(test)]
@@ -432,6 +436,7 @@ struct Host<'a, B: LeasedBackend + 'static> {
     running: BTreeMap<u64, Running<'a>>,
     auth: AuthConfig,
     logins: Arc<AtomicU64>,
+    returns: Option<Arc<Returns>>,
     /// The windows empty themselves for the next login.
     leaving: bool,
     wall: WallPoll,
@@ -519,6 +524,7 @@ impl Account {
             running: BTreeMap::new(),
             auth,
             logins: self.logins,
+            returns: self.returns,
             leaving: false,
             wall,
             hours: None,
@@ -673,6 +679,16 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
         });
         for id in self.running.keys().copied().collect::<Vec<_>>() {
             self.run(id, None);
+        }
+        // The sign-out is not answered before this, and a window that has closed saves nothing now.
+        let ended = self.with(|shared| match shared.door.snapshot().state {
+            AccountState::SignedOut => true,
+            AccountState::SignedIn => shared.door.partition().is_some(),
+            // The same login can come back.
+            AccountState::Locked | AccountState::Unavailable => false,
+        });
+        if let Some(returns) = self.returns.as_ref().filter(|_| ended) {
+            returns.end_login();
         }
         self.with(|shared| shared.left = None);
         drop(left);
@@ -839,7 +855,10 @@ pub(super) fn present<const MOTION: bool>(
 impl Account {
     fn new(config: DoorConfig, plan: &exact_plan::Plan, dev: bool) -> (Self, Receiver<Said>) {
         let (said, heard) = mpsc::channel();
+        let folder = || Ok(config.base.clone());
+        let returns = (!dev).then(|| Returns::open(plan, folder)).flatten();
         let account = Self {
+            returns,
             config,
             app: ExactApp::new(plan.clone()),
             logins: Arc::default(),
@@ -875,7 +894,7 @@ impl Account {
             hears: Arc::new(move |id, action| {
                 let _ = queue.send(Said::Hears(id, action));
             }),
-            folder: self.config.base.clone(),
+            returns: self.returns.clone(),
         };
         let group = Group::of_account(self.app.clone(), shared);
         let turns = exact_core_plan::plan_reads_orientation(plan);

@@ -481,7 +481,7 @@ async fn session(
         if !(asks.get() && shown && tx.send(Action::RequestClose).is_ok()) {
             #[cfg(feature = "commands")]
             if let Some(closing) = &closing {
-                closing.store(true, std::sync::atomic::Ordering::Release);
+                closing.accept();
             }
             let _ = close.unbounded_send(Ok(()));
         }

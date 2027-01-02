@@ -8,17 +8,26 @@ use std::{
     fs::{self, File, TryLockError},
     io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc, Mutex,
+    },
 };
 
 /// The records of one app. One process holds them at a time.
 pub struct Returns {
     dir: PathBuf,
     lock: File,
+    /// The places of the windows that have closed and do not come back, although they can still
+    /// have a last page to save.
+    closed: Mutex<Vec<usize>>,
+    /// How many logins have ended.
+    logins: AtomicU32,
 }
 
 /// The record of one window.
 pub struct Record {
+    place: usize,
     path: PathBuf,
     /// Whether the window opened without the pages below its own. The engine takes a page back only
     /// in a window of the same kind, so the file starts with a byte that says it.
@@ -27,7 +36,9 @@ pub struct Record {
     found: Option<Vec<u8>>,
     /// The last export, and the revision of the page that it was made at.
     saved: Option<(u64, Option<Vec<u8>>)>,
-    _returns: Arc<Returns>,
+    /// The login that `found` and `saved` belong to, as [`Returns::logins`] counts.
+    login: u32,
+    returns: Arc<Returns>,
 }
 
 // A process that the app starts can hold a copy of the descriptor until it runs its program.
@@ -64,7 +75,12 @@ impl Returns {
         let options = options.create(true).truncate(false).write(true);
         let lock = options.open(dir.join("lock")).map_err(state)?;
         match lock.try_lock() {
-            Ok(()) => Ok(Some(Self { dir, lock })),
+            Ok(()) => Ok(Some(Self {
+                dir,
+                lock,
+                closed: Mutex::default(),
+                logins: AtomicU32::new(0),
+            })),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(e)) => Err(state(e)),
         }
@@ -87,17 +103,23 @@ impl Returns {
     /// and is `rooted` if it was then.
     pub fn record(self: &Arc<Self>, place: usize, returns: bool, rooted: bool) -> Record {
         let path = self.path(place);
+        self.closed
+            .lock()
+            .unwrap()
+            .retain(|closed| *closed != place);
         let found = returns.then(|| read(&path)).flatten();
         let found = found.and_then(|mut bytes| match bytes.first()? {
             kind @ (b'0' | b'1') => Some((*kind == b'1', bytes.split_off(1))),
             _ => None,
         });
         Record {
+            place,
             path,
             rooted: found.as_ref().map_or(rooted, |(rooted, _)| *rooted),
             found: found.map(|(_, record)| record),
             saved: None,
-            _returns: self.clone(),
+            login: self.logins.load(Ordering::Acquire),
+            returns: self.clone(),
         }
     }
 
@@ -109,9 +131,22 @@ impl Returns {
         self.record(0, returns, false)
     }
 
-    /// The window at `place` has closed while the app goes on, so it does not come back.
+    /// The window at `place` closes while the app goes on, so it does not come back, whatever it
+    /// still saves.
     pub fn forget(&self, place: usize) {
+        // A save holds this too, so none can follow the removal.
+        let mut closed = self.closed.lock().unwrap();
+        closed.push(place);
         remove(&self.path(place));
+    }
+
+    /// The login that the windows showed has ended, and no window comes back with what it had. Call
+    /// it on the thread that saves the records.
+    pub fn end_login(&self) {
+        self.logins.fetch_add(1, Ordering::AcqRel);
+        for place in self.places() {
+            remove(&self.path(place));
+        }
     }
 }
 
@@ -159,11 +194,20 @@ impl Record {
     /// What the window opens with, once. An address that the launch or another window asks for goes
     /// before it, and then the caller drops it.
     pub fn take(&mut self) -> Option<Vec<u8>> {
+        self.follow_login();
         self.found.take()
+    }
+
+    fn follow_login(&mut self) {
+        let login = self.returns.logins.load(Ordering::Acquire);
+        if std::mem::replace(&mut self.login, login) != login {
+            (self.found, self.saved) = (None, None);
+        }
     }
 
     /// Save what the engine exports for its page at `revision`, if the page has changed since.
     pub fn follow(&mut self, revision: u64, export: impl FnOnce() -> Option<Vec<u8>>) {
+        self.follow_login();
         if self.saved.as_ref().is_none_or(|(at, _)| *at != revision) {
             self.save(revision, export());
         }
@@ -172,6 +216,11 @@ impl Record {
     /// Save `record`, or remove the file where the engine has none: after a sign-out in another
     /// window, or when the states take more than they may.
     pub fn save(&mut self, revision: u64, record: Option<Vec<u8>>) {
+        self.follow_login();
+        let closed = self.returns.closed.lock().unwrap();
+        if closed.contains(&self.place) {
+            return;
+        }
         if self.saved.as_ref().is_none_or(|(_, old)| *old != record) {
             let kept = record.as_ref().is_some_and(|bytes| {
                 replace(&self.path, self.rooted, bytes)
