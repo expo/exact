@@ -1035,6 +1035,17 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
     // not the leading or the trailing one (D4).
     let shown: Vec<&Node> = children.iter().filter(|c| !hidden(c)).collect();
     let last = shown.len().saturating_sub(1);
+    // A swipe with its own leading padding keeps the row box on the scroll.
+    // Its symbols still take their positions from the named content.
+    let content = if tag == "scroll" {
+        attrs
+            .iter()
+            .rev()
+            .find(|a| a.name == "swipeContent")
+            .map(|a| swipe_rows::content_matcher(&a.value))
+    } else {
+        None
+    };
     let mut at_shown = 0;
     let titled = title_button(class.cx, children);
     let counted = children.iter().any(count::is);
@@ -1061,7 +1072,11 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             grow: &title_grow,
         };
         let before = texts.clone();
-        parts.push(part(child, at, &mut texts));
+        let mut piece = part(child, at, &mut texts);
+        if let Some(named) = &content {
+            part::swipe_symbols(&mut piece, named, at);
+        }
+        parts.push(piece);
         counts.push((before, texts.clone()));
     }
     if let Some(k) = line_start(children, class) {

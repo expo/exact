@@ -591,6 +591,39 @@ component App:
             .into(),
         );
         emit(
+            format!("swipe-symbols-{development}"),
+            r##"component App:
+  state n = 0
+  action change:
+    n = n + 1
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          text "Plain"
+          image "symbol:forward-chevron" alt=""
+        scroll swipeContent="item" swipeLeading=SwipeActions(ids=["pin"]):
+          button id="pin" press=change:
+            image "symbol:checkmark" alt="Pin"
+          link id="item" href="#item":
+            image "symbol:star" alt=""
+            text "First Item" flex=1
+            image "symbol:forward-chevron" alt=""
+        scroll swipeContent="second" swipeTrailing=SwipeActions(ids=["read"]):
+          row id="second":
+            text "Second"
+            image "symbol:forward-chevron" alt=""
+          button "Read" id="read" press=change
+        scroll padding-left=8 swipeContent="third" swipeLeading=SwipeActions(ids=["save"]) swipeTrailing=SwipeActions(ids=["hide"]):
+          row id="third":
+            text "Third"
+            image "symbol:forward-chevron" alt=""
+          button "Save" id="save" press=change
+          button "Hide" id="hide" press=change
+"##
+            .into(),
+        );
+        emit(
             format!("counts-{development}"),
             r#"use Badge, Count from "exact:content"
 routes nav:

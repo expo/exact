@@ -56,6 +56,56 @@ fn artwork(node: &Node, class: ClassRows<'_>) -> bool {
         && !cell::worded(node)
 }
 
+pub(super) fn swipe_symbols(node: &mut Node, named: &dyn Fn(&[Attr]) -> bool, at: Place<'_>) {
+    fn style(node: &mut Node, at: Place<'_>) {
+        if symbol(at.class.cx, node).is_some() {
+            *node = part(node, at, &mut Count::Known(0));
+        } else if matches!(node, Node::When { .. } | Node::Match { .. }) {
+            for arm in node.child_lists_mut() {
+                for child in arm.iter_mut() {
+                    style(child, at);
+                }
+            }
+        }
+    }
+    if let Node::Element {
+        attrs, children, ..
+    } = node
+    {
+        if named(attrs) {
+            let last = children
+                .iter()
+                .filter(|n| !hidden(n))
+                .count()
+                .saturating_sub(1);
+            for (i, child) in children.iter_mut().filter(|n| !hidden(n)).enumerate() {
+                if i == 0 || i == last {
+                    style(
+                        child,
+                        Place {
+                            i,
+                            last,
+                            titled: false,
+                            ..at
+                        },
+                    );
+                }
+            }
+            return;
+        }
+    }
+    if matches!(
+        node,
+        Node::Element { .. } | Node::When { .. } | Node::Match { .. }
+    ) {
+        for arm in node.child_lists_mut() {
+            for child in arm.iter_mut() {
+                swipe_symbols(child, named, at);
+            }
+        }
+    }
+}
+
 pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
     let Place {
         i,
