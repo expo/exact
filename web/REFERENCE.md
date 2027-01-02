@@ -1119,7 +1119,7 @@ component App:
 - Serve the published files of the same build beside interactive documents. `None` also means that the app reads neither HTTP nor `app.ts`, so the published page is complete.
 - Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses account data and reads from [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web`. A document without scripts also refuses package operations, `app.ts` reads, persisted state, timers, viewport and clock reads.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
-- If a resource argument [names the server](../docs/site/pages/contract.md#let-a-person-choose-the-server), the browser fetches that resource and any others whose requests depend on its answer. `answer.left_out` lists the ones the first view needs. Even if only another page uses the argument, `render_compiled` skips request rendering for the whole app. Serve the published route when it returns `None` or reports a `refusal`.
+- If a resource argument [names the server](../docs/site/pages/contract.md#let-a-person-choose-the-server), the browser fetches that resource and any others whose requests depend on its answer. `answer.left_out` lists the ones the first view needs. Even if only another page uses the argument, `render_compiled` skips request rendering for the whole app. Serve the published route when it returns `None`.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
 
 #### Open a request page at a scroll offset
@@ -1143,8 +1143,8 @@ state, `exactViewport()`, `exactTime()`, `exactPage()`, the URL fragment, a reso
 whose argument names the server, an unlisted `app.ts` source, a package operation or
 the dimensions of a picture from a source. The message names the attribute and its line.
 
-Only a page with a script can set the opening offset. Even for a constant offset,
-serve the published route when `render_compiled` returns `None` or reports a `refusal`.
+Only a page with a script can set the opening offset. When `render_compiled` encounters
+an offset, even a constant one, it returns `None`. Serve the published route.
 
 #### Deploy a request server without the app directory
 
@@ -1828,7 +1828,9 @@ Set `"renderer": "uniform"` in `app.json` to try Exact's renderer on the web. Th
 
 On a static page without routes, give at least one empty `box` inside another element a positive fixed `width` and `height` and an opaque hex `background-color`. Use no handlers or other styles on that box. Every box with a background must meet these rules. Use only boxes, rows, columns, text and text inputs in the body. The published page paints the boxes after the browser loads. If the browser cannot supply Canvas 2D, the boxes keep their CSS fills.
 
-In an app with routes, put a native text input directly inside a row with an opaque fill and equal circular corner radii. Leave handlers off the row. Exact paints the rounded background. The field and its contents stay in the document. The browser keeps its own fill at fractional display scales, in print and in forced colors.
+In an app with routes, put a native text input directly inside a plain row. Use literal values for the row’s opaque `background-color` and its `border-radius`. Give all four corners the same circular radius. Leave off handlers, margins, borders and shadows. The row can set its width, height, padding, gaps, `display`, `flex-direction`, `align-items` and text color. The field and its contents stay in the document.
+
+Uniform paints the background when the display scale is a whole number and the row’s edges fall on device pixels. The radius must be a whole number from 1 to 64 device pixels. Both dimensions must allow at least one device pixel between the corners. Otherwise the browser keeps its own fill, as it does in print and in forced colors.
 
 ## Lengths and paint
 

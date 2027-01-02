@@ -24,7 +24,7 @@ nothing.
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with an account collection | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with an account collection | No | No |
-| [`openWindow`](#open-a-window) | Yes | Yes | Yes | Yes | Not with a `collection` | [Except in an overlay](../docs/site/pages/platforms/windows.md#open-another-window) |
+| [`openWindow`](#open-a-window) | Yes | Yes | Yes | Yes | [Except with an account or a collection with a route guard](../docs/site/pages/windows.md#share-state-between-windows) | [Except in an overlay](../docs/site/pages/platforms/windows.md#open-another-window) |
 | `saveFile` | With an app module | No | No | Text only | No | Text only |
 | `setScheme` | Yes | Yes | Yes | Yes | Yes | Yes |
 | [`setLocale`](../contract/reference/docs/contract-grammar.md#formatting-by-locale) | Live standalone pages | Yes | Yes | Yes | Yes | Yes |
@@ -1036,8 +1036,9 @@ component App:
 - On the web, call `openWindow` directly from a press so the browser can
   open a tab or window.
 - Android opens a separate task. macOS, Linux and Windows open a window.
-- `exact check linux` refuses `openWindow` in an app with an account or a
-  [collection](../docs/site/pages/windows.md#share-state-between-windows).
+- On Linux, windows can [share a local collection](../docs/site/pages/windows.md#share-state-between-windows).
+  `exact check linux` refuses `openWindow` if the app has an account or
+  combines a collection with a route guard.
   Use `nav = go(nav, path("notes"))` to open the route in the same window.
 - `exact check windows` refuses `openWindow` in an app whose window
   [covers every display](../docs/site/pages/platforms/windows.md#cover-every-display).

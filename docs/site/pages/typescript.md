@@ -1711,7 +1711,7 @@ ibex has no global `fetch`. In an ordinary app a call that uses it fails.
 
 If the app declares `dataActor`, both app code and packages can test for global `fetch` with `typeof fetch` or `typeof (fetch)`. Both return `"undefined"`. The build rejects reads of global `fetch` in app code and at package load. A package function that reads it later throws when it does. Use the [granted import](#share-typescript-state-across-calls) inside the actor.
 
-For HTTP reads, use a Contract source with a `url`. For a mutation, use `import { fetch } from "exact:http"` in `exact dev ios`, in a standalone iOS app without a collection, in a standalone macOS app, or on Android, Linux or Windows. With a device-local collection, this works on macOS, Android and Linux. With an [account collection](sign-in.md#keep-records-per-account), use a session actor in a standalone macOS or iOS build.
+For HTTP reads, use a Contract source with a `url`. For a mutation, use `import { fetch } from "exact:http"`. Without a collection, this works in `exact dev ios`, in standalone iOS and macOS apps and on Android, Linux and Windows. With a device-local collection, it works on macOS, Android and Linux. With an [account collection](sign-in.md#keep-records-per-account), use a session actor in a standalone macOS or iOS build.
 
 For a resource, list the source in [`dataActor.sources`](#share-typescript-state-across-calls) and use `await fetch(url, {})`. This works in standalone Android APKs built from source, on Linux, and in standalone macOS and iOS builds. Windows supports only the mutation form. In `exact test`, [the test answers the request](testing.md#answer-a-request-from-typescript).
 
