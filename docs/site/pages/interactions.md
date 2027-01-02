@@ -1226,7 +1226,7 @@ component App:
       text last
 ```
 
-Opening an open panel again or changing its size sends no event. On iOS a popover can appear as a sheet. Swiping it away still sends `open` to `closed`. Removing the panel from the page does not call its action. On iOS, a panel with `toggle` has no `role`, or one of `dialog`, `group`, `alert` and `status`. A native pull-down menu (`role="menu"`) sends none. On both iOS and Android, a native alert (`role="alertdialog"`) uses `close`.
+Opening an open panel again or changing its size sends no event. On iOS a popover can appear as a sheet. Swiping it away still sends `open` to `closed`. Removing the panel from the page does not call its action. On iOS, a panel with `toggle` has no `role`, or one of `dialog`, `group`, `alert` and `status`. Alerts and menus send `toggle` too, as described below.
 
 On iOS, Android and Windows, a `dialog` with `popover` sends `toggle` in both presentations. Open the modal with `showModal` or a button with `commandfor="info-popover" command="show-modal"`. On the web, browsers that support `toggle` on dialogs also report modal changes. On macOS, only the popover sends `toggle`.
 
@@ -1254,6 +1254,33 @@ component App:
         button "Done" press=done
         button "Hide" popovertarget="info-popover" popovertargetaction="hide"
 ```
+
+On iOS and Android, add `popover` to a native alert (`role="alertdialog"`) to hear when it opens and closes. `toggle` runs after an action, after Back on Android or a tap outside a list of choices, and after your own `close`. When one alert leads to another, each reports its own changes. Adding, renaming or removing an action leaves the alert open and sends nothing. This app shows whether the question is open:
+
+```contract
+component App:
+  state asking = false
+  state name = "Draft"
+  action ask:
+    showModal("question")
+  action remove:
+    name = "Deleted"
+  action changed(e: ToggleEvent):
+    asking = e.newState == "open"
+  view:
+    column padding=32 gap=12:
+      button "Delete" press=ask
+      text name
+      text (asking ? "Waiting for an answer" : "Ready")
+      dialog id="question" popover="auto" role="alertdialog" aria-label="Delete the draft?" toggle=changed:
+        text "You cannot get it back."
+        button "Delete draft" press=remove commandfor="question" command="close"
+        button "Cancel" commandfor="question" command="close"
+```
+
+On the phones, as on the web, the action's `press` runs first, then the alert's `close`, then `toggle`.
+
+Put `toggle` on a `role="menu"` in the same way. iOS tells it only for a menu that buttons in the page open, by a tap or with `contextPopover` by a hold. It does not tell when the menu of a navigation bar, a submenu, or the menu of a row, a link or a tab closes, so `exact check ios` refuses `toggle` there. Change your state in the `press` of the menu's items instead.
 
 For content that can be taller than the panel, set a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout. To cut the content off instead, add `overflow="hidden"`.
 

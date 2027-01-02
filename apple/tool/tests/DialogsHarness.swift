@@ -465,7 +465,8 @@ struct DialogsMain {
     var drained = false
     DispatchQueue.main.async { drained = true }
     wait { drained }
-    let reopened = host.toggles == ["closed,open", "open,closed", "closed,open", "closed,open"]
+    let cycle = ["closed,open", "open,closed"]
+    let reopened = host.toggles == cycle + cycle + ["closed,open"]
     scene.inertNodes.insert(2)
     host.dialogues.close(2)
     scene.inertNodes.remove(2)
@@ -476,7 +477,7 @@ struct DialogsMain {
     host.dialogues.refresh(replaced: [])
     host.applyingRevision = false
     check(
-      deferred && reopened && skippedInert && host.toggles.count == 5 && host.refusals.isEmpty,
+      deferred && reopened && skippedInert && host.toggles.count == 6 && host.refusals.isEmpty,
       "deferred \(deferred), reopened \(reopened), inert \(skippedInert), events \(host.toggles), refusals \(host.refusals)"
     )
     scene.dialogs[2] = panel

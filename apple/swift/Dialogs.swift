@@ -638,13 +638,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     popover.sourceView = nil
     popover.sourceView = container
   }
-  func deliverAlert(_ target: NativeTarget, then close: @escaping (AlertClose) -> Void) -> Bool {
-    guard let host else { return false }
-    // UIKit dismisses before it invokes the alert action. Report that dismissal
-    // after the activation in the input queue, including when its commit aborts.
-    defer { close(.afterPostedTurn) }
-    return host.nativeInput(target, .activate)
-  }
   private func activeDialogIDs(in s: Snapshot) -> [UInt32] {
     #if NAVIGATION
       return s.all.filter { row($0) != nil && !s.inert($0) }
@@ -992,18 +985,22 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       DialogHost.scheduleAlertActionDeduplication(alert)
     }
     if controller.presentingViewController != nil || controller.viewIfLoaded is Banner {
+      // An alert that only takes new actions was open all along.
+      let opens = panel || controller is UIAlertController && !replacing.contains(id)
       removePendingShow(id)
       if pending?.1 == id { pendingCascaded = nil }
       nextSeq += 1
       presented[id] = (nextSeq, presentedTarget, dialog?.kind == 3)
       if dialog?.kind == 2 { actionSheetOpeners[id] = opener }
       // This presentation can close again before the previous Close reaches the main queue.
+      let reopens = pendingPostedCloses.values.contains { $0.contains(where: reopened) }
       for seq in pendingPostedCloses.keys {
         pendingPostedCloses[seq]?.removeAll(where: reopened)
       }
       dialogMenuChanged(self)
       reportStack()
-      if panel { reportPopover(self, presentedTarget, open: true) }
+      if opens && reopens { reportPopover(self, presentedTarget, open: false) }
+      if opens { reportPopover(self, presentedTarget, open: true) }
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
       cancelSheetLayout(host, controller)

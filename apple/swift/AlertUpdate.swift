@@ -193,6 +193,14 @@ extension DialogHost {
     return true
   }
 
+  func deliverAlert(_ target: NativeTarget, then close: @escaping (AlertClose) -> Void) -> Bool {
+    guard let host else { return false }
+    // UIKit dismisses before it invokes the alert action. Report that dismissal
+    // after the activation in the input queue, including when its commit aborts.
+    defer { close(.afterPostedTurn) }
+    return host.nativeInput(target, .activate)
+  }
+
   /// UIKit leaves out the row of a title or message that is `nil`.
   func setWords(_ id: UInt32, _ alert: UIAlertController, in s: Snapshot) {
     let title = text(id)
