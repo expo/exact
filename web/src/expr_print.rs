@@ -859,7 +859,7 @@ pub(super) fn collection(
     }
     let mut list = entry(js, false);
     list.const_literal = is_const && !list.js.starts_with("$list");
-    list.style_type = values.iter().find_map(|v| v.style_type);
+    list.style_type = Entry::common_type(values);
     list.empty = ops[at].op == Opcode::List && n == 0;
     list.picture = values.iter().find_map(|v| {
         let text = v.value.as_ref()?.as_str()?;
@@ -1007,7 +1007,8 @@ pub(super) fn inline_derive(
     }
     #[cfg(test)]
     tests::PRINTS.set(tests::PRINTS.get() + 1);
-    let mut value = super::lower_checked(plan, d.body, &owner, errors, traps, None)?;
+    let mut value = super::lower_checked(plan, d.body, &owner, errors, traps, None)
+        .map_err(|why| super::finite_eval::name_derives(plan, [id], why))?;
     if scope.string_choices && value.condition_key.is_none() {
         value.condition_key = Some(value.js.clone());
     }
@@ -1021,9 +1022,11 @@ pub(super) fn inline_derive(
         value.js = format!("$derive(false,()=>{})", value.js);
         value.const_literal = false;
     }
+    scope.shorten(&mut value);
     if let Some(inline) = &scope.inline {
         // Bound the extra copies even when just one branch grows very large.
-        if value.js.len() <= 64 * 1024 && inline.borrow().len() < 64 {
+        let bytes = value.js.len();
+        if bytes <= super::scope::NAMED || bytes <= 64 * 1024 && inline.borrow().len() < 64 {
             inline.borrow_mut().insert(key, (value.clone(), *traps));
         }
     }

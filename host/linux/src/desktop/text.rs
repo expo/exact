@@ -80,13 +80,16 @@ pub(super) fn runs(
         }
         let palette = inherited.enter(companion, id);
         let meta = companion.nodes.get(&id);
-        let hears = meta.is_some_and(|m| m.has_hover && !m.pointer_ignored);
+        let hears = meta.is_some_and(|m| m.has_hover);
+        let passes = meta.is_some_and(|m| m.pointer_ignored);
+        // An element that ignores the pointer hears it over an element inside that takes it.
+        let takes = !passes && spans.iter().any(|span| span.hears && span.passes);
         let paint = palette.box_paint(scene, id).filter(inline::shows);
         let word = match id == node {
             true => None,
             false => native::Word::read(scene, item, companion),
         };
-        if id != node && (hears || paint.is_some() || word.is_some()) {
+        if id != node && (hears || takes || paint.is_some() || word.is_some()) {
             stack.push((id, palette, Some(spans.len())));
             spans.push(inline::Span {
                 target: Target {
@@ -97,6 +100,7 @@ pub(super) fn runs(
                 start: title.len() as i32,
                 end: 0,
                 hears,
+                passes,
                 crosses: hears && meta.is_some_and(|m| layers::crosses(m)),
                 paint: paint.unwrap_or_default(),
                 word: word.map(Box::new),
