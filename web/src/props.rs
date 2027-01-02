@@ -340,6 +340,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ImagePlaceholder => Attribute(crate::image_fade::STAND_IN, Printer::Image, Target::Image),
         P::FadeDuration => Attribute(crate::image_fade::FADE, Printer::Number, Target::Image),
         P::MaxZoom => Attribute(crate::scroll_zoom::ATTRIBUTE, Printer::Number, Target::Any),
+        P::InitialZoom | P::ZoomCenterX | P::ZoomCenterY => Inert("host admission refuses saving scroll zoom in a browser"),
         P::ListRows => Inert("a browser has no list cell; the rows are drawn as authored"),
         P::ScrollRestoration => Inert("the session of a site with routes reads it"),
         P::ScrollDocument => Attribute("data-exact-scroll-document", Printer::Presence, Target::Any),
@@ -413,7 +414,7 @@ pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 #[path = "paint_parts.rs"]
 mod paint_parts;
 pub(crate) use paint_parts::{
-    fills_slider, install_rules, part_rule, pressable_reset, range_min, slider_paint,
+    bar_action, fills_slider, install_rules, part_rule, pressable_reset, range_min, slider_paint,
     stepped_range, surface_paint, SCRIPT_ROOT,
 };
 
