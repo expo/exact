@@ -1487,6 +1487,10 @@ pub(crate) fn sdui(plan: &Plan) -> bool {
 #[path = "selection_border_tests.rs"]
 mod border_tests;
 
+pub fn tips(plan: &Plan) -> bool {
+    native_property(plan, &[PropId::Tip])
+}
+
 pub fn shared_labels(plan: &Plan) -> bool {
     exact_core_plan::shared_elements(plan)
         && exact_core_plan::presentation::uses_layout_motion(plan)

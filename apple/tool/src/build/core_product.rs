@@ -488,6 +488,7 @@ impl Selected {
             resident || self.is_dynamic_core() || selection::popover_anchor(plan);
         self.config.popover_rect =
             resident || self.is_dynamic_core() || selection::popover_rect(plan);
+        self.config.tips = resident || self.is_dynamic_core() || selection::tips(plan);
         self.config.shared_labels =
             resident || self.is_dynamic_core() || selection::shared_labels(plan);
         self.config.uikit.hover_pointer =

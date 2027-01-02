@@ -361,8 +361,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Partition | P::FrameNavigation | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::ParagraphDirs | P::NavigationHistory | P::SystemBarsHidden |
         P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityDropPoints | P::AccessibilityDragPoints | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
-        P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
-        P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
+        P::Tip | P::TipMessage | P::TipImage | P::TipDone => Inert("TipKit presents lessons on Apple hosts"),
+        P::SvgRelativeFontWeight | P::GlassInteractive => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
 }
 
@@ -1434,19 +1434,6 @@ pub(crate) fn image_writer(direct: bool) -> String {
     )
 }
 
-pub(crate) fn image_aliases(plan: &Plan) -> bool {
-    // An opening page also writes the images of the routes it can mount.
-    !plan.facts.asset_urls.is_empty()
-        && plan.view_nodes().any(|(site, node)| {
-            node.node_type == NodeType::Image as u8
-                && crate::plan::first_prop(plan, &node, PropId::ImageSource).is_some_and(|b| {
-                    !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
-                        && !artwork::dynamic(plan, &node)
-                        && artwork::address(plan, site, b.expr)
-                })
-        })
-}
-
 pub(crate) fn image_runtime(plan: &Plan) -> String {
     let blob = plan.facts.modules.enabled() || plan.has_pictures();
     asset_runtime(
@@ -1498,7 +1485,7 @@ fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str, blob: bo
 pub(crate) mod artwork;
 #[path = "viewport_meta.rs"]
 mod viewport;
-pub(crate) use artwork::symbol;
+pub(crate) use artwork::{image_aliases, symbol};
 pub(crate) use viewport::{settle_fits, viewport_meta};
 
 pub(crate) const RASTER_TINT: &str = "style tint_color on browser images needs a template image mask; name a PNG or a sized SVG under assets/ in the image itself, or use a symbol or inline SVG with currentColor";

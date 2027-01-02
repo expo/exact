@@ -1,0 +1,130 @@
+{
+  "enums": {},
+  "kind": "module-schema",
+  "name": "@exact/tips",
+  "operations": [],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {},
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "ios": [
+          "swift/Lesson.swift",
+          "swift/UIKit.swift"
+        ],
+        "macos": [
+          "swift/Lesson.swift",
+          "swift/AppKit.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_tips_core"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "android": "Use inline-tip on iOS and macOS. Omit it on this host.",
+    "linux": "Use inline-tip on iOS and macOS. Omit it on this host.",
+    "tvos": "Use inline-tip on iOS and macOS. Omit it on this host.",
+    "web": "Use inline-tip on iOS and macOS. Omit it on this host.",
+    "windows": "Use inline-tip on iOS and macOS. Omit it on this host."
+  },
+  "version": "0.1.0",
+  "views": {
+    "inline-tip": {
+      "commands": [],
+      "doc": "",
+      "events": [
+        {
+          "doc": "",
+          "name": "choosePrimary",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "doc": "",
+          "name": "chooseSecondary",
+          "payload": {
+            "kind": "unit"
+          }
+        },
+        {
+          "doc": "",
+          "name": "dismissed",
+          "payload": {
+            "kind": "unit"
+          }
+        }
+      ],
+      "grants": [],
+      "name": "inline-tip",
+      "props": [
+        {
+          "doc": "",
+          "name": "lesson",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "heading",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "message",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "symbol",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "done",
+          "optional": false,
+          "type": {
+            "kind": "bool"
+          }
+        },
+        {
+          "doc": "",
+          "name": "primary",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "secondary",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      ],
+      "slice": "core"
+    }
+  }
+}

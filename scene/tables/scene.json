@@ -5896,6 +5896,18 @@
         ["node", "u32"],
         ["names", "str", "Layers in paint order separated by LF. A named layer has its light and dark interpolation and one name per authored stop, separated by NUL."]
       ]
+    },
+    {
+      "name": "TipAnchor",
+      "rows": "tip_anchors",
+      "feature": "tips",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["lesson", "str", "Completion, ID, title, message and Apple symbol name separated by NUL."]
+      ]
     }
   ],
   "uikit_styles": {

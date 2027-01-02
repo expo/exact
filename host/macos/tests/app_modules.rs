@@ -342,11 +342,11 @@ fn review_undo() -> exact_apple_tool::Result<()> {
 fn inline_tip() -> exact_apple_tool::Result<()> {
     forms::probe(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-alerts/inline-tip"),
-        &["InlineTip"],
+        &["ExactTips"],
         &[
-            "modules/inline-tip/apple/Lesson.swift",
-            "modules/inline-tip/macos/Tip.swift",
-            "Check.swift",
+            "../../../modules/packages/tips/swift/Lesson.swift",
+            "../../../modules/packages/tips/swift/AppKit.swift",
+            "../../../modules/packages/tips/Check.swift",
         ],
     )
 }

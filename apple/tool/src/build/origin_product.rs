@@ -665,6 +665,7 @@ pub(super) fn command(
             "-shared-labels",
             "exact_shared_labels",
         ),
+        (selected.tips, "-tips", "exact_tips"),
         (selected.list_pins, "-list-pins", "exact_list_pins"),
         (
             selected.update_refusals,

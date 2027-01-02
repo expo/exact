@@ -720,3 +720,35 @@ fn slider_limits_reject_nonfinite_endpoints() {
     assert!(SliderLimits::new(1, f32::NAN, 5.).validate().is_err());
     assert!(SliderLimits::new(1, 0., f32::INFINITY).validate().is_err());
 }
+
+#[cfg(exact_tips)]
+#[test]
+fn tip_anchor_keeps_its_identity_through_completion() {
+    let plan = contract::compile(
+        r#"component App:
+  state done = false
+  action learn:
+    done = true
+  view:
+    column:
+      button "Save" testId="save" id="save-file" tip="Keep a copy" tipMessage="Save here" tipImage="symbol:sf/star" tipDone=done press=learn
+"#,
+    ).unwrap();
+    let (mut engine, mut scene, nodes) = mount(plan, &["save"]);
+    let node = nodes[0];
+    for completed in [false, true] {
+        if completed {
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            apply_next(&mut engine, &mut scene);
+        }
+        let (_, lesson) = scene.row::<exact_scene::TipAnchor>(node).unwrap();
+        assert_eq!(
+            lesson,
+            &format!(
+                "{}\0save-file\0Keep a copy\0Save here\0star",
+                u8::from(completed)
+            )
+        );
+    }
+}

@@ -5,10 +5,10 @@ final class TipSlot: UIView {
   var measured: ((CGSize) -> Void)?
   private var tip: TipUIView?
 
-  func show(_ lesson: Lesson, browse: @escaping @MainActor @Sendable () -> Void) {
+  func show(_ lesson: Lesson, choose: @escaping @MainActor @Sendable (String) -> Void) {
     guard tip == nil else { return }
     let child = TipUIView(lesson) { action in
-      if action.id == "browse" { browse() }
+      choose(action.id)
     }
     tip = child
     addSubview(child)

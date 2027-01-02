@@ -93,6 +93,7 @@ pub fn all_roster_packages() -> Vec<RosterPackage> {
         entry(Tier1A, Wave2, exact_pkg_maps::schema()),
         entry(Tier1A, Wave2, exact_pkg_keyboard::schema()),
         entry(Tier1A, Wave2, exact_pkg_passkeys::schema()),
+        entry(Tier1A, Wave2, exact_module_schema::local::tips::schema()),
         entry(Tier1A, Wave2, exact_module_schema::local::pencil::schema()),
         entry(Tier1A, Wave2, exact_module_schema::local::scanner::schema()),
         entry(

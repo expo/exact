@@ -1,0 +1,12 @@
+module:
+  view inline-tip:
+    prop lesson: string
+    prop heading: string
+    prop message: string = ""
+    prop symbol: string = ""
+    prop done: boolean = false
+    prop primary: string = ""
+    prop secondary: string = ""
+    event choosePrimary()
+    event chooseSecondary()
+    event dismissed()

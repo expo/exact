@@ -1,6 +1,0 @@
-module:
-  async completeLesson(lesson: string) -> bool
-  view inline-tip:
-    prop lesson: string
-    event browse()
-    event dismissed()

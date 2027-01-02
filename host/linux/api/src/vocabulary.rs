@@ -167,6 +167,10 @@ pub(super) fn property(prop: PropId) -> bool {
             | MenuPlacement
             | AccessibilityKeyShortcuts
             | Title
+            | Tip
+            | TipMessage
+            | TipImage
+            | TipDone
             | HeadTitle
             | HeadDescription
             | HeadStatus

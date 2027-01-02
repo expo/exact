@@ -292,6 +292,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             live_options: false,
             search_tokens: false,
             keyboard_context: false,
+            tips: false,
             shared_labels: false,
             suggestions: false,
             inset_clip: false,
@@ -1361,6 +1362,21 @@ fn session_archives_publish_pane_listeners_without_key_routes() {
             assert!(!flags.contains("exact_key_routes"));
             assert_eq!(flags.contains("exact_control_events"), !listener.is_empty());
             assert_eq!(flags.contains("-control-events"), !listener.is_empty());
+        }
+    }
+}
+
+#[test]
+fn only_a_tipped_control_selects_tipkit() {
+    for (attr, selected) in [("", false), (r#"tip="Find""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    button \"Find\" id=\"find\" {attr}\n"
+        ))
+        .unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for (catalogue, piece) in [("rust", "session"), ("rust-images", "images_shown")] {
+            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, piece);
+            assert_eq!(args.iter().any(|a| a.contains("exact_tips")), selected);
         }
     }
 }

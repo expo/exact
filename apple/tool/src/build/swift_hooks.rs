@@ -500,6 +500,7 @@ pub(super) struct SwiftHooks {
     pub local_collection: bool,
     pub origin_requests: bool,
     pub button_hints: bool,
+    pub tips: bool,
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
@@ -1305,6 +1306,11 @@ struct HistoryPop {
     }
 
     fn emit_feature_hooks(&self, out: &mut String) {
+        if self.tips {
+            out.push_str(include_str!("../../../tips/Anchors.swift"));
+        } else {
+            out.push_str("@MainActor @inline(__always) func syncTips(_ host: SessionView, _ scene: Snapshot) {}\n");
+        }
         methods! { out, "@inline(__always) ";
             self.vectors, "loadVectorsIfNeeded() throws";
             self.vectors, "vectorFace(_ id: UInt32)";

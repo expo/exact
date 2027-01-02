@@ -1075,7 +1075,12 @@ pub fn apple_provider(
         }
         (schema, folder, sources)
     } else {
-        let (schema, folder) = if id == PENCIL_PROVIDER {
+        let (schema, folder) = if id == TIPS_PROVIDER {
+            (
+                tips::provider(plan, target)?,
+                root.join("modules/packages/tips"),
+            )
+        } else if id == PENCIL_PROVIDER {
             (
                 pencil::provider(plan, target)?,
                 root.join("modules/packages/pencil"),

@@ -650,6 +650,7 @@ impl swift_hooks::SwiftHooks {
                 SESSION_HEADER,
                 admission,
                 config.modal_panels,
+                config.tips,
                 config.shared_labels,
                 config.backdrop_colour,
                 config.platform_paint,
@@ -818,12 +819,21 @@ const SESSION_HEADER: &str = include_str!("../../../include/Session.h");
 /// The image consumer has the same C surface, selected by its generated host registry.
 #[cfg(test)]
 pub(super) fn image_api(admission: bool, modal_panels: bool) -> Result<(String, String)> {
-    image_api_from(SESSION_HEADER, admission, modal_panels, false, false, false)
+    image_api_from(
+        SESSION_HEADER,
+        admission,
+        modal_panels,
+        false,
+        false,
+        false,
+        false,
+    )
 }
 fn image_api_from(
     source: &str,
     admission: bool,
     modal_panels: bool,
+    tips: bool,
     shared_labels: bool,
     backdrop: bool,
     platform: bool,
@@ -881,6 +891,9 @@ fn image_api_from(
             continue;
         }
         if !backdrop && name == "exact_snapshot_backdrop_colour" {
+            continue;
+        }
+        if !tips && name == "exact_snapshot_visit_tips" {
             continue;
         }
         if !shared_labels && name == "exact_snapshot_visit_shared_labels" {

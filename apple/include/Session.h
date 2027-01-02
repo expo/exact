@@ -144,6 +144,7 @@ typedef struct ExactIdentifierCursor ExactIdentifierCursor;
 typedef void (*ExactIdentifierReceive)(void *, uint32_t, uint32_t, const uint8_t *, size_t);
 ExactIdentifierCursor *exact_session_identifiers(void *, ExactIdentifierCursor *, void *, ExactIdentifierReceive);
 void exact_identifier_cursor_free(ExactIdentifierCursor *);
+void exact_snapshot_visit_tips(const void *, void *, void (*)(void *, uint32_t, const uint8_t *, size_t));
 void exact_snapshot_visit_shared_labels(const void *, void *, void (*)(void *, uint32_t, const uint8_t *, size_t));
 const uint8_t *exact_snapshot_backdrop_colour(const void *, uint32_t, size_t *);
 const uint8_t *exact_snapshot_platform_paint(const void *, uint32_t, bool, size_t *);

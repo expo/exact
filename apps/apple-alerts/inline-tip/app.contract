@@ -1,22 +1,16 @@
-use inline-tip, completeLesson from "local/inline-tip"
+use inline-tip from "@exact/tips"
+
+type Page = { platform: string }
 
 component App:
-  state retired = false persist
-  mutation completed as shape bool
+  resource page = exactPage() as shape Page
   state opened = 0
-  action retire:
-    retired = true
-  action add:
-    if !retired:
-      send completed = completeLesson(lesson="browse-decks")
-    browse()
   action browse:
-    retired = true
     opened = opened + 1
   view:
     column:
       text "Collection" testId="collection"
-      if !retired:
-        inline-tip(lesson="browse-decks", browse=browse, dismissed=retire, width="100%", min-height=1)
-      button "Add" press=add
+      if page.platform == "ios" || page.platform == "macos":
+        inline-tip lesson="browse-decks" heading="Start your collection" message="Choose a deck to begin." symbol="rectangle.stack" primary="Browse decks" choosePrimary=browse done=(opened > 0) width="100%"
+      button "Add" press=browse
       text `Opened ${opened}` testId="opened"
