@@ -352,4 +352,4 @@ private func waitingForLogin<T>(_: T) -> Bool { false }
 ) {}
 @MainActor private func takeOriginRecord(_: some UIViewController) -> NSUserActivity? { nil }
 
-@MainActor private func scheduleAccountStreamFrame<T>(_ view: T?) {}
+@MainActor private func scheduleAccountStreamFrame<T>(_ view: @autoclosure () -> T?) {}

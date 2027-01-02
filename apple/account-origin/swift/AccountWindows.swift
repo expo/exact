@@ -131,4 +131,4 @@ class AccountWindows: NSObject {
   }
 }
 
-@MainActor private func scheduleAccountStreamFrame<T>(_ view: T?) {}
+@MainActor private func scheduleAccountStreamFrame<T>(_ view: @autoclosure () -> T?) {}

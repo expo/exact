@@ -581,23 +581,23 @@ impl<Cap> Libraries<Cap> {
             return false;
         };
         let answered = self.answered.clone();
-        let id = if receiver != Receiver::Once {
-            let answered_stream = self.answered.clone();
-            self.open[owner].1.ask_streaming(
-                source,
-                args,
-                tables,
-                move |answer| {
-                    answered.give(ticket, answer);
-                },
-                move |event| {
-                    answered_stream.give_stream(ticket, receiver, event);
-                },
-            )
-        } else {
-            self.open[owner].1.ask(source, args, tables, move |answer| {
-                answered.give(ticket, answer);
-            })
+        let reply = move |answer| answered.give(ticket, answer);
+        let carrier = &mut self.open[owner].1;
+        // Each callback names its receiver, so that it captures nothing for it.
+        let id = match receiver {
+            Receiver::Once => carrier.ask(source, args, tables, reply),
+            Receiver::Session => {
+                let answered = self.answered.clone();
+                carrier.ask_streaming(source, args, tables, reply, move |event| {
+                    answered.give_stream(ticket, Receiver::Session, event)
+                })
+            }
+            Receiver::Window => {
+                let answered = self.answered.clone();
+                carrier.ask_streaming(source, args, tables, reply, move |event| {
+                    answered.give_stream(ticket, Receiver::Window, event)
+                })
+            }
         };
         self.asked.insert(ticket, (owner, id, cap));
         true
