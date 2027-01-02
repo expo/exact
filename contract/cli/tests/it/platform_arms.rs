@@ -470,6 +470,10 @@ fn section_index_reads_the_local_bindings_at_the_list() {
         }
         source.push_str(end);
         assert_eq!(refused(&source, Some("ios")), [], "{source}");
+        if start.starts_with("for ") {
+            let shadow = source.replace("first", "g");
+            assert_eq!(refused(&shadow, Some("ios")), [], "{shadow}");
+        }
     }
 }
 
@@ -523,4 +527,50 @@ fn section_index_keeps_test_ids_and_english_defaults_out_of_authored_content() {
         .diagnostics
         .iter()
         .any(|d| d.error.id == "lower-text-untranslated"));
+}
+
+#[test]
+fn section_index_checks_the_extra_space_on_each_host() {
+    for host in HOSTS {
+        for margin in [
+            "margin-right=8",
+            "margin-inline-end=\"8px\"",
+            "margin-inline-end=\"auto\"",
+        ] {
+            let app = DIRECTORY.replace("list listStyle", &format!("list {margin} listStyle"));
+            for source in [
+                app,
+                format!(
+                    "style Edge:\n  {margin}\n{}",
+                    DIRECTORY.replace("list listStyle", "list class=Edge listStyle")
+                ),
+            ] {
+                let errors = refused(&source, Some(host));
+                assert!(errors.iter().any(|(_, msg)| msg.contains("margin-inline-end") && msg.contains("points")), "{host} {margin} {errors:?}");
+            }
+        }
+        let dynamic = DIRECTORY.replace(
+            "list listStyle",
+            "list margin-inline-end=groups.length listStyle",
+        );
+        assert_eq!(refused(&dynamic, Some(host)), [], "{host}");
+        let string = dynamic.replace(
+            "margin-inline-end=groups.length",
+            r#"margin-inline-end=(groups.at(0) ?? "")"#,
+        );
+        assert!(
+            refused(&string, Some(host))
+                .iter()
+                .any(|(_, msg)| msg.contains("number")),
+            "{host}"
+        );
+        let conditional = format!(
+            "style Edge:\n  margin-inline-end=8\n{}",
+            DIRECTORY.replace(
+                "list listStyle",
+                "list class=(groups.length > 0 ? Edge : none) listStyle"
+            )
+        );
+        assert_eq!(refused(&conditional, Some(host)), [], "{host}");
+    }
 }

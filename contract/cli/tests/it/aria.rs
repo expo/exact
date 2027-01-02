@@ -1353,7 +1353,7 @@ fn section_index_stays_in_its_panel_and_waits_for_its_first_measurement() {
       if sectionRail0Height > 0:
         match groups.at(0):
           case some(first):
-            list testId="port" height=180 margin-inline-end=10 listStyle="plain" virtualized=true:
+            list testId="port" height=180 margin-inline-end=10 listStyle="plain":
               for g, i in groups key=i:
                 section sectionIndexLabel=(g + first):
                   text g height=240
@@ -1378,10 +1378,101 @@ fn section_index_stays_in_its_panel_and_waits_for_its_first_measurement() {
     let pointer = Value::record(fields);
     r.dispatch(
         rail,
-        Event::Custom(exact_plan::EventKind::Pointerdown, vec![pointer]),
+        Event::Custom(exact_plan::EventKind::Pointerdown, vec![pointer.clone()]),
     )
     .unwrap();
     assert_eq!(value(&r), "AA");
     r.dispatch(rail, Event::key("ArrowUp")).unwrap();
     assert_eq!(value(&r), "BA");
+    use exact_plan::EventKind::{Pointerdown, Pointermove, Resize};
+    r.dispatch(
+        rail,
+        Event::Custom(Resize, vec![Value::Number(24.), Value::Number(180.)]),
+    )
+    .unwrap();
+    r.take_commands();
+    for (event, expected) in [(Pointerdown, 1), (Pointermove, 0), (Pointerdown, 1)] {
+        r.dispatch(rail, Event::Custom(event, vec![pointer.clone()]))
+            .unwrap();
+        assert_eq!(value(&r), "AA");
+        assert_eq!(
+            r.take_commands()
+                .iter()
+                .filter(|c| c.name == "scrollIntoView")
+                .count(),
+            expected,
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
+fn each_mounted_directory_has_its_own_jump_targets() {
+    for (kind, sections, id) in [
+        ("virtualized=true", "for g in groups key=g:\n          section sectionIndexLabel=g:\n            text g height=240", ""),
+        ("", "for g in groups key=g:\n          section sectionIndexLabel=g testId=(p + g):\n            text g height=240", "B"),
+        ("", "section sectionIndexLabel=\"A\":\n          text \"A\" height=240\n        section sectionIndexLabel=\"B\" testId=(p + \"B\"):\n          text \"B\" height=240", "B"),
+    ] {
+        let source = format!(r#"component App:
+  view:
+    column:
+      for who in ["one", "two"] key=who:
+        Directory(p=who)
+
+component Directory(p: string):
+  state groups: string[2] = ["A", "B"]
+  derive panel = localId("panel")
+  view:
+    column height=180 id=panel:
+      list testId=p height=180 listStyle="plain" {kind}:
+        {sections}
+"#);
+        let file = crate::folder::Folder::app(&[("app.contract", &source)]);
+        let mut r = run(contract::compile_path(&file).unwrap());
+        let target = |r: &Runner<_>, p: &str| prop(r, &format!("{p}{id}"), PropId::Id).unwrap();
+        let second = target(&r, "two");
+        assert_ne!(target(&r, "one"), second);
+        r.dispatch(view_of(&r, "twoIndex"), Event::key("ArrowUp")).unwrap();
+        assert_eq!(prop(&r, "twoIndex", PropId::AccessibilityValueText).as_deref(), Some("B"));
+        if !id.is_empty() {
+            let commands = r.take_commands();
+            assert!(
+                commands.iter().any(|c| c.name == "scrollIntoView"
+                    && c.args.first() == Some(&Value::str(&second))),
+                "{commands:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn section_index_respects_the_panels_position() {
+    use exact_kernel_style::PositionType;
+    for (position, expected) in [
+        ("absolute", PositionType::Absolute),
+        ("fixed", PositionType::Fixed),
+        ("static", PositionType::Relative),
+    ] {
+        let source = format!(
+            r#"style Panel:
+  position="{position}"
+component App:
+  view:
+    column class=Panel testId="panel":
+      list listStyle="plain":
+        section sectionIndexLabel="A":
+          text "A"
+"#
+        );
+        let file = crate::folder::Folder::app(&[("app.contract", &source)]);
+        let r = run(contract::compile_path(&file).unwrap());
+        assert_eq!(
+            r.kernel()
+                .node(view_of(&r, "panel"))
+                .unwrap()
+                .style
+                .position_type,
+            expected
+        );
+    }
 }

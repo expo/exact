@@ -92,13 +92,16 @@ For a directory, use a grouped list and give each indexed section a short,
 unique string as its `sectionIndexLabel`. Write the sections directly in
 the list or in a single keyed loop. On iPhone and iPad, drag along the
 trailing edge or adjust “Section index” with VoiceOver. The list reserves
-24 points for the index. To add space beside it, set `margin-inline-end`
-to the extra number of points. Android, macOS, web, Linux and Windows
-show the list without the index or its 24-point margin.
+24 points for the index. To add eight more points beside it, write
+`margin-inline-end=8`. Use `margin-inline-start` for the opposite edge.
+Android, macOS, web, Linux and Windows show the list without the index
+or its 24-point margin.
 
 The panel around the list sets the height and trailing edge of the index,
-even when the list is in an `if` or `match` arm. A list with `testId="port"`
-gives the index `testId="portIndex"` for use in tests.
+even when the list is in an `if` or `match` arm. Each mounted copy of a
+directory gets its own jump targets. If you supply your own ids, keep
+them distinct across copies. A list with `testId="port"` gives the index
+`testId="portIndex"` for use in tests.
 
 Keep the list directly below the route header. With `viewport-fit="cover"`
 on the navigation root, iOS follows the list to collapse the large title.

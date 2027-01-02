@@ -6,8 +6,19 @@ use contract_syntax::{
 };
 
 pub(super) fn expand(file: &mut File, target: Option<&str>) -> Result<(), SyntaxError> {
+    if !file
+        .components
+        .iter()
+        .any(|c| index_attr(&c.view).is_some())
+    {
+        return Ok(());
+    }
+    let ios = matches!(target, None | Some("ios"));
+    if ios {
+        file.element_paths(indexed_list);
+    }
     let mut rails = Rails {
-        ios: matches!(target, None | Some("ios")),
+        ios,
         styles: &file.styles,
         components: Vec::new(),
     };
@@ -27,19 +38,26 @@ pub(super) fn expand(file: &mut File, target: Option<&str>) -> Result<(), Syntax
             return Err(refuse(a.span, fix));
         }
         if single && needs_panel {
-            let span = view[0].span();
-            *view = vec![Node::Element {
-                tag: "column".into(),
-                positional: Vec::new(),
-                attrs: vec![containing_block(span)],
-                span,
-                instance: 0,
-                children: std::mem::take(view).into(),
-            }];
+            rails.panel(view)?;
         }
     }
     file.components.extend(rails.components);
     Ok(())
+}
+
+fn indexed_list(node: &Node) -> bool {
+    let Node::Element { tag, children, .. } = node else {
+        return false;
+    };
+    let sections = match children.as_slice() {
+        [Node::Each { body, .. }] => body.as_slice(),
+        nodes => nodes,
+    };
+    tag == "list"
+        && sections.iter().any(|n| {
+            matches!(n, Node::Element { tag, attrs, .. }
+        if tag == "section" && attrs.iter().any(|a| a.name == "sectionIndexLabel"))
+        })
 }
 
 fn index_attr(nodes: &[Node]) -> Option<&Attr> {
@@ -68,10 +86,6 @@ fn attr(name: &str, value: Expr) -> Attr {
     }
 }
 
-fn containing_block(span: Span) -> Attr {
-    attr("position", Expr::Str("relative".into(), span))
-}
-
 struct Rails<'a> {
     ios: bool,
     styles: &'a [StyleDecl],
@@ -79,6 +93,40 @@ struct Rails<'a> {
 }
 
 impl Rails<'_> {
+    // A component root or a loop needs a separate panel for each list.
+    // The panel takes the list's place in the outer flex layout.
+    fn panel(&self, view: &mut Vec<Node>) -> Result<(), SyntaxError> {
+        if let [Node::Let { body, .. }] = view.as_mut_slice() {
+            return self.panel(body);
+        }
+        let span = view[0].span();
+        let mut panel = Vec::new();
+        if let [Node::Element { tag, attrs, .. }, Node::Use { .. }] = view.as_mut_slice() {
+            if tag == "list" {
+                let rows = self.rows(attrs)?;
+                if rows.iter().any(outer) {
+                    take(attrs, "class");
+                    attrs.extend(rows);
+                }
+                panel.extend(attrs.extract_if(.., |a| outer(a)));
+                if !panel.iter().any(|a| a.name == "min-height") {
+                    panel.push(attr("min-height", Expr::Number(0., span)));
+                }
+                attrs.push(attr("flex", Expr::Number(1., span)));
+            }
+        }
+        self.anchor(&mut panel, span)?;
+        *view = vec![Node::Element {
+            tag: "column".into(),
+            positional: Vec::new(),
+            attrs: panel,
+            span,
+            instance: 0,
+            children: std::mem::take(view).into(),
+        }];
+        Ok(())
+    }
+
     // A branch has no box. Carry the rail up to the first element that can
     // contain it, leaving a route's scroller directly below its header.
     fn visit(
@@ -95,6 +143,12 @@ impl Rails<'_> {
                 inside |= self.visit(children, actions)?;
             }
             i += 1;
+            if let Node::Each { body, .. } = node {
+                if inside {
+                    self.panel(body)?;
+                }
+                continue;
+            }
             let Node::Element {
                 tag,
                 attrs,
@@ -106,8 +160,8 @@ impl Rails<'_> {
                 needs_panel |= inside;
                 continue;
             };
-            if inside && !attrs.iter().any(|a| a.name == "position") {
-                attrs.push(containing_block(*span));
+            if inside {
+                self.anchor(attrs, *span)?;
             }
             if tag == "list" {
                 if let Some(rail) = self.list(attrs, children, *span, actions)? {
@@ -131,7 +185,7 @@ impl Rails<'_> {
             .iter()
             .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)));
         let serial = self.components.len();
-        let prefix = format!("sectionIndex${serial}");
+        let prefix = take(attrs, contract_syntax::LOCAL_ID_PATH).unwrap_or(Expr::None(span));
         let search = take(attrs, "searchSectionIndex");
         let Some((labels, keys)) = entries(children, &prefix, span, self.ios, windowed)? else {
             if let Some(search) = search {
@@ -165,7 +219,7 @@ impl Rails<'_> {
             };
         } else {
             let id = if windowed {
-                identity(attrs, Expr::Str(prefix, span))
+                identity(attrs, prefix)
             } else {
                 Expr::Str(String::new(), span)
             };
@@ -194,46 +248,140 @@ impl Rails<'_> {
         Ok(Some(call))
     }
 
-    fn check_list(&self, attrs: &mut Vec<Attr>, span: Span) -> Result<(), SyntaxError> {
+    fn anchor(&self, attrs: &mut Vec<Attr>, span: Span) -> Result<(), SyntaxError> {
+        let class = self.rows(attrs)?;
+        let mut position = attrs
+            .iter()
+            .chain(&class)
+            .find(|a| a.name == "position")
+            .map(|a| a.value.clone())
+            .unwrap_or(Expr::None(span));
+        if contain(&mut position) {
+            take(attrs, "position");
+            attrs.push(attr("position", position));
+        }
+        Ok(())
+    }
+
+    fn rows(&self, attrs: &[Attr]) -> Result<Vec<Attr>, SyntaxError> {
         let style = |name: &str| {
             self.styles
                 .iter()
                 .find(|s| s.name == name)
                 .map(|s| s.attrs.as_slice())
         };
-        let class = contract_lower::style_class_rows(attrs, &style, &[])
-            .ok()
-            .flatten();
-        let rows = class.as_ref().map_or(&[][..], |(_, rows)| rows.as_slice());
-        let all = || attrs.iter().chain(rows);
+        contract_lower::style_class_rows(attrs, &style, &[])
+            .map(|v| v.map(|(_, rows)| rows).unwrap_or_default())
+            .map_err(|e| SyntaxError {
+                id: e.id,
+                span: e.span,
+                message: e.message,
+            })
+    }
+
+    fn check_list(&self, attrs: &mut Vec<Attr>, span: Span) -> Result<(), SyntaxError> {
+        let rows = self.rows(attrs)?;
+        let all = || attrs.iter().chain(&rows);
         if !all()
             .find(|a| a.name == "listStyle")
             .is_some_and(|a| matches!(&a.value, Expr::Str(s, _) if s != "none"))
         {
             return Err(refuse(span, "`sectionIndexLabel` needs a grouped list. Set `listStyle` to `plain`, `grouped` or `inset-grouped`."));
         }
-        if self.ios {
-            if let Some(a) = all().find(|a| {
-                matches!(
-                    a.name.as_str(),
-                    "margin-right" | "margin-left" | "margin" | "margin-inline"
-                )
-            }) {
-                return Err(refuse(a.span, "Use `margin-inline-end` for extra space beside the section index and `margin-inline-start` for the opposite side."));
+        if let Some(a) = all().find(|a| {
+            matches!(
+                a.name.as_str(),
+                "margin-right" | "margin-left" | "margin" | "margin-inline"
+            )
+        }) {
+            return Err(refuse(a.span, "Use `margin-inline-end` in points for extra space beside the section index and `margin-inline-start` for the opposite side."));
+        }
+        let margin = all().find(|a| a.name == "margin-inline-end");
+        let mut space = Expr::Number(24., span);
+        if let Some(m) = margin {
+            let mut extra = m.value.clone();
+            points(&mut extra, self.ios)?;
+            if !self.ios {
+                if extra != m.value {
+                    take(attrs, "margin-inline-end");
+                    attrs.push(attr("margin-inline-end", extra));
+                }
+                return Ok(());
             }
-            let margin = all()
-                .find(|a| a.name == "margin-inline-end")
-                .map(|a| a.value.clone());
-            let extra = Expr::Number(24., span);
-            let space = match margin {
-                Some(m) => Expr::Binary(BinOp::Add, Box::new(m), Box::new(extra), span),
-                None => extra,
-            };
+            space = Expr::Binary(BinOp::Add, Box::new(extra), Box::new(space), m.span);
+        }
+        if self.ios {
             take(attrs, "margin-inline-end");
             attrs.push(attr("margin-inline-end", space));
         }
         Ok(())
     }
+}
+
+// A missing class arm uses the ordinary default before adding index space.
+fn points(value: &mut Expr, ios: bool) -> Result<(), SyntaxError> {
+    match value {
+        Expr::Ternary(_, yes, no, _) => {
+            points(yes, ios)?;
+            points(no, ios)?;
+        }
+        Expr::None(span) => {
+            if ios {
+                *value = Expr::Number(0., *span);
+            }
+        }
+        Expr::Number(n, _) if *n >= 0. => {}
+        Expr::Str(..) | Expr::Template(..) | Expr::Bool(..) | Expr::Number(..) => {
+            return Err(refuse(value.span(), "Give `margin-inline-end` a nonnegative number of points beside the section index, for example `margin-inline-end=8`."));
+        }
+        _ => {
+            let at = value.span();
+            let ty = TypeExpr::Named("number".into(), at);
+            let input = Expr::Typed(Box::new(value.clone()), ty, at);
+            *value = if ios {
+                Expr::Call("max".into(), vec![Expr::Number(0., at), input].into(), at)
+            } else {
+                input
+            };
+        }
+    }
+    Ok(())
+}
+
+fn outer(a: &Attr) -> bool {
+    let name = a.name.as_str();
+    matches!(
+        name,
+        "flex"
+            | "flex-grow"
+            | "flex-shrink"
+            | "flex-basis"
+            | "align-self"
+            | "height"
+            | "min-height"
+            | "max-height"
+            | "width"
+            | "min-width"
+            | "max-width"
+            | "navigationKey"
+            | "position"
+            | "top"
+            | "right"
+            | "bottom"
+            | "left"
+            | "inset"
+    ) || name.starts_with("inset-")
+}
+
+fn contain(value: &mut Expr) -> bool {
+    match value {
+        Expr::Ternary(_, yes, no, _) => return contain(yes) | contain(no),
+        Expr::None(_) => {}
+        Expr::Str(s, _) if s == "static" => {}
+        _ => return false,
+    }
+    *value = Expr::Str("relative".into(), value.span());
+    true
 }
 
 fn reveal(name: String, windowed: bool, span: Span) -> Action {
@@ -303,7 +451,7 @@ fn label(node: &mut Node) -> Option<(Expr, &mut Vec<Attr>)> {
 
 fn entries(
     nodes: &mut [Node],
-    prefix: &str,
+    prefix: &Expr,
     span: Span,
     ios: bool,
     windowed: bool,
@@ -334,7 +482,8 @@ fn entries(
         };
         let key = if ios && !windowed {
             let parts = vec![
-                TemplatePart::Text(format!("{prefix}-")),
+                TemplatePart::Expr(prefix.clone()),
+                TemplatePart::Text("-".into()),
                 TemplatePart::Expr(key.clone()),
             ];
             identity(attrs, Expr::Template(parts, span))
@@ -358,7 +507,11 @@ fn entries(
             }
             labels.push(title);
             if ios {
-                keys.push(identity(attrs, Expr::Str(format!("{prefix}-{i}"), span)));
+                let parts = vec![
+                    TemplatePart::Expr(prefix.clone()),
+                    TemplatePart::Text(format!("-{i}")),
+                ];
+                keys.push(identity(attrs, Expr::Template(parts, span)));
             }
         }
     }
