@@ -4,6 +4,7 @@ use super::*;
 
 mod checks;
 mod origins;
+mod written_rows;
 
 use crate::button_spinner::is_progress;
 use crate::class::omitted_style_rows;
@@ -37,42 +38,6 @@ pub(super) struct ElementStep<'n> {
 }
 
 impl Lowerer<'_> {
-    pub(super) fn swiped_rows(
-        &self,
-        children: &[Node],
-        cells: bool,
-        cards: impl FnOnce() -> bool,
-    ) -> Option<Vec<Node>> {
-        if !children.iter().any(swipe_rows::says) {
-            None
-        } else if cells {
-            Some(swipe_rows::in_swipes(children, &swipe_rows::cell))
-        } else if cards() {
-            let class =
-                |attrs: &[Attr], fixed: &[_]| Some(self.class_rows_over(attrs, fixed).ok()??.1);
-            let card = |node: &Node| swipe_rows::card(node, &class);
-            Some(swipe_rows::in_swipes(children, &card))
-        } else {
-            None
-        }
-    }
-
-    /// The sections of a grouped list with its sheet, written in the list or supplied by a call.
-    pub(super) fn sections_in(
-        &self,
-        list: grouped::Sheet,
-        children: &[Node],
-    ) -> Result<Vec<Node>, LowerError> {
-        let class = grouped::ClassRows {
-            inspect: self.sites.is_some(),
-            rows: &|a| self.class_rows(a),
-            without_inherited: &|a| self.without_inherited(a),
-            cx: Some(&self.cx),
-            follow: grouped::Follow::Never,
-        };
-        grouped::sections(list, children, class, &self.declaration_arms)
-    }
-
     #[allow(clippy::too_many_arguments)]
     #[inline(never)]
     pub(super) fn prepare_element<'n>(
@@ -745,7 +710,11 @@ impl Lowerer<'_> {
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
         let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
-        let components = (&self.file.components[..], &style as &dyn Fn(&str) -> _);
+        let components = (
+            &self.file.components[..],
+            &style as &dyn Fn(&str) -> _,
+            &self.scrolling,
+        );
         let page = &self.nav_place;
         let grouped_page = page.grouped_page(tag, expanded, children, components, *span);
         let expanded = grouped_page.as_deref().unwrap_or(expanded);
