@@ -52,7 +52,8 @@ function windowRows(node,row){
       indexOf(n){return Number(n.closest('[data-window-pos]')?.dataset.windowPos||0)-1;},
       // Only a mounted row can tell that a style hides it.
       get some(){
-        const held=!!node.closest('fieldset:disabled');
+        // The first legend of a disabled fieldset stays enabled.
+        const held=node.closest('fieldset:disabled,fieldset:disabled>legend:first-of-type')?.localName==='fieldset';
         if(state.optionsOf!==state.next||state.optionsHeld!==held){
           state.optionsOf=state.next;
           state.optionsHeld=held;

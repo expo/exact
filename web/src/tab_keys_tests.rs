@@ -179,6 +179,12 @@ fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
         (r#"column role="tree":
         text "Folder" role="treeitem""#.into(), true, false),
         (r#"column role="tree":
+        text "Folder" role="treeitem" aria-level=1"#.into(), true, false),
+        (r#"column role="tree" keydown=hear:
+          text "Folder" role="treeitem" aria-level=1
+      column role="tree":
+        text "File" role="treeitem""#.into(), true, false),
+        (r#"column role="tree":
         text "Folder" role="treeitem" keydown=hear"#.into(), false, false),
         (r#"input aria-label="Type" aria-controls="popup"
       column role="listbox" id="popup":
@@ -226,6 +232,9 @@ fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
         // Only a virtualized listbox looks for an option outside its window.
         let searches = view.contains("virtualized=true role=\"listbox\"");
         assert_eq!(page.contains(".item(i)"), searches, "{view}");
+        // Another tree of the page with keys of its own does not ask for the levels.
+        let levels = view.contains("aria-level") && !view.contains("keydown");
+        assert_eq!(page.contains("ariaLevel"), levels, "{view}");
         // A line comment would hide the rest of the script, whose lines are joined.
         assert!(!page.contains("/*") && !page.contains("//"), "{view}");
     }

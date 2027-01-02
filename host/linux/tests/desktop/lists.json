@@ -29,5 +29,10 @@
   ["Home", "Sea 60"],
   ["i", "Isle 60"],
   ["ArrowUp", "Sea 199"],
+  ["Tab", "Work"],
+  ["ArrowRight", "Plans"],
+  ["ArrowLeft", "Work"],
+  ["Tab", "Pool"],
+  ["End", "Pool"],
   ["Tab", "After"]
 ]

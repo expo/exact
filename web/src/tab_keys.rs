@@ -256,7 +256,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut supplied = BTreeSet::new();
     let mut invokers = BTreeSet::new();
     let mut segments = false;
-    let mut levels = false;
+    // The trees with an item that gives its level.
+    let mut levels = BTreeSet::new();
     let mut seen_toolbars = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
         arms.entry(id).or_insert(arm);
@@ -273,8 +274,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
         let (roles, known) = possible(&guarded, id, PropId::AccessibilityRole);
         all_roles_known &= known;
-        levels |= roles.contains("treeitem")
-            && props::has_prop(plan, id, PropId::AccessibilityHeadingLevel);
         if roles.contains("tabpanel") {
             panel_sites.insert(id);
             // A mounted reference may name a panel in a different conditional arm.
@@ -612,6 +611,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                     || toolbar && (owner.replaceable || !seen_toolbars.insert(parent.0)))
             {
                 supplied.insert(parent.0);
+                if groups.contains("tree") && has(PropId::AccessibilityHeadingLevel) {
+                    levels.insert(parent.0);
+                }
             }
             fieldset |= owner.in_fieldset && (button || toolbar || grid || choices(groups));
             // The browser moves focus between the buttons and links of other groups.
@@ -713,7 +715,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             .iter()
             .any(|&id| crate::list_window::reaches_options(plan, NodesId(id))),
         tree,
-        levels: tree && levels,
+        levels: !levels.is_disjoint(&supplied),
         popups: popups && (listbox || tree),
         own_grid: keyed_grid
             && (widgets || !group_keys.is_empty() || own_groups && keys == Some(Keys::Menus)),

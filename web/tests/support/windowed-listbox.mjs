@@ -66,6 +66,25 @@ export function registerWindowedListbox(published) {
       }
     }, [], {}, engine);
   }
+  // A disabled fieldset turns off the buttons in it, but not those in its first legend.
+  for (const engine of ['chromium', 'firefox', 'webkit']) for (const [legend, label] of [[1, 'A60'], [2, 'After']]) {
+    const source = `component App:
+  view:
+    column:
+      input aria-label="Before"
+      fieldset disabled=true:
+        legend:
+          ${legend === 2 ? 'text "First"\n        legend:\n          ' : ''}list virtualized=true role="listbox" aria-label="Options" width=200 height=96 estimated-item-height=24:
+            for i in range(200) key=i:
+              button \`A\${i}\` height=24 role="option" disabled=(i < 60)
+      input aria-label="After"
+`;
+    published(`${engine} virtual listbox in legend ${legend} of a disabled fieldset`, `windowed-legend-${legend}-${engine}`, source, '/', async page => {
+      await page.locator('input').first().focus();
+      await page.keyboard.press('Tab');
+      expect(await page.evaluate(() => document.activeElement.ariaLabel || document.activeElement.textContent)).toBe(label);
+    }, [], {}, engine);
+  }
   // Only the page can tell that no option shows, so the list mounts its rows to find one. It looks
   // once, and the next Tab leaves it.
   for (const engine of ['chromium', 'firefox', 'webkit']) {

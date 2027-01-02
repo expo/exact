@@ -970,7 +970,7 @@ fn a_still_update_changes_the_desktop_transition_list_once() {
 #[cfg(feature = "desktop")]
 #[test]
 fn a_key_from_a_row_that_left_reaches_its_neighbour_in_that_row() {
-    use exact_core_engine::{Reach, RowPlace, Stop};
+    use exact_core_engine::{Reach, RowPlace, Stop, Stops};
     let source = include_str!("../../tests/desktop/rows.contract");
     let plan = contract::compile(source).unwrap();
     let links = exact_linux_api::desktop_links();
@@ -991,12 +991,15 @@ fn a_key_from_a_row_that_left_reaches_its_neighbour_in_that_row() {
             place: RowPlace::Row(0, 0),
             named: false,
         };
-        let stops = ["Folder 0", "Note 0"].map(stop);
+        let items = ["Folder 0", "Note 0"].map(stop).to_vec();
         let focused = named(&host, from).unwrap();
         let parents = std::iter::successors(Some(focused), |&id| host.snapshot.parent(id));
         let mut trees =
             parents.filter(|&id| host.snapshot.role(id) == Some(exact_scene::Role::Tree));
         let tree = trees.next().unwrap();
+        let lists = host.engine.group_rows(tree).unwrap().0;
+        let lists = lists.iter().map(|list| list.list).collect();
+        let stops = Stops { lists, items };
         let quay = Reach::Typed("quay".into());
         host.engine
             .reach_item(tree, focused, &stops, &quay)
@@ -1022,7 +1025,7 @@ fn a_key_from_a_row_that_left_reaches_its_neighbour_in_that_row() {
 #[cfg(feature = "desktop")]
 #[test]
 fn a_key_after_the_list_lost_rows_reaches_a_row_that_it_has() {
-    use exact_core_engine::{Reach, RowPlace, Stop};
+    use exact_core_engine::{Reach, RowPlace, Stop, Stops};
     let source = r#"component App:
   state count = 300
   action fewer:
@@ -1051,9 +1054,15 @@ fn a_key_after_the_list_lost_rows_reaches_a_row_that_it_has() {
     };
     let towns = host.find("towns").unwrap();
     let other = stop(&host, "other", RowPlace::Outside(1));
+    let lists = host.engine.group_rows(towns).unwrap().0;
+    let lists: Vec<_> = lists.iter().map(|list| list.list).collect();
+    let frame = |items: &[Stop]| Stops {
+        lists: lists.clone(),
+        items: items.to_vec(),
+    };
     let (last, _) = host
         .engine
-        .reach_item(towns, other.node, &[other], &Reach::Previous)
+        .reach_item(towns, other.node, &frame(&[other]), &Reach::Previous)
         .unwrap();
     show(&mut host);
     assert_eq!(host.find("town-299"), Some(last));
@@ -1073,11 +1082,117 @@ fn a_key_after_the_list_lost_rows_reaches_a_row_that_it_has() {
         (&stops[..], last, Reach::Next, "other"),
         (&stops[..], other.node, Reach::Previous, "town-99"),
     ] {
-        let reached = host.engine.reach_item(towns, from, stops, &reach);
+        let reached = host.engine.reach_item(towns, from, &frame(stops), &reach);
         show(&mut host);
         let reached = reached.map(|(node, _)| node);
         assert_eq!(reached, host.find(to), "{reach:?}");
         assert!(reached.is_some(), "{reach:?}");
+    }
+}
+
+/// A window can send a key from a frame that the page has already changed.
+#[cfg(feature = "desktop")]
+fn frame(
+    host: &Host,
+    lists: &[u32],
+    items: &[(&str, exact_core_engine::RowPlace)],
+) -> exact_core_engine::Stops {
+    let stop = |&(id, place): &(&str, _)| exact_core_engine::Stop {
+        node: host.find(id).unwrap(),
+        place,
+        named: false,
+    };
+    exact_core_engine::Stops {
+        lists: lists.to_vec(),
+        items: items.iter().map(stop).collect(),
+    }
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn a_key_from_a_flat_row_that_left_keeps_its_level() {
+    use exact_core_engine::{Reach, RowPlace};
+    let source = r#"component App:
+  view:
+    list role="tree" id="files" aria-label="Files" virtualized=true height=100 estimated-item-height=24:
+      for n in range(300) key=n:
+        button `File ${n}` id=`file-${n}` role="treeitem" aria-level=(n == 0 ? 1 : n == 1 ? 2 : n == 2 ? 3 : 4) aria-expanded=true height=24
+"#;
+    let plan = contract::compile(source).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host: Host = Host::boot_product(plan, "/", (), (), (360, 300), links).unwrap();
+    host.frame().unwrap();
+    let files = host.find("files").unwrap();
+    for (reach, to) in [
+        (Reach::UpperLevel(3), "file-1"),
+        (Reach::LowerLevel(3), "file-3"),
+    ] {
+        let stops = frame(&host, &[files], &[("file-2", RowPlace::Row(0, 2))]);
+        let from = stops.items[0].node;
+        let go = |host: &mut Host, reach: &Reach| {
+            let reached = host.engine.reach_item(files, from, &stops, reach);
+            host.settle().unwrap();
+            host.frame().unwrap();
+            reached.unwrap().0
+        };
+        go(&mut host, &Reach::Last);
+        assert!(host.find("file-2").is_none());
+        assert_eq!(Some(go(&mut host, &reach)), host.find(to), "{reach:?}");
+        go(&mut host, &Reach::First);
+    }
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn a_key_after_a_group_lost_a_list_stays_in_the_right_one() {
+    use exact_core_engine::{Reach, RowPlace};
+    let source = r#"component App:
+  state gone = false
+  action drop:
+    gone = true
+  view:
+    column:
+      button "Drop" id="drop" height=24 press=drop
+      column role="listbox" id="places" aria-label="Places":
+        if !gone:
+          list virtualized=true height=100 estimated-item-height=24:
+            for n in range(300) key=n:
+              button `Lake ${n}` id=`lake-${n}` role="option" height=24
+        list virtualized=true height=100 estimated-item-height=24:
+          for n in range(300) key=n:
+            button `Town ${n}` id=`town-${n}` role="option" height=24
+        button "Other" id="other" role="option" height=24
+"#;
+    let plan = contract::compile(source).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host: Host = Host::boot_product(plan, "/", (), (), (360, 300), links).unwrap();
+    host.frame().unwrap();
+    let places = host.find("places").unwrap();
+    let lists = host.engine.group_rows(places).unwrap().0;
+    let lists: Vec<_> = lists.iter().map(|list| list.list).collect();
+    let items = [
+        ("lake-0", RowPlace::Row(0, 0)),
+        ("town-0", RowPlace::Row(1, 0)),
+        ("town-1", RowPlace::Row(1, 1)),
+        ("other", RowPlace::Outside(2)),
+    ];
+    let stops = frame(&host, &lists, &items);
+    host.press(host.find("drop").unwrap()).unwrap();
+    host.settle().unwrap();
+    host.frame().unwrap();
+    for (from, reach, to) in [
+        (1, Reach::Next, "town-1"),
+        (1, Reach::Last, "other"),
+        (3, Reach::First, "town-0"),
+        (3, Reach::Previous, "town-299"),
+    ] {
+        let from = stops.items[from].node;
+        let reached = host.engine.reach_item(places, from, &stops, &reach);
+        host.settle().unwrap();
+        host.frame().unwrap();
+        let reached = reached.map(|(node, _)| node);
+        assert!(reached.is_some(), "{reach:?}");
+        assert_eq!(reached, host.find(to), "{reach:?}");
     }
 }
 

@@ -97,7 +97,7 @@ impl Facts {
 /// A group on display.
 pub(super) struct Shown {
     owner: Target,
-    /// The scrollers of a listbox or a tree: itself, and the lists with rows that are not mounted.
+    /// The scrollers of a listbox or a tree: itself, and those in it.
     scrollers: Vec<Widget>,
     keys: GroupKeys,
     items: Option<Arc<Choices>>,
@@ -244,11 +244,9 @@ impl Groups {
             let last = before.as_ref().and_then(|g| g.last);
             let behind = !native.widget.is_sensitive();
             let scrollers = items.iter().flat_map(|items| {
-                let inside = items
-                    .lists()
-                    .filter_map(|list| widgets.keys().find(|t| t.node == list));
-                std::iter::once(&owner).chain(inside).filter_map(|t| {
-                    let widget = native::front(&widgets.get(t)?.widget);
+                items.scrollers().iter().filter_map(|&node| {
+                    let (_, native) = widgets.iter().find(|(t, _)| t.node == node)?;
+                    let widget = native::front(&native.widget);
                     widget.is::<gtk4::ScrolledWindow>().then(|| widget.clone())
                 })
             });

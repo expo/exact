@@ -265,7 +265,7 @@ pub(in crate::desktop) enum Action {
     Reach(
         Target,
         u32,
-        Vec<exact_core_engine::Stop>,
+        exact_core_engine::Stops,
         exact_core_engine::Reach,
         Found,
     ),

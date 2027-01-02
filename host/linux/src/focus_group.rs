@@ -1,6 +1,6 @@
 //! The members of a keyboard group, and where each stands (LLP 1172.011 E6).
 use exact_core_engine::recovery::{key_order, FocusCell, GroupKeys, Step};
-use exact_core_engine::{GroupRows, Reach, RowPlace, Stop, TerminalCompanion};
+use exact_core_engine::{GroupRows, Reach, RowPlace, Stop, Stops, TerminalCompanion};
 use exact_scene::choices::{self, Choice, Items, Keys};
 use exact_scene::{state, Authored, Kind, Role, Snapshot};
 use std::collections::HashSet;
@@ -53,7 +53,7 @@ struct Item {
     name: String,
     state: u32,
     branch: Option<u32>,
-    /// Its `aria-level`, in a tree whose rows stand side by side.
+    /// Its `aria-level`, or 1, unless a `group` or another item holds it.
     level: Option<u32>,
     /// `aria-disabled` or `aria-hidden` takes it from the keys, here or on an element around it.
     off: bool,
@@ -66,6 +66,9 @@ pub(crate) struct Choices {
     keys: Keys,
     items: Vec<Item>,
     rows: Option<GroupRows>,
+    /// The mounted scrollers among them, and the group itself if it scrolls.
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    scrollers: Vec<u32>,
 }
 
 /// What a key does in a listbox or a tree.
@@ -74,7 +77,7 @@ pub(crate) enum Move {
     Focus(u32),
     Press,
     /// Only the engine can tell, for rows that are not mounted.
-    Reach(Vec<Stop>, Reach),
+    Reach(Stops, Reach),
 }
 
 impl From<Choice> for Move {
@@ -115,6 +118,8 @@ impl Choices {
             }
         }
         let mut items = Vec::new();
+        #[cfg(all(target_os = "linux", feature = "desktop"))]
+        let mut scrollers = Vec::new();
         let mut reached = false;
         // How many of the virtualized lists the walk has passed.
         let mut passed = 0;
@@ -128,6 +133,10 @@ impl Choices {
             let role = scene.role(node).unwrap_or(Role::None);
             if node != owner && boundary(role) || scene.display_none(node) {
                 continue;
+            }
+            #[cfg(all(target_os = "linux", feature = "desktop"))]
+            if Kind::of(item.node.kind) == Some(Kind::Scroll) {
+                scrollers.push(node);
             }
             let state = scene.row::<Authored>(node).map_or(0, |(row, _)| row.state);
             let off = around || state & (state::HIDDEN | state::ARIADISABLED) != 0;
@@ -146,7 +155,7 @@ impl Choices {
                 let mut branch = choices::branch(scene, owner, node);
                 let mut own = None;
                 if role == Role::Treeitem {
-                    own = level(node).filter(|_| branch.is_none());
+                    own = branch.is_none().then(|| level(node).unwrap_or(1));
                     let inside = |&&(_, item): &&(u32, u32)| Some(item) == branch;
                     let around = above.iter().find(inside).map(|(level, _)| level + 1);
                     let depth = level(node).or(around).unwrap_or(1);
@@ -180,7 +189,13 @@ impl Choices {
             horizontal: role == Role::Listbox && meta.is_some_and(|m| m.horizontal),
             rtl,
         };
-        reached.then_some(Self { keys, items, rows })
+        reached.then_some(Self {
+            keys,
+            items,
+            rows,
+            #[cfg(all(target_os = "linux", feature = "desktop"))]
+            scrollers,
+        })
     }
 
     /// Whether rows that are not mounted can have items.
@@ -193,6 +208,11 @@ impl Choices {
     pub fn lists(&self) -> impl Iterator<Item = u32> + '_ {
         let lists = self.rows.iter().flat_map(|rows| &rows.0);
         lists.map(|list| list.list)
+    }
+
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    pub fn scrollers(&self) -> &[u32] {
+        &self.scrollers
     }
 
     /// The mounted items, with those that the keys pass over.
@@ -292,7 +312,7 @@ impl Choices {
         choice.into()
     }
 
-    fn places(&self, stops: &[u32], typed: &str) -> Vec<Stop> {
+    fn places(&self, stops: &[u32], typed: &str) -> Stops {
         let place = |&node: &u32| {
             Some(Stop {
                 node,
@@ -300,7 +320,11 @@ impl Choices {
                 named: self.named(node, typed),
             })
         };
-        stops.iter().filter_map(place).collect()
+        let lists = self.rows.iter().flat_map(|rows| &rows.0);
+        Stops {
+            lists: lists.map(|list| list.list).collect(),
+            items: stops.iter().filter_map(place).collect(),
+        }
     }
 
     /// Where an arrow, Home or End goes, if a row that is not mounted can be on the way to what
@@ -319,9 +343,12 @@ impl Choices {
             _ if self.keys.tree => {
                 let item = self.item(focused)?;
                 let level = item.level?;
+                let flat = self.item(next)?.level.is_some();
                 match (key == "ArrowRight") != self.keys.rtl {
-                    true if item.state & state::EXPANDED != 0 => (true, Reach::LowerLevel),
-                    false if level > 1 => (false, Reach::UpperLevel),
+                    true if flat && item.state & state::EXPANDED != 0 => {
+                        (true, Reach::LowerLevel(level))
+                    }
+                    false if level > 1 => (false, Reach::UpperLevel(level)),
                     _ => return None,
                 }
             }
@@ -602,6 +629,8 @@ fn only_typing_follows_a_list_seek() {
             row_root: true,
             place: RowPlace::Row(0, 0),
         }],
+        #[cfg(all(target_os = "linux", feature = "desktop"))]
+        scrollers: Vec::new(),
     };
     let mut typed = Typed::default();
     for key in ["Home", "End", "PageUp", "PageDown"] {
@@ -620,6 +649,6 @@ fn only_typing_follows_a_list_seek() {
     else {
         panic!("lost the row of the first key")
     };
-    assert_eq!(stops[0].place, RowPlace::Row(0, 0));
+    assert_eq!(stops.items[0].place, RowPlace::Row(0, 0));
     assert_eq!(reach, Reach::Typed("za".into()));
 }

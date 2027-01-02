@@ -27,4 +27,17 @@ component App:
           list virtualized=true height=72 estimated-item-height=24:
             for n in range(200) key=n:
               button `Isle ${n}` role="option" height=24 disabled=(n < 60 || n > 120) press=pick("Isle")
+        column role="tree" aria-label="Plans":
+          list virtualized=true height=72 estimated-item-height=24:
+            for n in range(100) key=n:
+              column:
+                if n == 0:
+                  button "Work" role="treeitem" height=24 aria-expanded=true press=pick("Work")
+                else:
+                  button (n == 1 ? "Old" : n == 61 ? "Plans" : `Step ${n}`) role="treeitem" height=24 aria-level=(n > 1 && n < 61 ? 3 : 2) disabled=(n == 1) press=pick("Plans")
+        column role="listbox" aria-label="Ponds":
+          button "Pool" role="option" press=pick("Pool")
+          list virtualized=true height=72 estimated-item-height=24:
+            for n in range(3) key=n:
+              button `Pond ${n}` role="option" height=24 disabled=true press=pick("Pond")
         button "After"

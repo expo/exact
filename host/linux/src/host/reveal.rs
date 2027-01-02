@@ -171,7 +171,7 @@ pub(crate) fn entry_aims<const D: bool, const E: bool, const R: bool, const S: u
     group: u32,
     back: bool,
 ) -> Vec<(u32, Aimed)> {
-    match engine.reach_item(group, group, &[], &exact_core_engine::Reach::First) {
+    match engine.reach_item(group, group, &Default::default(), &exact_core_engine::Reach::First) {
         Some((item, _)) => item_aims(item).into(),
         None => vec![(group, Aimed::TabOn(back))],
     }
@@ -244,7 +244,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         &mut self,
         group: u32,
         focused: u32,
-        stops: &[exact_core_engine::Stop],
+        stops: &exact_core_engine::Stops,
         reach: &exact_core_engine::Reach,
     ) -> Result<Option<u32>, String> {
         let reached = self.engine.reach_item(group, focused, stops, reach);

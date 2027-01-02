@@ -45,6 +45,15 @@ pub struct Stop {
     pub named: bool,
 }
 
+/// What the keys of a group reach in the frame of the host, in reading order. The page can have
+/// changed since.
+#[derive(Clone, Debug, Default)]
+pub struct Stops {
+    /// The virtualized lists that the places count.
+    pub lists: Vec<u32>,
+    pub items: Vec<Stop>,
+}
+
 /// Where a key goes from the focused item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reach {
@@ -53,10 +62,10 @@ pub enum Reach {
     Next,
     /// The first item after the focused branch that no other item holds.
     Child,
-    /// The first item under the focused one in a tree whose items have an `aria-level`.
-    LowerLevel,
+    /// The first item under the focused one, which has this level, in a tree of flat rows.
+    LowerLevel(u32),
     /// The item that the focused one is under in such a tree.
-    UpperLevel,
+    UpperLevel(u32),
     Previous,
     /// The next item whose label starts with what a person typed. A single letter starts after the
     /// focused item.
@@ -223,13 +232,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The item that a key reaches, and the list that holds it or is beside it. Its row is mounted
-    /// then. `stops` are in reading order. `focused` is no stop when Tab enters the group. None
-    /// keeps the focus.
+    /// then. `focused` is no stop when Tab enters the group. None keeps the focus.
     pub fn reach_item(
         &mut self,
         group: u32,
         focused: u32,
-        stops: &[Stop],
+        stops: &Stops,
         reach: &Reach,
     ) -> Option<(u32, u32)> {
         let lists = self.group_lists(group)?;
@@ -246,6 +254,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             ("option", false)
         };
+        // A list can have gone or come since that frame.
+        let position = |&id: &u32| {
+            lists
+                .iter()
+                .position(|&list| reader.number(list) == Some(id))
+        };
+        let places: Vec<_> = stops.lists.iter().map(position).collect();
+        let now = |stop: &Stop| {
+            let place = match stop.place {
+                RowPlace::Row(list, row) => RowPlace::Row((*places.get(list)?)?, row),
+                RowPlace::Outside(before) => {
+                    let before = places.iter().take(before).flatten().last();
+                    RowPlace::Outside(before.map_or(0, |list| list + 1))
+                }
+            };
+            Some(Stop { place, ..*stop })
+        };
+        let stops: Vec<_> = stops.items.iter().filter_map(now).collect();
         let from = stops.iter().position(|stop| stop.node == focused);
         let mut order = Vec::new();
         let mut counts = Vec::new();
@@ -317,10 +343,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         });
         // An item without a level is at the first one.
         let level = |node| self.level(node).unwrap_or(1);
-        let own = match reach {
-            Reach::LowerLevel | Reach::UpperLevel => level(focused),
-            _ => 0,
-        };
         let (backward, typed) = match reach {
             Reach::First => (false, ""),
             Reach::Last => (true, ""),
@@ -332,11 +354,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 order.rotate_left(at?);
                 (true, "")
             }
-            Reach::Next | Reach::Child | Reach::LowerLevel => {
+            Reach::Next | Reach::Child | Reach::LowerLevel(_) => {
                 order.drain(..=at?);
                 (false, "")
             }
-            Reach::Previous | Reach::UpperLevel => {
+            Reach::Previous | Reach::UpperLevel(_) => {
                 order.truncate(at?);
                 (true, "")
             }
@@ -346,11 +368,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 (false, text.as_str())
             }
         };
-        let judge = |off: bool, level: u32, fits: bool| match reach {
-            Reach::UpperLevel if level >= own => Found::Passes,
-            Reach::UpperLevel if off => Found::Ends,
-            Reach::LowerLevel if level <= own => Found::Ends,
-            _ if off || !fits => Found::Passes,
+        // The lowest level since the focused item. An item with a higher one is under another.
+        let lowest = core::cell::Cell::new(u32::MAX);
+        let judge = |off: bool, level: u32, fits: bool| match *reach {
+            Reach::UpperLevel(own) if level >= own => Found::Passes,
+            Reach::UpperLevel(_) if off => Found::Ends,
+            Reach::LowerLevel(own) if level <= own => Found::Ends,
+            Reach::LowerLevel(_) if level > lowest.get() => Found::Passes,
+            _ if off || !fits => {
+                lowest.set(level);
+                Found::Passes
+            }
             _ => Found::Takes,
         };
         let read = |item: &exact_core_plan::RowItem| {
@@ -371,8 +399,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     RowPlace::Row(list, row) => (list, row >= counts[list]),
                     RowPlace::Outside(before) => (before.min(lists.len() - 1), false),
                 };
-                let level = if own > 0 { level(stop.node) } else { 0 };
-                match judge(lost, level, typed.is_empty() || stop.named) {
+                match judge(lost, level(stop.node), typed.is_empty() || stop.named) {
                     Found::Passes => None,
                     Found::Takes => Some(Some(Destination::Mounted(stop.node, list))),
                     Found::Ends => Some(None),
@@ -536,6 +563,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         #[cfg(not(exact_native))]
         drop(scene);
+        let stops = Stops {
+            lists: rows.0.iter().map(|rows| rows.list).collect(),
+            items: stops,
+        };
         let (item, _) = self.reach_item(group, focused, &stops, &reach)?;
         (item != focused).then_some(item)
     }
