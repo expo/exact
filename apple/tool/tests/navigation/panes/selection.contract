@@ -28,7 +28,7 @@ component Library:
           link "Birds" id="deck-birds" href="/deck/birds"
           link "Trees" id="deck-trees" href="/deck/trees"
         section:
-          link "Usage Stats" href=path("compose")
+          link "Usage Stats" id="stats" href=path("compose")
           button "New Deck" press=compose
           button "Help" popovertarget="help"
           button "Share" commandfor="share" command="show-modal"
@@ -47,7 +47,7 @@ component Deck(name: string):
   action jump:
     nav = replace(nav, "/deck/trees")
   view:
-    column:
+    column navigationSource="stats":
       text name
       button "Select Trees" press=jump
       link "Cards" href=path("cards", name, q="owl")

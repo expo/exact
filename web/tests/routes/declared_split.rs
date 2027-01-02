@@ -467,14 +467,22 @@ component Library:
   action add:
     count = count + 1
   view:
-    column navigationScroll="decks" height="100%":
+    column navigationScroll=(count == 2 ? "other" : "decks") height="100%":
       list id="decks" listStyle="sidebar" flex=1 min-height=0:
         section:
-          link "Deck" href=path("deck") testId="deck"
+          link "Deck" href="/./deck" testId="deck"
+          row:
+            list id="nested" listStyle="sidebar" height=60:
+              section:
+                link "Nested" href="/deck" testId="nested"
           link "Books" href=path("books")
           link "Usage Stats" href=path("stats") testId="stats"
           button `Add ${count}` press=add
-          link "Support" href="https://example.org/"
+          link "Support" href="https://example.org/" aria-current="step" testId="support"
+      list id="other" listStyle="sidebar" height=70:
+        section:
+          link "Alternative" href="/deck" testId="other"
+      link "Outside" href="/deck" testId="outside"
 component Deck:
   action change:
     nav = replace(nav, "/books")
@@ -500,6 +508,10 @@ component Missing(url: string):
 #[test]
 fn only_the_sidebar_destination_is_current_on_a_cold_link() {
     let html = release(SIDEBAR, "deck/index.html");
+    assert!(pane(&html, "support").contains(r#"aria-current="step""#));
+    assert!(!pane(&html, "nested").contains("aria-current"));
+    assert!(!pane(&html, "other").contains("aria-current"));
+    assert!(!pane(&html, "outside").contains("aria-current"));
     assert!(pane(&html, "deck").contains(r#"aria-current="page""#));
     assert!(!pane(&html, "stats").contains("aria-current"));
 }

@@ -1,7 +1,7 @@
 //! A sidebar follows the first visit in the next column, even beneath a sheet.
 use super::*;
 
-pub(super) fn enabled(plan: &Plan) -> bool {
+pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.view_nodes()
         .any(|(site, _)| props::direct(plan, site, PropId::ListStyle) == Some("sidebar"))
 }
@@ -11,13 +11,16 @@ pub(crate) fn current(
     runner: &DevStyleSnapshot,
     list: &SsrNode<'_>,
 ) -> Option<SsrViewId> {
-    let mut pane = runner.view_node(list.parent?)?;
+    let mut pane = *list;
     let key = loop {
         if let Some(key) = cold_pane_key(plan, runner, &pane) {
             break key;
         }
         pane = runner.view_node(pane.parent?)?;
     };
+    if pane.props.str(PropId::NavigationScroll)? != list.props.str(PropId::Id)? {
+        return None;
+    }
     let stack = selected_stack(plan, runner)?;
     let i = stack
         .iter()
@@ -35,7 +38,14 @@ pub(crate) fn current(
     let mut rows: Vec<_> = list.child_nodes().collect();
     let mut found = None;
     while let Some(row) = rows.pop() {
-        if row.props.str(PropId::Href) == Some(href) && found.replace(row.id).is_some() {
+        if row.props.str(PropId::ListStyle) == Some("sidebar") {
+            continue;
+        }
+        let target = row
+            .props
+            .str(PropId::Href)
+            .and_then(|raw| crate::routes::href(plan, raw).ok());
+        if target.as_deref() == Some(href) && found.replace(row.id).is_some() {
             return None;
         }
         rows.extend(row.child_nodes());

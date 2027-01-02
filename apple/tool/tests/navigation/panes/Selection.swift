@@ -10,12 +10,14 @@ final class Observe: XCTestCase {
     let birds = app.links["Birds"]
     let deep = app.links["Collection 42"]
     XCTAssertTrue(app.buttons["Select Trees"].waitForExistence(timeout: 10))
+    // The named source opens a modal. The detail URL must still win.
+    let stats = app.links["Usage Stats"]
+    XCTAssertFalse(stats.isSelected)
     XCTAssertTrue(deep.isSelected)
     XCTAssertTrue(deep.isHittable, "\(deep.frame)")
     app.buttons["Select Trees"].tap()
     XCTAssertTrue(trees.isHittable)
     XCTAssertTrue(trees.isSelected)
-    let stats = app.links["Usage Stats"]
     XCTAssertFalse(stats.isSelected)
     stats.tap()
     let done = app.buttons["Done"]

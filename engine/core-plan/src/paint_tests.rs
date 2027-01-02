@@ -32,6 +32,7 @@ fn a_sheet_and_its_children_are_sidebar_actions() {
         r#"routes nav:
   library "/" split Page width=240 minWidth=600 empty=Page:
     deck "/deck/:id" Deck
+    books "/books" modal-on-compact Page
     stats "/stats" modal Page:
       chart "/stats/chart" Page
 component App:
@@ -48,8 +49,24 @@ component Deck(id: string):
     );
     let session = boot(&p, 1, Constraints::new(800 * 64, 600 * 64)).unwrap();
     let reader = session.style_reader();
-    assert!(!reader.sidebar_action("/deck/42"));
-    for path in ["/", "/stats", "/stats/chart", "/missing"] {
+    for path in [
+        "/deck/42",
+        "/deck/42?tab=1",
+        "/deck/42#top",
+        "/books",
+        "/books?tab=1",
+        "/books#top",
+    ] {
+        assert!(!reader.sidebar_action(path), "{path}");
+    }
+    for path in [
+        "/",
+        "/stats",
+        "/stats?tab=1",
+        "/stats#top",
+        "/stats/chart",
+        "/missing",
+    ] {
         assert!(reader.sidebar_action(path), "{path}");
     }
 }

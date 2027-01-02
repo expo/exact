@@ -3,17 +3,32 @@ import AppKit
 private final class SidebarChoices: MacAlertPresentation {
   var controls: [NSButton] = []
   override var buttons: [NSButton] { controls }
+  override var window: NSWindow? { controls.first?.window }
 }
 
-private final class SidebarChoice: NSButton {
+private final class SidebarChoiceList: NSStackView, NSPopoverDelegate {
   weak var dialogs: MacDialogHost?
   weak var choices: SidebarChoices?
 
-  @MainActor @objc func picked() {
+  // Keep the popover on screen until the engine accepts the close request.
+  func popoverShouldClose(_ popover: NSPopover) -> Bool {
+    guard let dialogs, let choices, dialogs.ownsAlert(choices) else { return true }
+    DispatchQueue.main.async { [weak dialogs, weak choices] in
+      guard let dialogs, let choices, dialogs.ownsAlert(choices) else { return }
+      dialogs.requestCloseDialog(choices.target.node)
+    }
+    return false
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    dialogs?.nativePopovers.popoverDidClose(notification)
+  }
+
+  @MainActor @objc func picked(_ sender: NSButton) {
     guard let choices else { return }
     // The engine press must reach the action without pressing its native button again.
     choices.controls.removeAll()
-    let value = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + tag
+    let value = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + sender.tag
     dialogs?.finishAlert(choices, NSApplication.ModalResponse(rawValue: value))
   }
 }
@@ -32,22 +47,21 @@ func sidebarChoices(
   else { return nil }
 
   let choices = SidebarChoices(target: target, actions: spec.actions)
-  let list = NSStackView()
+  let list = SidebarChoiceList()
+  list.dialogs = dialogs
+  list.choices = choices
   list.orientation = .vertical
   list.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
   for label in [spec.title, spec.message] where !label.isEmpty {
     list.addArrangedSubview(NSTextField(labelWithString: label))
   }
   for (index, action) in choices.actions.enumerated() {
-    let button = SidebarChoice(
-      title: action.title, target: nil, action: #selector(SidebarChoice.picked))
-    button.target = button
+    let button = NSButton(
+      title: action.title, target: list, action: #selector(SidebarChoiceList.picked(_:)))
     button.isEnabled = action.enabled
     button.hasDestructiveAction = action.style == 2
     if action.preferred { button.keyEquivalent = "\r" }
     if action.style == 1 { button.keyEquivalent = "\u{1b}" }
-    button.dialogs = dialogs
-    button.choices = choices
     button.tag = index
     choices.controls.append(button)
     list.addArrangedSubview(button)
@@ -59,9 +73,11 @@ func sidebarChoices(
       id, host: host, content: list, anchor: (row, row.bounds), item: nil,
       edge: .maxY, transient: spec.closedBy != 0,
       onClose: { [weak dialogs] id, _ in
-        dialogs?.requestCloseDialog(id)
+        // AppKit can force the popover closed with its window.
+        dialogs?.dismissDialog(id, notifyClose: true)
       })
   else { return nil }
+  dialogs.nativePopovers.panel(id)?.delegate = list
   opening.detach = { [weak dialogs] in dialogs?.nativePopovers.close(id) }
   return choices
 }

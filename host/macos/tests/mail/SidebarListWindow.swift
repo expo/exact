@@ -489,13 +489,28 @@ extension ExactMacAppDelegate {
     press("hide")
     until("dismiss help") { panels.popovers.isEmpty }
     openPanel("share")
-    let choice = dialogs.openAlerts.values.first?.buttons.first
-    check(choice?.title == "Mail", "share row choices")
-    choice?.performClick(nil)
-    until("dismiss choices") {
+    guard let choice = dialogs.openAlerts.values.first?.buttons.first,
+      let panel = panels.popovers.first, let owner = choice.window
+    else { fatalError("missing choices window") }
+    check(choice.title == "Mail" && !choice.visibleRect.isEmpty, "share row choices")
+    check(macInputWindow(host) === owner && macHearsKeys(host, owner), "share keys")
+    check(panel.delegate?.popoverShouldClose?(panel) == false, "closed before cancel")
+    until("cancel share") { row(23).accessibilityLabel() == "Trees 44" }
+    check(panel.isShown && dialogs.openAlerts.count == 1, "cancel lost the choices")
+    let escape = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: stamp,
+      windowNumber: owner.windowNumber, context: nil, characters: "\u{1b}",
+      charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+    owner.nextResponder?.keyDown(with: escape)
+    until("Escape dismisses choices") {
       dialogs.openAlerts.isEmpty && panels.popovers.isEmpty && selects(23)
     }
-    until("share action") { row(23).accessibilityLabel() == "Trees 44" }
+    openPanel("share")
+    dialogs.openAlerts.values.first?.buttons.first?.performClick(nil)
+    until("share action") {
+      dialogs.openAlerts.isEmpty && panels.popovers.isEmpty && selects(23)
+        && row(23).accessibilityLabel() == "Trees 45"
+    }
     host.dialogHostStorage = original
     window.orderOut(nil)
     window.becomeKey()

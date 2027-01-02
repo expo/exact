@@ -1021,7 +1021,6 @@ impl CoreArchivePlan {
         self.uikit.tab_placement = hooks.tab_placement;
         self.uikit.tab_customization = hooks.tab_customization;
         self.uikit.sidebar_content = hooks.sidebar_content;
-        self.uikit.sidebar_lists = hooks.sidebar_lists();
         self.uikit.compact_tabs = hooks.compact_tabs;
         self.mac_file_drops = hooks.file_drops;
         self.link_drags = hooks.link_moves;

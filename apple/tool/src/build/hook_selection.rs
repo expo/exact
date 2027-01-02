@@ -9,7 +9,7 @@ use std::{
 };
 
 impl SwiftHooks {
-    pub(crate) fn sidebar_lists(&self) -> bool {
+    pub(super) fn sidebar_lists(&self) -> bool {
         self.grouped_rows
             && (self.owner.inspector || self.owner.split_sidebar)
             && self.window_host

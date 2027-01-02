@@ -1347,7 +1347,7 @@ component Compose:
 - On a Mac the list can also be the middle column of a nested split. Rows, symbols and labels follow “Sidebar icon size” in System Settings. Changing the size keeps the selected row in view.
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
 - The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
-- On the web, the rows are links and buttons. The link matching the detail address has `aria-current="page"`.
+- On the web, the rows are links and buttons. In the list named by `navigationScroll`, Exact adds `aria-current="page"` to the one link whose address matches the detail. If you set `aria-current` on a link, Exact keeps your value.
 - Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
 
 To suggest a colour for just the icon, put `-exact-symbol-color-rendering-mode="preferred"` on the symbol. With Multicolor selected on a Mac, the folders use their own colours. Choose a single accent in System Settings and both use it. The focused selection shows a white icon and an inactive sidebar dims its icons. On iPad the suggested colour applies directly. Omit the mode to keep a fixed colour.

@@ -63,9 +63,6 @@ pub(super) fn open(
     {
         return Ok(None);
     }
-    if *split && node.props.str(PropId::ListStyle) == Some("sidebar") {
-        page.sidebar_link = split::sidebar::current(plan, runner, &node);
-    }
     let authored = plan.node(site);
     if top.is_some()
         && node.props.str(PropId::NavigationKey) != *top
@@ -577,6 +574,14 @@ pub(super) fn open(
                     }
                 }
                 PropId::NavigationKey => {}
+                PropId::NavigationScroll if *split && split::sidebar::enabled(plan) => {
+                    if let Some(name) = value.as_str() {
+                        form_attrs
+                            .as_mut()
+                            .unwrap_or(&mut attrs)
+                            .push_str(&props::html_attribute("data-route-sidebar", name));
+                    }
+                }
                 PropId::NavigationDetent if !split::owns_stops(plan, site.0 as usize) => {}
                 PropId::NavigationSplit
                     if *split
@@ -626,7 +631,7 @@ pub(super) fn open(
                     if page.sidebar_link == Some(node.id)
                         && !node.props.contains(PropId::AccessibilityCurrent)
                     {
-                        attrs.push_str(r#" aria-current="page""#);
+                        attrs.push_str(r#" aria-current="page" data-route-current"#);
                     }
                     let raw = value.as_str().unwrap_or("");
                     let unreachable =

@@ -832,6 +832,10 @@ impl Selected {
         self.config.snap_changes = exact_core_plan::snap_changes(plan);
         self.config.swipe_toggles = exact_core_plan::presentation::has_swipe_toggles(plan);
         self.config.uikit.grouped_rows = exact_core_plan::presentation::has_grouped_rows(plan);
+        self.config.uikit.sidebar_lists = self.config.uikit.grouped_rows
+            && !plan.route_splits.is_empty()
+            && (!plan.route_inspectors.is_empty()
+                || exact_apple_stamp::classify::unlinked_sidebar(plan).is_some());
         self.config.uikit.grouped_labels = crate::selection::grouped_labels(plan);
         self.config.uikit.tile_reorder = exact_core_plan::lists::uses_tile_reorder(plan);
         self.config.uikit.section_reorder = exact_core_plan::lists::uses_section_reorder(plan);

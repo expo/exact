@@ -1113,6 +1113,10 @@ fn split_sidebar_links_without_an_inspector() {
                 .any(|(_, row)| row.grouped_edges & (1 << 13) != 0),
             expected
         );
+        use crate::build::core_product::{registered_product, Own};
+        let product = registered_product(&plan, Own::Core, true, true);
+        let flags = product.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_sidebar_links"), expected);
         let mut hooks = SwiftHooks {
             owner: crate::build::swift_hooks::owner_policy(&plan),
             appearance: true,

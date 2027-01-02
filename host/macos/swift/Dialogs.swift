@@ -96,7 +96,7 @@ class MacAlertPresentation {
   var actions: [MacDialogActionSpec]
   final weak var alert: NSAlert?
   var buttons: [NSButton] { alert?.buttons ?? [] }
-  final var window: NSWindow? { alert?.window }
+  var window: NSWindow? { alert?.window }
   final var suppression = MacAlertSuppression()
   final var icon = MacAlertIcon()
   init(target: ExactSceneTarget, actions: [MacDialogActionSpec]) {
@@ -865,7 +865,7 @@ final class MacDialogHost {
         host, stack.last { openSheets[$0.node] != nil }.flatMap { openSheets[$0.node]?.contentView }
       )
     }
-    if !background, let window = alert?.window ?? sheetWin { transitions.end(window) }
+    if !background, let window = alert?.alert?.window ?? sheetWin { transitions.end(window) }
     if popover != nil { nativePopovers.close(dialogId) }
     if retiring {
       // The new scene decides visibility and placement, even for a former alert.

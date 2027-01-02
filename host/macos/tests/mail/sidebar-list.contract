@@ -47,6 +47,12 @@ component Library:
   action switchList:
     other = !other
   state count = 42
+  state holdShare = true
+  action cancelShare:
+    if holdShare:
+      holdShare = false
+      count = count + 1
+      preventDefault()
   action add:
     count = count + 1
   view:
@@ -79,7 +85,7 @@ component Library:
           button "Toggle" press=toggle testId="toggle"
           button "Duplicate" press=twice testId="twice"
           button "Switch" press=switchList testId="switch"
-      dialog id="share" role="alertdialog" aria-label="Share":
+      dialog id="share" role="alertdialog" aria-label="Share" cancel=cancelShare closedby="any":
         button "Mail" press=add commandfor="share" command="close"
       scroll id="other" height=2:
         text "Other"
