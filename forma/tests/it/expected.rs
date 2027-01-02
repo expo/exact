@@ -299,3 +299,24 @@ fn a_mix_that_overflows_is_refused_like_a_relative_colour() {
         "color(srgb 5e+29 0 0)"
     );
 }
+
+#[test]
+fn platform_accent_validates_even_the_branches_a_portable_plan_omits() {
+    let design = |args: &str| {
+        format!("forma t\n\ntheme\n  AccentColor = -exact-platform-color({args})\n  brand.ink = AccentColor\n")
+    };
+    let vocab = common::vocab();
+    let default = check(&design("ios #e8833a, AccentColor"), &vocab).unwrap();
+    assert!(default.value("AccentColor", 0).is_none());
+    assert_eq!(default.value("brand.ink", 0).unwrap().css(), "AccentColor");
+    let fixed = check(&design("macos AccentColor, #123456"), &vocab).unwrap();
+    assert!(exact_forma::white_over(&fixed, "AccentColor").is_some());
+    for args in [
+        "ios #123456, ios #abcdef, AccentColor",
+        "macos unknown, AccentColor",
+        "web #123456, android AccentColor, #123456",
+    ] {
+        let errors = check(&design(args), &vocab).unwrap_err();
+        assert_eq!(errors[0].id, "forma-syntax", "{args}");
+    }
+}

@@ -154,6 +154,16 @@ Two settings can follow a value, after two spaces:
 
 A token named for a colour role replaces the role in the app, as `AccentColor` does above. On the web, it colours checkboxes, switches, sliders, progress bars, links in the default link colour, and text and fills that use `AccentColor`. `AccentColorText` is then black or white, whichever has more contrast with it, unless the design sets that role too.
 
+To brand the iOS window and keep the user's macOS accent, use `AccentColor` inside `-exact-platform-color()` to leave a platform's accent alone.
+
+```text
+  AccentColor = -exact-platform-color(ios #e8833a, macos AccentColor, web light-dark(#112233, #eeeeee), AccentColor)
+```
+
+iOS gets an orange tint. macOS follows the accent in System Settings. The web gets a dark blue in light mode and pale grey in dark mode. Omit the `web` branch to keep the browser default. The last value applies to every unlisted host, including Android, Linux and Windows. To set only the iOS tint, write `AccentColor = -exact-platform-color(ios #e8833a, AccentColor)`.
+
+In this form, use `AccentColor` for at least one branch or the fallback. Give each other branch a fixed sRGB colour or a `light-dark()` pair. `exact check` checks each target's colour separately. The orange above gives 2.71:1 against white, so a prominent button with a white label warns on iOS. An accent left to the system has no fixed colour to check.
+
 For `box-shadow` on the web, use a plain colour or a `light-dark()` pair. The web publisher refuses colour roles such as `AccentColor` in a `box-shadow`.
 
 `exact check` warns when `AccentColor` is below 3:1 under the white label of a prominent button.
