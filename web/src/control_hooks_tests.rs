@@ -809,33 +809,6 @@ fn recorder_samples_the_kinds_of_field_its_plan_has() {
     assert!(cold.activation().contains(handoff));
 }
 
-#[test]
-fn a_field_with_an_address_follows_its_default_except_in_a_fragment() {
-    let plan = contract::compile(
-        r#"routes nav:
-  home "/"
-  detail "/items/:id"
-component App
-  derive page = top(nav)
-  state draft = ""
-  action edit(value: string):
-    draft = value
-  view
-    column
-      input aria-label="Address" value=`${page.params.id}${draft}` input=edit
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&plan);
-    let follows = |fragment| {
-        let hooks = Hooks::for_plan(&plan, &plan, false, fragment);
-        let script = hooks.activation().unwrap();
-        script.contains("defaultValue=n.model")
-    };
-    assert!(follows(false));
-    assert!(!follows(true));
-}
-
 /// The binding graph is selected by a control only the row patcher writes, or by a component's
 /// local state that can unmount, not by a text field alone. clock's only control is a read text field, and its page links no row builder; a page
 /// with a checkbox does. Seed: selecting by every control that writes selects the graph for clock.

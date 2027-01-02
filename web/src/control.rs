@@ -17,8 +17,6 @@ use needs::editable;
 pub(crate) use needs::{needs, readonly_diagnostic, style_notes, tracks_composition, Needs};
 #[path = "control/adopt.rs"]
 mod adopt;
-#[path = "control/default.rs"]
-mod default;
 #[path = "control/doors.rs"]
 mod doors;
 pub(crate) use doors::{cold_doors, RECORDER};
@@ -437,9 +435,6 @@ pub(crate) struct Hooks {
     completion: bool,
     starts: bool,
     selected: bool,
-    /// The fields that an answer or the address gives their first value. A fragment has none: no
-    /// request page draws it.
-    defaults: Vec<usize>,
     retired_events: bool,
     unread: bool,
     range: bool,
@@ -642,9 +637,6 @@ impl Hooks {
                 continue;
             }
             hooks.removable |= !facts::unconditional(plan, &node);
-            if hooks.routed && !fragment && default::late(plan, site) {
-                hooks.defaults.push(site);
-            }
             hooks.many |= hooks.text_rows || hooks.other_rows;
             hooks.unread_row |= !facts::listened(lowered, &node);
             let events = || plan.events(&node);
@@ -830,12 +822,10 @@ impl Hooks {
         if !self.ordinary {
             admission::writer();
         }
-        let script = if self.single_line() {
-            self.text_activation(adopting)
-        } else {
-            self.shared_activation(adopting)
-        }?;
-        Ok(self.follow_defaults(script))
+        if self.single_line() {
+            return self.text_activation(adopting);
+        }
+        self.shared_activation(adopting)
     }
 
     fn settled_value(&self) -> String {

@@ -375,46 +375,6 @@ component App:
     )
 }
 
-/// Every document of the site shows the same fields, whose values come from one answer. `more`
-/// changes them, apart from `Own`, which starts from a state.
-pub(super) fn defaults() -> String {
-    replace(
-        FIXTURE,
-        &[
-            (
-                "product(route.params.id) when open",
-                "product(open ? route.params.id : \"7\")",
-            ),
-            (
-                "  action follow",
-                r#"  state extra = ""
-  action more:
-    extra = "!"
-  action refuse(value: string):
-    extra = extra
-  action follow"#,
-            ),
-            (
-                "      if open:",
-                r#"      input aria-label="Text" value=item.name
-      textarea aria-label="Area" value=item.name
-      input aria-label="Check" type="checkbox" checked=(item.price == 40)
-      input aria-label="Range" type="range" min=0 max=100 value=item.price
-      select aria-label="Choice" value=item.name:
-        option "Other" value="Other"
-        option "Lamp" value="Lamp 7"
-      input aria-label="Kept" value=`${item.name}${extra}`
-      input aria-label="Edited" value=`${item.name}${extra}` input=refuse
-      input aria-label="Undone" value=`${item.name}${extra}` change=refuse
-      input aria-label="Own" value=extra
-      input aria-label="Address" value=route.params.id
-      button "More" press=more
-      if open:"#,
-            ),
-        ],
-    )
-}
-
 pub(super) fn controls() -> String {
     let state = r#"  state draft = ""
   state presses = 0

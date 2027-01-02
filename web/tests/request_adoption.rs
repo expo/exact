@@ -183,7 +183,6 @@ fn publish_request_adoption() {
         ),
         ("root", root_state()),
         ("controls", controls()),
-        ("defaults", defaults()),
         (
             "waiting",
             waiting(r#"product("9") when route.name == "shop" as shape Product else empty()"#),
