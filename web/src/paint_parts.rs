@@ -337,18 +337,30 @@ pub(crate) fn install_rules(plan: &Plan) -> String {
     })
 }
 
-/// The menu layer supplies the reset for buttons directly in a menu or its section.
+/// Whether the menu layer draws this button: each place that draws it is directly in a menu or
+/// its section.
 pub(crate) fn menu_row(plan: &Plan, site: usize) -> bool {
     let row = plan.node(exact_plan::NodesId(site as u32));
-    let mut parents =
-        crate::mode::ancestry(plan, crate::mode::parent(plan, &row)).map(|id| id.0 as usize);
-    let role = |at| super::direct(plan, at, PropId::AccessibilityRole);
-    let popover = |at| super::has_prop(plan, at, PropId::Popover);
-    let mut parent = parents.next();
-    if parent.is_some_and(|at| !popover(at) && role(at) == Some("group")) {
-        parent = parents.next();
-    }
-    parent.is_some_and(|at| popover(at) && role(at) == Some("menu"))
+    row_places(plan, &row, true)
+}
+
+fn row_places(plan: &Plan, node: &exact_plan::NodesRow, sections: bool) -> bool {
+    let places = crate::native_caption::around(plan, node);
+    !places.is_empty()
+        && places.into_iter().all(|place| {
+            let Some(id) = place else {
+                return false;
+            };
+            let at = id as usize;
+            let role = super::direct(plan, at, PropId::AccessibilityRole);
+            if super::has_prop(plan, at, PropId::Popover) {
+                role == Some("menu")
+            } else {
+                sections
+                    && role == Some("group")
+                    && row_places(plan, &plan.node(exact_plan::NodesId(id)), false)
+            }
+        })
 }
 
 /// A pressable drops its browser look. Its own property keeps an outer material's tint out.

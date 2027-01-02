@@ -294,3 +294,63 @@ published('popover menu rows share a leading check column and yield to author st
   await page.setViewportSize({width: 180, height: 480});
   expect((await menu.boundingBox()).width).toBeLessThanOrEqual(180);
 }, [], {'assets/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="6"/></svg>'});
+
+published('popover menu rows keep one look with a symbol, a subtitle, a shared component and a mode', 'menu-rows', `component App:
+  state total = 0
+  action add:
+    total = total + 1
+  view:
+    column color="ink":
+      button \`Total \${total}\` press=add
+      button "Options" popovertarget="menu"
+      column id="menu" role="menu" popover="auto" aria-label="Options":
+        button "Plain"
+        button:
+          image "symbol:add"
+          text "Symbol"
+        button appearance="none" disabled=true:
+          text "Off"
+        button padding-block="8px":
+          text "Hi"
+          text "A longer subtitle"
+        Item(name="one", off=false)
+        Item(name="two", off=true)
+        Item(name="three", off=false)
+        Item(name="four", off=false)
+      column -exact-mode="density=roomy":
+        text "Roomy"
+component Item(name: string, off: bool):
+  state count = 0
+  action bump:
+    count = count + 1
+  view:
+    button appearance="none" disabled=off press=bump:
+      image "symbol:add"
+      text \`\${name} \${count}\`
+`, '/', async page => {
+  expect(await page.evaluate(async () => (await fetch(location.href)).text())).toMatch(/function _c\d+\(/);
+  await press(page, 'Options');
+  const rows = await page.getByRole('menu').locator('button').evaluateAll(rows => rows.map(row => {
+    const {left, height} = row.getBoundingClientRect(), {opacity, paddingLeft} = getComputedStyle(row);
+    const words = [], walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const range = document.createRange();
+      range.selectNodeContents(walk.currentNode);
+      const {left: x, top} = range.getBoundingClientRect();
+      words.push({x: Math.round(x - left), top});
+    }
+    return {start: Math.round(row.firstElementChild?.getBoundingClientRect().left - left), words,
+      height: Math.round(height), opacity, paddingLeft};
+  }));
+  const [hi, subtitle] = rows[3].words, {height} = rows[0];
+  expect(subtitle.top).toBeGreaterThan(hi.top);
+  expect(subtitle.x).toBe(hi.x);
+  expect(rows.map(({words, ...row}) => row)).toEqual(rows.map((_, i) =>
+    ({start: 10, height: i === 3 ? rows[3].height : height, opacity: '1', paddingLeft: '10px'})));
+}, [], {'app.forma': `forma ink
+axes
+  density = compact | roomy
+theme
+  ink = light-dark(#112233, #aabbcc)
+    when density=roomy: #334455
+`});

@@ -383,7 +383,10 @@ impl crate::census::Census {
         {
             self.layout_defaults.heading = true;
             Some("h")
-        } else if button && !declared.has(BoxSizing) {
+        } else if button
+            && !declared.has(BoxSizing)
+            && !crate::projection::props::menu_row(plan, site.0 as usize)
+        {
             self.layout_defaults.button = true;
             Some("b")
         } else if tag == "hr" && !declared.has(Width) {

@@ -28,7 +28,7 @@ impl Ink {
         let own = has_local_color(plan, site);
         if own {
             self.own = true;
-        } else if super::paint_parts::menu_row(plan, site) {
+        } else if super::menu_row(plan, site) {
             self.menu = true;
         } else {
             self.system = true;
