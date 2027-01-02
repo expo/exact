@@ -39,6 +39,39 @@ impl Known<'_> {
             .min()
             .unwrap_or(&module.declared)
     }
+
+    fn optional_send(
+        &self,
+        m: &ModuleDecl,
+        span: Span,
+        mutation: Option<&TypeExpr>,
+    ) -> Option<CompileError> {
+        let answer @ TypeExpr::Option(..) = m.answers.as_ref()? else {
+            return None;
+        };
+        if m.kind != ModuleKind::Send
+            || !m.package.starts_with("local/")
+            || m.data_only
+            || m.command_view.is_some()
+        {
+            return None;
+        }
+        let message = format!(
+            "`{}` from `{}` returns an option, which a mutation cannot hold directly. \
+             For `async`, send an `app.ts` function that awaits the call and returns a record \
+             with an optional field. Or change `module.contract` and the provider to return \
+             that record and update all callers. Only a repeatable `async` query with no TypeScript \
+             callers can become `read {}` for a resource. Rebuild after changing the module.",
+            self.repair_name(span, m), m.package, m.declared
+        );
+        Some(match mutation {
+            None => error("contract-module-kind", message, span),
+            Some(shape) if accepts(shape, answer) => {
+                error("type-option-option", message, shape.span())
+            }
+            Some(_) => error("contract-module-answers", message, span),
+        })
+    }
 }
 
 fn commands(body: &[Stmt], call: &str) -> bool {
@@ -154,6 +187,10 @@ pub(crate) fn desugar(
                 continue;
             }
             if m.kind == ModuleKind::Send {
+                if let Some(e) = surfaces.optional_send(m, r.span, None) {
+                    errors.push(e);
+                    continue;
+                }
                 errors.push(error(
                     "contract-module-kind",
                     format!(

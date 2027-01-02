@@ -10791,6 +10791,7 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 
 ```text
 `…` answers nothing: call it as a statement, `…(…)`
+`…` from `…` returns an option, which a mutation cannot hold directly. For `async`, send an `app.ts` function that awaits the call and returns a record with an optional field. Or change `module.contract` and the provider to return that record and update all callers. Only a repeatable `async` query with no TypeScript callers can become `read …` for a resource. Rebuild after changing the module.
 `…` reads `…`, which answers `…`: write `as shape …`
 ```
 
@@ -10863,6 +10864,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ```text
 To read the stream `…` from `…` in app.ts on …, use a device collection or an app without collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
+`…` from `…` returns an option, which a mutation cannot hold directly. For `async`, send an `app.ts` function that awaits the call and returns a record with an optional field. Or change `module.contract` and the provider to return that record and update all callers. Only a repeatable `async` query with no TypeScript callers can become `read …` for a resource. Rebuild after changing the module.
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
