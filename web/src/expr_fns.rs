@@ -302,7 +302,14 @@ fn live(plan: &Plan, code: Code) -> bool {
 
 /// An interpolated segment can keep a call inline. Count only the calls that
 /// survive in the probe, where each function's number is its body index.
-fn count_calls(plan: &Plan, probe: &Plan, code: Code, calls: &[Call], prints: &mut [usize]) {
+fn count_calls(
+    plan: &Plan,
+    probe: &Plan,
+    code: Code,
+    calls: &[Call],
+    copies: usize,
+    prints: &mut [usize],
+) {
     let mut uses = HashMap::new();
     let mut interpolates = false;
     let mut depth = 0;
@@ -348,7 +355,7 @@ fn count_calls(plan: &Plan, probe: &Plan, code: Code, calls: &[Call], prints: &m
         } else if !call.outer {
             continue;
         }
-        prints[call.body] += 1;
+        prints[call.body] += copies;
     }
 }
 
@@ -372,12 +379,14 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
         let ordered = crate::resource::transactional(plan);
         let _ = probe.facts.transactional.set(ordered);
         probe.facts.derive_cache.set(plan.facts.derive_cache.get());
+        let arguments = super::analysis::argument_uses(plan);
         for &code in &crate::active::reached(plan).codes {
             let Some(calls) = bodies.calls.get(plan.code(code)) else {
                 continue;
             };
             if !calls.is_empty() && live(plan, code) {
-                count_calls(plan, &probe, code, calls, &mut prints);
+                let copies = arguments.get(&code).copied().unwrap_or(1);
+                count_calls(plan, &probe, code, calls, copies, &mut prints);
             }
         }
         let mut selected = vec![None; prints.len()];

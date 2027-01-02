@@ -1358,3 +1358,42 @@ fn shared_strings_in_view_and_action_are_counted_together() {
     assert!(!defs.contains("only used once"), "{defs}");
     assert!(script.contains("only used once"));
 }
+
+#[test]
+fn repeated_handler_arguments_share_their_nested_calls() {
+    let source = r##"fn seg(xs: string[], i: number) -> string =
+  match xs.at(i) { case some(x) => x, case none => "" }
+fn pathOf(url: string) -> string[] =
+  seg(seg(url.split("?"), 0).split("#"), 0).split("/").filter(x => x != "")
+fn first(url: string) -> string = seg(pathOf(url), 0)
+fn identity(value: string) -> string = value
+component App:
+  state urls = ["/alpha/beta?x", "/gamma#x"]
+  state result = ""
+  action change:
+    urls = ["/new?x"]
+  action choose(part: string, n: number):
+    result = `${part} ${n}`
+  view:
+    column:
+      button "Change" press=change
+      text result testId="result"
+      for url in urls key=url:
+        button "One" press=choose(first(identity(url)), 1)
+        button "Two" press=choose(first(identity(url)), 2)
+        button "Three" press=choose(first(identity(url)), 3)
+"##;
+    let html = build(source).unwrap();
+    let inline = in_place(source).unwrap();
+    assert_eq!(printed(&inline, ".split(\"?\")"), 3);
+    assert_eq!(printed(&html, ".split(\"?\")"), 1);
+    assert_eq!(shared(&html).len(), 1);
+    let press = r#"<script>{
+        const column = document.currentScript.parentElement.children[0];
+        const press = i => column.children[i].onclick({stopPropagation(){}});
+        press(0);
+        press(4);
+    }</script>"#;
+    let result = pages(&[html + press], &["result".into()]);
+    assert_eq!(result[0]["result"], "new 3");
+}
