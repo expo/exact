@@ -30,7 +30,7 @@ pub(super) struct Approvals {
     /// Elements that the app has not approved as its libraries declare them, with those libraries.
     unapproved: BTreeMap<String, (Component, BTreeSet<String>)>,
     /// Entries of an app with compiled code that one of its modules' libraries has to supply.
-    unsupplied: BTreeSet<String>,
+    pub(super) unsupplied: BTreeSet<String>,
     pub(super) protocols: BTreeSet<String>,
     /// The hosts of `host.android.appLinks`.
     pub(super) hosts: BTreeSet<String>,

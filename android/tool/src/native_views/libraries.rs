@@ -670,9 +670,13 @@ impl Libraries {
         }
         // The host declares this one itself for an app with a right-to-left language.
         if rtl {
+            let selected = self.approvals.selected.len();
             self.approvals.selected.retain(|item| {
                 !matches!(item, BundleContribution::AndroidApplication { attribute, .. } if attribute == "supportsRtl")
             });
+            if self.approvals.selected.len() < selected {
+                self.approvals.unsupplied.remove("application/supportsRtl");
+            }
         }
         let components = self.approvals.has_components();
         let package =

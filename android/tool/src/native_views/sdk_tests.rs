@@ -387,6 +387,31 @@ fn seeded_compiled_app_code_declares_its_settings_beside_a_local_module() {
 }
 
 #[test]
+fn compiled_app_code_keeps_a_right_to_left_approval_that_the_host_takes_over() {
+    let (tmp, _) = resource_app();
+    let root = tmp.path().join("app");
+    let application = r#"<application xmlns:android="http://schemas.android.com/apk/res/android" android:supportsRtl="true"/>"#;
+    aar(&root, "one", "example.turns", "R.txt", "", application);
+    fs::create_dir(root.join("android")).unwrap();
+    fs::write(
+        root.join("android/AndroidManifest.xml"),
+        format!("<manifest>{application}</manifest>"),
+    )
+    .unwrap();
+    fs::write(root.join("app.kt"), "val exactApp = exactExport(::App, \"unused\")").unwrap();
+    fs::create_dir(root.join("strings")).unwrap();
+    for name in ["en", "ar"] {
+        fs::write(root.join(format!("strings/{name}.json")), r#"{"hi": "Hi"}"#).unwrap();
+    }
+    let path = root.join("app.contract");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(&path, source.replace("\"SDK\"", "t(\"hi\")")).unwrap();
+    let plan = contract::compile_path(&path).unwrap();
+    crate::check_manifests(&plan, &root, 29).unwrap();
+    stage_android_native_views(&plan, &root, &tmp.path().join("out")).unwrap();
+}
+
+#[test]
 fn seeded_aar_minimum_cannot_raise_the_app_minimum() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
