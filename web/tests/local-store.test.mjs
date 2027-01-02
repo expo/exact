@@ -50,6 +50,17 @@ for(const engine of [chromium,firefox,webkit])test(engine.name()+' ordered trans
       try{await transact([put(['00000',42]),{w,op:'Set',row:{id:'missing',stamp:1}}]);}
       catch{return transact();}
     })).toEqual(rows);
+    // Match the native engine's byte order across prefixes, zero bytes and UTF-16 boundaries.
+    expect(await first.evaluate(async()=>{
+      const text={...w,name:'titles',fields:[['id',['s']],['stamp',['s']]]};
+      const values=['a','a\0z','a','\u{10000}','\ue000',''];
+      const points=values.map((stamp,id)=>({w:text,op:'Put',row:{id:String(id),stamp}}));
+      const run=async install=>(await localTransaction(await db,[text],points,install))[0].values;
+      const desc=await run(true);
+      text.name='ascending';
+      text.desc=false;
+      return [desc,await run(true)].map(rows=>rows.map(([id])=>id).join(''));
+    })).toEqual(['341025','502143']);
     const timings=await first.evaluate(async()=>{
       const tx=(await db).transaction(['catalog','rows'],'readwrite');
       const table=tx.objectStore('rows');

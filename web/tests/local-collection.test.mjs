@@ -23,7 +23,8 @@ let first,second;
 beforeAll(()=>{
   first=publish(source,'first');
   const next=source.replace('title: string,','title: string, color: string = "blue", label: string?,')
-    .replaceAll('Note(', 'Note(label=none, ');
+    .replaceAll('Note(', 'Note(label=none, ')
+    .replace('text n.title','text n.title testId=`color-${n.color}`');
   second=publish(next,'second');
 },180000);
 afterAll(()=>rmSync(tmp,{recursive:true,force:true}));
@@ -67,14 +68,20 @@ for(const engine of [chromium,firefox,webkit])test(engine.name()+' signed-out No
     await page.reload();
     await page.getByTestId('open-edited').waitFor();
     expect(await rows(page)).toEqual(expected);
-    await page.close();
     upgrade();
     const a=await context.newPage(),b=await context.newPage();
     await Promise.all([a,b].map(async tab=>{
       await tab.goto(server.url.href);
       await tab.getByTestId('open-edited').waitFor();
       expect(await rows(tab)).toEqual(expected);
+      expect(await tab.getByTestId('color-blue').count()).toBe(2);
     }));
+    // The old publisher still has an open connection. It cannot erase the new fields.
+    await page.getByTestId('draft').fill('stale');
+    await page.getByTestId('add').click();
+    await page.getByTestId('add-failed').waitFor();
+    expect(await page.getByTestId('draft').inputValue()).toBe('stale');
+    await page.close();
     await context.setOffline(true);
     await Promise.all([add(a,'left'),add(b,'right')]);
     await a.getByTestId('open-right').waitFor();
@@ -229,3 +236,18 @@ test('two publications under separate directories keep separate rows',async()=>{
     expect((await rows(page)).map(r=>r[1])).toEqual(['one']);
   }finally{await browser.close();server.stop(true);}
 },120000);
+
+test('a mixed app identifies the account collection at its declaration',()=>{
+  const mixed=source.replace('type Clock',`collection shared: Note key id origin:
+  order (updatedAt desc)
+  partition account keep-sealed
+
+type Clock`);
+  writeFileSync(join(tmp,'app.contract'),mixed);
+  const check=Bun.spawnSync([exact,'check','web','app.contract','--json'],{cwd:tmp});
+  expect(check.exitCode).toBe(1);
+  const finding=JSON.parse(check.stdout.toString()).findings[0];
+  expect(finding.message).toContain('shared');
+  expect(finding.message).toContain('without a partition');
+  expect(finding.range.line).toBe(mixed.split('\n').findIndex(s=>s.startsWith('collection shared'))+1);
+},30000);
