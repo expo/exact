@@ -1,7 +1,7 @@
 //! Standard packages use the same bindings as app-owned modules. Their
 //! interfaces come from the declarations shipped with the toolchain.
 
-use exact_module_schema::{local, ModuleSchema};
+use exact_module_schema::{local, ModuleSchema, Target};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -97,6 +97,23 @@ pub(super) fn interface(app: &Path, id: &str) -> Result<ModuleSchema, String> {
         Some(text) => read(text).map_err(|e| format!("{id}: {e}")),
         None => local::interface(app, id),
     }
+}
+
+/// The hosts that have the package `id`, or none if its declaration cannot be read.
+pub fn package_hosts(app: &Path, id: &str) -> Vec<&'static str> {
+    let text = match declaration(id) {
+        Some(text) => Ok(text.to_owned()),
+        None => local::declaration(app, id),
+    };
+    let doc = text
+        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|error| error.to_string()));
+    let Ok(doc) = doc else {
+        return Vec::new();
+    };
+    let hosts = Target::ALL.into_iter().map(Target::as_str);
+    hosts
+        .filter(|host| doc["targetRefusals"][*host].is_null())
+        .collect()
 }
 
 /// Restore the types and calls that a declaration exports. Leave out an

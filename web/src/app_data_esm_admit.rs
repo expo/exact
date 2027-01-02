@@ -1,4 +1,5 @@
 //! Pure top-level and property-access admission helpers for static web `app.ts` modules.
+use crate::diagnostic::Refused;
 use oxc_ast::{ast, AstKind};
 use std::collections::BTreeSet;
 
@@ -443,6 +444,60 @@ pub(super) fn check_object_pattern_purity(
             if rhs_is_math && name == "random" {
                 return Err("app.ts cannot access `Math.random`".into());
             }
+        }
+    }
+    Ok(())
+}
+
+/// Refuse an import that the page cannot link, at its place in the file `name`. With `client`, no
+/// module calls a package.
+pub(super) fn check_imports(
+    root: &std::path::Path,
+    client: bool,
+    program: &ast::Program<'_>,
+    name: &str,
+    source: &str,
+) -> Result<(), Refused> {
+    for stmt in &program.body {
+        let (specifier, span, named) = match stmt {
+            ast::Statement::ImportDeclaration(import) if !import.import_kind.is_type() => {
+                let runtime = import.specifiers.iter().flatten().any(|spec| match spec {
+                    ast::ImportDeclarationSpecifier::ImportSpecifier(spec) => {
+                        !spec.import_kind.is_type()
+                    }
+                    _ => true,
+                });
+                if !runtime {
+                    continue;
+                }
+                (&import.source, import.span, true)
+            }
+            ast::Statement::TSImportEqualsDeclaration(import) if !import.import_kind.is_type() => {
+                let ast::TSModuleReference::ExternalModuleReference(module) =
+                    &import.module_reference
+                else {
+                    continue;
+                };
+                (&module.expression, import.span, false)
+            }
+            _ => continue,
+        };
+        let specifier = specifier.value.as_str().unwrap_or_default();
+        let at = (name, source, span.start as usize..span.end as usize);
+        if client && (specifier.starts_with("local/") || specifier.starts_with("@exact/")) {
+            return Err(Refused::package_import(
+                root,
+                Some("dataActor"),
+                specifier,
+                at,
+            ));
+        }
+        if !named {
+            let message = format!(
+                "TypeScript on the web needs a named import, as in `import {{ name }} from \"{specifier}\"`, in place of `{}`.",
+                span.source_text(source)
+            );
+            return Err(Refused::located(&message, at));
         }
     }
     Ok(())

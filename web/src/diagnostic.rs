@@ -115,6 +115,8 @@ pub(crate) fn input_error(fix: &str) -> impl FnOnce(String) -> Box<Diagnostic> +
 #[derive(Debug)]
 pub(crate) enum Refused {
     App(String),
+    /// A refusal with its place in the sources.
+    Located(Box<Diagnostic>),
     Tools(BuildError),
 }
 
@@ -145,17 +147,42 @@ impl Refused {
         }
     }
 
+    /// Refuses the import at `place`. It calls a package of host operations, which the page's
+    /// TypeScript cannot do here.
+    pub(crate) fn package_import(
+        app: &std::path::Path,
+        bundling: Option<&str>,
+        package: &str,
+        place: (&str, &str, std::ops::Range<usize>),
+    ) -> Self {
+        use exact_module_schema::local::page_script;
+        let hosts = exact_js_ts_build::package_hosts(app, package);
+        let message = page_script::refusal(bundling, package, &hosts, None);
+        Self::located(&message, place)
+    }
+
+    /// Refuses the import at `at` in `text`, the source `file`.
+    pub(crate) fn located(
+        message: &str,
+        (file, text, at): (&str, &str, std::ops::Range<usize>),
+    ) -> Self {
+        let mut diagnostic = refusal(STATIC, message, "Change the import that the message names");
+        diagnostic.range = Some(exact_diag::Range::in_text(file, text, at.start, at.end));
+        Self::Located(Box::new(diagnostic))
+    }
+
     /// Changes what an author reads about the app. A fault of the tools stays as it is.
     pub(crate) fn app(self, text: impl FnOnce(String) -> String) -> Self {
         match self {
             Self::App(why) => Self::App(text(why)),
-            tools => tools,
+            other => other,
         }
     }
 
     pub(crate) fn report(self, app: impl FnOnce(String) -> Box<Diagnostic>) -> Box<Diagnostic> {
         match self {
             Self::App(why) => app(why),
+            Self::Located(diagnostic) => diagnostic,
             Self::Tools(error) => tools_unavailable(error),
         }
     }
@@ -197,6 +224,15 @@ pub(crate) fn compiler_refusal(
     }
     let file = error.file.as_deref().unwrap_or(entry);
     let name = file.strip_prefix(app).unwrap_or(file).to_string_lossy();
+    let locate = |file: &std::path::Path, span| {
+        let name = file.strip_prefix(app).unwrap_or(file).to_string_lossy();
+        let text = session
+            .and_then(|session| session.contract_overlay(file))
+            .map(Cow::Borrowed)
+            .or_else(|| std::fs::read_to_string(file).ok().map(Cow::Owned))?;
+        let (start, end) = contract::edits::span_byte_range(&text, span)?;
+        Some(exact_diag::Range::in_text(name, &text, start, end))
+    };
     if error.pass == "app" && error.id != "app-auth-required" {
         let (pointer, remedy) = error
             .message
@@ -208,8 +244,13 @@ pub(crate) fn compiler_refusal(
         let mut diagnostic = refusal(INPUT, &error.message, remedy);
         diagnostic.id = error.id;
         diagnostic.actual = pointer;
-        let text = std::fs::read_to_string(file).unwrap_or_default();
-        diagnostic.range = Some(exact_diag::Range::in_text(name, &text, 0, text.len()));
+        // An error about app.json has no place in it, and one about TypeScript has.
+        let script = file.extension().is_some_and(|extension| extension == "ts");
+        let place = script.then(|| locate(file, error.span)).flatten();
+        diagnostic.range = place.or_else(|| {
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            Some(exact_diag::Range::in_text(name, &text, 0, text.len()))
+        });
         return diagnostic;
     }
     let mut diagnostic = match error.id.as_str() {
@@ -240,15 +281,6 @@ pub(crate) fn compiler_refusal(
             let (message, fix) = split.unwrap_or((&error.message, general));
             refusal(INPUT, message, fix)
         }
-    };
-    let locate = |file: &std::path::Path, span| {
-        let name = file.strip_prefix(app).unwrap_or(file).to_string_lossy();
-        let text = session
-            .and_then(|session| session.contract_overlay(file))
-            .map(Cow::Borrowed)
-            .or_else(|| std::fs::read_to_string(file).ok().map(Cow::Owned))?;
-        let (start, end) = contract::edits::span_byte_range(&text, span)?;
-        Some(exact_diag::Range::in_text(name, &text, start, end))
     };
     diagnostic.range = locate(file, error.span);
     diagnostic.related = (error.related.iter())

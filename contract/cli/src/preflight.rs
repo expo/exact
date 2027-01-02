@@ -324,6 +324,17 @@ impl PackageRequirements {
         module.iter().map(|row| &row.operation).chain(interface)
     }
 
+    /// The reason of a package that the web does not have, and the hosts that have it.
+    #[cfg(feature = "ts-imports")]
+    pub(crate) fn lacks_web(&self) -> Option<(&str, Vec<&'static str>)> {
+        let Self::Module(module) = self else {
+            return None;
+        };
+        let why = module.target_refusals.get("web")?;
+        let has = |host: &&&str| !module.target_refusals.contains_key(**host);
+        Some((why, MODULE_TARGETS.iter().filter(has).copied().collect()))
+    }
+
     /// Whether the package's declaration refuses the slice on the target.
     pub(crate) fn refuses(&self, slice: &str, target: &str) -> bool {
         let Self::Module(module) = self else {

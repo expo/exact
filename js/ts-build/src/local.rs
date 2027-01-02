@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 mod bytes;
 mod standard;
-pub use standard::other_declaration;
+pub use standard::{other_declaration, package_hosts};
 
 pub(super) use standard::{generated, written};
 
