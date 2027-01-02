@@ -4044,12 +4044,21 @@ gives `e.id` of `"gate"`, `e.title` of `"Visitor"` and `e.data` of `"{}"`.
 The body defaults to an empty string, as do `action` and `reply` on Android.
 
 On Linux a click presents the window, even a hidden one, and gives the
-handler the same values. It counts as a user action, so the handler can
-call `copyText`. The copy needs the focus. The handler waits up to one
-second for the desktop to give it, then runs without copying. Install the Debian
-package, with xdg-desktop-portal 1.20 or later, for a click to start the app
-after exit. The action runs once the first page is up. A second click on
-the same reminder, or one after seven days, runs nothing and logs one line.
+handler the same values. A second click on the same reminder, or one after
+seven days, runs nothing and logs one line.
+
+In a Linux app with
+[several windows](../docs/site/pages/platforms/linux.md#show-reminders-from-several-windows),
+the click goes to the window that the person used last. Only that window runs
+the handler.
+
+A click that runs the handler on Linux counts as a user action, so the handler
+can call `copyText`. The copy needs the focus. The handler waits up to one
+second for the desktop to give it. Without the focus, the handler still runs
+but copies nothing.
+
+For a click to start a Linux app after exit, install the Debian package, with
+xdg-desktop-portal 1.20 or later. The action runs once the first page is up.
 
 In iOS, macOS, Linux and Windows apps, import `ReminderAction` from
 `@exact/notifications` to add up to four buttons with distinct action IDs.
