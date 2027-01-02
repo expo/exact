@@ -530,8 +530,8 @@ impl Session {
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(core(&mut engine));
         #[cfg(all(exact_native, exact_dialogs))]
         let dialog_commands_enabled = engine.select_dialog_commands().unwrap_or(false);
-        #[cfg(all(exact_native, exact_hrefs))]
-        let snapshot_auth_epoch = engine.seen_auth_epoch();
+        #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+        let pumped_login = engine.seen_auth_epoch();
         #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
         let deadline = {
             let mut d = deadlines::DeadlineState::default();
@@ -610,6 +610,10 @@ impl Session {
             flight: FlightState::Idle,
             next_flight_seq: 0,
             need_whole_delta: false,
+            #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+            owes_drain: false,
+            #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+            pumped_login,
             take_failed: false,
             #[cfg(any(exact_back_fence, not(target_os = "android")))]
             snapshot_back_top: None,
@@ -662,8 +666,6 @@ impl Session {
             decoration_schemes: BTreeMap::new(),
             #[cfg(all(exact_native, exact_backdrop_blur))]
             sent_backdrops: Vec::new(),
-            #[cfg(all(exact_native, exact_hrefs))]
-            snapshot_auth_epoch,
             #[cfg(any(
                 exact_list_reveals,
                 exact_field_commands,
