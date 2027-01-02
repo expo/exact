@@ -1431,3 +1431,70 @@ fn an_image_carries_the_direction_of_its_line_for_a_symbol_to_mirror() {
     });
     assert_eq!(mirrored, [true, false]);
 }
+
+#[test]
+fn shared_textareas_keep_a_draft_per_call_and_key() {
+    use super::{find, present};
+    use exact_engine_api::Event;
+
+    let source = r#"component App:
+  state labels = ["Body", "Reply"]
+  view:
+    column:
+      Field(label="First")
+      Field(label="Second")
+      for label in labels key=label:
+        Field(label=label)
+component Field(label: string):
+  state draft = ""
+  view:
+    column:
+      textarea testId=label aria-label=label bind=draft rows=3 maxlength=8 enterkeyhint="send"
+      text `${label}=${draft}` testId=`saved ${label}`
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.component_defs.len(), 1);
+    assert_eq!(plan.component_uses.len(), 3);
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let drafts = [
+        ("First", "a\nb"),
+        ("Second", ""),
+        ("Body", ""),
+        ("Reply", "c\nd"),
+    ];
+    for (label, value) in drafts {
+        let node = find(&mut engine, label).unwrap();
+        let flags = scene.item(node).unwrap().node.flags;
+        assert_ne!(flags & exact_scene::flag::FIELDMULTILINE, 0);
+        #[cfg(exact_native)]
+        {
+            let (field, _) = scene.row::<exact_scene::FieldHints>(node).unwrap();
+            assert_eq!(field.max_length_plus_one, 9);
+            assert_eq!(
+                field.returnkey,
+                exact_scene::field_returnkey("send").unwrap()
+            );
+        }
+        if !value.is_empty() {
+            assert_eq!(
+                engine.post(Event::Text {
+                    node,
+                    text: value.into()
+                }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine, &mut scene);
+        }
+    }
+    for (label, value) in drafts {
+        let node = find(&mut engine, &format!("saved {label}")).unwrap();
+        assert_eq!(
+            scene.row::<Text>(node).unwrap().1,
+            format!("{label}={value}")
+        );
+    }
+}

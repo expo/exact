@@ -725,3 +725,48 @@ test('a changed grant and a repaired build reload the page, and the terminal say
     await text('Count 0');
     assert.match(log(), /an open page reloads, because it shows the error of a failed build\.\n/);
   }), 60_000);
+
+for (const engine of engines) test(`${engine} keeps multiline drafts and selection in shared fields through a save`, () =>
+  dev(engine, {'app.contract': `component App:
+  state names = ["Body", "Reply"]
+  view:
+    column:
+      text "Before"
+      Field(label="Notes")
+      Field(label="Details")
+      for name in names key=name:
+        Field(label=name)
+component Field(label: string):
+  state draft = ""
+  state summary = ""
+  view:
+    column:
+      textarea aria-label=label bind=draft maxlength=5 rows=3
+      text draft
+      textarea aria-label=(label + " summary") bind=summary maxlength=2
+`}, async ({page, save, text, stays}) => {
+    const field = name => page.getByRole('textbox', {name, exact: true});
+    await field('Notes').fill('first');
+    const summary = field('Reply summary');
+    await summary.pressSequentially('xyz');
+    assert.equal(await summary.inputValue(), 'xy');
+    const reply = field('Reply');
+    await reply.pressSequentially('ab');
+    await reply.press('Enter');
+    await reply.pressSequentially('cde');
+    assert.equal(await reply.inputValue(), 'ab\ncd');
+    await reply.evaluate(node => node.setSelectionRange(3, 5, 'backward'));
+    save('app.contract', ['"Before"', '"After"']);
+    await text('After');
+    await stays();
+    assert.deepEqual(await reply.evaluate(node => [
+      node === document.activeElement, node.selectionStart, node.selectionEnd, node.selectionDirection,
+      node.value, node.maxLength, node.rows,
+    ]), [true, 3, 5, 'backward', 'ab\ncd', 5, 3]);
+    await page.keyboard.type('xyz');
+    assert.equal(await reply.inputValue(), 'ab\nxy');
+    await text('ab xy');
+    assert.equal(await summary.inputValue(), 'xy');
+    assert.equal(await field('Notes').inputValue(), 'first');
+    for (const name of ['Details', 'Body']) assert.equal(await field(name).inputValue(), '');
+  }), 60_000);

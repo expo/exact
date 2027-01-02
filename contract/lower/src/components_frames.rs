@@ -6,7 +6,7 @@
 //! - action props with a known signature (`component_def_frames.action_props` + `component_use_actions`)
 //! - nested `Node::Use` DAGs up to depth 16
 //! - `slot` / `Node::Children` (`component_slots` + `component_use_frames.slot_arm`)
-//! - interactive controls (`button`, `link`, `input`, `scroll`) and inline `Node::WithStyle`
+//! - interactive controls (`button`, `link`, `input`, `textarea`, `scroll`) and inline `Node::WithStyle`
 
 use crate::components::component_inputs;
 use crate::components_empty::EmptyProps;
@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Tags allowed inside a Slice-B framed component body.
 /// A `list` or a `scroll` passes [`framed_scroller`] instead.
 const FRAMED_BODY_TAGS: &[&str] = &[
-    "view", "column", "row", "text", "image", "hr", "progress", "button", "link", "input", "svg",
-    "g", "path", "circle", "rect", "line", "polyline", "polygon",
+    "view", "column", "row", "text", "image", "hr", "progress", "button", "link", "input",
+    "textarea", "svg", "g", "path", "circle", "rect", "line", "polyline", "polygon",
 ];
 
 /// Root tags allowed for a Slice-B framed component.
@@ -332,7 +332,8 @@ pub(crate) fn framed_candidate<'a>(
                 // admission (`Scrolled::in_sized_box`) keeps any call
                 // whose `children` hold a `scroll` inline while allowing scroll-free callers
                 // (e.g. ButtonCore, CardSurface, FieldLabel) to share a frame.
-                saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
+                saw_framed_feature |=
+                    matches!(tag.as_str(), "button" | "link" | "input" | "textarea");
                 if is_scroller(tag) && !in_svg {
                     let grouped = !popover && grouped_list(c, tag, attrs, children, web);
                     framed_scroller(attrs, styles, grouped)?;
