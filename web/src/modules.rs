@@ -1252,19 +1252,24 @@ fn page_name<'a>(extension: &'a str, package: &'a str) -> &'a str {
     }
 }
 
-fn calls_clipboard(plan: &Plan, call: &str) -> bool {
+fn calls(plan: &Plan, package: &str, call: &str) -> bool {
     let mut rows = plan.modules.iter();
-    rows.any(|m| plan.str(m.package) == CLIPBOARD && plan.str(m.declared) == call)
+    rows.any(|m| plan.str(m.package) == package && plan.str(m.declared) == call)
 }
 
 /// Whether the app copies pictures by their address.
 pub(crate) fn copies_pictures(plan: &Plan) -> bool {
-    calls_clipboard(plan, WRITE_IMAGE)
+    calls(plan, CLIPBOARD, WRITE_IMAGE)
 }
 
 /// Whether the app shows pictures that a person pastes, which have `blob:` addresses.
 pub(crate) fn pastes_pictures(plan: &Plan) -> bool {
-    calls_clipboard(plan, READ_IMAGE)
+    calls(plan, CLIPBOARD, READ_IMAGE)
+}
+
+/// Whether the app resizes pictures. The call measures a picture in an `Image` with a `blob:` address.
+pub(crate) fn resizes_pictures(plan: &Plan) -> bool {
+    calls(plan, vision::PACKAGE_ID, "resizeImage")
 }
 
 /// Whether an image or a player can show a file that `pickFiles` has stored.

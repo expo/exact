@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import media from '../../modules/registry/declarations/media.json' with {type: 'json'};
 import photos from '../../modules/registry/declarations/photos.json' with {type: 'json'};
 import vision from '../../modules/registry/declarations/vision.json' with {type: 'json'};
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
@@ -323,6 +324,59 @@ test('a resized photo is upright, private and within its limits', async () => {
       'InvalidStateError', 'InvalidStateError', 'NotFoundError', 'NotFoundError',
     ]);
     expect(results.files).toBe(5);
+  });
+}, 30000);
+
+test('a page that lists its connections and pictures resizes a photo that it does not show', async () => {
+  await withBrowserApp('resize', async (app, browser) => {
+    const site = join(app, 'site'), listed = ['https://api.example'];
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: {id: 'org.exact.fixture.resize', name: 'Resize'},
+      packages: [media.name, vision.name], grants: ['media.camera'],
+      host: {web: {csp: {'connect-src': listed, 'img-src': listed}}},
+    }));
+    writeFileSync(join(app, 'app.contract'), `use takePhoto from "${media.name}"
+use resizeImage, ResizedImage from "${vision.name}"
+
+component App:
+  mutation shot as shape string then reduce
+  mutation small as shape ResizedImage
+  action snap:
+    send shot = takePhoto()
+  action reduce:
+    send small = resizeImage(image=(shot ?? ""), maxSide=160)
+  view:
+    column:
+      button "Take photo" press=snap
+      text \`\${small?.width ?? 0}x\${small?.height ?? 0}\${failure(small)?.code ?? ""}\` testId="size"
+`);
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--json']);
+    expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+    writeFileSync(site + '.json', build.stdout);
+    const {found: {policy}} = await staticPublication(site)('/');
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.route('https://app.test/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({
+        path: join(site, path === '/' ? 'index.html' : path), headers: {'content-security-policy': policy},
+      });
+    });
+    await page.addInitScript(() => {
+      delete globalThis.ImageCapture;
+      MediaDevices.prototype.getUserMedia = async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 480;
+        const context = canvas.getContext('2d');
+        setInterval(() => context.fillRect(0, 0, 640, 480), 40);
+        return canvas.captureStream(25);
+      };
+    });
+    await page.goto('https://app.test/');
+    await page.getByText('Take photo').click();
+    const size = page.getByTestId('size').filter({hasNotText: /^0x0$/});
+    expect(await size.textContent()).toBe('160x120');
   });
 }, 30000);
 

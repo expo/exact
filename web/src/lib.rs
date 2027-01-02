@@ -559,6 +559,7 @@ fn prepare_inner(
     if decodes
         || plan.has_pictures()
         || modules::pastes_pictures(&plan)
+        || modules::resizes_pictures(&plan)
         || modules::shows_picked(&plan)
     {
         collected.head_sources.pictures();
