@@ -66,6 +66,11 @@ fn a_collection_links_script_parts_only_beside_its_script() {
         let flag = format!("exact_app_{flag}");
         assert!(!flags.contains(&flag.as_str()), "{flag}");
     }
+    plan.piece = "account-origin".into();
+    plan.data_actor.push("score".into());
+    assert!(origin_product::target_flags(&plan).contains(&"exact_app_direct"));
+    plan.app_direct = false;
+    assert!(!origin_product::target_flags(&plan).contains(&"exact_app_direct"));
 }
 
 #[test]

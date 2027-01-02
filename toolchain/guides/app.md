@@ -1127,6 +1127,13 @@ updates after the first frame and applies a staged release on the next
 launch without an app command. On macOS it also
 [checks while the app stays open](#sign-a-mac-update).
 
+On iOS and macOS, an update that crashes twice in a row, before its first
+frame or within 30 seconds after it, is left at the next launch. The app
+returns to the last release that ran for 30 seconds, or to the one built
+into it. After the first frame, a stack overflow counts only on the main
+thread. On a full disk, an update that has not yet run for 30 seconds
+waits, and the built-in release runs.
+
 Before selecting an update, iOS checks the verified plan against the
 installed engine. A standalone view checks `hello.plan`. An account app
 checks the plan inside `origin.plan`. A refusal quarantines the release

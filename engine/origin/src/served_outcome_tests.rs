@@ -931,3 +931,24 @@ fn text_row_inspections(seed: Seed) -> Vec<(usize, usize)> {
     }
     excess
 }
+
+#[test]
+fn served_incomplete_http_success_never_replaces_rows() {
+    let mut accepted = Vec::new();
+    for status in [204, 205, 206] {
+        let (_dir, mut engine) = opened(PRODUCTS);
+        let work = source_work(&mut engine);
+        engine.deliver(
+            &work.capability,
+            Reply::Response {
+                status,
+                headers: vec![],
+                body: b"[]".to_vec(),
+            },
+        );
+        if !replaces(&mut engine).is_empty() || failure(&engine).is_none() {
+            accepted.push(status);
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:?}");
+}

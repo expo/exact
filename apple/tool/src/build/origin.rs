@@ -32,6 +32,7 @@ pub(super) struct Origin {
     pub(super) account_actor: Vec<String>,
     pub(super) actor_http: bool,
     pub(super) account_secrets: bool,
+    pub(super) account_direct: bool,
     pub(super) account_gestures: bool,
     pub(super) account_modal_panels: bool,
     pub(super) account_clipboard: bool,
@@ -345,18 +346,22 @@ impl Origin {
             return Err(Failure::Findings(unavailable));
         }
         let message = match (declaration.authority, target) {
-            (SERVED, _) => {
-                format!("Apple builds do not yet carry the served collection `{name}`.")
-            }
-            (ORIGIN, Target::Resident | Target::Preview(_)) => {
+            (ORIGIN | SERVED, Target::Resident | Target::Preview(_)) => {
                 let build = " Run `exact build ios --sdk simulator` and install its bundle with `xcrun simctl install booted <bundle>`.";
                 format!("Apple's resident host does not yet carry the collection `{name}`.{build}")
             }
-            (ORIGIN, Target::Core) => {
+            (ORIGIN | SERVED, Target::Core) => {
                 format!("The Apple incremental-core product does not yet carry the collection `{name}`.")
             }
-            (ORIGIN, Target::Standalone(app_dir, compile_only)) => {
+            (ORIGIN | SERVED, Target::Standalone(app_dir, compile_only)) => {
                 let plan = compiled.plan.plan();
+                reject_if!(plan.app_id.is_empty() => refusal(source, range, crate::selection::COLLECTION_ID.into()));
+                crate::selection::check_served(
+                    &compiled,
+                    super::publication::supports_multiple_scenes(plan),
+                    "ios",
+                )
+                .map_err(|why| refusal(source, range.clone(), why))?;
                 if !crate::selection::app_drawers_requested(plan, app_dir, compile_only) {
                     let archive = OriginArchive::for_envelope(&compiled.envelope)
                         .map_err(|reason| refusal(source, range.clone(), reason.to_string()))?;
@@ -372,6 +377,7 @@ impl Origin {
                             account_actor: Vec::new(),
                             actor_http: false,
                             account_secrets: false,
+                            account_direct: false,
                             account_files: false,
                             account_module_streams: false,
                             account_windows: false,

@@ -18,14 +18,15 @@ import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.startCoroutine
 import kotlin.coroutines.suspendCoroutine
 
-private fun ExactModuleContext.reader() = service(Reader::class.java) { Reader() }
+internal fun ExactModuleContext.reader() = service(Reader::class.java) { Reader() }
 
 suspend fun speak(
     context: ExactModuleContext, text: String, lang: String, rate: Double?, queue: Boolean?,
     voice: String? = null, audioSession: SpeechAudioSession? = null
 ): SpeechUtteranceInfo {
-    if (audioSession != null) {
-        throw ExactCallFailure("invalidArgument", "Omit audioSession outside iOS.")
+    // Only iOS applies it.
+    if (audioSession != null && audioSession != "ambient" && audioSession != "voicePrompt") {
+        throw ExactCallFailure("invalidArgument", "Choose ambient or voicePrompt for audioSession")
     }
     val reader = context.reader()
     return suspendCoroutine { reply ->
@@ -161,13 +162,13 @@ private class VoiceChanges : Application.ActivityLifecycleCallbacks {
     override fun onActivityDestroyed(activity: Activity) {}
 }
 
-private class Subscription {
+internal class Subscription {
     var closed = false
     var waiting: Continuation<SpeechSynthesisState?>? = null
 }
 
 // Serialize engine callbacks, subscription changes and foreground requests on the main looper.
-private class Reader : UtteranceProgressListener(), AutoCloseable {
+internal class Reader : UtteranceProgressListener(), AutoCloseable {
     val main = Handler(Looper.getMainLooper())
     val idle = SpeechSynthesisState(paused = false, utterance = "", charIndex = 0.0, charLength = 0.0)
     private var engine: TextToSpeech? = null
@@ -178,6 +179,9 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         val waiting = mutableListOf<Continuation<SpeechSynthesisEnd>>()
     }
     private val pending = linkedMapOf<String, Request>()
+    /** Utterances that the engine started and has not ended. A stopped one stays until then. */
+    private val sounding = mutableSetOf<String>()
+    val sounds get() = sounding.isNotEmpty()
     private val ends = ArrayDeque<SpeechSynthesisEnd>()
     private val readers = mutableSetOf<Subscription>()
     private var state = idle
@@ -284,6 +288,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
     // The names of the errors are those of the Web Speech API.
     override fun onStart(id: String) {
         main.post {
+            if (engine != null) sounding.add(id)
             val request = pending[id] ?: return@post
             if (request.began) return@post
             request.began = true
@@ -301,7 +306,10 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
     })
 
     private fun ended(id: String, error: String?) {
-        main.post { finish(id, error) }
+        main.post {
+            sounding.remove(id)
+            finish(id, error)
+        }
     }
 
     private fun finish(id: String, error: String?) {
@@ -316,6 +324,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
     private fun shutdown() {
         engine?.shutdown()
         engine = null
+        sounding.clear()
     }
 
     private fun ready(status: Int) {
