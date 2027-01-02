@@ -48,6 +48,7 @@ private final class MacGlassUnionView: NSView {
 
   /// A button that comes or goes changes the shape in one move. Layout changes it at once, as it
   /// does the buttons.
+  /// An update that keeps the shape, such as a button that becomes enabled, lets a move finish.
   func cover(_ rect: CGRect, moving: Bool) {
     guard shape != rect else { return }
     let animate = moving && !shape.isNull && canAnimate
