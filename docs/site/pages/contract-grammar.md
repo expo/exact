@@ -126,10 +126,10 @@ declaration = use | type | enum | fn | data
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
             | app | routes | component | store | members | assert | preview ;
-members     = "members" NAME block( member | provision ) ;
+members     = "members" NAME [ block( member | provision ) ] ;
 ```
 
-To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component.
+To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component. With `by platform` at the end of the line, each platform can have [its own members](contract.md#give-a-platform-its-own-members).
 
 Write tests (`test`) and top-level properties (`always`, `after` and `never`) in a [test file](testing.md) beside the app. A component can also declare properties inside its body.
 
@@ -145,7 +145,7 @@ use-name = NAME [ "as" NAME ] ;
 
 `use * as shop from "./shop.contract"` lets this file call the other file's functions, record constructors and package operations as `shop.total(cart)`. Only the names that the file calls are imported. To use a component, a style or a type name, import it by name. The alias must differ from every other name in the file, including its states and parameters and the members of its component in other files (`contract-use-shadows`, `contract-use-duplicate`).
 
-With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. `parts.contract` must exist, and its path must start with `./` or `../`. Both files declare each name in the line, with the same props, callbacks, slots, parameters, results, fields and values (`contract-use-interface`). See [Use another file on one platform](contract.md#use-another-file-on-one-platform) and [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
+With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. The [order of the files](contract.md#use-another-file-on-one-platform) also has one for iOS and macOS, `parts.apple.contract`, and one for every platform except the web, `parts.native.contract`. `parts.contract` must exist, and its path must start with `./` or `../`. Both files declare each name in the line, with the same props, callbacks, slots, parameters, results, fields and values (`contract-use-interface`). See [Use another file on one platform](contract.md#use-another-file-on-one-platform) and [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
 
 ### type and enum
 
@@ -300,7 +300,9 @@ A collection is a set of records of one type, each found by its key. With `origi
 - `partition account keep-sealed` keeps each signed-in account's records apart. Only an `origin` collection takes it.
 - `title from "/meta/title"` reads a field from another place in the reply. Only a collection with `from` takes it.
 
-An `origin` collection has one string key. A served collection can use a two-field key. An app declares at most one collection, and not every host accepts one. See [Keep records in a collection](data.md#keep-records-in-a-collection).
+An `origin` collection has one string key. A web app can declare several local collections. Native apps can declare at most one. See [which hosts accept each kind](contract.md#collections).
+
+The web, iOS, macOS, Android, Linux and Windows all refuse a collection declared with `from`. To list rows from a source, read it with a `resource`.
 
 ### style
 
@@ -693,7 +695,7 @@ A `component` holds state, actions and a view. [Components and actions](#compone
 
 ```text
 store      = "store" NAME [ "(" param [ "=" expr ] { "," param [ "=" expr ] } [ "," ] ")" ] block( store-part ) ;
-store-part = state | derive | query | resource | mutation | action | task | inject | store-use | "members" STRING NL ;
+store-part = state | derive | query | resource | mutation | action | task | inject | store-use | "members" STRING [ "by" "platform" ] NL ;
 store-use  = "store" NAME "=" NAME "(" [ expr { "," expr } [ "," ] ] ")" NL ;
 ```
 
@@ -779,7 +781,7 @@ section    = "props" block( param [ "=" expr ] NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
            | "params" block( NAME ":" NAME "=" STRING { NAME "=" ( STRING | NUMBER ) } NL )
            | tool | store-use
-           | "members" STRING NL
+           | "members" STRING [ "by" "platform" ] NL
            | "requires" expr NL
            | ( "always" | "after" | "never" ) ...
            | "view" block( node ) ;
@@ -871,7 +873,7 @@ Set `EXACT_FRAMING_CENSUS=1` when you build to see which calls share a body. Loo
 ### State and derived values
 
 ```text
-state  = "state" NAME [ ":" type-expr [ where ] ] "=" expr [ "persist" | "restore" ] NL ;
+state  = "state" NAME [ ":" type-expr [ where ] ] "=" expr [ "persist" [ "key" "=" STRING ] | "restore" ] NL ;
 derive = "derive" NAME "=" expr NL ;
 query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
          [ "order" "by" expr [ "asc" | "desc" ] ] [ "limit" expr ] NL ;
@@ -882,6 +884,8 @@ query  = "query" NAME "=" "from" NAME "in" expr [ "where" expr ]
 Write the type of a state when its first value does not say it, as in `state items: string[] = []`. Otherwise the compiler infers it from the value and the actions that write it.
 
 `persist` asks the host to [keep a value across launches](data.md). Only the root's state takes it (`type-persist-child`). It accepts a number, string, bool, string enum or ID, a record of accepted types, or an option or list of those (`type-persist-type`).
+
+`persist key="scheme"` saves the value under that name instead of the state's own, so that [a state can move or be renamed](contract.md#move-a-saved-state-into-a-store) in an installed app. Write the key as a state's name. Dots can join several, as in `key="appearance.scheme"`. No other state, derived value, resource or mutation of the root, nor its route table, can have that name (`type-persist-key`).
 
 `restore` keeps a value [with its window or browser tab](data.md#keep-a-value-with-its-window) instead, as in `state selection = "" restore`, until a `reset` of the router. Only the root's state takes it (`type-persist-child`). A state takes `persist` or `restore`, not both (`syntax-state-storage`).
 
@@ -1195,8 +1199,9 @@ component App:
 - Use `bind=stateName` or `bind=draft.front` to edit a state or one field of a record in that state. On `textarea`, `select` and `input`, the binding supplies the value and update action. Omit `value`, `checked`, `input` and `change`. An `input` can use a literal type of text, search, email, url, tel, password, checkbox, range, date, time or datetime-local.
 - On iOS and macOS, `bind=selected` on a `list virtualized=true` with one keyed loop keeps the selected keys in a state of the component that holds the list. Give each list its own list of keys, an optional list of keys, or an optional key to select one row at a time. `delete=ask` on that `list` runs the action for the selected rows on macOS: Edit > Delete and the two Delete keys send it.
 - `bind=pending` on a `dialog` with a literal `id` opens the dialog when an action assigns an item to `pending`, and clears `pending` when the dialog closes. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
-  - Declare an optional state that starts as `none` in the same component, such as `state pending: string? = none`, without `persist`. Give each dialog its own state, and put the dialog outside repeated rows.
-  - A `button` in it with `value="remove"`, `commandfor` and `command="close"` gives that value to the dialog's `close` action, as in `action finish(choice: string?)`. Any other close gives `none`.
+  - Declare an optional state that starts as `none` in the same component, such as `state pending: string? = none`, without `persist` or `restore`. Give each dialog its own state, and put the dialog outside repeated rows.
+  - A `button` in it, written in the same component as the dialog, with `value="remove"`, `commandfor` and `command="close"` gives that value to the dialog's `close` action, as in `action finish(choice: string?)`. Any other close that runs the action gives `none`.
+- Without `bind`, a modal `dialog` can name a `close` action with one `string` parameter, as in `action finish(choice: string)`. A `button` inside the dialog with a `value`, `commandfor` and `command="close"` gives that value, and any other close gives `""`. Write the button in the same component as the dialog: the `value` of a button that a child component draws does not reach `finish`. See [Confirm before removing a row](interactions.md#confirm-before-removing-a-row).
 - A `list` accepts `@section` blocks: `@header`, `@sticky`, `@grid(columns=N)` (`1` to `64`, default `2`), `@rows`, `@loading` / `@loading-more`, `@error` / `@error-more`, `@empty` and `@footer` (with optional `when cond` and optional inline `for`). A `virtualized=true` list accepts only `@rows` and `@empty` (`lower-virtualized-list-slot`, `lower-grid-virtualized`).
 - A handler names an action, with or without arguments: `press=save` or `press=remove(item.id)`.
 - `part="title"` names a part from the component's `parts` section.
@@ -1716,7 +1721,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android, [Linux](platforms/linux.md#play-a-video) and [Windows](platforms/windows.md#play-part-of-a-video). On iOS and macOS, `poster` needs a standalone app. Linux and Windows refuse every `controls` value except the literal `false`. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
-| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | macOS, Android. Web, iOS and Linux need a drawing module or a game. On iOS and Linux, the app's Rust data crate can draw it instead. The web, Android and standalone iOS and macOS apps draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
+| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | Android. Web, iOS, macOS and Linux need something that draws it, such as a game or one of the ways that follow. On iOS and Linux, the app's Rust data crate can draw it. The web, Android and standalone iOS and macOS apps draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file, a `data:text/html` URL or an HTTPS address with `height` and `navigate=`. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
@@ -2213,7 +2218,7 @@ On Windows, a text `input` and a `textarea` send the four events. The other elem
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All six |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All six |
 
-Android sends them from a focused text field, or a `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). It also sends them from a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and from a focused tab in a tab list, to an action on that control or around it. Linux sends all three [between the focused element and the page or the open dialog](interactions.md#keyboard). In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, and nothing sends the other two. `exact check linux` refuses all three in an app with `worlds`. On Windows, a text field without a `keycapture` on it or around it [keeps the keys that it uses](interactions.md#keyboard).
+Android sends them from a focused text field, or a `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). It also sends them from a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids) to an action on that control or around it. A focused tab in a tab list, option in a listbox or item in a tree does the same if it is pressable. [Keyboard](interactions.md#keyboard) lists the exceptions. Linux sends all three [between the focused element and the page or the open dialog](interactions.md#keyboard). In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, and nothing sends the other two. `exact check linux` refuses all three in an app with `worlds`. On Windows, a text field without a `keycapture` on it or around it [keeps the keys that it uses](interactions.md#keyboard).
 
 `keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus, as in `column tabindex=0 keydown=key`. A `button` can have `0` or `-1`. `exact check linux` refuses any other `tabindex` value.
 
@@ -2277,6 +2282,7 @@ These events end a drag that resizes or moves an element:
 | --- | --- | --- | --- | --- |
 | `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five, Windows. On an `iframe`, [iOS and macOS with a local document](#open-a-document-where-the-person-left-it), without the `ScrollEvent`. |
 | `scrollend` | `scroll`, `list` | | | Web, iOS, macOS, Android and Windows. On Linux, [bind `scroll` too](interactions.md#scrolling), and do not rely on it to mark the end. |
+| `zoomend` | A `scroll` with `-exact-max-zoom` | `scale: number`, `centerX: number`, `centerY: number` | | iOS and Android. See [how to restore a zoom](interactions.md#zoom-a-photo). |
 | `scrolldragstart` | `scroll`, `list` | | | Standalone iOS, Android, macOS. `exact check web` warns and the web build omits the handler. |
 | `scrolldragend` | `scroll`, `list` | | `ScrollDragEvent` | Standalone iOS, Android, macOS. `exact check web` warns and the web build omits the handler. See [when it runs](interactions.md#hold-new-rows-while-a-finger-drags-a-list). |
 | `scrollsnapchange` | `scroll`, `list` | | `SnapEvent` | Web, standalone iOS, macOS, Android, Windows. See [when it runs](interactions.md#know-which-card-a-scroll-rests-on). |
@@ -2407,7 +2413,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android, Linux and Windows raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. macOS and Android accept it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
+| `message` | `canvas`, `iframe` | `data: string` | | Web, iOS, macOS, Android, Linux and Windows raise it on a `canvas` that the app's own Rust draws, listed under `surfaces` in `app.json`. Android accepts it on a bare `canvas`. Web, iOS and Linux accept it on a `canvas` with a drawing module or a game, and macOS accepts it on a `canvas` with a game. A macOS, Windows or Linux `iframe` needs local HTML or `data:text/html` with `sandbox="allow-scripts"`. A web `iframe` needs `allow-scripts allow-same-origin` and a configured `web_previews` origin. An Android `iframe` needs [`messageOrigins`](#take-messages-from-a-web-page), and its action takes a `FrameMessage`. |
 | `navigate` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page or a document of the app. iOS and macOS with `sandbox=""` or `sandbox="allow-scripts"` |
 | `currententrychange`, `navigatesuccess` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page |
 | `navigateerror` | `iframe` | | `FrameNavigation` | Android. Windows and Linux with a web page. macOS with a local document and `sandbox=""` |
@@ -3042,7 +3048,7 @@ For the element's size, take a `HoverEvent` instead. The width and height of a
 
 `exact check` refuses a field on a host that does not send it, and names what works there.
 
-Not every element sends keys. On Android, a keyboard sends keys to a focused text field, `canvas` or `view`. It also sends them to a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and to a focused tab in a tab list. Such a control needs an action on it or around it. A `canvas` or `view` needs `tabindex` and its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture`, or a `keycapture` around it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus. [Keyboard](interactions.md#keyboard) describes each host.
+Not every element sends keys. On Android, a keyboard sends keys to a focused text field, `canvas` or `view`. It also sends them, with [some exceptions](interactions.md#keyboard), to a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and to a focused tab in a tab list, option in a listbox or item in a tree. These controls must be pressable and need a key action on or around them. A `canvas` or `view` needs `tabindex` and its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture`, or a `keycapture` around it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus. [Keyboard](interactions.md#keyboard) describes each host.
 
 On the web, Escape closes this popup unless an action inside it used the key:
 
@@ -3250,8 +3256,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `copyText(text)` | Copies text. It needs the `clipboard.write` grant. The action gets no result. On the web the browser can refuse, for example on a page served over plain HTTP, and the reason is in its console. In a `copy` or `cut` action it writes to the event, which also works over plain HTTP. | All five, Windows. All but Android and Windows [refuse it in some apps](../../@main/modules/BUILTINS.md#copy-text). |
-| `copyImage("#id")` | Copies a [picture of a mounted element](../../@main/modules/BUILTINS.md#copy-a-picture). Write the ID as a literal, as in `copyImage("#chart")`. It needs the `clipboard.write` grant. On macOS, use a local collection or omit collections. On iOS, omit collections, `worlds` and `canvas` drawers. On the other hosts, and in an iOS app with a `collection`, copy a description with `copyText`. | iOS, macOS |
+| `copyText(text)` | Copies text. It needs the `clipboard.write` grant. The action gets no result. On the web the browser can refuse, for example on a page served over plain HTTP, and the reason is in its console. In a `copy` or `cut` action it writes to the event, which also works over plain HTTP. | All five, Windows. iOS, macOS and Linux [refuse it in some apps](../../@main/modules/BUILTINS.md#copy-text). |
+| `copyImage("#id")` | Copies a [picture of a mounted element](../../@main/modules/BUILTINS.md#copy-a-picture). Write the ID as a literal, as in `copyImage("#chart")`. It needs the `clipboard.write` grant. On macOS, omit account collections. On iOS, omit collections, `worlds` and `canvas` drawers. On web, Android, Linux, Windows and in an iOS account app, copy a description with `copyText`. | iOS, macOS |
 | `format(id, command[, value])` | Formats the selection in a Markdown editor. `"moveBlockUp"` and `"moveBlockDown"` move the block at the selection. | Web, iOS, macOS, Android, Linux, Windows |
 
 ### Events in progress
@@ -3295,8 +3301,14 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 ### Links, sharing and files
 
 On iOS, macOS, Windows and the web, declare `mutation outcome as shape string` and use
-`send outcome = share(url=link)` inside an action. Leave out `preview=` when using `send`.
+`send outcome = share(url=link)` inside an action.
 Disable the button with `disabled=pending(outcome)` while the sheet is open.
+
+On iOS and macOS, `send outcome = share(title="Weekly Summary", files=["#report"], preview="#thumb")`
+shows the thumbnail and suggests `Weekly Summary.png` for the report. The title also
+appears without a thumbnail. The web ignores `preview=` and refuses element pictures
+in `files=`. Guard the picture with `page.canSharePictures` from `exactPage()` and
+share text or a link in the other branch.
 
 On iOS and macOS, resume the task when the activity or service reports `"completed"`.
 Dismissing the picker or cancelling the composer gives `"cancelled"`. Both values run
@@ -3355,7 +3367,7 @@ On Android, only a file input opens while it has `display="none"`.
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. A macOS frame accepts posts only for a document of the app. iOS refuses `postMessage` to an `iframe` even with `allow-scripts`. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
+| `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android accepts a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. A macOS frame accepts posts only for a document of the app. iOS refuses `postMessage` to an `iframe` even with `allow-scripts`. Web, iOS, macOS and Linux accept a game surface declared in `worlds`. Web, iOS, macOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
 | `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. macOS and Linux always answer `"unavailable"`. | Web, iOS, Android, macOS and Linux in an app that mounts a game |
 | `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model, or [a `.glb` that a person chose](../../@main/game/guide/WEB.md#take-a-glb-that-a-person-chooses), into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. On all of them, `shape LoadedModel` also [lists the model's animations](../../@main/game/guide/WEB.md#offer-the-animations-of-a-model). | Web and [iOS, macOS, Android and Linux](../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer) in an app that mounts a game. Native hosts take a converted bundle at a direct HTTPS URL. On iOS and macOS, build without an origin collection. Apple games with the `glb` feature can also download a self-contained GLB. Only the web accepts a file chosen on the page. |

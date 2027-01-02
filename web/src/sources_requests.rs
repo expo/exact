@@ -30,6 +30,44 @@ fn carrier(row: Carrier) -> Result<(), &'static str> {
     }
 }
 
+/// Whether an argument fills a header of a read, so that two reads of one address can differ.
+pub(crate) fn header_arguments(plan: &exact_plan::Plan) -> bool {
+    plan.fetches.iter().any(|f| {
+        let mut headers = plan.fetch_parts(f.headers);
+        plan.str(f.method) == "GET" && headers.any(|(_, value)| value.contains('{'))
+    })
+}
+
+/// Whether a read stays out of the browser's HTTP cache. The cache finds an answer by its address,
+/// so without `Vary` it would give an answer that a header chose to the next person who asks there.
+/// A language names nobody, and the page opens its event streams past the cache itself.
+pub(crate) fn private_read(plan: &Plan, f: &exact_plan::FetchesRow) -> bool {
+    plan.str(f.method) == "GET"
+        && plan.fetch_parts(f.headers).any(|(name, value)| {
+            value.contains('{') && !name.eq_ignore_ascii_case("accept-language")
+        })
+        && !only_streams(plan, plan.str(plan.sources[f.source.0 as usize].name))
+}
+
+pub(crate) fn private_reads(plan: &Plan) -> bool {
+    plan.fetches.iter().any(|f| private_read(plan, f))
+}
+
+fn only_streams(plan: &Plan, source: &str) -> bool {
+    let replies = &plan.facts.replies;
+    let mut reads = (plan.resources.iter()).filter(|row| plan.str(row.source) == source);
+    let sent = |op: exact_plan::bytecode::Instruction| {
+        op.op == exact_plan::Opcode::Send
+            && plan.str(exact_plan::StrId(op.args[1] as u32)) == source
+    };
+    replies.has_streams()
+        && reads.clone().next().is_some()
+        && reads.all(|row| replies.streams(row.name))
+        && !exact_plan::bytecode::instructions(&plan.code_bytes())
+            .flatten()
+            .any(sent)
+}
+
 /// Sources that post a GraphQL operation, by name.
 pub(crate) fn graphql<'a>(plan: &'a Plan<'_>) -> impl Iterator<Item = &'a str> + 'a {
     plan.fetches
@@ -302,7 +340,7 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         );
     }
     Ok(format!(
-        "{}=>({{{}{}{}method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
+        "{}=>({{{}{}{}{}method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
         if plan.fetch_uses_operation(f) {
             "(args,operation)"
         } else {
@@ -310,6 +348,7 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         },
         limit(plan, f),
         pick(plan.answers_picture(f), "picture:true,"),
+        pick(private_read(plan, f), "cache:'no-store',"),
         (plan.facts.kept_pictures.as_ref()).map_or_else(String::new, |kept| kept.mark(plan, f)),
         quote(plan.str(f.method)),
     ))

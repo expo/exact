@@ -136,6 +136,31 @@ extension DialogPopoverAnchorMain {
     return image
   }
 
+  static func namedPicture(_ sheet: UIActivityViewController, scale: CGFloat)
+    -> (UIImage, LPLinkMetadata)
+  {
+    let items = sheet.value(forKey: "activityItems") as! [UIActivityItemSource]
+    check(items.count == 1, "the preview became an attachment")
+    let sent = items[0].activityViewController(sheet, itemForActivityType: .saveToCameraRoll)
+    guard let provider = sent as? NSItemProvider, provider.suggestedName == "W.png" else {
+      fatalError("send a named PNG")
+    }
+    var bytes: Data?
+    provider.loadDataRepresentation(forTypeIdentifier: "public.png") { data, _ in
+      DispatchQueue.main.async { bytes = data ?? Data() }
+    }
+    let deadline = Date().addingTimeInterval(10)
+    while bytes == nil && Date() < deadline {
+      RunLoop.main.run(mode: .default, before: deadline)
+    }
+    guard let bytes, bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
+      let image = UIImage(data: bytes, scale: scale),
+      let metadata = items[0].activityViewControllerLinkMetadata?(sheet)
+    else { fatalError("load the PNG and its preview metadata") }
+    check(metadata.title == "W", "sheet title")
+    return (image, metadata)
+  }
+
   /// The sheet shows the chart, and a receiver gets the report alone.
   static func checkPreview(in host: SessionView, report: UIView) {
     let chart = UIView(frame: CGRect(x: 300, y: 20, width: 48, height: 48))
@@ -157,13 +182,24 @@ extension DialogPopoverAnchorMain {
     let scale = host.traitCollection.displayScale
     for (preview, square) in [([(UInt32(105), UInt32(80))], true), ([], false)] {
       let sheet = request([(53, 0), (11, 0x57), (14, 78)] + preview).activity(in: host)!.1
+      let (sent, metadata) = namedPicture(sheet, scale: scale)
+      check(sent.size == report.bounds.size, "a receiver gets the report")
+      guard let size = shown(metadata) else { fatalError("missing picture preview") }
+      check((size.width == size.height) == square, "sheet shows \(size)")
+    }
+    let link = URL(string: "https://example.org/")!
+    for (kind, value) in [(UInt32(13), link.absoluteString), (12, "Look")] {
+      let words = value.unicodeScalars.map { (kind, $0.value) }
+      let sheet = request([(53, 0), (11, 87), (14, 78)] + words).activity(in: host)!.1
       let items = sheet.value(forKey: "activityItems") as! [UIActivityItemSource]
-      check(items.count == 1, "the preview became an attachment")
-      let sent = items[0].activityViewController(sheet, itemForActivityType: .saveToCameraRoll)
-      check((sent as? UIImage)?.size == report.bounds.size, "a receiver gets the report")
-      let metadata = items[0].activityViewControllerLinkMetadata?(sheet)
-      let size = shown(metadata)!
-      check(metadata?.title == "W" && (size.width == size.height) == square, "sheet shows \(size)")
+      check(items.count == 2, "keep the link or text beside the PNG")
+      let first = items[0]
+      check(
+        first.activityViewController?(sheet, subjectForActivityType: .mail) == "W", "Mail subject")
+      if kind == 13 {
+        let metadata = first.activityViewControllerLinkMetadata?(sheet)
+        check(metadata?.url == link && metadata?.originalURL == link, "keep the shared link")
+      }
     }
     let rich = request([(53, 0), (12, 0x57), (83, 0x57), (105, 80)])
     let configuration = rich.excerpt.configuration(
@@ -397,11 +433,9 @@ extension DialogPopoverAnchorMain {
       UIColor.green.setFill()
       $0.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
     }
-    guard let sheet = share.activity(in: host)?.1,
-      let item = (sheet.value(forKey: "activityItems") as? [UIActivityItemSource])?.first,
-      let sent = item.activityViewController(sheet, itemForActivityType: nil) as? UIImage,
-      let preview = loadPreview(item.activityViewControllerLinkMetadata?(sheet))
-    else { fatalError("share a box without a view") }
+    let sheet = share.activity(in: host)!.1
+    let (sent, metadata) = namedPicture(sheet, scale: page.traitCollection.displayScale)
+    guard let preview = loadPreview(metadata) else { fatalError("share a box without a view") }
     check(sent.size == CGSize(width: 180, height: 40), "keep the padding of the box")
     for (name, image) in [("attachment", sent), ("preview", preview)] {
       let pixels = CGContext(

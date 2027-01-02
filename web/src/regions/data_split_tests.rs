@@ -420,6 +420,37 @@ fn boot_samples_only_opening_field_types() {
         .contains("querySelectorAll('select,textarea')"));
 }
 
+/// The browser can satisfy a second import from its module map. Count calls at
+/// the import boundary so a second resolution still fails this check.
+fn check_opening_imports(runtime: &str, page: &str) {
+    let boot = inline_scripts(page)
+        .last()
+        .unwrap()
+        .1
+        .replace("import(", "load(");
+    let runtime = runtime
+        .replace("export default function(", "function open(")
+        .replace("import(", "load(");
+    crate::tests::run_js(&format!(
+        r#"
+        const root={{addEventListener(){{}},removeEventListener(){{}}}};
+        const document={{currentScript:{{parentNode:root,parentElement:root,remove(){{}}}}}};
+        const history={{state:{{router:{{stack:[[1,'note']]}}}}}};
+        const imports=[],started=[],ready=Promise.withResolvers();
+        {runtime}
+        async function load(path){{
+          imports.push(path);
+          return {{default: imports.length===1 ? (...args)=>ready.resolve(open(...args)) : ()=>started.push(path)}};
+        }}
+        {boot}
+        await ready.promise;
+        if(imports.length!==3||imports[1]!==regionPaths.notes||imports[2]!==regionPaths.note)
+          throw Error('opening and restored views should each resolve once '+imports);
+        if(started.length!==1||started[0]!==regionPaths.notes)throw Error('wrong opening view');
+    "#
+    ));
+}
+
 /// Each app's documents share authenticated modules, and each route whose view is worth a
 /// fetch of its own draws it from its module, not the runtime.
 #[test]
@@ -440,6 +471,10 @@ fn routed_data_apps_share_authenticated_modules() {
                 std::fs::read_to_string(path).unwrap()
             };
             let shared = script(&regions["continuation"]);
+            check_opening_imports(
+                &shared,
+                &std::fs::read_to_string(site(&temp).join("index.html")).unwrap(),
+            );
             assert!(!shared.contains("Couldn’t load the notes list. Retry"));
             assert!(
                 shared.contains("exact:kept:v1:"),
@@ -452,6 +487,11 @@ fn routed_data_apps_share_authenticated_modules() {
             for url in regions["templates"].as_object().unwrap().values() {
                 assert!(!script(url).contains("exact:kept:v1:"));
             }
+            let list = script(&regions["templates"]["notes"]);
+            assert!(
+                !list.contains("JSON.parse(parentKey"),
+                "reparsed the route for every row"
+            );
             for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
                 let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
                 let samples = inline_scripts(&html).iter().any(|(_, body)| {

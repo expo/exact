@@ -321,7 +321,7 @@ fn seeded_a_window_hears_that_another_one_changed_the_theme() {
     let windows = [Window::new(), Window::new()];
     let theme = Rc::<Theme>::default();
     let watched = windows.each_ref().map(|window| {
-        let (send, heard) = std::sync::mpsc::channel();
+        let (send, heard) = crate::desktop::mpsc::channel();
         let now = current(window, &theme);
         (Watch::start(window, &send, &theme, now), heard)
     });
@@ -351,7 +351,7 @@ fn seeded_a_preference_of_gtk_outlasts_the_choice_of_a_window() {
         let theme = Rc::<Theme>::default();
         let windows: Vec<_> = (0..count).map(|_| Window::new()).collect();
         let watched = windows.iter().map(|window| {
-            let (send, _) = std::sync::mpsc::channel();
+            let (send, _) = crate::desktop::mpsc::channel();
             Watch::start(window, &send, &theme, current(window, &theme))
         });
         let watched: Vec<_> = watched.collect();

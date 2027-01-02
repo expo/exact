@@ -138,22 +138,19 @@ pub(super) fn paragraph<'a>(
         paragraph.trim();
     }
     #[cfg(feature = "line-looks")]
-    take_underlines(&mut paragraph.runs);
+    take_lines(&mut paragraph.runs);
     Some(paragraph)
 }
 
-/// Where a host places an underline in one run, it places those of all.
+/// Where a host places a line in one run, it places those of all.
 #[cfg(feature = "line-looks")]
-fn take_underlines(runs: &mut [Run]) {
+fn take_lines(runs: &mut [Run]) {
     let placed = (runs.iter())
         .filter_map(|run| run.line_look.as_deref())
-        .any(|look| !look.underlines.is_empty());
-    for run in runs
-        .iter_mut()
-        .filter(|run| placed && run.decoration & 1 != 0)
-    {
+        .any(|look| !look.placed.is_empty());
+    for run in runs.iter_mut().filter(|run| placed && run.decoration != 0) {
         let look = run.line_look.get_or_insert_default();
-        look.take_underline(&mut run.decoration);
+        look.take(&mut run.decoration, None);
     }
 }
 
@@ -219,7 +216,7 @@ pub(super) fn captions(
         })
         .filter(|run| !run.bytes.is_empty())
         .collect();
-    take_underlines(&mut runs);
+    take_lines(&mut runs);
     match runs.iter().any(|run| run.line_look.is_some()) {
         true => runs,
         false => Vec::new(),

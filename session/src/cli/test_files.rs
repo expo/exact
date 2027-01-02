@@ -112,8 +112,8 @@ impl TestFile {
             })?,
         };
         let text = text?;
-        let runs_as = CompileMode::authored(platform.or(request.host)).runs_as();
-        let tests = contract::app_tests(&text, &test_driver::entry(&app), runs_as)
+        let target = platform.or(request.host);
+        let tests = contract::app_tests(&text, &test_driver::entry(&app), target)
             .map_err(|why| refused(&name, &why.to_string()))?;
         if tests.is_empty() {
             return Err(refused(&name, "declare at least one test"));

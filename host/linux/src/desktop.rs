@@ -89,6 +89,9 @@ mod layers;
 #[cfg(feature = "commands")]
 mod markdown;
 mod motion;
+#[cfg(all(feature = "account", feature = "collection-windows"))]
+#[path = "desktop/queue.rs"]
+mod mpsc;
 mod native;
 #[cfg(feature = "commands")]
 mod pads;
@@ -161,13 +164,15 @@ use gtk4::{
     accessible::Property, cairo, gdk, glib, graphene, gsk, pango, prelude::*, subclass::prelude::*,
     Button, DrawingArea, Entry, Fixed, Label, Widget, Window,
 };
+use mpsc::Sender;
 use native::Native;
 use scroll::place;
+#[cfg(not(all(feature = "account", feature = "collection-windows")))]
+use std::sync::mpsc;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
-    sync::mpsc::{self, Sender},
     thread,
 };
 use widgets::{drawing_area, recycle, refill, Widgets};
@@ -476,7 +481,7 @@ async fn session(
         if !(asks.get() && shown && tx.send(Action::RequestClose).is_ok()) {
             #[cfg(feature = "commands")]
             if let Some(closing) = &closing {
-                closing.store(true, std::sync::atomic::Ordering::Release);
+                closing.accept();
             }
             let _ = close.unbounded_send(Ok(()));
         }
@@ -915,12 +920,25 @@ async fn session(
         task.abort();
     }
     state.receipt.set(Receipt::default());
-    #[cfg(feature = "origin")]
-    state.ground.imp().stop_opening();
     state.mounts.finish_edit();
+    // The other windows go on while this one waits for its writes, and can show another login.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    let leaves = ticket.shares_account();
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    if leaves {
+        window.set_visible(false);
+    }
     let _ = state.input.send(Action::End);
     state.ground.imp().pending.take();
     gtk4::prelude::GtkWindowExt::set_focus(&window, None::<&Widget>);
+    // An error can bring the window back.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    if leaves {
+        let blank = state.present(Frame::blank());
+        result = result.and(blank);
+    }
+    #[cfg(feature = "origin")]
+    state.ground.imp().stop_opening();
     if drain_on_close {
         window.set_sensitive(false);
         // The sender lives until the writer has drained, regardless of display receipts.
@@ -936,7 +954,7 @@ async fn session(
         if let Err(error) = &result {
             if !retired && (!dev || state.ground.imp().first.get()) {
                 window.set_sensitive(true);
-                #[cfg(feature = "tray")]
+                #[cfg(any(feature = "tray", feature = "collection-windows"))]
                 window.set_visible(true);
                 let alert = gtk4::AlertDialog::builder()
                     .message(failure_title)

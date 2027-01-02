@@ -88,8 +88,10 @@ mod kept_pictures;
 mod keyframes;
 mod known_values;
 pub(crate) mod leaf_updates;
+mod leave;
 mod leaving;
 mod list_maximum;
+mod live_page;
 mod live_reads;
 mod live_replies;
 pub(crate) mod lowering;
@@ -816,8 +818,9 @@ fn prepare_inner(
             Default::default(),
         )
     };
+    let mut variants = head::Variants::default();
     if let Some(table) = route_table.as_mut().filter(|_| routed) {
-        head::populate_cold_urls(&plan, manifest, &mut routes, &shells, table)
+        head::populate_cold_urls(&plan, manifest, &mut routes, &shells, table, &mut variants)
             .map_err(|(code, why, fix)| refusal(code, why, fix))?;
     }
     if let Some(snapshot) = &snapshot {
@@ -991,7 +994,11 @@ fn prepare_inner(
         census.inspector = options.development.then(mutation::Inspector::unread);
         census.activation_cache = cache.then(activation_cache::SharedActivationCache::for_check);
     }
+    if !standalone || snapshot.is_some() || map.language_documents() || census.uniform.is_some() {
+        variants = Default::default();
+    }
     let shared = route_documents::Shared {
+        variants: &variants,
         options,
         map,
         app,

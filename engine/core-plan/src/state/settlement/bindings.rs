@@ -106,6 +106,42 @@ impl State {
     }
 }
 
+// Mount and each commit checked the previous value against this type.
+// In a list of records an insertion can shift a whole unchanged suffix.
+pub(super) fn reuses_check(
+    plan: &Plan,
+    ty: exact_plan::TypesId,
+    held: &Value,
+    value: &Value,
+) -> bool {
+    use exact_core_eval::same;
+    let (Value::List(old), Value::List(new)) = (held, value) else {
+        return matches!(value, Value::Record(_) | Value::Option(Some(_))) && same(held, value);
+    };
+    if exact_plan::Items::ptr_eq(old, new) {
+        return true;
+    }
+    let Some(elem) = plan.type_(ty).elem else {
+        return false;
+    };
+    if plan.type_(elem).kind != exact_plan::TypeKind::Record
+        || plan.list_length_violation(ty, new.len()).is_some()
+    {
+        return false;
+    }
+    let prefix = old.iter().zip(new).take_while(|(a, b)| same(a, b)).count();
+    let tail = &new[prefix..];
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(tail.iter().rev())
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    let changed = &tail[..tail.len() - suffix];
+    // For larger edits, the bulk check shares field lookups across rows.
+    changed.len() <= new.len() / 8 && changed.iter().all(|item| item.conforms(plan, elem))
+}
+
 pub(super) fn check_derive(
     plan: &Plan,
     ty: exact_plan::TypesId,

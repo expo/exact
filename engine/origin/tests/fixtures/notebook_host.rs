@@ -1,6 +1,5 @@
-// The Notebook hosts' shared drive (`engine/interim/tests/linking/origin_styled.rs`): one
-// set of links (a list without seek, as Notebook's registry selects), one port over the
-// catalog the envelope declares, and one drive. Each product opens the list, adds a note
+// The Notebook hosts' shared drive: one set of links (a list without seek, as Notebook's
+// registry selects), one port over the catalog the envelope declares, and one drive. Each product opens the list, adds a note
 // typed into the draft, opens the added row and prints its title.
 use exact_collection_api::origin::OriginInterim;
 use exact_collection_door::{

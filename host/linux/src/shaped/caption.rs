@@ -102,8 +102,8 @@ impl Caption {
         }
     }
 
-    /// Add the underlines that Pango does not draw.
-    pub fn underline(&mut self, moved: &[Moved]) {
+    /// Add the lines that Pango does not draw.
+    pub fn draw_lines(&mut self, moved: &[Moved]) {
         let context = self.layout.context();
         for (line, x, baseline) in &self.lines {
             let at = (
