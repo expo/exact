@@ -272,10 +272,11 @@ impl Seat {
         let asked = {
             let mut state = self.windows.0.state.lock().unwrap();
             let entry = state.live.get_mut(&self.id).expect("an open window");
-            let shows = &entry.url;
-            entry.asked.take().filter(|(_, url)| url != shows)
+            entry.asked.take()
         };
-        if let Some((_, url)) = asked.filter(|(epoch, _)| self.windows.current(*epoch)) {
+        // A window that comes back shows its page before it has reported one.
+        let asked = asked.filter(|(epoch, url)| self.windows.current(*epoch) && *url != host.url());
+        if let Some((_, url)) = asked {
             if let Err(why) = host.show_address(&url) {
                 eprintln!("This window cannot show {url}. {why}");
             }

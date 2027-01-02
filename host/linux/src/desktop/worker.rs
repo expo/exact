@@ -169,6 +169,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut previous = None;
         let mut activated = false;
         let mut changed = false;
+        // The person closed the window in this pass, or quit the app.
+        let mut close_requested = false;
         // When the pictures that came are due at the latest, and when the last frame was.
         let mut pictures = (None::<f64>, 0.);
         let mut moved = intersect::Moved::default();
@@ -231,6 +233,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             #[cfg(feature = "web-links")]
             host.take_links().into_iter().for_each(&open_web);
+            let asked_to_close = std::mem::take(&mut close_requested);
             if host.take_close() {
                 #[cfg(feature = "commands")]
                 if let Some(port) = &mut port {
@@ -240,6 +243,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     closes: true,
                     ..Default::default()
                 }));
+            } else if asked_to_close {
+                #[cfg(all(feature = "commands", feature = "tray"))]
+                if let Some(port) = &port {
+                    port.stay();
+                }
             }
             let motions = host.take_motions();
             if !motions.is_empty() {
@@ -1084,7 +1092,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             if matches!(action, Action::RequestClose) {
                 host.input(action)?;
-                changed = true;
+                (changed, close_requested) = (true, true);
                 continue;
             }
             if let Action::KeyUp(stroke) = action {

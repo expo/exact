@@ -18,6 +18,9 @@ enum Event {
     /// Ask the app of each window whether it can close.
     #[cfg(feature = "tray")]
     Quit,
+    /// The page of a window has declined to close.
+    #[cfg(feature = "tray")]
+    Stays(u64),
     Stop,
 }
 
@@ -222,6 +225,12 @@ impl Port {
         }
     }
 
+    /// The page keeps its window, although the person closed it or quit the app.
+    #[cfg(feature = "tray")]
+    pub fn stay(&self) {
+        let _ = self.updates.unbounded_send(Event::Stays(self.id));
+    }
+
     /// The page closes its window, which leaves each later request to a new one.
     pub fn leave(&mut self) {
         self.leaves = true;
@@ -270,6 +279,8 @@ struct Entry {
     place: usize,
     /// A status item can bring the window back, so a close request hides it.
     kept: Rc<Cell<bool>>,
+    /// The person quit the app, and the page has not declined. Then the window comes back.
+    quits: bool,
     ticket: Ticket,
     closing: Arc<AtomicBool>,
     /// Shared with the window's `Options::before_unload`.
@@ -291,6 +302,7 @@ impl Entry {
         let entry = Self {
             place,
             kept: kept.clone(),
+            quits: false,
             ticket: port.ticket.clone(),
             closing: closing.clone(),
             asks: Rc::new(Cell::new(port.asks)),
@@ -531,8 +543,6 @@ where
             launch.push((0, LaunchUrl::default().url().to_owned()));
         }
         let mut stopping = false;
-        // The person quits the app, which closes its windows and does not end them.
-        let mut quits = false;
         let mut status = Ok(());
         loop {
             for (epoch, url) in launch.drain(..) {
@@ -541,7 +551,6 @@ where
                 }
                 next += 1;
                 let id = next;
-                quits = false;
                 let returning = places.pop_front();
                 let place = returning.unwrap_or_else(|| {
                     let taken = |n: &usize| live.values().any(|e: &Entry| e.place == *n);
@@ -616,7 +625,7 @@ where
             };
             match event {
                 Some(Event::Retire(id)) => {
-                    let place = live[&id].place;
+                    let (place, quits) = (live[&id].place, live[&id].quits);
                     let asked = retire(id, &mut live);
                     launch.extend(asked.filter(|_| !stopping));
                     // Closing the last window ends the app, and then that window comes back.
@@ -661,15 +670,22 @@ where
                 }
                 #[cfg(feature = "tray")]
                 Some(Event::Quit) => {
-                    quits = true;
-                    for entry in live.values() {
+                    for entry in live.values_mut() {
                         entry.asked.lock().unwrap().take();
+                        entry.quits = true;
                         entry.quit();
                     }
                 }
+                #[cfg(feature = "tray")]
+                Some(Event::Stays(id)) => {
+                    if let Some(entry) = live.get_mut(&id) {
+                        entry.quits = false;
+                    }
+                }
                 Some(Event::Stop) => {
-                    (stopping, quits) = (true, true);
-                    for entry in live.values() {
+                    stopping = true;
+                    for entry in live.values_mut() {
+                        entry.quits = true;
                         entry.close();
                     }
                 }

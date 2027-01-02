@@ -107,6 +107,78 @@ fn killed() -> ! {
     std::process::exit(0)
 }
 
+/// Quit in a status item asks each window, and the app goes on with those that decline.
+#[cfg(feature = "tray")]
+mod declined {
+    use super::*;
+
+    const NAME: &str =
+        "desktop::windows::tests::returning::declined::seeded_a_declined_quit_forgets_what_closes_later";
+
+    fn guarded() -> String {
+        DRAFTS
+            .replace(
+                "  action add:",
+                "  state asked = 0\n  action before:\n    asked = asked + 1\n    if count == 0:\n      preventDefault()\n  action done:\n    close()\n  action add:",
+            )
+            .replace(
+                "    column:",
+                "    column beforeunload=before:\n      text `Asked ${asked}`\n      button \"Done\" press=done",
+            )
+    }
+
+    async fn step(step: &str, quit: Rc<RefCell<Option<Box<dyn Fn()>>>>) {
+        let (home, note) = ("Page /", "Page /note/1");
+        let quit = || quit.borrow().as_ref().unwrap()();
+        if step == "both" {
+            first(&[(home, "Count 0 0"), (note, "Count 1 0")]).await;
+            killed()
+        }
+        press(home, "Open").await;
+        saved(1, Some("note")).await;
+        painted(&showing(note)[0]).await;
+        quit();
+        until("both to decline", || showing("Asked 1").len() == 2).await;
+        press(note, "Done").await;
+        until("one window", || showing("Done").len() == 1).await;
+        saved(1, None).await;
+        // The note agrees now, so it ends with the app.
+        press(home, "Open").await;
+        add(note, "Count 1 1").await;
+        quit();
+        until("the answers", || showing("Asked 2").len() == 1).await;
+        until("one window", || showing("Done").len() == 1).await;
+        press(home, "Done").await;
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn seeded_a_declined_quit_forgets_what_closes_later() {
+        launches(NAME, &["declined", "both"], |launch| {
+            let (app, plan) = described(&guarded());
+            let quit = Rc::new(RefCell::new(None));
+            let (launch, held) = (launch.to_owned(), quit.clone());
+            glib::MainContext::default().spawn_local(async move { step(&launch, held).await });
+            let catalogue = Default::default();
+            sessions::<false, (), (), _>(
+                &app,
+                catalogue,
+                plan,
+                LaunchUrl::default(),
+                false,
+                |options, id, _, _| {
+                    if id == 1 {
+                        let port = &options.member.as_ref().unwrap().port;
+                        *quit.borrow_mut() = Some(Box::new(port.quit()) as Box<dyn Fn()>);
+                    }
+                    |_: &Plan, _: &mut api::Images| Ok(((), ()))
+                },
+            )
+            .unwrap();
+        });
+    }
+}
+
 async fn step(step: &str) {
     let (home, note) = ("Page /", "Page /note/1");
     match step {
@@ -169,36 +241,41 @@ async fn step(step: &str) {
     }
 }
 
-#[test]
-#[ignore = "requires a GTK display"]
-fn seeded_the_windows_of_an_app_come_back_on_a_display() {
+/// Run each of `launches` in a process of its own, with one data folder. `run` is what the process
+/// does for the test called `name`.
+fn launches(name: &str, launches: &[&str], run: impl FnOnce(&str)) {
     if let Ok(launch) = std::env::var("EXACT_TEST_LAUNCH") {
         let report = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             report(info);
             std::process::exit(1);
         }));
-        let source = match &*launch {
-            "another state" => DRAFTS.replace(
-                "  state count",
-                "  state more = \"\" restore\n  state count",
-            ),
-            _ => DRAFTS.to_owned(),
-        };
-        let plan = contract::compile(&source).unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let id = r#"{"app": {"id": "dev.exact.returns", "name": "Returns"}}"#;
-        std::fs::write(root.path().join("app.json"), id).unwrap();
-        let app = api::describe(root.path(), &plan, false).unwrap();
-        let entry = match &*launch {
-            "link" => LaunchUrl::at("/"),
-            _ => LaunchUrl::default(),
-        };
-        glib::MainContext::default().spawn_local(async move { step(&launch).await });
-        return run::<false, _>(app, plan, entry, false, |_| Ok(())).unwrap();
+        return run(&launch);
     }
     let home = tempfile::tempdir().unwrap();
-    for launch in [
+    for launch in launches {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--ignored", "--nocapture"])
+            .env("XDG_DATA_HOME", home.path())
+            .env("EXACT_TEST_LAUNCH", launch)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{launch}");
+    }
+}
+
+fn described(source: &str) -> (api::App, Plan) {
+    let plan = contract::compile(source).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let id = r#"{"app": {"id": "dev.exact.returns", "name": "Returns"}}"#;
+    std::fs::write(root.path().join("app.json"), id).unwrap();
+    (api::describe(root.path(), &plan, false).unwrap(), plan)
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn seeded_the_windows_of_an_app_come_back_on_a_display() {
+    let all = [
         "one",
         "two",
         "both",
@@ -206,13 +283,22 @@ fn seeded_the_windows_of_an_app_come_back_on_a_display() {
         "link",
         "signed out",
         "another state",
-    ] {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([NAME, "--exact", "--ignored", "--nocapture"])
-            .env("XDG_DATA_HOME", home.path())
-            .env("EXACT_TEST_LAUNCH", launch)
-            .status()
-            .unwrap();
-        assert!(status.success(), "{launch}");
-    }
+    ];
+    launches(NAME, &all, |launch| {
+        let source = match launch {
+            "another state" => DRAFTS.replace(
+                "  state count",
+                "  state more = \"\" restore\n  state count",
+            ),
+            _ => DRAFTS.to_owned(),
+        };
+        let (app, plan) = described(&source);
+        let entry = match launch {
+            "link" => LaunchUrl::at("/"),
+            _ => LaunchUrl::default(),
+        };
+        let launch = launch.to_owned();
+        glib::MainContext::default().spawn_local(async move { step(&launch).await });
+        run::<false, _>(app, plan, entry, false, |_| Ok(())).unwrap();
+    });
 }

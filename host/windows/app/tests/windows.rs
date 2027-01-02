@@ -134,6 +134,23 @@ component App:
       text `${count}` testId="count"
 "#;
 
+/// The windows of this app come back, and a note can ask for Home.
+const NOTES_KEPT: &str = r#"routes nav:
+  home "/"
+  note "/note/:id"
+component App:
+  state count = 0 restore
+  action add:
+    count = count + 1
+  action home:
+    openWindow(path("home"), reuse=true)
+  view:
+    column:
+      button "Add" press=add
+      button "Home" press=home testId="home"
+      text `${count}`
+"#;
+
 /// What `exact build windows` packs, and the program that the first page admits.
 struct Packed(Vec<u8>, Runner, Program);
 
@@ -477,6 +494,55 @@ fn seeded_the_windows_that_were_open_come_back_with_their_states() {
     desktop.see(Shown::Closed(1));
     desktop.ends();
     Desktop::returned(folder, DRAFTS, &home(0)).quit(vec![1]);
+}
+
+/// Another window can ask for Home while this one still opens, and it comes back with a note.
+#[test]
+fn a_page_asked_of_a_returning_window_goes_before_its_record() {
+    let folder = tempfile::tempdir().unwrap();
+    let packed = Packed::new(NOTES_KEPT);
+    let returns = Returns::open(packed.2.app().plan(), || Ok(folder.path().to_owned())).unwrap();
+    let start = |seat: &Seat| {
+        let (size, targets) = ((400, 300), Targets::default());
+        let program = packed.2.window(seat);
+        Display::start(&program, packed.page(), size, 96, targets, || {}).unwrap()
+    };
+    // Both windows show a note when the app ends.
+    let save = |seat: Seat| {
+        let mut display = start(&seat);
+        display.host.show_address("/note/1").unwrap();
+        let mut record = seat.record().unwrap();
+        display.host.save_to(&mut record, true);
+        Ok(())
+    };
+    let fail = |why| panic!("{why}");
+    run(packed.2.app(), "/", Some(returns.clone()), save, fail).unwrap();
+    let note = folder.path().join("windows/0");
+    std::fs::copy(&note, folder.path().join("windows/1")).unwrap();
+
+    let (asks, asked) = mpsc::channel();
+    let (asks, asked) = (Mutex::new(asks), Mutex::new(asked));
+    let shown = Mutex::new(String::new());
+    let window = |seat: Seat| {
+        let mut display = start(&seat);
+        let found = seat.record().unwrap().take().unwrap();
+        if seat.first() {
+            display.host.reopen(&found).unwrap();
+            seat.report(&mut display.host);
+            display.host.press(display.host.find("home").unwrap())?;
+            seat.report(&mut display.host);
+            asks.lock().unwrap().send(()).unwrap();
+        } else {
+            asked.lock().unwrap().recv_timeout(WAIT).unwrap();
+            display.host.reopen(&found).unwrap();
+            assert_eq!(display.host.url(), "/note/1");
+            seat.follow(&mut display.host);
+            *shown.lock().unwrap() = display.host.url();
+        }
+        Ok(())
+    };
+    run(packed.2.app(), "/", Some(returns), window, fail).unwrap();
+    assert_eq!(*shown.lock().unwrap(), "/");
 }
 
 /// The window reads its record after it has mounted the page that it opens with.
