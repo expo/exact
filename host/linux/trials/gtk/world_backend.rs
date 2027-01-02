@@ -390,6 +390,11 @@ pub fn directory(app: &str, world: &str) -> Result<std::path::PathBuf, String> {
     Ok(super::data_root()?.join("trials").join(app).join(world))
 }
 
+/// Where the app keeps its saved values.
+pub fn app_folder(id: &str, dev: bool) -> Result<std::path::PathBuf, String> {
+    super::app_dir(id, dev)
+}
+
 pub trait Canvas {
     /// Give the game what the page asked of its places, before a frame is drawn.
     fn before_frame(&mut self, _host: &mut Host) -> Result<(), String> {
@@ -438,15 +443,18 @@ pub fn show<C: Canvas>(
     dev: bool,
     transport: Transport,
     keep: bool,
+    data: Result<std::path::PathBuf, String>,
     open: impl FnOnce(Prompt) -> Result<Option<C>, String> + Send + 'static,
 ) -> Result<(), String> {
     let (send, prompt) = mpsc::channel();
+    let settings = settings::values(&plan, || data);
     window(
         name,
         Options {
             dev,
             drain_on_close: true,
             game: Some((transport, send)),
+            settings,
             ..Default::default()
         },
         move |font, channels| {
@@ -456,7 +464,11 @@ pub fn show<C: Canvas>(
             let row = font.row;
             let host: Host = Host::start_measured(
                 plan,
-                (1, "/", |_| {}),
+                (1, "/", |engine| {
+                    if let Some(store) = &channels.settings {
+                        engine.set_root_settings(store.clone());
+                    }
+                }),
                 (),
                 (),
                 worker::dimensions(w, h)?,
@@ -672,3 +684,7 @@ impl<C: Canvas> Backend for Mounted<C> {
         Ok(Some(frame))
     }
 }
+
+#[cfg(all(test, feature = "commands"))]
+#[path = "../../tests/desktop/world_saved.rs"]
+mod tests;

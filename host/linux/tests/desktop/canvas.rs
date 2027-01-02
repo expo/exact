@@ -1383,6 +1383,7 @@ fn show_window(
         entry: LaunchUrl::default(),
         dev: false,
         name,
+        settings: settings::values(&plan, || app_dir("test.app", false)),
         plan,
         hint_delays: Default::default(),
         file: PathBuf::new(),
@@ -1496,3 +1497,6 @@ mod menus;
 #[cfg(all(feature = "context-menus", feature = "field-decorations"))]
 #[path = "canvas_ranges.rs"]
 mod ranges;
+#[cfg(feature = "commands")]
+#[path = "canvas_saved.rs"]
+mod saved;

@@ -389,6 +389,10 @@ pub(in crate::desktop) mod handoff;
 #[cfg(feature = "signed-network")]
 mod discovery;
 
+#[cfg(feature = "commands")]
+#[path = "updates_saved.rs"]
+mod saved;
+
 #[test]
 fn seeded_entry_rejection_preserves_the_selected_attempt_and_its_recovery() {
     let (f, mut install) = plain();

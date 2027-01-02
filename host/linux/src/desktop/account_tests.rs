@@ -30,6 +30,8 @@ mod popovers;
 mod requests;
 #[path = "account_tests/returning.rs"]
 mod returning;
+#[path = "account_tests/saved.rs"]
+mod saved;
 #[cfg(feature = "sounds")]
 #[path = "account_tests/sound.rs"]
 mod sound;

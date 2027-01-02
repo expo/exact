@@ -727,6 +727,7 @@ pub(super) fn show_providers(
             options.play(&plan);
         }
         options.entry = entry;
+        options.settings = settings::values(&plan, || data_dir(&app));
         options = options.returning(&plan, || data_dir(&app));
         options.size = size;
         options.hint_delays = app.hint_delays;

@@ -906,7 +906,12 @@ fn start<'a, B: LeasedBackend + 'static>(
     });
     let shown = window.clone();
     let open = move |wall: &WallPoll| {
-        let door = || AccountDoor::open(config, store, opener, wake);
+        let door = || {
+            let settings = settings::of_accounts(config.base.clone());
+            let mut door = AccountDoor::open(config, store, opener, wake)?;
+            door.set_account_settings(settings);
+            Ok(door)
+        };
         launching_with(launch(wall, &shown), door).map(Alone::new)
     };
     Session::open(open, server, authorize, channels, window, dev, answers)

@@ -178,6 +178,7 @@ pub(super) fn present<const MOTION: bool>(
         options.prepare_direct(plan.plan(), &app.id);
     }
     options.entry = entry;
+    options.settings = settings::values(plan.plan(), || data_dir(&app));
     options = options.returning(plan.plan(), || data_dir(&app));
     options.hint_delays = app.hint_delays;
     if MOTION {
@@ -271,9 +272,12 @@ pub(super) fn run<const MOTION: bool>(
     let symbol = font.row;
     let path = directory.join("Origin");
     let mut startup = startup::Startup::new(&channels, size);
-    let Some(session) = startup.connect(&app, envelope, path, font, dev)? else {
+    let Some(mut session) = startup.connect(&app, envelope, path, font, dev)? else {
         return Ok(());
     };
+    if let Some(store) = &channels.settings {
+        session.engine.0.set_root_settings(store.clone());
+    }
     #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     let calls = calls
         .map(|open| open(session.engine.0.engine().plan(), channels.input.clone()))

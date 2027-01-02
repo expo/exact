@@ -459,7 +459,7 @@ desktop-script-app-code = ["desktop-app-code", "script", "app-code-direct", "exa
 desktop-script-app-code-http = ["desktop-script-app-code", "script-http", "app-code-http"]
 documents-host = ["commands", "dep:sha2", "exact-linux-api/documents"]
 documents = ["script", "documents-host"]
-account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "dep:exact-auth-oauth", "dep:exact-secrets"]
+account = ["exact-linux-api/account", "exact-secrets/linux-service", "dep:url", "origin", "reads", "dep:exact-auth-door", "exact-auth-door/account-settings", "dep:exact-auth-oauth", "dep:exact-secrets"]
 # `openWindow` in an app with a collection on the device (LLP 1172.009.001 §2.8).
 collection-windows = ["origin", "commands", "exact-linux-api/collection-windows", "dep:exact-origin-home"]
 origin = ["desktop", "exact-linux-api/collections", "dep:exact-store-api", "dep:exact-engine-origin", "dep:exact-origin-start", "dep:exact-origin-state", "dep:exact-partition-writer", "dep:exact-store-file-host", "dep:exact-collection-door", "dep:getrandom"]

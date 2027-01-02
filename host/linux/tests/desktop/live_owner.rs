@@ -56,6 +56,54 @@ fn seeded_live_gtk_keeps_state_on_handoff_and_reconciles_edits_on_recovery() {
     assert_eq!(host.text("value").as_deref(), Some("Count 2"));
 }
 
+#[cfg(feature = "origin")]
+#[test]
+fn seeded_live_gtk_saves_through_an_update_and_a_rollback() {
+    use crate::desktop::language::tests::alone;
+    let data = tempfile::tempdir().unwrap();
+    let person = |test: &mut std::process::Command| {
+        test.env("XDG_DATA_HOME", data.path());
+    };
+    let name = "updates::live::tests::seeded_live_gtk_saves_through_an_update_and_a_rollback";
+    alone(name, person, || {
+        let source = SOURCE.replace("count = 0", "count = 0 persist");
+        let first = package(&source, SLOTS).unwrap();
+        let (f, install) = app(api::Provider::Live, first);
+        let session = install.launch().unwrap();
+        let content = install.load(&session).unwrap();
+        let folder = data_dir(&content.app).unwrap();
+        let saved = || fs::read_to_string(folder.join("settings/count.json")).ok();
+        let (mut owner, mut host) = Owner::start(
+            install,
+            session,
+            content,
+            (540, 480),
+            &Default::default(),
+            Box::new(crate::font::Measurer),
+        )
+        .unwrap();
+        let start = Instant::now();
+        let second = package(&source.replace("Morning", "Evening"), SLOTS).unwrap();
+        publish(&f, &owner.install, 1, &second);
+        owner.painted(1, start).unwrap();
+        owner.healthy(1, start + Duration::from_secs(30)).unwrap();
+        press(&mut host, "more", None);
+        assert_eq!(saved().as_deref(), Some("1"));
+        owner.check(&mut host).unwrap();
+        press(&mut host, "apply", Some(Request::Activate));
+        assert!(owner.adopt(&mut host).unwrap());
+        press(&mut host, "more", None);
+        assert_eq!(host.text("value").as_deref(), Some("Count 2"));
+        assert_eq!(saved().as_deref(), Some("2"), "after the update");
+        owner.painted(2, start).unwrap();
+        let soon = start + Duration::from_secs(2);
+        assert!(owner.recover(&mut host, soon).unwrap());
+        press(&mut host, "more", None);
+        assert_eq!(host.text("period").as_deref(), Some("Morning"));
+        assert_eq!(saved().as_deref(), Some("3"), "after the rollback");
+    });
+}
+
 #[test]
 fn seeded_live_gtk_keeps_the_mode_and_scheme_of_the_window_on_handoff() {
     // `edit` changes the names of the axis and of its values in the design and in the source.

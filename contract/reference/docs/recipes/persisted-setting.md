@@ -128,9 +128,8 @@ What to know:
   one file per state in `$XDG_DATA_HOME/exact/apps/<app.id>/settings` on Linux
   (`exact/dev/<app.id>/settings` under `exact dev linux`). Linux requires an
   `app.id` and state names of at most 250 bytes. Only the first open copy
-  of an app saves. Linux apps with a `collection`, a `canvas` drawer,
-  a game trial or signed updates start with the declared value on each
-  launch.
+  of an app saves. With a collection for each account, the values of an
+  account are in `Accounts/<account>/settings` of that directory.
 - **Only small values.** A number, string, bool, string enum (`enum<"low", "high">`),
   a record of these, or an option or list of one. Give a list a maximum, because a
   larger value is not saved. The last saved value stays, and the host's log names the state.

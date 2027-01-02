@@ -497,6 +497,7 @@ mod linux {
             dev,
             transport,
             slot.is_some(),
+            world::app_folder(&id, development),
             move |prompt| Game::open(prompt, id, slot),
         )
     }

@@ -87,6 +87,7 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         dev,
         name,
         plan,
+        settings,
         hint_delays,
         file,
         drawers,
@@ -138,6 +139,7 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
         ))]
         live_queries: active.as_ref().and(probe.clone()),
         entry,
+        settings,
         hint_delays,
         #[cfg(all(feature = "signed-network", feature = "vulkan-canvas"))]
         witness,
@@ -209,6 +211,9 @@ pub(super) fn present<D: DrawingSource + Send + 'static, P: Into<Motion> + 'stat
             links
         };
         let mut core: CoreEngine = CoreEngine::product(plan, 1, inputs, links)?;
+        if let Some(store) = &channels.settings {
+            core.set_root_settings(store.clone());
+        }
         #[cfg(feature = "drawing-activities")]
         if let Some(identity) = installed {
             core.set_delivery(identity);

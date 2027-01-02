@@ -541,7 +541,9 @@ impl Account {
             opens();
             NativeDirectory::new(partition, Default::default())
         });
-        let door = AccountDoor::open_windows(self.config, store, directories, windows, wake)?;
+        let settings = settings::of_accounts(self.config.base.clone());
+        let mut door = AccountDoor::open_windows(self.config, store, directories, windows, wake)?;
+        door.set_account_settings(settings);
         let shared = Shared {
             door,
             places,

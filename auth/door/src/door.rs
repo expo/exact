@@ -239,8 +239,8 @@ where
     pub(crate) id: u128,
     pub(crate) config: DoorConfig,
     pub(crate) windows: W,
-    #[cfg(exact_root_settings)]
-    settings: Option<crate::windows::OpenSettings>,
+    #[cfg(any(exact_root_settings, feature = "account-settings"))]
+    settings: Option<Box<crate::windows::OpenSettings>>,
     directories: Directories<D>,
     pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
     /// The inner plan: the shapes of the account sources' rows.
@@ -384,8 +384,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
                 let account = Account {
                     key,
                     kept: &kept,
-                    #[cfg(exact_root_settings)]
-                    settings: self.settings,
+                    #[cfg(any(exact_root_settings, feature = "account-settings"))]
+                    settings: self.settings.as_deref(),
                 };
                 self.windows.inside(&mut started.engine, &select, &account)
             }
@@ -525,7 +525,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             name: opened.declaration().name.clone(),
             config,
             windows,
-            #[cfg(exact_root_settings)]
+            #[cfg(any(exact_root_settings, feature = "account-settings"))]
             settings: None,
             directories,
             wake,
@@ -558,9 +558,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
     }
 
     /// Select a store for each partition before pumping or opening any windows.
-    #[cfg(exact_root_settings)]
-    pub fn set_account_settings(&mut self, open: crate::windows::OpenSettings) {
-        self.settings = Some(open);
+    #[cfg(any(exact_root_settings, feature = "account-settings"))]
+    pub fn set_account_settings(
+        &mut self,
+        open: impl Fn(&str) -> Arc<dyn exact_engine_origin::RootSettings> + 'static,
+    ) {
+        self.settings = Some(Box::new(open));
     }
 
     pub fn snapshot(&self) -> &AccountSnapshot {
@@ -1311,8 +1314,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         let fence = self.fence();
         let mut started = started.with_door(move |writer| Fenced::new(writer, fence));
         let account = Account {
-            #[cfg(exact_root_settings)]
-            settings: self.settings,
+            #[cfg(any(exact_root_settings, feature = "account-settings"))]
+            settings: self.settings.as_deref(),
             kept: &read_account_kept(&self.config.base, &key),
             key: &key,
         };

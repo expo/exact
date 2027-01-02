@@ -37,9 +37,11 @@ pub(in crate::desktop) fn run<const MOTION: bool>(
     let windows = ExactApp::new(plan.clone());
     let group = Group::over(windows.clone(), plan);
     let shared = Arc::new(Shared::new(app.clone(), windows, path));
+    let settings = settings::values(plan, || data_dir(&app));
     let ran = grouped::<MOTION, _>(&app, plan, entry, dev, Some(group), |options, _, _, _| {
         options.collection = Some(opening::Collection::Device);
         options.drain_on_close = true;
+        options.settings = settings.clone();
         #[cfg(feature = "custom-sidebar")]
         {
             options.custom_sidebar = false;
@@ -152,6 +154,10 @@ impl Shared {
             #[cfg(test)]
             |_| {},
         )?;
+        // The engine shares the store that it has when it joins the other windows.
+        if let Some(store) = &channels.settings {
+            engine.set_root_settings(store.clone());
+        }
         attach(engine.engine_mut());
         let session = self.seat(id, engine)?;
         let entry = LaunchUrl::at(startup.asked.as_deref().unwrap_or(url));

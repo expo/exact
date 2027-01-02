@@ -66,15 +66,15 @@ impl Engines for BTreeMap<u64, AccountEngine> {
     }
 }
 
-#[cfg(exact_root_settings)]
-pub(crate) type OpenSettings = fn(&str) -> Arc<dyn RootSettings>;
+#[cfg(any(exact_root_settings, feature = "account-settings"))]
+pub(crate) type OpenSettings = dyn Fn(&str) -> Arc<dyn RootSettings>;
 
 /// An account's partition as an engine opens over it: the account, and its kept answers.
 pub struct Account<'a> {
     pub key: &'a str,
     pub kept: &'a [u8],
-    #[cfg(exact_root_settings)]
-    pub(crate) settings: Option<OpenSettings>,
+    #[cfg(any(exact_root_settings, feature = "account-settings"))]
+    pub(crate) settings: Option<&'a OpenSettings>,
 }
 
 /// The windows of an app that shows a login, and how each gets its engine.
@@ -145,7 +145,7 @@ impl Windows for One {
         _: Select<'_>,
         account: &Account<'_>,
     ) -> Result<(), String> {
-        #[cfg(exact_root_settings)]
+        #[cfg(any(exact_root_settings, feature = "account-settings"))]
         if let Some(store) = account.settings {
             engine.0.set_root_settings(store(account.key));
         }
@@ -293,7 +293,7 @@ impl Windows for Many {
             if let Some(engine) = waiting {
                 let shared = &self.shared;
                 let settings: Arc<dyn RootSettings> = shared.inside.clone();
-                #[cfg(exact_root_settings)]
+                #[cfg(any(exact_root_settings, feature = "account-settings"))]
                 let settings = account.settings.map_or(settings, |open| open(account.key));
                 engine.0.share_settings(shared.app.clone(), settings);
                 let open = engine

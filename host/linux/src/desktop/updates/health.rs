@@ -299,6 +299,7 @@ impl Installation {
                 return script::actor::present(app, plan, entry, false, Some(release));
             }
             let before_unload = Rc::new(Cell::new(api::before_unload(&content.plan)));
+            let settings = settings::open(&content.plan, || data_dir(&content.app));
             facts::show(
                 content.app,
                 content.plan,
@@ -308,6 +309,7 @@ impl Installation {
                 Options {
                     entry,
                     witness,
+                    settings,
                     before_unload,
                     ..Default::default()
                 },

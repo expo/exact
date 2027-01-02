@@ -32,6 +32,9 @@ mod pointers;
 #[cfg(feature = "script-http")]
 #[path = "origin_tests/requests.rs"]
 mod requests;
+#[cfg(feature = "commands")]
+#[path = "origin_tests/saved.rs"]
+mod saved;
 #[path = "origin_tests/scroll.rs"]
 mod scroll;
 #[path = "origin_tests/sizes.rs"]

@@ -89,6 +89,8 @@ struct Retired<A, H> {
 }
 
 struct Owner<A = api::App, H = Host> {
+    /// The values belong to the app, so each release that the window shows has the same ones.
+    settings: Option<settings::Store>,
     install: Installation,
     session: HostSession,
     app: A,
@@ -162,12 +164,16 @@ impl Owner {
             app, plan, facts, ..
         } = content;
         let hours = seen.system.hours;
+        let settings = settings::values(&plan, || data_dir(&app));
         let host = Host::start_measured(
             plan,
             (1, install.entry.url(), |engine| {
                 #[cfg(feature = "uniform")]
                 uniform::measure(engine);
                 engine.set_delivery(facts.clone());
+                if let Some(store) = &settings {
+                    engine.set_root_settings(store.clone());
+                }
                 if hours.is_some() {
                     language::follow(engine, hours);
                 }
@@ -188,13 +194,16 @@ impl Owner {
             Ok(host)
         });
         let host = health::started(host, &mut session)?;
-        Ok((Self::new(install, session, app, facts), host))
+        let mut owner = Self::new(install, session, app, facts);
+        owner.settings = settings;
+        Ok((owner, host))
     }
 }
 
 impl<A, H> Owner<A, H> {
     fn new(install: Installation, session: HostSession, app: A, facts: DeliveryFacts) -> Self {
         Self {
+            settings: None,
             fonts: fonts::Live::new(&install.config.embedded_dir, None),
             turns: None,
             install,
@@ -618,6 +627,7 @@ impl Installation {
                     &channels.seen,
                     Box::new(measure),
                 )?;
+                channels.settings = owner.settings.clone();
                 owner.fonts = fonts;
                 owner.turns = turns;
                 let mut boundary = Boundary {

@@ -35,9 +35,7 @@ pub(crate) fn open(plan: &Plan, data: impl FnOnce() -> Result<PathBuf, String>) 
     }
     let settings = plan.root_settings_required();
     let label = if settings { "settings" } else { "operations" };
-    let data = data()
-        .inspect_err(|e| eprintln!("This app cannot save its {label}: {e}"))
-        .ok();
+    let data = folder(label, data);
     let kept = plan.has_kept_mutations().then(|| {
         let app = crate::host::ExactApp::new(plan.clone());
         if let Some(folder) = &data {
@@ -47,14 +45,41 @@ pub(crate) fn open(plan: &Plan, data: impl FnOnce() -> Result<PathBuf, String>) 
         }
         app
     });
-    let path = data.filter(|_| settings).map(|dir| dir.join("settings"));
-    Some(Arc::new(Files {
-        settings,
-        path,
-        kept,
-        folder: OnceLock::new(),
-        unsaved: Mutex::default(),
-    }))
+    Some(Arc::new(Files::new(settings, data, kept)))
+}
+
+/// As [`open`], for an app that keeps its operations elsewhere or has none.
+pub(crate) fn values(plan: &Plan, data: impl FnOnce() -> Result<PathBuf, String>) -> Option<Store> {
+    let required = plan.root_settings_required();
+    required.then(|| Arc::new(Files::new(true, folder("settings", data), None)))
+}
+
+/// The values of each account, beside its collection. The windows of a login share a store, which
+/// lets another copy save once the login has ended.
+#[cfg(feature = "account")]
+pub(crate) fn of_accounts(base: PathBuf) -> impl Fn(&str) -> Arc<dyn RootSettings> {
+    let last = std::cell::RefCell::new((String::new(), std::sync::Weak::<Files>::new()));
+    move |key| {
+        let mut last = last.borrow_mut();
+        if let Some(store) = last.1.upgrade().filter(|_| last.0 == key) {
+            return store;
+        }
+        let account = || {
+            let origin = exact_origin_start::AccountDirectory::new(&base, key);
+            let origin = origin.map_err(|e| e.to_string())?;
+            let account = origin.path().parent().ok_or("the account has no folder")?;
+            Ok(account.to_owned())
+        };
+        let store = Arc::new(Files::new(true, folder("settings", account), None));
+        *last = (key.to_owned(), Arc::downgrade(&store));
+        store
+    }
+}
+
+fn folder(label: &str, data: impl FnOnce() -> Result<PathBuf, String>) -> Option<PathBuf> {
+    data()
+        .inspect_err(|e| eprintln!("This app cannot save its {label}: {e}"))
+        .ok()
 }
 
 impl Folder {
@@ -121,6 +146,20 @@ impl Folder {
 }
 
 impl Files {
+    fn new(
+        settings: bool,
+        data: Option<PathBuf>,
+        kept: Option<Arc<crate::host::ExactApp>>,
+    ) -> Self {
+        Self {
+            settings,
+            path: data.filter(|_| settings).map(|dir| dir.join("settings")),
+            kept,
+            folder: OnceLock::new(),
+            unsaved: Mutex::default(),
+        }
+    }
+
     fn folder(&self) -> Option<&Folder> {
         let path = self.path.as_ref()?;
         self.folder

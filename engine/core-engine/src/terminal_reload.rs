@@ -114,12 +114,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     fn construct_terminal_sibling(&self, plan: Plan, id: u64) -> Result<Self, String> {
-        Self::build_shell(
-            Admitted::new(plan, *self.admitted.links())?,
-            id,
-            |_| self.window.sibling(),
-            self.host.sibling(),
-        )
+        let mut admitted = Admitted::new(plan, *self.admitted.links())?;
+        if let Some(store) = self.admitted.root_settings() {
+            admitted.set_root_settings(store.clone());
+        }
+        Self::build_shell(admitted, id, |_| self.window.sibling(), self.host.sibling())
     }
 
     fn open_with_terminal_carry(

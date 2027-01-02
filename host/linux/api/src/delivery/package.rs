@@ -10,7 +10,8 @@ pub const SCHEMA: Schema = Schema {
     max_read: 1,
     writes: 1,
 };
-/// The live profile permits no persistent stores or migrations.
+/// The live profile permits no collections, byte stores or migrations. Saved root states follow
+/// [`compare`].
 pub const EVOLUTION: &[u8] = br#"{"collections":{},"byte_store":{"min_reader_version":1,"written_version":1},"game_save":null}"#;
 
 pub fn blob(bytes: &[u8]) -> Blob {

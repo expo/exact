@@ -468,6 +468,42 @@ async fn come_back(app: Rc<App>) {
     press(&first, "Leave").await;
 }
 
+/// The windows share the saved count of the account, which returns with it.
+async fn share_values(app: Rc<App>) {
+    let windows = Windows::default();
+    let first = windows.next("Page /").await;
+    press(&first, "Sign in").await;
+    shows(&[&first], &["north", "Made 0"]).await;
+    press(&first, "More").await;
+    let second = windows.next("Page /more").await;
+    press(&first, "Add").await;
+    shows(&[&first, &second], &["Made 1"]).await;
+    press(&second, "Add").await;
+    shows(&[&first, &second], &["Made 2"]).await;
+    press(&first, "Sign out").await;
+    shows(&[&first, &second], &["Nobody", "Made 0"]).await;
+    press(&first, "Sign in").await;
+    shows(&[&first, &second], &["south", "Made 0"]).await;
+    press(&first, "Add").await;
+    shows(&[&first, &second], &["Made 1"]).await;
+    press(&first, "Sign out").await;
+    shows(&[&first, &second], &["Nobody", "Made 0"]).await;
+    press(&second, "Sign in").await;
+    shows(&[&first, &second], &["north", "Made 2"]).await;
+    press(&second, "Leave").await;
+    until("the closed window", || !second.is_visible()).await;
+    press(&first, "Leave").await;
+
+    until("the next launch", || app.launches.get() == 2).await;
+    let window = Windows::default().next("Page /").await;
+    until("the account", || has(&window, "north")).await;
+    assert!(
+        has(&window, "Made 2"),
+        "the account opened without its value"
+    );
+    press(&window, "Leave").await;
+}
+
 /// A window closes while its request writes, and then the other one. Only the last one to close comes
 /// back, and after `sign_out` nothing of the person before.
 async fn close_both(service: Receiver<Call>, app: Rc<App>, sign_out: bool) {
@@ -797,6 +833,18 @@ fn the_windows_of_an_account_come_back_until_a_sign_out() {
         2,
         |_| {},
         |_, app| come_back(app),
+    );
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn seeded_the_windows_of_an_account_share_its_saved_values() {
+    launched(
+        "account::several::tests::seeded_the_windows_of_an_account_share_its_saved_values",
+        NOTES.replace("made = 0", "made = 0 persist"),
+        2,
+        |_| {},
+        |_, app| share_values(app),
     );
 }
 
