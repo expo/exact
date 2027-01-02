@@ -56,6 +56,7 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
         ("box width=40 height=40:\n        :hover:\n          opacity=0.5", "--has-hover-look"),
         ("dialog id=\"b\" aria-label=\"b\":\n        ::backdrop:\n          background-color=\"#00000066\"", "--has-dialog-backdrop"),
         ("column id=\"b\" popover=\"auto\" position-area=\"bottom\"", "--has-popover-anchor"),
+        ("list virtualized=true listStyle=\"none\" height=40:\n        view height=1\n        for i in range(9) key=i:\n          box width=40 height=40", "--has-list-marks"),
         ("list virtualized=true display=\"flex\" height=40 estimated-item-width=40:\n        for i in range(9) key=i:\n          box width=40 height=40", "--has-list-strip"),
         ("text \"b\" text-decoration=\"underline\"", "--has-text-decoration"),
         ("text \"b\" text-decoration=\"underline red\"", "--has-text-line-ink"),
@@ -229,6 +230,27 @@ fn only_a_strip_that_can_run_left_links_right_edge_placement() {
             direction == "rtl",
             "{linked:?}"
         );
+    }
+}
+
+#[test]
+fn only_choices_on_the_windowed_list_need_reveal_and_focus() {
+    for (role, window, needed) in [
+        ("listbox", true, true),
+        ("tree", true, true),
+        ("listbox", false, false),
+        ("list", true, false),
+    ] {
+        let flags = features(&format!(
+            "column role=\"tree\":\n        button \"Cut\" role=\"treeitem\" press=go\n      list virtualized={window} role=\"{role}\" height=80:\n        for i in range(90) key=i:\n          button i.toString() role=\"option\" press=go"
+        ));
+        for flag in ["--has-list-reveals", "--has-field-commands"] {
+            assert_eq!(
+                flags.iter().any(|f| f == flag),
+                needed,
+                "{role} {window} {flag}"
+            );
+        }
     }
 }
 

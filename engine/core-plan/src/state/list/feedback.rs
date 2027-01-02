@@ -174,8 +174,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// A list's scroll port as its window reads it: the rows follow each other along `height`,
     /// so a horizontal list has its sides turned.
     pub(super) fn list_port(&self, id: SlotId) -> Option<exact_core::layout_seam::ScrollPort> {
-        let port = self.core.scroll_port(id)?;
+        let mut port = self.core.scroll_port(id)?;
         if !self.lists_across(id) {
+            // Layout already counts both views in the scroll extent. The row
+            // index sees their frames as additional space outside the rows.
+            if let Some(list) = exact_core_regions::template::LIST_MARKS
+                .then(|| self.list(id))
+                .flatten()
+                .filter(|list| list.marks != [false; 2])
+            {
+                let order = self.reader().child_order(id);
+                let height = |i| self.core.reader_frame(order.get(i)?).map(|f| f[3]);
+                if list.marks[0] {
+                    port.padding[0] += height(0)?;
+                }
+                if list.marks[1] {
+                    port.padding[2] += height(order.len().checked_sub(1)?)?;
+                }
+            }
             return Some(port);
         }
         let [top, right, bottom, left] = port.padding;
@@ -392,7 +408,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         key: &Value,
         outer: Option<&Value>,
     ) -> Option<(SlotId, [f64; 2], [f64; 2])> {
-        let (slot, list, pos, inside) = self.locate_row(name, key, outer)?;
+        let (slot, _, pos, inside) = self.locate_row(name, key, outer)?;
+        self.edges_at(slot, pos, inside)
+    }
+
+    /// The same for the row that holds an item of a listbox or a tree.
+    pub fn choice_edges(&self, item: SlotId) -> Option<(SlotId, [f64; 2], [f64; 2])> {
+        let (slot, pos) = self.choice_row(item)?;
+        self.edges_at(slot, pos, None)
+    }
+
+    fn edges_at(
+        &self,
+        slot: SlotId,
+        pos: usize,
+        inside: Option<(section::Place, section::Section)>,
+    ) -> Option<(SlotId, [f64; 2], [f64; 2])> {
+        let list = self.list(slot)?;
         let index = list.index.borrow();
         let place = inside.as_ref().map(|(at, _)| *at);
         let within = inside.as_ref().map(|(at, section)| (*at, section));

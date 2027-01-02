@@ -23,12 +23,19 @@ use std::{
 pub const REQUIRED_KOTLIN_NATIVE_VERSION: &str = "2.5.0";
 
 const KN_MAC_ARCHIVE: &str = "kotlin-native-prebuilt-macos-aarch64-2.5.0.tar.gz";
-const KN_MAC_SHA256: &str = "70c5e9fd67b3f687ab9f176842b353972cbd675945cf2ed4a1f298c21112d19";
+const KN_MAC_SHA256: &str = "70c5e9fd067b3f687ab9f176842b353972cbd675945cf2ed4a1f298c21112d19";
 const KN_LINUX_X64_ARCHIVE: &str = "kotlin-native-prebuilt-linux-x86_64-2.5.0.tar.gz";
 const KN_LINUX_X64_SHA256: &str =
     "1f45603592211f0bd5c23d31f9846625de4bc16a68c7c50011e2e1a82782c253";
 const KN_WIN_X64_ARCHIVE: &str = "kotlin-native-prebuilt-windows-x86_64-2.5.0.zip";
 const KN_WIN_X64_SHA256: &str = "d1634541e7ec7f11db597f89c63f5cd7ef06a530626a58c41536bc18a2dfc7af";
+
+// A person compares the download with these. A SHA-256 has 64 hexadecimal digits.
+const _: () = {
+    assert!(KN_MAC_SHA256.len() == 64);
+    assert!(KN_LINUX_X64_SHA256.len() == 64);
+    assert!(KN_WIN_X64_SHA256.len() == 64);
+};
 
 pub(crate) struct KotlinNativeTools {
     pub(crate) home: PathBuf,
@@ -298,6 +305,8 @@ pub(crate) fn ensure_exact_app_native_klib(
     sources.push(kotlin_root.join("src/native/Platform.kt"));
     if kn_target.starts_with("ios_") {
         sources.push(kotlin_root.join("src/native/HandlesIos.kt"));
+    } else if kn_target.starts_with("watchos_") {
+        sources.push(kotlin_root.join("src/native/HandlesWatchos.kt"));
     } else if kn_target.starts_with("macos_") {
         sources.push(kotlin_root.join("src/native/HandlesMacos.kt"));
     } else if kn_target.starts_with("linux_") {
@@ -703,6 +712,8 @@ fn apple_kn_link_flags(target: &str) -> Vec<String> {
     if target.contains("-apple-ios") {
         flags.push("-framework".into());
         flags.push("UIKit".into());
+    } else if target.contains("-apple-watchos") {
+        flags.extend(["-framework".into(), "WatchKit".into()]);
     } else if target.contains("-apple-darwin") {
         flags.push("-framework".into());
         flags.push("AppKit".into());

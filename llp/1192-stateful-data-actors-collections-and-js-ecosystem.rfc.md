@@ -110,8 +110,19 @@ these carry the press that started the mutation, in the actor and in every other
 source. Module initialization runs before that interval. Outside the actor, `fetch` of
 `exact:http` blocks the turn and can take as long as the network does, so calling it
 ends the interval, whether it returns or throws. iOS and macOS give no press to a request
-of TypeScript. The build refuses module streams in the actor’s TypeScript bundle. An
-Android actor built with `exact_no_actor_modules` marks nothing.
+of TypeScript. An Android actor built with `exact_no_actor_modules` marks nothing.
+
+Android supports a session actor alongside a device collection. Each module
+stream keeps one Kotlin ticket across pulls. The iterator opens during
+its first `next()` so a loop before the first `await` belongs to the source
+that started it (LLP 1172.008.003 D3). The last caller
+leaving, a loop closing or a realm ending retires that ticket. A pull carries
+the next promise on the same ticket and admits one sample. If the provider
+ends or fails between pulls, the next pull receives that outcome. When the
+last caller leaves, the worker rejects any pending pull so the loop can run
+its cleanup. The account provider reports sign-out success independently
+of the fields the app reads. A successful sign-out or a refused token refresh
+ends that window’s client without retrying its reads. A cancelled sign-out leaves it running.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the
@@ -120,11 +131,10 @@ generated bindings for `@exact/location` and `@exact/clipboard`, with
 
 #### One Apple actor per session between navigation resets
 
-The owner waiver of 2026-12-23 covers standalone macOS builds, including
-Mac App Store releases, and standalone iOS development builds. An iOS
-release needs a run on a physical iPhone first. Both hosts refuse
+A standalone app can use a session actor on macOS, including Mac App Store
+releases, and in direct, App Drop and App Store builds on iOS. Both hosts refuse
 `delivery.json` because updates do not bind the source list or WebSocket
-transport linked into the binary. Mac releases refuse grants that allow
+transport linked into the binary. Both hosts refuse release grants that allow
 cleartext WebSockets. Run `cargo test -p exact-cli --test all seeded_data_actor`
 to check these product boundaries.
 
@@ -138,7 +148,7 @@ calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
-generation. In a macOS account app or an iOS account development build, each window owns one worker
+generation. In a macOS or iOS account app, each window owns one worker
 with its own realm, reply queue and readers. Closing a window drops its worker.
 A login change drops every worker. A navigation reset retires only that
 window’s actor. Check with `account_readers_follow_their_window_and_login`.
@@ -236,8 +246,7 @@ that thread free for other calls of the actor. `exact open` and `exact verify`
 refuse the declaration: they restore a session by replaying its journal, which
 does not record what the module kept.
 
-On the web, on Linux, in standalone macOS apps, standalone iOS
-development apps and in
+On the web, on Linux, in standalone macOS and iOS apps and in
 `exact test`, a resource can read successive answers from an actor's async iterator
 (LLP 1209.001 D1). The wider wire protocol below remains unmeasured.
 LLP 1209.001 D1 specifies the supported operations and
@@ -307,7 +316,7 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
    - In either origin, a word after `#` names a private class element, even when it spells a global or a keyword, as in `this.#process` or `#with(x)`. Refuse and trap nothing there, and check what follows it.
    - In either origin, recognize static names such as `process` and `with` on methods and accessors of classes and objects in the parsed module, even when a segment ends inside a method. Use the key span so calls, computed names, parameter defaults and method bodies still receive their own checks. Refuse a `with` statement.
    - Resolve `crypto` in the complete emitted module because a dependency can declare the binding and the app can read it. Only declarations, resolved references and export names pass as local data. Apply the grant table to each free reference at its own origin.
-   - A private module variable may cache `globalThis.crypto` behind a presence check. Require every use to test availability or make a direct call. Apply the same grant and trap rules at each call as for the global. Probing draws no entropy.
+   - A private module variable may cache `globalThis.crypto` behind a presence check. Accept the initializer at the declaration or as the sole assignment to an uninitialized module `var` in an `__esm` method. The assignment must be a statement so its value cannot escape. Require every use to test availability or make a direct call. Apply the same grant and trap rules at each call as for the global. Probing draws no entropy.
    - Admit `ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array"` with the same local receiver and a literal comparison string. Preserve the property reads. Outside the stateless profile below, refuse the constructor as a value or a callee.
    - Apply app rules to unmapped code. When a refusal falls inside a generated helper in the unmapped bundle prefix, report the helper name and bundle line. If a call supplies an unproved record, include its mapped source location when available.
    - For standalone TypeScript, skip parsed type annotations before checking runtime expressions. An array type such as `unknown[]` performs no lookup. A `number` annotation cannot prove a key is numeric at runtime.

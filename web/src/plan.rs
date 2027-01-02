@@ -25,10 +25,12 @@ mod handlers;
 mod routing;
 mod timers;
 mod tree;
+mod view;
 pub(crate) use handlers::{omit_inert, visit_actions};
 pub(crate) use routing::{RouteArms, RouterCache};
 pub(crate) use timers::Timers;
 pub(crate) use tree::Place;
+pub(crate) use view::{Analysis, ViewIndex};
 
 /// Hash a declared type independently of its plan table indices.
 pub(crate) fn type_key<T: serde::Serialize>(
@@ -221,77 +223,12 @@ struct Places {
     addresses: Mutex<HashMap<String, Result<String, String>>>,
 }
 
-#[derive(Default)]
-pub(crate) struct Analysis {
-    pub(crate) decoded: crate::active::Decoded,
-    places: Arc<Places>,
-    style_reached: ReachCache,
-    style_writes: OnceLock<Arc<NumberChecks>>,
-    pub(crate) finite_writes: NumberChecks,
-}
-
-impl Analysis {
-    /// Reuse the program's analysis without carrying over any helper selections.
-    pub(crate) fn isolated(self: &Arc<Self>) -> Facts {
-        Facts {
-            view: Arc::new(ViewIndex {
-                analysis: self.clone(),
-                ..ViewIndex::default()
-            }),
-            ..Facts::default()
-        }
-    }
-}
-
-impl ViewIndex {
-    /// The index of a page's own plan (`page_data`).
-    pub(crate) fn of_page(&self) -> Arc<Self> {
-        Arc::new(Self {
-            analysis: Arc::new(Analysis {
-                places: self.analysis.places.clone(),
-                ..Analysis::default()
-            }),
-            ..Self::default()
-        })
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct ViewIndex {
-    pub(crate) analysis: Arc<Analysis>,
-    pub(crate) asset_sources: OnceLock<crate::assets::SourceIndex>,
-    pub(crate) url_prelude: [OnceLock<String>; 2],
-    pub(crate) has_navigate_handler: OnceLock<bool>,
-    pub(crate) has_href: OnceLock<bool>,
-    pub(crate) split_ranges_only: OnceLock<bool>,
-    pub(crate) opens_unmatched: OnceLock<bool>,
-    pub(crate) route_hash: OnceLock<String>,
-    pub(crate) unowned_scope: OnceLock<String>,
-    pub(crate) native_route: OnceLock<crate::native_route::Invariants>,
-    pub(crate) failures: OnceLock<crate::resource::sources::Failures>,
-    pub(crate) changing_regions: OnceLock<bool>,
-    pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
-    pub(crate) fns: OnceLock<crate::expr::fns::Bodies>,
-    pub(crate) every_page_lists: OnceLock<bool>,
-    /// What each page reaches when none has a validator of its own.
-    pub(crate) reached: OnceLock<Arc<crate::active::Reached>>,
-    session_fieldset: OnceLock<bool>,
-    /// Whether the window scrolls a page of the app, and whether one has a header.
-    pub(crate) page_scroll: OnceLock<(bool, bool)>,
-    scroll_sites: OnceLock<ScrollSites>,
-    pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
-    baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
-    pub(crate) row_labels:
-        OnceLock<BTreeMap<exact_plan::NodesId, crate::resource::range_rows::ButtonLabel>>,
-}
-
 pub(crate) type ReachCache = Arc<OnceLock<Arc<crate::active::Reached>>>;
 pub(crate) type NumberChecks = OnceLock<Option<HashSet<crate::visit_writes::finite_writes::Site>>>;
 
 #[derive(Default)]
 pub(crate) struct Facts {
     pub(crate) anchor_rows: OnceCell<Option<BTreeSet<ArmsId>>>,
-    pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
     pub(crate) early_input: OnceCell<Arc<crate::control::admission::Admission>>,
     pub(crate) early_presses: OnceCell<crate::control::large_presses::Presses>,
@@ -319,7 +256,6 @@ pub(crate) struct Facts {
     pub(crate) custom_properties: OnceCell<bool>,
     pub(crate) split_custom_writer: OnceCell<bool>,
     pub(crate) slider_css: OnceCell<String>,
-    pub(crate) dims_alike: OnceCell<bool>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
@@ -367,7 +303,7 @@ pub(crate) struct Facts {
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
     pub(crate) range_selection: Cell<bool>,
-    pub(crate) fixed_text_range: Cell<bool>,
+    pub(crate) mapped_range: Cell<bool>,
     // Whether a fixed button range reads state, absent without such ranges.
     pub(crate) fixed_buttons: Cell<Option<bool>>,
     pub(crate) range_prior: Cell<bool>,
@@ -722,7 +658,7 @@ view_worker_delta! {
         expr_finite, list_maximum, view_each, covered_regions, member_collection, member_version,
         visit_resource_inputs, route_href, fragment_href, route_encode, dynamic_setter,
         transition_css, container_units, emitted_press_haptic, scoped_dialog, unscoped_dialog,
-        range_selection, fixed_text_range, range_prior, filtered_text, filtered_rows, route_blur,
+        range_selection, mapped_range, range_prior, filtered_text, filtered_rows, route_blur,
         cache_journal, command_key, scalar_decoder, array_decoder, kept_site;
     maps:
         compared_rows: BTreeMap<usize, Vec<usize>>,
