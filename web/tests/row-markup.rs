@@ -266,6 +266,15 @@ impl App {
         Self(dir)
     }
 
+    fn with_client_shell(self) -> Self {
+        let path = self.0.path().join("app.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["web_routes"] = serde_json::json!({ "client_shell": true });
+        fs::write(path, manifest.to_string()).unwrap();
+        self
+    }
+
     fn options(&self) -> Build {
         Build {
             app: self.0.path().into(),
@@ -390,6 +399,69 @@ fn a_refusal_leaves_out_render_build_where_it_cannot_publish() {
 }
 
 #[test]
+fn a_refusal_leaves_out_render_build_in_a_client_shell() {
+    let refusals = |read: &str| {
+        App::new(&tabs(read, ""), false, RUST)
+            .with_client_shell()
+            .refusals()
+    };
+    assert_eq!(refusals(""), [format!("{IN_BROWSER}; {LIVE}")]);
+    assert_eq!(
+        refusals(" render=build"),
+        ["Cannot publish a single client shell"]
+    );
+}
+
+/// The rows appear under `shown`, and a guard protects their route or none.
+fn refusals_under(shown: &str, guarded: bool) -> Vec<String> {
+    let guard = if guarded {
+        "\n    when signedIn else redirect login\n  login \"/login\""
+    } else {
+        ""
+    };
+    let program = tabs(guard, "")
+        .replace("if entry.name == \"read\":", shown)
+        .replace("  view:\n", "  state signedIn = false\n  view:\n");
+    App::new(&program, false, RUST).refusals()
+}
+
+#[test]
+fn a_refusal_leaves_out_render_build_when_the_tab_of_the_rows_has_a_guard() {
+    let shown = "if t.name == \"read\":";
+    assert_eq!(
+        refusals_under(shown, true),
+        [format!("{IN_BROWSER}; {LIVE}")]
+    );
+    let open = refusals_under(shown, false);
+    assert!(open[0].contains("render=build"), "{open:?}");
+}
+
+#[test]
+fn a_refusal_leaves_out_render_build_when_a_compound_condition_hides_the_route() {
+    let shown = "if entry.name == \"read\" && t.name == \"read\":";
+    assert_eq!(
+        refusals_under(shown, true),
+        [format!("{IN_BROWSER}; {LIVE}")]
+    );
+    let open = refusals_under(shown, false);
+    assert!(open[0].contains("render=build"), "{open:?}");
+}
+
+#[test]
+fn a_page_components_resource_must_hold_the_list_in_a_field() {
+    let program = page_component()
+        .replace(
+            "resource doc = document() as shape Document",
+            "resource doc = blocks() as shape Block[]",
+        )
+        .replace(ROWS, "for block in doc key=block.id:");
+    let script = "export function blocks() { return [{ id: 1, body: \"**Bold** words\", visible: true }] }\n";
+    let refusals = App::new(&program, true, ("app.ts", script)).refusals();
+    let cause = "list is not a direct resource field path";
+    assert_eq!(refusals, [format!("Row Markdown {cause}{FIX}")]);
+}
+
+#[test]
 fn a_page_without_a_live_reader_is_told_to_use_a_data_file() {
     let data =
         format!("{IN_BROWSER}; read the rows from a file with `data` or use constant Markdown");
@@ -455,5 +527,22 @@ fn rows_of_a_data_file_are_published_without_a_reader() {
         .publish("index.html");
         assert!(html.contains("Bold</"), "{html}");
         assert!(!html.contains("**") && !html.contains("<script"), "{html}");
+
+        // The script of a page with state makes the rows from the formatted table.
+        let app = App::new(
+            &format!("{types}data doc: {ty} from \"./doc.json\"\n\ncomponent Reader:\n  state open = false\n  action toggle:\n    open = !open\n  view:\n    column:\n      button \"Toggle\" press=toggle\n      if open:\n        column:\n          {rows}\n            text block.body markup=\"markdown\"\n"),
+            false,
+            ("doc.json", &file),
+        );
+        let html = app.publish("index.html");
+        assert!(html.contains("<script"), "{html}");
+        let script: String = fs::read_dir(app.0.path().join("out"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "js"))
+            .map(|path| fs::read_to_string(path).unwrap())
+            .collect();
+        let all = html + &script;
+        assert!(all.contains("Bold") && !all.contains("**"), "{all}");
     }
 }

@@ -378,6 +378,8 @@ fn prepare_inner(
     plan.places = Some((map, app));
     let live_entry = options.fragment.is_none() && manifest.get("web").is_none();
     let live_replies = replies.enabled();
+    routes::codec::read_options(&mut plan, manifest)
+        .map_err(input_error("Check web route options in app.json"))?;
     let refused_rows = readers.check_baked(&plan, &mut replies, live_entry, map, app, census)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
@@ -391,8 +393,6 @@ fn prepare_inner(
     plan.facts.kept_pictures =
         kept_pictures::read(manifest, &plan).map_err(input_error(kept_pictures::FIX))?;
     output::check_declared_paths(&plan, manifest)?;
-    routes::codec::read_options(&mut plan, manifest)
-        .map_err(input_error("Check web route options in app.json"))?;
     plan.facts.route_options.embedded = census.embed.is_some();
     plan.facts.route_options.hosted = census.embed.is_some() || options.fragment.is_some();
     if census.embed.is_none() && census.fragment.is_none() && routes::declared(&plan).reset {

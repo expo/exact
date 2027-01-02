@@ -179,6 +179,10 @@ pub(crate) fn a_route_fixes(
     site: usize,
     resource: exact_plan::StrId,
 ) -> bool {
+    // No route of a client shell can be built ahead.
+    if plan.facts.route_options.client_shell {
+        return false;
+    }
     let Some(id) = plan.resources.iter().position(|row| row.name == resource) else {
         return false;
     };
@@ -199,17 +203,29 @@ pub(crate) fn a_route_fixes(
     // Each tab keeps its pages open, so another route can read the resource too.
     let arms = plan.lexical_arms(plan.node(exact_plan::NodesId(site as u32)).arm);
     let shown = crate::route_results::guarded_route(plan, &arms);
+    let buildable = |index: usize, route: &exact_plan::RoutesRow| {
+        !plan.str(route.pattern).contains([':', '*'])
+            && !(plan.route_guards.iter()).any(|guard| guard.route.0 as usize == index)
+    };
+    // Under another condition the rows can belong to any route, so each must allow it.
+    let conditional =
+        (arms.iter()).any(|&(_, region)| plan.region(region).kind != exact_plan::RegionKind::Each);
+    let mut routes = plan.routes.iter().enumerate();
+    if shown.is_none()
+        && conditional
+        && routes.any(|(index, route)| !route.notfound && !buildable(index, &route))
+    {
+        return false;
+    }
     compiled.contains(source)
         && resource_steps(plan)
             .is_ok_and(|reads| fixable_resources(plan, &reads, &BTreeSet::from([source]))[id])
         && plan.routes.iter().enumerate().any(|(index, route)| {
             let pattern = plan.str(route.pattern);
-            let guarded = (plan.route_guards.iter()).any(|guard| guard.route.0 as usize == index);
             if shown.is_some_and(|name| name != route.name)
                 || route.render == RenderPolicy::Build
                 || route.notfound
-                || guarded
-                || pattern.contains([':', '*'])
+                || !buildable(index, &route)
             {
                 return false;
             }
