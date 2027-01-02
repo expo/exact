@@ -500,6 +500,35 @@ fn a_popover_that_a_press_opens_closes_as_the_press_ends() {
     }
 }
 
+/// Chromium dismisses after the listeners of `pointerup`, so a popover that one of them opens
+/// closes with that same release.
+#[test]
+fn a_popover_that_a_release_opens_closes_with_it() {
+    let source = r##"component App:
+  state log = "log: "
+  action say(e: ToggleEvent):
+    log = `${log}${e.newState}; `
+  action show:
+    log = `${log}up; `
+    showPopover("card", source="box")
+  view:
+    column width=300 height=200:
+      box id="box" width=300 height=40 pointerup=show
+      text log testId="log"
+      column id="card" popover="auto" position-area="bottom" width=80 height=40 toggle=say:
+        text "Card" testId="card"
+"##;
+    let mut display = open(source);
+    send(&mut display, [Resize((300, 200), 96), Expose]);
+    send(
+        &mut display,
+        [MouseDown(20, 20, NONE), MouseUp(20, 20, NONE)],
+    );
+    support::show(&mut display);
+    let log = display.host.text("log");
+    assert_eq!(log.as_deref(), Some("log: up; open; closed; "));
+}
+
 #[test]
 fn a_slider_that_its_listener_takes_away_ends_the_press() {
     let source = r##"component App:

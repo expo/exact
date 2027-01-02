@@ -650,8 +650,8 @@ impl Shown {
     }
 
     /// The layer that the end of a press on `hit` closes, by the rule of [light dismissal]: the
-    /// press began and ended outside it. What a secondary press or a finger opened by asking for a
-    /// context menu stays, because that press is still down then.
+    /// press began and ended outside it. What a secondary press or a finger opened while it was down
+    /// stays, because both can ask for a context menu that way.
     ///
     /// [light dismissal]: https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss
     fn end_light_press(
