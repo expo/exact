@@ -66,6 +66,10 @@ fn payload(plan: &Plan, mut ty: TypesId) -> Option<StyleType> {
 }
 
 impl Scope {
+    pub(super) fn guard_functions(&self) -> Option<&RefCell<String>> {
+        self.inline.as_ref()?.functions.as_ref()
+    }
+
     pub(crate) fn typed_choices(mut self) -> Self {
         self.string_choices = true;
         self.optional_style = true;
@@ -80,6 +84,17 @@ impl Scope {
 }
 
 impl Entry {
+    pub(super) fn guard_call(self, functions: &RefCell<String>) -> Self {
+        // Keep the call at the original read so skipped branches stay lazy.
+        let mut js = functions.borrow_mut();
+        let name = format!("$guard{}", js.len());
+        js.push_str(&format!("const {name}=()=>{};", self.js));
+        Entry {
+            option: self.option,
+            ..entry(format!("{name}()"), false)
+        }
+    }
+
     pub(super) fn selected_type(&self) -> Option<StyleType> {
         self.empty.then_some(StyleType::Absent).or(self.style_type)
     }
@@ -717,18 +732,60 @@ fn is_const_derive(plan: &Plan, id: usize) -> bool {
     is_const
 }
 
-/// Say in the refusal which derives hold the alternatives that used up the budget.
+fn derive_name(plan: &Plan, id: u32) -> String {
+    // The compiler adds `#n` to the name in a copy of a component.
+    let name = plan.str(plan.derives[id as usize].name);
+    let name = name.split('#').next().unwrap();
+    let name = name.strip_prefix("@argument:").unwrap_or(name);
+    format!("`{name}`")
+}
+
+fn reads<'a>(plan: &'a Plan<'_>, code: Code) -> impl Iterator<Item = u32> + 'a {
+    instructions(plan.code(code))
+        .flatten()
+        .filter(|op| op.op == Opcode::LoadDerive)
+        .map(|op| op.args[0] as u32)
+}
+
+/// Find a shortest chain of reads, visiting a shared body at most once.
+pub(crate) fn alternative_path(plan: &Plan, code: Code, message: &str) -> Option<String> {
+    let suffix = alternatives::EXHAUSTED.strip_prefix("this expression")?;
+    let target = message.strip_suffix(suffix)?;
+    let mut parents = HashMap::new();
+    let mut queue = std::collections::VecDeque::from([(code, None)]);
+    while let Some((body, parent)) = queue.pop_front() {
+        for id in reads(plan, body) {
+            if parents.contains_key(&id) {
+                continue;
+            }
+            parents.insert(id, parent);
+            if derive_name(plan, id) == target {
+                let mut path = vec![target.to_owned()];
+                let mut next = parent;
+                while let Some(from) = next {
+                    path.push(derive_name(plan, from));
+                    next = parents[&from];
+                }
+                path.reverse();
+                if path.len() > 3 {
+                    path.truncate(2);
+                    path.push(format!("… → {target}"));
+                }
+                return Some(path.join(" → "));
+            }
+            queue.push_back((plan.derives[id as usize].body, Some(id)));
+        }
+    }
+    None
+}
+
 pub(super) fn name_derives(plan: &Plan, ids: impl IntoIterator<Item = u32>, why: String) -> String {
     if why != alternatives::EXHAUSTED {
         return why;
     }
     let mut names = Vec::new();
     for id in ids {
-        // The compiler adds `#n` to the name in a copy of a component.
-        let name = plan.str(plan.derives[id as usize].name);
-        let name = name.split('#').next().unwrap();
-        let name = name.strip_prefix("@argument:").unwrap_or(name);
-        let name = format!("`{name}`");
+        let name = derive_name(plan, id);
         if !names.contains(&name) {
             names.push(name);
         }
@@ -740,9 +797,7 @@ pub(super) fn name_derives(plan: &Plan, ids: impl IntoIterator<Item = u32>, why:
 }
 
 fn name_reads(plan: &Plan, code: Code, why: String) -> String {
-    let reads = instructions(plan.code(code)).flatten();
-    let reads = reads.filter(|op| op.op == Opcode::LoadDerive);
-    name_derives(plan, reads.map(|op| op.args[0] as u32), why)
+    name_derives(plan, reads(plan, code), why)
 }
 
 /// The scalar that a constant derive always has. Its body can repeat a long chain of others.
@@ -1027,6 +1082,7 @@ pub(crate) fn finite_lower(
         }
     }
 
+    let shared = scope.component_def.is_some() && scope.string_choices;
     let mut scope = scope.clone().probe();
     #[cfg(test)]
     let use_lazy = !plan.facts.inline_finite_conditions_seed.get();
@@ -1035,14 +1091,23 @@ pub(crate) fn finite_lower(
     scope.lazy_conditions = use_lazy;
     scope.pending_derives = (use_lazy && plan.facts.derive_cache.get()).then(Default::default);
     let mut traps = false;
+    // Shared components close over their props, so a page derive cannot
+    // stand in for a read. Keep long conditions local to the declaration.
+    if shared {
+        scope.inline = Some(std::rc::Rc::new(super::printer::Inline {
+            functions: Some(Default::default()),
+            ..Default::default()
+        }));
+    }
     let value = lower_checked(plan, code, &scope, None, &mut traps, None)
         .map_err(|why| name_reads(plan, code, why))?;
+    let functions = scope.guard_functions().filter(|js| !js.borrow().is_empty());
     let mut cx = VisitCx {
         plan,
         code,
         scope: &scope,
         traps: &mut traps,
-        choice,
+        choice: choice.filter(|_| functions.is_none()),
     };
     let printed = if scope.string_choices {
         let mut checked = BTreeMap::<String, String>::new();
@@ -1060,7 +1125,10 @@ pub(crate) fn finite_lower(
     } else {
         visit(&value, false, &mut BTreeMap::new(), &mut cx, map)
     };
-    let js = printed.map_err(|why| name_reads(plan, code, why))?;
+    let mut js = printed.map_err(|why| name_reads(plan, code, why))?;
+    if let Some(functions) = functions {
+        js = format!("(()=>{{{}return {js}}})()", functions.borrow());
+    }
     if let Some(pending) = scope.pending_derives {
         crate::derive::flush_pending_in_js(plan, &pending, &js)?;
     }

@@ -974,8 +974,12 @@ pub(super) fn check_list(plan: &Plan, value: &mut Entry) {
 // Only one print of one expression shares these entries. Its lexical frame
 // stays fixed as the owner moves out. Refusal and list accounting can
 // change during that walk, so each is part of the key.
-pub(super) type Inline =
-    std::cell::RefCell<std::collections::HashMap<(u32, u32, bool, bool), (Entry, bool)>>;
+#[derive(Default)]
+pub(super) struct Inline {
+    pub(super) values:
+        std::cell::RefCell<std::collections::HashMap<(u32, u32, bool, bool, bool), (Entry, bool)>>,
+    pub(super) functions: Option<std::cell::RefCell<String>>,
+}
 
 pub(super) fn inline_derive(
     plan: &Plan,
@@ -990,9 +994,21 @@ pub(super) fn inline_derive(
         return super::analysis::proof_read(plan, scope, kind, id, option);
     }
     let mut owner = scope.owner(plan, d.owner)?;
-    let key = (id, owner.shift(), *traps, Helper::ListSteps.needed(plan));
+    let functions = scope.guard_functions();
+    // A Boolean can only select a style. Its dependencies need runtime code,
+    // never the cross product of their possible strings.
+    if functions.is_some() && plan.type_(d.ty).kind == exact_plan::TypeKind::Bool {
+        owner.string_choices = false;
+    }
+    let key = (
+        id,
+        owner.shift(),
+        *traps,
+        Helper::ListSteps.needed(plan),
+        owner.string_choices,
+    );
     if let Some(inline) = &scope.inline {
-        if let Some((value, may_trap)) = inline.borrow().get(&key) {
+        if let Some((value, may_trap)) = inline.values.borrow().get(&key) {
             *traps = *may_trap;
             return Ok(value.clone());
         }
@@ -1022,12 +1038,20 @@ pub(super) fn inline_derive(
         value.js = format!("$derive(false,()=>{})", value.js);
         value.const_literal = false;
     }
+    if let Some(functions) =
+        functions.filter(|_| !owner.string_choices && value.js.len() > super::scope::NAMED)
+    {
+        value = value.guard_call(functions);
+    }
     scope.shorten(&mut value);
     if let Some(inline) = &scope.inline {
         // Bound the extra copies even when just one branch grows very large.
         let bytes = value.js.len();
-        if bytes <= super::scope::NAMED || bytes <= 64 * 1024 && inline.borrow().len() < 64 {
-            inline.borrow_mut().insert(key, (value.clone(), *traps));
+        if bytes <= super::scope::NAMED || bytes <= 64 * 1024 && inline.values.borrow().len() < 64 {
+            inline
+                .values
+                .borrow_mut()
+                .insert(key, (value.clone(), *traps));
         }
     }
     Ok(value)

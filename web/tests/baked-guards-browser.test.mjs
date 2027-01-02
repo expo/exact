@@ -138,3 +138,21 @@ for (const kind of ['routed', 'local']) {
     }
   }
 }
+
+for (const count of [4, 40, 400]) {
+  test(`both shared tabs change colour with ${count} filter conditions`, async () => {
+    const server = await serve(join(root, 'conditions', 'tabs', String(count)));
+    const page = await browser.newPage();
+    try {
+      await page.goto(new URL('/shop', server.url).href);
+      const colours = () => page.getByTestId('tab').evaluateAll(
+        tabs => tabs.map(tab => getComputedStyle(tab).color));
+      expect(await colours()).toEqual(['rgb(0, 0, 255)', 'rgb(0, 0, 255)']);
+      await page.getByText('Toggle', { exact: true }).click();
+      expect(await colours()).toEqual(['rgb(255, 0, 0)', 'rgb(255, 0, 0)']);
+    } finally {
+      await page.close();
+      server.stop(true);
+    }
+  });
+}
