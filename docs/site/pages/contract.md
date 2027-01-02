@@ -1232,7 +1232,42 @@ component Panel(title: string):
 
 A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. The rules for a grouped list are below.
 
-A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. The keyed rows of a virtualized list are an exception, described below. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
+A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. The keyed rows of a virtualized list and the layouts with two arms are exceptions, described below. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
+
+A layout can show its `children` in more than one arm:
+
+```contract
+component App:
+  state wide = false
+  action turn:
+    wide = !wide
+  view:
+    column(gap=16):
+      button("Turn", press=turn)
+      Split(wide=wide):
+        Split(wide=wide):
+          Counter(name="Apples")
+          Counter(name="Pears")
+
+component Split(wide: bool):
+  slot
+  view:
+    if wide:
+      row(gap=24):
+        children
+    else:
+      column(gap=8):
+        children
+
+component Counter(name: string):
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button(`${name}: ${count}`, press=add)
+```
+
+The other arm mounts its `children` afresh, so each counter starts again at 0 and a focused field loses the focus. Keep state that must outlast the change in the component around the layout. The build holds the counters once for both arms, also when layouts are nested, so a page grows with the number of its layouts. The layout gets a copy of its `children` for each arm when a component in them that is copied itself has a request, a mutation, a timer or a `localId`. It also gets one when it sets a custom property, such as `--gap`, that an element reads with `var()`.
 
 For a long feed, put the keyed loop in the component. The feeds share one body, and each keeps its own scroll position, even when both show a message with the same key. The list needs a height that ends it:
 
@@ -3274,5 +3309,15 @@ component App:
 The app shows “2 cards due”, then “1 card due” and “0 cards due”. Japanese has one form for every number, so its entry is a plain text.
 
 Before each text in `{{…}}` stands the number it is for: one of [CLDR’s plural categories](https://cldr.unicode.org/index/cldr-spec/plural-rules) (`zero`, `one`, `two`, `few`, `many`, `other`) or a whole number such as `0`. `*` is required and stands for every other number. The language of the table decides which category a number has: in Russian, 21 is `one`. Exact looks for the whole number first. You can also put each form on a line of its own with `\n`.
+
+For a place in an order, such as 1st, 2nd and 3rd, write `:number select=ordinal`. The categories are then those that the language has for places. This is an entry of `strings/en.json`:
+
+```json
+{
+  "rank": ".input {$place :number select=ordinal} .match $place one {{{place}st}} two {{{place}nd}} few {{{place}rd}} * {{{place}th}}"
+}
+```
+
+`t("rank", place=22)` gives “22nd”, and 11 gives “11th”. Many languages have one form for every place, so their entry is a plain text, as `{place}.` is in German.
 
 Without `.input` a message chooses by the printed value: `.match $role admin {{Administrator}} * {{Member}}`.
