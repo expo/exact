@@ -106,6 +106,7 @@ class AccountWindows: NSObject {
           pictures: host?.entries.showPictures)
       } else if mount != 0 {
         window.page?.take()
+        pumpAccountModules(window.page)
       }
       if mount != 0 { scheduleAccountStreamFrame(window.page) }
     }
@@ -130,5 +131,7 @@ class AccountWindows: NSObject {
     if let origin { exact_account_origin_finish(origin, 3000) }
   }
 }
+
+@MainActor private func pumpAccountModules<T>(_: T?) {}
 
 @MainActor private func scheduleAccountStreamFrame<T>(_ view: @autoclosure () -> T?) {}
