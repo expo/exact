@@ -19,7 +19,7 @@ async function readAlong(seed) {
   const idle = {utterance: "", charIndex: 0, charLength: 0, paused: false};
   assert.deepEqual(await take(), idle);
   const tea = reader.speak({text: "🍵を飲む", lang: "ja-JP"});
-  assert.throws(() => reader.speak({text: "tea", lang: "en", audioSession: "ambient"}), {code: "invalidArgument"});
+  assert.throws(() => reader.speak({text: "tea", lang: "en", audioSession: "loud"}), {code: "invalidArgument"});
   assert.equal(cancels, 0);
   const first = current;
   first.onstart();
@@ -67,6 +67,23 @@ test("only the speaking utterance can move or clear a UTF-16 mark", async () => 
   await readAlong();
   await assert.rejects(readAlong("code point offset"), {code: "ERR_ASSERTION"});
   await assert.rejects(readAlong("wrong completion"), {code: "ERR_ASSERTION"});
+});
+
+test("the audio session is a hint and the audio status stays quiet until destroy", async () => {
+  const spoken = [];
+  const reader = implementation({}, {
+    SpeechSynthesisUtterance: class { constructor(text) { this.text = text; } },
+    speechSynthesis: {speak(u) { spoken.push(u.text); }, cancel() {}},
+  });
+  const status = reader.speechSynthesisAudioStatus();
+  const quiet = {outputVolumeZero: false, secondaryAudioShouldBeSilencedHint: false};
+  assert.deepEqual(await status.next(), {value: quiet, done: false});
+  for (const audioSession of ["ambient", "voicePrompt", null])
+    reader.speak({text: String(audioSession), lang: "en", audioSession});
+  assert.deepEqual(spoken, ["ambient", "voicePrompt", "null"]);
+  const next = status.next();
+  reader.destroy();
+  assert.equal((await next).done, true);
 });
 
 async function endEach(seed) {
