@@ -1358,7 +1358,12 @@ fn handler_action(
         None => {
             let names =
                 format!("`{attr}=` names an action of its own component or an `action` prop");
+            // The loader writes the file of an import after a name that the component has too.
+            let own = name.split("__").next().unwrap_or(name);
             let message = match shapes.actions.get(name) {
+                _ if matches!(scope.lookup(own), Some((Ref::Action(_), _))) => format!(
+                    "`{own}` is an action here and also a name that a `use` brings, which this call reads. Rename the action, or the import: `use {own} as …`"
+                ),
                 Some(owner) => format!(
                     "`{name}` is an action of `{owner}`, not in `{}`'s scope: {names}; pass it as one (`{name}: action` under `props`, `{name}={name}` at the use) or `provide` it",
                     scope.component()

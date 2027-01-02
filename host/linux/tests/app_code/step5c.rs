@@ -91,6 +91,7 @@ impl Step5cDesktop {
             exact_packages::clipboard::WriteHtmlOptions {
                 html: "<b>hi</b>".into(),
                 text: Some("hi".into()),
+                ..Default::default()
             },
         );
         let b = exact_packages::clipboard::write_url(
@@ -792,6 +793,7 @@ impl ComboApp {
             exact_packages::clipboard::WriteHtmlOptions {
                 html: "<b>hi</b>".into(),
                 text: Some("hi".into()),
+                ..Default::default()
             },
         )
         .await?;

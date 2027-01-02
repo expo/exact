@@ -333,6 +333,7 @@ paths = [
     "modules/packages/convex/tests",
     "modules/packages/local-server/tests",
     "modules/packages/maps/tests",
+    "modules/packages/notifications/tests",
     "modules/packages/shader/tests",
     "modules/registry/tests",
     "modules/schema/tests",
