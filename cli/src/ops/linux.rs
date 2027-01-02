@@ -13,6 +13,7 @@ mod surface;
 mod tests;
 mod updates;
 use super::{dev::watch::InputWatch, stage};
+use exact_core_plan::AdmissionSite;
 use exact_diag::{ids, Diagnostic};
 use exact_engine_carrier::others_of;
 use exact_js_ts_build::{calls, PublicEnv};
@@ -246,7 +247,7 @@ fn collection(
     }
     let script = match used_code {
         Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
-        None => root.join("app.ts").exists(),
+        None => has_script(map, plan.plan()),
     };
     if script
         && (root.join("app.ibc").exists()
@@ -358,7 +359,31 @@ fn draws(root: &Path, app: &api::App) -> Result<(), String> {
 }
 
 pub(super) fn select_scroll_views(map: &contract::SourceMap, plan: &mut exact_plan::Plan) {
-    map.select_scroll_views(plan, |p| check(map, p).err().map(String::from));
+    map.select_scroll_views(plan, |p, site| refusals(map, p, site));
+}
+
+/// Why Linux refuses this plan, with each place.
+fn refusals(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    site: &mut dyn FnMut(AdmissionSite, &str),
+) -> Option<String> {
+    let refusals = check(map, plan).err()?;
+    for refusal in refusals.list() {
+        let sites = refusal.sites.iter();
+        sites.for_each(|&id| site(id, &refusal.message));
+    }
+    if refusals
+        .list()
+        .iter()
+        .all(|refusal| refusal.sites.is_empty())
+    {
+        let missing = super::check_admit::linux_missing(plan, &refusals);
+        for (key, sites) in missing.iter().flat_map(|(_, sites)| sites) {
+            sites.iter().for_each(|&id| site(id, key));
+        }
+    }
+    Some(refusals.into())
 }
 
 pub(super) fn check(
@@ -625,13 +650,17 @@ fn described(
             Some(folded),
         ));
     }
-    if !root.join("app.ts").is_file() {
+    if !has_script(map, plan) {
         return Ok((api::delivery::product(root, plan, dev, release)?, None));
     }
     let store = api::documents::read(root, plan)?;
     let native = store.as_ref().map_or(&[][..], |s| s.sources.as_slice());
     let bytes = compile_script(calls::compile, map, plan, native, release.is_some())?;
     Ok((api::script::prepared(root, plan, dev, bytes, store)?, None))
+}
+
+fn has_script(map: &contract::SourceMap, plan: &exact_plan::Plan) -> bool {
+    map.compiled_app_root().join("app.ts").is_file() && !map.omits_script(plan)
 }
 
 pub(super) fn compile_script(
@@ -672,7 +701,8 @@ pub(super) fn compile_script_with_direct(
     }
     let mut declarations = contract::typescript_exporting(plan, None, native)?;
     map.declare_stream_reads(plan, &mut declarations, false);
-    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned())
+        .with_omitted_exports(map.omitted_exports());
     compile(
         map.compiled_app_root(),
         &declarations,
