@@ -70,6 +70,23 @@ extension ExactMacAppDelegate {
     }
     release(over: point(find("outer")!, 10, 10), from: "plain", after: [start], "outer:0")
 
+    // A scroll that still waits for its report reaches the app before the drag at the release.
+    let late = lift("plain-1")
+    late.draggingLocation = start
+    guard host.draggingUpdated(late) == .copy else { fatalError("the late drag was refused") }
+    let plain = find("plain-list") as! NSScrollView
+    plain.contentView.scroll(to: NSPoint(x: 0, y: 30))
+    plain.reflectScrolledClipView(plain.contentView)
+    late.draggingLocation = middle("late")
+    guard host.performDragOperation(late) else {
+      fatalError("a release after a scroll dropped nothing")
+    }
+    drops += "late:0 "
+    until("the late drop, got \(text("log"))") { text("log") == drops }
+    guard text("trail") == "SE9" else {
+      fatalError("the drag overtook the scroll: \(text("trail"))")
+    }
+
     // Cross three lists whose rows move under the pointer, then scroll the source row away.
     let drag = lift("tile-0-1")
     let source = drag.draggingSource as! LinkSource
@@ -97,7 +114,7 @@ extension ExactMacAppDelegate {
     source.lift!.finish()
     until("the last lane, got \(text("trail"))") {
       let trail = text("trail")
-      return trail.hasPrefix("E0L0E1L1E2L2E1L1E0L0E1L1E2L2E1D1/") && trail.hasSuffix("/1")
+      return trail.hasPrefix("SE9E0L0E1L1E2L2E1L1E0L0E1L1E2L2E1D1/") && trail.hasSuffix("/1")
     }
     exit(0)
   }

@@ -19,6 +19,8 @@ component App:
     trail = trail + `L${column}`
   action place(column: number, e: DragEvent):
     trail = trail + `D${column}/${slot}/${e.items.map((it) => it.data).join(",")}`
+  action rolled(scrollLeft: number, scrollTop: number):
+    trail = trail + "S"
   view:
     column padding=8 gap=8 height="100%":
       text `drops: ${log}` testId="log"
@@ -36,7 +38,9 @@ component App:
             link href="/" testId="inner":
               text "Inner"
       row flex=1 min-height=0 gap=8:
-        scroll width=180:
+        column dropAccept="x-exact/card" dragenter=enter(9) drop=took("late", 0) width=40 height=40 testId="late":
+          text "Late"
+        scroll width=180 height=300 scroll=rolled testId="plain-list":
           for n in numbers key=n:
             column padding="4px 8px" dropAccept="x-exact/card" drop=took("plain", n) testId=`plain-target-${n}`:
               link href="/" draggable=true dataTransfer=DataTransfer(type="x-exact/card", data=`${n}`) padding=16 border="1px solid" testId=`plain-${n}`:

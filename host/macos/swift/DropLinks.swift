@@ -19,7 +19,9 @@ extension SessionView {
     guard !item.ended, let root = activePointerRoot(in: sender.draggingDestinationWindow)
     else { return [] }
     // AppKit sends no update for a release at a new point. Its target first hears the drag.
-    if commit, let last = item.point, last != sender.draggingLocation {
+    if commit, let last = item.point, last != sender.draggingLocation,
+      flushAppScrollReports(self, beforeDrop: true)
+    {
       _ = localLinkDrop(sender, commit: false)
     }
     item.point = sender.draggingLocation

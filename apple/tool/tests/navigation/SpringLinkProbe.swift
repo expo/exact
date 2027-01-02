@@ -140,7 +140,7 @@ final class HeldDrop: NSObject, UIDropSession, UIDragSession {
   var locations = 0
   func location(in view: UIView) -> CGPoint {
     locations += 1
-    return point
+    return view.window == nil ? point : view.convert(point, from: nil)
   }
   func hasItemsConforming(toTypeIdentifiers: [String]) -> Bool { false }
   func canLoadObjects(ofClass: NSItemProviderReading.Type) -> Bool { false }
@@ -563,6 +563,19 @@ enum Probe {
     host.dropInteraction(destination, performDrop: drop)
     check(CGPoint(x: 43, y: 79), .localdroppreviewed)
 
+    // The sheet moves under a still pointer while another card replaces the target.
+    host.actions.removeAll()
+    let still = LocalLinkTransfer(type: "x-exact/test", data: "42", origin: (2, 3), confined: true)
+    still.owner = host
+    drop.items[0].localObject = still
+    preview(CGPoint(x: 43, y: 79))
+    content.frame.origin.y += 5
+    scene.published.generation += 1
+    host.dropInteraction(destination, performDrop: drop)
+    precondition(host.actions == [.localover], "a still release took a replacement")
+    scene.published.generation -= 1
+    content.frame.origin.y -= 5
+
     // A scroll can publish a new exclusion list before the sheet receives the drop.
     let original = scene.dropBytes
     defer { scene.dropBytes = original }
@@ -793,14 +806,29 @@ enum Probe {
     host.dropInteraction(destination, performDrop: staleDeck)
     precondition(host.actions.isEmpty, "a replacement deck inherited the move")
     scene.published.generation -= 1
+    scene.observeDrops = true
     let moved = beginDrag()
     precondition(host.dropInteraction(destination, sessionDidUpdate: moved).operation == .move)
-    scene.published.generation += 1
+    host.pendingScroll = { scene.published.generation += 1 }
     moved.point.x += 1
     host.dropInteraction(destination, performDrop: moved)
-    precondition(host.actions == [.localdrop], "the deck at a new release point got no drop")
+    precondition(
+      host.actions == [.localover, .localover, .localdroppreviewed],
+      "the deck that a scroll brought to a new release point got \(host.actions)")
     scene.published.generation -= 1
     host.actions.removeAll()
+    let redirected = beginDrag()
+    precondition(
+      host.dropInteraction(destination, sessionDidUpdate: redirected).operation == .move)
+    host.tabs = TabBarHost(host)
+    redirected.point.x += 1
+    host.dropInteraction(destination, performDrop: redirected)
+    precondition(
+      host.actions == [.localover, .localleave], "a release alone chose a tab: \(host.actions)")
+    host.tabs?.tabController?.view.removeFromSuperview()
+    host.tabs = nil
+    host.actions.removeAll()
+    scene.observeDrops = false
     scene.offer?.moves = 0
     let cancelled = beginDrag()
     host.dragInteraction(lift, sessionDidMove: cancelled)

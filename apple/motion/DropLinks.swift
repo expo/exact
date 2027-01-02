@@ -113,7 +113,7 @@ extension SessionView: UIDropInteractionDelegate {
       item?.exit(interaction)
       return UIDropProposal(operation: .forbidden)
     }
-    item.point = interaction.view.map(session.location(in:))
+    item.point = interaction.view?.window.map(session.location(in:))
     let path = localPath(interaction, session, item, scene)
     item.propose(path, on: self, root: interaction, scene: scene)
     return UIDropProposal(
@@ -142,8 +142,16 @@ extension SessionView: UIDropInteractionDelegate {
       return
     }
     // The target of a release at a new point first hears the drag.
-    if let last = localItem(session)?.point, last != interaction.view.map(session.location(in:)) {
-      _ = dropInteraction(interaction, sessionDidUpdate: session)
+    if let item = localItem(session), let last = item.point,
+      last != interaction.view?.window.map(session.location(in:))
+    {
+      #if REPORTS
+        flushReports()
+      #endif
+      // A release alone cannot choose a tab.
+      if let scene = snapshot, tabDropPath(self, item, session, scene, drops: true) == nil {
+        _ = dropInteraction(interaction, sessionDidUpdate: session)
+      }
     }
     performLocalDrop(session) { item, scene in
       self.localPath(interaction, session, item, scene, drops: true)
