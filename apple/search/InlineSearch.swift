@@ -4,6 +4,13 @@ import UIKit
   hints.editor_events & 256 != 0 ? InlineSearch.self : nil
 }
 
+@MainActor func dispatchListCancel(_ host: SessionView, _ id: UInt32) {
+  guard let scene = host.snapshot, let hints: ExactSceneFieldHints = scene.row(id, .fieldhints),
+    hints.editor_events & 256 != 0, let target = scene.nativeTarget(id)
+  else { return }
+  host.nativeInput(target, .requestclose, request: 0, value: "")
+}
+
 @MainActor func inlineSearchActions(_: SessionView, _ element: Any) -> [Any]? {
   guard let field = element as? InlineSearch, !field.accessibilityElementsHidden,
     let bar = field.cancelBar

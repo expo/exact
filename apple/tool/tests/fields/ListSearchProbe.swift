@@ -5,9 +5,13 @@ final class SearchWindow: UIWindow { override var isKeyWindow: Bool { true } }
 @main final class SessionView: UIView, UITextFieldDelegate {
   var views: [UInt32: UIView] = [:]
   var queries: [String] = []
+  var editable = true
+  var allowReturn = false
+
+  func textFieldShouldReturn(_ field: UITextField) -> Bool { allowReturn }
 
   func textInputPermitsEdit(_ field: UITextField, replacing: (NSRange, String)? = nil) -> Bool {
-    true
+    editable
   }
   func textInputDidBegin(_ field: UITextField) {}
   func textInputDidEnd(_ field: UITextField) {}
@@ -65,6 +69,20 @@ final class SearchWindow: UIWindow { override var isKeyWindow: Bool { true } }
     precondition(!field.isFirstResponder && !bar.showsCancelButton)
     list.contentOffset.y = 100
     precondition(header.convert(header.bounds, to: host).maxY < 0)
+    header.searchBarTextDidBeginEditing(bar)
+    host.editable = false
+    bar.text = "locked"
+    precondition(!header.searchBarShouldBeginEditing(bar))
+    header.searchBarCancelButtonClicked(bar)
+    precondition(field.text == "locked" && host.queries.count == 2)
+    host.editable = true
+    precondition(field.becomeFirstResponder())
+    header.searchBarTextDidBeginEditing(bar)
+    header.searchBarSearchButtonClicked(bar)
+    precondition(field.isFirstResponder)
+    host.allowReturn = true
+    header.searchBarSearchButtonClicked(bar)
+    precondition(!field.isFirstResponder)
     header.removeFromSuperview()
     let next = mount()
     header.searchBar(bar, textDidChange: "late")

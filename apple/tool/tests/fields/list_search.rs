@@ -13,6 +13,17 @@ fn list_header_links_the_editor_without_navigation_search() {
         &path,
     )
     .unwrap();
+    let object = exact_apple_tool::build::product_directory("compile-only")
+        .join("simulator-list-search-release/ExactHello.o");
+    let symbols = Command::new("xcrun")
+        .arg("nm")
+        .arg(object)
+        .output()
+        .unwrap();
+    assert!(symbols.status.success());
+    let names = String::from_utf8(symbols.stdout).unwrap();
+    assert!(names.contains("10ListSearchC"));
+    assert!(!names.contains("12HeaderSearchC"));
 }
 
 #[test]

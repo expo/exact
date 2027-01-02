@@ -7,8 +7,16 @@ import UIKit
 // The scene addresses the editor for focus and value changes. The list lays out
 // the whole bar, leaving the editor's frame and delegate to UIKit.
 @MainActor func listSearchContainer(_: SessionView, _ view: UIView) -> UIView {
-  guard view is UISearchTextField else { return view }
-  return sequence(first: view, next: \.superview).first { $0 is ListSearch } ?? view
+  listSearchBar(view) ?? view
+}
+
+@MainActor private func listSearchBar(_ view: UIView) -> ListSearch? {
+  guard view is UISearchTextField else { return nil }
+  return sequence(first: view, next: \.superview).first { $0 is ListSearch } as? ListSearch
+}
+
+@MainActor func listSearchOwner(_ field: UITextField) -> SessionView? {
+  listSearchBar(field)?.owner
 }
 
 @MainActor func listSearchEditor(_ host: SessionView, _ view: UIView, _ id: UInt32) -> UIView? {
@@ -23,16 +31,30 @@ import UIKit
   return header.bar.searchTextField
 }
 
+@MainActor func listSearchActions(_ host: SessionView, _ element: Any) -> [Any]? {
+  guard let field = element as? UISearchTextField, !field.accessibilityElementsHidden,
+    let header = listSearchBar(field), header.owner === host
+  else { return nil }
+  if let toolbar = header.cancelAction { return [field, toolbar] }
+  // UIKit owns both the field and the phone's localized Cancel button.
+  return header.bar.showsCancelButton ? [header.bar] : nil
+}
+
+@MainActor func listSearchList(_ host: SessionView, _ elements: [Any]) -> [Any] {
+  elements.flatMap { listSearchActions(host, $0) ?? [$0] }
+}
+
 final class ListSearch: UIView, UISearchBarDelegate {
   weak var host: SessionView?
   let bar = UISearchBar()
-  private var cancelAction: UIToolbar?
+  fileprivate var cancelAction: UIToolbar?
   private var cancelled = false
   private var composition: CFRunLoopObserver?
 
   // A standalone iPad search bar can report showsCancelButton while UIKit
   // leaves the field at full width and presents no button.
   private func showCancel(_ visible: Bool) {
+    defer { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
     guard traitCollection.userInterfaceIdiom == .pad else {
       bar.setShowsCancelButton(visible, animated: true)
       return
@@ -91,7 +113,7 @@ final class ListSearch: UIView, UISearchBarDelegate {
     if bar.directionalLayoutMargins != margins { bar.directionalLayoutMargins = margins }
   }
 
-  private var owner: SessionView? {
+  fileprivate var owner: SessionView? {
     guard let host, host.views[UInt32(clamping: tag)] === bar.searchTextField else { return nil }
     return host
   }
@@ -154,6 +176,7 @@ final class ListSearch: UIView, UISearchBarDelegate {
     field.unmarkText()
     bar.text = ""
     owner.edit(field)
+    if self.owner === owner { dispatchListCancel(owner, UInt32(clamping: tag)) }
     field.resignFirstResponder()
   }
 
@@ -161,8 +184,10 @@ final class ListSearch: UIView, UISearchBarDelegate {
     let field = bar.searchTextField
     guard let owner, field.markedTextRange == nil else { return }
     commit()
-    if (owner as UITextFieldDelegate).textFieldShouldReturn?(field) == nil {
+    if (owner as UITextFieldDelegate).textFieldShouldReturn?(field) != false {
       field.resignFirstResponder()
     }
   }
 }
+
+private func dispatchListCancel(_: some UIView, _: UInt32) {}

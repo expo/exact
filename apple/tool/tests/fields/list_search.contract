@@ -17,10 +17,15 @@ component App:
               row role="tablist" aria-label="Category":
                 button "Overview" role="tab" aria-selected=(!items) press=change
                 button "Items" role="tab" aria-selected=items press=change
-            list flex=1 min-height=0 keyboardDismissMode="interactive" scrollTop=56:
-              input type="search" bind=query aria-label="Find" height=56 searchBarPlacement="list-header"
-              button (items ? "Items" : "Overview") press=open
-              text query height=2000
+            list listStyle="grouped" flex=1 min-height=0 keyboardDismissMode="interactive" scrollTop=56:
+              input type="search" bind=query aria-label="Find" height=56 searchBarPlacement="list-header" cancel=change
+              section:
+                row:
+                  button (items ? "Browse items" : "Browse overview") press=open
+                row:
+                  text query height=2000
+                row:
+                  input aria-label="Other" placeholder="Other" submit=change
           else:
             header:
               h2 "Detail"

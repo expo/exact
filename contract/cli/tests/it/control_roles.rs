@@ -1121,6 +1121,10 @@ fn list_search_stays_in_the_scroll_content() {
         source.replace("list-header", "stacked"),
         source.replace("type=\"search\"", "type=\"text\""),
         source.replace("      input", "      text \"Before\"\n      input"),
+        source.replace(
+            "      input",
+            "      text \"Before\"\n      if query == \"\":\n        input",
+        ),
     ] {
         let path = app("", "", &invalid);
         let errors = contract::compile_path_ported_for_target(&path, "ios")

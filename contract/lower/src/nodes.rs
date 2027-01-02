@@ -591,7 +591,9 @@ impl Lowerer<'_> {
             tag,
             self.in_header,
             self.bottom_toolbar_parent,
-            parent_tag == Some("list") && order == 0,
+            parent_tag == Some("list")
+                && order == 0
+                && parent.is_some_and(|id| self.b.plan().node(id).arm == arm),
             expanded,
         )?;
         self.check_control_attributes(tag, parent_tag, expanded, kind)?;

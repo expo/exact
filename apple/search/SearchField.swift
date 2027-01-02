@@ -30,13 +30,13 @@ class LineSearchField: UISearchTextField, FittedField {
 @MainActor func singleLineFieldType(_ view: SessionView, _ node: ExactSceneNode) -> UIView.Type {
   let id = node.node
   let hints: ExactSceneFieldHints? = view.snapshot?.row(id, .fieldhints)
-  if let hints, let type = listSearchType(view, hints) {
-    return type
-  }
   if let held = view.views[id] as? UITextField,
     nativeSearchField(held) || held.markedTextRange != nil
   {
-    return type(of: held)
+    return type(of: listSearchContainer(view, held))
+  }
+  if let hints, let type = listSearchType(view, hints) {
+    return type
   }
   if node.flags & SceneFlag.fieldBare == 0,
     let r = hints, r.search != 0
@@ -68,3 +68,5 @@ private func inlineSearchType(_: some UIView, _: ExactSceneFieldHints) -> UIView
     field.text = old.text
   }
 }
+
+private func listSearchContainer(_: some UIView, _ view: UIView) -> UIView { view }

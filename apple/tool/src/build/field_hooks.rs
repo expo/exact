@@ -241,17 +241,16 @@ fn inline_search_links_cancel_only_for_a_handler_or_reload() {
     ))
     .unwrap();
     assert!(!selection::inline_cancel(&header));
-    let list = contract::compile(
-        r#"component App:
-  view:
-    list height=320:
-      input type="search" searchBarPlacement="list-header" aria-label="Find"
-      text "First"
-"#,
-    )
-    .unwrap();
+    let list = contract::compile(include_str!("../../tests/fields/list_search.contract")).unwrap();
+    assert!(!selection::header_search(&list));
     for (plan, expected) in [(&header, false), (&list, true)] {
-        let (config, sources, _) = field_sources(plan, false, false);
+        let (config, mut sources, mut hooks) = field_sources(plan, false, false);
+        hooks.window_host = true;
+        hooks.select_editors(selection::uikit_search(plan), true, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("HeaderSearch.swift")),
+            !expected
+        );
         assert_eq!(config.uikit.list_search, expected);
         assert_eq!(
             sources
