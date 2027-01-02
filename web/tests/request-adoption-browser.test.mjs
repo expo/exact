@@ -306,6 +306,18 @@ test('a reload ignores text restored without an edit in an answer-added field', 
   assert.equal(await field.inputValue(), 'saved');
 }, {session: 'stored'}));
 
+test('a field has the same default on a page drawn at build, on request and in the browser', async () => {
+  const pages = {build: {address: '/'}, browser: {page: 'fallback'}, request: {}};
+  for (const [drawn, options] of Object.entries(pages)) await visit(async page => {
+    await page.waitForFunction(() => document.querySelector('[aria-label=Text]').value === 'Lamp 7');
+    assert.deepEqual(await page.evaluate(() => {
+      const field = name => document.querySelector(`[aria-label=${name}]`);
+      return [field('Text').defaultValue, field('Area').defaultValue, field('Check').defaultChecked,
+        field('Range').defaultValue, [...field('Choice').options].filter(option => option.defaultSelected).map(option => option.value)];
+    }), ['Lamp 7', 'Lamp 7', true, '40', ['Lamp 7']], drawn);
+  }, {session: 'defaults', ...options});
+}, 30000);
+
 async function opens(page, reads) {
   assert.deepEqual(asked, [], 'the browser asks for nothing it was sent');
   await reads('name', 'Lamp 7');

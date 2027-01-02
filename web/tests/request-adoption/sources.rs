@@ -346,6 +346,30 @@ pub(super) fn drafts(source: &str, persist: &str) -> String {
     )
 }
 
+/// Every document of the site shows the same fields, whose values come from one answer.
+pub(super) fn defaults() -> String {
+    replace(
+        FIXTURE,
+        &[
+            (
+                "product(route.params.id) when open",
+                "product(open ? route.params.id : \"7\")",
+            ),
+            (
+                "      if open:",
+                r#"      input aria-label="Text" value=item.name
+      textarea aria-label="Area" value=item.name
+      input aria-label="Check" type="checkbox" checked=(item.price == 40)
+      input aria-label="Range" type="range" min=0 max=100 value=item.price
+      select aria-label="Choice" value=item.name:
+        option "Other" value="Other"
+        option "Lamp" value="Lamp 7"
+      if open:"#,
+            ),
+        ],
+    )
+}
+
 pub(super) fn controls() -> String {
     let state = r#"  state draft = ""
   state presses = 0

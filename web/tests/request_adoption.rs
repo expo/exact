@@ -183,6 +183,7 @@ fn publish_request_adoption() {
         ),
         ("root", root_state()),
         ("controls", controls()),
+        ("defaults", defaults()),
         ("pending", submitted(&pending)),
         (
             "disabled",

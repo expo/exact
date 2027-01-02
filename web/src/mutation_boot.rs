@@ -1,6 +1,6 @@
 //! How a page's script takes over the published document and runs its first turn.
 use super::*;
-use std::fmt::Write;
+use std::{collections::BTreeSet, fmt::Write};
 
 /// Where the closing stage finds what this one wrote.
 pub(super) struct Boot {
@@ -177,9 +177,18 @@ pub(super) fn activate(
         js.push_str(crate::region_tx::TX_BOOT_MARK);
     }
     let adopt = js.len();
-    let projection = adoption_inputs.projection(plan, published);
+    let mut projection = adoption_inputs.projection(plan, published);
     let isolated = !cold_patch
         && (!projection.is_empty() || adoption_inputs.initialize || adoption_inputs.restore_window);
+    let edited = !cold_patch
+        && !controls.ordinary
+        && (page.cold.reader || page.cold.choice_reader || page.cold.actions())
+        && !pending_placement(plan, false).is_empty();
+    // Inspection matches every row, so a waiting label counts there too.
+    let inspected = development && !cold_patch && !pending_placement(plan, true).is_empty();
+    if inspected || isolated && edited {
+        projection.push_str(&pending_reads(plan));
+    }
     let defer = isolated
         && platform
         && !adoption_inputs.structural
@@ -202,24 +211,30 @@ pub(super) fn activate(
         } else {
             adoption.patch("view()", "publishedView()")?;
         }
-    } else if !cold_patch
-        && !controls.ordinary
-        && (page.cold.reader || page.cold.choice_reader || page.cold.actions())
-        && pending_placement(plan)
-    {
-        // Until the gates run, pending() is false even for a read the document shows
-        // as pending. Adopt the first turn's rows before patching can overwrite an edit.
-        let cold = pick(
-            development,
-            "if(globalThis.exactSessionCold)adopt(r,view());else ",
-        );
-        js.push_str("const commit=commitView;");
-        adoption.patch(
-            "adopt(r,view());",
-            &format!("{cold}commitView=()=>{{commitView=commit;adopt(r,prepared);commit();}};"),
-        )?;
-        // A refused turn returns before commitView. Disarm it before replay or navigation.
-        after.insert_str(0, "commitView=commit;");
+    } else {
+        if inspected {
+            adoption_inputs.wire(plan, (head, js), &projection, false, None)?;
+        }
+        if edited {
+            // Until the gates run, pending() is false even for a read the document shows
+            // as pending. Adopt the first turn's rows before patching can overwrite an edit.
+            let cold = pick(
+                inspected,
+                "if(globalThis.exactSessionCold)adopt(r,publishedView());else ",
+            );
+            js.push_str("const commit=commitView;");
+            adoption.patch(
+                "adopt(r,view());",
+                &format!("{cold}commitView=()=>{{commitView=commit;adopt(r,prepared);commit();}};"),
+            )?;
+            // A refused turn returns before commitView. Disarm it before replay or navigation.
+            after.insert_str(0, "commitView=commit;");
+        } else if inspected {
+            adoption.patch(
+                "view()",
+                "(globalThis.exactSessionCold?publishedView():view())",
+            )?;
+        }
     }
     if guards {
         adoption = crate::routes::requests::unless_refused(&adoption, development);
@@ -372,23 +387,52 @@ pub(super) fn activate(
     })
 }
 
-fn pending_placement(plan: &Plan) -> bool {
+/// The reads whose wait decides which rows the document shows. A waiting label moves no
+/// other row, so it counts only with `labels`.
+fn pending_placement(plan: &Plan, labels: bool) -> BTreeSet<u32> {
     if plan.resources.is_empty() {
-        return false;
+        return BTreeSet::new();
     }
-    let mut pending = false;
     let inputs = plan
         .regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
-        .filter(|r| !waiting_label(plan, r))
+        .filter(|r| labels || !waiting_label(plan, r))
         .flat_map(|r| [r.subject, r.key])
         .collect();
+    pending_inputs(plan, inputs)
+}
+
+fn pending_inputs(plan: &Plan, inputs: Vec<exact_plan::Code>) -> BTreeSet<u32> {
+    let mut pending = BTreeSet::new();
     crate::active::view_inputs(plan, inputs, true, |op, id| {
-        pending |=
-            op == Opcode::PendingResource && !sources::platform(plan, &plan.resources[id as usize]);
+        if op == Opcode::PendingResource && !sources::platform(plan, &plan.resources[id as usize]) {
+            pending.insert(id);
+        }
     });
     pending
+}
+
+/// Mark the reads that the document shows as pending. One with a server's answer is enabled.
+fn pending_reads(plan: &Plan) -> String {
+    let mut marks = String::new();
+    for id in pending_placement(plan, true) {
+        let row = &plan.resources[id as usize];
+        if row.initial.len != 0 {
+            continue;
+        }
+        // The document calls a read pending unless opening state alone closes its gate.
+        let closes = row.each.is_empty()
+            && (row.gate.iter().next()).is_some_and(|gate| {
+                exact_core_engine::style_snapshot::opens_alike(plan, plan.arg(gate).expr)
+            });
+        let pending = choose(closes, &format!("resources[{id}].gate()"), "true").to_owned();
+        let _ = write!(
+            marks,
+            "if(!resources[{id}].enabled)resources[{id}].pending={pending};"
+        );
+    }
+    marks
 }
 
 // A waiting label occupies the same place as the row it replaces. It has no
