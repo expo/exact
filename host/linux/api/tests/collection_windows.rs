@@ -43,6 +43,11 @@ component App:
             exact_linux_api::COLLECTION_WINDOWS_REPAIR
         );
     }
+    // Without `commands` a collection admits no link at all.
+    let refusal = match cfg!(feature = "commands") {
+        true => exact_linux_api::COLLECTION_WINDOWS_REPAIR,
+        false => "Use a collection command presenter for links.",
+    };
     assert_eq!(
         check(
             "",
@@ -50,6 +55,6 @@ component App:
             "\n      link \"Notes\" href=\"/\" window=\"new\""
         )
         .unwrap_err(),
-        exact_linux_api::COLLECTION_WINDOWS_REPAIR
+        refusal
     );
 }
