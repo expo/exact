@@ -42,7 +42,7 @@ func exact_app_modules_take(
   _ cancel: (UnsafeMutableRawPointer?, UInt64) -> Void
 ) {
   if activated {
-    let name: StaticString = "local/@exact/translation.presentTranslation"
+    let name: StaticString = "local/one.pick"
     let args =
       [UInt8(0xfd), 1, 2, 0, 0, 3, 4, 0, 0]
       + Array(#"{"text":"Bonjour","element":"sentence"}"#.utf8)
