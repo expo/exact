@@ -51,11 +51,10 @@ pub(crate) fn place(plan: &Plan, site: usize, id: StyleId, css: String) -> Strin
     {
         return css;
     }
-    // The header supplies its own defaults. Keep the author's layout and appearance.
-    if matches!(id, Display | Appearance)
+    // A header action draws no browser button unless its author asks for one.
+    if id == Appearance
         && mode::style(plan, &node, id).is_some_and(|b| !b.written)
-        && crate::expr::dataset::has_key(plan, site, contract_lower::dataset::BAR_ACTION_KEY)
-            == Ok(true)
+        && crate::projection::props::bar_action(plan, site)
     {
         return String::new();
     }

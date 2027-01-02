@@ -1015,7 +1015,9 @@ give them borderless buttons with zero-specificity defaults. Confirm
 and Cancel use the accent at weights 600 and 400. Close shows an × in
 the secondary label color with the fallback title as its accessible
 name. An explicit title replaces the symbol. The minimum height is
-44 CSS pixels for a coarse pointer and 36 otherwise. A role with
+44 CSS pixels for a coarse pointer and 36 otherwise. These defaults
+leave the color scheme to the page, and an author's own disabled look
+replaces the dimming. A role with
 neither title is refused by name. The fallback is an attribute of its own because a title would
 replace UIKit’s symbol. It never reaches the Apple plan, and an
 `aria-label` never becomes a visible title.

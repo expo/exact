@@ -64,16 +64,18 @@ fn bar_actions() -> String {
     let accent = ink("AccentColor");
     let secondary = ink("-exact-secondary-label");
     let key = contract_lower::dataset::BAR_ACTION_KEY;
+    let symbol = contract_lower::dataset::BAR_ACTION_SYMBOL;
     let action = format!("[data-{key}]");
     format!(
         ":where({action}){{appearance:none;border:0;background:transparent;padding:0 8px;min-height:36px;min-width:36px;font:inherit;font-weight:400;color:{accent};cursor:pointer;align-items:center;justify-content:center}}\
          :where([data-{key}=confirm]){{font-weight:600}}\
-         :where([data-{key}=close]){{color:{secondary};font-size:1.5em}}\
+         :where([data-{key}=close],[data-{key}={symbol}]){{color:{secondary}}}\
+         :where([data-{key}={symbol}]){{font-size:1.5em}}\
          @media(pointer:coarse){{:where({action}){{min-height:44px;min-width:44px}}}}\
          :where({action}:focus-visible){{outline:2px solid currentColor;outline-offset:-2px}}\
          @media(hover:hover){{:where({action}:enabled:hover){{background-color:color-mix(in srgb,currentColor 8%,transparent)}}}}\
          :where({action}:enabled:active){{background-color:color-mix(in srgb,currentColor 16%,transparent)}}\
-         :where({action}:disabled){{opacity:.45;cursor:default}}"
+         :where({action}:disabled){{cursor:default}}"
     )
 }
 
@@ -364,12 +366,15 @@ pub(crate) fn install_rules(plan: &Plan) -> String {
     })
 }
 
+/// Whether the page's sheet draws this button as an action of its header.
+pub(crate) fn bar_action(plan: &Plan, site: usize) -> bool {
+    crate::expr::dataset::has_key(plan, site, contract_lower::dataset::BAR_ACTION_KEY) == Ok(true)
+}
+
 /// A pressable drops its browser look. Its own property keeps an outer material's tint out.
 pub(crate) fn pressable_reset(plan: &Plan, site: usize) -> String {
     use crate::projection::{props, RESET};
-    if crate::expr::dataset::has_key(plan, site, contract_lower::dataset::BAR_ACTION_KEY)
-        == Ok(true)
-    {
+    if bar_action(plan, site) {
         return String::new();
     }
     let id = exact_kernel_style::PropId::BackgroundMaterial;

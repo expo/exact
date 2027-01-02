@@ -11,7 +11,7 @@ component App:
   action save:
     saved = !saved
   view:
-    main navigationKey=`${top(nav).id}`:
+    main navigationKey=`${top(nav).id}` background-color="light-dark(#ffffff, #000000)":
       for entry in stack(nav) key=entry.id:
         column navigationKey=`${entry.id}`:
           header display="flex" align-items="center":

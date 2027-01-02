@@ -149,3 +149,42 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
     } finally { await browser.close(); }
   }, 60000);
 }
+
+for (const engine of ['chromium', 'webkit', 'firefox']) for (const mode of ['release', 'development']) {
+  test(`${engine} ${mode} header roles keep the palette and the looks of their page`, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await browser.newPage({colorScheme: 'dark'});
+      await page.route('https://app.test/*', route => {
+        const name = new URL(route.request().url()).searchParams.get('site');
+        const file = join(sites, `${name}-${mode}.html`);
+        return name ? route.fulfill({contentType: 'text/html', body: readFileSync(file, 'utf8')}) : route.abort();
+      });
+      const open = name => page.goto(`https://app.test/?site=${name}`);
+      const button = name => page.getByRole('button', {name, exact: true});
+      const css = (name, key) => button(name).evaluate((el, key) => getComputedStyle(el)[key], key);
+      await open('bar-fixed');
+      page.setDefaultTimeout(5000);
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('normal');
+      for (const name of ['Cancel', 'Done', 'Boxed']) expect(await css(name, 'color')).toBe('rgb(160, 16, 96)');
+      const [symbol, word] = await button('Keep').evaluate(el => [...el.children].map(child => {
+        const {left, top, width, height} = child.getBoundingClientRect();
+        return {left, right: left + width, middle: top + height / 2};
+      }));
+      expect(word.left).toBeGreaterThanOrEqual(symbol.right);
+      expect(Math.abs(word.middle - symbol.middle)).toBeLessThan(2);
+      expect(await css('Leave', 'fontSize')).toBe(await css('Cancel', 'fontSize'));
+      expect(await css('Leave', 'color')).toBe(await css('Close', 'color'));
+      expect(parseFloat(await css('Close', 'fontSize'))).toBeGreaterThan(parseFloat(await css('Cancel', 'fontSize')));
+      await button('Cancel').click();
+      await page.waitForFunction(() => document.querySelector('button:disabled'));
+      for (const [name, opacity] of Object.entries({Send: '1', Fill: '1', Done: '0.45', Boxed: '0.45'})) {
+        expect([name, await css(name, 'opacity')]).toEqual([name, opacity]);
+      }
+      await open('bar-ink');
+      for (const name of ['Native', 'Filled', 'Pinned']) {
+        expect([name, await css(name, 'color')]).toEqual([name, 'rgb(11, 102, 214)']);
+      }
+    } finally { await browser.close(); }
+  }, 60000);
+}

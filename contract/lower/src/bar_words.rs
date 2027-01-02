@@ -111,16 +111,22 @@ impl Lowerer<'_> {
                 &Ty::String,
             )?;
         }
+        let close = matches!(&role.value, Expr::Str(s, _) if s == "close");
+        let symbol = web && close && words.is_some();
         if web {
-            attrs.push(Attr {
+            let mut mark = Attr {
                 name: format!("data-{}", crate::dataset::BAR_ACTION_KEY),
                 written: false,
                 ..role.clone()
-            });
+            };
+            if symbol {
+                mark.value = Expr::Str(crate::dataset::BAR_ACTION_SYMBOL.into(), role.span);
+            }
+            attrs.push(mark);
         }
         let mut children = children.to_vec();
         if let Some(words) = words.filter(|_| ordinary) {
-            let title = if web && matches!(&role.value, Expr::Str(s, _) if s == "close") {
+            let title = if symbol {
                 if !attrs.iter().any(|a| a.name == "aria-label") {
                     attrs.push(Attr {
                         name: "aria-label".into(),
