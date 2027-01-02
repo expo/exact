@@ -717,7 +717,7 @@ component App:
       text (archived ? "Archived" : "Active")
 ```
 
-The `padding` and `text-align` are for the web and Android, where an item with its own layout gets no look from Exact. Give the column one or two texts. `exact check ios` refuses a third text or a second image. On macOS, a page button then opens a popover instead of the native menu.
+On the web and Android, Exact leaves the styling of a custom menu item to you. Here, `padding` and `text-align` set the spacing and alignment. Give the column one or two texts. If you add a third text or a second image, `exact check ios` refuses the item. On macOS, the page button opens a popover instead of a native menu in that case.
 
 Divide items with `hr` or [titled sections](#title-and-group-an-ios-menu). For more choices, [open a submenu](#open-a-submenu).
 

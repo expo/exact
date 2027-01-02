@@ -210,7 +210,7 @@ The web import supports file uploads and returns a browser `Response`. It sends 
 
 #### Send the parts from Rust
 
-[`app.rs`](../docs/site/pages/rust.md) can answer `sendPart` in the same app. Keep `"modules": ["app-sources"]` in `app.json` and grant the page's own origin there, written in full:
+[`app.rs`](../docs/site/pages/rust.md) can answer `sendPart` in the same app. Remove `sendPart` from `app.ts` and keep `"modules": ["app-sources"]` in `app.json` and grant the page's own origin there, written in full:
 
 ```json app.json
 {
