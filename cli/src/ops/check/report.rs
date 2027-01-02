@@ -434,6 +434,16 @@ pub(super) fn check_report(
         {
             findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("app.id"));
         }
+        if host == "ios"
+            && matches!(request.verb, "check" | "build")
+            && !release
+            && !is_origin
+            && plan.app_id.is_empty()
+            && plan.root_settings_required()
+        {
+            let message = "Without an `app.id`, iOS cannot save or load `persist` values or a language chosen with `setLocale` between launches. Set a stable ID in app.json, for example `{ \"app\": { \"id\": \"org.example.units\", \"name\": \"Units\" } }`.";
+            findings.push(Diagnostic::new(ids::CHECK_WARNING, message).actual("app.id"));
+        }
         let blank = |m: &Value| {
             let icon = exact_apple_stamp::icons::catalog(app_dir, m, false);
             m["icons"].get(0).is_some() && icon.is_ok_and(|sets| sets.is_empty())
