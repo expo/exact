@@ -789,8 +789,9 @@ extension SessionView {
     guard let controller else { return }
     if applyChromeBarItems(controller, routeNode: route, chrome: chrome(route), in: s) {
       notifyNavigationObservers(controller, itemsOnly: true)
-      if let nav = controller.navigationController { fitBarPriorities(nav.navigationBar) }
     }
+    // A segment or title button can change width while the bar items stay the same.
+    if let nav = controller.navigationController { fitBarPriorities(nav.navigationBar) }
   }
   private func barImage(_ symbol: String, _ id: UInt32, _ scene: Snapshot) -> UIImage? {
     guard !symbol.isEmpty else { return nil }
@@ -1059,7 +1060,6 @@ extension SessionView {
       reveal = navigation[entry.outlet] === nav && nav.isNavigationBarHidden && row?.bar != 2
     }
     nav.pushViewController(destination, animated: true)
-    fitBarPriorities(nav.navigationBar)
     // A late reveal draws the incoming title over the departing page's own header.
     if reveal { nav.setNavigationBarHidden(false, animated: true) }
   }

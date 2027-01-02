@@ -115,14 +115,22 @@ private final class BarFit: UIView {
       restore()
     }
     owner = item
-    let traits = bar.traitCollection
+    // UIKit stops growing bar text at this size.
+    let limit = UIContentSizeCategory.extraExtraLarge
+    let size = min(bar.traitCollection.preferredContentSizeCategory, limit)
+    let traits = UITraitCollection(traitsFrom: [
+      bar.traitCollection, UITraitCollection(preferredContentSizeCategory: size),
+    ])
     let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
     func width(_ button: UIBarButtonItem) -> CGFloat {
+      if button is ProjectedBarSpace { return 12 }
       if let view = button.customView { return max(44, view.intrinsicContentSize.width) }
+      var title = button.title
+      // Before iOS 26, UIKit draws Cancel and Done as words without setting a title.
+      if #unavailable(iOS 26) { title = title ?? button.accessibilityLabel }
       let content =
         button.image?.size.width
-        ?? ((button.title ?? "") as NSString).size(
-          withAttributes: [.font: font]).width
+        ?? ((title ?? "") as NSString).size(withAttributes: [.font: font]).width
       return max(44, button.width, ceil(content) + 20)
     }
     if let title = item.titleView {
@@ -134,21 +142,26 @@ private final class BarFit: UIView {
       var attributes = bar.standardAppearance.titleTextAttributes.merging(
         bar.titleTextAttributes ?? [:]
       ) { _, value in value }
+      attributes.merge(item.standardAppearance?.titleTextAttributes ?? [:]) { _, value in value }
       let face = attributes[.font] as? UIFont
-      if let style = face?.fontDescriptor.object(forKey: .textStyle) as? UIFont.TextStyle {
+      // A system font of a fixed size stores another name under this key.
+      if let style = face?.fontDescriptor.object(forKey: .textStyle) as? UIFont.TextStyle,
+        style.rawValue.hasPrefix("UICTFontTextStyle")
+      {
         attributes[.font] = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits)
       } else if face == nil {
         attributes[.font] = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traits)
       }
-      attributes.merge(item.standardAppearance?.titleTextAttributes ?? [:]) { _, value in value }
       titleWidth = ceil(((item.title ?? "") as NSString).size(withAttributes: attributes).width)
     }
     back = 0
     if !item.hidesBackButton,
       item.leftItemsSupplementBackButton || item.leadingButtons?.isEmpty != false,
-      let stack = bar.items, let index = stack.firstIndex(of: item), index > 0
+      // During a push the bar still lacks the new item.
+      let pages = (bar.delegate as? UINavigationController)?.viewControllers,
+      let index = pages.firstIndex(where: { $0.navigationItem === item }), index > 0
     {
-      let previous = stack[index - 1]
+      let previous = pages[index - 1].navigationItem
       let label =
         previous.backBarButtonItem?.title ?? previous.backButtonTitle ?? previous.title ?? ""
       let text = previous.backButtonDisplayMode == .minimal ? "" : label
@@ -177,24 +190,31 @@ private final class BarFit: UIView {
       ? buttons.first {
         $0.priority == 2 && $0.item.isEnabled && $0.item.menu != nil && $0.item.primaryAction == nil
       }?.item : nil
-    var leading = back
-    var trailing = pinned + (more == nil ? 0 : 44)
-    for button in buttons {
-      if button.trailing { trailing += button.width } else { leading += button.width }
-    }
-    var overflow: [UIBarButtonItem] = []
-    let high = buttons.contains { $0.priority == 2 }
-    for rank: UInt32 in high ? [1, 0] : [1] {
-      for button in buttons.reversed() where button.priority == rank {
-        let action = button.item
-        guard (button.trailing ? trailing : leading) > room,
-          action.primaryAction != nil || action.menu != nil,
-          action.customView == nil
-        else { continue }
-        if overflow.isEmpty && menu == nil && more == nil { trailing += 44 }
-        overflow.append(action)
-        if button.trailing { trailing -= button.width } else { leading -= button.width }
+    let ranks: [UInt32] = buttons.contains { $0.priority == 2 } ? [1, 0] : [1]
+    func collapse(reserving more: CGFloat) -> [UIBarButtonItem] {
+      var leading = back
+      var trailing = pinned + more
+      for button in buttons {
+        if button.trailing { trailing += button.width } else { leading += button.width }
       }
+      var overflow: [UIBarButtonItem] = []
+      for rank in ranks {
+        for button in buttons.reversed() where button.priority == rank {
+          let action = button.item
+          guard (button.trailing ? trailing : leading) > room,
+            action.primaryAction != nil || action.menu != nil,
+            action.customView == nil
+          else { continue }
+          overflow.append(action)
+          if button.trailing { trailing -= button.width } else { leading -= button.width }
+        }
+      }
+      return overflow
+    }
+    var overflow = collapse(reserving: more == nil ? 0 : 44)
+    if more == nil && menu == nil && !overflow.isEmpty {
+      // A leading action can add More beside trailing actions that fit without it.
+      overflow = collapse(reserving: 44)
     }
     if more == nil && menu == nil && overflow.count == 1,
       let only = buttons.first(where: { $0.item === overflow[0] }),

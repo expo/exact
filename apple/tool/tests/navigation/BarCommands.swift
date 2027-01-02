@@ -158,10 +158,27 @@ extension ChromeBarItemsMain {
     check(!share.isHidden, "regular text crowded Share")
     nav.navigationBar.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
     resize(360)
+    check(!share.isHidden, "text that UIKit caps hid Share")
+    resize(330)
     check(share.isHidden, "larger text crowded the title")
     nav.navigationBar.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
-    resize(360)
+    resize(330)
     check(!share.isHidden, "smaller text failed to restore Share")
+    let scaled = UINavigationBarAppearance()
+    scaled.titleTextAttributes = [
+      .font: UIFont.preferredFont(
+        forTextStyle: .title3, compatibleWith: .init(preferredContentSizeCategory: .large))
+    ]
+    item.standardAppearance = scaled
+    resize(340)
+    fitBarPriorities(nav.navigationBar)
+    check(!share.isHidden, "the item's text style hid Share")
+    nav.navigationBar.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+    resize(340)
+    check(share.isHidden, "the item's text style kept its size")
+    nav.navigationBar.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+    item.standardAppearance = nil
+    resize(360)
     share.isEnabled = false
     item.title = "Recent documents"
     fitBarPriorities(nav.navigationBar)
@@ -229,7 +246,53 @@ extension ChromeBarItemsMain {
       fitBarPriorities(nav.navigationBar)
       check(!share.isHidden, "non-centered bar used centered title budget")
     }
+    checkPushedPriority(session, window)
     checkProjectedPriority(session, snap, bar)
+  }
+
+  static func checkPushedPriority(_ session: SessionView, _ window: UIWindow) {
+    let nav = UINavigationController(rootViewController: UIViewController())
+    window.rootViewController = nav
+    window.layoutIfNeeded()
+    let bar = nav.navigationBar
+    func low() -> UIBarButtonItem {
+      let button = UIBarButtonItem(
+        image: UIImage(systemName: "star"), primaryAction: UIAction { _ in })
+      applyBarPriority(button, 1 << 21)
+      return button
+    }
+    func title(leaving room: CGFloat) -> UIView {
+      let view = UIView()
+      view.translatesAutoresizingMaskIntoConstraints = false
+      let width = bar.layoutMarginsGuide.layoutFrame.width - 2 * (room + 8)
+      view.widthAnchor.constraint(equalToConstant: width).isActive = true
+      return view
+    }
+    let item = nav.topViewController!.navigationItem
+    item.titleView = title(leaving: 110)
+    item.leftBarButtonItems = [low(), low(), low()]
+    item.rightBarButtonItems = [low(), low()]
+    fitBarPriorities(bar)
+    check(
+      item.leftBarButtonItems?.map(\.isHidden) == [false, false, true]
+        && item.rightBarButtonItems?.map(\.isHidden) == [false, true],
+      "More crowded the trailing actions")
+    item.leftBarButtonItems = nil
+    item.titleView = title(leaving: 160)
+    func space() -> UIBarButtonItem {
+      ProjectedBarSpace(barButtonSystemItem: .fixedSpace, target: nil, action: nil)
+    }
+    item.rightBarButtonItems = [low(), space(), low(), space(), low()]
+    fitBarPriorities(bar)
+    check(
+      item.rightBarButtonItems?.contains(where: \.isHidden) == false, "group spaces hid an action")
+    let page = UIViewController()
+    page.navigationItem.titleView = title(leaving: 60)
+    page.navigationItem.leftItemsSupplementBackButton = true
+    page.navigationItem.leftBarButtonItem = low()
+    nav.pushViewController(page, animated: true)
+    session.preparePopChrome(nav, page, stack: nil)
+    check(page.navigationItem.leftBarButtonItem?.isHidden == true, "push ignored Back")
   }
 
   static func checkProjectedPriority(
@@ -262,6 +325,41 @@ extension ChromeBarItemsMain {
     snap.chromeItems[25]?.flags = 1
     session.applyNavigationChrome(changed: true, coverage: [21])
     check(!share.isHidden && bar.additionalOverflowItems == nil, "retired Share stayed hidden")
+    func refresh() {
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    }
+    func hidden() -> Bool { session.projectedBarItems[25]!.isHidden }
+    snap.chromeItems[25]?.flags = 1 | 1 << 21
+    refresh()
+    check(hidden(), "a button update crowded the title")
+    snap.chromeItems[22]?.flags = 3
+    check(
+      session.applyChromeBarItems(
+        nav.topViewController!, routeNode: 20, chrome: session.chrome(20), in: snap)
+        && !hidden() && bar.additionalOverflowItems == nil,
+      "a module saw the collapsed bar")
+    snap.chromeItems[22]?.flags = 1
+    nav.view.frame.size.width = 834
+    nav.view.layoutIfNeeded()
+    let kids = snap.kids[21]
+    snap.kids[21]?.append(60)
+    snap.kids[60] = [61]
+    snap.chromeItems[61] = ExactSceneChromeItem(
+      node: 61, route: 20, header: 21, ordinal: 0, flags: 1 << 17, results: 60)
+    func rename(_ title: String) {
+      let key = UInt64(SceneTable.chromeitem.rawValue) << 32 | 61
+      snap.store.texts[key] = "\(title.utf8.count):\(title)0:0:"
+      refresh()
+    }
+    rename("Deck")
+    check(!hidden(), "a short segment hid Share")
+    rename(String(repeating: "Documents ", count: 6))
+    check(hidden(), "a longer segment crowded Share")
+    snap.kids[21] = kids
+    snap.kids[60] = nil
+    snap.chromeItems[61] = nil
+    snap.chromeItems[25]?.flags = 1
+    refresh()
     print("CHROME_PRIORITY_FIT")
   }
 
