@@ -322,6 +322,29 @@ pub(super) fn forms() -> String {
     )
 }
 
+/// A read whose header holds a login that only the browser knows.
+pub(super) fn signed() -> String {
+    replace(
+        FIXTURE,
+        &[
+            ("stock(id: string)", "stock(id: string, login: string)"),
+            (
+                "api/stock/{id}\"\n",
+                "api/stock/{id}\"\n  header \"X-Login\" \"{login}\"\n",
+            ),
+            ("stock(route.params.id)", "stock(route.params.id, login)"),
+            (
+                "  action again",
+                "  state login = \"\" persist\n  action enter:\n    login = \"ann\"\n  action again",
+            ),
+            (
+                "        SaveButton()\n",
+                "        SaveButton()\n        button \"Sign in\" press=enter\n",
+            ),
+        ],
+    )
+}
+
 pub(super) fn drafts(source: &str, persist: &str) -> String {
     let state = format!(
         r#"  state draft = ""{persist}
