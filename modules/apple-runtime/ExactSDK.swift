@@ -288,15 +288,18 @@ extension ExactModuleContext {
     try await host.waitForScreen(call, module: self)
     let (presenter, release) = try host.reservePresenter(call)
     defer { release() }
+    let result: Result<Value, Error>
     do {
-      return try await host.run(call, module: self, key: "presentation") { reply in
-        try start(presenter, reply)
-      }
+      result = .success(
+        try await host.run(call, module: self, key: "presentation") { reply in
+          try start(presenter, reply)
+        })
     } catch {
-      // Some SDKs confirm dismissal asynchronously after their cancellation action.
-      await waitForDismissal()
-      throw error
+      result = .failure(error)
     }
+    // Both a reply and cancellation can precede the end of the system transition.
+    await waitForDismissal()
+    return try result.get()
   }
 }
 

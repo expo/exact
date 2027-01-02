@@ -75,6 +75,31 @@ final class ForegroundApp: NSApplication {
         args: .init(text: label?.stringValue ?? "Bonjour", element: label == nil ? nil : "sentence")
       )
     }
+    // A reply can arrive while the system is still dismissing the panel.
+    let call = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: 8,
+      origin: .userGesture, userActivation: true, foreground: true)
+    host.begin(call) { true }
+    host.bind(module.context, call, grants: [])
+    var waited = false
+    let shown: Bool = try await module.context.present(
+      call,
+      waitForDismissal: {
+        do {
+          _ = try await show(9, NSTextField(labelWithString: "Bonjour"))
+          fatalError("The window was released during dismissal")
+        } catch ModuleCallError.busy {
+          waited = true
+        } catch {
+          fatalError("Unexpected error during dismissal: \(error)")
+        }
+      },
+      start: { _, reply in
+        reply.send(true)
+        return {}
+      })
+    precondition(shown && waited, "A successful presentation skipped dismissal")
+    host.retire(8)
     let first = NSTextField(labelWithString: "Bonjour le monde")
     let second = NSTextField(labelWithString: "Buenos días")
     let stale = try await show(1, first)

@@ -44,7 +44,10 @@ extension ExactTranslationModule {
         view.backgroundColor = .clear
         view.isUserInteractionEnabled = false
         panel.remove = { [weak panel] in
-          panel?.closing = controller.presentedViewController
+          // SwiftUI can present from an ancestor of the hosting controller.
+          panel?.closing =
+            sequence(first: controller as UIViewController, next: { $0.parent })
+            .lazy.compactMap { $0.presentedViewController }.first
           controller.willMove(toParent: nil)
           view.removeFromSuperview()
           controller.removeFromParent()
@@ -94,8 +97,7 @@ extension ExactTranslationModule {
       // Removing the host starts a UIKit transition. The caller may already be cancelled.
       guard let closing else { return }
       await Task {
-        let limit = ContinuousClock.now + .seconds(3)
-        while closing.presentingViewController != nil, .now < limit {
+        while closing.presentingViewController != nil {
           try? await Task.sleep(for: .milliseconds(30))
         }
       }.value
