@@ -4,7 +4,7 @@ use super::inline::{harness, span};
 use crate::{
     document::Node,
     engine::{face_metrics, read_seeded_for, Reading, Seeds},
-    property::{Border, Extent, Property as P, Size},
+    property::{Border, Extent, Length, Property as P, Size},
 };
 use exact_layout::{ClearSide, Direction, Display, FloatSide, Position, WhiteSpace};
 use serde_json::{json, Value};
@@ -879,6 +879,60 @@ fn a_line_with_places_on_both_sides_of_its_floats_is_finished() {
     observe(&document("x@%(%)@", 13, 0, false)).unwrap();
 }
 
+/// The line ends at its last positioned box and has read no break.
+#[test]
+fn a_line_of_places_around_a_float_is_finished() {
+    observe(&document("%@{@@[]}%@", 16, 1, false)).unwrap();
+}
+
+/// The line starts with the removed space, which carries the opening edge.
+#[test]
+fn an_opening_edge_before_a_float_counts_once() {
+    let mut boxed = span("").with(P::PaddingLeft(Extent::Px(10)));
+    let space = span(" a").with(P::Display(Display::Contents));
+    boxed.children = vec![node('%').with(P::Width(Size::Px(20))), space];
+    let mut paragraph = document("aa", 36, 0, false);
+    paragraph.children = vec![boxed];
+    let reading = observe(&paragraph).unwrap();
+    assert_eq!(
+        reading["boxes"][2]["frame"],
+        json!([0, 16 * 64, 20 * 64, 16 * 64])
+    );
+}
+
+#[test]
+fn a_line_of_directional_marks_has_height() {
+    for (code, height) in [("\u{200e}", 16), ("a!\u{200f}", 32), ("@\u{200e}", 16)] {
+        let reading = observe(&document(code, 96, 0, false)).unwrap();
+        assert_eq!(
+            reading["boxes"][0]["frame"][3],
+            json!(height * 64),
+            "{code:?}"
+        );
+    }
+}
+
+#[test]
+fn a_collapsible_space_after_a_preserved_one_stays() {
+    for mode in [
+        WhiteSpace::Pre,
+        WhiteSpace::PreWrap,
+        WhiteSpace::BreakSpaces,
+    ] {
+        let mut paragraph = document("", 96, 0, false);
+        paragraph.children = vec![
+            span(" ").with(P::WhiteSpace(mode)),
+            span(" a").with(P::Display(Display::Contents)),
+        ];
+        let reading = observe(&paragraph).unwrap();
+        assert_eq!(
+            reading["boxes"][2]["lines"],
+            json!([[16 * 64, 0, 32 * 64, 16 * 64]]),
+            "{mode:?}"
+        );
+    }
+}
+
 /// Each row has the text and the floats of a paragraph 100 px wide, with the rectangles that
 /// Chromium gives them: x, y and width.
 #[test]
@@ -891,7 +945,14 @@ fn floats_on_either_side_of_their_text_stand_where_chromium_puts_them() {
             .with(P::Width(Size::Px(width)))
             .with(P::Height(Size::Px(height)))
     };
-    let cleared = float(Left, 20, 10).with(P::Clear(ClearSide::Left));
+    let cleared = || float(Left, 20, 10).with(P::Clear(ClearSide::Left));
+    let margins = |left, right, children| {
+        let mut node = span("")
+            .with(P::MarginLeft(Length::Px(left)))
+            .with(P::MarginRight(Length::Px(right)));
+        node.children = children;
+        node
+    };
     for (children, expected) in [
         (
             vec![
@@ -932,7 +993,7 @@ fn floats_on_either_side_of_their_text_stand_where_chromium_puts_them() {
             json!([[60, 0, 40], [0, 20, 32], [70, 20, 30], [32, 20, 32]]),
         ),
         (
-            vec![float(Left, 40, 20), text("aa"), cleared, text("a b")],
+            vec![float(Left, 40, 20), text("aa"), cleared(), text("a b")],
             json!([
                 [0, 0, 40],
                 [40, 0, 32],
@@ -960,6 +1021,24 @@ fn floats_on_either_side_of_their_text_stand_where_chromium_puts_them() {
         (
             vec![text("aa"), float(Left, 30, 0), text("aaaa")],
             json!([[0, 0, 32], [0, 0, 30], [32, 0, 64]]),
+        ),
+        (
+            vec![text("aa"), float(Left, 30, 0), cleared(), text("aa")],
+            json!([[20, 0, 32], [0, 0, 30], [0, 0, 20], [52, 0, 32]]),
+        ),
+        (
+            // The edges of the inline box add up to nothing.
+            vec![
+                margins(10, -10, vec![float(Left, 20, 10)]),
+                float(Left, 30, 10),
+                text("aa"),
+            ],
+            json!([[0, 0, 20], [20, 0, 30], [50, 0, 32]]),
+        ),
+        (
+            // A positioned box on a later line goes below the float with its word.
+            vec![float(Left, 79, 40), text("a "), node('@'), text("aaa")],
+            json!([[0, 0, 79], [79, 0, 16], [0, 40, 7], [0, 40, 48]]),
         ),
     ] {
         let mut node = document("", 100, 0, false);

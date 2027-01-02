@@ -114,7 +114,7 @@ impl Floats {
     }
     /// Whether a float here has nothing before it in the paragraph.
     pub fn leads(&self, source: usize) -> bool {
-        source == 0 && self.edges == Z
+        source == 0 && self.edges == Z && self.waiting.is_empty()
     }
     pub fn push(&mut self, node: NodeKey, source: usize) {
         self.waiting.push_back(Deferred {
@@ -266,7 +266,9 @@ impl Floats {
                     let edge = Some(f.origin().y + at.top);
                     ex.float_top > Some(at.top)
                         || (0..2).any(|i| clears[i] && ex.clear_bottom[i] > edge)
-                }) || (0..trial.count).any(|i| clears[side(&self.waiting[i])]);
+                }) || self.waiting.iter().take(trial.count).any(|it| {
+                    it.size.is_some_and(|(_, [_, height])| height > Z) && clears[side(it)]
+                });
                 let room = (trial.gap.1 - trial.gap.0).max(Z)
                     - trial.insets[0]
                     - trial.insets[1]
@@ -287,7 +289,9 @@ impl Floats {
             float.precedes_place && !line.forced && line.source.end == float.place.source
         };
         let place = end < p.flow.cells.len() && p.flow.cells[end - 1].is_place();
-        let until = at.breaks - usize::from(place && self.waiting.iter().any(ends_at));
+        let until = at
+            .breaks
+            .saturating_sub(usize::from(place && self.waiting.iter().any(ends_at)));
         let sooner = trial.until.is_none_or(|last| until < last) && until < at.breaks;
         let beside = !trial.placed && trial.count > 0;
         if beside || sooner {

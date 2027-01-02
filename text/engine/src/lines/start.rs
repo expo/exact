@@ -119,12 +119,14 @@ impl PreparedCore {
             || cell.is_undecorated_empty()
             || cell.is_bidi_control())
     }
-    /// Whether a line has no text but removed spaces. A tab and a soft hyphen are text without
-    /// a glyph.
+    /// Whether a line has no text but removed spaces. A tab, a soft hyphen and a directional
+    /// mark of the text are text without a glyph.
     pub fn is_blank(&self, line: &Line) -> bool {
-        !self
-            .cells(line)
-            .any(|i| !self.flow.cells[i].is_atomic() && self.is_content(i))
+        !self.cells(line).any(|i| {
+            let cell = self.flow.cells[i];
+            let mark = cell.is_bidi_control() && !self.flow.source(i).is_empty();
+            mark || !cell.is_atomic() && self.is_content(i)
+        })
     }
     /// Whether a line has only removed spaces, empty inlines and positioned boxes.
     pub fn is_bare(&self, line: &Line) -> bool {
@@ -157,9 +159,6 @@ impl Prepared {
         let p = self.as_ref();
         let start = p.flow.index(line);
         let (end, content) = self.float_after_content(line, float.source);
-        // Edges with no cell before the float yet, like an opening one just before it.
-        let counted = p.edge_prefix().get(end).copied().unwrap_or(0.);
-        let edges = float.edges.to_f64() - counted;
         let before = p.edge_prefix().get(start).copied().unwrap_or(0.);
         if !content && float.edges.to_f64() == before {
             return None;
@@ -171,6 +170,9 @@ impl Prepared {
         };
         let mut measure = Measure::new(p, start, inset.to_f64() + indent.to_f64());
         let end = end.max(measure.start);
+        // Edges with no cell before the float yet, like an opening one just before it.
+        let counted = p.edge_prefix().get(end).copied().unwrap_or(0.);
+        let edges = float.edges.to_f64() - counted;
         measure
             .advance_tabs(p, end, &mut Budget::new(u32::MAX))
             .expect("the tab count fits the paragraph index range");

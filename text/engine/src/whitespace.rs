@@ -277,9 +277,10 @@ pub(crate) async fn collapsed(
                 }
                 c.ch = ' ';
                 c.kind = &ItemKind::Text;
-                // No line can show a space that leads it. What precedes it takes its order from
-                // the text that follows.
-                led |= leading && flow.cells.last().is_none_or(|c| !c.is_place());
+                // No line can show a space that leads it, unless a preserved space does. What
+                // precedes it takes its order from the text that follows.
+                let after_kept = last_prev == Some(' ') && adjacent_space.is_none();
+                led |= leading && !after_kept && flow.cells.last().is_none_or(|c| !c.is_place());
                 emit &= !led;
                 // A collapsible space after a collapsible space is removed
                 // even across an empty inline's paint position, a bidi
