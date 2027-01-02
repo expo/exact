@@ -597,7 +597,7 @@ fn project_each(
                             let facts = (
                                 region_tx::constant_derives(&projection_plan, &runner),
                                 tx_opt::has_reactive_each(&projection_plan),
-                                tx_opt::has_cold_interactive_handlers(&projection_plan),
+                                tx_opt::cold_interactive_handler(&projection_plan).is_some(),
                             );
                             split_facts.insert(arms.clone(), facts.clone());
                             facts

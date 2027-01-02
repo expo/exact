@@ -1235,6 +1235,16 @@ impl RequestPlan {
         engine: &CoreEngine,
         unanswered: &BTreeSet<String>,
     ) -> Result<Option<DevStyleSnapshot>, String> {
+        self.project_with_failure(engine, unanswered, |_| {})
+    }
+
+    /// Report the first unhandled resource in declaration order when there is no document.
+    pub fn project_with_failure(
+        &self,
+        engine: &CoreEngine,
+        unanswered: &BTreeSet<String>,
+        unhandled_resource: impl FnOnce(&str),
+    ) -> Result<Option<DevStyleSnapshot>, String> {
         if !std::ptr::eq(self.graph.plan(), engine.plan()) {
             return Err("Project the engine opened for this request plan".into());
         }
@@ -1253,7 +1263,9 @@ impl RequestPlan {
                     unhandled.remove(&resource);
                 }
             }
-            if !unhandled.is_empty() {
+            if let Some(&index) = unhandled.first() {
+                let plan = engine.plan();
+                unhandled_resource(plan.str(plan.resources[index].name));
                 return Ok(None);
             }
         }

@@ -185,7 +185,15 @@ fn a_read_of_the_host_counts_against_every_limit() {
         ),
         (Limits { waves: 0, ..LIMITS }, 502),
     ] {
-        assert_eq!(ask(&server, limits, answer).status, status);
+        let page = ask(&server, limits, answer);
+        assert_eq!(page.status, status);
+        if status == 502 {
+            let line = page.log.unwrap();
+            assert!(
+                line.contains("resource item") && line.contains("app.contract:"),
+                "{line}"
+            );
+        }
     }
     let long = ask(&server, LIMITS, |_| {
         Ok(json!({"title": "x".repeat(600_000)}))
@@ -635,7 +643,7 @@ fn documents_and_fragments_both_check_source_arguments() {
 fn preparation_refusal_keeps_the_reason_in_the_server_log() {
     let answer = |log: &mut dyn io::Write| {
         let mut page = Answer::refused("private/file");
-        Places::default().explain(&mut page, "/details/:id", true);
+        Places::default().explain(&mut page, "/details/:id", true, None, 0);
         let page = page.logged(log);
         assert_eq!(page.status, 500);
         assert!(page.html.contains("This route cannot be served"));

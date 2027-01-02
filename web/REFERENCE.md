@@ -1052,7 +1052,19 @@ app if it is known, and the code of the [refusal](#refusals):
 Cannot serve /products/:id: shop/app.contract:31:14: web.static-required
 ```
 
-If the route was refused at preparation, the reason follows the code. Otherwise only `answer.refusal`
+When there is no declaration to point to, the line names the component if known.
+An unhandled read failure or an exceeded work or byte limit returns 502. A render that
+runs out of time returns 504. Both send a short page in the app's selected language
+when a translation is available, with English as the fallback. The log identifies the
+resource when a read caused the error. For example, if the shop page reads stock
+without checking `failed(shelf)`, a failed GET can produce this line.
+
+```text
+Cannot serve /products/:id: 502 in 34 ms: resource shelf: shop/app.contract:22:3: The view did not handle a failed resource
+```
+
+The line omits parameter values, query strings, headers and replies.
+For a 500 refused at preparation, the reason follows the code. For other 500s only `answer.refusal`
 has the reason, because it can quote the parameter or the reply. Keep `answer.refusal` out of the
 response, and log it only where such values may be stored. To serve the published pages of the routes
 refused at preparation instead, identify them at startup:
@@ -1123,10 +1135,13 @@ exact --static-web build web/tests/request-public --out dist --request-server --
 Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
 any function you leave out. You can omit the flag even when the browser handles every read.
 
-Each build creates its own private file beside
-`dist`, even when two builds produce identical bytes. Copy `dist` and the file at
-`result.request_server.path` from the same build to the host. Serve only `dist`. Keep the file
-private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to
+Copy `dist` and both private files from the same build. Serve only `dist`.
+Keep `result.request_server.path` and `result.request_server.places` together outside
+the public directory. If you rename the first file to `server.json`, rename the second
+to `server.places`. The server reads the second file only to locate a refusal. If the
+file is missing or its digest differs, the line says `source locations unavailable`.
+
+Set `REQUEST_SHA256` in trusted deployment configuration to
 `result.request_server.sha256` from the build. Taking the digest from the deployed file would let
 someone who replaces it change the list of public sources too.
 

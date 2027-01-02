@@ -143,7 +143,8 @@ fn a_page_that_handles_no_failure_leaves_its_reason_in_the_log() {
     let page = render(&prepared(&source, None, &[]), |_| {
         Err(io::Error::other("no route to 192.0.2.7"))
     });
-    assert_eq!((page.status, page.html.as_str()), (502, ""));
+    assert_eq!(page.status, 502);
+    assert!(page.html.contains("This route cannot be served"));
     assert_eq!(page.failures, ["shelf: no route to 192.0.2.7"]);
 }
 
@@ -363,4 +364,68 @@ fn a_page_refused_while_it_settles_shows_and_logs_nothing_of_the_request() {
             }
         }
     }
+}
+
+#[test]
+fn gateway_errors_identify_the_read_without_disclosing_the_request_or_reply() {
+    let source = edit(FIXTURE, &[(r#"failed(shelf) ? "Ask in the shop" : "#, "")]);
+    let source = source.replace("stock(route.params.id)", "stock(item.name)");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let manifest = MANIFEST.replacen('{', r#"{"lang":"fr-CA","#, 1);
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    let server = prepare(dir.path()).unwrap();
+    for status in [502, 504] {
+        let start = Instant::now();
+        let now = std::sync::Mutex::new(start);
+        let fetch = |get: Get<'_>| {
+            if get.resource == "item" {
+                return response(200, r#"{"name":"reply-secret","price":40}"#);
+            }
+            if status == 504 {
+                *now.lock().unwrap() = start + LIMITS.render_timeout;
+            }
+            response(503, "reply-secret")
+        };
+        let page = server
+            .respond(
+                "/products/param-secret?token=query-secret",
+                LIMITS,
+                fetch,
+                None,
+                || *now.lock().unwrap(),
+                true,
+            )
+            .unwrap();
+        assert_eq!(page.status, status);
+        assert!(page.html.contains("Page indisponible"), "{page:?}");
+        let mut log = Vec::new();
+        let page = page.logged(&mut log);
+        let log = String::from_utf8(log).unwrap();
+        assert_eq!(log.lines().count(), 1);
+        for part in [
+            "/products/:id",
+            &status.to_string(),
+            "shelf",
+            "app.contract:22:",
+            if status == 504 { "30000 ms" } else { "0 ms" },
+        ] {
+            assert!(log.contains(part), "{part}: {log}");
+        }
+        for text in [&page.html, &log] {
+            assert!(!text.contains("secret"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_scriptless_refusal_names_the_component_with_the_handler() {
+    let server = prepared(FIXTURE, None, &[]);
+    let page =
+        render_compiled(&server, "/products/7", LIMITS, |_| -> Response { panic!() }).unwrap();
+    let log = page.log.unwrap();
+    assert!(
+        log.contains("SaveButton") && log.contains("/products/:id"),
+        "{log}"
+    );
 }
