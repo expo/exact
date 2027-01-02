@@ -3,6 +3,9 @@ import UIKit
 @MainActor func readsOpeningDisplay(_ view: SessionView) -> Bool { view.tag == 0 }
 func pumpAppTransport(_ view: SessionView) {}
 func pumpIbexCarrier(_ view: SessionView) -> Bool { false }
+func attachNativeDestination(
+  _: SessionView, _: UnsafeMutableRawPointer, opening: Bool = false
+) {}
 
 @MainActor func openAppSession(
   _ view: SessionView, _ session: UnsafeMutableRawPointer, _ location: String, launching: Bool

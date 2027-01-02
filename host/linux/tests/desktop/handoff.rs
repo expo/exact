@@ -77,6 +77,26 @@ fn seeded_live_gtk_only_admits_declared_state_and_owned_commands() {
     .is_err());
 }
 
+/// An update brings the files of its pictures, and nothing that the page would load later.
+#[test]
+fn seeded_live_gtk_admits_the_pictures_of_the_package_alone() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    let logo = r#"<svg viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
+    std::fs::write(root.path().join("assets/logo.svg"), logo).unwrap();
+    let with = |source: &str| {
+        let picture = format!("      image \"{source}\" width=8 height=8\n      button \"Check\"");
+        package_in(
+            root.path(),
+            &SOURCE.replace("      button \"Check\"", &picture),
+            SLOTS,
+        )
+    };
+    with("assets/logo.svg").unwrap();
+    with("symbol:star").unwrap();
+    assert!(with("https://photos.example/logo.png").is_err());
+}
+
 pub(in crate::desktop) fn publish(
     f: &Fixture,
     app: &Installation,

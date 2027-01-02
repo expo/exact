@@ -788,14 +788,22 @@ fn native_archive_args(app: &exact_plan::Plan, hints: bool) -> Vec<String> {
 
 #[test]
 fn only_a_pinch_handler_links_its_reports() {
-    for handler in ["", "pinch=zoom", "pinchrelease=zoom"] {
+    for handler in [
+        "",
+        "pinch=zoom",
+        "pinchrelease=zoom",
+        "panupdate=move",
+        "pinch=zoom panupdate=move",
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state size = 1
   action zoom(scale: number, x: number, y: number):
     size = scale
+  action move(dx: number, dy: number, clause: number, cancelled: bool):
+    size = dy
   view:
-    column gesture="pinch" {handler}:
+    column gesture="pan(y); pinch" {handler}:
       text `${{size}}`
 "#
         ))
@@ -803,8 +811,13 @@ fn only_a_pinch_handler_links_its_reports() {
         let args = native_archive_args(&plan, false);
         assert_eq!(
             args.iter().any(|arg| arg.contains("exact_pinch")),
-            !handler.is_empty(),
-            "{args:?}"
+            handler.contains("pinch"),
+            "{handler}"
+        );
+        assert_eq!(
+            args.iter().any(|arg| arg.contains("exact_pan_updates")),
+            handler.contains("panupdate"),
+            "{handler}"
         );
     }
 }

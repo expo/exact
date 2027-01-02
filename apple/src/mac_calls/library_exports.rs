@@ -124,7 +124,7 @@ pub unsafe extern "C" fn exact_app_libraries_install(
             return false;
         }
     }
-    #[cfg(exact_app_direct)]
+    #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
     let direct_libs = {
         let bytecode = std::mem::take(&mut worker.bytecode);
         if bytecode.is_empty() {
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn exact_app_libraries_install(
         }
     }
     worker.libraries = staged;
-    #[cfg(exact_app_direct)]
+    #[cfg(all(exact_app_direct, feature = "ibex-carrier"))]
     if let Some(libs) = direct_libs {
         if worker
             .requests

@@ -1215,6 +1215,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let tabs = tab_contexts(plan);
     let source = select_template(&source, "tab-contexts", tabs);
+    // A tab keeps the focus when it opens its page. A `reset` to another tab leaves no control that
+    // had the focus, so its page takes it.
     let source = select_template(&source, "reset", crate::app_data::client::resets(plan));
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);

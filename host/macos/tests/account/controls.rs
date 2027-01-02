@@ -315,7 +315,7 @@ fn account_list_clicks_open_links_and_select_rows() {
 }
 
 #[test]
-fn an_account_actor_accepts_separate_compiled_sources_and_refuses_direct_calls() {
+fn an_account_actor_accepts_compiled_sources_and_direct_calls() {
     let app = account_app("controls");
     let dir = app.path();
     let manifest = dir.join("app.json");
@@ -348,12 +348,7 @@ fn an_account_actor_accepts_separate_compiled_sources_and_refuses_direct_calls()
             &script,
             format!("import {{ {binding} }} from '{module}';\nexport function score(): number {{ return {expression} }}"),
         ).unwrap();
-        let error = check().unwrap_err();
-        let reason = &error[0].message;
-        assert!(
-            reason.contains(module) && reason.contains("Contract"),
-            "{reason}"
-        );
+        check().unwrap();
     }
 }
 

@@ -107,6 +107,21 @@ struct Realm {
     http: Option<Arc<std::sync::Mutex<http::Exchanges>>>,
     /// Refuses what leaves the actor with a secret that this instance read or wrote.
     secrets: Option<Arc<dyn Watch>>,
+    /// The size of the heap from which a turn that ends collects it.
+    collect_at: usize,
+}
+
+impl Realm {
+    /// No heap under this size is worth a collection. New objects alone can fill half of it.
+    const SMALL_HEAP: usize = 8 << 20;
+
+    /// Collects what the turns left once the heap has doubled since the last collection. By
+    /// itself the VM collects its old objects only where it reaches the memory limit.
+    fn collect_grown(&mut self, vm: &mut Vm) {
+        if vm.heap.charged_bytes() >= self.collect_at && vm.collect_major().is_ok() {
+            self.collect_at = (2 * vm.heap.charged_bytes()).max(Self::SMALL_HEAP);
+        }
+    }
 }
 
 pub struct IbexActorRuntime {
@@ -332,6 +347,7 @@ impl IbexActorRuntime {
             pending: Vec::new(),
             http,
             secrets,
+            collect_at: Realm::SMALL_HEAP,
         });
         Ok(())
     }
@@ -655,6 +671,7 @@ impl IbexActorRuntime {
                 turn.remove(root);
             }
             turn.park();
+            realm.collect_grown(engine.pooled_vm.as_mut().unwrap());
             Ok(())
         });
     }
@@ -726,6 +743,7 @@ impl IbexActorRuntime {
                 turn.vm.pop_roots(exports + 1);
                 if !bytes.as_ref().is_err_and(|fault| fault.retires_vm()) {
                     turn.park();
+                    realm.collect_grown(engine.pooled_vm.as_mut().unwrap());
                 }
                 Ok((instance.clone(), engine.outcome(bytes?, &engine.host_state)))
             });
@@ -1016,4 +1034,33 @@ fn an_actor_copies_the_rows_it_answered_before() {
     };
     assert_eq!(["quotes"; 3].map(&mut copied), [0, 0, 3]);
     assert_eq!(["rise", "quotes"].map(&mut copied), [0, 2]);
+}
+
+#[test]
+fn an_actor_collects_what_its_turns_leave() {
+    let mut plan = exact_plan::builder::PlanBuilder::new(0, 0);
+    let number = plan.primitive(exact_plan::TypeKind::Number);
+    plan.source("fill", &[], number);
+    let source = r#"
+        let held;
+        export function fill() {
+            held = new Array(30000).fill(1);
+            return held.length;
+        }
+        export function __exactLocalPump() { return false; }
+    "#;
+    let code = exact_js_ibex_compile::compile_module("app.ts", source).unwrap();
+    let config = EngineConfig::default();
+    let app = IbexAppCarrier::from_plan(plan.finish().unwrap(), code.bytes, config.clone());
+    let app = app.unwrap();
+    let mut actor = IbexActorRuntime::new(config, 1, ExecutionMode::StatefulActor, []).unwrap();
+    let args = PlanValue::list(vec![]).to_bytes();
+    for _ in 0..2_000 {
+        let instance = actor.instance();
+        (actor.start_local_call(&instance, &app, "fill", &args)).unwrap();
+        assert_eq!(actor.take_replies().len(), 1);
+        let vm = actor.engine.as_ref().unwrap().pooled_vm.as_ref().unwrap();
+        let held = vm.heap.charged_bytes();
+        assert!(held < 2 * Realm::SMALL_HEAP, "the actor holds {held} bytes");
+    }
 }
