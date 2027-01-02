@@ -84,16 +84,21 @@ pub fn run_product<const MOTION: bool>(commands: bool) -> Result<(), String> {
 }
 
 #[cfg(feature = "script")]
-pub fn run_script_product<S: crate::worker::Requests + Default>() -> Result<(), String> {
-    let provider = match S::HTTP {
-        true => api::Provider::OriginScriptHttp,
-        false => api::Provider::OriginScript,
+pub fn run_script_product<const MOTION: bool, S: crate::worker::Requests + Default>(
+) -> Result<(), String> {
+    let window = match S::HTTP {
+        true => api::MotionWindow::OriginScriptHttp,
+        false => api::MotionWindow::OriginScript,
     };
-    let read = |bytes: &[u8]| match S::HTTP {
-        true => admitted(api::origin::decode_sending(bytes)?, provider),
-        false => decode(bytes, provider),
+    let provider = window.presenter(MOTION);
+    let read = |bytes: &[u8]| {
+        let opened = match S::HTTP {
+            true => api::origin::decode_sending::<MOTION>(bytes)?,
+            false => api::origin::decode_script::<MOTION>(bytes)?,
+        };
+        admitted(opened, provider)
     };
-    run_presenter::<false>(provider, true, read, script::connect::<S>)
+    run_presenter::<MOTION>(provider, true, read, script::connect::<S>)
 }
 
 pub(super) fn run_presenter<const MOTION: bool>(
@@ -125,9 +130,31 @@ pub(super) fn run_presenter<const MOTION: bool>(
     let Some(entry) = entry.first(plan.plan(), dev)? else {
         return Ok(());
     };
-    let catalogue = vector::decode(&app)?;
     #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
     let calls = connect(&mut app);
+    present::<MOTION>(
+        app,
+        plan,
+        entry,
+        dev,
+        commands,
+        #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
+        calls,
+    )
+}
+
+/// The windows of an opened app.
+pub(super) fn present<const MOTION: bool>(
+    app: api::App,
+    plan: exact_plan::collection::CollectionPlan,
+    entry: LaunchUrl,
+    dev: bool,
+    commands: bool,
+    #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))] calls: Option<
+        script::Connections,
+    >,
+) -> Result<(), String> {
+    let catalogue = vector::decode(&app)?;
     #[cfg(feature = "collection-windows")]
     if api::opens_windows(plan.plan()) {
         return several::run::<MOTION>(
@@ -143,7 +170,7 @@ pub(super) fn run_presenter<const MOTION: bool>(
     }
     let mut options = Options::collection(&app.id, commands, plan.plan(), dev);
     #[cfg(feature = "wayland-desktop")]
-    if !commands && provider == api::Provider::Origin && direct::forced() {
+    if !commands && app.provider(plan.plan()) == api::Provider::Origin && direct::forced() {
         options.prepare_direct(plan.plan(), &app.id);
     }
     options.entry = entry;
@@ -176,8 +203,6 @@ type Opened = (api::App, exact_plan::collection::CollectionPlan);
 
 pub(super) fn decode(bytes: &[u8], provider: api::Provider) -> Result<Opened, String> {
     let opened = match provider {
-        #[cfg(feature = "script")]
-        api::Provider::OriginScript => api::origin::decode_script(bytes)?,
         api::Provider::MotionWindow(_) => api::origin::decode_moving(bytes)?,
         _ => api::origin::decode(bytes)?,
     };

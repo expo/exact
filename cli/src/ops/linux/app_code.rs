@@ -199,7 +199,7 @@ pub(super) fn app_code_host(
                     if app_http {
                         f.push("app-http");
                     }
-                    if provider == api::Provider::OriginScriptActor {
+                    if provider.still() == api::Provider::OriginScriptActor {
                         f.push("script-actor");
                     }
                 }
@@ -217,7 +217,8 @@ pub(super) fn app_code_host(
                     &bound.payload,
                     Some(api::Payload::Account(a)) if a.module.is_some()
                 );
-                let commands = has_script || provider == api::Provider::AccountCommands;
+                let motion = matches!(provider, api::Provider::MotionWindow(_));
+                let commands = has_script || motion || provider == api::Provider::AccountCommands;
                 let mut f = vec!["account"];
                 if commands {
                     f.push("commands");
@@ -229,7 +230,7 @@ pub(super) fn app_code_host(
                 push_window_parts(&mut f);
                 (
                     f,
-                    format!("exact_linux::desktop::account::run_app_code::<{http}>({commands})"),
+                    format!("exact_linux::desktop::account::run_app_code::<{motion}, {http}>({commands})"),
                 )
             }
             api::Provider::Queries | api::Provider::TimedQueries => {

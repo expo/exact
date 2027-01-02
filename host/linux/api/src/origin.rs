@@ -302,20 +302,20 @@ pub fn describe_script(
 }
 
 #[cfg(feature = "script")]
-pub fn decode_script(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
-    decode_checked(bytes, false, script::verify)
+pub fn decode_script<const MOTION: bool>(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
+    decode_checked::<MOTION>(bytes, false, script::verify)
 }
 
 /// As [`decode_script`], in the presenter with a client.
 #[cfg(feature = "script")]
-pub fn decode_sending(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
-    decode_checked(bytes, false, script::IbexAppCarrier::verify_sending)
+pub fn decode_sending<const MOTION: bool>(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
+    decode_checked::<MOTION>(bytes, false, script::IbexAppCarrier::verify_sending)
 }
 
 /// As [`decode_script`], in the presenter that keeps the client of `dataActor`.
 #[cfg(feature = "data-actor")]
-pub fn decode_actor(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
-    decode_checked(
+pub fn decode_actor<const MOTION: bool>(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
+    decode_checked::<MOTION>(
         bytes,
         true,
         script::IbexAppCarrier::verify_sending_and_keeping,
@@ -323,7 +323,7 @@ pub fn decode_actor(bytes: &[u8]) -> Result<(App, CollectionPlan), String> {
 }
 
 #[cfg(feature = "script")]
-fn decode_checked(
+fn decode_checked<const MOTION: bool>(
     bytes: &[u8],
     actor: bool,
     check: Check,
@@ -336,7 +336,7 @@ fn decode_checked(
     let envelope = script_plan(bytes, module, check)?;
     header.app.payload = Some(Payload::DeviceScript(bytes.to_vec(), module.to_vec()));
     Ok((
-        validate_header::<false, false>(header, envelope.plan())?,
+        validate_header::<MOTION, false>(header, envelope.plan())?,
         envelope,
     ))
 }
@@ -376,17 +376,17 @@ pub fn decode_app_code<const MOTION: bool>(
         return Err("Missing compiled app code metadata for Linux collection".into());
     };
     #[cfg(feature = "script")]
-    let scripted = header
-        .protocol
-        .starts_with(&Provider::OriginScript.protocol())
-        || header
-            .protocol
-            .starts_with(&Provider::OriginScriptHttp.protocol());
-    #[cfg(feature = "data-actor")]
-    let scripted = scripted
-        || header
-            .protocol
-            .starts_with(&Provider::OriginScriptActor.protocol());
+    let scripted = [
+        MotionWindow::OriginScript,
+        MotionWindow::OriginScriptHttp,
+        #[cfg(feature = "data-actor")]
+        MotionWindow::OriginScriptActor,
+    ]
+    .iter()
+    .any(|window| {
+        let protocol = window.presenter(MOTION).protocol();
+        header.protocol.starts_with(&protocol)
+    });
     #[cfg(not(feature = "script"))]
     let scripted = false;
     let envelope = if scripted {

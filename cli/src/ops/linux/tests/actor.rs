@@ -173,8 +173,10 @@ fn the_client_keeps_its_window_beside_a_collection() {
             let provider = app.provider(&plan);
             assert_eq!(provider, api::Provider::OriginScriptActor);
             let package = api::encode(&app, &plan).unwrap();
-            api::origin::decode_actor(&package).unwrap();
-            api::origin::decode_sending(&package).map(drop).unwrap_err();
+            api::origin::decode_actor::<false>(&package).unwrap();
+            api::origin::decode_sending::<false>(&package)
+                .map(drop)
+                .unwrap_err();
             let depends = super::super::debian_dependencies(&app, &plan, false);
             for needed in ["libsecret-1-0", "ca-certificates"] {
                 assert!(depends.contains(needed), "{depends}");
