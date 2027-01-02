@@ -354,8 +354,12 @@ pub fn measure_leaf_cached(
         let style = tree.style(node);
         if style.leaf_sizing.is_replaced() {
             // A memo keeps no answer with a ratio. At a given size only the baseline is unknown.
-            let answer = src.measure(known).ok().filter(|m| m.valid(known))?;
-            return Some((width, width, height, answer.baseline));
+            let baseline = if src.is_picture() {
+                None
+            } else {
+                src.measure(known).ok().filter(|m| m.valid(known))?.baseline
+            };
+            return Some((width, width, height, baseline));
         }
         if is_unread(tree, node, style) {
             return Some((width, width, height, Some(Baselines::UNREAD)));
