@@ -220,8 +220,15 @@ component App:
     let candidate = check_signed_update(app, &status, &full);
     let subset =
         native_views::local::inspect(app, &status, exact_module_schema::Target::Ios).unwrap();
-    let panel =
-        native_views::local::inspect(app, &panel, exact_module_schema::Target::Ios).unwrap();
+    let inspect_panel =
+        || native_views::local::inspect(app, &panel, exact_module_schema::Target::Ios);
+    assert!(inspect_panel().is_err());
+    let manifest = app.join("app.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    json["host"]["ios"]["minimumOS"] = "17.4".into();
+    fs::write(manifest, json.to_string()).unwrap();
+    let panel = inspect_panel().unwrap();
     assert_eq!(panel.surface.entries.len(), 1);
     assert!(candidate.check(&panel).unwrap_err().contains(PACKAGE_ID));
     assert!(panel.check(&subset).unwrap_err().contains(PACKAGE_ID));

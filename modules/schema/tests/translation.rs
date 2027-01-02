@@ -10,7 +10,7 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
     let declaration =
         std::fs::read(root.join("modules/registry/declarations/translation.json")).unwrap();
     let digest = sha256_hex(&declaration);
-    for target in [Target::Ios, Target::Macos] {
+    for target in [Target::Macos, Target::Ios] {
         for (name, slice) in [
             ("translationStatus", "status"),
             ("translate", "translate"),
@@ -18,7 +18,7 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
             ("presentTranslation", "present"),
         ] {
             let app = tempfile::tempdir().unwrap();
-            let load = |request: &str, toolchain: &Path| {
+            let build = |request: &str, toolchain: &Path, mixed: bool| {
                 let mut builder = PlanBuilder::new(0, 0);
                 builder.module(
                     SourcesId(0),
@@ -30,6 +30,18 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
                     "",
                     "",
                 );
+                if mixed {
+                    builder.module(
+                        SourcesId(1),
+                        ("translation", id),
+                        "translate",
+                        true,
+                        false,
+                        &format!("schema:translate:{digest}"),
+                        "",
+                        "",
+                    );
+                }
                 local::apple_provider(
                     app.path(),
                     target,
@@ -53,7 +65,50 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
                     ),
                 )
             };
+            let load = |request: &str, path: &Path| build(request, path, false);
             let request = format!("schema:{slice}:{digest}");
+            let expected = match (slice, target) {
+                ("present", Target::Ios) => "17.4",
+                ("present", Target::Macos) => "14.4",
+                _ => "26.0",
+            };
+            if slice == "present" {
+                let mixed = build(&request, &root, true).unwrap();
+                assert_eq!(mixed.schema.operations.len(), 2);
+                assert_eq!(
+                    mixed
+                        .schema
+                        .default_provider(target)
+                        .unwrap()
+                        .targets
+                        .iter()
+                        .find(|t| t.target == target)
+                        .unwrap()
+                        .min_os
+                        .as_deref(),
+                    Some("26.0")
+                );
+                let manifest = app.path().join("app.json");
+                let set_minimum = |os| {
+                    let json = serde_json::json!({"host": {(target.as_str()): {"minimumOS": os}}});
+                    std::fs::write(&manifest, json.to_string()).unwrap();
+                };
+                let refuse = || {
+                    let failure = load(&request, &root).err().expect("minimum OS refusal");
+                    assert!(failure.message.contains(expected));
+                    assert!(failure
+                        .message
+                        .contains(&format!("host.{}.minimumOS", target.as_str())));
+                };
+                refuse();
+                set_minimum(if target == Target::Ios {
+                    "17.3"
+                } else {
+                    "14.3"
+                });
+                refuse();
+                set_minimum(expected);
+            }
             let missing = load(&request, &root.join("missing")).err().unwrap();
             assert!(
                 missing.message.contains("@exact/translation")
@@ -81,11 +136,6 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
                 op.requires_foreground,
                 matches!(slice, "prepare" | "present")
             );
-            let expected = match (slice, target) {
-                ("present", Target::Ios) => "17.4",
-                ("present", Target::Macos) => "14.4",
-                _ => "26.0",
-            };
             let support = pkg
                 .schema
                 .default_provider(target)
@@ -107,25 +157,6 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
                 pkg.sources.iter().any(|p| p.ends_with("Prepare.swift")),
                 slice == "prepare"
             );
-            if slice == "present" {
-                let manifest = app.path().join("app.json");
-                let set_minimum = |os| {
-                    let json = serde_json::json!({"host": {(target.as_str()): {"minimumOS": os}}});
-                    std::fs::write(&manifest, json.to_string()).unwrap();
-                };
-                set_minimum(expected);
-                load(&request, &root).unwrap();
-                set_minimum(if target == Target::Ios {
-                    "17.3"
-                } else {
-                    "14.3"
-                });
-                let refusal = load(&request, &root).err().unwrap();
-                assert!(refusal.message.contains(expected));
-                assert!(refusal
-                    .message
-                    .contains(&format!("host.{}.minimumOS", target.as_str())));
-            }
             assert!(load(&format!("schema:{slice}:stale"), &root).is_err());
             assert!(load(&format!("schema:other:{digest}"), &root).is_err());
         }

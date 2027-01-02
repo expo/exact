@@ -6,6 +6,11 @@ import enum ExactModules.ModuleCallError
 
 @MainActor final class SessionView: NSView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
+  struct Snapshot {
+    struct Node { let generation: UInt32 }
+    func node(_ id: UInt32) -> Node? { nil }
+  }
+  var snapshot: Snapshot?
   var streamChecks = 0
   var replies: [(UInt64, Bool, Data)] = []
   var refusesSamples = false, timerRan = false, refused = 0, taken = 0
@@ -13,6 +18,10 @@ import enum ExactModules.ModuleCallError
     precondition(refusesSamples, "reply after retirement")
     taken += 1
   }
+}
+
+@MainActor func mountedMacView(_ host: SessionView, _ id: UInt32) -> NSView? {
+  preconditionFailure("A native request asked for a presentation anchor")
 }
 
 @MainActor func macDefine(_ host: SessionView, _ term: String, _ node: UInt32, _ mount: UInt32)
@@ -101,6 +110,10 @@ func exact_app_modules_issuer(
 }
 
 @MainActor func verifyRequestRetirement() async {
+  var arguments = Data([0xfd, 1, 2, 0, 0, 3, 4, 0, 0]) + Data("{}".utf8)
+  let anchor = NamedMount(taking: &arguments)
+  precondition(anchor?.node == 513 && anchor?.mount == 1027)
+  precondition(NamedMount(taking: &arguments) == nil && arguments == Data("{}".utf8))
   let view = SessionView()
   view.pumpAppModules()
   let host = AppModuleHost.attached(to: view)!

@@ -165,14 +165,14 @@ pub fn wire(
     row: &exact_plan::ModulesRow,
     args: &[u8],
 ) -> Result<(Vec<u8>, Shape), String> {
-    wire_options(plan, row, args, |_| {})
+    wire_options(plan, row, args, |_| None)
 }
 
 fn wire_options(
     plan: &Plan,
     row: &exact_plan::ModulesRow,
     args: &[u8],
-    inspect: impl FnOnce(&serde_json::Value),
+    element: impl FnOnce(&serde_json::Value) -> Option<ContentOwnerId>,
 ) -> Result<(Vec<u8>, Shape), String> {
     let source = &plan.sources[row.source.0 as usize];
     let Value::List(values) = Value::from_bytes(args).map_err(|e| e.to_string())? else {
@@ -184,8 +184,16 @@ fn wire_options(
             let ty = plan.source_param(source.params.iter().next().unwrap()).ty;
             let shape = Shape::from_plan(plan, ty)?;
             let options = exact_js_value::to_json(&values[0], &shape)?;
-            inspect(&options);
-            serde_json::to_vec(&options).map_err(|e| e.to_string())?
+            // NativeCalls reads this mount separately from the press that owns the screen.
+            // JSON cannot start with 0xfd. Compiled byte views use 0xfe.
+            let mut body = Vec::with_capacity(128);
+            if let Some(anchor) = element(&options) {
+                body.push(0xfd);
+                body.extend(anchor.node.to_le_bytes());
+                body.extend(anchor.generation.to_le_bytes());
+            }
+            serde_json::to_writer(&mut body, &options).map_err(|e| e.to_string())?;
+            body
         }
         _ => return Err("native arguments must match the declared options".into()),
     };
@@ -559,13 +567,11 @@ impl Pending<Ticket> {
             }
             let plan = engine.plan();
             let target = format!("{}.{}", plan.str(row.package), plan.str(row.declared));
-            let mut origin = origin;
             let (args, shape) = match wire_options(plan, row, &bytes, |options| {
-                if gesture && target.starts_with("local/@exact/") {
-                    if let Some(id) = options.get("element").and_then(|value| value.as_str()) {
-                        origin = Some(engine.named_origin(id));
-                    }
+                if !gesture || !target.starts_with("local/@exact/") {
+                    return None;
                 }
+                Some(engine.named_origin(options.get("element")?.as_str()?))
             }) {
                 Ok(result) => result,
                 Err(message) => {
@@ -1389,4 +1395,88 @@ fn compiled_package_call_preserves_text_at_zero_alongside_bytes() {
         parsed["label"], "@0",
         "text field literally containing @0 must NOT be replaced with bytes (got {parsed})"
     );
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
+fn named_panel_keeps_the_press_origin() {
+    use exact_engine_api::{Acknowledgement, Event, ShownInputs};
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    for (package, action, field, element) in [
+        ("dictionary", "lookUp", "term", "gone"),
+        ("translation", "presentTranslation", "text", "gone"),
+        ("translation", "presentTranslation", "text", "sentence"),
+    ] {
+        let manifest = serde_json::json!({
+            "app": {"id": "dev.exact.reader", "name": "Reader"},
+            "packages": [format!("@exact/{package}")]
+        });
+        std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        std::fs::write(
+            &path,
+            format!(
+                r#"use {action} from "@exact/{package}"
+component App:
+  mutation shown as shape bool
+  action show:
+    send shown = {action}({field}="Bonjour", element="{element}")
+  view:
+    column:
+      text "Bonjour" id="sentence"
+      button "Show" id="press" press=show
+"#
+            ),
+        )
+        .unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, "ios").unwrap()
+        else {
+            panic!()
+        };
+        let mut engine = crate::core_engine(
+            &plan.encode(),
+            1,
+            Box::new(crate::tests::Measured),
+            crate::DEFAULT_VIEWPORT,
+        )
+        .unwrap();
+        engine.open("/").unwrap();
+        let frame = engine.take_revision().unwrap().unwrap().header;
+        let shown = engine.shown_identity();
+        assert_eq!(
+            engine.acknowledge(Acknowledgement::new(
+                frame.session,
+                frame.revision,
+                frame.generation
+            )),
+            Verdict::Accepted
+        );
+        let press = engine.named_origin("press");
+        assert_ne!(press.node, u32::MAX);
+        let anchor = engine.named_origin(element);
+        assert_eq!(anchor.node == u32::MAX, element == "gone");
+        assert_eq!(
+            engine.post_shown(
+                shown,
+                frame.revision,
+                press.generation,
+                Event::Press { node: press.node }
+            ),
+            Verdict::Queued
+        );
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let notices = Pending::<Ticket>::default().collect(&mut engine, true);
+        let [Notice::Start { origin, args, .. }] = notices.as_slice() else {
+            panic!()
+        };
+        assert_eq!(*origin, Some(press), "{action}");
+        assert_eq!(args[0], 0xfd);
+        assert_eq!(args[1..5], anchor.node.to_le_bytes());
+        assert_eq!(args[5..9], anchor.generation.to_le_bytes());
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&args[9..]).unwrap()["element"],
+            element
+        );
+    }
 }

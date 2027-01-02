@@ -16,8 +16,9 @@ extension ExactTranslationModule {
     guard !args.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       throw ModuleCallError.invalidArgument(field: "text", detail: "Pass text to translate.")
     }
-    if args.element != nil, try context.presentationElement(call) == nil { return false }
-    return try await context.present(call) { presenter, reply in
+    let panel = Panel()
+    return try await context.present(call, waitForDismissal: { await panel.waitForDismissal() }) {
+      presenter, reply in
       let element = try self.context.presentationElement(call)
       #if os(macOS)
         let root = presenter.contentView
@@ -31,7 +32,6 @@ extension ExactTranslationModule {
         reply.send(false)
         return {}
       }
-      let panel = Panel()
       let target = Target(text: args.text, panel: panel)
       #if os(macOS)
         let view = PassiveTarget(rootView: target)
@@ -43,7 +43,8 @@ extension ExactTranslationModule {
         let view = controller.view!
         view.backgroundColor = .clear
         view.isUserInteractionEnabled = false
-        panel.remove = {
+        panel.remove = { [weak panel] in
+          panel?.closing = controller.presentedViewController
           controller.willMove(toParent: nil)
           view.removeFromSuperview()
           controller.removeFromParent()
@@ -67,6 +68,7 @@ extension ExactTranslationModule {
     let frame = root.convert(anchor.bounds.intersection(anchor.visibleRect), from: anchor)
       .intersection(root.visibleRect)
   #else
+    guard anchor.isDescendant(of: root) else { return nil }
     var frame = root.convert(anchor.bounds, from: anchor).intersection(root.bounds)
     for view in sequence(first: anchor, next: { $0.superview }) {
       guard !view.isHidden, view.alpha > 0 else { return nil }
@@ -82,6 +84,23 @@ extension ExactTranslationModule {
   @Published var showing = false
   var remove: (() -> Void)?
   var reply: ExactSDKReply<Bool>?
+
+  #if os(iOS)
+    weak var closing: UIViewController?
+  #endif
+
+  func waitForDismissal() async {
+    #if os(iOS)
+      // Removing the host starts a UIKit transition. The caller may already be cancelled.
+      guard let closing else { return }
+      await Task {
+        let limit = ContinuousClock.now + .seconds(3)
+        while closing.presentingViewController != nil, .now < limit {
+          try? await Task.sleep(for: .milliseconds(30))
+        }
+      }.value
+    #endif
+  }
 
   func close() {
     guard let reply else { return }

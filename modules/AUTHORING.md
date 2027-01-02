@@ -6966,7 +6966,9 @@ call `send shown = presentTranslation(text=sentence, element="original")`
 beside `text sentence id="original"`. Omit `element` to use the presenting view.
 The call returns true on dismissal or false if the named element is gone or
 out of sight. A second presentation in the same window gets `busy`.
-The panel needs iOS 17.4 or macOS 14.4. The offline calls still need version 26.
+For the panel alone, set `host.ios.minimumOS` to `"17.4"` or later or
+`host.macos.minimumOS` to `"14.4"` or later in `app.json`.
+The offline calls still need version 26.
 
 To host both controls yourself, use one local module for a Swift Charts view and a Translate button.
 The [panel fixture](https://github.com/expo/exact/blob/main/host/macos/tests/package/Panel.contract) shows
