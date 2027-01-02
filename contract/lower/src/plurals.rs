@@ -209,11 +209,12 @@ const RULES: &[(&str, &[(&str, &str)])] = &[
 ];
 
 /// The ordinal rules of CLDR 49, for 1st and 2nd. A language that is not listed has only `other`.
+/// `i` is the integer part of the absolute value.
 const ORDINAL_RULES: &[(&str, &[(&str, &str)])] = &[
     ("bal fil fr ga hy lo mo ms ro tl vi", &[("one", "n = 1")]),
     ("hu", &[("one", "n = 1,5")]),
     ("es", &[("one", "n % 10 = 1,3 and n % 100 != 11")]),
-    ("af", &[("few", "n % 100 = 2..19")]),
+    ("af", &[("few", "i % 100 = 2..19")]),
     ("ne", &[("one", "n = 1..4")]),
     ("sv", &[("one", "n % 10 = 1,2 and n % 100 != 11,12")]),
     ("be", &[("few", "n % 10 = 2,3 and n % 100 != 12,13")]),
@@ -225,8 +226,8 @@ const ORDINAL_RULES: &[(&str, &[(&str, &str)])] = &[
     (
         "ka",
         &[
-            ("one", "n = 1"),
-            ("many", "n = 0 or n % 100 = 2..20,40,60,80"),
+            ("one", "i = 1"),
+            ("many", "i = 0 or i % 100 = 2..20,40,60,80"),
         ],
     ),
     (
@@ -251,17 +252,17 @@ const ORDINAL_RULES: &[(&str, &[(&str, &str)])] = &[
     (
         "bg",
         &[
-            ("one", "n % 10 = 1 and n % 100 != 11"),
-            ("two", "n % 10 = 2 and n % 100 != 12"),
-            ("few", "n % 10 = 3,4 and n % 100 != 13,14"),
+            ("one", "i % 10 = 1 and i % 100 != 11"),
+            ("two", "i % 10 = 2 and i % 100 != 12"),
+            ("few", "i % 10 = 3,4 and i % 100 != 13,14"),
         ],
     ),
     (
         "mk",
         &[
-            ("one", "n % 10 = 1 and n % 100 != 11"),
-            ("two", "n % 10 = 2 and n % 100 != 12"),
-            ("many", "n % 10 = 7,8 and n % 100 != 17,18"),
+            ("one", "i % 10 = 1 and i % 100 != 11"),
+            ("two", "i % 10 = 2 and i % 100 != 12"),
+            ("many", "i % 10 = 7,8 and i % 100 != 17,18"),
         ],
     ),
     (
@@ -283,12 +284,12 @@ const ORDINAL_RULES: &[(&str, &[(&str, &str)])] = &[
     (
         "az",
         &[
-            ("one", "n % 10 = 1,2,5,7,8 or n % 100 = 20,50,70,80"),
+            ("one", "i % 10 = 1,2,5,7,8 or i % 100 = 20,50,70,80"),
             (
                 "few",
-                "n % 10 = 3,4 or n % 1000 = 100,200,300,400,500,600,700,800,900",
+                "i % 10 = 3,4 or i % 1000 = 100,200,300,400,500,600,700,800,900",
             ),
-            ("many", "n = 0 or n % 10 = 6 or n % 100 = 40,60,90"),
+            ("many", "i = 0 or i % 10 = 6 or i % 100 = 40,60,90"),
         ],
     ),
     (
@@ -330,7 +331,7 @@ const ORDINAL_RULES: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         "blo",
-        &[("zero", "n = 0"), ("one", "n = 1"), ("few", "n = 2..6")],
+        &[("zero", "i = 0"), ("one", "i = 1"), ("few", "i = 2..6")],
     ),
 ];
 
@@ -604,6 +605,9 @@ fn relation(asm: &mut Asm, b: &mut PlanBuilder, test: &str, size: u16) {
     );
     let value = |asm: &mut Asm| {
         asm.load_local(size);
+        if left[0] == "i" {
+            asm.call(Stdlib::Floor);
+        }
         if let [_, "%", modulus] = left {
             asm.number(number(modulus)).simple(Opcode::Rem);
         }

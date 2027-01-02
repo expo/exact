@@ -140,6 +140,7 @@ test('every language has the plural categories of Intl.PluralRules', async () =>
       ${list(131, 'n / 100')}
       ${list(23, 'n * 100000')}
       text range(131).map(n => t("place", count=n)).join(" ") testId="places"
+      text range(131).map(n => t("place", count=n / 10)).join(" ") testId="places-tenths"
       text range(131).map(n => t("place", count=n * 50)).join(" ") testId="places-50"
 `, Object.fromEntries(tags.map(tag => [tag, { due, place }]))), 'categories-site');
   const page = await browser.newPage();
@@ -158,6 +159,7 @@ test('every language has the plural categories of Intl.PluralRules', async () =>
         categories(131, n => n / 100),
         categories(23, n => n * 100000),
         places(n => n),
+        places(n => n / 10),
         places(n => n * 50),
       ]);
     }
