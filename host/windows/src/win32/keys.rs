@@ -7,6 +7,10 @@ use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::WM
 #[cfg(any(feature = "surfaces", feature = "tray"))]
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 
+// The window tests mount this file too.
+#[path = "locks.rs"]
+mod locks;
+
 /// What the key that the window hears now has typed. `TranslateMessage` put it into the window's
 /// queue. An accent waits for its letter as [`Value::DEAD`]. None for a key that types nothing.
 #[cfg(any(feature = "surfaces", feature = "tray"))]
@@ -172,7 +176,7 @@ pub unsafe fn message_keys() -> Held {
         meta: down(VK_LWIN) || down(VK_RWIN),
         locks: 0,
     };
-    crate::turns::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK), key(VK_SCROLL))
+    locks::with_locks(held, key(VK_CAPITAL), key(VK_NUMLOCK), key(VK_SCROLL))
 }
 
 pub unsafe fn modifiers() -> Held {

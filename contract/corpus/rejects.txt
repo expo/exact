@@ -326,6 +326,17 @@ component A:
   view:
     button count.toString() press=reset(2)
 ---
+== type-persist-key
+# One saved value would have two owners.
+store Appearance:
+  state scheme = "system" persist key="scheme"
+
+component App:
+  state theme = "system" persist key="scheme"
+  store appearance = Appearance()
+  view:
+    text `${theme} ${appearance.scheme}`
+---
 == syntax-persist-derive
 component A:
   state x = 1

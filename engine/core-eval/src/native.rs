@@ -70,7 +70,7 @@ pub fn project<const FILTER: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Tr
         return Err(Trap::Malformed { pc: s.pc });
     };
     let project = |outer: &Outer<'_>, item: &Value, _| {
-        if local.operand as usize != outer.locals.len() {
+        if usize::from(local.operand as u16) != outer.locals.len() {
             return None;
         }
         fields

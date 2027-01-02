@@ -273,7 +273,7 @@ For a file drop, bind `drop=receive` to the target and declare `action receive(e
 
 For pasted files and pictures, bind `paste=pasted` to a `textarea`, a text `input` or an element with `tabindex`, and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their `Picked` records arrive in `e.files`. Use `e.files.map(f => f.path)` for just the paths. An action that reads only `e.text` or `e.html` needs no picker.
 
-While the promise from `pickFiles` is pending, the action has not run. It never runs if its element leaves the page or the login changes first.
+While the promise from `pickFiles` is pending, the action has not run. It never runs if its element leaves the page or the login changes first. Choices on one element reach the action in the order that they were made, so a promise that never settles holds back the later ones.
 
 To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. If `pickFiles` in `app.ts` stored the file with `import.meta.storage.fs`, it can return the `app:` path instead. The page then shows the stored file until it closes or the login changes. A page opened later refuses that path. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
 

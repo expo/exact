@@ -113,13 +113,17 @@ impl Server {
         hover: bool,
         rename: bool,
     ) -> Option<(&'a Path, Symbols)> {
-        let mut root = app;
-        loop {
-            let graph = if hover {
-                self.compiler.editor_symbols_json(root, None)
-            } else {
-                self.compiler.symbols_json(root, None)
-            };
+        // A `by platform` line can choose this file for some targets only. A rename there would
+        // miss the files of the other targets. If the app does not use the file, read it as its
+        // own entry.
+        let readers = contract::platform_readers(file).filter(|_| !rename);
+        let in_app = std::iter::once(None).chain(readers.map(Some));
+        let roots = in_app.map(|target| (app, target));
+        for (root, target) in roots.chain([(file, None)]) {
+            let graph = self.compiler.reading_as(target, |compiler| match hover {
+                true => compiler.editor_symbols_json(root, None),
+                false => compiler.symbols_json(root, None),
+            });
             let graph = match graph {
                 Ok(json) => json,
                 Err(partial) if !rename => partial.json,
@@ -130,9 +134,8 @@ impl Server {
             if root == file || sites.any(|s| s.file == file) {
                 return Some((root, symbols));
             }
-            // The app does not use this file, so read it as its own entry.
-            root = file;
         }
+        None
     }
 
     fn query(&mut self, method: &str, p: &Value, file: &Path, cwd: &Path) -> Option<Value> {

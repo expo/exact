@@ -16,12 +16,25 @@ pub fn is_simple_leaf(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
 /// percentage of a height that is not known is `auto`.
 #[cold]
 pub fn is_image_in_flow(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    !style.size[0].is_auto() && has_image_lengths(style, source)
+}
+
+/// Whether the leaf is an image in a block whose height or natural size gives its width. A limit to
+/// its height would limit the width too, by the ratio.
+#[cold]
+pub fn is_image_without_width(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    style.size[0].is_auto()
+        && !style.size[1].is_percentage()
+        && [style.min_size[1], style.max_size[1]] == [LengthValue::Auto; 2]
+        && has_image_lengths(style, source)
+}
+
+fn has_image_lengths(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
     let given = |v: &LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
     let mut all = [style.size, style.min_size, style.max_size]
         .into_iter()
         .flatten();
     style.leaf_sizing.is_replaced()
-        && given(&style.size[0])
         && all.all(|v| v.is_auto() || given(&v))
         && !source.text_can_overflow()
 }

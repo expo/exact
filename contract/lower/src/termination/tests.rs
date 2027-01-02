@@ -973,3 +973,200 @@ fn nodes_in_one_loop_share_the_enclosing_frames() {
     assert_eq!(buffers.len(), 4);
     assert!(buffers.iter().all(|&buffer| buffer == buffers[0]));
 }
+
+#[test]
+fn callback_entry_steps_remain_when_a_comparison_excludes_a_split() {
+    let steps = action_steps(
+        r#"component App:
+  state count = 0
+  action eight(v: string):
+    count = [1, 2, 3, 4, 5, 6, 7, 8].filter(n => n == 9 ? v.split("").length > 0 : false).length
+  action nine(v: string):
+    count = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(n => n == 9 ? v.split("").length > 0 : false).length
+  view:
+    text count.toString()
+"#,
+    );
+    assert_eq!(
+        steps,
+        [
+            Bound::AtMost(8),
+            Bound::FromInput(Input::Parameter(ActionsId(1), 0))
+        ]
+    );
+}
+
+#[test]
+fn unreachable_calls_cover_their_bodies_and_iterations_without_charging_steps() {
+    let plan = compile(
+        r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state count = 0
+  action check(v: string):
+    count = ["min"].filter(kind => kind == "chars" ? v.split("").filter(c => c == "!").length > score(1, 2) + score(2, 3) + score(3, 4) : false).length
+  view:
+    text count.toString()
+"#,
+    );
+    assert_eq!(plan.functions.len(), 1);
+    let check = Check::new(&plan);
+    let action = check
+        .bounds()
+        .iter()
+        .find(|s| s.site == Site::Action(ActionsId(0)))
+        .unwrap();
+    assert_eq!(action.steps, Bound::AtMost(1));
+    let functions = check
+        .coverage()
+        .rows()
+        .find(|row| row.0 == "function bodies");
+    assert_eq!(
+        (functions, check.iteration_sites()),
+        (Some(("function bodies", 1, 1)), 3)
+    );
+}
+
+#[test]
+fn repeated_rule_kinds_use_one_alternative_each() {
+    let rules = r#"Rule(kind="min"), Rule(kind="max"), "#.repeat(4);
+    let steps = action_steps(&format!(
+        r#"type Rule = {{ kind: string }}
+data limits: Rule[] = [{rules}Rule(kind="min")]
+component App:
+  state count = 0
+  action check(v: string):
+    count = limits.filter(r => r.kind == "chars" ? v.split("").length > 0 : false).length
+  view:
+    text count.toString()
+"#
+    ));
+    assert_eq!(steps, [Bound::AtMost(9)]);
+}
+
+#[test]
+fn text_comparisons_count_their_work_and_stop_at_the_byte_limit() {
+    let compare = |len: usize, left: &str, right: &str| {
+        let values = |last: &str| {
+            last.chars()
+                .map(|c| format!("\"{}{c}\"", "x".repeat(len - 1)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let left = values(left);
+        let right = values(right);
+        let plan = compile(&format!(
+            r#"component App:
+  state count = 0
+  action check(v: string):
+    count = [{left}].map(x => [{right}].filter(y => x <= y ? false : v.split("").length > 0).length).length
+  view:
+    text count.toString()
+"#
+        ));
+        let (sites, work) = Pass::new(&plan).run();
+        let action = sites
+            .into_iter()
+            .find(|s| s.site == Site::Action(ActionsId(0)))
+            .unwrap();
+        (action.steps, work.total)
+    };
+    let (steps, visits) = compare(8, "abcdefgh", "ijklmnop");
+    assert_eq!(steps, Bound::AtMost(72));
+    assert!(
+        visits >= 64 * 16,
+        "{visits} visits for 64 pairs of eight-byte strings"
+    );
+    let (steps, visits) = compare(4096, "abcdefgh", "ijklmnop");
+    assert_eq!(steps, Bound::FromInput(Input::Parameter(ActionsId(0), 0)));
+    assert!(visits < 16 * 4096 + 2048, "{visits} visits");
+
+    // Only the first reference measures the interned string's length.
+    let (steps, visits) = compare(4096, "a", "a");
+    assert_eq!(steps, Bound::AtMost(2));
+    assert!(visits < 2 * 4096, "{visits} visits");
+}
+
+#[test]
+fn skipped_calls_count_only_list_overloads() {
+    for (receiver, expected) in [("v", 1), ("[v]", 4)] {
+        let source = format!(
+            r#"component App:
+  state count = 0
+  action check(v: string):
+    count = ["min"].filter(kind => kind == "chars" ? {receiver}.slice(0, 1).includes("!") || {receiver}.indexOf("!") > 0 : false).length
+  view:
+    text count.toString()
+"#
+        );
+        let plan = compile(&source);
+        let check = Check::new(&plan);
+        let action = check
+            .bounds()
+            .iter()
+            .find(|s| s.site == Site::Action(ActionsId(0)))
+            .unwrap();
+        assert_eq!(check.iteration_sites(), expected, "{receiver}");
+        assert_eq!(action.steps, Bound::AtMost(1));
+    }
+}
+
+#[test]
+fn boolean_literals_support_only_equality_comparisons() {
+    use exact_plan::{builder::PlanBuilder, Opcode};
+    let plan = PlanBuilder::new(0, 1).finish().unwrap();
+    let compare = |op| {
+        Literal::Bool(false).compare(op, Literal::Bool(true), &[], &plan, &mut Visits::default())
+    };
+    assert!(matches!(compare(Opcode::Eq), Literal::Bool(false)));
+    assert!(matches!(compare(Opcode::Ne), Literal::Bool(true)));
+    for op in [Opcode::Lt, Opcode::Le, Opcode::Gt, Opcode::Ge] {
+        assert!(matches!(compare(op), Literal::Other), "{op:?}");
+    }
+}
+
+#[test]
+fn a_skipped_nested_call_and_a_live_call_share_one_iteration_site() {
+    use exact_plan::{asm::Asm, builder::PlanBuilder, FunctionForm, Opcode, Stdlib};
+    let mut builder = PlanBuilder::new(0, 1);
+    let mut inner = Asm::new();
+    inner.load_local(0).call(Stdlib::Range).call(Stdlib::Length);
+    let body = builder.code(inner);
+    let inner = builder.function(FunctionForm::Number, 1, body);
+    let mut outer = Asm::new();
+    outer.load_local(0).call_fn(inner);
+    let body = builder.code(outer);
+    let outer = builder.function(FunctionForm::Number, 1, body);
+    // The first call needs the instruction walk because its stack is too large to copy.
+    for (name, live, padding) in [("skip", false, code::MAX_SNAPSHOT + 1), ("run", true, 0)] {
+        let mut action = Asm::new();
+        for _ in 0..padding {
+            action.number(0.);
+        }
+        let end = action.label();
+        action
+            .bool(live)
+            .jump_if_false(end)
+            .number(7.)
+            .call_fn(outer)
+            .simple(Opcode::Pop)
+            .place(end);
+        action.list(padding as u32).simple(Opcode::Pop);
+        let body = builder.code(action);
+        let id = builder.action(name, &[], &[], body);
+        let plan = builder.finish().unwrap().redecode().unwrap();
+        let check = Check::new(&plan);
+        let functions = check
+            .coverage()
+            .rows()
+            .find(|row| row.0 == "function bodies");
+        assert_eq!(functions, Some(("function bodies", 2, 2)));
+        assert_eq!(check.iteration_sites(), 1);
+        let bound = check
+            .bounds()
+            .iter()
+            .find(|s| s.site == Site::Action(id))
+            .unwrap();
+        assert_eq!(bound.steps, Bound::AtMost(if live { 7 } else { 0 }));
+        builder = PlanBuilder::from_plan(plan);
+    }
+}

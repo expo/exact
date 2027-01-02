@@ -245,6 +245,7 @@ component App:
         previous: None,
         app_source_maps: false,
         surfaces: None,
+        jobs: None,
     };
     let res1 = build_recorded(
         &Build {
@@ -264,6 +265,7 @@ component App:
         previous: Some(&v1_out),
         app_source_maps: false,
         surfaces: None,
+        jobs: None,
     };
     let res2 = build_recorded(
         &Build {

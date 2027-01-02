@@ -23,7 +23,8 @@
 # the row text writer (LLP 1172.011.000 §7): +2893 raw, +826 Brotli.
 # The page's one menu now has a look and a place: +1,230 raw, +296 Brotli.
 # A refused replace keeps the other writes of its action: +47 raw.
-raw = 69166
+# The menu gives checkmarks and images one column: +17 raw.
+raw = 69183
 # The entry writer removes retired value fields on departure. The shorter script adds 3 Brotli bytes.
 # The route templates omit helpers and branches the plan cannot use.
 # The selected editor settles against its starting binding and path refusals carry their code.
@@ -35,4 +36,6 @@ raw = 69166
 # The collection page mounts its `autofocus` field on each visit, so the document carries the script
 # that focuses it: +1,616 raw and +486 Brotli bytes.
 # The same replace: +36 Brotli bytes.
-brotli = 16995
+# Back to a recorded visit, a dialog that opens again with its page and the menu column: +126
+# Brotli bytes.
+brotli = 17121

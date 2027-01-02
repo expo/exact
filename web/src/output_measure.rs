@@ -19,11 +19,12 @@ pub enum Measure {
 /// in parallel.
 pub(crate) fn measure_brotli_parallel(
     blobs: Vec<(String, &[u8])>,
+    jobs: &CheckJobs,
 ) -> Result<(BTreeMap<String, usize>, usize), Box<Diagnostic>> {
     let total_bytes = blobs.iter().map(|(_, bytes)| bytes.len()).sum();
     let sizes = in_parallel(
         &blobs,
-        &CheckJobs::default(),
+        jobs,
         |(_, bytes)| bytes.len(),
         |(_, bytes)| brotli_bytes(bytes),
     );
@@ -32,7 +33,8 @@ pub(crate) fn measure_brotli_parallel(
     Ok((sizes.collect::<Result<_, _>>()?, total_bytes))
 }
 
-/// The concurrency budget and the listener of a web check, shared by every admission attempt.
+/// The concurrency budget of a web check or build, shared by every admission attempt, and the
+/// listener of a check.
 #[derive(Clone, Default)]
 pub struct CheckJobs {
     pub limit: Option<std::num::NonZeroUsize>,

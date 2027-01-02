@@ -429,6 +429,22 @@ pub(crate) fn compare_own_state(
     }
 }
 
+fn has_caption(plan: &Plan, site: exact_plan::NodesId) -> bool {
+    use exact_kernel_style::NodeType;
+    let node = plan.node(site);
+    let Some(([child], [])) = plan.sole_children(Some(site), node.arm) else {
+        return false;
+    };
+    let child = exact_plan::NodesId(*child as u32);
+    let label = plan.node(child);
+    matches!(
+        NodeType::from_wire(node.node_type),
+        Some(NodeType::Control | NodeType::Pressable)
+    ) && label.node_type == NodeType::Text as u8
+        && label.handlers.len == 0
+        && plan.sole_children(Some(child), node.arm) == Some((&[], &[]))
+}
+
 pub(crate) fn enter_row(
     plan: &Plan,
     id: usize,
@@ -466,9 +482,19 @@ pub(crate) fn enter_row(
     }) {
         compare_own_state(plan, arm, scope, &mut deps);
     }
-    let keyed = (plan.facts.tx_split || plan.facts.release_single_session)
-        && !development
-        && fast.is_empty();
+    let share = !development && fast.is_empty();
+    let keyed = share && (plan.facts.tx_split || plan.facts.release_single_session);
+    // A routed button and its caption can both compare the same item frame.
+    // Keep the button's entry and rebuild the caption with it on a miss.
+    let routed = share
+        && !keyed
+        && scope.flat
+        && scope.uses_route_frames(plan)
+        && !plan.resources.is_empty()
+        && node.arm.is_some_and(|arm| {
+            plan.region(plan.arm(arm).region).kind == exact_plan::RegionKind::Each
+        });
+    let caption = routed && node.parent.is_some_and(|parent| has_caption(plan, parent));
     let label = (keyed && item_label(plan, site, scope, &deps)).then(|| {
         let mut inputs = deps.clone();
         inputs.push("items[0]".into());
@@ -477,10 +503,10 @@ pub(crate) fn enter_row(
     let constant = deps.is_empty() && fast.is_empty();
     // The same script compares a child with its parent and guards the row at runtime.
     let inputs = crate::shapes::inputs(plan, scope, deps);
-    if keyed {
-        if scope.enclosing_kept.as_deref() == Some(&inputs) {
-            return Ok((None, None));
-        }
+    if (keyed || caption) && scope.enclosing_kept.as_deref() == Some(&inputs) {
+        return Ok((None, None));
+    }
+    if keyed || routed && has_caption(plan, site) {
         let inputs: std::rc::Rc<str> = inputs.into();
         let mut inner = scope.clone();
         inner.enclosing_kept = Some(inputs.clone());

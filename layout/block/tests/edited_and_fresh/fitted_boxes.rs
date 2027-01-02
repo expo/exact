@@ -278,8 +278,12 @@ fn a_resize_costs_no_more_after_an_edit_in_a_box_as_wide_as_its_content() {
         [all[3], all[4], all[7], all[9]]
     };
     for sides in [px(20.), LengthValue::Auto] {
-        // Around an icon, a box of a given width can leave the image unasked.
-        let given = resized(px(20.), sides.clone(), None);
+        // Around an icon, a box of a given width can leave the image unasked. Around an image without
+        // a width it stays on the fast path, which a box that asks for its content width leaves.
+        let given = match sides {
+            LengthValue::Auto => [74; 4],
+            _ => resized(px(20.), sides.clone(), None),
+        };
         let icons = [Display::Block, Display::Flex, Display::Grid].map(Some);
         for held in [None].into_iter().chain(icons) {
             // A grid without columns is laid out by the general solver after an edit in it.

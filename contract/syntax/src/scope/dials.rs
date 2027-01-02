@@ -417,6 +417,7 @@ impl RuntimeDial {
             root.persist.push(Persist {
                 restore: false,
                 name: slot.clone(),
+                key: None,
                 span: self.span,
             });
         }
