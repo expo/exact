@@ -183,11 +183,13 @@ function styledEditor(){
     notify();
   }
 /*atoms{*/  function normalizeTokens(){
-    for(const [i,j,,,,kind] of runs){
-      if(!kind)continue;
+    for(const [i,j] of n._atoms.tokens??[]){
       if(i<start&&start<j)start=start===end?j:i;
       if(i<end&&end<j)end=j;
     }
+  }
+  function adjacentToken(at,forward){
+    return n._atoms.tokens?.find(([a,b])=>(forward?a:b)===at);
   }
 /*}else{*//*}atoms*/  function draw(){
     runs=/*fonts{*/n.hasAttribute('data-exact-fonts')?decoratedRuns(n):/*}else{*//*}fonts*//*atoms{*/n._atoms?tokenRuns(n):/*}else{*//*}atoms*//*read{*/editorRuns(n);/*}else{*/[];/*}read*//*atoms{*/
@@ -490,7 +492,19 @@ function styledEditor(){
     if(focused!==value)n.dispatchEvent(new Event('change',{bubbles:true}));
   });
   n.addEventListener('keydown',e=>{
-    if(e.defaultPrevented||composing||e.isComposing||e.altKey||e.ctrlKey===e.metaKey)return;
+    if(e.defaultPrevented||composing||e.isComposing||e.altKey)return;
+/*atoms{*/    // At a field edge a browser may have no editable text to move into beyond a pill.
+    if(n._atoms?.tokens?.length&&!e.ctrlKey&&!e.metaKey&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){
+      read();
+      if(start!==end&&!e.shiftKey)return;
+      const forward=(e.key==='ArrowRight')!==(getComputedStyle(n).direction==='rtl');
+      const token=adjacentToken(back?start:end,forward);
+      if(!token)return;
+      e.preventDefault();
+      const to=forward?token[1]:token[0],anchor=e.shiftKey?(back?end:start):to;
+      n.setSelectionRange(Math.min(anchor,to),Math.max(anchor,to),to<anchor?'backward':'forward');
+    }
+/*}else{*//*}atoms*/    if(e.ctrlKey===e.metaKey)return;
     const k=e.key.toLowerCase();
     if(k==='a'){e.preventDefault();n.select()}
     if(k==='z'||k==='y'){e.preventDefault();/*beforeinput{*/propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')/*}else{*/history(k==='z'&&!e.shiftKey)/*}beforeinput*/}
@@ -599,7 +613,7 @@ function styledEditor(){
       }
       const back=e.inputType==='deleteContentBackward';
       if(back||e.inputType==='deleteContentForward'){
-        const token=runs.find(([a,b,,,,kind])=>kind&&(back?b===start:a===end));
+        const token=adjacentToken(back?start:end,!back);
         if(start!==end||token){
           e.preventDefault();
           const [a,b]=start===end?token:[start,end];

@@ -981,8 +981,14 @@ for(const engine of ['chromium','firefox','webkit'])test('a pill icon stays with
   await field.press('Backspace');
   const value=()=>field.evaluate(n=>[n.value,n.textContent,n.selectionStart]);
   expect(await value()).toEqual(['hi @ada','hi Ada',7]);
+  await field.press('ArrowLeft');
+  await field.press('ArrowRight');
   await page.keyboard.insertText('m');
   expect(await value()).toEqual(['hi @adam','hi @adam',8]);
+  await field.press('ControlOrMeta+a');
+  await page.keyboard.insertText('@ada');
+  await field.press('Shift+ArrowLeft');
+  expect(await field.evaluate(n=>[n.selectionStart,n.selectionEnd,getSelection().toString()])).toEqual([0,4,'Ada']);
 },{engine,app:{web_live_markdown:true,userInterfaceStyle:'automatic'}}),30000);
 
 for(const engine of ['chromium','firefox','webkit'])test('pill pictures reserve space before loading in '+engine,async()=>{
