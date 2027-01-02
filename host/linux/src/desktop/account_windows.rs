@@ -31,6 +31,8 @@ enum Said {
     /// The door has work.
     Wake,
     Refreshed(RefreshTicket, Refreshing),
+    /// A request has its answer, which its window has heard or has closed before. True is a write.
+    Landed(DoorCapability, bool),
     /// No window shows the login that ended.
     Left,
     /// Every window has closed.
@@ -178,6 +180,7 @@ struct Shared<'a, B: LeasedBackend + 'static> {
     inboxes: BTreeMap<u64, Inbox>,
     /// The windows that the door has something for.
     woken: Vec<u64>,
+    lanes: requests::Lanes,
     transport: Arc<ServiceTransport>,
     said: Sender<Said>,
     left: Option<Arc<Left>>,
@@ -207,6 +210,13 @@ impl<B: LeasedBackend + 'static> Shared<'_, B> {
     fn wake_all(&mut self) {
         for id in self.inboxes.keys().copied().collect::<Vec<_>>() {
             self.wake(id);
+        }
+    }
+
+    /// A lane can have room now. Any window sends what waits there.
+    fn send_on(&mut self) {
+        if self.lanes.waits() {
+            self.wake_all();
         }
     }
 
@@ -314,6 +324,7 @@ impl<B: LeasedBackend + 'static> Drop for Beside<'_, B> {
             let (places, inboxes) = (&shared.places, &shared.inboxes);
             places.borrow_mut().retain(|id, _| inboxes.contains_key(id));
         }
+        shared.send_on();
         self.slot.set(Some(shared));
     }
 }
@@ -329,6 +340,28 @@ impl<'a, B: LeasedBackend + 'static> Seat<'a, B> for Beside<'a, B> {
     fn engine_ref(&self) -> Option<&AccountEngine> {
         self.window(self.id)
     }
+
+    fn engine_of(&self, window: u64) -> Option<&AccountEngine> {
+        self.window(window)
+    }
+
+    fn lanes(&mut self) -> &mut requests::Lanes {
+        &mut self.shared_mut().lanes
+    }
+
+    fn when_landed(
+        &self,
+        capability: &DoorCapability,
+        wrote: bool,
+    ) -> impl FnOnce() + Send + 'static {
+        let (said, capability) = (self.shared().said.clone(), capability.clone());
+        move || {
+            let _ = said.send(Said::Landed(capability, wrote));
+        }
+    }
+
+    /// The account hears [`Said::Landed`], also once this window has closed.
+    fn landed(&mut self, _: &DoorCapability, _: bool) {}
 
     fn read_landed(&self) -> bool {
         self.window_read_landed(self.id)
@@ -391,9 +424,11 @@ impl<'a, B: LeasedBackend + 'static> Seat<'a, B> for Beside<'a, B> {
         self.open_window_stream(generation, |door| door.window_mut(id), url, headers, open)
     }
 
-    fn end(self, _: &Receiver<Action>, lanes: requests::Lanes) -> Result<(), String> {
+    fn end(mut self, _: &Receiver<Action>) -> Result<(), String> {
         // The thread of the window waits for them, and the other windows go on.
-        self.turn.writes.set(lanes.into_writes());
+        let id = self.id;
+        let writes = self.lanes().take_writes(id);
+        self.turn.writes.set(writes);
         Ok(())
     }
 
@@ -512,6 +547,7 @@ impl Account {
             places,
             inboxes: BTreeMap::new(),
             woken: Vec::new(),
+            lanes: Default::default(),
             transport: Arc::new(ServiceTransport::new(&auth)),
             said,
             left: None,
@@ -623,6 +659,10 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
             Said::Refreshed(ticket, done) => self.opening(|shared| {
                 shared.door.refreshed(&ticket, done);
                 shared.wake_all();
+            }),
+            Said::Landed(capability, wrote) => self.with(|shared| {
+                shared.lanes.landed(&capability, wrote);
+                shared.send_on();
             }),
             Said::Left => {
                 self.leaving = false;

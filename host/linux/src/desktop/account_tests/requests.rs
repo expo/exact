@@ -211,13 +211,13 @@ impl Window<'_> {
     #[track_caller]
     fn sends(&mut self, out: (usize, usize)) {
         self.session.settle().unwrap();
-        assert_eq!(self.session.lanes.out(), out);
+        assert_eq!(self.session.door.lanes().out(), out);
     }
 
     /// Wait until each request has its answer, also the profile's, which the provider gives.
     #[track_caller]
     fn rests(&mut self) {
-        self.until(|w| (w.session.lanes.out() == (0, 0)).then_some(()));
+        self.until(|w| (w.session.door.lanes().out() == (0, 0)).then_some(()));
     }
 
     /// The read that no sign-in guards, which every page makes.
@@ -453,7 +453,7 @@ fn closing_lets_a_write_end() {
             app.store.backend().set_locked(true);
         }
         let (finishes, finishing) = mpsc::channel();
-        window.session.lanes.finishes = Some(finishes);
+        window.session.door.lanes().finishes = Some(finishes);
         let answered = &AtomicBool::new(false);
         let closed = std::thread::scope(|all| {
             all.spawn(move || {
@@ -570,10 +570,13 @@ collection notes"#;
     }
     let writes = session.door.take_outbound().requests;
     assert_eq!(writes.len(), 2);
-    writes.into_iter().for_each(|work| session.lanes.push(work));
+    for work in writes {
+        let hears = session.hears();
+        session.door.lanes().push(work, hears);
+    }
     let busy = app.store.lease().unwrap();
     session.send_waiting();
-    assert_eq!(session.lanes.waiting(), 1);
+    assert_eq!(session.door.lanes().waiting(), 1);
     drop(busy);
     let call = window.call();
     assert_eq!(call.method, "POST");

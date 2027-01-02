@@ -139,7 +139,7 @@ fn a_stop_cancels_a_start_waiting_for_the_store() {
     };
     let opener = opener(font, Rc::new(Cell::new(window)), rows.into());
     let door = AccountDoor::open(fixture.config, &store, opener, Arc::new(|| {})).unwrap();
-    let mut door = Alone(door);
+    let mut door = Alone::new(door);
     let mut streams = Streams::new(rows).unwrap();
     let (input, _events) = mpsc::channel();
     // The store becomes busy between taking the work and filling the header.

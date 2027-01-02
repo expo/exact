@@ -289,7 +289,6 @@ struct Session<'a, B: LeasedBackend + 'static, S: Seat<'a, B> = Alone<'a, B>> {
     transport: Arc<ServiceTransport>,
     issuer: String,
     agent: ureq::Agent,
-    lanes: requests::Lanes,
     /// What fetches the pictures of an app that shows some.
     pictures: Option<reads::Reads>,
     /// Whether a page can have pictures or drawings, from the package or from a request.
@@ -302,13 +301,8 @@ struct Session<'a, B: LeasedBackend + 'static, S: Seat<'a, B> = Alone<'a, B>> {
 }
 
 impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Session<'a, B, S> {
-    fn task(&self, run: impl FnOnce() -> Answer + Send + 'static) -> std::thread::JoinHandle<()> {
-        let (send, input) = (self.send.clone(), self.input.clone());
-        std::thread::spawn(move || {
-            if send.send(run()).is_ok() {
-                let _ = input.send(Action::Wake);
-            }
-        })
+    fn task(&self, run: impl FnOnce() -> Answer + Send + 'static) {
+        self.hears().task(run, || {});
     }
 
     fn dispatch_calls(
@@ -346,7 +340,7 @@ impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Session<'a, B, S> {
                 Answer::Exchange(ticket, reply) => self.door.exchanged(&ticket, reply),
                 Answer::Refresh(ticket, reply) => self.door.refreshed(&ticket, reply),
                 Answer::Reply(cap, wrote, reply) => {
-                    self.lanes.landed(&cap, wrote);
+                    self.door.landed(&cap, wrote);
                     self.door.deliver(&cap, reply)
                 }
                 Answer::Picture(cap, reply) => self.door.deliver(&cap, reply),
@@ -433,17 +427,17 @@ impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Session<'a, B, S> {
             });
         }
         let mut again = false;
-        self.lanes.follow(self.door.generation());
+        let generation = self.door.generation();
+        self.door.lanes().follow(generation);
         for work in outbound.requests {
             if work.picture().is_some() {
                 again |= !self.show(work);
                 continue;
             }
-            self.lanes.push(work);
+            let hears = self.hears();
+            self.door.lanes().push(work, hears);
         }
-        again |= self.send_waiting();
-        // Dispatch can start a refresh or deliver a refusal synchronously.
-        // A busy store already has its own retry deadline.
+        self.send_waiting();
         if again {
             let _ = self.input.send(Action::Wake);
         }
@@ -767,7 +761,7 @@ impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Backend for Session<'a, B, 
         if let Some((_, ended)) = self.asking {
             ended.cancel();
         }
-        self.door.end(events, self.lanes)
+        self.door.end(events)
     }
 }
 
@@ -913,7 +907,7 @@ fn start<'a, B: LeasedBackend + 'static>(
     let shown = window.clone();
     let open = move |wall: &WallPoll| {
         let door = || AccountDoor::open(config, store, opener, wake);
-        launching_with(launch(wall, &shown), door).map(Alone)
+        launching_with(launch(wall, &shown), door).map(Alone::new)
     };
     Session::open(open, server, authorize, channels, window, dev, answers)
 }
@@ -958,7 +952,6 @@ impl<'a, B: LeasedBackend + 'static, S: Seat<'a, B>> Session<'a, B, S> {
             transport,
             issuer,
             agent: reads::agent(),
-            lanes: Default::default(),
             dev,
             prompt: 0,
             retry_generation: None,

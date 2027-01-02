@@ -193,12 +193,19 @@ impl Route {
         };
         let state = state(url).ok_or(AuthError::InvalidCallback)?;
         let (send, receive) = mpsc::channel();
-        *self.pending.lock().unwrap() = Some(Pending {
-            state: state.clone(),
-            send: send.clone(),
-        });
+        {
+            let mut pending = self.pending.lock().unwrap();
+            // An attempt that has ended must not replace the one of another window.
+            if cancel.is_cancelled() {
+                return Err(AuthError::AccessDenied);
+            }
+            *pending = Some(Pending {
+                state: state.clone(),
+                send: send.clone(),
+            });
+        }
         let (pending, own, ended) = (self.pending.clone(), state.clone(), send.clone());
-        // This runs at once if the window has closed already.
+        // This runs at once if the window has closed meanwhile.
         let watch = cancel.connect_cancelled(move |_| {
             pending.lock().unwrap().take_if(|p| p.state == own);
             let _ = ended.send(Err(AuthError::AccessDenied));

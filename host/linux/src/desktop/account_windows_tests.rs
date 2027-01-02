@@ -134,6 +134,27 @@ async fn requests(service: &Receiver<Call>, count: usize) -> Vec<Call> {
     calls.into_inner()
 }
 
+/// The read and the write that a press of Ask on `page` sends.
+async fn asked(service: &Receiver<Call>, page: &str) -> (Call, Call) {
+    let mut calls = requests(service, 2).await;
+    calls.sort_by(|a, b| a.path.cmp(&b.path));
+    let paths = ["last", "send"].map(|name| format!("/api/app/{name}/{page}"));
+    assert_eq!([&calls[0].path, &calls[1].path], [&paths[0], &paths[1]]);
+    let write = calls.pop().unwrap();
+    (calls.pop().unwrap(), write)
+}
+
+/// The app sends nothing while `window` saves a note, which takes turns of every window.
+async fn still(window: &Window, service: &Receiver<Call>) {
+    let made = || (0..9).find(|n| has(window, &format!("Made {n}")));
+    let next = format!("Made {}", made().unwrap() + 1);
+    press(window, "Add").await;
+    shows(&[window], &[&next]).await;
+    glib::timeout_future(Duration::from_millis(100)).await;
+    let sent = service.try_recv().map(|call| call.path);
+    assert!(sent.is_err(), "{sent:?} left early");
+}
+
 const JSON: &str = "Content-Type: application/json\r\n";
 
 async fn use_windows(service: Receiver<Call>, app: Rc<App>) {
@@ -165,10 +186,22 @@ async fn use_windows(service: Receiver<Call>, app: Rc<App>) {
     click(&third, "Add");
     shows(&[&first], &["/note/2 3", "/note/2 4"]).await;
 
-    // Two windows wait for a reply when the second signs out.
+    // Each window asks with a read and a write. The second write leaves once the first is answered,
+    // and the third one waits when the second window signs out.
     press(&first, "Ask").await;
+    let (read, write) = asked(&service, "home").await;
     press(&second, "Ask").await;
-    let late = requests(&service, 4).await;
+    let mut late = requests(&service, 1).await;
+    press(&third, "Ask").await;
+    late.extend(requests(&service, 1).await);
+    still(&first, &service).await;
+    let reads: Vec<_> = late.iter().map(|call| call.path.as_str()).collect();
+    assert_eq!(reads, ["/api/app/last/more", "/api/app/last/note"]);
+    write.answer("200 OK", JSON, r#"{"name":"first"}"#);
+    late.extend(requests(&service, 1).await);
+    assert_eq!(late[2].path, "/api/app/send/more");
+    shows(&[&first], &["Sent first"]).await;
+    late.push(read);
     press(&second, "Sign out").await;
     let all = [&first, &second, &third];
     shows(&all, &["Nobody", "Page /"]).await;
@@ -183,7 +216,14 @@ async fn use_windows(service: Receiver<Call>, app: Rc<App>) {
     press(&third, "Sign in").await;
     shows(&all, &["south"]).await;
     for window in all {
-        for old in ["/ 1", "/note/1 1", "/note/2 4", "Read late", "Sent late"] {
+        for old in [
+            "/ 1",
+            "/note/1 1",
+            "/note/2 4",
+            "Read late",
+            "Sent late",
+            "Sent first",
+        ] {
             assert!(!has(window, old), "{old} is still in a window");
         }
     }
@@ -286,6 +326,110 @@ async fn close_waiting(service: Receiver<Call>) {
     }
     until("the reply", || !open()).await;
     shows(&[&first], &["south"]).await;
+    press(&first, "Leave").await;
+}
+
+/// A window closes with its write on the way, and then one whose write waits for a new token. The
+/// other window sends its own write after each.
+async fn close_writing(service: Receiver<Call>, app: Rc<App>) {
+    let windows = Windows::default();
+    let first = windows.next("Page /").await;
+    press(&first, "Sign in").await;
+    shows(&[&first], &["north"]).await;
+    press(&first, "More").await;
+    let second = windows.next("Page /more").await;
+    shows(&[&second], &["north"]).await;
+    press(&second, "Ask").await;
+    let (read, write) = asked(&service, "more").await;
+    press(&first, "Ask").await;
+    let own = requests(&service, 1).await.remove(0);
+    assert_eq!(own.path, "/api/app/last/home");
+    press(&second, "Leave").await;
+    until("the closing window", || !second.is_visible()).await;
+    still(&first, &service).await;
+    write.answer("200 OK", JSON, r#"{"name":"late"}"#);
+    let next = requests(&service, 1).await.remove(0);
+    assert_eq!(next.path, "/api/app/send/home");
+    for call in [read, own, next] {
+        call.answer("200 OK", JSON, r#"{"name":"new"}"#);
+    }
+    shows(&[&first], &["Read new", "Sent new"]).await;
+
+    let provider = &app.fixture.get().unwrap().provider;
+    press(&first, "More").await;
+    let third = windows.next("Page /more").await;
+    shows(&[&third], &["north"]).await;
+    for closes in [false, true] {
+        provider.expire_access();
+        provider.hold_refresh();
+        press(&third, "Ask").await;
+        until("the renewal", || provider.wait_refresh_held(Duration::ZERO)).await;
+        press(&first, "Ask").await;
+        still(&first, &service).await;
+        if closes {
+            press(&third, "Leave").await;
+            until("the closed window", || !third.is_visible()).await;
+        }
+        provider.release_refresh();
+        if !closes {
+            let mut calls = requests(&service, 1).await;
+            if calls[0].path == "/api/app/last/more" {
+                calls.extend(requests(&service, 1).await);
+            }
+            still(&first, &service).await;
+            let write = calls.pop().unwrap();
+            assert_eq!(write.path, "/api/app/send/more");
+            write.answer("200 OK", JSON, r#"{"name":"renewed"}"#);
+            for call in calls {
+                call.answer("200 OK", JSON, r#"{"name":"renewed"}"#);
+            }
+            shows(&[&third], &["Sent renewed"]).await;
+        }
+        let next = requests(&service, 1).await.remove(0);
+        assert_eq!(next.path, "/api/app/send/home");
+        let name = if closes { "last" } else { "next" };
+        next.answer("200 OK", JSON, &format!(r#"{{"name":"{name}"}}"#));
+        shows(&[&first], &[&format!("Sent {name}")]).await;
+    }
+    press(&first, "Leave").await;
+}
+
+/// The first window has three reads and the others two each. Four are on the way at most.
+async fn read_together(service: Receiver<Call>) {
+    let windows = Windows::default();
+    let first = windows.next("Page /").await;
+    press(&first, "Sign in").await;
+    shows(&[&first], &["north"]).await;
+    press(&first, "More").await;
+    let second = windows.next("Page /more").await;
+    press(&first, "More").await;
+    let third = windows.next("Page /more").await;
+    shows(&[&second, &third], &["north"]).await;
+    press(&first, "Ask").await;
+    let mut reads = requests(&service, 4).await;
+    let write = reads.iter().position(|call| call.method == "POST");
+    let write = reads.remove(write.expect("a write beside the reads"));
+    press(&second, "Ask").await;
+    reads.extend(requests(&service, 1).await);
+    still(&first, &service).await;
+    let answer = |call: Call| call.answer("200 OK", JSON, r#"{"name":"new"}"#);
+    answer(reads.remove(0));
+    reads.extend(requests(&service, 1).await);
+    assert!(reads[2..].iter().all(|call| call.path.contains("/more")));
+
+    // What waits in a window that closes never leaves.
+    press(&third, "Ask").await;
+    still(&first, &service).await;
+    press(&third, "Leave").await;
+    until("the closed window", || !third.is_visible()).await;
+    answer(write);
+    let write = requests(&service, 1).await.remove(0);
+    assert_eq!(write.path, "/api/app/send/more");
+    answer(write);
+    reads.into_iter().for_each(answer);
+    shows(&[&first, &second], &["Read new", "Sent new"]).await;
+    still(&first, &service).await;
+    press(&second, "Leave").await;
     press(&first, "Leave").await;
 }
 
@@ -432,6 +576,48 @@ async fn close_asking(asked: Receiver<String>, app: Rc<App>) {
     press(&second, "Leave").await;
 }
 
+/// The first attempt has not come to the browser when its window closes. It ends after the second
+/// one has opened the browser.
+async fn close_before_asking(
+    starts: Receiver<Sender<()>>,
+    browser: Receiver<String>,
+    app: Rc<App>,
+) {
+    let windows = Windows::default();
+    let first = windows.next("Page /").await;
+    press(&first, "More").await;
+    let second = windows.next("Page /more").await;
+    let start = || {
+        let start = OnceCell::new();
+        async {
+            until("the attempt", || {
+                starts.try_recv().map(|next| start.set(next)).is_ok()
+            })
+            .await;
+            start.into_inner().unwrap()
+        }
+    };
+    press(&first, "Sign in").await;
+    let held = start().await;
+    first.close();
+    let open = || Window::list_toplevels().contains(first.upcast_ref());
+    until("the end of the window", || !open()).await;
+
+    press(&second, "Sign in").await;
+    start().await.send(()).unwrap();
+    let url = OnceCell::new();
+    until("the browser", || {
+        browser.try_recv().map(|next| url.set(next)).is_ok()
+    })
+    .await;
+    held.send(()).unwrap();
+    until("the end of the first attempt", || held.send(()).is_err()).await;
+    let route = app.route.get().unwrap();
+    assert!(route.deliver(&replied(url.get().unwrap(), "south")));
+    shows(&[&second], &["south", "Page /"]).await;
+    press(&second, "Leave").await;
+}
+
 /// What the hand knows of the app that runs beside it.
 #[derive(Default)]
 struct App {
@@ -446,6 +632,8 @@ struct App {
     /// Signs in through a browser, which `asks` stands for.
     route: OnceCell<Route>,
     asks: OnceCell<Sender<String>>,
+    /// Holds each attempt before it comes to the browser.
+    starts: OnceCell<Sender<Sender<()>>>,
 }
 
 /// Run `source` `times` over the same data, with `hand` beside it.
@@ -489,7 +677,14 @@ fn launched<H: Future<Output = ()> + 'static>(
                     let (notices, heard) = unbounded();
                     let over = Rc::new(window.downgrade());
                     drop(browser::listen(over, shown.front.clone(), heard));
+                    let starts = shown.starts.get().cloned();
                     let authorize: Authorize = Arc::new(move |step, cancel| {
+                        // The hand hears of the end of the attempt when this goes.
+                        let (start, started) = mpsc::channel();
+                        if let Some(starts) = &starts {
+                            starts.send(start).unwrap();
+                            started.recv().unwrap();
+                        }
                         let SignInStep::Authorize { url } = step else {
                             panic!("Notes signs in through the browser")
                         };
@@ -574,6 +769,33 @@ fn a_window_that_closes_waits_for_its_reply_out_of_sight() {
 
 #[test]
 #[ignore = "requires a GTK display"]
+fn a_window_that_closes_gives_its_turn_to_the_writes_of_another() {
+    launched(
+        "account::several::tests::a_window_that_closes_gives_its_turn_to_the_writes_of_another",
+        NOTES.into(),
+        1,
+        |_| {},
+        close_writing,
+    );
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn the_windows_of_an_account_send_four_reads_at_once() {
+    let more = r#"derive extra = !(signedIn && asked) ? [] : page == "home" ? ["a", "b"] : ["c"]
+  resource extras = last(`${page}-${id}`) for id in extra
+  mutation sent as shape Item"#;
+    launched(
+        "account::several::tests::the_windows_of_an_account_send_four_reads_at_once",
+        NOTES.replacen("mutation sent as shape Item", more, 1),
+        1,
+        |_| {},
+        |service, _| read_together(service),
+    );
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
 fn the_windows_of_an_account_come_back_until_a_sign_out() {
     launched(
         "account::several::tests::the_windows_of_an_account_come_back_until_a_sign_out",
@@ -644,6 +866,23 @@ fn a_browser_sign_in_ends_with_its_window() {
 }
 
 #[test]
+#[ignore = "requires a GTK display"]
+fn a_sign_in_that_ended_leaves_the_browser_to_the_next_window() {
+    let (asks, asked) = mpsc::channel();
+    let (begins, starts) = mpsc::channel();
+    launched(
+        "account::several::tests::a_sign_in_that_ended_leaves_the_browser_to_the_next_window",
+        NOTES.into(),
+        1,
+        |_| {},
+        move |_, app| {
+            assert!(app.asks.set(asks).is_ok() && app.starts.set(begins).is_ok());
+            close_before_asking(starts, asked, app)
+        },
+    );
+}
+
+#[test]
 fn a_cancelled_browser_sign_in_takes_no_reply() {
     let auth = fixture::notebook(fixture::NOTES).unwrap().config.auth;
     let back = auth.callback_uri.clone();
@@ -665,6 +904,14 @@ fn a_cancelled_browser_sign_in_takes_no_reply() {
         panic!("the browser opened")
     });
     assert!(refused(ended) && !route.deliver(&reply("b")));
+
+    // One that has ended before it waits does not replace the next one.
+    let next = route.wait(&url("c"), &notices, &Cancellable::new(), || {
+        let ended = route.wait(&url("b"), &notices, &cancel, || Ok(()));
+        assert!(refused(ended) && route.deliver(&reply("c")));
+        Ok(())
+    });
+    assert_eq!(next.ok(), Some(reply("c")));
 
     // An attempt that ends later leaves the next one alone.
     let first = Cancellable::new();

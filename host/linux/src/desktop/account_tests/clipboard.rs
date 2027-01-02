@@ -327,7 +327,7 @@ fn only_a_sign_out_of_the_app_lets_its_text_outlive_the_login() {
         let _ = woken.send(());
     });
     let door = AccountDoor::open(fixture.config, &store, opener, wake).unwrap();
-    let mut door = Alone(door);
+    let mut door = Alone::new(door);
     let mut inside = |door: &mut Alone<_>| {
         while door.phase() != Phase::Inside {
             let steps = door.take_outbound().sign_in;
@@ -402,7 +402,7 @@ fn the_door_withholds_a_read_that_no_press_made_and_a_cancelled_call() {
         String::new(),
     );
     let door = AccountDoor::open(fixture.config, &store, opener, Arc::new(|| {})).unwrap();
-    let mut door = Alone(door);
+    let mut door = Alone::new(door);
     let (input, _events) = mpsc::channel();
     let mut linked = linked::Linked::new(answers.services.unwrap(), input);
     let mut release = |door: &mut Alone<_>, copied: Option<std::ops::Range<Ticket>>| {
