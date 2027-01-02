@@ -1230,7 +1230,7 @@ component Welcome:
 
 Inside a `style` block, put the overrides under `when env.reducedMotion:` to read the same preference without declaring a resource.
 
-- **Web** reports the preference. Transitions and animations keep their timing, so switch them with the resource or the style rule.
+- **Web** reports the preference. An element's `transition` and `animation` keep their timing, so switch them with the resource or the style rule. Layout, exit and [page animations](#choose-how-a-screen-opens-and-closes) are skipped, and [smooth scrolling](interactions.md#scrolling) moves at once.
 - **iOS** reports Reduce Motion. With it on, transitions jump to their end, keyframes and exit animations are skipped, and press feedback is instant.
 - **macOS** reports Reduce motion, before the first frame and after each change. With it on, transitions jump to their end, the host skips keyframe and exit playback, and press feedback is instant. A finite animation with `forwards` or `both` fill keeps its final value.
 - **Android** reports `true` when system animators are disabled. It checks at launch and on resume. On Android 13 and later, it also reports changes while the app is active. With Remove animations on, `opacity`, `scale`, `translate` and layout transitions jump to their end, a finite animation goes straight to its end, an endless one waits until the setting is off again, an exit animation is skipped, and press feedback is instant. Before Android 13 it then starts when the app shows again or its scene changes.
