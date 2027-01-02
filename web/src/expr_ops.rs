@@ -1058,7 +1058,8 @@ pub(super) fn lower_ops(
                     }
                     let known = (record.value.is_some() || scope.credential_alternatives.is_some())
                         .then(|| alternatives::field(&record, id as usize));
-                    let known = known.or_else(|| alternatives::chosen(plan, &record, id, scope));
+                    let known =
+                        known.or_else(|| super::finite_eval::chosen(plan, &record, id, scope));
                     let printed = record.project(plan, scope, id)?;
                     Some(match known {
                         Some(value) => alternatives::attach(printed, value),
