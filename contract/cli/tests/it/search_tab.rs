@@ -106,6 +106,33 @@ component App:
     }
 }
 
+/// On iOS the row stands in UIKit's capsule, so it leaves no gap in the page and fits the capsule.
+/// On another platform, or with a `position` of its own, it stays as written.
+#[test]
+fn an_ios_tab_accessory_takes_no_space_in_the_page() {
+    use {exact_core_plan::BindingKey, exact_kernel_style::StyleId};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let placed = |host: &str, own: &str| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      text \"Page\"\n      row navigationTabAccessory=true{own}:\n        text \"Player\"\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let Ok(contract::PortCompiled::Ordinary(plan, _)) =
+            contract::compile_path_ported_for_target(&path, host)
+        else {
+            unreachable!()
+        };
+        [StyleId::PositionType, StyleId::Left, StyleId::Right]
+            .map(|id| plan.bindings.iter().filter(|b| b.is_style(id)).count())
+    };
+    assert_eq!(placed("ios", ""), [1, 1, 1]);
+    assert_eq!(placed("ios", " position=\"relative\""), [1, 0, 0]);
+    for host in ["android", "macos", "web"] {
+        assert_eq!(placed(host, ""), [0, 0, 0], "{host}");
+    }
+}
+
 /// Only iOS sets the search tab apart. Another platform takes a tab without the word.
 #[test]
 fn only_the_search_tab_of_an_ios_app_stands_apart() {

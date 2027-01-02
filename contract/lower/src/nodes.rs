@@ -691,6 +691,8 @@ impl Lowerer<'_> {
         crate::frames::check(tag, positional, expanded)?;
         let audio = media::audio_rows(tag, expanded, *span)?;
         let expanded = audio.as_deref().unwrap_or(expanded);
+        let capsule = contain::tab_accessory(expanded, self.cx.shortcut_platform);
+        let expanded = capsule.as_deref().unwrap_or(expanded);
         // @ref LLP 1074 T1 — a box that contains its absolutely positioned
         // descendants on every host is lowered `position: relative`.
         let relative = contain::positioned(
