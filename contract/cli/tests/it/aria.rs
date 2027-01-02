@@ -1315,7 +1315,7 @@ fn section_index_adjusts_the_value_and_reveals_the_matching_section() {
             r#"component App:
   state groups: string[2] = ["", "B"]
   view:
-    column height=180:
+    column height=180 id="_exact_local:i1-1":
       list testId="port" height=180 listStyle="plain" searchSectionIndex=true:
 {sections}
 "#
@@ -1330,6 +1330,7 @@ fn section_index_adjusts_the_value_and_reveals_the_matching_section() {
             r.dispatch(rail, Event::key(key)).unwrap();
             assert_eq!(value(&r), text);
             let dest = prop(&r, target, PropId::Id).unwrap();
+            assert_ne!(dest, "_exact_local:i1-1");
             let commands = r.take_commands();
             assert!(
                 commands

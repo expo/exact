@@ -158,7 +158,7 @@ pub(super) fn path(root: bool, at: Span, suffix: String) -> Expr {
 pub(crate) fn expand(file: &mut File, whole: bool) -> R {
     let mut needed = view_targets::qualify(file);
     needed.extend(private_ids(file, whole)?);
-    pass_paths(file, needed, None);
+    pass_paths(file, needed, None, ":u");
     Ok(())
 }
 
@@ -234,18 +234,43 @@ impl File {
     /// into a target and the control that names it. Reuse existing paths to
     /// components with private targets of their own.
     pub fn element_paths(&mut self, select: fn(&Node) -> bool) {
-        let needed = self
-            .components
-            .iter()
-            .filter(|c| Node::walk_once(&c.view).any(select))
-            .map(|c| c.name.clone())
-            .collect();
-        pass_paths(self, needed, Some(select));
+        let mut needed = BTreeSet::new();
+        // Every generated target contains this segment, even when its mount
+        // path is dynamic. Keep the segment absent from literal ids.
+        let mut longest = 0;
+        for c in &self.components {
+            let mut selected = false;
+            for node in Node::walk_once(&c.view) {
+                selected |= select(node);
+                let Node::Element { attrs, .. } = node else {
+                    continue;
+                };
+                if let Some(Attr {
+                    value: Expr::Str(id, _),
+                    ..
+                }) = attrs.iter().find(|a| a.name == "id")
+                {
+                    for part in id.split(':').skip(1) {
+                        longest = longest.max(part.bytes().take_while(|b| *b == b'i').count());
+                    }
+                }
+            }
+            if selected {
+                needed.insert(c.name.clone());
+            }
+        }
+        let marker = format!(":{}", "i".repeat(longest + 1));
+        pass_paths(self, needed, Some(select), &marker);
     }
 }
 
 /// Give each instance of the `needed` components its path from the root.
-fn pass_paths(file: &mut File, mut needed: BTreeSet<String>, select: Option<fn(&Node) -> bool>) {
+fn pass_paths(
+    file: &mut File,
+    mut needed: BTreeSet<String>,
+    select: Option<fn(&Node) -> bool>,
+    marker: &str,
+) {
     if needed.is_empty() {
         return;
     }
@@ -285,6 +310,7 @@ fn pass_paths(file: &mut File, mut needed: BTreeSet<String>, select: Option<fn(&
         calls(
             &mut c.view,
             select,
+            marker,
             &needed,
             i == 0,
             &mut 0,
@@ -297,6 +323,7 @@ fn pass_paths(file: &mut File, mut needed: BTreeSet<String>, select: Option<fn(&
             calls(
                 &mut preview.body,
                 select,
+                marker,
                 &needed,
                 true,
                 &mut 0,
@@ -321,6 +348,7 @@ fn pass_paths(file: &mut File, mut needed: BTreeSet<String>, select: Option<fn(&
 fn calls(
     nodes: &mut [Node],
     select: Option<fn(&Node) -> bool>,
+    marker: &str,
     needed: &BTreeSet<String>,
     root: bool,
     site: &mut usize,
@@ -342,7 +370,7 @@ fn calls(
             let old_index = index.clone();
             let (segment, source) = row_key(key, keyed_call, list, var, index, keys.len(), *span);
             let capture = push_key(keys, segment, body, keyed_call, *span);
-            calls(body, select, needed, root, site, keys);
+            calls(body, select, marker, needed, root, site, keys);
             keys.pop();
             if *site != before {
                 bind_key(body, capture);
@@ -364,8 +392,7 @@ fn calls(
         };
         if let Some((args, span)) = args {
             *site += 1;
-            let segment = if select.is_some() { "i" } else { "u" };
-            let value = path(root, span, format!(":{segment}{site}"));
+            let value = path(root, span, format!("{marker}{site}"));
             args.push(Attr {
                 name: LOCAL_ID_PATH.into(),
                 value: keyed(value, keys, span),
@@ -374,7 +401,7 @@ fn calls(
             });
         }
         for children in node.child_lists_mut() {
-            calls(children, select, needed, root, site, keys);
+            calls(children, select, marker, needed, root, site, keys);
         }
     }
 }
