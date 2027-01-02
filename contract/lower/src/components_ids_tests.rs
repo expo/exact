@@ -159,6 +159,7 @@ fn an_id_that_expansion_can_fold_counts_as_fixed() {
     let calls = ["p", "q"].map(|kind| format!("      Made(kind=\"{kind}\")\n"));
     let row = "      for i in [\"1\", \"2\"] key=i:\n        Made(kind=\"a\")\n";
     for (id, derive, shares) in [
+        ("(kind + kind)", "", true),
         ("made", "  derive made = kind\n", true),
         (
             "made",

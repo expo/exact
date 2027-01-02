@@ -1,7 +1,7 @@
 //! The ids that components write and name.
 
 use super::*;
-use contract_syntax::{inline::routes::collect_expr_idents, BinOp, TemplatePart};
+use contract_syntax::{inline::routes::collect_expr_idents, BinOp, TemplatePart, TypeExpr};
 
 /// The values by which `c` names an `id` that it does not write itself in the same arm or in one
 /// around it, each with the names bound there.
@@ -273,27 +273,32 @@ fn trace(
     bound: &[&str],
     left: &mut usize,
 ) -> Option<Vec<Piece>> {
-    let open = Some(vec![Piece::Open]);
+    let open = || vec![Piece::Open];
     if *left == 0 {
-        return open;
+        return Some(open());
     }
     *left -= 1;
-    let text = |e: &Expr| matches!(untyped(e), Expr::Str(..) | Expr::Template(..));
-    let piece = match untyped(value) {
-        Expr::None(_) => return None,
-        Expr::Some(value, _) => return trace(file, value, c, bound, left),
-        Expr::Template(parts, _) => {
-            return join(parts.iter().map(|part| match part {
-                TemplatePart::Text(text) => Some(vec![Piece::Text(text.clone())]),
-                TemplatePart::Expr(value) => trace(file, value, c, bound, left),
-            }))
-        }
+    let prop = |name: &str| contract_syntax::inline::visible_prop(c, name, bound);
+    let text = |e: &Expr| match untyped(e) {
+        Expr::Ident(name, _) => matches!(prop(name).and_then(|p| p.ty.as_ref()),
+            Some(TypeExpr::Named(ty, _)) if ty == "string"),
+        e => matches!(e, Expr::Str(..) | Expr::Template(..)),
+    };
+    match untyped(value) {
+        Expr::None(_) => None,
+        Expr::Some(value, _) => trace(file, value, c, bound, left),
+        Expr::Template(parts, _) => join(parts.iter().map(|part| match part {
+            TemplatePart::Text(text) => Some(vec![Piece::Text(text.clone())]),
+            TemplatePart::Expr(value) => trace(file, value, c, bound, left),
+        })),
         // Both sides of such a sum are strings.
         Expr::Binary(BinOp::Add, a, b, _) if text(a) || text(b) => {
-            return join([a, b].into_iter().map(|e| trace(file, e, c, bound, left)))
+            join([a, b].into_iter().map(|e| trace(file, e, c, bound, left)))
         }
-        Expr::Str(text, _) => Piece::Text(text.clone()),
-        Expr::Number(n, _) => Piece::Text(exact_plan::bytecode::js_number(*n)),
+        Expr::Str(text, _) if text.is_empty() => Some(Vec::new()),
+        Expr::Str(text, _) => Some(vec![Piece::Text(text.clone())]),
+        Expr::Number(n, _) => Some(vec![Piece::Text(exact_plan::bytecode::js_number(*n))]),
+        Expr::Ident(name, _) if prop(name).is_some() => Some(vec![Piece::Prop(name.clone())]),
         Expr::Ident(name, _) => {
             if bound.contains(&&**name) || c.states.iter().any(|s| s.name == *name) {
                 return None;
@@ -301,32 +306,21 @@ fn trace(
             if let Some(derive) = c.derives.iter().find(|d| d.name == *name) {
                 return trace(file, &derive.expr, c, &[], left);
             }
-            match c.props.iter().find(|p| p.name == *name) {
-                Some(prop) => Piece::Prop(prop.name.clone()),
-                None if c.injects.iter().any(|i| i.name == *name)
-                    || file.data_decls().iter().any(|d| d.name == *name) =>
-                {
-                    Piece::Open
-                }
-                None => return None,
-            }
+            let injected = c.injects.iter().any(|i| i.name == *name);
+            let data = file.data_decls().iter().any(|d| d.name == *name);
+            (injected || data).then(open)
         }
         // Expansion can fold any other value that reads something fixed, or nothing.
         value => {
             let mut names = BTreeSet::new();
             collect_expr_idents(value, &mut BTreeSet::new(), &mut names);
-            let computed = |name: String| {
+            let may_fold = |name: String| {
                 let name = Expr::Ident(name, value.span());
-                trace(file, &name, c, bound, left).is_none()
+                trace(file, &name, c, bound, left).is_some()
             };
-            return if !names.is_empty() && names.into_iter().all(computed) {
-                None
-            } else {
-                open
-            };
+            (names.is_empty() || names.into_iter().any(may_fold)).then(open)
         }
-    };
-    join([Some(vec![piece])].into_iter())
+    }
 }
 
 /// The `id` that a call of `name` in `caller` makes of one that `name` writes.
