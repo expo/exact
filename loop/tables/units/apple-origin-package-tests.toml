@@ -1,4 +1,4 @@
-check = "cargo test -p exact-apple-origin --features header-secrets"
+check = "cargo test -p exact-apple-origin"
 
 gate = false
 

@@ -74,7 +74,19 @@ func exact_origin_header_seal(_ raw: UnsafeMutableRawPointer, _ n: UnsafeMutable
     }
     handle = prefix + "chat.session"
     precondition(send("GET", "/absent", nil).kind == 1)
-    precondition(send("GET", "/me", "first-test-value").status == 200)
+    // Close waits for the request to arrive, so a close before the task starts never sees it.
+    var closedAfterStart = false
+    keychain.closing = {
+      for _ in 0..<500 where api.requests.isEmpty { usleep(10_000) }
+      closedAfterStart = !api.requests.isEmpty
+    }
+    let first = send("GET", "/me", "first-test-value")
+    if !closedAfterStart {
+      print("lease")
+      exit(1)
+    }
+    keychain.closing = nil
+    precondition(first.status == 200)
     precondition(api.requests.first?.headers["authorization"] == "Bearer first-test-value")
     precondition(send("GET", "/me", "second-test-value").status == 200)
     precondition(api.requests.last?.headers["authorization"] == "Bearer second-test-value")
@@ -134,6 +146,7 @@ final class TestKeychain {
   var closes = 0
   var value: LentBytes?
   var block: (() -> Void)?
+  var closing: (() -> Void)?
 }
 func exact_header_open(_ app: String, _ reader: UnsafeMutableRawPointer?)
   -> UnsafeMutableRawPointer?
@@ -152,6 +165,7 @@ func exact_header_read(
 }
 func exact_header_close(_ reader: UnsafeMutableRawPointer) {
   let store = Unmanaged<TestKeychain>.fromOpaque(reader).takeUnretainedValue()
+  store.closing?()
   store.closes += 1
   if store.closes == 12 { store.closed.signal() }
 }

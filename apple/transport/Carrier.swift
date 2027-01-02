@@ -713,8 +713,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     tasks.removeValue(forKey: ticket)
     let body = bodies.removeValue(forKey: id) ?? Data()
     let response = responses.removeValue(forKey: id)
-    var failure = error?.localizedDescription
     #if MAC_HEADER_SECRETS
+      var credentialed = false
       if let secrets = issued.removeValue(forKey: id) {
         let fields = (response?.allHeaderFields ?? [:]).flatMap { key, value in
           [Data(String(describing: key).utf8), Data(String(describing: value).utf8)]
@@ -724,13 +724,18 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
             || fields.contains(where: { field in field.range(of: secret) != nil })
         }) || HeaderSecrets.echoes(secrets, in: body) {
           refusals[id] = "the reply contains a kept secret"
-        } else if error != nil && refusals[id] == nil {
-          failure = "the credentialed request failed"
         }
+        credentialed = true
       }
     #endif
     let refusal = refusals.removeValue(forKey: id)
-    let message = refusal ?? failure
+    #if MAC_HEADER_SECRETS
+      let message =
+        refusal
+        ?? error.map { credentialed ? "the credentialed request failed" : $0.localizedDescription }
+    #else
+      let message = refusal ?? error?.localizedDescription
+    #endif
     let kind: UInt32 =
       refusal != nil ? 1 : (error as? URLError)?.code == .timedOut ? 2 : unsent ? 4 : 0
     let answer: Data?

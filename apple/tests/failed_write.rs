@@ -310,6 +310,11 @@ fn local_header_secrets() {
             "if secrets.contains(where:",
             "if false && secrets.contains(where:",
         ),
+        (
+            "lease",
+            "    var request = URLRequest(url: URL(string: call(raw).destination)!)",
+            "    if let reader = secrets.reader { exact_header_close(reader); secrets.reader = nil }\n    var request = URLRequest(url: URL(string: call(raw).destination)!)",
+        ),
     ] {
         let file = dir.join("Carrier.swift");
         if !from.is_empty() {
