@@ -389,17 +389,6 @@ impl SourceMap {
         &self.sources.module_aliases
     }
 
-    /// Compiled streams are opened by a library reply. They have no fetch
-    /// subscription row in the plan. Tests need their names before that reply.
-    pub fn compiled_streams(
-        &self,
-        target: &str,
-    ) -> Result<std::collections::BTreeSet<String>, String> {
-        let mut names = exact_library_build::app_streams(self.compiled_app_root(), target)?;
-        names.extend(self.compiled_streams.iter().cloned());
-        Ok(names)
-    }
-
     /// Whether TypeScript imports a stream from an app-owned module.
     pub fn imports_module_stream(&self) -> bool {
         self.sources.imports_module_stream
