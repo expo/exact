@@ -4,7 +4,7 @@ use exact_game_animated_preview as preview;
 use exact_game_bake::{bake_spec, BakeSpec, RendererKind, TargetKind};
 use exact_game_host::ViewFacts;
 use exact_linux_surface::ffi::{self, Host, Row, Session};
-use exact_linux_surface::games::Game;
+use exact_linux_surface::{games::Game, make};
 use std::ffi::c_void;
 
 #[path = "../../../asset-bake/tests/models/mod.rs"]
@@ -56,8 +56,15 @@ impl Window {
         };
         let shaders = bake_spec(&spec, TargetKind::Vulkan).unwrap().bundle;
         let shaders: &[u8] = Vec::leak(shaders);
-        // SAFETY: They were just baked.
+        let tool = std::env::var("EXACT_SPIRV_VAL").unwrap_or_else(|_| "spirv-val".into());
+        let validator = exact_gpu_bake::Spirv(&tool);
+        let meter =
+            exact_gpu_bake::bake_surface::<meter_view::Meter>("meter", "meter", validator, &[]);
+        let meter: &[u8] = Vec::leak(meter.unwrap());
+        // SAFETY: They were just baked, and so were `shaders`.
+        let meter = unsafe { Row::new("meter", make::<meter_view::Meter>, meter) };
         let rows = Vec::leak(vec![
+            meter,
             unsafe { Row::game("stage", game(true), shaders) },
             unsafe { Row::game("bare", game(false), shaders) },
         ]);
@@ -187,4 +194,19 @@ fn a_game_without_places_says_so() {
     );
     window.frame();
     assert_eq!(window.take(3), None);
+}
+
+#[test]
+#[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
+fn a_canvas_that_draws_no_game_refuses_each_change() {
+    let mut window = Window::open("meter");
+    window.change(1, "stage", None);
+    window.change(2, "stage", Some(&[1]));
+    for request in 1..=2 {
+        let why = window.take(6).expect("a request waits forever");
+        let refused = format!("{request} failed This canvas draws no game.");
+        assert!(why.starts_with(&refused), "{why}");
+    }
+    window.frame();
+    assert_eq!([window.take(6), window.take(3)], [None, None]);
 }

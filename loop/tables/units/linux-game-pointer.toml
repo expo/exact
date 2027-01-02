@@ -1,0 +1,19 @@
+check = "cargo build --locked -p exact-cli --bin exact && cargo build --locked -p exact-linux --features surface-games --bin exact-linux-desktop && xvfb-run -a dbus-run-session -- python3 host/linux/trials/gtk/pointer_test.py target/debug/exact"
+
+builds = "Builds the CLI, the window that holds an app's games, a small app with a game that looks around, and a module that gives Weston a mouse and a keyboard."
+exclusive = ["build-directory"]
+
+gate = false
+platform = "linux"
+hourly_seconds = 240
+paths = ["host/linux", "game/surface", "game/hosted", "game/session/src/devices.rs"]
+requires = [
+    "command -v xvfb-run dbus-run-session xdotool xset cc",
+    "weston --version | grep -q '^weston 13[.]'",
+    "pkg-config --exists libweston-13 wayland-server xkbcommon pixman-1",
+    "pkg-config --atleast-version=4.14 gtk4",
+    "vulkaninfo --summary",
+    '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''',
+]
+
+reason = "A game in a Linux app turns further than its window is wide, on X11 and on Wayland. Escape, another window or control, a hidden canvas and the game itself give the pointer back."

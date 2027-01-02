@@ -79,6 +79,10 @@ pub(crate) struct Playing {
     /// Whether the store lacks something that the game heard or did.
     unsaved: bool,
     last: WallTime,
+    /// Whether the mouse has a contact on the canvas.
+    contact: bool,
+    /// What the window was told last of [`Self::take_look`].
+    look: u32,
     #[cfg(feature = "sound")]
     sound: Option<exact_game_host::MobileAudioController>,
     #[cfg(feature = "models")]
@@ -113,6 +117,8 @@ impl Playing {
             store: None,
             unsaved: false,
             last: wall(),
+            contact: false,
+            look: 0,
             #[cfg(feature = "sound")]
             sound: (world.audio_output()).map(|mix| crate::sound::controller(mix, wake)),
             #[cfg(feature = "models")]
@@ -181,6 +187,28 @@ impl Playing {
         }
     }
 
+    /// Whether the game looks around with the pointer, if that changed: 0 while it does not, and
+    /// else another number for each new start of its devices, such as after a loaded save. A
+    /// window that holds the pointer lets go of it at each change.
+    pub fn take_look(&mut self) -> Option<String> {
+        let session = self.world.session();
+        let look = match session.wants_motion() {
+            true => session.device_epoch().wrapping_add(1).max(1),
+            false => 0,
+        };
+        (std::mem::replace(&mut self.look, look) != look).then(|| look.to_string())
+    }
+
+    pub fn hold(&mut self, at: HostTime, held: bool) {
+        let event = GameEvent::PointerLock(held);
+        self.take(Input::Device { at, event });
+    }
+
+    pub fn turn(&mut self, at: HostTime, way: [f32; 2]) {
+        let event = GameEvent::Motion(way.map(f64::from));
+        self.take(Input::Device { at, event });
+    }
+
     pub fn input(&mut self, at: HostTime, input: surface::Input<'_>) {
         let event = match input {
             surface::Input::Pointer(pointer) => {
@@ -205,6 +233,15 @@ impl Playing {
                 if pointer.kind == PointerKind::Mouse && !moves {
                     let event = GameEvent::Button(button, down);
                     self.take(Input::Device { at, event });
+                }
+                if pointer.kind == PointerKind::Mouse {
+                    // As on a page, the mouse of a game that looks around with it has buttons and no
+                    // place.
+                    let starts = down && !self.world.session().wants_motion();
+                    if !starts && !self.contact {
+                        return;
+                    }
+                    self.contact = starts || moves;
                 }
                 GameEvent::Pointer(At {
                     view: VIEW,
