@@ -859,6 +859,7 @@ struct Request {
     host: String,
     target: String,
     head: bool,
+    previews: bool,
     range: Option<String>,
     if_none_match: Option<String>,
 }
@@ -986,6 +987,7 @@ fn parse_request(
             .to_owned(),
         target: target.to_owned(),
         head: method == "HEAD",
+        previews,
         range: range.filter(|_| allow_range),
         if_none_match,
     })
@@ -1190,6 +1192,18 @@ fn resolve_ios_revision(revisions: &[Arc<IosRevision>], raw_path: &str) -> Optio
     }
 }
 
+fn region_digest(path: &str) -> Option<&str> {
+    let name = path.strip_prefix("/regions/")?;
+    let hash = name
+        .strip_suffix(".js")
+        .or_else(|| name.strip_suffix(".sites.json"))?;
+    (hash.len() == 43
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+    .then_some(hash)
+}
+
 fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     let raw_path = raw_target.split('?').next().unwrap_or("/");
     if raw_path.starts_with("/__exact_dev/ios/") {
@@ -1199,18 +1213,8 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     // A document can reach its scripts and inspector table after a rebuild.
     // Only files named by their own digest can come from a previous publication.
     let retained_asset = |dirs: &[PathBuf]| {
-        let name = raw_path.strip_prefix("/regions/")?;
-        let hash = name
-            .strip_suffix(".js")
-            .or_else(|| name.strip_suffix(".sites.json"))?;
-        let kind = content_type_for(Path::new(name));
-        if hash.len() != 43
-            || !hash
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return None;
-        }
+        let hash = region_digest(raw_path)?;
+        let kind = content_type_for(Path::new(raw_path));
         dirs.iter().rev().find_map(|dir| {
             let (file, size) = open_confined_file(dir, &raw_path[1..])?;
             // Only a retained asset needs a verified snapshot before sending.
