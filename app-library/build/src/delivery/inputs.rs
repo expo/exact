@@ -1,7 +1,10 @@
 use super::*;
 use code_config::LibraryDep;
 
-fn packages(
+/// The files of each local package and of the local packages that it uses. A package around the
+/// app leaves the app's folder to the source walk.
+pub(super) fn packages(
+    app: &Path,
     mut pending: Vec<PathBuf>,
     lang: Language,
     files: &mut BTreeSet<PathBuf>,
@@ -14,73 +17,149 @@ fn packages(
         if !seen.insert(dir.clone()) {
             continue;
         }
-        if dir.ancestors().any(|p| p.join(".git").exists()) {
-            // Include tracked files even when a later ignore rule matches them.
-            let out = std::process::Command::new("git")
-                .current_dir(&dir)
-                .args(["ls-files", "-coz", "--exclude-standard", "--", "."])
-                .output()
-                .map_err(|e| e.to_string())?;
-            if !out.status.success() {
-                return Err(String::from_utf8_lossy(&out.stderr).into_owned());
-            }
-            for name in std::str::from_utf8(&out.stdout)
-                .map_err(|e| e.to_string())?
-                .split_terminator('\0')
-            {
-                if name
-                    .split('/')
-                    .any(|part| matches!(part, "target" | ".build" | ".git"))
-                {
-                    continue;
-                }
-                let file = dir.join(name);
-                if file.is_file() {
-                    files.insert(file.canonicalize().map_err(|e| e.to_string())?);
-                }
-            }
-        } else {
-            collect(&dir, lang, true, true, files)?;
-        }
+        tree(&dir, app, files)?;
         if lang == Language::Swift {
-            // Only path dependencies can add another local package.
             let manifest =
                 fs::read_to_string(dir.join("Package.swift")).map_err(|e| e.to_string())?;
-            if !manifest.contains("path") {
-                continue;
-            }
-            for dep in swift_pkg::parse_sibling_package_swift(&dir)? {
-                if let swift_pkg::SwiftPackageDep::Local { path, .. } = dep {
-                    pending.push(path);
-                }
-            }
+            // A target has a path too, without a manifest in it.
+            pending.extend(
+                manifest
+                    .split("path:")
+                    .skip(1)
+                    .filter_map(|s| s.trim_start().strip_prefix('"')?.split('"').next())
+                    .map(|path| dir.join(path))
+                    .filter(|path| path.join("Package.swift").is_file()),
+            );
         } else {
-            let text = fs::read_to_string(dir.join("Cargo.toml")).map_err(|e| e.to_string())?;
-            let table = text.parse::<toml::Table>().map_err(|e| e.to_string())?;
-            crate_paths(&dir, &table, &mut pending);
+            crates(&dir, &mut pending, files)?;
         }
     }
     Ok(())
 }
 
-fn crate_paths(dir: &Path, table: &toml::Table, pending: &mut Vec<PathBuf>) {
-    for (key, value) in table {
-        let Some(child) = value.as_table() else {
+/// Every file below `top`. In a repository only the files that Git tracks count, so that each
+/// clone of a commit gives the same digest.
+fn tree(top: &Path, app: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+    let around = app != top && app.starts_with(top);
+    let mut folders = vec![top.to_owned()];
+    let mut seen = BTreeSet::new();
+    while let Some(dir) = folders.pop() {
+        if !seen.insert(dir.clone()) {
             continue;
-        };
-        if matches!(
-            key.as_str(),
-            "dependencies" | "build-dependencies" | "dev-dependencies"
-        ) {
-            for dep in child.values() {
-                if let Some(path) = dep.get("path").and_then(|v| v.as_str()) {
-                    pending.push(dir.join(path));
-                }
+        }
+        for path in entries(&dir)? {
+            // Git names a submodule, and a link to a folder, as one entry.
+            let Ok(target) = path.canonicalize() else {
+                continue;
+            };
+            let up = target != path && path.starts_with(&target);
+            // Cargo ignores the lock file of a dependency.
+            if up || path.ends_with("Cargo.lock") || around && target.starts_with(app) {
+                continue;
             }
-        } else {
-            crate_paths(dir, child, pending);
+            if target.is_dir() {
+                folders.push(target);
+            } else {
+                files.insert(target);
+            }
         }
     }
+    Ok(())
+}
+
+fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    if !dir.ancestors().any(|p| p.join(".git").exists()) {
+        let list = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let paths = list.map(|entry| entry.map(|e| e.path()).map_err(|e| e.to_string()));
+        return Ok(paths
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|path| !generated(path))
+            .collect());
+    }
+    let mut git = std::process::Command::new("git");
+    git.current_dir(dir).args(["ls-files", "-z", "--", "."]);
+    // A Git hook sets these for another folder.
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
+        git.env_remove(name);
+    }
+    let out = git.output().map_err(|e| format!("git ls-files: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+    }
+    let names = std::str::from_utf8(&out.stdout).map_err(|e| e.to_string())?;
+    Ok(names.split_terminator('\0').map(|n| dir.join(n)).collect())
+}
+
+fn generated(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| matches!(n, "target" | ".git" | ".build" | ".exact" | ".DS_Store"))
+}
+
+/// Adds the crates that the crate in `dir` names by path, itself or through its workspace.
+fn crates(
+    dir: &Path,
+    pending: &mut Vec<PathBuf>,
+    files: &mut BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    let read = |path: &Path| -> Result<toml::Table, String> {
+        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        text.parse().map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let table = read(&dir.join("Cargo.toml"))?;
+    let targets = table.get("target").and_then(|v| v.as_table());
+    let tables = targets.into_iter().flat_map(|t| t.values());
+    let mut shared = None;
+    // Cargo does not build the dev-dependencies of a dependency.
+    for deps in tables
+        .filter_map(|v| v.as_table())
+        .chain([&table])
+        .flat_map(|t| [t.get("dependencies"), t.get("build-dependencies")])
+        .filter_map(|v| v?.as_table())
+    {
+        for (name, dep) in deps {
+            if let Some(path) = dep.get("path").and_then(|v| v.as_str()) {
+                pending.push(dir.join(path));
+            } else if dep.get("workspace").is_some() {
+                if shared.is_none() {
+                    shared = Some(workspace(dir, &table, &read)?);
+                }
+                let Some((root, table)) = shared.as_ref().unwrap() else {
+                    continue;
+                };
+                files.insert(root.join("Cargo.toml"));
+                let path = table
+                    .get("workspace")
+                    .and_then(|w| w.get("dependencies")?.get(name)?.get("path")?.as_str());
+                pending.extend(path.map(|path| root.join(path)));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn workspace(
+    dir: &Path,
+    table: &toml::Table,
+    read: &dyn Fn(&Path) -> Result<toml::Table, String>,
+) -> Result<Option<(PathBuf, toml::Table)>, String> {
+    let named = table
+        .get("package")
+        .and_then(|p| p.get("workspace")?.as_str())
+        .map(|path| dir.join(path).canonicalize())
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    for root in named.as_deref().unwrap_or(dir).ancestors() {
+        let file = root.join("Cargo.toml");
+        if file.is_file() {
+            let table = read(&file)?;
+            if table.contains_key("workspace") {
+                return Ok(Some((root.to_owned(), table)));
+            }
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn manifest(folder: &Path) -> Result<serde_json::Value, String> {
@@ -120,6 +199,7 @@ pub(super) fn validate(folder: &Path) -> Result<(), String> {
 
 fn declared(
     folder: &Path,
+    app: &Path,
     lang: Language,
     target: &str,
     files: &mut BTreeSet<PathBuf>,
@@ -171,7 +251,7 @@ fn declared(
             }
         }
     }
-    packages(local, lang, files)?;
+    packages(app, local, lang, files)?;
     inputs.remove(&code_config::manifest_path(folder));
     Ok(inputs)
 }
@@ -213,15 +293,10 @@ fn collect(
         let file = entry.path();
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         if kind.is_dir() {
-            if recursive
-                && !matches!(
-                    entry.file_name().to_str(),
-                    Some("target" | ".git" | ".build")
-                )
-            {
+            if recursive && !generated(&file) {
                 collect(&file, lang, true, data, files)?;
             }
-        } else if data || source(&file, lang) {
+        } else if data && !generated(&file) || source(&file, lang) {
             if kind.is_file() {
                 files.insert(file);
             } else if kind.is_symlink() && file.is_file() {
@@ -235,6 +310,16 @@ fn collect(
     Ok(())
 }
 
+/// The outermost folder around `folder` that holds an app, or the module or app itself.
+fn app_folder(folder: &Path) -> &Path {
+    let own = providers::module_folder(folder).unwrap_or(folder);
+    own.ancestors()
+        .take_while(|dir| dir.starts_with(source::repository(own)))
+        .filter(|dir| dir.join("app.contract").is_file())
+        .last()
+        .unwrap_or(own)
+}
+
 fn selected(
     folder: &Path,
     lang: Language,
@@ -245,7 +330,10 @@ fn selected(
     let mut files = BTreeSet::new();
     collect(&folder, lang, false, false, &mut files)?;
     for (paths, data) in [
-        (declared(&folder, lang, target, &mut files)?, false),
+        (
+            declared(&folder, app_folder(&folder), lang, target, &mut files)?,
+            false,
+        ),
         (explicit(&folder, manifest)?, true),
     ] {
         for path in paths {
@@ -351,8 +439,15 @@ pub(crate) fn check(
         }
         let name = display_rel(&root, &path);
         let line = serde_json::json!({"code":{"inputs":[name]}});
+        // A local package counts by the files that Git tracks.
+        let git =
+            if !path.starts_with(&root) && path.starts_with(repo) && repo.join(".git").exists() {
+                "Add the file to Git, or add"
+            } else {
+                "Add"
+            };
         return Err(format!(
-            "{} reads undeclared input {name}. Add {line} to {}.",
+            "{} reads undeclared input {name}. {git} {line} to {}.",
             source.display(),
             config.display()
         ));

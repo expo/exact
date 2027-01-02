@@ -385,3 +385,181 @@ const _: &str = deck::CARD;
     }
     assert!(missed.is_empty(), "{missed:#?}");
 }
+
+fn digest_of(app: &Path) -> String {
+    let mut b = PlanBuilder::new(0, 0);
+    let string = b.primitive(TypeKind::String);
+    b.source("greet", &[string], string);
+    let plan = b.finish().unwrap();
+    let digest = delivery_digest(app, Host::Macos, &plan, &serde_json::json!({}));
+    format!("{:?}", digest.unwrap().unwrap())
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(["-c", "protocol.file.allow=always"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(status.status.success(), "git {args:?}: {status:?}");
+}
+
+/// The crate `kit` holds the app, a submodule, a linked folder and a crate that its workspace
+/// names. Each clone of the commit has one digest, and only code changes it.
+#[test]
+fn a_repository_gives_one_digest_for_its_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kit, lib) = (dir.path().join("kit"), dir.path().join("lib"));
+    let write = |path: PathBuf, text: &str| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(lib.join("v.c"), "int v;");
+    git(&lib, &["init", "-q"]);
+    git(&lib, &["add", "."]);
+    git(&lib, &["commit", "-qm", "one"]);
+    write(
+        kit.join("Cargo.toml"),
+        "[workspace]\nmembers=['part']\nexclude=['app']\n[workspace.dependencies]\npart={path='part'}\nother={path='other'}\n[package]\nname='kit'\nversion='1.0.0'\n[dependencies]\npart.workspace=true\n",
+    );
+    for (name, text) in [
+        ("src/lib.rs", ""),
+        ("part/Cargo.toml", "[package]\nname='part'\nversion='1.0.0'\n"),
+        ("part/src/lib.rs", ""),
+        ("part/Cargo.lock", ""),
+        ("shared/w.c", "int w;"),
+        ("app/Cargo.toml", "[dependencies]\nkit={path='..'}\n"),
+        ("app/Cargo.lock", ""),
+        ("app/app.contract", "component App:\n  view:\n    text \"Hi\"\n"),
+        ("app/app.json", "{}"),
+        ("app/app.rs", "exact_app::export!(App: greet);\n#[cfg_attr(windows, path = \"pc.rs\")] #[cfg_attr(unix, path = \"sys/un.rs\")] mod os;\ncfg_if! { if #[cfg(unix)] { mod posix; } else { mod nt; } }"),
+        ("app/sys/un.rs", ""),
+        ("app/posix/mod.rs", ""),
+    ] {
+        write(kit.join(name), text);
+    }
+    git(&kit, &["init", "-q"]);
+    git(
+        &kit,
+        &[
+            "submodule",
+            "-q",
+            "add",
+            lib.to_str().unwrap(),
+            "vendor/lib",
+        ],
+    );
+    #[cfg(unix)]
+    for (target, link) in [("../shared", "src/shared"), ("../..", "src/up")] {
+        std::os::unix::fs::symlink(target, kit.join(link)).unwrap();
+    }
+    git(&kit, &["add", "."]);
+    git(&kit, &["commit", "-qm", "one"]);
+    let clone = dir.path().join("deeper/clone");
+    git(
+        dir.path(),
+        &[
+            "clone",
+            "-q",
+            "--recurse-submodules",
+            kit.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    );
+    let app = kit.join("app");
+    let first = digest_of(&app);
+    assert_eq!(first, digest_of(&clone.join("app")));
+    for name in [
+        ".DS_Store",
+        "part/Cargo.lock",
+        "notes.txt",
+        "app/app.ts",
+        "app/README.md",
+        "app/.exact/build/x",
+        "app/app.contract",
+    ] {
+        write(kit.join(name), "// edit");
+        assert_eq!(first, digest_of(&app), "{name}");
+    }
+    let mut code = vec![
+        "src/lib.rs",
+        "part/src/lib.rs",
+        "vendor/lib/v.c",
+        "app/sys/un.rs",
+        "app/posix/mod.rs",
+    ];
+    if cfg!(unix) {
+        code.push("shared/w.c");
+    }
+    for name in code {
+        let before = fs::read(kit.join(name)).unwrap();
+        write(kit.join(name), "// edit");
+        assert_ne!(first, digest_of(&app), "{name}");
+        fs::write(kit.join(name), before).unwrap();
+    }
+    assert_eq!(first, digest_of(&app));
+}
+
+/// A package manifest is read as text, so that publishing an update needs no Swift.
+#[test]
+fn a_swift_package_counts_with_the_packages_it_names_by_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut files = BTreeSet::new();
+    for (name, text) in [
+        (
+            "kit/Package.swift",
+            ".package(path: \"../inner\"), .target(name: \"Kit\", path: \"Code\")",
+        ),
+        ("kit/Code/kit.swift", ""),
+        ("inner/Package.swift", ""),
+        ("inner/inner.swift", ""),
+    ] {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    inputs::packages(
+        dir.path(),
+        vec![dir.path().join("kit")],
+        Language::Swift,
+        &mut files,
+    )
+    .unwrap();
+    assert_eq!(files.len(), 4, "{files:?}");
+}
+
+#[test]
+fn a_crate_counts_with_the_crates_its_workspace_names_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut files = BTreeSet::new();
+    for (name, text) in [
+        (
+            "Cargo.toml",
+            "[workspace.dependencies]\nb = {path='b'}\nunused = {path='unused'}\n",
+        ),
+        (
+            "a/Cargo.toml",
+            "[dependencies]\nb.workspace = true\n[dev-dependencies]\ntools = {path='../tools'}",
+        ),
+        (
+            "b/Cargo.toml",
+            "[target.'cfg(unix)'.dependencies]\nc = {path='../c'}",
+        ),
+        ("b/src/lib.rs", ""),
+        ("c/Cargo.toml", ""),
+    ] {
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    inputs::packages(
+        dir.path(),
+        vec![dir.path().join("a")],
+        Language::Rust,
+        &mut files,
+    )
+    .unwrap();
+    assert_eq!(files.len(), 5, "{files:?}");
+}

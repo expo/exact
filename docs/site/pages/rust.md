@@ -191,9 +191,10 @@ the same operation on both.
 A signed update pins `app.rs`, the Rust files beside it, `Cargo.toml`
 and `Cargo.lock`. Exact follows `mod`, `#[path]` and literal paths in
 `include!`, `include_str!` and `include_bytes!`. Local crates and their
-local dependencies count in full except for `target`, `.build`, `.git`
-and files Git ignores. Commit the lock file written by the first
-development build. Releases with a Cargo manifest require it.
+local dependencies count by the files that Git tracks, so each clone of a
+commit accepts the same updates. Add a new file to Git before a release.
+Commit the lock file written by the first development build. Releases
+with a Cargo manifest require it.
 
 If code computes a path or a build script reads an extra file outside
 its crate, list it in `module.json`. For example,

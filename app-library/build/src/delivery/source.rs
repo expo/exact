@@ -145,18 +145,31 @@ struct Rust<'a> {
 
 impl<'ast> Visit<'ast> for Rust<'_> {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        let path = item.attrs.iter().find_map(|attr| {
-            if !attr.path().is_ident("path") {
+        let paths = self.paths.clone();
+        let named = |meta: &syn::Meta| {
+            let syn::Meta::NameValue(pair) = meta else {
                 return None;
+            };
+            let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(name),
+                ..
+            }) = &pair.value
+            else {
+                return None;
+            };
+            pair.path.is_ident("path").then(|| paths.join(name.value()))
+        };
+        let path = item.attrs.iter().find_map(|attr| named(&attr.meta));
+        // Each system can have a file of its own. All of them count.
+        for attr in item.attrs.iter().filter(|a| a.path().is_ident("cfg_attr")) {
+            let metas = attr.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            );
+            for file in metas.iter().flatten().filter_map(named) {
+                let parent = file.parent().unwrap().to_owned();
+                self.pending.push((file, parent));
             }
-            let syn::Expr::Lit(value) = &attr.meta.require_name_value().ok()?.value else {
-                return None;
-            };
-            let syn::Lit::Str(name) = &value.lit else {
-                return None;
-            };
-            Some(self.paths.join(name.value()))
-        });
+        }
         let dir = self
             .modules
             .join(item.ident.to_string().trim_start_matches("r#"));
@@ -200,6 +213,25 @@ impl<'ast> Visit<'ast> for Rust<'_> {
             for arg in &args {
                 self.visit_expr(arg);
             }
+        } else {
+            // cfg_if! and its like hold items in braces.
+            let _ = mac.parse_body_with(|input: syn::parse::ParseStream<'_>| {
+                while !input.is_empty() {
+                    if input.peek(syn::token::Brace) {
+                        let items;
+                        syn::braced!(items in input);
+                        if let Ok(file) = items.parse::<syn::File>() {
+                            self.visit_file(&file);
+                        }
+                    } else {
+                        input.step(|c| match c.token_tree() {
+                            Some((_, rest)) => Ok(((), rest)),
+                            None => Err(c.error("a token")),
+                        })?;
+                    }
+                }
+                Ok(())
+            });
         }
     }
 }

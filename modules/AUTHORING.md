@@ -3893,8 +3893,10 @@ Exact includes the entry, nearby sources and headers, configured sources,
 include folders, libraries, packages and lock files. It follows literal
 paths from each source, including Rust modules and `include_str!`, C and
 C++ includes and embeds, and Zig imports and embeds. It counts whole
-local crates and packages, including their local dependencies. It skips
-`target`, `.build`, `.git` and files Git ignores inside those packages.
+local crates and packages, including their local dependencies, by the
+files that Git tracks. Every clone of a commit then accepts the same
+updates. Add a new file to Git before a release. Outside a repository,
+each file counts except those in `target`, `.build` and `.exact`.
 
 List any remaining inputs in `module.json`. For example, if a macro
 computes the name of a data file, write
