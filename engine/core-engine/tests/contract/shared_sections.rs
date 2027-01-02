@@ -451,10 +451,10 @@ fn windowed_rows_that_a_call_supplies_keep_their_swipes() {
     }
 }
 
-/// One press changes the region around a call and the rows in it, which keep their number.
+/// One press changes the region around the calls and the rows in them, which keep their number.
+/// `Feed` has no state, so the region visits its list again.
 #[test]
 fn swiped_rows_in_a_loop_or_a_choice_act_as_their_copies() {
-    let row = "row delete=drop(day) height=44 testId=`del-$name-${day}`:\n  text (open ? `Open ${day}` : `Shut ${day}`)";
     let steps = [
         ("flip", None),
         ("del-one-2-delete", None),
@@ -464,18 +464,42 @@ fn swiped_rows_in_a_loop_or_a_choice_act_as_their_copies() {
         ("list-two", Some(0.)),
         ("del-one-3-delete", None),
     ];
-    let source = swiped("listStyle=\"none\"", [row, row]).replacen(
-        "  action drop(",
-        "  state open = true\n  action flip:\n    open = !open\n  action drop(",
-        1,
-    );
-    let (app, rest) = source.split_once("      Feed(").unwrap();
-    let (calls, components) = rest.split_once("component Feed").unwrap();
     for guard in ["if days.length > 0:", "for left in [1] key=left:"] {
-        let button = "button (open ? \"On\" : \"Off\") press=flip testId=\"flip\"";
-        let calls = nest(&format!("{button}\n      Feed({calls}"), 2).replacen("  ", "        ", 1);
-        let guarded = format!("{app}      {guard}\n{calls}component Feed{components}");
-        let last = compare(&guarded, 2, &steps);
+        let call = |name: &str| {
+            format!(
+                r#"        Feed(title={name:?}):
+          for day in days key=day:
+            row delete=drop(day) height=44 testId=`del-{name}-${{day}}`:
+              text (open ? `Open ${{day}}` : `Shut ${{day}}`)
+"#
+            )
+        };
+        let source = format!(
+            r#"component App:
+  state days = range(40)
+  state open = true
+  state log = ""
+  action flip:
+    open = !open
+  action drop(day: number):
+    log = `${{log}}${{day}} `
+    days = days.filter((one) => one != day)
+  view:
+    column width=300 height=700:
+      text log testId="log"
+      {guard}
+        button (open ? "On" : "Off") press=flip testId="flip"
+{}{}component Feed(title: string):
+  slot
+  view:
+    column:
+      list testId=`list-${{title}}` height=250 virtualized=true estimated-item-height=44:
+        children
+"#,
+            call("one"),
+            call("two")
+        );
+        let last = compare(&source, 2, &steps);
         assert!(
             last.iter().any(|line| line.contains("\"2 9 3 \"")),
             "{last:#?}"
