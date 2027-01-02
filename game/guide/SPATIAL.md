@@ -1022,7 +1022,7 @@ component App:
         text (model?.shown ?? false) ? "Loaded" : "Empty"
 ```
 
-The calls take a converted bundle and follow the rules above: one request for each place, two places at once, 30 seconds, 96 MiB and a direct HTTPS address. The answer shows together with the frame that it is about. A later request for a place ends the download of the earlier one. A model that the game is already loading can still appear before its replacement. Use a mutation for each request when the page must know that, since a mutation keeps only the answer of its last send. Closing the window ends the downloads. `exact check linux` refuses both calls for a game without places. Windows shows no games.
+The calls take a converted bundle and follow the rules above: one request for each place, two places of a canvas at once, 30 seconds, 96 MiB and a direct HTTPS address. The answer shows together with the frame that it is about. A later request for a place ends the download of the earlier one. A model that the game is already loading can still appear before its replacement. Use a mutation for each request when the page must know that, since a mutation keeps only the answer of its last send. Closing the window ends the downloads. `exact check linux` refuses both calls for a game without places. Windows shows no games.
 
 [Your own game](../GUIDE.md#in-an-app-on-linux) takes models on a canvas of any name and size. Export `places` from its crate, as for Android, and install the presenters with the `surface-models` feature:
 

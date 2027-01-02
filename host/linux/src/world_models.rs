@@ -9,11 +9,12 @@ use std::time::Duration;
 
 const LIMIT: usize = 96 << 20;
 const TIME: Duration = Duration::from_secs(30);
+/// Of each canvas.
 const PLACES: usize = 2;
 /// A replaced download can hold its thread until its server sends or [`TIME`] ends.
 const THREADS: usize = 8;
 
-pub(crate) const HIDDEN: &str = "Show the game before changing a model.";
+const HIDDEN: &str = "Show the game before changing a model.";
 
 /// The name and the seconds of each animation of a loaded model, or `None` for an empty place.
 pub type Shown = Option<Vec<(String, f64)>>;
@@ -23,6 +24,10 @@ pub type Canvas = (u32, u32);
 
 /// The places that the mounted games reserve. An error ends the window.
 pub trait Places {
+    /// Whether the window has shown `canvas`, whose game exists from then on.
+    fn shows(&self, _canvas: Canvas) -> bool {
+        true
+    }
     /// Fills a place of the game on `canvas`. Without a bundle it empties the place.
     fn change(
         &mut self,
@@ -133,7 +138,7 @@ impl ModelRequests {
         game: &mut impl Places,
     ) -> Result<bool, String> {
         while let Some(send) = engine.pop_model_send() {
-            self.start(engine, send);
+            self.start(engine, game, send);
         }
         while let Ok((id, result)) = self.fetched.try_recv() {
             let Some(at) = self.active.iter().position(|r| r.id == id) else {
@@ -195,16 +200,19 @@ impl ModelRequests {
     fn start<const D: bool, const E: bool, const R: bool, const S: u32>(
         &mut self,
         engine: &mut CoreEngine<D, E, R, S>,
+        game: &impl Places,
         send: Box<ModelSend>,
     ) {
-        let Some(canvas) = engine.model_target(&send) else {
+        let target = engine.model_target(&send);
+        let Some(canvas) = target.filter(|canvas| game.shows(*canvas)) else {
             self.answered = true;
             engine.answer_model_with_clips(send, Err(HIDDEN.into()));
             return;
         };
         let asked = (canvas, &send.place);
-        let places = self.active.iter().map(|r| (r.canvas, &r.send.place));
-        let others: BTreeSet<_> = places.filter(|place| *place != asked).collect();
+        let places = self.active.iter().filter(|r| r.canvas == canvas);
+        let places = places.map(|r| &r.send.place);
+        let others: BTreeSet<_> = places.filter(|place| **place != send.place).collect();
         // The game can still show a request that it has, so only the game answers that one.
         let waits =
             |r: &Request| !matches!(r.stage, Stage::Sent) && (r.canvas, &r.send.place) == asked;
