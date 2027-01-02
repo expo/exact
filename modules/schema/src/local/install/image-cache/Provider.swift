@@ -17,12 +17,14 @@ final class ImageCacheModule: ExactModule {
   nonisolated static func clear(in caches: URL) -> Double {
     let folder = caches.appendingPathComponent("exact-image-cache", isDirectory: true)
     let files = FileManager.default.enumerator(
-      at: folder, includingPropertiesForKeys: [.fileSizeKey])
+      at: folder, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey])
     var freed = 0
     while let file = files?.nextObject() as? URL {
-      guard file.pathExtension == "exic" else { continue }
-      let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-      if (try? FileManager.default.removeItem(at: file)) != nil { freed += size }
+      guard file.pathExtension == "exic",
+        let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+        info.isRegularFile == true, let size = info.fileSize
+      else { continue }
+      if unlink(file.path) == 0 { freed += size }
     }
     return Double(freed)
   }

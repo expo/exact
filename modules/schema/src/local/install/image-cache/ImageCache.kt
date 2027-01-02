@@ -2,6 +2,8 @@ package exact.local.image_cache
 
 import exact.android.ExactModuleContext
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -20,7 +22,8 @@ suspend fun clearImageCache(context: ExactModuleContext): Double {
 /** Exact keeps each picture in a file of its own, in one folder for each account. */
 private fun clear(caches: File): Double =
     File(caches, "exact-image-cache").walk()
-        .filter { it.isFile && it.extension == "exic" }
+        .onEnter { !Files.isSymbolicLink(it.toPath()) }
+        .filter { it.extension == "exic" && Files.isRegularFile(it.toPath(), LinkOption.NOFOLLOW_LINKS) }
         .sumOf { file ->
             val size = file.length()
             if (file.delete()) size.toDouble() else 0.0

@@ -2787,8 +2787,8 @@ the old sandbox needs an export or backup.
 
 ## Clear the pictures kept on disk
 
-On iOS and Android, Exact keeps up to 128 MiB of the pictures that an app
-loads, for the next launch. To offer a button that removes them, run
+On iOS and Android, Exact saves pictures on disk for the next launch.
+To offer a button that clears the picture cache for all accounts, run
 `exact module install image-cache`:
 
 ```text
@@ -2807,8 +2807,8 @@ component App:
           box
 ```
 
-The answer is the size of the removed files in bytes. Pictures that are in
-memory, such as those on the screen, stay until the app closes. The web has no
+The answer is the size of the removed files in bytes. Clearing the cache
+leaves pictures on the screen and downloads in progress alone. The web has no
 such call, because a page cannot clear the browser's cache. In an app that also
 builds for the web, put the button in a component that only phones show, under
 `if page.platform == "ios":` and `"android"`.
