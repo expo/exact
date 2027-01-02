@@ -58,7 +58,7 @@ extension ExactMacAppDelegate {
       button.mouseUp(with: mouse(.leftMouseUp))
     }
     // The display that shows the window, unless it sleeps and so draws no frames.
-    let screen = window.screen.flatMap { screen -> NSScreen? in
+    let screen = (window.screen ?? NSScreen.main).flatMap { screen -> NSScreen? in
       let key = NSDeviceDescriptionKey("NSScreenNumber")
       let display = screen.deviceDescription[key] as? CGDirectDisplayID
       return CGDisplayIsAsleep(display ?? CGMainDisplayID()) == 0 ? screen : nil
