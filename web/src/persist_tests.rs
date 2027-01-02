@@ -293,3 +293,29 @@ fn web_settings_and_routed_accounts_refuse_a_restored_state_by_name() {
     let said = refusal(&routed, include_str!("../tests/auth-cookie/app.json"));
     assert!(said.contains("Remove `restore`"), "{said}");
 }
+
+#[test]
+fn a_state_with_a_key_reads_what_it_kept_in_another_place() {
+    let root = include_str!("../../engine/core-plan/tests/fixtures/scheme-root.contract");
+    let store = include_str!("../../engine/core-plan/tests/fixtures/scheme-store.contract");
+    let renamed = store.replace("appearance", "look");
+    let key = "exact:persist:v1:dev.exact.test:scheme";
+    let first = "persistHydrate(0,'system');slots=['dark'];persistSave();\
+                 console.log(JSON.stringify([...store]))";
+    let mut kept = on_page(root, "", "[]", first);
+    assert_eq!(kept, format!(r#"[["{key}","\"dark\""]]"#));
+    for (source, read, write) in [(store, "dark", "light"), (&renamed, "light", "dark")] {
+        let edit = format!(
+            "if(persistHydrate(0,'system')!=='{read}')throw Error('lost');\
+             slots=['{write}'];persistSave();console.log(JSON.stringify([...store]))"
+        );
+        kept = on_page(source, "", &kept, &edit);
+        assert_eq!(kept, format!(r#"[["{key}","\"{write}\""]]"#));
+    }
+    // Without the key the store keeps a value of its own. A value of another type is not read.
+    let read = "console.log(persistHydrate(0,'system'))";
+    let plain = store.replace(" key=\"scheme\"", "");
+    assert_eq!(on_page(&plain, "", &kept, read), "system");
+    let number = format!(r#"[["{key}","7"]]"#);
+    assert!(on_page(store, "", &number, read).ends_with("system"));
+}

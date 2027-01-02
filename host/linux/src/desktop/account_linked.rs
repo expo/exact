@@ -32,7 +32,7 @@ impl Linked {
 
     /// End the calls of the last login. Nothing that still answers them reaches the next one. The
     /// texts that wait leave if the app itself signed out, and are dropped otherwise.
-    fn follow<B: LeasedBackend + 'static>(&mut self, door: &AccountDoor<'_, B>) {
+    fn follow<'a, B: LeasedBackend + 'static, S: Seat<'a, B>>(&mut self, door: &S) {
         let generation = door.generation();
         if self.generation != generation {
             let own = door.signed_out() == Some(self.generation);
@@ -49,9 +49,9 @@ impl Linked {
     }
 
     /// Allow the calls with these tickets to use the clipboard, and copy the texts of the press.
-    pub fn press<B: LeasedBackend + 'static>(
+    pub fn press<'a, B: LeasedBackend + 'static, S: Seat<'a, B>>(
         &mut self,
-        door: &mut AccountDoor<'_, B>,
+        door: &mut S,
         made: Range<Ticket>,
     ) {
         self.follow(door);
@@ -67,7 +67,7 @@ impl Linked {
         }
     }
 
-    pub fn receive<B: LeasedBackend + 'static>(&mut self, door: &mut AccountDoor<'_, B>) {
+    pub fn receive<'a, B: LeasedBackend + 'static, S: Seat<'a, B>>(&mut self, door: &mut S) {
         self.follow(door);
         self.calls.receive(|capability, arrived| match arrived {
             Arrived::Reply(reply) => door.deliver(capability, reply),
@@ -84,9 +84,9 @@ impl Linked {
         });
     }
 
-    pub fn dispatch<B: LeasedBackend + 'static>(
+    pub fn dispatch<'a, B: LeasedBackend + 'static, S: Seat<'a, B>>(
         &mut self,
-        door: &mut AccountDoor<'_, B>,
+        door: &mut S,
         mut sent: Vec<Call<DoorCapability>>,
         cancelled: Vec<Ticket>,
         withheld: bool,

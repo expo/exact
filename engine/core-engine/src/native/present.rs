@@ -60,6 +60,17 @@ pub(in super::super) fn field(
     ) {
         row.editor_events |= 1 << 16;
     }
+    #[cfg(any(not(exact_core_product), exact_list_search))]
+    if row.search != 0
+        && source
+            .properties
+            .carried()
+            .as_deref()
+            .and_then(|props| crate::carried::column_text(props, PropId::SearchBarPlacement))
+            .is_some_and(|word| *word == "list-header")
+    {
+        row.editor_events |= 1 << 18;
+    }
     #[cfg(any(not(exact_core_product), exact_inline_cancel))]
     if row.search != 0
         && exact_core_plan::handles(

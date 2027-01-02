@@ -86,7 +86,7 @@ impl Candidate {
             format!("test \"the failed request is presented\"\n  {}\n", steps.join("\n  "));
         let mode = app.verification();
         let entry = app.path.join("app.contract");
-        let tests = contract::app_tests(&source, &entry, mode.runs_as())
+        let tests = contract::app_tests(&source, &entry, mode.platform())
             .map_err(|error| error.to_string())?;
         test_driver::check_calls(&tests, app.path, mode, app.suite.and_then(|s| s.shared_plan()))?;
         let [test] = tests.as_slice() else { return Err("expected one failure test".into()) };

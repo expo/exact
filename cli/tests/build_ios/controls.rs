@@ -17,12 +17,8 @@ fn recording_controls_are_checked_for_their_host_and_profile() {
         assert_eq!(check(args), "", "{args}");
     }
     assert!(check("check ios --release").contains("Remove controls"));
-    // The preview has no recorder, and removing the control would not give it one.
-    let strict = check("check --strict");
-    assert!(
-        strict.contains("startAudioRecording") && !strict.contains("controls"),
-        "{strict}"
-    );
+    // The preview has no recorder, and an app that names a host is checked for that host alone.
+    assert_eq!(check("check --strict"), "");
 
     let mut app: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("app.json")).unwrap()).unwrap();

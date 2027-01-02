@@ -314,6 +314,7 @@ mod fonts;
 mod models;
 mod modules;
 mod nested_steps;
+mod persist_keys;
 mod persist_records;
 mod row_motion;
 mod saved_size;

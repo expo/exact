@@ -784,8 +784,13 @@ component Deck:
         assert_eq!(errors[0].id, "lower-grouped-list", "{style}");
         assert!(errors[0].message.contains("-exact-card"), "{errors:?}");
     }
-    for host in ["web", "android", "linux", "windows"] {
-        assert!(compile("sidebar", host).is_err(), "{host}");
+    for (host, sidebar) in [
+        ("web", true),
+        ("android", false),
+        ("linux", false),
+        ("windows", false),
+    ] {
+        assert_eq!(compile("sidebar", host).is_ok(), sidebar, "{host}");
         assert!(compile("inset-grouped", host).is_ok(), "{host}");
     }
 }

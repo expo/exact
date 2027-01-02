@@ -520,6 +520,18 @@ pub(crate) fn sections(
     class: ClassRows<'_>,
     declaration_arms: &HashSet<(u32, u8)>,
 ) -> Result<Vec<Node>, LowerError> {
+    let (header, children) = match children.split_first() {
+        Some((first @ Node::Element { tag, attrs, .. }, rest))
+            if crate::search::is_search(tag, attrs)
+                && attrs.iter().any(|a| {
+                    a.name == "searchBarPlacement"
+                        && matches!(&a.value, Expr::Str(s, _) if s == "list-header")
+                }) =>
+        {
+            (Some(first), rest)
+        }
+        _ => (None, children),
+    };
     // A section made by a loop or a condition may stand first or follow others.
     let fixed_start = matches!(children.first(), Some(Node::Element { .. }));
     let mut sections = children
@@ -544,6 +556,9 @@ pub(crate) fn sections(
     } else if list.source {
         inset::source_list(&mut sections, &actions::chevron(class.cx));
     }
+    if let Some(header) = header {
+        sections.insert(0, header.clone());
+    }
     Ok(sections)
 }
 
@@ -564,14 +579,30 @@ const NAMED_SYMBOL: &str = "symbol";
 /// A `symbol:` image source's Apple name, as the kernel names it; a source
 /// a template writes (`symbol:${name}`) is [`NAMED_SYMBOL`].
 fn symbol<'a>(cx: Option<&crate::cx::LowerCx>, node: &'a Node) -> Option<&'a str> {
-    let Node::Element {
-        tag, positional, ..
-    } = node
-    else {
-        return None;
-    };
-    match (tag.as_str(), positional.first()) {
-        ("image", Some(Expr::Str(src, _))) => {
+    source_symbol(cx, image_source(node)?)
+}
+
+/// Whether `node` is a symbol that leads a row's title: no accessory, or a choice
+/// (`on ? "symbol:star-fill" : "symbol:star"`) whose every result is such a symbol.
+fn leading_symbol(cx: Option<&crate::cx::LowerCx>, node: &Node) -> bool {
+    image_source(node).is_some_and(|source| {
+        crate::roles::results(source)
+            .all(|arm| source_symbol(cx, arm).is_some_and(|s| accessory(s).is_none()))
+    })
+}
+
+fn image_source(node: &Node) -> Option<&Expr> {
+    match node {
+        Node::Element {
+            tag, positional, ..
+        } if tag == "image" => positional.first(),
+        _ => None,
+    }
+}
+
+fn source_symbol<'a>(cx: Option<&crate::cx::LowerCx>, source: &'a Expr) -> Option<&'a str> {
+    match source {
+        Expr::Str(src, _) => {
             let role = src.strip_prefix("symbol:")?;
             // @ref LLP 1116.007 D3.1, LLP 1121 D10 — whichever way the role is spelled, or an icon.
             let role = match cx {
@@ -586,7 +617,7 @@ fn symbol<'a>(cx: Option<&crate::cx::LowerCx>, node: &'a Node) -> Option<&'a str
                 other => other.strip_prefix("sf/").unwrap_or(other),
             })
         }
-        ("image", Some(Expr::Template(parts, _))) => match parts.first() {
+        Expr::Template(parts, _) => match parts.first() {
             Some(TemplatePart::Text(text)) if text.starts_with("symbol:") => Some(NAMED_SYMBOL),
             _ => None,
         },

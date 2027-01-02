@@ -917,3 +917,121 @@ test "stored":
     let rows = failures(&out);
     assert!(rows[5].1[0].contains("signed-in account"), "{rows:?}");
 }
+
+/// Three versions of one app: a root state, a store that holds it, and the store under another
+/// alias. Each test names the state as the source of its version does.
+#[test]
+fn a_keyed_state_keeps_its_value_in_a_store_and_under_another_alias() {
+    let root = include_str!("../../../engine/core-plan/tests/fixtures/scheme-root.contract");
+    let store = include_str!("../../../engine/core-plan/tests/fixtures/scheme-store.contract");
+    let renamed = store.replace("appearance", "look");
+    for (app, name) in [
+        (root, "scheme"),
+        (store, "appearance.scheme"),
+        (&renamed, "look.scheme"),
+    ] {
+        // The value is the one that the first version saved.
+        let test = format!(
+            r#"
+test "upgrade":
+  stored scheme "dark"
+  expect state {name} == "dark"
+  tap "light"
+  clock until state {name} == "light" within 1000
+  reload
+  expect state {name} == "light"
+  expect state {name} == state {name}
+
+test "the source's name":
+  stored {name} "dark"
+  expect text "shown" == "dark"
+
+test "fresh install":
+  expect state {name} == "system"
+"#
+        );
+        let out = run_inline(&format!("{app}{test}"));
+        assert_eq!(out.text, "3 tests, 0 failed", "{name}: {:?}", out.findings);
+    }
+    // Without the key the store starts from its declared value.
+    let plain = store.replace(" key=\"scheme\"", "");
+    let test =
+        "\ntest \"upgrade\":\n  stored scheme \"dark\"\n  expect text \"shown\" == \"dark\"\n";
+    assert_ne!(
+        run_inline(&format!("{plain}{test}")).text,
+        "1 tests, 0 failed"
+    );
+}
+
+/// `forget` removes the value under the state's `key`, and not the one of a state with that name.
+#[test]
+fn forget_finds_a_keyed_state_in_a_store_and_beside_its_namesake() {
+    let store = include_str!("../../../engine/core-plan/tests/fixtures/scheme-store.contract");
+    let store = store.replace(
+        "    column:\n",
+        "    column:\n      button \"Forget\" press=appearance.clear() testId=\"forget\"\n",
+    );
+    let store = store.replace(
+        "\ncomponent App",
+        "  action clear:\n    forget scheme\n\ncomponent App",
+    );
+    let steps = r#"
+test "forgotten":
+  tap "light"
+  tap "forget"
+  reload
+  expect state appearance.scheme == "system"
+"#;
+    let out = run_inline(&format!("{store}{steps}"));
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+    let traded = r#"component App:
+  state a = "declared" persist key="b"
+  state b = "declared" persist key="a"
+  action both:
+    a = "kept"
+    b = "kept"
+    forget a
+  view:
+    button "Both" press=both testId="both"
+
+test "traded":
+  tap "both"
+  reload
+  expect state a == "declared"
+  expect state b == "kept"
+"#;
+    let out = run_inline(traded);
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}
+
+/// Each target reads the keys of its own file of a store.
+#[test]
+fn a_test_finds_the_key_in_the_file_of_its_platform() {
+    let fixture = include_str!("../../../engine/core-plan/tests/fixtures/scheme-store.contract");
+    let (store, app) = fixture.split_once("\n\n").unwrap();
+    let dir = Dir::fresh().unwrap();
+    for (name, text) in [
+        ("app.contract", format!("use Appearance from \"./look.contract\" by platform\n\n{app}")),
+        ("look.contract", store.replace(" key=\"scheme\"", "")),
+        ("look.ios.contract", store.into()),
+        ("look.web.contract", store.replace("key=\"scheme\"", "key=\"theme\"")),
+        (
+            "app.test.contract",
+            "test \"kept\":\n  stored appearance.scheme \"dark\"\n  expect state appearance.scheme == \"dark\"\n".into(),
+        ),
+    ] {
+        std::fs::write(dir.0.join(name), text).unwrap();
+    }
+    for target in [None, Some("ios"), Some("web"), Some("android")] {
+        let mut request = request(&dir.0, "app.test.contract");
+        let names = target.map(|name: &str| exact_op::Arg::Strings(vec![name.into()]));
+        request.args = [("target", names)].into();
+        let out = crate::cli::authored_test(&request);
+        assert!(
+            out.text.ends_with("1 tests, 0 failed"),
+            "{target:?}: {} {:?}",
+            out.text,
+            out.findings
+        );
+    }
+}

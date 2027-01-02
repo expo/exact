@@ -450,7 +450,7 @@ mod tests {
             let gtk = Rc::<Theme>::default();
             let theme = current(&window, &gtk).accent;
             assert!(theme.is_some());
-            let (input, heard) = std::sync::mpsc::channel();
+            let (input, heard) = crate::desktop::mpsc::channel();
             let _watch = Watch::start(&window, &input, &gtk, current(&window, &gtk));
             for name in ["red", "blue"] {
                 interface.set_string("accent-color", name).unwrap();
@@ -475,7 +475,7 @@ mod tests {
             let interface = desktop().unwrap();
             let gtk = Rc::<Theme>::default();
             assert_eq!(current(&window, &gtk).hours, None);
-            let (input, heard) = std::sync::mpsc::channel();
+            let (input, heard) = crate::desktop::mpsc::channel();
             let _watch = Watch::start(&window, &input, &gtk, current(&window, &gtk));
             for (clock, hours) in [("24h", Hours::TwentyFour), ("12h", Hours::Twelve)] {
                 interface.set_string("clock-format", clock).unwrap();
