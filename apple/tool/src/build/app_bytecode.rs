@@ -30,8 +30,8 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
             Range::in_text(file.to_string_lossy(), text, range.start, range.end)
         });
         findings.push(refusal(
-            format!("The app source `{name}` needs `app.ibc`."),
-            &format!("For an iOS account collection, export `{name}` from `app.ts` beside `app.contract`. For a local collection, remove the call."),
+            format!("No app code answers `{name}`."),
+            &format!("For an iOS account collection, export `{name}` from `app.ts` beside `app.contract`. For a local collection, export `{name}` from compiled app code or from an `app.ts` that imports a module stream."),
             range,
         ));
     }

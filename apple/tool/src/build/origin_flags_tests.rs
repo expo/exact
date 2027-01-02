@@ -205,20 +205,48 @@ component App:
 
 #[test]
 fn local_collection_worker_loads_bytecode_only_for_script_streams() {
-    for (script, compiled) in [(false, false), (false, true), (true, false), (true, true)] {
-        let hooks = swift_hooks::SwiftHooks {
+    let out = tempfile::tempdir().unwrap();
+    let source = root().join("apple/tool/tests/origin/default-order/app.contract");
+    let app = contract::compile_path_collection_mapped(&source).unwrap();
+    let archive = crate::selection::OriginArchive::for_envelope(&app.envelope).unwrap();
+    for (script, compiled, streams) in [
+        (false, false, false),
+        (false, true, false),
+        (false, true, true),
+        (true, false, false),
+        (true, true, false),
+    ] {
+        let mut hooks = swift_hooks::SwiftHooks {
             local_collection: true,
             collection_script: script,
             app_code: compiled,
             ..Default::default()
         };
+        hooks.app_services.streams = streams;
+        let (_, args) = origin_product::command(
+            out.path(),
+            (catalogue::target(true), false),
+            ("rust-native", "shown"),
+            (false, archive, &hooks),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                args.iter()
+                    .any(|a| a.contains("'--cfg','exact_data_actor'")),
+                args.iter().any(|a| a.contains("-script-streams")),
+                args.windows(2)
+                    .any(|a| a == ["--features", "script-streams"])
+            ),
+            (script, script, script)
+        );
         let worker = script || compiled;
         assert_eq!(hooks.worker_links(), (worker, worker));
         let mut swift = String::new();
         hooks.emit(&mut swift);
         assert_eq!(
             swift.contains("installQueriesWorker(view, origin: view.session"),
-            worker
+            script || streams
         );
         assert_eq!(swift.contains("origin: view.session, code: code"), script);
     }

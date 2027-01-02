@@ -72,6 +72,18 @@ impl Loader<'_, '_> {
         target: Option<&str>,
         manifest: Option<&crate::Manifest>,
     ) -> Result<Vec<Walked>, Vec<crate::CompileError>> {
+        // The local iOS worker packs no script when compiled code answers every call.
+        if target == Some("ios")
+            && self
+                .units
+                .iter()
+                .any(|u| u.file.collections().iter().any(|c| c.partition.is_none()))
+            && exact_library_build::file(self.app_root).is_some()
+            && exact_library_build::sources(self.app_root)
+                .is_ok_and(|own| self.data_calls().iter().all(|name| own.contains(name)))
+        {
+            return Ok(Vec::new());
+        }
         let directory = module.parent().unwrap_or(self.app_root);
         let mut grants = self.sources.fetch_grants.take();
         let manifest = manifest.or(self.sources.manifest.as_ref());

@@ -734,8 +734,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
   }
   installQueriesWorker(view, origin: view.session, code: code)
 "#);
-                } else {
+                } else if library_streams {
                     out.push_str("  installQueriesWorker(view, origin: view.session)\n");
+                } else {
+                    out.push_str("  installQueriesWorker(view)\n");
                 }
                 out.push_str("}\n");
             }

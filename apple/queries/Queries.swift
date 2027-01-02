@@ -16,6 +16,7 @@ extension SessionView: AppWorkerOwner {
 
   func workerDidWake(_ wake: AppWorker.Wake, refused: Bool) {
     guard queries?.wake === wake else { return }
+    if refused { return refuse("Cannot run the bundled app bytecode") }
     take()
   }
 }
