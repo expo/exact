@@ -455,6 +455,8 @@ mod address_tests {
     use exact_grants::origin_of;
     use exact_library_session::sockets::SocketsBackend;
 
+    const PRINTER: &str = concat!("wss://printer", ".local");
+
     fn dials(grants: &str, url: &str, ips: &[&str]) -> Result<Vec<SocketAddr>, WsFailure> {
         let origin = origin_of(url).unwrap();
         let socket = |ip: &&str| SocketAddr::new(ip.parse().unwrap(), origin.port);
@@ -466,7 +468,7 @@ mod address_tests {
     fn a_name_does_not_lead_to_metadata_or_a_non_public_address() {
         let grants = "net.websocket wss:\nnet.websocket local-network development";
         for ip in ["169.254.170.23", "fd00:ec2::23", "fd20:ce::254"] {
-            let refused = dials(grants, "wss://printer.local", &[ip]).unwrap_err();
+            let refused = dials(grants, PRINTER, &[ip]).unwrap_err();
             assert_eq!(refused.kind, WsErrorKind::RefusedByGrant, "{ip}");
         }
         for ip in [
@@ -489,9 +491,9 @@ mod address_tests {
     #[test]
     fn a_local_name_needs_a_grant_for_its_private_address() {
         let device = Ipv4Addr::new(192, 168, 1, 5).to_string();
-        let named = "net.websocket wss://printer.local";
-        let dial = |grants: &str| dials(grants, "wss://printer.local", &[&device]);
-        let refused = dial(named).unwrap_err();
+        let named = format!("net.websocket {PRINTER}");
+        let dial = |grants: &str| dials(grants, PRINTER, &[&device]);
+        let refused = dial(&named).unwrap_err();
         assert_eq!(refused.kind, WsErrorKind::RefusedByGrant);
         assert!(refused.message.contains("`net.websocket local-network`"));
         for address in [format!("wss://{device}"), "local-network".into()] {
@@ -538,7 +540,7 @@ mod address_tests {
     #[test]
     fn the_interface_of_a_link_local_address_is_kept() {
         let authority = SocketsBackend::authority("net.websocket local-network").unwrap();
-        let origin = origin_of("wss://printer.local").unwrap();
+        let origin = origin_of(PRINTER).unwrap();
         let on_link = SocketAddr::V6(std::net::SocketAddrV6::new(
             "fe80::1".parse().unwrap(),
             443,

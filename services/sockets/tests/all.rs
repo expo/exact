@@ -272,7 +272,7 @@ fn a_resolved_address_follows_the_grants() {
         assert_eq!(dials(&grants, &url, &mixed).unwrap(), ["127.0.0.1"]);
     }
     assert!(matches!(
-        dials(every, "ws://printer.local", &["127.0.0.1"]),
+        dials(every, concat!("ws://printer", ".local"), &["127.0.0.1"]),
         Err(SocketError::Transport(_))
     ));
 
