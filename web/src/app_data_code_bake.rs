@@ -171,8 +171,8 @@ fn route_reached_ids(plan: &web_plan::Plan, url: &str) -> BTreeSet<u32> {
     crate::page_data::reached_resource_ids(plan, arms)
 }
 
-/// Whether `render=build` on a route of the app fixes the answer of `resource`, which then comes
-/// from compiled app code.
+/// Whether an app can write `render=build` on one of its routes to fix the answer of `resource`,
+/// which then comes from compiled app code.
 pub(crate) fn a_route_fixes(
     plan: &web_plan::Plan,
     app: &Path,
@@ -183,22 +183,39 @@ pub(crate) fn a_route_fixes(
     };
     let source = plan.str(plan.resources[id].source);
     let host = exact_library_build::Host::Web;
-    let compiled = exact_library_build::check_all_sources(app, host, &[source.to_owned()])
-        .is_ok_and(|langs| {
-            langs
-                .iter()
-                .any(|(_, names)| names.iter().any(|n| n == source))
-        });
-    compiled
+    let compiled: BTreeSet<String> =
+        exact_library_build::check_all_sources(app, host, &[source.to_owned()])
+            .into_iter()
+            .flatten()
+            .flat_map(|(_, names)| names)
+            .collect();
+    // A page that is built ahead cannot run an `app.ts` that calls compiled functions.
+    let direct = exact_js_ts_build::calls::imports_direct(app);
+    let runs = |id: u32| {
+        let source = plan.str(plan.resources[id as usize].source);
+        !direct || compiled.contains(source) || !super::app_source(plan, source)
+    };
+    compiled.contains(source)
         && resource_steps(plan)
             .is_ok_and(|reads| fixable_resources(plan, &reads, &BTreeSet::from([source]))[id])
-        && plan.routes.iter().any(|route| {
-            let pattern = plan.str(route.pattern);
-            route.render != RenderPolicy::Build
-                && !route.notfound
-                && !pattern.contains([':', '*'])
-                && route_reached_ids(plan, pattern).contains(&(id as u32))
-        })
+        && {
+            let reading = |route: &exact_plan::RoutesRow| {
+                let pattern = plan.str(route.pattern);
+                let fixed = route.render != RenderPolicy::Build
+                    && !route.notfound
+                    && !pattern.contains([':', '*']);
+                let reached = fixed.then(|| route_reached_ids(plan, pattern));
+                reached.filter(|ids| ids.contains(&(id as u32)))
+            };
+            // Each open tab reads its resources on every route, so a guarded route, which cannot be
+            // built ahead, can be the one that shows the rows.
+            let guarded = (plan.route_guards.iter())
+                .any(|guard| reading(&plan.routes[guard.route.0 as usize]).is_some());
+            !guarded
+                && (plan.routes.iter())
+                    .filter_map(reading)
+                    .any(|ids| ids.into_iter().all(runs))
+        }
 }
 
 enum EvalOutcome {

@@ -460,8 +460,8 @@ No iOS build accepts a hatch with Swift in `modules/apple/` in an app that uses 
 
 `web.static-required` refuses `markup="markdown"` in a `for` loop when the rows come from a resource that the browser asks for, because a page has no Markdown reader by default. The message names the changes that work for the app:
 
-- Set `"web_live_markdown": true` in `app.json` to format the rows in the browser. It works for every kind of source and adds the reader to the page's download.
-- Write `render=build` on the route that shows the rows when a source in compiled app code, such as `app.rs`, always gives the same answer. The build machine then writes the formatted rows into the page. The component that holds the routes must read the resource. `app.ts` does not run at build time.
+- Set `"web_live_markdown": true` in `app.json` to format the rows in the browser. It works for every kind of source and adds the reader to the page's download. It is not available to a site that lists pages with `pages=` on a route or with `web.url_states`, or to an app that is published as a fragment.
+- Write `render=build` on the route that shows the rows when a source in compiled app code, such as `app.rs`, always gives the same answer. The build machine then writes the formatted rows into the page. The component that holds the routes must read the resource. The route can have no guard. `app.ts` does not run at build time.
 
 Rows in a file need neither. Read the file with `data`:
 

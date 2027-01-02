@@ -375,6 +375,7 @@ fn prepare_inner(
     plan.moved = Some(&moved);
     plan.places = Some((map, app));
     let live_entry = options.fragment.is_none() && manifest.get("web").is_none();
+    let live_replies = replies.enabled();
     let refused_rows = readers.check_baked(&plan, &mut replies, live_entry, map, app, census)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
@@ -469,8 +470,8 @@ fn prepare_inner(
     }
     let snapshot =
         snapshot::Snapshot::read(manifest.get("web"), app, &mut external_inputs, resolve)?;
-    if plan.facts.replies.enabled()
-        && !refused_rows
+    // A refused row counts as live from here on, but its own refusal already names the remedy.
+    if (live_replies || plan.facts.replies.enabled() && !refused_rows)
         && (snapshot.is_some() || options.fragment.is_some())
     {
         return Err(invalid(

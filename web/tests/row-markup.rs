@@ -327,15 +327,126 @@ fn an_unbaked_answer_is_refused_with_the_changes_that_publish_it() {
 }
 
 #[test]
-fn rows_of_a_data_file_are_published_without_a_reader() {
-    let file = r#"{"blocks":[{"id":1,"body":"**Bold** words","visible":true}]}"#;
+fn a_refusal_leaves_out_render_build_where_it_cannot_publish() {
+    let live_only = [format!("{IN_BROWSER}; {LIVE}")];
+    // A guarded route cannot use `render=build`, nor can one below it.
+    let guarded = |route: &str| {
+        tabs("", "")
+            .replace(
+                "  tab read \"/read\"\n",
+                &format!("{route}  login \"/login\"\n"),
+            )
+            .replace("  view:\n", "  state signedIn = false\n  view:\n")
+    };
+    let guard = "    when signedIn else redirect login\n";
+    for route in [
+        format!("  tab read \"/read\"\n{guard}"),
+        format!("  tab box \"/box\":\n{guard}    read \"/read\"\n"),
+    ] {
+        let refusals = App::new(&guarded(&route), false, RUST).refusals();
+        assert_eq!(refusals, live_only, "{route}");
+    }
+    // Nor can a route whose page also reads an app.ts that calls the compiled code.
+    let both = tabs("", "").replace(
+        DOC,
+        &format!("{DOC}  resource note = note() as shape Block\n"),
+    );
+    let both = both.replace("      for t in", "      text note.body\n      for t in");
+    let app = App::new(&both, false, RUST);
+    let twice = "export!(Reader: document; twice);\nfn twice(value: f64) -> f64 { value * 2.0 }";
+    let rust = RUST.1.replace("export!(Reader: document);", twice);
+    fs::write(app.0.path().join("app.rs"), rust).unwrap();
+    let call = "import { twice } from \"exact:app\";\nexport function note() { return { id: 1, body: String(twice(2)), visible: true } }\n";
+    fs::write(app.0.path().join("app.ts"), call).unwrap();
+    assert_eq!(app.refusals(), live_only);
+    let built = both.replace("read \"/read\"", "read \"/read\" render=build");
+    fs::write(app.0.path().join("app.contract"), built).unwrap();
+    let refusals = app.refusals();
+    assert!(
+        refusals[0].contains("renders at build time and reads `note`"),
+        "{refusals:?}"
+    );
+    // An argument that an action writes is not known at build time.
+    let changing = tabs("", "")
+        .replace("document() as", "document(page) as")
+        .replace(
+            "  view:\n",
+            "  state page = \"a\"\n  action turn:\n    page = \"b\"\n  view:\n",
+        )
+        .replace(
+            "              text \"Home\"",
+            "              button \"Turn\" press=turn",
+        );
+    let rust = RUST.1.replace("(&self)", "(&self, _page: String)");
+    let refusals = App::new(&changing, false, ("app.rs", &rust)).refusals();
+    assert_eq!(refusals, live_only);
+}
+
+#[test]
+fn a_page_without_a_live_reader_is_told_to_use_a_data_file() {
+    let data =
+        format!("{IN_BROWSER}; read the rows from a file with `data` or use constant Markdown");
     let (types, _) = HEAD.split_once("component").unwrap();
-    let html = App::new(
-        &format!("{types}data doc: Document from \"./doc.json\"\n\ncomponent Reader:\n  view:\n    column:\n      {ROWS}\n        text block.body markup=\"markdown\"\n"),
-        false,
-        ("doc.json", file),
-    )
-    .publish("index.html");
-    assert!(html.contains("Bold</"), "{html}");
-    assert!(!html.contains("**") && !html.contains("<script"), "{html}");
+    let source = "source document() -> Document:\n  url \"https://reader.example/doc\"\n";
+    let rows = format!("column:\n      {ROWS}\n        text block.body markup=\"markdown\"\n");
+    let fragment = |extra: &str| {
+        let program =
+            format!("{source}{HEAD}{DOC}  state draft = \"\"\n  view:\n    {rows}{extra}");
+        let app = App::new(&program, false, ("unused.txt", ""));
+        let options = Build {
+            fragment: Some("reader".into()),
+            ..app.options()
+        };
+        let found = exact_static_web::check(&options).into_iter();
+        found.map(|finding| finding.message).collect::<Vec<_>>()
+    };
+    assert_eq!(fragment(""), [data.clone()]);
+    // The editor needs the live reader itself, so its own refusal stays.
+    let editor = fragment("      textarea aria-label=\"Draft\" markup=\"markdown\" bind=draft\n");
+    assert_eq!(editor.len(), 2, "{editor:?}");
+    assert!(editor.contains(&data), "{editor:?}");
+    let standalone = "Live replies require a standalone web entry";
+    assert!(editor.iter().any(|why| why == standalone), "{editor:?}");
+
+    // A site with a `pages=` route has no live reader on any page.
+    let pages = |document: &str, resource: &str, hidden: &str| {
+        format!("routes nav:\n  home \"/\"\n  doc \"/docs/:slug\" render=build pages=[\"one\"] Doc\n\n{types}{document}\ncomponent App:\n{resource}  view:\n    main{hidden}:\n      outlet\n      {ROWS}\n        text block.body markup=\"markdown\"\n\ncomponent Doc:\n  props:\n    slug: string\n  view:\n    text slug\n")
+    };
+    let none = ("unused.txt", "");
+    let refusals = App::new(&pages(source, DOC, ""), true, none).refusals();
+    assert_eq!(refusals, [data.clone()]);
+    let hidden = pages(source, DOC, " system-bars-hidden=true");
+    let refusals = App::new(&hidden, true, none).refusals();
+    assert_eq!(refusals.len(), 2, "{refusals:?}");
+    assert!(refusals.contains(&data), "{refusals:?}");
+    assert!(
+        refusals.iter().any(|why| why.contains("systemBarsHidden")),
+        "{refusals:?}"
+    );
+    let file = (
+        "doc.json",
+        r#"{"blocks":[{"id":1,"body":"**Bold** words","visible":true}]}"#,
+    );
+    let fixed = pages("data doc: Document from \"./doc.json\"\n", "", "");
+    let html = App::new(&fixed, false, file).publish("index.html");
+    assert!(html.contains("Bold</") && !html.contains("**"), "{html}");
+}
+
+#[test]
+fn rows_of_a_data_file_are_published_without_a_reader() {
+    let list = r#"[{"id":1,"body":"**Bold** words","visible":true}]"#;
+    let (types, _) = HEAD.split_once("component").unwrap();
+    for (ty, rows, file) in [
+        ("Document", ROWS, format!(r#"{{"blocks":{list}}}"#)),
+        ("Block[]", "for block in doc key=block.id:", list.to_owned()),
+    ] {
+        let html = App::new(
+            &format!("{types}data doc: {ty} from \"./doc.json\"\n\ncomponent Reader:\n  view:\n    column:\n      {rows}\n        text block.body markup=\"markdown\"\n"),
+            false,
+            ("doc.json", &file),
+        )
+        .publish("index.html");
+        assert!(html.contains("Bold</"), "{html}");
+        assert!(!html.contains("**") && !html.contains("<script"), "{html}");
+    }
 }

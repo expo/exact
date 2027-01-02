@@ -268,6 +268,7 @@ impl Authored<'_> {
             })
     }
 
+    /// `resource` says that the list must be a field of its answer, as `doc.blocks` is.
     fn check(&mut self, site: usize, region: RegionsId, resource: bool) -> Result<bool, String> {
         let (node_file, (node_span, _)) =
             self.map.node(site).ok_or("text is not a row field path")?;
@@ -500,8 +501,9 @@ fn inspect(
         }
         _ => (false, false),
     };
-    let declared = base.op == Opcode::LoadResource || route_resource || data;
-    let mut live_only = authored.check(site, region, declared)?;
+    // A `data` file can itself be the list.
+    let answer = base.op == Opcode::LoadResource || route_resource || data && !list.is_empty();
+    let mut live_only = authored.check(site, region, answer)?;
     let node = plan.node(NodesId(site as u32));
     if crate::live_replies::presses_atoms(plan, site) && !authored.live {
         return Err(
@@ -537,7 +539,7 @@ fn inspect(
     }
     match base.op {
         Opcode::LoadSlot => Err("list comes from state".into()),
-        Opcode::LoadDerive if (route_resource || data) && !list.is_empty() => Ok(Reader {
+        Opcode::LoadDerive if data || route_resource && !list.is_empty() => Ok(Reader {
             live_only,
             region,
             key,
