@@ -131,7 +131,8 @@ verbs = 59 # Renew an update root (LLP 1172.014 E5).
 # the list (LLP 1172.014 E5).
 # +372 covers the compiler limits on build and dev and the compile-budget refusal
 # on those commands and check. Their help grows by 378 bytes with 6 available (LLP 1243.002 D4).
-help_bytes = 54021
+# +102 covers `--jobs` on build and dev. They add 145 bytes, and 43 were available (LLP 1243.001).
+help_bytes = 54123
 
 [[flag]]
 name = "json"
