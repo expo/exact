@@ -48,7 +48,7 @@ final class ExactLocalAuthModule: ExactModule {
               scene.activationState == .foregroundActive
                 || scene.activationState == .foregroundInactive
             else { throw ModuleCallError.busy(resource: "prompt") }
-            pending = Hold(scene, cover: { [weak self] in self?.cover(scene) })
+            pending = Hold(scene) { [weak self] scene in self?.cover(scene) }
           } else {
             waiting.removeValue(forKey: name)?()
           }
@@ -101,12 +101,11 @@ final class ExactLocalAuthModule: ExactModule {
   #if os(iOS)
     /// Covers the scene from background entry until it is active again, so the app switcher's
     /// picture, which iOS takes after background entry, shows no held value.
-    private func cover(_ scene: UIScene) {
-      guard let scene = scene as? UIWindowScene, covers[ObjectIdentifier(scene)] == nil else {
-        return
-      }
-      covers[ObjectIdentifier(scene)] = Cover(scene) { [weak self] in
-        self?.covers.removeValue(forKey: ObjectIdentifier(scene))
+    private func cover(_ scene: UIWindowScene) {
+      let id = ObjectIdentifier(scene)
+      guard covers[id] == nil else { return }
+      covers[id] = Cover(scene) { [weak self] in
+        self?.covers.removeValue(forKey: id)
       }
     }
 
@@ -150,15 +149,15 @@ final class ExactLocalAuthModule: ExactModule {
 
       /// `cover` runs for a live hold as the scene enters the background. Its observer has no
       /// queue, so it runs before the notification returns and iOS takes the picture.
-      init(_ scene: UIScene, cover: @escaping @MainActor () -> Void) {
+      init(_ scene: UIWindowScene, cover: @escaping @MainActor (UIWindowScene) -> Void) {
         let center = NotificationCenter.default
         observers = [
           center.addObserver(
             forName: UIScene.didEnterBackgroundNotification, object: scene, queue: nil
-          ) { [weak self] _ in
+          ) { [weak self, weak scene] _ in
             MainActor.assumeIsolated {
               guard let self else { return }
-              if self.revoke != nil { cover() }
+              if self.revoke != nil, let scene { cover(scene) }
               self.end()
             }
           },
