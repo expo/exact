@@ -1,3 +1,7 @@
+keyframes hide:
+  from opacity=1
+  to opacity=0
+
 component App:
   state shown = 0
   state good = 0
@@ -11,7 +15,7 @@ component App:
   view:
     column padding-top=80 width="100%" height="100%" background-color="#fff":
       text `Shown ${shown}, good ${good}, again ${again}` testId="totals" color="#000" height=40
-      box width="100%" height=100 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=left swiperight=right:
+      box width="100%" height=100 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=left swiperight=right -exact-drag-timeline="--card x" animation="hide 1s linear both" animation-timeline="--card" animation-range="0px -18px":
         button "Show answer" press=show width="100%" height=100 color="#000"
       box width="100%" height=100 gesture="swipe(both, knee=64)" swipeleft=left swiperight=right:
         button "Plain" press=show width="100%" height=100 color="#000"

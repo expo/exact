@@ -822,7 +822,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   /// it lets a press that began earlier end on one.
   private var pressFaded: Bool {
     guard let button = button(), let view, button.isDescendant(of: view) else { return false }
-    return sequence(first: button, next: \.superview).prefix { $0 !== view }
+    return sequence(first: button, next: { $0 === view ? nil : $0.superview })
       .contains { $0.alpha < 0.01 }
   }
 

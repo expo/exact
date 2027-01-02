@@ -65,7 +65,16 @@ extension ExactMacAppDelegate {
       let (across, down) = (m.m11 - m.m14 * 180, m.m12 - m.m14 * 240)
       let turn = atan2(down, across) * 180 / .pi
       let angle = x / 64 * .pi / 180
+      // The child keeps its resting perspective while the drag turns and scales it about its centre.
+      let child = shown("tilted").transform
+      let progress = min(max(x / 90, 0), 1)
+      let centre = 60 * child.m14 + 40 * child.m24 + child.m44
       for (name, value, wanted) in [
+        ("child centre x", (60 * child.m11 + 40 * child.m21 + child.m41) / centre, 60),
+        ("child centre y", (60 * child.m12 + 40 * child.m22 + child.m42) / centre, 40),
+        ("child turn", atan2(-child.m21, child.m22) * 180 / .pi, 18 * progress),
+        ("child scale", hypot(child.m21, child.m22), 1 + 0.2 * progress),
+        ("child perspective", child.m14 * 800, sin(6 * .pi / 180)),
         ("turn", turn, x / 20),
         ("width", hypot(across, down), cos(angle) * (1 + abs(x) / 36000)),
         ("perspective", m.m14 * 800, sin(angle) * (1 + abs(x) / 36000)),

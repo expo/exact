@@ -72,9 +72,12 @@ extension MacFades {
       } == 0
     states[id] = state
     var basis = state.basis
+    // Compose the turn and scale with a resting list in one matrix. A track with no
+    // transform stops holds the list's original functions and pivot.
+    if basis.list.active && channels.list == nil {
+      channels.list = channels.rotate ?? channels.scale
+    }
     if channels.list != nil {
-      // A list replaces the layer's transform, so the turn and the scale go into the matrix that
-      // it starts from.
       if let i = channels.rotate {
         let angle = sample(state, i, 0, Double(basis.angle)) { $0.rotate.map(Double.init) }
         basis.angle = Float(angle ?? Double(basis.angle))

@@ -1069,6 +1069,8 @@ final class Observe: XCTestCase {
     expect("short of the knee", [1, 0, 0])
     try drag(show, [40, 0])
     expect("short of the knee and back", [1, 0, 0])
+    try drag(show, [-40])
+    expect("the card itself faded out short of the knee", [0, 0, 0])
     for side: CGFloat in [1, -1] {
       try drag(show, [90 * side, 20 * side])
       expect("past the knee and back to 20 on side \(side)", [0, 0, 0])
