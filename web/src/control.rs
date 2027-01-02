@@ -6,7 +6,7 @@ mod bootstrap;
 #[path = "control/facts.rs"]
 mod facts;
 mod inert;
-pub(crate) use facts::unconditional;
+pub(crate) use facts::{holds_dialog, unconditional};
 #[path = "control/gesture-values.rs"]
 pub(crate) mod gesture_values;
 pub(crate) mod large_presses;
@@ -20,7 +20,6 @@ mod adopt;
 #[path = "control/doors.rs"]
 mod doors;
 pub(crate) use doors::{cold_doors, RECORDER};
-pub(crate) use facts::holds_dialog;
 pub(crate) use inert::Inert;
 #[path = "control/ordinary.rs"]
 mod ordinary;
@@ -636,14 +635,20 @@ impl Hooks {
             hooks.textarea |= textarea;
             let kind = row_kind(plan, site, &node);
             hooks.managed_textarea |= textarea && kind == 2;
+            let events = || plan.events(&node);
+            let submit = events().any(|event| event == Submit);
+            hooks.calendar_submit |= submit
+                && matches!(
+                    props::literal(plan, site, PropId::Type).as_deref(),
+                    Some("date" | "time" | "datetime-local")
+                );
             if kind == 0 {
                 continue;
             }
             hooks.removable |= !facts::unconditional(plan, &node);
             hooks.many |= hooks.text_rows || hooks.other_rows;
             hooks.unread_row |= !facts::listened(lowered, &node);
-            let events = || plan.events(&node);
-            hooks.submit |= events().any(|event| event == Submit);
+            hooks.submit |= submit;
             let change = events().any(|event| event == Change);
             let input = events().position(|event| event == Input);
             let reads = input.is_some() || change;
@@ -702,7 +707,6 @@ impl Hooks {
                 Some("date" | "time" | "datetime-local") => {
                     hooks.calendar = true;
                     hooks.typed_keys |= reads;
-                    hooks.calendar_submit |= events().any(|event| event == Submit);
                 }
                 Some("range") => {
                     hooks.range = true;
@@ -822,7 +826,7 @@ impl Hooks {
 
     fn activation_body(&self, adopting: bool) -> Result<String, String> {
         if !self.selected {
-            return Ok(String::new());
+            return Ok(self.typed_script());
         }
         if !self.ordinary {
             admission::writer();
@@ -1281,6 +1285,7 @@ impl Hooks {
             control_drop: self.drops_controls(),
             retired_events: self.retired_events,
             control_dispatch: self.event_dispatch(),
+            calendar_submit: self.calendar_submit,
             ordered: !self.ordinary,
             select: self.select,
             ..RowHooks::plain()
@@ -1389,7 +1394,7 @@ impl Hooks {
                     change = format!("n._change=reader('change');{change_door}");
                 }
             }
-            let keys = pick(self.typed_keys, "if(n._control===1)controlKeys(n);");
+            let keys = pick(self.typed_keys, "if(n._control===1)controlKeys(n,controlRepair);");
             let attach = if text_rows_only {
                 let draft = pick(self.editable, "||!n.readOnly");
                 if self.reader.and_then(text::Reader::input).is_some() { "controlEditor(n);".into() }

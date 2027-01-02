@@ -73,20 +73,23 @@ impl Hooks {
     }
 
     pub(super) fn typed_script(&self) -> String {
-        optional(self.typed_keys, || {
+        optional(self.typed_keys || self.calendar_submit, || {
             // No browser submits from Enter in a date or a time.
-            let submit = pick(
-                self.calendar_submit,
-                "if(e.key&&n.type!=='number'&&!e.defaultPrevented&&n.isConnected)n._submitRun?.(e);",
+            let submit = optional(self.calendar_submit, || {
+                let blocked = self.blocking.closes(true);
+                format!("if(e.key&&n.type!=='number'&&!e.defaultPrevented&&!{blocked})n._submitRun?.(e);")
+            });
+            let keys = crate::routes::select_template(
+                include_str!("typed-keys.js"),
+                "typing",
+                self.typed_keys,
             );
-            crate::events::compact_script(
-                &include_str!("typed-keys.js").replace("/*control.submit*/", submit),
-            )
+            crate::events::compact_script(&keys.replace("/*control.submit*/", &submit))
         })
     }
 
     pub(super) fn watch_keys(&self) -> &'static str {
-        pick(self.typed_keys, "controlKeys(n);")
+        pick(self.typed_keys, "controlKeys(n,controlRepair);")
     }
 
     pub(super) fn single_line(&self) -> bool {

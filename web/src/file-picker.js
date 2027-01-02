@@ -42,7 +42,8 @@ for (const type of ['change', 'cancel']) r.addEventListener(type, ({target}) => 
     /*}else{*//*}folder*/// A large file can take longer to store than the choice after it.
     const earlier = node._picks;
     let done;
-    node._picks = Promise.all([earlier, new Promise(resolve => { done = resolve; })]);
+    const current = node._picks = new Promise(resolve => { done = resolve; });
+    current.then(() => { if (node._picks === current) delete node._picks; });
     try {
       /*login{*/if (accountHold) return;
       const gen = accountGen, host = await $modReady;
@@ -67,7 +68,8 @@ for (const type of ['change', 'cancel']) r.addEventListener(type, ({target}) => 
       }
       /*}else{*//*}shown*/return handler.call(this, {...data, picked, stopPropagation() {}});
     } finally {
-      done();
+      // Even a refused choice must keep the next one behind earlier choices.
+      done(earlier);
     }
   };
 }

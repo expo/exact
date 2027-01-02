@@ -179,6 +179,11 @@ test('text that an action rewrites keeps the caret after the letters before it',
     ['1x23-456', 2, '123-456', 1],
     ['1239-456-7', 4, '123-945-67', 5],
     ['9123-456', 1, '912-345-6', 1],
+    // A case conversion that expands the prefix keeps the end of the replacement.
+    ['ßa', 1, 'SSA', 3],
+    ['aİbc', 1, 'AİBC', 1],
+    ['aİbc', 2, 'AİBC', 4],
+    ['aibc', 2, 'AİBC', 4],
     // Other text takes the place of this one.
     ['x:)a', 3, 'x🙂A', 4],
     ['typed', 4, 'fixes', 5],

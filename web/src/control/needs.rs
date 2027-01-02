@@ -95,7 +95,7 @@ pub(super) fn editable(plan: &Plan, site: usize, completion: bool) -> bool {
     })
 }
 
-/// Whether an `input` action can change the text that it brings. One that only stores it cannot.
+/// Look for string operations or calls in an `input` action. A plain store needs no caret helper.
 pub(super) fn rewrites(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     let inputs = node.handlers.iter().map(|id| plan.handler(id));
     let codes = inputs
@@ -105,8 +105,9 @@ pub(super) fn rewrites(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     crate::active::walk(plan, codes)
         .iter()
         .any(|step| match step.op {
-            Opcode::Call => exact_plan::Stdlib::from_wire(step.args[0] as u8)
-                .is_some_and(|call| call.returns() == "string"),
+            Opcode::Call => exact_plan::Stdlib::from_wire(step.args[0] as u8).is_some_and(|call| {
+                call == exact_plan::Stdlib::Slice || call.returns() == "string"
+            }),
             op => matches!(op, Opcode::CallFn | Opcode::Concat | Opcode::CallActionProp),
         })
 }

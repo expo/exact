@@ -320,6 +320,7 @@ test('choices reach the action in order when the app answers a later one first',
     await answer(0);
     expect(await page.getByTestId('log').textContent()).toBe('large;small;');
     expect(errors).toEqual(['no room']);
+    expect(await page.getByLabel('Files').evaluate(n => !!n._picks)).toBe(false);
   });
 }, 30000);
 

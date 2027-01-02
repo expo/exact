@@ -98,6 +98,50 @@ for (const engine of ['chromium', 'webkit', 'firefox']) {
       });
     }, 60000);
   }
+  test(`${engine} Enter submits calendar fields without an input or change reader`, async () => {
+    for (const name of ['submit', 'unbound']) await open(name, async page => {
+      await page.getByLabel('Time').fill('12:34');
+      const sent = [];
+      for (const label of ['Day', 'Time', 'Local', 'Time']) {
+        await page.getByLabel(label).press('Enter');
+        await page.evaluate(() => new Promise(done => setTimeout(done)));
+        sent.push(await page.getByRole('status').textContent());
+      }
+      expect(sent).toEqual(['1', '2', '3', '4']);
+      expect(await page.getByLabel('Time').inputValue()).toBe('12:34');
+    });
+  });
+  test(`${engine} a pending Enter or blur belongs to the same edit on a live field`, async () => {
+    await open('fields-release', async page => {
+      const results = await page.getByLabel('Alarm').evaluate(async n => {
+        const key = key => n.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true}));
+        const results = {};
+        for (const step of ['disabled', 'inert', 'key', 'press', 'retired', 'moved', 'removed']) {
+          n.value = '12:34';
+          key('1');
+          if (step === 'key') n.dispatchEvent(new FocusEvent('blur'));
+          else key('Enter');
+          if (step === 'disabled') n.disabled = true;
+          if (step === 'inert') n.parentElement.inert = true;
+          if (step === 'key') key('2');
+          if (step === 'press') n.dispatchEvent(new Event('pointerdown'));
+          if (step === 'retired') n._retired = true;
+          if (step === 'moved') document.documentElement.append(n);
+          if (step === 'removed') n.remove();
+          await new Promise(done => setTimeout(done));
+          results[step] = n.value;
+          n.disabled = n._retired = false;
+          if (n.parentElement) n.parentElement.inert = false;
+        }
+        return results;
+      });
+      expect(results).toEqual({
+        disabled: '18:00', inert: '18:00', key: '12:34', press: '12:34',
+        retired: '12:34', moved: '12:34', removed: '12:34',
+      });
+      expect(await page.getByTestId('left').textContent()).toBe('7 18:00  a b');
+    });
+  });
   test(`${engine} keeps what Enter or leaving a field ends, and where a rewritten text is edited`, async () => {
     await open('fields-release', async page => {
       const left = page.getByTestId('left'), shows = text => page.waitForFunction(
