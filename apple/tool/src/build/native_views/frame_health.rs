@@ -13,11 +13,43 @@ pub(super) fn sources(sdk: &str, runtime: &mut Vec<PathBuf>) {
     }
 }
 
-pub(super) fn mac_host(sdk: &str, providers: bool, registry: &mut String) {
-    if sdk == "macosx" && providers {
+// Inspect the compiled calls so comments and inactive Swift branches cost nothing.
+fn mac_host(providers: &[PathBuf], registry: &mut String) -> crate::Result<()> {
+    if providers.is_empty() {
+        return Ok(());
+    }
+    let mut args = crate::strings(&["nm", "-uj"]);
+    args.extend(providers.iter().map(|path| path.display().to_string()));
+    let symbols = crate::run("xcrun", &args)?;
+    let candidates: Vec<_> = symbols
+        .lines()
+        .filter(|symbol| symbol.contains("FrameHealth"))
+        .map(str::to_owned)
+        .collect();
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let mut cmd = crate::tool_command("xcrun");
+    cmd.args(["swift-demangle", "--compact"]);
+    let names = crate::selection::symbols::run_demangler(&mut cmd, &candidates)?;
+    if names.contains("ExactAppModules.ExactFrameHealth.readAndReset(") {
         registry.push_str(include_str!(
             "../../../../frame-health/MacFrameHealth.swift"
         ));
+    }
+    Ok(())
+}
+
+impl super::Packages {
+    pub(super) fn mac_frame_health(
+        &self,
+        ctx: &super::Build<'_>,
+        registry: &mut String,
+    ) -> Result<(), String> {
+        if ctx.sdk_name == "macosx" {
+            mac_host(&self.provider_archives(ctx.out), registry).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 }
 
@@ -41,11 +73,53 @@ mod tests {
             sources(sdk, &mut runtime);
             assert_eq!(runtime.len(), swift_files, "{sdk}");
             assert!(runtime.iter().all(|path| path.is_file()), "{sdk}");
-            for providers in [false, true] {
-                let mut swift = String::new();
-                mac_host(sdk, providers, &mut swift);
-                assert_eq!(!swift.is_empty(), sdk == "macosx" && providers, "{sdk}");
-            }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_a_provider_reading_frame_health_selects_mac_timing() -> crate::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let out = directory.path();
+        let mut runtime = Vec::new();
+        sources("macosx", &mut runtime);
+        let mut args =
+            crate::strings(&["swiftc", "-emit-module", "-module-name", "ExactAppModules"]);
+        args.extend(runtime.iter().map(|p| p.display().to_string()));
+        crate::run_in(out, "xcrun", &args)?;
+        let mut archives = Vec::new();
+        let mut swift = String::new();
+        mac_host(&archives, &mut swift)?;
+        assert!(swift.is_empty());
+        for (name, expression) in [
+            ("Plain", "window.title"),
+            ("Reader", "ExactFrameHealth.readAndReset(in: window)"),
+        ] {
+            std::fs::write(out.join("Provider.swift"), format!(
+                "import AppKit\nimport ExactAppModules\n@MainActor public func show(_ window: NSWindow) {{ print({expression}) }}"
+            ))?;
+            let archive = format!("lib{name}.a");
+            crate::run_in(
+                out,
+                "xcrun",
+                &crate::strings(&[
+                    "swiftc",
+                    "-Osize",
+                    "-I",
+                    ".",
+                    "-module-name",
+                    name,
+                    "-emit-library",
+                    "-static",
+                    "Provider.swift",
+                    "-o",
+                    &archive,
+                ]),
+            )?;
+            archives.push(out.join(archive));
+            mac_host(&archives, &mut swift)?;
+            assert_eq!(swift.contains("ExactFrameHealth.record"), name == "Reader");
+        }
+        Ok(())
     }
 }

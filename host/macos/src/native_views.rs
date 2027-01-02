@@ -12,8 +12,9 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     };
     swift.push_str(
         r#"
-@MainActor @inline(__always) func beginMacFrameHealth(_: some NSView) {}
-@MainActor @inline(__always) func commitMacFrameHealth(_: some NSView, _: Void) { CATransaction.commit() }
+struct NoFrameTiming {}
+@MainActor @inline(__always) func beginMacFrameHealth(_: some NSView) -> NoFrameTiming { NoFrameTiming() }
+@MainActor @inline(__always) func commitMacFrameHealth(_: some NSView, _: NoFrameTiming) { CATransaction.commit() }
 "#,
     );
     let measures = selected.archive_plan.native_measure;

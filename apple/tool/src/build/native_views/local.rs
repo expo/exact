@@ -1366,8 +1366,7 @@ impl Packages {
                 sdk.join("UnsafeInteger.swift"),
             ];
             frame_health::sources(ctx.sdk_name, &mut runtime);
-            // The published SDK must support later grants, independent of the
-            // example app. Each service checks the current call and manifest.
+            // The published SDK supports later grants. Each service checks the call and manifest.
             if self.has_module("ExactVision") {
                 runtime.push(sdk.join("ExactImageFiles.swift"));
                 if self
@@ -1468,7 +1467,7 @@ impl Packages {
         {
             registry.push_str("@MainActor func prepareProviderPreview(_ host: AppModuleHost, _ context: ExactModuleContext, _ type: ExactModule.Type) { prepareRegisteredPreview(host, context, type) }\n");
         }
-        frame_health::mac_host(ctx.sdk_name, !self.providers.is_empty(), &mut registry);
+        self.mac_frame_health(ctx, &mut registry)?;
         if self.has_module("ExactLoginItem") {
             registry.push_str(
                 r#"
