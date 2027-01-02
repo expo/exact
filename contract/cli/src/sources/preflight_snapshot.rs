@@ -136,10 +136,9 @@ pub(crate) fn check_android_images(
             return exact_core_plan::load_sizes(plan);
         }
         // Preflight has no plan. Inline the mounted components and their action arguments.
-        let (expanded, _) =
-            contract_syntax::inline::expand_with_keys(file, |file| {
-                contract_syntax::inline::expand_pruned(file, false, &Default::default(), false)
-            });
+        let (expanded, _) = contract_syntax::inline::expand_with_keys(file, |file| {
+            contract_syntax::inline::expand_pruned(file, false, &Default::default(), false)
+        });
         contract_types::takes_image_load_size(&expanded.root)
     });
     let mut files = HashMap::new();
