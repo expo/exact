@@ -276,6 +276,89 @@ fn an_app_hears_the_keys_that_reach_other_rows_on_gtk() {
 
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
+fn an_action_that_moves_the_focus_keeps_it_on_gtk() {
+    let source = r#"component App:
+  action hear(key: string):
+    focus("town-3")
+  view:
+    column keydown=hear:
+      list role="listbox" aria-label="Towns" virtualized=true height=144 estimated-item-height=24:
+        for n in range(300) key=n:
+          button `Town ${n}` id=`town-${n}` role="option" height=24
+"#;
+    let name = "groups::tests::an_action_that_moves_the_focus_keeps_it_on_gtk";
+    in_window(name, contract::compile(source).unwrap(), async {
+        let hand = Hand::opened("Town 0").await;
+        for (from, key) in [("Town 0", "End"), ("Town 1", "Home"), ("Town 1", "Up")] {
+            hand.click("1", from).await;
+            hand.focused(from).await;
+            hand.key(key).await;
+            hand.focused("Town 3").await;
+            // A wrong move comes after the action.
+            glib::timeout_future(std::time::Duration::from_millis(300)).await;
+            hand.focused("Town 3").await;
+        }
+        hand.0.close();
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn keys_that_follow_a_far_move_start_from_its_item_on_gtk() {
+    let source = r#"component App:
+  state heard = ""
+  action hear(key: string):
+    heard = `${heard} ${key}`
+  view:
+    column keydown=hear:
+      list role="listbox" aria-label="Towns" virtualized=true height=144 estimated-item-height=24:
+        for n in range(300) key=n:
+          button (n == 100 ? "Elm" : n == 200 ? "Edge" : `Town ${n}`) role="option" height=24
+      text `Heard${heard}`
+"#;
+    let name = "groups::tests::keys_that_follow_a_far_move_start_from_its_item_on_gtk";
+    in_window(name, contract::compile(source).unwrap(), async {
+        let hand = Hand::opened("Town 1").await;
+        hand.click("1", "Town 1").await;
+        hand.focused("Town 1").await;
+        // Each row is one call, so its keys come without a pause.
+        for (keys, item) in [
+            (&["End", "Up"][..], "Town 298"),
+            (&["Home", "Down", "Down"], "Town 2"),
+            (&["e", "d"], "Edge"),
+            (&["Up"], "Town 199"),
+        ] {
+            hand.run(&[&["key"], keys].concat()).await;
+            hand.focused(item).await;
+        }
+        hand.shows("Heard End ArrowUp Home ArrowDown ArrowDown e d ArrowUp")
+            .await;
+        hand.0.close();
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn tab_finds_an_item_that_turns_on_after_it_found_none_on_gtk() {
+    let name = "groups::tests::tab_finds_an_item_that_turns_on_after_it_found_none_on_gtk";
+    in_window(name, contract::compile(LATER).unwrap(), async {
+        let hand = Hand::opened("Pad").await;
+        // The list has the focus itself, and Tab comes back to it.
+        for _ in 0..3 {
+            hand.key("Tab").await;
+            glib::timeout_future(std::time::Duration::from_millis(200)).await;
+        }
+        let pad = labelled(hand.0.upcast_ref(), "Pad").unwrap();
+        hand.over(&pad, 0.5, &[]).await;
+        hand.shows("Open").await;
+        hand.key("Tab").await;
+        hand.focused("Town 60").await;
+        hand.0.close();
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
 fn keys_move_in_a_virtual_list_on_gtk() {
     let name = "groups::tests::keys_move_in_a_virtual_list_on_gtk";
     in_window(name, contract::compile(choices::FILES).unwrap(), async {

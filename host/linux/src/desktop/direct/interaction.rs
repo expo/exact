@@ -776,7 +776,6 @@ impl Model {
         if self.focused == hit {
             return;
         }
-        self.empty.clear();
         if let Some(mut e) = self.editor.take() {
             let _ = self
                 .input
@@ -1123,6 +1122,7 @@ impl Model {
     }
     fn step(&mut self, reverse: bool) {
         self.keyboard_focus = true;
+        self.empty.clear();
         let program = self
             .frame
             .controls

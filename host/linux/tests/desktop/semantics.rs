@@ -219,11 +219,16 @@ fn seeded_desktop_roles_reuse_clears_stale_semantics() {
     item.state = 0;
     native.apply(item, 0, &mut Default::default());
     assert!(!gtk4::test_accessible_has_state(&native.widget, expanded));
-    let disabled = gtk4::AccessibleState::Disabled;
-    assert!(!gtk4::test_accessible_has_state(&native.widget, disabled));
-    item.state = state::ARIADISABLED;
-    native.apply(item, 0, &mut Default::default());
-    assert!(gtk4::test_accessible_has_state(&native.widget, disabled));
+    for off in [false, true, false] {
+        item.state = if off { state::ARIADISABLED } else { 0 };
+        native.apply(item, 0, &mut Default::default());
+        let widget = native.widget.upcast_ref::<gtk4::Accessible>().as_ptr();
+        let disabled = gtk4::ffi::GTK_ACCESSIBLE_STATE_DISABLED;
+        // SAFETY: the widget lives, and this state takes a boolean.
+        let wrong =
+            unsafe { gtk4::ffi::gtk_test_accessible_check_state(widget, disabled, i32::from(off)) };
+        assert!(wrong.is_null(), "aria-disabled={off}");
+    }
 }
 
 #[gtk4::test]

@@ -222,26 +222,30 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                         let takes = inside.takes(&window, key.keyval());
                         target().filter(|at| takes && at.0 == visit)
                     };
-                    let Some(at) = takes(owner.0).or_else(|| target().filter(|at| *at == owner))
-                    else {
+                    let grouped = takes(owner.0);
+                    let Some(at) = grouped.or_else(|| target().filter(|at| *at == owner)) else {
                         continue;
                     };
-                    let reaching = inside.reaching.get();
-                    let (answer, prevented) = oneshot::channel();
-                    if input.send(Action::Key(at.0, at.1, stroke, answer)).is_err() {
+                    let (reply, answer) = oneshot::channel();
+                    if input.send(Action::Key(at.0, at.1, stroke, reply)).is_err() {
                         break;
                     }
                     // The worker drops a press that no element can hear any more.
-                    let Ok(prevented) = prevented.await else {
+                    let Ok(answer) = answer.await else {
                         continue;
                     };
-                    // The item that an earlier key asked for can get the focus meanwhile. Another
-                    // move is the app's.
-                    let stays = target() == Some(at) || reaching && takes(at.0).is_some();
-                    let Some(window) = weak.upgrade().filter(|_| stays && !prevented) else {
+                    // As on the web, a group leaves the focus where the action moved it.
+                    let stays = target() == Some(at);
+                    let drops = match answer {
+                        Answer::Goes => false,
+                        Answer::Prevented => true,
+                        Answer::Moved => grouped.is_some(),
+                    };
+                    let Some(window) = weak.upgrade().filter(|_| stays && !drops) else {
                         continue;
                     };
                     if inside.press(&window, key.keyval(), event.modifier_state(), repeat) {
+                        inside.landed().await;
                         continue;
                     }
                     (code, event)
@@ -266,6 +270,15 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
         visit,
         groups,
     }
+}
+
+/// What the actions of the app made of a key.
+#[derive(Debug, PartialEq)]
+pub(super) enum Answer {
+    Goes,
+    Prevented,
+    /// They gave the focus to another element.
+    Moved,
 }
 
 pub(super) fn secure(widget: &Widget) -> bool {

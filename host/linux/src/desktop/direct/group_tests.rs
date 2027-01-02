@@ -174,6 +174,22 @@ fn keys_pass_over_the_items_that_are_off_on_wayland() {
 }
 
 #[test]
+fn tab_finds_an_item_that_turns_on_after_it_found_none_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::LATER, 1);
+    window.host.window_focus(true);
+    window.key("Tab");
+    window.next();
+    window.host.hover(20., 20.);
+    while !window.host.frame.controls.iter().any(|c| c.title == "Open") {
+        window.next();
+    }
+    window.key("Tab");
+    while window.find("Town 60").is_none() || window.host.focused != window.find("Town 60") {
+        window.next();
+    }
+}
+
+#[test]
 fn aria_disabled_reaches_a_reader_and_does_not_stop_a_press_on_wayland() {
     let mut window = Window::open(crate::desktop::groups::OFF, 1);
     let mut shown = access::Shown::default();

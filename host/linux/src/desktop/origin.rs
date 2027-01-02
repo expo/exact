@@ -1155,9 +1155,11 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
-            Action::Choice(target, text, typing) => {
+            Action::Choice(target, text, typing, found) => {
                 let core = engine.engine_mut();
-                if let Some(node) = groups::seek(core, target, &text, typing) {
+                let node = groups::seek(core, target, &text, typing);
+                groups::tell(found, node, target.node);
+                if let Some(node) = node {
                     self.aim.extend(groups::destination(core, node));
                     self.dirty = true;
                 }
@@ -1172,9 +1174,10 @@ impl Display {
                 self.dirty = true;
                 return Ok(());
             }
-            Action::Reach(owner, focused, stops, reach) => {
+            Action::Reach(owner, focused, stops, reach, found) => {
                 let core = engine.engine_mut();
                 let item = core.reach_item(owner.node, focused, &stops, &reach);
+                groups::tell(found, item.map(|(item, _)| item), focused);
                 self.dirty |= item.is_some();
                 let aims = item.map(|(item, _)| reveal::item_aims(item));
                 self.aim.extend(aims.into_iter().flatten());

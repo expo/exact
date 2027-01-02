@@ -246,7 +246,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         focused: u32,
         stops: &[exact_core_engine::Stop],
         reach: &exact_core_engine::Reach,
-    ) -> Result<(), String> {
+    ) -> Result<Option<u32>, String> {
         let reached = self.engine.reach_item(group, focused, stops, reach);
         self.settle()?;
         if let Some((item, _)) = reached {
@@ -254,6 +254,6 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             requests.extend(reveal::item_aims(item));
             self.stale = true;
         }
-        Ok(())
+        Ok(reached.map(|(item, _)| item))
     }
 }

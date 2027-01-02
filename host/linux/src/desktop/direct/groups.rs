@@ -107,7 +107,7 @@ impl Model {
         if let Some((text, typing)) = items.window_key(node(focused), key, k.shift, &mut self.typed)
         {
             self.keyboard_focus = true;
-            let _ = self.input.send(Action::Choice(focused, text, typing));
+            let _ = self.input.send(Action::Choice(focused, text, typing, None));
             return true;
         }
         let at = stops.iter().map(|&t| node(t));
@@ -122,7 +122,7 @@ impl Model {
                 None
             }
             Move::Reach(stops, reach) => {
-                let reach = Action::Reach(owner, focused.node, stops, reach);
+                let reach = Action::Reach(owner, focused.node, stops, reach, None);
                 let _ = self.input.send(reach);
                 None
             }

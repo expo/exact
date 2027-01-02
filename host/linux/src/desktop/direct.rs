@@ -172,7 +172,7 @@ struct Model {
     /// The member of each toolbar and grid that had the focus last, by node and generation.
     stops: HashMap<(u32, u32), (u32, u32)>,
     typed: crate::focus_group::Typed,
-    /// The groups where Tab has found no item since the focus moved last.
+    /// The groups where the last Tab has found no item.
     empty: Vec<Target>,
     /// How often the controls were searched for groups.
     #[cfg(test)]

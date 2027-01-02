@@ -3,6 +3,7 @@ use super::recovery::{mounted, read, Group};
 use super::*;
 use crate::focus_group::{Choices, Move, Typed};
 use exact_core_engine::recovery::{recovery_order, GroupKeys};
+use futures_channel::oneshot;
 use glib::Propagation::{Proceed, Stop};
 use gtk4::prelude::GtkWindowExt;
 use gtk4::DirectionType;
@@ -16,6 +17,12 @@ pub(super) fn seek(
     typing: bool,
 ) -> Option<u32> {
     engine.seek_choice(target.node, text, typing, exact_scene::choices::starts)
+}
+
+pub(super) fn tell(found: worker::Found, item: Option<u32>, focused: u32) {
+    if let Some(found) = found {
+        let _ = found.send(item.is_some_and(|item| item != focused));
+    }
 }
 
 /// Focus the item and bring its row into view. A row that was just mounted has no widget at its
@@ -132,10 +139,14 @@ pub(super) struct Groups {
     pub heard: Cell<bool>,
     typed: RefCell<Typed>,
     input: Option<Sender<Action>>,
-    /// A key asked the engine for an item, and the focus has not moved since.
-    pub reaching: Cell<bool>,
-    /// The groups where Tab has found no item since the focus moved last.
+    /// Hears whether the engine found the item that a key asked for.
+    sought: Cell<Option<oneshot::Receiver<bool>>>,
+    /// Ends when an item gets the focus. GTK gives it to the window for a while when the item that
+    /// had it goes.
+    landing: Cell<Option<oneshot::Sender<()>>>,
+    /// The groups where the last Tab has found no item, and whether it goes on from them now.
     empty: RefCell<Vec<Node>>,
+    going_on: Cell<bool>,
     pub(super) places: places::Places,
     #[cfg(test)]
     pub scans: Cell<usize>,
@@ -259,11 +270,10 @@ impl Groups {
             return;
         };
         self.places.restart();
-        self.reaching.set(false);
-        self.empty.borrow_mut().clear();
         for group in self.shown.borrow_mut().iter_mut() {
             if let Some(at) = group.stops.iter().position(|w| *w == focus) {
                 group.last = Some(node(group.group.stops[at]));
+                self.landing.take();
             }
         }
     }
@@ -283,17 +293,19 @@ impl Groups {
             (shown.iter()).find_map(|g| Some((g, g.stops.iter().position(|w| *w == focus)?)))?;
         let items = group.items.as_ref()?;
         let stops = &group.group.stops;
-        let request = |action| {
+        let request = |action: &dyn Fn(worker::Found) -> Action| {
+            let (found, sought) = oneshot::channel();
             if let Some(tx) = &self.input {
-                let _ = tx.send(action);
+                let _ = tx.send(action(Some(found)));
             }
-            self.reaching.set(true);
+            // Only the loop that gives the keys to an action first waits for it.
+            self.sought.set(Some(sought).filter(|_| self.heard.get()));
             window.set_focus_visible(true);
             Some(true)
         };
         let seek = items.window_key(node(stops[at]), name, shift, &mut self.typed.borrow_mut());
         if let Some((text, typing)) = seek {
-            return request(Action::Choice(stops[at], text, typing));
+            return request(&|found| Action::Choice(stops[at], text.clone(), typing, found));
         }
         // A member can hide after the frame that showed it.
         let shows = |i: &usize| *i == at || !native::concealed(&group.stops[*i]);
@@ -309,7 +321,9 @@ impl Groups {
         let next = match choice {
             Move::Ignore => return None,
             Move::Reach(stops, reach) => {
-                return request(Action::Reach(group.owner, stop, stops, reach));
+                return request(&|found| {
+                    Action::Reach(group.owner, stop, stops.clone(), reach.clone(), found)
+                });
             }
             Move::Focus(next) => {
                 let next = stops.iter().position(|t| t.node == next);
@@ -329,6 +343,20 @@ impl Groups {
         }
         window.set_focus_visible(true);
         Some(true)
+    }
+
+    /// Wait until the item that the last key asked for has the focus. The next key starts from it,
+    /// and the engine can already have retired the item before it.
+    pub(super) async fn landed(&self) {
+        let Some(sought) = self.sought.take() else {
+            return;
+        };
+        let (landing, landed) = oneshot::channel();
+        self.landing.set(Some(landing));
+        if sought.await == Ok(true) {
+            // The item can go before its frame, so the focus stays.
+            let _ = glib::future_with_timeout(std::time::Duration::from_secs(1), landed).await;
+        }
     }
 
     /// Whether the group of the focused control can use the key.
@@ -413,10 +441,12 @@ impl Groups {
         // A move of the focus reads the groups again.
         drop(shown);
         self.empty.borrow_mut().push(owner);
+        self.going_on.set(true);
         window.emit_move_focus(match back {
             true => DirectionType::TabBackward,
             false => DirectionType::TabForward,
         });
+        self.going_on.set(false);
     }
 
     /// The members that Tab passes over.
@@ -448,6 +478,9 @@ impl Groups {
             let shown = self.shown.borrow();
             let mut members = shown.iter().flat_map(|g| g.stops.iter().chain(&g.hidden));
             return focus.is_some_and(|f| members.any(|w| *w == f));
+        }
+        if !self.going_on.get() {
+            self.empty.borrow_mut().clear();
         }
         if self.tab(window, page, direction) {
             return true;
@@ -568,9 +601,7 @@ pub(super) const RADIOS: &str = r#"component App:
       text log
 "#;
 
-/// Listboxes and trees. Each step has keys by their web names, or `@` and what takes a click,
-/// then what has the focus after them, and what shows or goes.
-/// `aria-disabled` on a button and around one, and a toolbar whose buttons are all off.
+/// `aria-disabled` on a button and around one, and two toolbars whose buttons are all off.
 #[cfg(test)]
 pub(super) const OFF: &str = r#"component App:
   state taken = ""
@@ -585,10 +616,29 @@ pub(super) const OFF: &str = r#"component App:
       row role="toolbar" aria-label="Format":
         button "Bold" disabled=true
         button "Italic" disabled=true
+      row role="toolbar" aria-label="Edit" aria-disabled=true:
+        button "Undo"
       button "End"
       text `Took ${taken}`
 "#;
 
+/// The items of its list turn on when the pointer is over the pad. Nothing else takes the focus.
+#[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
+pub(super) const LATER: &str = r#"component App:
+  state open = false
+  action enter(over: bool):
+    open = true
+  view:
+    column:
+      box width=200 height=60 hover=enter:
+        text (open ? "Open" : "Pad")
+      list role="listbox" aria-label="Towns" virtualized=true height=96 estimated-item-height=24:
+        for n in range(200) key=n:
+          button `Town ${n}` role="option" height=24 disabled=(n < 60 || !open)
+"#;
+
+/// Listboxes and trees. Each step has keys by their web names, or `@` and what takes a click,
+/// then what has the focus after them, and what shows or goes.
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
 pub(super) mod choices;
 
