@@ -353,12 +353,6 @@ impl PreparedRef<'_> {
         properties.map_or(LayoutUnit::ZERO, |it| it.line_room)
     }
 
-    fn preserved_newline(self, end: usize) -> bool {
-        end > 0
-            && self.flow.cells[end - 1].ch() == '\n'
-            && !whitespace::collapses(self.styles[self.flow.style(end - 1)].white_space)
-    }
-
     fn trims_ink(self, i: usize, end: usize) -> bool {
         let cell = self.flow.cells[i];
         if cell.is_forced_break()
@@ -910,7 +904,10 @@ impl Measure {
     ) -> Option<f64> {
         let cells = &p.flow.cells;
         let mut fit_end = p.trim_end_at(end).max(self.start).min(end);
-        if p.filter == BreakFilter::Layout && fit_end + 1 < end && p.hangs_at(end - 1) {
+        if p.filter == BreakFilter::Layout
+            && fit_end + 1 < end
+            && (p.hangs_at(end - 1) || p.wrapping_newline(end))
+        {
             fit_end = p.measured_end(fit_end, end);
         }
         if p.plain_measure {
@@ -926,7 +923,7 @@ impl Measure {
         {
             fit_end = end - 1;
         }
-        if !soft || end + 1 == cells.len() && cells[end].is_place() {
+        if !soft && !p.wrapping_newline(end) || end + 1 == cells.len() && cells[end].is_place() {
             fit_end = p.before_ending_places(self.start, fit_end);
         }
         self.advance_tabs(p, fit_end, budget)?;

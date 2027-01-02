@@ -359,9 +359,10 @@ async fn project_break_input(
                 let after_space = space(previous)
                     && (space(cell) || forced)
                     && match wrapping_mode(left) {
-                        // A space that collapses ends at a forced break without a wrap.
+                        // The line wraps before a newline only if the newline's own text wraps.
                         WhiteSpace::Normal | WhiteSpace::PreLine => {
-                            !forced && !crate::whitespace::collapses(right.white_space)
+                            !crate::whitespace::collapses(right.white_space)
+                                && (!forced || wraps(wrapping_mode(right)))
                         }
                         WhiteSpace::PreWrap => true,
                         WhiteSpace::BreakSpaces => forced,
