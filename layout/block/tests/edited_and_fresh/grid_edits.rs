@@ -491,6 +491,19 @@ fn content_that_leaves_its_row_shows_below_the_grid() {
     assert_fresh(page, &edits);
 }
 
+/// The item in the first column has an automatic margin above and 2,000 below. Its row is 5,000
+/// high and moves it down by 2,980. It would not move in a row of less than 2,020.
+#[test]
+fn an_item_moved_down_by_its_margin_does_not_show_where_its_row_begins() {
+    let content = |height| sized(px(20.), px(height));
+    let mut moved = content(20.);
+    (moved.margin[0], moved.margin[2]) = (LengthValue::Auto, px(2_000.));
+    let mut page = rows_of(|_, _| (), &[10., 10., 10., 5_000.]);
+    page.2[2] = node(moved, vec![]);
+    let edits = [5_100., 4_000., 10.].map(|height| Edit::Style(7, content(height)));
+    assert_fresh(page, &edits);
+}
+
 /// The item is as wide as its content, which has to be measured first.
 #[test]
 fn an_item_at_the_start_of_its_column_follows_its_content() {

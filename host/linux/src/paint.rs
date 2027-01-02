@@ -36,7 +36,7 @@ mod native;
 mod palette;
 pub use inline::{fill_inline, Run};
 #[cfg(any(feature = "line-looks", feature = "desktop"))]
-pub use lines::{Around, LineLook, Lined, Underline};
+pub use lines::{line_font, Around, LineLook, Lined, Placed};
 pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
@@ -101,7 +101,10 @@ const FIELD_PAD: i32 = 3;
 
 pub(crate) fn text_action(kind: Kind, meta: Option<&TerminalNodeMeta>) -> bool {
     matches!(kind, Kind::Text | Kind::Box)
-        && meta.is_some_and(|m| m.has_press || cfg!(feature = "text-links") && m.href.is_some())
+        && meta.is_some_and(|m| {
+            let links = cfg!(any(feature = "text-links", feature = "desktop"));
+            m.has_press || links && m.href.is_some()
+        })
 }
 
 #[cfg(feature = "app-surfaces")]

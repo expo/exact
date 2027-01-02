@@ -482,7 +482,7 @@ selection_flags! {
         share_results: true [input] from exact_core_plan::share_results_required(plan),
         share_files: true [standard_library] from selection::share_files_required(plan, "macos"),
         share_html: true from selection::share_html_required(plan),
-        share_preview: true from exact_core_plan::share_preview_required(plan),
+        share_preview: true from selection::share_preview_required(plan),
         forget: true from exact_core_plan::calls_command(plan, exact_plan::FORGET),
         picture_cache: false from config.picture_cache.is_some(),
         root_settings: true from plan.root_settings_required(),
@@ -735,7 +735,7 @@ selection_flags! {
         url_queries: true from exact_core_plan::calls_command(plan, "canOpenURL"),
         url_replies: true from url_replies(plan),
         indicator_flash: true from exact_core_plan::calls_command(plan, "flashScrollIndicators"),
-        reveal: true from exact_core_link::plan_uses_element_scroll(plan)
+        reveal: true from exact_core_link::element_scroll(plan, true)
             || exact_core_plan::lists::uses_selection(plan),
         cancel_close: false => "macDefersQuit" from exact_core_plan::calls_command(plan, "cancelClose"),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),

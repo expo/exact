@@ -1006,15 +1006,15 @@ Usage: exact update [--trust-root <path>] [--check] [--releases] [--all-pages]
 
 Uses the HTTPS origin in EXACT_TOOLCHAIN_ORIGIN; for a directory, run exact-bootstrap
 APP DIRECTORY CACHE --airgapped-origin -- update. Verifies the pack before changing
-app.json. A check reads no pack.
+the pin. A check reads no pack.
 
 Hosts: none; it takes no host.
 Target: none.
 Optional arguments:
   --trust-root <path>  Root trust file or enrolled directory for read-only --releases verification.
 Flags:
-  --check      Report the qualified pin without changing app.json.
-  --releases   With --check, verify and list the releases of the signed catalog.
+  --check      Report the qualified pin without changing the app's. May record the verification in app.json and .exact/trust-state.json.
+  --releases   With --check, verify and list the releases of the signed catalog; writes nothing.
   --all-pages  Walk hash-chained catalog history pages back to sequence 1 (requires --releases).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1195,7 +1195,7 @@ Its result, when it passes:
 ```text
 exact dev: Reload on save.
 
-Usage: exact dev [host] [--max-sites <string>] [--max-memory <string>] [--costs <string>] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
+Usage: exact dev [host] [--max-sites <string>] [--max-memory <string>] [--costs <string>] [--variant <string>] [--jobs <integer>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
 
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
 Linux/Windows relaunch.
@@ -1208,6 +1208,7 @@ Optional arguments:
   --max-memory <string>  Compiler memory, e.g. 8GiB.
   --costs <string>  Component costs (JSONL).
   --variant <string>  One of `variants`.
+  --jobs <integer>  Most web threads at once, up to 8.
   --port <integer>  Web port (0 auto).
   --data-dir <string>  Mac provider folder.
   --preview <string>  Mac or Simulator.
@@ -1462,7 +1463,7 @@ Optional arguments:
   --sdk <string>  iOS SDK for dataActor.
   --profile <string>  Distribution profile for dataActor.
   --host-pack <string>  Required host pack.
-  --jobs <integer>  Web threads, up to 8 with the caller.
+  --jobs <integer>  Most web threads at once, up to 8.
   --stdin-as <string>  Virtual path for relative imports.
 Flags:
   --release             Check release providers, streams and packaging. Compile app.ts for release.
@@ -5433,7 +5434,7 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--public-source <string>]... [--max-sites <string>] [--max-memory <string>] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--request-server] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--public-source <string>]... [--max-sites <string>] [--max-memory <string>] [--variant <string>] [--jobs <integer>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--request-server] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Stores need --release, --store-input, --expect and a fresh --out.
 Linux GTK 4 releases add an unsigned .deb (--version), Windows a zip.
@@ -5446,6 +5447,7 @@ Optional arguments:
   --max-sites <string>  Sites per expansion.
   --max-memory <string>  Compiler memory, e.g. 8GiB.
   --variant <string>  Variant name.
+  --jobs <integer>  Most web threads at once, up to 8.
   --abis <string>  Android ABIs, comma-separated.
   --store-input <string>  Play module or iOS archive.
   --expect <string>  Approved input.json SHA-256.
@@ -5625,6 +5627,16 @@ Its result, when it passes:
       ]
     },
     "host": {
+      "properties": {
+        "basis": {
+          "description": "Source of iOS host capabilities for stamping or module linking. The value 'explicit' means Exact checked the supplied host template.",
+          "enum": [
+            "default",
+            "toolchain",
+            "explicit"
+          ]
+        }
+      },
       "type": [
         "object",
         "null"
@@ -6119,7 +6131,7 @@ Its result, when it passes:
 ```text
 exact sign: Sign an update manifest offline.
 
-Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> [--sequence <integer>] --commit <string>
+Usage: exact sign <manifest> --keys <string> --bootstrap <path> [--ios-build <string>] --sha256 <string> [--sequence <integer>] --commit <string> [--enroll]
 
 Reserve the sequence. Write update.json beside the manifest.
 
@@ -6128,9 +6140,12 @@ Target: <manifest>, required. manifest.json.
 Arguments:
   --keys <string>  required. Release keys folder.
   --bootstrap <path>  required. Bundled delivery.json.
+  --ios-build <string>  optional. For iOS enrollment: RECORD_SHA256:EXECUTABLE.
   --sha256 <string>  required. Approved SHA-256 in lowercase hex.
   --sequence <integer>  optional. Default: the next one.
   --commit <string>  required. Source revision.
+Flags:
+  --enroll  Register the embedded release in its signed channel.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -6144,6 +6159,9 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "properties": {
+    "channel": {
+      "type": "string"
+    },
     "sequence": {
       "type": "integer"
     },
@@ -6164,13 +6182,15 @@ Its result, when it passes:
 ```text
 exact push: Check, stage or publish local updates.
 
-Usage: exact push [host] [--against <string>] [--keys <string>] [--sequence <integer>] [--commit <string>] [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
+Usage: exact push [host] [--channel <string>] [--against <string>] [--keys <string>] [--sequence <integer>] [--commit <string>] [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Use --against to check an iOS plan and its capabilities or sign a Mac update.
+Use --against to check an iOS plan or sign a Mac update.
+Use --channel to sign and publish to compatible apps, or add --check to preview.
 
 Hosts: ios, macos; optional (with none, uses app.json or prepared files).
 Target: none.
 Optional arguments:
+  --channel <string>  Local channel under channels/.
   --against <string>  iOS --check RECORD_SHA256:EXECUTABLE or Mac .app.
   --keys <string>  Release keys folder.
   --sequence <integer>  Default: the next.
@@ -6255,11 +6275,53 @@ Its result, when it passes:
         "bootstrap_provenance",
         "plan_decoding"
       ]
+    },
+    {
+      "required": [
+        "state",
+        "channel",
+        "enrolled",
+        "compatible",
+        "requires_binary",
+        "blocked",
+        "changed",
+        "comparison",
+        "bootstrap_provenance",
+        "plan_decoding",
+        "saved_states"
+      ]
     }
   ],
   "properties": {
     "admitted": {
       "type": "boolean"
+    },
+    "blocked": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "route": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "route",
+          "target",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "bootstrap_provenance": {
       "enum": [
@@ -6272,8 +6334,19 @@ Its result, when it passes:
     "changed": {
       "type": "integer"
     },
+    "channel": {
+      "type": "string"
+    },
     "comparison": {
       "type": "string"
+    },
+    "compatible": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "enrolled": {
+      "minimum": 1,
+      "type": "integer"
     },
     "excluded": {
       "type": "integer"
@@ -6405,6 +6478,10 @@ Its result, when it passes:
         "object",
         "null"
       ]
+    },
+    "requires_binary": {
+      "minimum": 0,
+      "type": "integer"
     },
     "saved_states": {
       "enum": [

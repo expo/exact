@@ -25,5 +25,5 @@ function windowSettle(state){
   state.calm=3;
   // WebKit ignores a request for the current offset. Stay within half a device
   // pixel so a browser that rounds to the nearest pixel can keep the same one.
-  port.scrollTo({top:y-.25/devicePixelRatio,behavior:'smooth'});
+  port.scrollTo({top:y-.25/devicePixelRatio,behavior:/*list.smooth*/});
 }

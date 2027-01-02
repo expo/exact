@@ -201,9 +201,15 @@ component Note:
 - With `queue` or `parallel`, `none` clears only the value, and the answers still arrive. Declare such a mutation in the screen that sends it. `reset` ends the screen, so the writes go on and their answers are dropped.
 - A `parallel` mutation can also stay in the root. Send it with `key=token`, and let `action landed(reply: Saved, by: string)` write only `if by == token`.
 - Text that waits in a `persist` state is no request yet. Clear it in the sign-out too, or [keep it with the person's name](forms.md#keep-a-form-after-the-app-closes). Otherwise it is sent with the next person's token.
+- On the web, a declared GET with a parameter in any header but `Accept-Language` bypasses the browser's HTTP cache, so the next person never gets an answer kept for the last one. This includes pictures and sends with `keep`. In TypeScript, pass [`cache: "no-store"`](https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#cache) to `fetch` yourself.
+- Let the server send `Cache-Control: private` with a person's answers, because a proxy can keep them too. Where the browser may keep an answer that depends on the language, send [`Vary: Accept-Language`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Vary).
 - To check this in a test, [hold the answer](testing.md#deliver-an-old-reply-late) with `defer fetch`, sign out, and release it.
 
-**When another native window signs out**, a reset in an app with route guards also ends ordinary sends in this window. Each ordinary call or HTTP write still waiting for an answer or a turn in the queue fails once. A pending native `share()` ends without running either handler. A root mutation can count those failures. Press Save twice before the first reply, then press Sign out in another window. The first window shows 2. Its next save starts a new request. A failure here cannot tell you whether the server made the first write.
+**When another window or tab calls `reset`** in an app with route guards, this one clears the answers of its root mutations. A mutation with [`keep`](contract-grammar.md#resources-and-mutations) follows its owner instead. An ordinary root state keeps its value, so show the mutation itself or copy its answer into state on the screen that sends it.
+
+Each ordinary call or HTTP write still waiting for an answer or a turn in the queue fails once. Its `on failed` handler sees the new login and can start a new send. The failure does not tell you whether the server made the write. A pending `share()` ends without running either handler.
+
+Press Save twice before the first reply, then press Sign out in another window or tab. The first one shows 2. Its next save starts a new request.
 
 ```contract
 source save() -> number:
@@ -520,7 +526,7 @@ If the token is missing, unavailable or not usable in a header, nothing is sent 
 
 To catch accidental echoes from the server, the host rejects replies, including errors, that repeat the token in a header, the raw body or a decoded JSON string.
 
-Use a fixed HTTPS origin and a non-streaming source. The carrier refuses redirects. Requests with these headers bypass the HTTP response cache. Ship a new Mac executable to add a secret name or change its permitted origin. Local iOS collections have no HTTP carrier.
+Use a fixed HTTPS origin and a non-streaming source. The carrier refuses redirects. Requests with these headers bypass the HTTP response cache. Ship a new Mac executable to add a secret name or change its permitted origin. On iOS, an app with a local collection cannot send these headers.
 
 With an account partition and a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
 
@@ -557,7 +563,8 @@ source addNote(text: string) -> Note:
 - At most four reads are sent at once. Writes go one at a time, in the order in which the app sends them: the next one leaves when the app has the answer to the one before, also if that needed a new token. When the person signs out, a request that still waits is not sent, and the answer to one that has left does not reach the next account. The server can still have applied it.
 - Closing the window waits for a write that has left, until its timeout. If the connection of a write with the token fails, `failure(…)` says that the server may have the request. The app shows no notice about it at the next launch, as an app without an account does.
 - The window does not check whose data an answer holds. If your service returns the account's identifier with a profile, show the profile only while `profile.subject == account.subject`, where `account` holds [`exactAccount()`](#read-the-account).
-- The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with the token, show images and icons from its package, open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), and play transitions and animations. It cannot use an `iframe`, `readImage` or a gesture, nor a transition beside native packages or compiled code such as `app.rs`.
+- The app can also show [pictures](contract.md#show-a-picture-that-needs-a-header) with the token, show images and icons from its package, open a [declared stream](../../@main/web/DATA.md#follow-a-declared-stream), and play transitions and animations or use `visibility`. It cannot use an `iframe`, `readImage` or a gesture.
+- Beside `copyText` or native packages, the app can show no pictures from the network, with or without the token.
 
 ### Sign in to two APIs on Apple hosts
 
@@ -596,7 +603,7 @@ separately.
 
 ### Use another secret in a header
 
-On iOS and macOS, a request can use a second header such as `header "X-Device-Key" "{secret:device.key}"`. Declare `secret.keep device.key` in the app's data module. If you put the grant only in `app.json`, the compiler reports `app-auth-source-secret`. The grant lets the host read the secret. The value must already be in the Keychain when the request leaves.
+On iOS and macOS, a request can use a second header such as `header "X-Device-Key" "{secret:device.key}"`. Declare `secret.keep device.key` in the app's data module. An app that [keeps records per account](#keep-records-per-account) and has [compiled app code](compiled-app-code.md) such as `app.rs` can instead list it under `grants` in `app.json`, but without that code the compiler reports `app-auth-source-secret`. The grant lets the host read the secret. The value must already be in the Keychain when the request leaves.
 
 In a TypeScript app, export the grants in `app.ts` as one plain string literal or one template without `${…}`, with one grant per line. The compiler also reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant.
 

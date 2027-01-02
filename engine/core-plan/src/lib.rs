@@ -48,9 +48,10 @@ pub use code::bubbling_keys;
 pub use code::declares_text_export;
 pub use code::{
     active_press_cue, any_word, binding_closed_values, binding_closed_values_with,
-    binding_literal_value, closed_string_words, closed_values, closed_words, display_toggles,
-    external_slot, fixed_template, has_press_action, literal_numbers, literal_values,
-    optional_displays, plain_list_border, result_has, result_literals, written_results,
+    binding_literal_value, closed_string_words, closed_values, closed_words, computes_values,
+    display_toggles, external_slot, fixed_template, has_press_action, literal_numbers,
+    literal_values, optional_displays, plain_list_border, result_has, result_literals,
+    written_results,
 };
 mod computed;
 pub mod paint;
@@ -181,6 +182,8 @@ pub const PASTES: bool = cfg!(any(
 ));
 /// Whether a fixed product can validate sheets and publish dialog rows.
 pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
+/// Whether a style or a property of the plan computes its value.
+pub(crate) const COMPUTED_VALUES: bool = cfg!(exact_computed_values);
 /// Whether a corner calculation can read the viewport when the scene is painted.
 pub const CORNER_MATH: bool = cfg!(exact_corner_math);
 /// Whether the host tells the hours that a person chose.
@@ -282,7 +285,7 @@ pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES, POINTE
 pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 #[cfg(exact_list_text)]
 pub use state::{HeldRows, RowText};
-#[cfg(feature = "choice-rows")]
+#[cfg(any(feature = "choice-rows", exact_choice_keys))]
 pub use state::{RowItem, BOUNDARIES, OFF};
 
 /// Internal command carrying the dialog that follows a committed blur.
@@ -675,6 +678,8 @@ pub fn gesture_edges(plan: &Plan) -> bool {
 
 mod bar_properties;
 pub use bar_properties::*;
+mod bar_target;
+pub use bar_target::{bar_over_native_view, bar_reaches_native_view, has_bottom_bar};
 mod control_properties;
 pub use control_properties::*;
 mod host_properties;
@@ -1261,6 +1266,30 @@ impl Links {
         site: impl FnMut(AdmissionSite, &str),
     ) -> Result<Admission, String> {
         self.admit_linked_on::<true, { u32::MAX }>(host, p, site)
+    }
+
+    /// Inspect a plan as an iOS archive compiled with the flags that `linked` accepts.
+    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    pub fn admit_archive(
+        self,
+        p: &Plan,
+        linked: impl Fn(&str) -> bool,
+        site: impl FnMut(AdmissionSite, &str),
+    ) -> Result<Admission, String> {
+        let host = AdmissionHost::UIKit;
+        let lookup = self.target_lookup::<{ u32::MAX }>(host);
+        let apart = |key: &str| {
+            let mut rows = support::TOOL_ROWS.iter();
+            rows.any(|(flag, keys)| keys.iter().any(|own| *own == key) && !linked(flag))
+        };
+        inspect_selected::<true, { u32::MAX }, false>(
+            p.into(),
+            |key| lookup(key).filter(|_| !apart(key)),
+            |_| host,
+            &mut code::Scan::default(),
+            self,
+            site,
+        )
     }
 
     /// Inspect a plan as `host` does in a product with this selection.

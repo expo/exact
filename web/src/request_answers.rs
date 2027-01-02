@@ -96,15 +96,19 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool, choices: bool) -> Strin
         pick(shell, "answered=true;"),
         pick(choices, "if(r._picks)r._picks.answered=true;"),
     );
+    let address = choose(
+        pages,
+        "entry.request.url??JSON.stringify(entry.request.pageArgs)",
+        "entry.request.url",
+    );
+    // The server did not know a saved login or language, so its answer can be for other headers.
+    let address = if crate::resource::sources::requests::header_arguments(plan) {
+        format!("[{address},...(entry.request.headers||[]).map(h=>h.join(':'))].join('\\n')")
+    } else {
+        address.to_owned()
+    };
     crate::events::compact_script(include_str!("request-answers.js"))
-        .replace(
-            "/*address*/entry.request.url",
-            choose(
-                pages,
-                "entry.request.url??JSON.stringify(entry.request.pageArgs)",
-                "entry.request.url",
-            ),
-        )
+        .replace("/*address*/entry.request.url", &address)
         .replace("/*rows*/row", &rows.join("row"))
         .replace("/*each*/", each)
         .replace("/*app*/", read)

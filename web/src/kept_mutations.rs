@@ -136,6 +136,11 @@ pub(crate) fn wire(plan: &Plan, reached: &[u32], mut runtime: String) -> Checked
             ""
         },
     )?;
+    let private = crate::resource::sources::requests::private_reads(plan);
+    bridge.patch(
+        "/*kept.cache*/",
+        crate::control_emission::pick(private, crate::routes::requests::PRIVATE_READ),
+    )?;
     let signed_in = crate::admission::auth::declared(plan);
     bridge.patch(
         "/*kept.credentials*/",

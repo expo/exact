@@ -202,12 +202,13 @@ pub(super) fn host_session(
     if plan.facts.test_hooks {
         js.push_str(&crate::test_hooks::runtime(plan, reached)?);
     }
+    js.push_str(&crate::live_page::runtime(plan, census, reached)?);
     let inline = js.len();
     host::push_host_style_schema(plan, js);
-    js.push_str(if routed {
-        "const hostURL=()=>routeTop()[2];function hostOpen(raw){let url;try{url=routeURL(raw,true).url;}catch(error){return {Err:error};}const result=turn(()=>{nav=routeMove(hostApplied?'go':'open',nav,url);});if(result==='CommitRefused')throw turn.error;return {Ok:url};}"
+    js.push_str(&if routed {
+        crate::leave::asks(plan, "const hostURL=()=>routeTop()[2];function hostOpen(raw){let url;try{url=routeURL(raw,true).url;}catch(error){return {Err:error};}const result=turn(()=>{nav=routeMove(hostApplied?'go':'open',nav,url);});if(result==='CommitRefused')throw turn.error;return {Ok:url};}".into())
     } else {
-        "const hostURL=()=>'/';function hostOpen(raw){if(raw!=='/')return {Err:{reason:'UnknownRoute',detail:raw,fix:'This app declares no routes; open /'}};if(!hostApplied&&turn(()=>{})==='CommitRefused')throw turn.error;return {Ok:'/'};}"
+        "const hostURL=()=>'/';function hostOpen(raw){if(raw!=='/')return {Err:{reason:'UnknownRoute',detail:raw,fix:'This app declares no routes; open /'}};if(!hostApplied&&turn(()=>{})==='CommitRefused')throw turn.error;return {Ok:'/'};}".to_owned()
     });
     js.push_str(&select_template(
         &host_runtime(plan, census, reply_cause)?,

@@ -153,6 +153,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
     exact_plan::code_links::Archive {
         paged: plan.needs_code_paging(),
         resource_pages: !plan.resource_pages.is_empty(),
+        mutation_failures: !plan.mutation_failures.is_empty(),
         defaults: !plan.declared_defaults().is_empty(),
         functions: plan.populated_tables_mask() & exact_plan::table_id::FUNCTION_MASK != 0,
         live: plan.has_live_sources(),
@@ -439,6 +440,13 @@ fn link_product<const EMIT: bool>(
     if any || exact_core_plan::uses_safe_alignment(p) {
         out.push_str(exact_plan::code_links::SAFE_ALIGNMENT);
     }
+    let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
+    if any || buttons {
+        out.push_str(exact_plan::code_links::BUTTON_BOXES);
+    }
+    if any || exact_core_plan::computes_values(p) {
+        out.push_str(exact_plan::code_links::COMPUTED_VALUES);
+    }
     if any || exact_core_plan::LayoutReads::of(used).any {
         out.push_str(exact_plan::code_links::LAYOUT_READS);
     }
@@ -631,7 +639,6 @@ fn link_product<const EMIT: bool>(
     let sheet_headers =
         host == AdmissionHost::UIKit && exact_core_plan::native_tables::needs_sheet_headers(p);
     let flex = flex || sheet_headers;
-    let buttons = p.nodes.iter().any(|n| exact_core_plan::button_box(p, &n));
     let (layout, layout_mask) = if terminal_surface {
         ("Some(exact_core_layout::driver_terminal)", 0)
     } else {
@@ -995,7 +1002,7 @@ fn link_product<const EMIT: bool>(
             || (apple || android) && has("command.showPicker")
             || android && plan::any_command(p, |name, n| plan::frame_command(name, n as usize))
             || (android || apple)
-                && (plan_uses_element_scroll(p)
+                && (element_scroll(p, apple)
                     || leaves_app
                     || has("command.fastSeek")
                     || has("command.captureScreenshot")

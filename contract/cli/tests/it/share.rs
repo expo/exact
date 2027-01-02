@@ -21,7 +21,7 @@ fn sources(plan: &exact_plan::Plan) -> Vec<(&str, usize)> {
 #[test]
 fn a_share_that_a_mutation_sends_has_the_checks_of_the_statement() {
     let plan = contract::compile(APP).unwrap();
-    assert_eq!(sources(&plan), [(exact_plan::SHARE_SEND, 5)]);
+    assert_eq!(sources(&plan), [(exact_plan::SHARE_SEND, 6)]);
     for (call, id) in [
         (
             r#"share(link="https://example.com")"#,
@@ -30,6 +30,10 @@ fn a_share_that_a_mutation_sends_has_the_checks_of_the_statement() {
         (r#"share(title="Word")"#, "type-share-argument"),
         (r#"share(url="a", url="b")"#, "type-share-argument"),
         ("share(url=7)", "type-share-argument"),
+        (
+            r##"share(text="Hi", preview="#other")"##,
+            "lower-share-picture",
+        ),
         (r##"share(files=["#other"])"##, "lower-share-picture"),
     ] {
         let errors = contract::compile(&APP.replace(SHARE, call)).unwrap_err();
@@ -57,7 +61,7 @@ fn each_source_text_compiler_names_the_built_in_calls() {
     let app = APP.replace(SHARE, r#"share(url="https://example.com/word")"#);
     for (name, compile) in compilers {
         let plan = compile(&app).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-        assert_eq!(sources(&plan), [(exact_plan::SHARE_SEND, 5)], "{name}");
+        assert_eq!(sources(&plan), [(exact_plan::SHARE_SEND, 6)], "{name}");
         let error = compile(&app.replace("url=", "link=")).unwrap_err();
         assert_eq!(error.id, "type-share-argument", "{name}: {error:?}");
         let placed = "component App:\n  resource placed = placedWidgets(\"word\") as shape string\n  view:\n    text \"Word\"\n";
@@ -175,7 +179,7 @@ fn a_send_beside_an_own_share_names_the_file_that_declares_it() {
     app.write("modules/post/module.contract", &renamed);
     let head = format!("use send from \"local/post\"\n{card}");
     let plan = compiled(&head, "send(url=\"a\")").unwrap();
-    assert!(sources(&plan).contains(&(exact_plan::SHARE_SEND, 5)));
+    assert!(sources(&plan).contains(&(exact_plan::SHARE_SEND, 6)));
 }
 
 #[test]
@@ -244,10 +248,11 @@ fn a_share_names_one_element_for_its_preview() {
         contract::compile(&alone).unwrap_err().id,
         "type-share-argument"
     );
-    let sent = APP.replace(SHARE, r##"share(text="Word", preview="#card")"##);
-    let error = contract::compile(&sent).unwrap_err();
-    assert_eq!(error.id, "type-share-argument");
-    assert!(error.message.contains("without `send`"), "{error}");
+    contract::compile(&APP.replace(
+        SHARE,
+        r##"share(title="Week", files=["#card"], preview="#card")"##,
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -262,12 +267,24 @@ fn a_host_that_picks_its_own_preview_refuses_another_where_it_can_run() {
         assert_eq!(checked.err(), built, "{host}");
         built.unwrap_or_default()
     };
+    let sent = APP.replace(SHARE, r##"share(text="Word", preview="#card")"##);
     let text = PREVIEW.replace(r##"files=["#report"]"##, r#"text="Week""#);
     let guarded = |test: &str| text.replace("    share(", &format!("    if {test}:\n      share("));
     for host in ["ios", "macos"] {
-        assert!(refused(PREVIEW, host).is_empty() && refused(&text, host).is_empty());
+        assert!(refused(PREVIEW, host).is_empty());
     }
-    for host in ["android", "web"] {
+    for host in ["ios", "macos", "web"] {
+        assert!(refused(&text, host).is_empty(), "{host}");
+        assert!(refused(&sent, host).is_empty(), "{host}");
+    }
+    for host in ["windows", "android"] {
+        let errors = refused(&sent, host);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.id == "share-preview-target" && e.span.line == 4),
+            "{host}: {errors:?}"
+        );
         let errors = refused(&text, host);
         let [error] = &errors[..] else {
             panic!("{host}: {errors:?}");

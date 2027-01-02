@@ -284,7 +284,7 @@ impl BuildRecord {
         &self,
         plan: &exact_plan::Plan,
         script: Option<&[u8]>,
-    ) -> std::result::Result<(), String> {
+    ) -> std::result::Result<(), PlanRefusal> {
         let Some(installed) = &self.compiled_sources else {
             return Ok(());
         };
@@ -293,7 +293,7 @@ impl BuildRecord {
             if installed.iter().any(|f| f == name) {
                 native.push(name.to_owned());
             } else if !self.reads_script || script.is_none() {
-                return Err(format!("The installed app lacks the compiled function `{name}`. Ship a new binary or remove the call."));
+                return Err(PlanRefusal::binary(format!("The installed app lacks the compiled function `{name}`. Ship a new binary or remove the call.")));
             }
         }
         if let Some(bytes) = script.filter(|_| self.reads_script) {
@@ -306,12 +306,12 @@ impl BuildRecord {
                     self.direct_functions.as_deref().unwrap_or_default(),
                 )
                 .map_err(|why| {
-                    format!(
+                    PlanRefusal::binary(format!(
                         "{why} Ship a new binary or restore the installed function and its types."
-                    )
+                    ))
                 })?;
                 if self.direct_functions.is_none() {
-                    return Err("The installed app cannot load exact:table. Ship a new binary or remove the import.".into());
+                    return Err(PlanRefusal::binary("The installed app cannot load exact:table. Ship a new binary or remove the import."));
                 }
                 exact_js_ibex::IbexAppCarrier::verify_sending_with_direct(
                     plan,

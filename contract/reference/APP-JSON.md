@@ -187,7 +187,7 @@ Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures an
 
 [Widgets](#iphone-widgets) on iOS, macOS and Android, [Live Activities](../../modules/BUILTINS.md#show-a-live-activity) on iOS and Android, and the [Apple Watch app](#an-apple-watch-app) also keep the platform's drawing. They look the same with either value of `renderer`.
 
-Text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans.
+Text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra Flat Narrow, code in Exchequer Mono Narrow, and the rest in Explain Flat Narrow, with italics in Explain Sans.
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
@@ -901,7 +901,12 @@ An iOS background handler can await an `async` operation from a `local/*` packag
 
 In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`. Put
 `watch.contract` beside `app.contract` and declare `Workout` first. The watch app runs this
-Contract even with the iPhone out of reach. `app.ts` and network requests stay on the phone.
+Contract even with the iPhone out of reach. `app.ts` stays on the phone.
+
+The watch can answer calls and send HTTP requests itself. Write that code in
+[compiled app code](../../docs/site/pages/rust.md#widgets-and-apple-watch) such as `app.rs`, or
+in the `watchos.ts` file described below. To send requests from compiled code, add a `net.fetch`
+grant to `grants` in `app.json`. `watchos.ts` exports its own grants.
 
 By default, users can install the watch app on its own. If it needs the iPhone app to work,
 add `"independent": false` inside `watch`. This sets
@@ -1236,7 +1241,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `background.sync` | `@exact/background` | `queryAvailability`, `registerSync`, `requestSync` and `unregisterSync` |
 | `background.transfer` | `@exact/background` | `enqueueTransfer` and the `transferProgress` stream (`enqueueTransfer` also needs a URL-origin grant) |
 | `clipboard.read` | `@exact/clipboard` | `readText`, [`readImage`](../../modules/PACKAGES.md#paste-a-picture) and [`hasProbableWebURL`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) |
-| `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeItems`, `writeUrl`, `writeImage`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (standalone iOS and macOS apps without collections, and on iOS without Canvas drawers or `worlds`) |
+| `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeItems`, `writeUrl`, `writeImage`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (macOS apps without an account collection, and standalone iOS apps without collections, Canvas drawers or `worlds`) |
 | `device.age-range` | `@exact/age-range` | `requestPlayAgeSignals` on Android. `isEligibleForAgeFeatures`, `requiredRegulatoryFeatures` and `requestAgeRange` on iOS. The app ID needs [Declared Age Range](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.declared-age-range). |
 | `device.bluetooth` | `@exact/bluetooth` | `requestBluetooth`, `write`, and the `state`, `scan` and `notifications` streams on iOS and Android |
 | `device.calls-push` | `@exact/calls` | The `callEvents` stream on iOS, beside `device.calls` on the [call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios). The app ID needs Push Notifications. |
@@ -1280,11 +1285,17 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 [`dataActor`](#data-build-and-run) is available on the web, on [Linux](../../docs/site/pages/typescript.md#keep-a-client-on-linux), in [standalone Android APKs](../../docs/site/pages/typescript.md#keep-a-client-on-android) built from source, and in standalone macOS and iOS apps. On iOS, direct, App Drop and App Store builds can all keep an actor. Omit `delivery.json` in Android and Apple builds.
 
-For Android, run `exact build android` from a source checkout on macOS or Linux, without a host pack or the Play profile. Android supports `dataActor` with a device collection. For an account collection on Android, omit `dataActor`. Release APKs refuse its WebSockets and secrets. [Share TypeScript state across calls](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) lists what `app.ts` and its imports cannot use in an Android app with `dataActor`.
+For Android, run `exact build android` from a source checkout on macOS or Linux, without a host pack or the Play profile. Android supports `dataActor` with a device collection. Android cannot keep a collection per account. To read streams for the current login, use [host sign-in](../../docs/site/pages/sign-in.md#sign-in-on-android) without a collection.
+
+In a release APK with `dataActor`, every `net.websocket` grant in `app.ts`, used or not, must permit only secure connections (`wss:`). On Android, a session actor can keep secrets with `secret.keep`, send app files with `exactBodyFrom` and save replies with `exactBodyTo` only if the app has no collection. An app with `rust.module` can use neither `net.websocket` nor `secret.keep` with `dataActor`. [Share TypeScript state across calls](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) lists what `app.ts` and its imports cannot use in an Android app with `dataActor`.
 
 Apple releases require `wss://`. For Apple builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs `dataActor`. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
-On Linux, `dataActor` works beside a [collection that stays on the device](../../docs/site/pages/typescript.md#keep-a-client-on-linux). Test it with `exact test --target linux`. On macOS, each window of a device-local collection can keep a session actor. On iOS, a collection needs an [account app](../../docs/site/pages/sign-in.md#keep-records-per-account). An account actor runs in macOS and iOS builds. Test with `exact test --target ios` or `exact test --target macos`. The actor can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. Each window has its own actor and can read a reply in parts with `exact:fetch`. Sign-out retires every actor. The account actor cannot use `exactBodyFrom`, `exactBodyTo` or `local/storage`.
+On Linux, `dataActor` works beside a [collection that stays on the device](../../docs/site/pages/typescript.md#keep-a-client-on-linux). On macOS, each window of a device-local collection can keep a session actor. On iOS, a collection needs an [account app](../../docs/site/pages/sign-in.md#keep-records-per-account). An account actor runs in macOS and iOS builds.
+
+Run `exact test` without a target to test `dataActor` beside a device collection or an account collection. To check one host's limits, add `--target android`, `--target linux` or `--target macos` for a device collection, or `--target ios` or `--target macos` for an account collection.
+
+The actor of an iOS or macOS account app can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. Each window has its own actor and can read a reply in parts with `exact:fetch`. Sign-out retires every actor. The account actor cannot use `exactBodyFrom`, `exactBodyTo` or `local/storage`.
 
 By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. A build reads the grant lines without running the file, so write them as [strings it can join](../../docs/site/pages/typescript.md#what-a-function-can-use).
 
@@ -1317,7 +1328,9 @@ export const grants = "secret.keep device.key";
 
 For this header secret, write all the grants in one literal. The compiler reports `app-auth-source-secret` if you build the value with `+`, `join` or a constant. See [Use another secret in a header](../../docs/site/pages/sign-in.md#use-another-secret-in-a-header).
 
-If the app uses a Rust data crate instead, return the literal from `grants()` in `data/src/lib.rs`. The data module parser skips blank lines and lines beginning with `#` and rejects the set if a line fails to parse.
+On iOS and macOS, an app that [keeps records per account](../../docs/site/pages/sign-in.md#keep-records-per-account) and has [compiled code](../../docs/site/pages/compiled-app-code.md) such as `app.rs` can instead list `secret.keep device.key` under `grants` in `app.json`. Without `app.ts`, a Rust data crate can also return the literal from `grants()` in `data/src/lib.rs`. Move any queries that the crate exports to [`app.rs`](../../docs/site/pages/rust-data.md).
+
+The data module parser skips blank lines and lines beginning with `#` and rejects the set if a line fails to parse.
 
 | Line | Target | Operation |
 |---|---|---|
@@ -1325,7 +1338,7 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 | `net.fetch https://*.example.com` | `*` as the leftmost label of a domain with at least two labels | `fetch` to every host strictly under the domain. |
 | `net.fetch https:` | A scheme alone | `fetch` to every origin of the scheme. |
 | `net.fetch local-network` | The word `local-network` | `fetch` to devices on the local network. From `app.ts`, [also in plain HTTP](../../docs/site/pages/typescript.md#talk-to-a-device-on-the-local-network). For [compiled code](../../docs/site/pages/rust.md#send-a-request) such as `app.rs`, write it under `grants` in `app.json`. On Android, it then opens plain HTTP for the whole app. |
-| `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | Allows a [declared WebSocket stream](docs/recipes/socket-ticket.md) on the web, iOS, macOS, Android, Linux and Windows. In `app.ts`, allows the [`WebSocket` of a session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls). For these two, use `ws:` only for loopback in a development build, and not on Android. For the [WebSockets of compiled code](../../docs/site/pages/rust.md#websockets) such as `app.rs`, write the grant under `grants` in `app.json`. |
+| `net.websocket wss://feed.example.com` | The same four forms, with `ws` and `wss` | For a [declared WebSocket stream](docs/recipes/socket-ticket.md) on any of the six hosts or a [socket in compiled code](../../docs/site/pages/rust.md#websockets), put the grant in `app.json` under `grants`. Declared streams require `wss:` except on loopback in development, and always require it on Android. For a [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls), declare the grant in `app.ts`. An [Android actor](../../docs/site/pages/typescript.md#keep-a-client-on-android) can use `ws://127.0.0.1:8787` in development. In Android, iOS and macOS releases, grant the actor only `wss:` origins. |
 | `net.dns-sd _wled._tcp` | A DNS-SD service type | Discovering that service on the local network. |
 | `net.listen unix:/tmp/app` | `unix:` or `unix:<absolute path prefix>` | Listening on a Unix domain socket with `exactListen` on desktop hosts. |
 | `fs.read app:/`, `fs.write doc:/` | An absolute path, `app:/`, `doc:/`, `home:/<folder>` or, for `fs.read` only, `bundle:/` (JSON-quote a path with spaces) | Reading or writing files under the path. `home:/` needs a folder under it. |
@@ -1845,7 +1858,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_entries` | list of paths | Paths to pre-render beyond `/`. |
 | `web_closure_limit` | integer from 1 to 4096 | The most URLs the build pre-renders as cold documents. Default: 512. |
 | `web_drawers` | object | Canvas 2D drawers by name, each `{ wasm, memory_pages }`: a WebAssembly file inside the app and its fixed memory, 1 to 65536 pages. |
-| `web_image_templates` | map of names to paths | Sized SVG and PNG files under `assets/` for images that take a tint. See [local images](../../web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists). |
+| `web_image_templates` | map of names to paths | Names for sized SVG and PNG files under `assets/`, for an image whose name comes from data. An image with a tint can name its file itself. See [local images](../../web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists). |
 | `web_live_markdown` | boolean | Render changing Markdown documents and keyed resource rows with the shared Rust reader. |
 | `web_module_preload` | list of imports | Lazy imports of a bundled `app.ts`, such as `"./src/editor"`, to [download once the page is idle](../../web/DATA.md#download-a-lazy-import-early). |
 | `web_mounted_references` | boolean | Resolve dynamic ID references against unique targets in the mounted app. |
@@ -1896,7 +1909,14 @@ Write inline JavaScript or CSS as a `text` string. Avoid `<!--` and `</script` i
 
 The [publication server](../../web/AUTHORING.md#serve-and-deploy) sends the policy the build records. Exact adds remote script origins from `host.web.head` and hashes inline scripts and import maps. Linking a stylesheet leaves styles unrestricted, and JSON-LD needs no hash.
 
-Use `host.web.csp` to list exact origins (scheme, host and optional port, with no paths or wildcards) for `script-src`, `connect-src` or `img-src`. The web build does not accept `style-src`. Entries in `script-src` add to Exact's sources. The policy omits `connect-src` and `img-src` until you list an origin for them. Once you do, that directive allows only `'self'` (plus `data:` for `img-src`) and the listed origins, so include every remote origin the app uses. Exact adds the `net.websocket` origins that `app.ts` grants in an app with [`dataActor`](#data-build-and-run). A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
+Use `host.web.csp` to list exact origins (scheme, host and optional port, with no paths or wildcards) for `script-src`, `connect-src` or `img-src`. The web build does not accept `style-src`. Entries in `script-src` add to Exact's sources. The policy omits `connect-src` and `img-src` until you list an origin for them. Once you do, that directive allows `'self'` (plus `data:` for `img-src`), the listed origins and any sources that Exact adds. Include every remote origin the app uses. A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
+
+Exact adds some sources for the app's features, but only to a directive that you list. For example:
+
+- `connect-src` gets the `net.websocket` origins that `app.ts` grants in an app with [`dataActor`](#data-build-and-run).
+- `connect-src` gets the `net.fetch` and `net.websocket` origins under `grants` in `app.json` when [compiled code](../../docs/site/pages/compiled-app-code.md) such as `app.rs` answers a source.
+- `connect-src` gets `blob:` when the app calls `writeImage`, `cropImage` or `resizeImage`, so that the page can fetch a picture from a `blob:` address.
+- `img-src` gets `blob:` when the app calls `resizeImage` or `readImage`, or loads a picture from a source that [answers an `Image`](../../docs/site/pages/contract.md#show-a-picture-that-needs-a-header).
 
 For server-driven screens, `host.web.head` takes metadata, discovery links and scripts from `assets/` files. Remove inline and remote scripts, JSON-LD, import maps, styles, stylesheet links and `host.web.csp`. These screens use a separate policy.
 

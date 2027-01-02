@@ -29,7 +29,7 @@ fn temporary(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     Ok(write().map_err(unwritten(path))?)
 }
 
-fn save(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     let kept = temporary(path, bytes)?.persist_noclobber(path);
     kept.map_err(|e| unwritten(path)(e.error))?;
     Ok(())

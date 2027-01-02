@@ -1,6 +1,6 @@
 //! Read-only intrinsic helpers, item sizing helpers, and frame-pool reset for
 //! the simple cold grid fast path.
-use super::tiles::is_square_tile;
+use super::tiles::{is_square_tile, is_tile};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -962,8 +962,7 @@ pub(super) fn can_reuse_prebuilt(
     (nat_h, proof): (LayoutUnit, HeightProof),
 ) -> bool {
     // Percentages in a tile are of the height that its ratio gives.
-    let independent =
-        row_basis_independent(info.deps) || is_square_tile(info.style, tree.calc_table());
+    let independent = row_basis_independent(info.deps) || is_tile(info.style);
     probe_fixed_x == final_sp.fixed[0]
         && match final_sp.fixed[1] {
             None => independent,
@@ -1164,15 +1163,12 @@ pub(super) fn item_widths(
             ..IntrinsicInput::new(HeightKnown::First)
         };
         let child = ctx.cold_child(node);
-        let sizes = cold.try_widths(s.display, input, enough, &child, 0, budget)?;
-        return Some(if widest {
-            MinMaxSizes::fixed(sizes.max_content)
-        } else {
-            sizes
+        return cold.kept_widths(node, enough, widest, |cold| {
+            cold.try_widths(s.display, input, enough, &child, 0, budget)
         });
     } else if s.leaf_sizing.is_replaced() {
         let src = tree.leaf_source(node).flatten()?;
-        let width = natural_image_width(s, src.as_ref(), calc)? + edges;
+        let width = natural_image_width(s, src.as_ref(), None, calc)? + edges;
         MinMaxSizes {
             min_content: min,
             max_content: width,

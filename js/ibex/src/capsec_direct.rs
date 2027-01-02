@@ -54,6 +54,11 @@ pub fn check_direct_libraries(ibc_bytes: &[u8], libraries: &[Library]) -> Result
     resolve_functions(&trailer, libraries).map(drop)
 }
 
+/// Refuse metadata that no library could answer.
+pub fn check_direct_metadata(ibc_bytes: &[u8]) -> Result<(), String> {
+    direct_trailer(ibc_bytes).map(drop)
+}
+
 /// Check the imports of a target whose compiled library cannot run on the build host.
 pub fn check_direct_signatures(
     ibc_bytes: &[u8],

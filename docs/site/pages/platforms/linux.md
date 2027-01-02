@@ -22,7 +22,7 @@ For one choice among several, use a [`select`](../controls.md#switches-pickers-a
 - The mouse pointer is the desktop's own. `cursor` can be `auto`, `default` or `pointer`, and none of them changes it. A button keeps the arrow.
 - In an app without a split route, `navigationSplit` can only be `"none"`.
 
-The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time, color and file inputs. See [forms and events](../interactions.md) for examples.
+The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time, color and file inputs. See [forms and events](../interactions.md) for examples. A [word inside a text](../controls.md#press-one-control-inside-another) can take a press, follow an address, hear the pointer and open a context menu.
 
 In a `textarea` with `markup="markdown"`, the marks that begin a block, such as `#`, `>` and `- [ ]`, stay visible in gray, and so do code fences. The marks inside a line, such as `**`, show only while the caret or the selection is in that paragraph.
 
@@ -74,11 +74,13 @@ An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON
 
 Such an app can also use styles that `exact check linux` refuses in other apps, on boxes, texts, pictures and buttons: `dashed` and `dotted` borders, `box-shadow`, [`text-shadow`, `-webkit-text-stroke` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), [`blur()`](../styles.md#blur-a-picture) and, on boxes, [gradients](../styles.md#layer-gradients-behind-a-container). GTK draws text fields and other form controls, which refuse them.
 
-An app with [translations](../contract.md#translated-text), `exactTime()` or a countdown needs these two presenters.
+An app with [translations](../contract.md#translated-text), `exactTime()` or a countdown needs these presenters.
 
 ```sh
-cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
+cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands --bin exact-linux-timed-commands-motion
 ```
+
+The last one shows such an app if it has [motion](../motion.md). The same holds for an app that reads `exactDelivery()`.
 
 If it also makes requests or has sample rows, it needs core presenters with the `wall-clock` feature. Install them again with it:
 
@@ -135,13 +137,17 @@ Add `--release` to also write a Debian package, `<app.id>_<version>_amd64.deb`, 
 
 On Wayland, an app built with the `wayland-desktop` presenters draws its own window when it uses only boxes, text, pictures, vertical scrolling, plain text fields and buttons that set `appearance` to `none`. This keeps long lists and window resizing smooth. Every other app, and any app on X11 or in `exact dev linux`, opens in a GTK window.
 
-An app also opens in GTK if it has a field without a background color, a button without `appearance="none"`, a `symbol:` picture outside a paragraph, an `:active` look or `-exact-press-opacity`. A `:hover` or `:focus-visible` look does the same, unless it sets only `box-shadow` or `outline`. To compare the two windows, start a built app with `EXACT_WAYLAND=gtk`, which always uses GTK.
+An app also opens in GTK if it has a field without a background color, a button without `appearance="none"`, a `symbol:` picture outside a paragraph, a `text` with a `press` inside another `text`, an `:active` look or `-exact-press-opacity`. A `:hover` or `:focus-visible` look does the same, unless it sets only `box-shadow` or `outline`. To compare the two windows, start a built app with `EXACT_WAYLAND=gtk`, which always uses GTK.
 
 A built or installed app keeps its data, including root state declared with `persist`, in `exact/apps/<app.id>` under `$XDG_DATA_HOME` (or `$HOME/.local/share` when that is unset), and `exact dev linux` keeps a separate directory at `exact/dev/<app.id>`.
 
+A built app with a [`restore` state](../data.md#keep-a-value-with-its-window) opens the windows that were open when it ended, each with its own page and values.
+
 To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.id` in `app.json`. If the window title warns that settings won’t be saved, use the first copy you opened. If only one copy is open, check the error in the terminal. Set `XDG_DATA_HOME` or `HOME` to an absolute path and make sure the app can open its private settings directory.
 
-Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
+Collections, canvas drawers and game trials use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers and game trials refuse that command.
+
+An ordinary GTK app with [signed updates](#signed-updates) in `nextLaunch` mode saves `persist` values and the chosen language if it also has [`dataActor`](../typescript.md#keep-a-client-on-linux) or calls [compiled app code](../compiled-app-code.md). Other apps with signed updates start with the declared value on each launch and refuse `setLocale`. In `nextLaunch` mode, `exact check linux` also refuses [strings tables](../contract.md#translated-text) in a GTK app written entirely in Contract, even if the app never calls `setLocale`.
 
 An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together. The same feature shows [a game of your own](../../../@main/game/GUIDE.md#in-an-app-on-linux), which you name under `worlds` in `app.json`. If the page [loads models into that game](../../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer), install the presenters with `surface-models` in place of `surfaces`.
 
@@ -512,7 +518,7 @@ An app without an icon opens its window at login.
 
 An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, show remote images, or use native views and modules other than these:
 
-- With a collection that stays on the device, the clipboard and reminders. The app can [open more windows](#show-a-collection-in-several-windows). It cannot send network requests.
+- With a collection that stays on the device, the clipboard and reminders. The app can [open more windows](#show-a-collection-in-several-windows). It cannot send declared Contract requests; its `app.ts` can send requests only if the app uses [`dataActor`](../typescript.md#keep-a-client-on-linux).
 - With a collection that belongs to an account, the clipboard without `readImage`. The app has one window. The app can [send requests with its token](../sign-in.md#requests-of-a-linux-app-with-sign-in) and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
@@ -599,10 +605,10 @@ The windows of an app share its [local collection](../data.md#keep-records-in-a-
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,collection-windows,wayland-desktop --bins
 ```
 
-If the app's `app.ts` [keeps a client](../typescript.md#keep-a-client-on-linux) with `dataActor`, install its presenter with the same feature:
+If the app's `app.ts` [keeps a client](../typescript.md#keep-a-client-on-linux) with `dataActor`, install its presenters with the same feature:
 
 ```sh
-cargo install --locked --profile linux --path host/linux --features origin,script-actor,collection-windows --bin exact-linux-origin-script-actor
+cargo install --locked --profile linux --path host/linux --features origin,script-actor,collection-windows --bin exact-linux-origin-script-actor --bin exact-linux-origin-script-actor-motion
 ```
 
 An app with native modules, the clipboard or [compiled app code](../compiled-app-code.md) needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps opens a second window over a collection.

@@ -137,6 +137,14 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         runtime = crate::expr::dataset::guard_resource_turn(plan, &mut js, runtime, guarded)?;
     }
     js.push_str(&page.cold.replay(plan));
+    // Plain GETs have no request to mark. Another source of the plan can still be private.
+    if !simple_get && sources::requests::private_reads(plan) {
+        runtime.patch(
+            "{url,method,headers,body}",
+            "{url,method,headers,body,cache}",
+        )?;
+        runtime.patch("{cache:forced?", "{cache:cache?cache:forced?")?;
+    }
     let runtime = runtime.replace(
         "node.onclick=row.press||null;",
         &(page.cold.bind_action(plan, false) + "node.onclick=row.press||null;"),

@@ -1051,6 +1051,7 @@ function verify(offsets){
 const data=[[1,10],[2,36],[3,22]];
 const rows=load(data);
 verify([0,10,46,68]);
+if(Object.hasOwn(rows,0))throw Error('materialized a row to read a height');
 const slot={parentElement:rail,firstElementChild:{dataset:{k:rows[1].key}}};
 state.resize([{target:slot,contentRect:{height:40}}]);
 state.revise(rows,null,0,0);
@@ -1069,6 +1070,34 @@ const large=Array.from({length:65537},(_,i)=>[i,12]);
 Object.defineProperty(large[0],1,{get(){throw Error('scanned oversized input')}});
 load(large);
 verify([0,30,60]);
+state.heightField=undefined;
+const short=load(data);
+slot.firstElementChild.dataset.k=short[1].key;
+state.resize([{target:slot,contentRect:{height:42.5}}]);
+state.revise(short,null,0,0);
+function checkTail(length){
+  if(state.offsetAt(length)!==length*30+12.5)throw Error('lost height at '+length);
+  if(state.rowAt(length*30+12)!==length-1)throw Error('wrong last row');
+}
+checkTail(data.length);
+windowLists.set(port,state);
+function replace(items){
+  const rows=windowEach(items,key,draw,[''],'n1',0,true);
+  windowRows(port,{windowPitch:30,children:rows});
+  state.revise(rows,null,0,0);
+}
+const long=Array.from({length:17},(_,i)=>[i+1,12]);
+short._same.index.idAt=()=>{throw Error('scanned unknown heights')};
+replace(long);
+checkTail(long.length);
+replace(long.slice().reverse());
+if(state.offsetAt(15)!==450||state.offsetAt(16)!==492.5)throw Error('lost moved height');
+replace(data);
+checkTail(data.length);
+replace([data[0],data[1],['mixed',12]]);
+replace(long);
+if(Object.hasOwn(state.next,0))throw Error('built an unmeasured row on a key type change');
+checkTail(long.length);
 "#;
     for mixed in [false, true] {
         let runtime = release(
