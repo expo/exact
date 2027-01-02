@@ -432,11 +432,12 @@ impl<'a> Pass<'a> {
         self.visit_expression(kind, u64::from(id));
     }
 
-    fn visit_expression(&mut self, kind: Kind, id: u64) {
-        if let Some(visited) = &mut self.visited {
-            visited.record(kind, id);
-            self.graph.count(1);
-        }
+    fn visit_expression(&mut self, kind: Kind, id: u64) -> bool {
+        let Some(visited) = &mut self.visited else {
+            return false;
+        };
+        self.graph.count(1);
+        visited.record(kind, id)
     }
 
     fn external_slot(&self, id: SlotsId, row: &SlotsRow, panels: &[bool]) -> Option<Input> {
@@ -1236,7 +1237,9 @@ impl<'a> Pass<'a> {
         };
         let size = self.graph.pair(Op::Maximum, a.size, b.size);
         let input = prefer(a.input, b.input);
-        let literal = a.literal.join(b.literal, &mut self.alternatives);
+        let literal = a
+            .literal
+            .join(b.literal, &mut self.alternatives, &mut self.graph.work);
         Value {
             size,
             form,

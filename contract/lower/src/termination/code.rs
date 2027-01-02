@@ -335,7 +335,12 @@ impl Pass<'_> {
                 }
             }
             let ins = Instruction::read(reader)?;
-            let Some(work) = state.as_mut() else { continue };
+            let Some(work) = state.as_mut() else {
+                if self.visited.is_some() {
+                    self.cover_skipped(scope, pc, ins)?;
+                }
+                continue;
+            };
             let [a, b, c] = ins.args;
             // The origins of the two values on top, the last one first.
             let mut operands = work.stack.iter().rev().map(|v| v.origin);
@@ -536,7 +541,13 @@ impl Pass<'_> {
                     let right = work.stack.pop()?.literal;
                     let left = work.stack.pop()?.literal;
                     Value {
-                        literal: left.compare(ins.op, right, &self.alternatives, self.plan),
+                        literal: left.compare(
+                            ins.op,
+                            right,
+                            &self.alternatives,
+                            self.plan,
+                            &mut self.graph.work,
+                        ),
                         ..self.other()
                     }
                 }
@@ -649,6 +660,10 @@ impl Pass<'_> {
                         ..State::default()
                     };
                     let len = row.body.len as usize;
+                    let scope = Scope {
+                        code_offset: row.body.offset,
+                        ..scope
+                    };
                     let at = self.block(&mut body, len, scope, called, 0, reads_scope)?;
                     work.steps = self.graph.pair(Op::Sum, work.steps, at.steps);
                     at.value
@@ -732,6 +747,34 @@ impl Pass<'_> {
         let influence = self.graph.pair(Op::Maximum, a.size, b.size);
         let size = self.graph.project(influence, input);
         Value::measured(size, Form::Number, input)
+    }
+
+    /// An unreachable call costs zero. Verification still inventories the instructions
+    /// in its body, including any further calls, once per shared function.
+    fn cover_skipped(&mut self, scope: Scope<'_>, pc: usize, ins: Instruction) -> Option<()> {
+        let a = ins.args[0];
+        match ins.op {
+            Opcode::Map | Opcode::Filter => self.note_iteration(scope, pc),
+            Opcode::Call
+                if exact_plan::bytecode::stdlib_list_stepped(Stdlib::from_wire(a as u8)?) =>
+            {
+                self.note_iteration(scope, pc);
+            }
+            Opcode::CallFn if self.visit_expression(super::Kind::Function, u64::from(a)) => {
+                let code = self.plan.functions.get(a as usize)?.body;
+                let scope = Scope {
+                    code_offset: code.offset,
+                    ..scope
+                };
+                let mut body = Reader::new(self.plan.code(code));
+                while !body.is_empty() {
+                    self.graph.count(1);
+                    self.cover_skipped(scope, body.position(), Instruction::read(&mut body)?)?;
+                }
+            }
+            _ => {}
+        }
+        Some(())
     }
 
     fn note_iteration(&mut self, scope: Scope<'_>, pc: usize) {

@@ -720,34 +720,67 @@ impl Literal {
         }
     }
 
-    pub(super) fn join(self, other: Self, pool: &mut Vec<Literal>) -> Self {
+    pub(super) fn join(self, other: Self, pool: &mut Vec<Literal>, work: &mut Visits) -> Self {
         if self == other {
             return self;
         }
-        let a = self.alternatives(pool).len();
-        let b = other.alternatives(pool).len();
-        if a == 0 || b == 0 || a + b > 8 {
+        let left = self.alternatives(pool);
+        let right = other.alternatives(pool);
+        if left.is_empty() || right.is_empty() {
             return Self::Other;
         }
-        let start = pool.len();
-        for value in [self, other] {
-            match value {
-                Self::Choices(i, n) => pool.extend_from_within(i..i + usize::from(n)),
-                _ => pool.push(value),
+        let mut union = [Self::Other; 8];
+        let mut n = left.len();
+        work.count(n);
+        union[..n].copy_from_slice(left);
+        for &value in right {
+            work.count(left.len());
+            if !left.contains(&value) {
+                if n == union.len() {
+                    return Self::Other;
+                }
+                union[n] = value;
+                n += 1;
             }
         }
-        Self::Choices(start, (a + b) as u8)
+        if n == left.len() {
+            return self;
+        }
+        if n == right.len() {
+            return other;
+        }
+        let start = pool.len();
+        work.count(n);
+        pool.extend_from_slice(&union[..n]);
+        Self::Choices(start, n as u8)
     }
 
-    pub(super) fn compare(self, op: Opcode, other: Self, pool: &[Literal], plan: &Plan) -> Self {
+    pub(super) fn compare(
+        self,
+        op: Opcode,
+        other: Self,
+        pool: &[Literal],
+        plan: &Plan,
+        work: &mut Visits,
+    ) -> Self {
         let mut result = None;
+        // An interned string can appear at many sites. Bound the bytes read per instruction.
+        let mut remaining = 1024;
         for &a in self.alternatives(pool) {
             for &b in other.alternatives(pool) {
+                work.count(1);
                 let order = match (a, b) {
                     (Self::Number(x), Self::Number(y)) => x.partial_cmp(&y),
                     (Self::Text(x), Self::Text(y)) if x == y => Some(std::cmp::Ordering::Equal),
                     (Self::Text(x), Self::Text(y)) => {
-                        Some(plan.str(x).encode_utf16().cmp(plan.str(y).encode_utf16()))
+                        let (x, y) = (plan.str(x), plan.str(y));
+                        let bytes = x.len() + y.len();
+                        if bytes > remaining {
+                            return Self::Other;
+                        }
+                        remaining -= bytes;
+                        work.count(bytes);
+                        Some(x.encode_utf16().cmp(y.encode_utf16()))
                     }
                     (Self::Bool(x), Self::Bool(y)) => Some(x.cmp(&y)),
                     _ => return Self::Other,

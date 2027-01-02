@@ -995,3 +995,88 @@ fn callback_entry_steps_remain_when_a_comparison_excludes_a_split() {
         ]
     );
 }
+
+#[test]
+fn unreachable_calls_cover_their_bodies_and_iterations_without_charging_steps() {
+    let plan = compile(
+        r#"fn score(x: number, y: number) -> number = x * 31 + y * 17 - x % 7
+component App:
+  state count = 0
+  action check(v: string):
+    count = ["min"].filter(kind => kind == "chars" ? v.split("").filter(c => c == "!").length > score(1, 2) + score(2, 3) + score(3, 4) : false).length
+  view:
+    text count.toString()
+"#,
+    );
+    assert_eq!(plan.functions.len(), 1);
+    let check = Check::new(&plan);
+    let action = check
+        .bounds()
+        .iter()
+        .find(|s| s.site == Site::Action(ActionsId(0)))
+        .unwrap();
+    assert_eq!(action.steps, Bound::AtMost(1));
+    let functions = check
+        .coverage()
+        .rows()
+        .find(|row| row.0 == "function bodies");
+    assert_eq!(
+        (functions, check.iteration_sites()),
+        (Some(("function bodies", 1, 1)), 3)
+    );
+}
+
+#[test]
+fn repeated_rule_kinds_use_one_alternative_each() {
+    let rules = r#"Rule(kind="min"), Rule(kind="max"), "#.repeat(4);
+    let steps = action_steps(&format!(
+        r#"type Rule = {{ kind: string }}
+data limits: Rule[] = [{rules}Rule(kind="min")]
+component App:
+  state count = 0
+  action check(v: string):
+    count = limits.filter(r => r.kind == "chars" ? v.split("").length > 0 : false).length
+  view:
+    text count.toString()
+"#
+    ));
+    assert_eq!(steps, [Bound::AtMost(9)]);
+}
+
+#[test]
+fn text_comparisons_count_their_work_and_stop_at_the_byte_limit() {
+    let compare = |len: usize| {
+        let values = |last: &str| {
+            last.chars()
+                .map(|c| format!("\"{}{c}\"", "x".repeat(len - 1)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let left = values("abcdefgh");
+        let right = values("ijklmnop");
+        let plan = compile(&format!(
+            r#"component App:
+  state count = 0
+  action check(v: string):
+    count = [{left}].map(x => [{right}].filter(y => x < y ? false : v.split("").length > 0).length).length
+  view:
+    text count.toString()
+"#
+        ));
+        let (sites, work) = Pass::new(&plan).run();
+        let action = sites
+            .into_iter()
+            .find(|s| s.site == Site::Action(ActionsId(0)))
+            .unwrap();
+        (action.steps, work.total)
+    };
+    let (steps, visits) = compare(8);
+    assert_eq!(steps, Bound::AtMost(72));
+    assert!(
+        visits >= 64 * 16,
+        "{visits} visits for 64 pairs of eight-byte strings"
+    );
+    let (steps, visits) = compare(4096);
+    assert_eq!(steps, Bound::FromInput(Input::Parameter(ActionsId(0), 0)));
+    assert!(visits < 16 * 4096 + 2048, "{visits} visits");
+}
