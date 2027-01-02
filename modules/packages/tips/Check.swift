@@ -2,8 +2,6 @@ import AppKit
 import ExactAppModules
 import TipKit
 
-import struct ExactModules.CallContext
-
 @main
 struct Check {
   @MainActor static func main() throws {
@@ -30,23 +28,42 @@ struct Check {
         widget.view.layoutSubtreeIfNeeded()
       }
     }
-    let add = Lesson(id: "add")
-    widget.update(.init(lesson: add.id))
-    until { sizes.last?.width == 300 }
-    widget.destroy()
-    let module = InlineTipModule(context: ExactModuleContext())
-    let call = CallContext(
-      sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .userGesture,
-      userActivation: true, foreground: true)
-    Task {
-      _ = try await module.completeLesson(context: call, args: .init(lesson: add.id))
+    func lesson(_ id: String) -> Lesson {
+      Lesson(
+        id: id, heading: "Collection", detail: "Pick one", symbol: "star",
+        primary: "Browse", secondary: "Later")
     }
+    func show(_ tip: Lesson, done: Bool = false) {
+      widget.update(
+        .init(
+          lesson: tip.id, heading: tip.heading, detail: tip.detail,
+          symbol: tip.symbol, done: done, primary: tip.primary, secondary: tip.secondary))
+    }
+    show(lesson("complete"), done: true)
+    precondition(sizes == [.zero])
+    let slot = widget.view as! TipSlot
+    slot.measured = nil
+    show(lesson("complete"), done: true)
+    show(lesson("complete"))
+    precondition(slot.measured == nil)
+    let add = lesson("add")
+    show(add)
+    until { sizes.last?.width == 300 }
+    let original = widget.view.subviews.first!
+    let count = sizes.count
+    widget.update(
+      .init(
+        lesson: add.id, heading: "Updated", detail: nil, symbol: nil,
+        done: false, primary: nil, secondary: nil))
+    until { widget.view.subviews.first != nil && widget.view.subviews.first !== original }
+    precondition(!sizes.dropFirst(count).contains(.zero))
+    show(add, done: true)
     until { !add.shouldDisplay }
     precondition(events.isEmpty && sizes.last == .zero)
-    for browse in [true, false] {
-      let lesson = Lesson(id: browse ? "browse" : "close")
+    for choice in ["primary", "secondary", "close"] {
+      let tip = lesson(choice)
       sizes.removeAll()
-      widget.update(.init(lesson: lesson.id))
+      show(tip)
       until { sizes.last?.width == 300 && sizes.last!.height > 1 }
       let count = sizes.count
       widget.view.layout()
@@ -54,19 +71,22 @@ struct Check {
       window.setContentSize(NSSize(width: 220, height: 150))
       until { sizes.last?.width == 220 }
       precondition(widget.view.subviews.first?.frame.width == 220)
-      if browse {
-        widget.browse(lesson)
-        widget.browse(lesson)
+      if choice != "close" {
+        widget.choose(choice, for: tip)
+        widget.choose(choice, for: tip)
       } else {
-        lesson.invalidate(reason: .tipClosed)
+        tip.invalidate(reason: .tipClosed)
       }
       until { !events.isEmpty }
-      precondition(events.count == 1 && events[0].contains(browse ? "\"browse\"" : "\"dismissed\""))
+      let event = choice == "close" ? "dismissed" : "choose" + choice.capitalized
+      precondition(events.count == 1 && events[0].contains(event))
       precondition(widget.view.subviews.isEmpty && sizes.last == .zero)
+      show(tip)
+      precondition(slot.measured == nil)
       window.setContentSize(NSSize(width: 300, height: 150))
       events.removeAll()
       widget.destroy()
-      widget.update(.init(lesson: lesson.id))
+      show(tip)
       until { !events.isEmpty }
       precondition(events.count == 1 && events[0].contains("\"dismissed\""))
       precondition(widget.view.subviews.isEmpty)

@@ -1277,3 +1277,14 @@ fn keyboard_context_leaves_bound_web_editors_unchanged() {
     };
     assert!(publish(source) == publish(&plain));
 }
+
+#[test]
+fn shared_tip_leaves_web_content_unchanged() {
+    let attrs = r#" tip="Open" tipMessage="Open a card" tipImage="symbol:add" tipDone=false"#;
+    let page = |extra: &str| {
+        release_page(&format!(
+            "component App:\n  view:\n    text \"Card\" id=\"card\"{extra}\n"
+        ))
+    };
+    assert_eq!(page(attrs), page(""));
+}

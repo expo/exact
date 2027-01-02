@@ -49,6 +49,7 @@ paths = [
     "apple/reader/ReaderPageGate.swift",
     "apple/reader/ReaderPlace.swift",
     "apple/reader/ReaderProvider.swift",
+    "apple/tips/Anchors.swift",
     "apple/reader/ReaderSelection.swift",
     "apple/reader/ReaderTapGate.swift",
     "apple/restart/Route.swift",

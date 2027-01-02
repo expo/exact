@@ -108,6 +108,9 @@ pub mod login_item;
 pub mod maps;
 #[path = "../../packages/pencil/src/schema.rs"]
 pub mod pencil;
+#[path = "../../packages/tips/src/schema.rs"]
+pub mod tips;
+const TIPS_PROVIDER: &str = "local/@exact/tips";
 #[path = "../../packages/barcode-scanner/src/schema.rs"]
 pub mod scanner;
 #[path = "../../packages/sensors/src/schema.rs"]
@@ -137,7 +140,13 @@ pub struct StandardView {
     pub name: &'static str,
 }
 
-const STANDARD_VIEWS: [StandardView; 5] = [
+const STANDARD_VIEWS: [StandardView; 6] = [
+    StandardView {
+        package: tips::PACKAGE_ID,
+        provider: TIPS_PROVIDER,
+        slice: "core",
+        name: "inline-tip",
+    },
     StandardView {
         package: ink::PACKAGE_ID,
         provider: INK_PROVIDER,
@@ -249,6 +258,7 @@ pub fn view_tag(id: &str, declared: &str) -> String {
             | SCANNER_PROVIDER
             | MEDIA_PROVIDER
             | PENCIL_PROVIDER
+            | TIPS_PROVIDER
             | INK_PROVIDER
     ) {
         return format!("exact-{}", declared.to_ascii_lowercase());
@@ -931,6 +941,7 @@ pub fn provider_interface(id: &str) -> &str {
             | passkeys::PACKAGE_ID
             | ink::PACKAGE_ID
             | pencil::PACKAGE_ID
+            | tips::PACKAGE_ID
             | photos::PACKAGE_ID
             | scanner::PACKAGE_ID
             | translation::PACKAGE_ID),
@@ -1174,6 +1185,7 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         }
         (clipboard::PACKAGE_ID, clipboard::ITEMS, clipboard::WRITE_ITEMS)
         | (clipboard::PACKAGE_ID, clipboard::DETECT, _) => matches!(target, "ios" | "macos"),
+        (tips::PACKAGE_ID, "core", _) => matches!(target, "ios" | "macos"),
         (webview::PACKAGE_ID, webview::BROWSER, _) => target == "macos",
         (app_icon::PACKAGE_ID, app_icon::CORE, app_icon::READ | app_icon::SET) => {
             matches!(target, "ios" | "android" | "macos" | "linux" | "windows")

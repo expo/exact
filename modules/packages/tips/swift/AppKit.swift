@@ -6,10 +6,10 @@ final class TipSlot: NSView {
   private var tip: TipNSView?
   private var width: NSLayoutConstraint?
 
-  func show(_ lesson: Lesson, browse: @escaping @MainActor @Sendable () -> Void) {
-    guard tip == nil else { return }
+  func show(_ lesson: Lesson, choose: @escaping @MainActor @Sendable (String) -> Void) {
+    tip?.removeFromSuperview()
     let child = TipNSView(lesson) { action in
-      if action.id == "browse" { browse() }
+      choose(action.id)
     }
     tip = child
     child.translatesAutoresizingMaskIntoConstraints = false

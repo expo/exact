@@ -37,7 +37,12 @@ pub fn probe(app: &Path, providers: &[&str], files: &[&str]) -> exact_apple_tool
         "probe",
     ]);
     for name in providers {
-        args.push(format!("Local{name}Bindings.swift"));
+        let prefix = if name.starts_with("Exact") {
+            ""
+        } else {
+            "Local"
+        };
+        args.push(format!("{prefix}{name}Bindings.swift"));
     }
     args.extend(
         files

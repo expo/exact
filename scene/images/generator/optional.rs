@@ -103,6 +103,7 @@ pub(super) fn keeps(row: &Value) -> bool {
         "inset_clip",
         "backdrop_colour",
         "platform_paint",
+        "tips",
         "shared_labels",
         "route_motion",
         "glass_unions",
@@ -125,6 +126,7 @@ pub(crate) fn selected_android(mut source: Value, runtime: &Runtime) -> Value {
     omit(&mut selected, &["tables"], "focus_look");
     omit(&mut selected, &["tables"], "backdrop_colour");
     omit(&mut selected, &["tables"], "platform_paint");
+    omit(&mut selected, &["tables"], "tips");
     omit(&mut selected, &["tables"], "shared_labels");
     omit(&mut selected, &["tables"], "route_motion");
     omit(&mut selected, &["tables"], "glass_unions");

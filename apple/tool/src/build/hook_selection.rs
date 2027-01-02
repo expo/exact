@@ -476,6 +476,7 @@ impl SwiftHooks {
     ) {
         let shared = own.links_every_reader(self.resident);
         self.native_measure = own.config.native_measure;
+        self.tips = shared || selection::tips(plan);
         self.pointer_titles = shared || selection::pointer_titles(plan);
         self.alerts = shared || selection::alerts(plan);
         self.accessibility = own.config.list_selection

@@ -49,6 +49,7 @@ const SCENE: &[&str] = &[
     "scroll_clip",
     "scroll_zoom",
     "sdui",
+    "tips",
     "shared_labels",
     "sheet_stops",
     "shortcuts",

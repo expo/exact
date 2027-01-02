@@ -13,7 +13,6 @@ fn package_for(piece: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Check the archive and catalogue for both release and development builds.
 pub(super) fn admit(
     _development: bool,
     catalogue: &str,
@@ -100,7 +99,6 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (streams, "event-streams"),
     ])
     .map(|name| {
-        // The captured archive exports its own clipboard entry.
         let captured = name == "clipboard-writer" && matches!(piece, "inputs" | "shown");
         match (query, captured) {
             (true, true) => format!("exact-apple-{piece}/{name}"),
@@ -124,7 +122,6 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if streams {
         force(&mut args, "EXACT_EVENT_STREAMS", &plan.event_streams);
     }
-    // The worker is in these archives.
     let worker = [
         (plan.worker_haptics, "worker-haptics"),
         (
@@ -450,6 +447,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_box_transforms"),
         (true, "exact_list_transitions"),
         (true, "exact_background_layers"),
+        (true, "exact_tips"),
         (true, "exact_shared_labels"),
         (true, "exact_box_edges"),
         (true, "exact_scroll_clip"),
@@ -796,6 +794,7 @@ pub struct CoreArchivePlan {
     pub box_transforms: bool,
     pub list_transitions: bool,
     pub background_layers: bool,
+    pub tips: bool,
     pub shared_labels: bool,
     pub box_edges: bool,
     pub scroll_clip: bool,
@@ -1213,6 +1212,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.box_transforms, "exact_box_transforms"),
         (plan.list_transitions, "exact_list_transitions"),
         (plan.background_layers, "exact_background_layers"),
+        (plan.tips, "exact_tips"),
         (plan.shared_labels, "exact_shared_labels"),
         (plan.box_edges, "exact_box_edges"),
         (plan.scroll_clip, "exact_scroll_clip"),

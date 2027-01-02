@@ -292,6 +292,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             live_options: false,
             search_tokens: false,
             keyboard_context: false,
+            tips: false,
             shared_labels: false,
             suggestions: false,
             inset_clip: false,
@@ -1362,6 +1363,77 @@ fn session_archives_publish_pane_listeners_without_key_routes() {
             assert!(!flags.contains("exact_key_routes"));
             assert_eq!(flags.contains("exact_control_events"), !listener.is_empty());
             assert_eq!(flags.contains("-control-events"), !listener.is_empty());
+        }
+    }
+}
+
+#[test]
+fn only_a_tipped_control_selects_tipkit() {
+    for (attr, selected) in [("", false), (r#"tip="Find""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    button \"Find\" id=\"find\" {attr}\n"
+        ))
+        .unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        let mut links = String::new();
+        let mut hooks = crate::build::swift_hooks::SwiftHooks::default();
+        hooks.select_plan_readers(&plan, &Default::default(), false);
+        hooks.emit(&mut links);
+        assert_eq!(links.contains("import TipKit"), selected);
+        if selected {
+            assert!(links.starts_with("import TipKit"));
+        }
+        for (catalogue, piece) in [("rust", "session"), ("rust-images", "images_shown")] {
+            let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", catalogue, piece);
+            assert_eq!(args.iter().any(|a| a.contains("exact_tips")), selected);
+        }
+    }
+}
+
+#[test]
+fn reloadable_hosts_can_add_tipkit_after_launch() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        swift_hooks::SwiftHooks,
+        BuildAction,
+    };
+    let plan = contract::compile("component App:\n  view:\n    button \"Find\"\n").unwrap();
+    let mut resident = SwiftHooks::default();
+    resident.resident = true;
+    resident.select_plan_readers(&plan, &Selected::default(), false);
+    let mut dynamic = SwiftHooks::default();
+    let own = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+    dynamic.select_plan_readers(&plan, &own, false);
+    assert!(resident.tips && dynamic.tips);
+}
+
+#[test]
+fn tipkit_canvas_archive_matches_the_reader() {
+    use crate::build::{
+        canvas::{Configuration, Host},
+        ResidentKind,
+    };
+    let fixed = Host::Standalone {
+        declares_activities: false,
+        ibex_carrier: false,
+        app_code: false,
+        app_direct: false,
+        app_http: false,
+        app_upload: false,
+        app_download: false,
+        app_secrets: false,
+    };
+    for (attr, selected) in [("", false), (r#"tip="Find""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    button \"Find\" id=\"find\" {attr}\n"
+        ))
+        .unwrap();
+        for (host, expected) in [
+            (fixed, selected),
+            (Host::Resident(ResidentKind::Canvas), true),
+        ] {
+            let flags = Configuration::for_host(&plan, host).rust_flags(host, false);
+            assert_eq!(flags.contains("exact_tips"), expected);
         }
     }
 }

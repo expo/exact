@@ -23,6 +23,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "closeHapticCommands(host)",
             "closeContextClick(host)",
             "closePointerTips(host)",
+            "closeTips(host)",
             "closeClipboardWriter(host)",
             "closeSounds(host)",
             "closeEventStreams(host)",

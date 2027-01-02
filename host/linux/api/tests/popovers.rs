@@ -192,3 +192,12 @@ fn every_dialog_command_must_be_supported() {
     let bad = page.replace(r#": "close""#, r#": "toggle-popover""#);
     assert!(check(&bad).unwrap_err().contains("toggle-popover"));
 }
+
+#[test]
+fn shared_tip_does_not_require_a_linux_popover() {
+    check(&with(
+        "id=\"here\"",
+        r#"id="here" tip="Open" tipMessage="Open a card" tipImage="symbol:add" tipDone=shown"#,
+    ))
+    .unwrap();
+}

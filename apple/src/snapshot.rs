@@ -1194,6 +1194,25 @@ impl Held {
 /// # Safety
 /// The snapshot stays live and unchanged through each synchronous visit.
 /// The visitor borrows the name only for the duration of the call.
+#[cfg(exact_tips)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_visit_tips(
+    raw: *const c_void,
+    context: *mut c_void,
+    visit: extern "C" fn(*mut c_void, u32, *const u8, usize),
+) {
+    for (row, name) in (*raw.cast::<Held>())
+        .scene
+        .rows::<exact_scene::TipAnchor>()
+        .values()
+    {
+        visit(context, row.node, name.as_ptr(), name.len());
+    }
+}
+
+/// # Safety
+/// The snapshot stays live and unchanged through each synchronous visit.
+/// The visitor borrows the name only for the duration of the call.
 #[cfg(exact_shared_labels)]
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_visit_shared_labels(

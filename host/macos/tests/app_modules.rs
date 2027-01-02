@@ -346,11 +346,11 @@ fn review_undo() -> exact_apple_tool::Result<()> {
 fn inline_tip() -> exact_apple_tool::Result<()> {
     forms::probe(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-alerts/inline-tip"),
-        &["InlineTip"],
+        &["ExactTips"],
         &[
-            "modules/inline-tip/apple/Lesson.swift",
-            "modules/inline-tip/macos/Tip.swift",
-            "Check.swift",
+            "../../../modules/packages/tips/swift/Lesson.swift",
+            "../../../modules/packages/tips/swift/AppKit.swift",
+            "../../../modules/packages/tips/Check.swift",
         ],
     )
 }
@@ -433,4 +433,95 @@ preview "Three words"(setup="words/threeWords"):
                 .contains("setup"));
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "presents TipKit popovers in an AppKit window"]
+fn anchored_tips() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run, run_swift_in, strings};
+
+    let config = MacosAppConfig::defaults_for("demo");
+    let anchors = include_str!("../../../apple/tips/Anchors.swift");
+    for (attribute, enabled) in [("", false), (r#"tip="Browse""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    button \"Browse\" id=\"browse\" {attribute}\n"
+        ))
+        .unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(links.contains(anchors), enabled);
+        assert_eq!(links.contains("closeTips(host)"), enabled);
+    }
+    let dir = tempfile::tempdir()?;
+    let out = dir.path();
+    let fixture = include_str!("AnchoredTips.swift");
+    fs::write(out.join("Links.swift"), format!("{fixture}\n{anchors}"))?;
+    let args = strings(&[
+        "--sdk",
+        "macosx",
+        "swiftc",
+        "-parse-as-library",
+        "-swift-version",
+        "6",
+        "-target",
+        "arm64-apple-macos14.0",
+        "Links.swift",
+        "-o",
+        "probe",
+    ]);
+    run_swift_in(out, &args, out)?;
+    let store = out.join("store");
+    fs::create_dir(&store)?;
+    run(
+        out.join("probe").to_str().unwrap(),
+        &[store.display().to_string()],
+    )?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links release hosts for macOS and the iOS simulator"]
+fn anchored_tips_link() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::build;
+    let dir = tempfile::tempdir()?;
+    let app = dir.path();
+    let source = app.join("app.contract");
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"com.exact.tips","name":"Tips"}}"#,
+    )?;
+    fs::write(
+        &source,
+        "component App:\n  view:\n    button \"Browse\" id=\"browse\" tip=\"Browse\"\n",
+    )?;
+    let mac = exact_macos::build_app(
+        app,
+        &exact_macos::MacosBuildOptions {
+            release: true,
+            unsigned: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let ios = build::build_app_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "anchored-tips",
+        &source,
+    )?;
+    for path in [mac.executable, ios.executable] {
+        let libs = std::process::Command::new("otool")
+            .arg("-L")
+            .arg(path)
+            .output()?;
+        assert!(
+            libs.status.success()
+                && String::from_utf8_lossy(&libs.stdout).contains("TipKit.framework")
+        );
+    }
+    Ok(())
 }

@@ -996,6 +996,7 @@ extension SessionView {
         || !revision.scroll_extents.isEmpty
         || frameSet.contains { views[$0] is UIScrollView })
     writes.apply(to: self)
+    syncTips(self, snapshot)
     noteSnapStarts(self, snapshot, revision)
     #if REPORTS && SCROLL
       recordMountedScrollOrigins(scrolls)

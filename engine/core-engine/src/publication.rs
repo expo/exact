@@ -189,6 +189,39 @@ impl<const SELECT: u32> Sites<SELECT> {
                 Some(Value::Bool(true))
             )
         };
+        #[cfg(exact_tips)]
+        if let Some(set) = carried_ref {
+            if let Some(title) = carried::column_text(set, PropId::Tip) {
+                let field = |id| {
+                    carried::column_text(set, id)
+                        .map(|text| text.try_string())
+                        .transpose()
+                        .map(|text| text.unwrap_or_default())
+                        .map_err(fault)
+                };
+                let symbol = field(PropId::TipImage)?;
+                let name = symbol
+                    .strip_prefix("symbol:")
+                    .map(exact_schema::apple_symbol_name)
+                    .unwrap_or("");
+                let done = carried_flag(PropId::TipDone);
+                let id = row
+                    .properties
+                    .owned(StringProperty::Id)
+                    .map_err(fault)?
+                    .unwrap_or_default();
+                let title = title.try_string().map_err(fault)?;
+                let message = field(PropId::TipMessage)?;
+                let lesson = format!(
+                    "{}{}:{id}{}:{title}{}:{message}{name}",
+                    u8::from(done),
+                    id.len(),
+                    title.len(),
+                    message.len()
+                );
+                insert(sides, exact_scene::TipAnchor::new(node), lesson);
+            }
+        }
         #[cfg(not(exact_tab_images))]
         let size = [width, height];
         // The tab bar draws a photo that has no box. Its corners are a share of the authored size.

@@ -1,41 +1,69 @@
 # Recipe: a tip that teaches a control
 
-Declare a tip that names a control's use and says when its lesson is done.
+Use a popover to explain a control, or put a lesson with its own buttons in
+the layout. TipKit decides when to offer each lesson and remembers dismissal
+across launches. Keep essential instructions and actions on the screen.
 
-**Targets** iOS, Android, macOS
+**Targets** Web, iOS, Android, macOS, Linux, Windows
 
-No Exact 3 host shows a tip yet. `exact check` checks the attributes for iOS, Android and
-macOS, and the app runs without the tips. The web and Linux refuse them. Put anything the
-person needs in the screen itself.
+Tips appear on iOS and iPadOS 17 or later and macOS 14 or later.
+Android, web, Linux and Windows accept the four popover attributes and show nothing.
 
 ```contract
-routes nav:
-  stations "/"
-
 component App:
   state filtered = false
-  state saved = 0
   action filter:
     filtered = !filtered
-  action save:
-    saved = saved + 1
   view:
-    main navigationKey=`${top(nav).id}` width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` position="absolute" inset=0:
-          header padding="8px 16px":
-            text "Stations" role="heading" aria-level=1
-            button id="filter-tip" press=filter aria-label="Filter" tip="Filter stations" tipMessage="Show only the stations near you." tipImage="symbol:filter" tipDone=filtered testId="filter":
-              image "symbol:filter"
-          column padding=16 gap=12 align-items="flex-start":
-            button id="save-tip" press=save tip="Save a station" tipDone=(saved > 0) testId="save":
-              text "Save"
+    column:
+      button "Filter" id="filter-stations"
+        press=filter
+        tip="Filter stations"
+        tipMessage="Show nearby stations."
+        tipImage="symbol:filter"
+        tipDone=filtered
 ```
 
-- **`tip` is the title, and the element's `id` names it.** Give each tipped element an `id`
-  that stays the same across versions; the build refuses a `tip` without one. `tipMessage` is
-  the line under the title and `tipImage` a symbol beside it (`symbol:<role>` or
-  `symbol:sf/<name>`). Write the words with `t()` to translate them, as any other text.
-- **`tipDone` is the lesson done.** Here pressing Filter is what its tip teaches, so the
-  pressed state is its `tipDone`.
-- Bind `tip` to `""` until it should be offered at all: an empty title is no tip.
+Keep the element's `id` stable across versions and languages. The title is
+`tip`. Bind it to `""` to withhold the offer. Both `tipMessage` and `tipImage`
+are optional. Use `symbol:<role>` or `symbol:sf/<name>` for the image.
+
+Setting `tipDone` to true retires the lesson permanently. Turning the filter
+off again leaves the tip retired.
+
+For an inline lesson, add `"@exact/tips"` to `packages` in `app.json`.
+Set `host.ios.minimumOS` to `"17.0"` or later and `host.macos.minimumOS` to
+`"14.0"` or later. Keep the view inside the platform condition so other builds omit it.
+
+```text
+use inline-tip from "@exact/tips"
+
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state opened = 0
+  action browse:
+    opened = opened + 1
+  view:
+    column:
+      text "Collection" testId="collection"
+      if page.platform == "ios" || page.platform == "macos":
+        inline-tip lesson="browse-decks"
+          heading="Start your collection"
+          detail="Choose a deck to begin."
+          symbol="rectangle.stack"
+          primary="Browse decks"
+          choosePrimary=browse
+          done=(opened > 0)
+          width="100%"
+      button "Add" press=browse
+      text `Opened ${opened}` testId="opened"
+```
+
+Give the lesson a stable `lesson` ID and a `heading`. The optional `symbol`
+takes an SF Symbol name. Leave height automatic so the banner fits its text
+at the available width and collapses when retired. Omit both buttons for
+a read-only tip, or add `secondary` and `chooseSecondary` for a second action.
+Choosing either button retires the lesson and runs its Contract action.
+Use `done` when another control also completes the lesson, as Add does here.

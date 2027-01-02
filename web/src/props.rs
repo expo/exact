@@ -348,6 +348,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
             Inert("a list's window or a scroll's own script reads it, and admission refuses it elsewhere")
         }
         P::ScrollClipMargin => Inert("the page's own rule widens the clip of the scroll it names"),
+        P::Tip | P::TipMessage | P::TipImage | P::TipDone => Inert("TipKit presents lessons on Apple hosts"),
         P::ShowsScrollIndicator | P::Selectable | P::Focusable | P::ScrollLocked | P::NativeViewModuleName |
         P::NativeViewProps | P::ScrollTop | P::SwipeIndicator |
         P::ScrollLeft | P::EmojiPicker | P::ListItemKey |
@@ -361,8 +362,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Partition | P::FrameNavigation | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::ParagraphDirs | P::NavigationHistory | P::SystemBarsHidden |
         P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityDropPoints | P::AccessibilityDragPoints | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
-        P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
-        P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
+        P::SvgRelativeFontWeight | P::GlassInteractive => Behaviour("this property needs host behaviour beyond an HTML attribute"),
     }
 }
 

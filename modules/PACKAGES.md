@@ -170,13 +170,14 @@ Check each package's entry for browser requirements.
 | [`@exact/sensors`](#exactsensors) | Follow the hinge angle and status | Refused |
 | [`@exact/shader`](#exactshader) | Draw a WGSL fragment shader in a canvas | The `shader` surface, with WebGPU |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
+| [`@exact/tips`](../contract/reference/docs/recipes/tips.md) | Show inline TipKit lessons with action buttons on iOS and macOS | Refused |
 | [`@exact/translation`](#exacttranslation) | Show the system translation panel or translate offline | Refused |
 | [`@exact/webview`](#exactwebview) | Private browser tabs and web view storage partitions | Refused |
 
 Contract imports operations, result shapes, sets of names such as
 `BarcodeFormat`, the `Map` view from `@exact/maps`, the iOS, Android and web
 `Viewfinder` from `@exact/media`, the iOS, macOS, Android and web `barcode-scanner`
-view from `@exact/barcode-scanner`, the iOS, macOS and web `ink-canvas` from `@exact/ink`, the iOS `pencil-interaction` view from
+view from `@exact/barcode-scanner`, the iOS and macOS `inline-tip` from `@exact/tips`, the iOS, macOS and web `ink-canvas` from `@exact/ink`, the iOS `pencil-interaction` view from
 `@exact/pencil`, the `shader` surface from `@exact/shader` on the web, Android,
 iOS and macOS, the
 macOS `Browser` view from `@exact/webview`, the `audioLevel` and

@@ -597,6 +597,11 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   if box.accessibilityValue() is String { box.setAccessibilityValue(nil) }
 }"#];
     }
+    if selected.archive_plan.tips {
+        swift.push_str(include_str!("../../../apple/tips/Anchors.swift"));
+    } else {
+        swift.push_str("@MainActor @inline(__always) func syncTips(_ host: SessionView, _ scene: Snapshot) {}\n");
+    }
     let hints = selected.archive_plan.button_hints;
     hooks! { swift, selected.tooltips || hints;
         "macHasTitle(_ snapshot: Snapshot, _ id: UInt32) -> Bool" =>

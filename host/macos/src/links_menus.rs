@@ -305,6 +305,14 @@ private func macMenuChord(_ chords: [MacKeyChord]) -> MacKeyChord? {
   return pressFieldDefault(host, id, editor, sheet) { _ in dialogs.ownsAlert(prompt) }
 }"#], "false";
     }
+    swift.push_str("@MainActor func retireAppPresentations(_ host: SessionView) {\n");
+    if selected.archive_plan.tips {
+        swift.push_str("  closeTips(host)\n");
+    }
+    if selected.dialogs && selected.native_hints {
+        swift.push_str("  (host.dialogHostStorage as? MacDialogHost)?.retirePresentations()\n");
+    }
+    swift.push_str("}\n");
     hooks! { swift, selected.dialogs && selected.native_hints;
         @MainActor "pointAppPopover(_ host: SessionView, _ event: NSEvent)" =>
             "(host.dialogHostStorage as? MacDialogHost)?.pointPopover(event)";
@@ -313,7 +321,6 @@ private func macMenuChord(_ chords: [MacKeyChord]) -> MacKeyChord? {
         "clearAppPointedPopover(_ host: SessionView)" =>
             "(host.dialogHostStorage as? MacDialogHost)?.pointedPopover = nil";
         "appDialogRowsChanged(_ revision: Revision) -> Bool" => ["{ !revision.dialogs.isEmpty }"], "false";
-        "retireAppPresentations(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePresentations()";
         "appRemovesDialog(_ row: ExactSceneRemoval) -> Bool" => ["{ row.table == SceneTable.dialog.rawValue }"], "false";
         "isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.isExternallyHostedDialog(dialogId) ?? false", "false";

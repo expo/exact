@@ -769,6 +769,7 @@ extension SessionView {
       if !title.isEmpty, window.title != title { window.title = title }
     }
     syncMacSubtitles(self, snapshot)
+    syncTips(self, snapshot)
     refreshMacPageSelection(self)
     if retiring.count >= 64 { compactSessionTables(floor: 128) }
     if idleTrim != nil || retiring.count >= 32 || !retiredViews.isEmpty { scheduleMacIdleTrim() }

@@ -637,6 +637,7 @@ fn main() {
         "backdrop_colour",
         "platform_paint",
         "mac_meter",
+        "tips",
         "shared_labels",
         "route_motion",
         "glass_unions",
@@ -751,6 +752,9 @@ fn main() {
     }
     if !optional::named("backdrop_colour") {
         omit(&mut table, &["tables"], "backdrop_colour");
+    }
+    if !optional::named("tips") {
+        omit(&mut table, &["tables"], "tips");
     }
     if !optional::named("shared_labels") {
         omit(&mut table, &["tables"], "shared_labels");

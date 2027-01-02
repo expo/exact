@@ -1,0 +1,12 @@
+module:
+  view inline-tip:
+    prop lesson: string
+    prop heading: string
+    prop detail: option<string>
+    prop symbol: option<string>
+    prop done: option<boolean>
+    prop primary: option<string>
+    prop secondary: option<string>
+    event choosePrimary()
+    event chooseSecondary()
+    event dismissed()

@@ -42,6 +42,7 @@ const CFGS: &[&str] = &[
     "exact_scroll_clip",
     "exact_scroll_zoom",
     "exact_image_fade",
+    "exact_tips",
     "exact_shared_labels",
     "exact_shortcuts",
     "exact_slider_limits",

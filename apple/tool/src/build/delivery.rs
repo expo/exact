@@ -923,6 +923,7 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.suggestions),
             "-suggestions",
         ),
+        (account.is_some_and(|a| a.archive.tips), "-tips"),
         (account.is_some_and(|a| a.archive.localized), "-localized"),
         (
             account.is_some_and(|a| a.archive.shared_labels),
@@ -1112,6 +1113,7 @@ fn archive_variant(
             ),
             (account.archive.slider_limits, "exact_slider_limits"),
             (account.archive.keyboard_context, "exact_keyboard_context"),
+            (account.archive.tips, "exact_tips"),
             (account.archive.shared_labels, "exact_shared_labels"),
             (account.archive.suggestions, "exact_suggestions"),
             (account.archive.update_refusals, "exact_update_refusals"),

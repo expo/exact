@@ -1482,3 +1482,11 @@ fn seeded_a_program_without_the_player_refuses_each_sound_command() {
         assert!(why.contains("Windows does not run the command"), "{why}");
     }
 }
+
+#[test]
+fn shared_tip_is_optional() {
+    let plan = view(
+        r#"text "Card" id="here" tip="Open" tipMessage="Open a card" tipImage="symbol:add" tipDone=false"#,
+    );
+    admit(&plan, &App::default()).unwrap();
+}
