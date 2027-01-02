@@ -87,6 +87,8 @@ fn canvas() -> (View, Rc<Live>) {
         composer: Default::default(),
         typing: RefCell::default(),
         caret: Cell::default(),
+        looks: Cell::default(),
+        hold: RefCell::default(),
     });
     let _ = view.imp().live.set(live.clone());
     view.imp().size.set((200, 100));

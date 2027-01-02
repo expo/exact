@@ -1,5 +1,6 @@
 //! The canvases that an app's own types draw, from the `surface.so` beside the app
 //! (LLP 1009, LLP 1231.000 D11).
+mod hold;
 mod input;
 #[cfg(feature = "surface-models")]
 mod models;
@@ -69,6 +70,9 @@ impl Output for Out {
     }
     fn caret(&self, place: [f32; 3]) {
         let _ = self.window.unbounded_send(Shown::Caret(place));
+    }
+    fn looks(&self, looks: bool) {
+        let _ = self.window.unbounded_send(Shown::Looks(looks));
     }
 }
 
@@ -317,6 +321,7 @@ enum Shown {
     Picture(gdk::Texture),
     Description(String),
     Caret([f32; 3]),
+    Looks(bool),
 }
 
 /// A surface as its window keeps it. The state itself is on the surface's thread.
@@ -338,6 +343,9 @@ struct Live {
     typing: RefCell<Option<Rc<input::Typing>>>,
     /// The left edge, the top and the height of the text cursor in points.
     caret: Cell<Option<[f32; 3]>>,
+    /// Whether the game looks around with the pointer, which a click then takes.
+    looks: Cell<bool>,
+    hold: RefCell<Option<hold::Hold>>,
 }
 impl Live {
     async fn follow(live: Rc<Self>, mut shown: UnboundedReceiver<Shown>) {
@@ -361,8 +369,10 @@ impl Live {
                     live.caret.set(Some(place));
                     live.place_caret();
                 }
+                Shown::Looks(looks) => live.looks(looks),
             }
         }
+        live.looks(false);
     }
 }
 /// Disconnects when the thread of a surface has ended, and with it the save of a game.
@@ -530,6 +540,8 @@ impl App {
             composer: Default::default(),
             typing: RefCell::default(),
             caret: Cell::default(),
+            looks: Cell::default(),
+            hold: RefCell::default(),
         });
         if runs {
             glib::MainContext::default().spawn_local(Live::follow(live.clone(), shown));

@@ -332,6 +332,13 @@ impl<V: crate::ViewStorage> Session<V> {
             .is_some_and(|rules| rules.wants_pointer)
     }
 
+    /// Whether those bindings read the travel of a captured pointer. A host whose canvas hears the wheel
+    /// below a free pointer captures it for nothing else.
+    pub fn wants_motion(&self) -> bool {
+        self.playing_devices()
+            .is_some_and(|rules| rules.hub.bindings().wants_motion(Player(0)))
+    }
+
     /// Whether a playing page has a wheel binding for its canvas.
     pub fn wants_canvas_wheel(&self) -> bool {
         self.playing_devices()

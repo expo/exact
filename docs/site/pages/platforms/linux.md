@@ -149,7 +149,7 @@ Collections, canvas drawers and game trials use separate runners that start with
 
 An ordinary GTK app with [signed updates](#signed-updates) in `nextLaunch` mode saves `persist` values and the chosen language if it also has [`dataActor`](../typescript.md#keep-a-client-on-linux) or calls [compiled app code](../compiled-app-code.md). Other apps with signed updates start with the declared value on each launch and refuse `setLocale`. In `nextLaunch` mode, `exact check linux` also refuses [strings tables](../contract.md#translated-text) in a GTK app written entirely in Contract, even if the app never calls `setLocale`.
 
-An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together. The same feature shows [a game of your own](../../../@main/game/GUIDE.md#in-an-app-on-linux), which you name under `worlds` in `app.json`. If the page [loads models into that game](../../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer), install the presenters with `surface-models` in place of `surfaces`.
+An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together. The same feature shows [a game of your own](../../../@main/game/GUIDE.md#in-an-app-on-linux), which you name under `worlds` in `app.json`. A click gives such a game the pointer if it looks around with the mouse, and Escape gives it back. If the page [loads models into that game](../../../@main/game/guide/SPATIAL.md#load-an-upload-into-a-running-renderer), install the presenters with `surface-models` in place of `surfaces`.
 
 ## Play short sounds
 
@@ -904,6 +904,8 @@ An app whose [answers come from Rust](../rust-data.md#live-queries) needs its ow
 ```sh
 cargo install --locked --profile linux --path host/linux --features query-clock,commands,reads,web-links,picture-cache --bin exact-linux-query-commands
 ```
+
+If your Rust queries use the files of the app, which its `fs.read` or `fs.write` grants allow, add `query-files` to the features. If they keep a secret, add `query-secrets`, which needs the development files of `libsecret`.
 
 An app that [signs in](../sign-in.md) with an account partition leaves out `account`, and needs `account` among the features. Its sources send `{secret:…}` in `Authorization`.
 

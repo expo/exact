@@ -160,6 +160,9 @@ pub struct Canvas {
     pixels: Vec<u8>,
     /// The pictures copied out of the GPU so far.
     pub copies: u64,
+    /// The answers to changes of a model for a drawer that is no game.
+    #[cfg(all(feature = "models", target_os = "linux"))]
+    refused: Vec<String>,
 }
 
 fn why(refusal: Refusal) -> String {
@@ -238,6 +241,8 @@ impl Canvas {
             record: None,
             pixels: Vec::new(),
             copies: 0,
+            #[cfg(all(feature = "models", target_os = "linux"))]
+            refused: Vec::new(),
         })
     }
 
@@ -296,6 +301,34 @@ impl Canvas {
             .world()
             .admit(Input::Device { at, event })
             .map_err(why)
+    }
+
+    /// Whether a game looks around with the pointer, if that changed (`games::Playing::take_look`).
+    #[cfg(target_os = "linux")]
+    pub fn take_look(&mut self) -> Option<String> {
+        match &mut self.drawer {
+            #[cfg(feature = "games")]
+            Drawer::Game(game) => game.take_look(),
+            Drawer::Surface(_) => None,
+        }
+    }
+
+    /// Tells a game that the window holds the pointer for it, or no longer does.
+    #[cfg(target_os = "linux")]
+    pub fn hold(&mut self, _at: u64, _held: bool) {
+        #[cfg(feature = "games")]
+        if let Drawer::Game(game) = &mut self.drawer {
+            game.hold(HostTime(_at), _held);
+        }
+    }
+
+    /// Turns a game by the way that the held pointer went, in points to the right and down.
+    #[cfg(target_os = "linux")]
+    pub fn turn(&mut self, _at: u64, _way: [f32; 2]) {
+        #[cfg(feature = "games")]
+        if let Drawer::Game(game) = &mut self.drawer {
+            game.turn(HostTime(_at), _way);
+        }
     }
 
     pub fn show(&mut self, shown: bool) -> Result<(), String> {
@@ -432,14 +465,17 @@ impl Canvas {
     /// Names the place (6) that the next model goes to, fills it with `bytes` (7) or empties it (8).
     #[cfg(all(feature = "models", target_os = "linux"))]
     pub fn model(&mut self, request: u64, kind: u8, bytes: &[u8]) -> Result<(), String> {
-        if let Drawer::Game(game) = &mut self.drawer {
-            match kind {
-                6 => game
-                    .models
-                    .name(std::str::from_utf8(bytes).map_err(|e| e.to_string())?),
-                7 => game.models.change(request, Some(bytes)),
-                _ => game.models.change(request, None),
-            }
+        match (&mut self.drawer, kind) {
+            (Drawer::Game(game), 6) => game
+                .models
+                .name(std::str::from_utf8(bytes).map_err(|e| e.to_string())?),
+            (Drawer::Game(game), 7) => game.models.change(request, Some(bytes)),
+            (Drawer::Game(game), _) => game.models.change(request, None),
+            (Drawer::Surface(_), 6) => {}
+            (Drawer::Surface(_), _) => self.refused.push(models::failed(
+                request,
+                "This canvas draws no game. Name the surface of a game under \"worlds\" in app.json.",
+            )),
         }
         Ok(())
     }
@@ -449,7 +485,7 @@ impl Canvas {
     pub fn take_model(&mut self) -> Option<String> {
         match &mut self.drawer {
             Drawer::Game(game) => game.models.take(),
-            Drawer::Surface(_) => None,
+            Drawer::Surface(_) => (!self.refused.is_empty()).then(|| self.refused.remove(0)),
         }
     }
 

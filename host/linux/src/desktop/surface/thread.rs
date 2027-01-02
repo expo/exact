@@ -103,6 +103,9 @@ pub trait Output {
     fn describe(&self, text: String);
     /// The left edge, the top and the height of the text cursor in points.
     fn caret(&self, place: [f32; 3]);
+    /// Whether the game looks around with the pointer from now on. Each call lets go of it.
+    #[cfg(feature = "surfaces")]
+    fn looks(&self, looks: bool);
 }
 /// The most messages that wait in either direction, and the bytes of those from the app.
 const MESSAGES: usize = 64;
@@ -111,6 +114,9 @@ const MESSAGE_BYTES: usize = 65_536;
 const INPUTS: usize = 1024;
 
 pub const HOVER: u8 = 4;
+/// The kind of a [`Point`] that says how far a held pointer went.
+#[cfg(feature = "surfaces")]
+pub const WAY: u8 = 3;
 
 #[derive(Debug)]
 pub enum Input {
@@ -127,6 +133,9 @@ pub enum Input {
     #[cfg(feature = "surface-models")]
     Model(Model),
     Focus(bool),
+    /// The window holds the pointer for a game, or let go of it.
+    #[cfg(feature = "surfaces")]
+    Hold(bool),
     Show(bool),
 }
 impl Input {
@@ -304,6 +313,16 @@ impl Inbox {
                 }
                 state.messages = (count, bytes);
             }
+            // The ways of a held pointer add up, so that a busy game turns as far.
+            #[cfg(feature = "surfaces")]
+            if let (Input::Point(way), Some((_, Input::Point(last)))) =
+                (&input, state.inputs.back_mut())
+            {
+                if way.kind == WAY && last.kind == WAY {
+                    last.delta = [0, 1].map(|i| last.delta[i] + way.delta[i]);
+                    return;
+                }
+            }
             if state.inputs.len() < INPUTS || !input.passing() {
                 state.inputs.push_back((self.now(), input));
             }
@@ -463,6 +482,8 @@ fn draw(
                 #[cfg(feature = "surface-models")]
                 Input::Model(model) => models.pass(&mut session, model),
                 Input::Focus(focused) => session.focus(at, focused),
+                #[cfg(feature = "surfaces")]
+                Input::Hold(held) => session.hold(at, held),
                 Input::Show(shown) => session.show(at, shown),
             }
         }
@@ -497,6 +518,10 @@ fn draw(
             out.report(session.report(file));
         }
         ended?;
+        #[cfg(feature = "surfaces")]
+        if let Some(looks) = session.take(Told::Looks) {
+            out.looks(looks != "0");
+        }
         #[cfg(feature = "surface-snapshots")]
         if let Some((size, picture)) = completed {
             inbox.complete(size, picture);
@@ -618,6 +643,8 @@ fn the_window_hears_where_the_text_cursor_is() {
         fn caret(&self, place: [f32; 3]) {
             self.0.set(place);
         }
+        #[cfg(feature = "surfaces")]
+        fn looks(&self, _: bool) {}
     }
     let window = Window(Default::default());
     let mut told = Some("40 30.5 20".into());
@@ -626,6 +653,31 @@ fn the_window_hears_where_the_text_cursor_is() {
         &window,
     );
     assert_eq!(window.0.get(), [40., 30.5, 20.]);
+}
+
+#[cfg(all(test, feature = "surfaces"))]
+#[test]
+fn a_busy_game_hears_the_whole_way_of_a_held_pointer() {
+    let inbox = Inbox::default();
+    let way = |x| {
+        Input::Point(Point {
+            kind: WAY,
+            delta: [x, 1.],
+            ..Point::default()
+        })
+    };
+    for _ in 0..2 * INPUTS {
+        inbox.push(way(2.));
+    }
+    inbox.push(Input::Hold(false));
+    inbox.push(way(5.));
+    let whole = 2 * INPUTS;
+    let heard = inbox.inputs();
+    let [Input::Point(first), Input::Hold(false), Input::Point(last)] = &heard[..] else {
+        panic!("{heard:?}");
+    };
+    assert_eq!(first.delta, [2 * whole, whole].map(|way| way as f32));
+    assert_eq!(last.delta, [5., 1.]);
 }
 
 fn messages(

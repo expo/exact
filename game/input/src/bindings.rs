@@ -433,6 +433,13 @@ impl Bindings {
             .any(|e| e.0 == player && matches!(e.2, EntryKind::Action(SHAKE)))
     }
 
+    /// Whether this player binds the travel of the pointer.
+    pub fn wants_motion(&self, player: Player) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.0 == player && matches!(e.2, EntryKind::Relative(RelativeAxis::Motion, _)))
+    }
+
     /// Whether the player binds relative motion or wheel travel and asks for capture.
     pub fn wants_pointer(&self, player: Player) -> bool {
         self.entries.iter().any(|e| {
