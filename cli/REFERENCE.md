@@ -1006,14 +1006,14 @@ Usage: exact update [--trust-root <path>] [--check] [--releases] [--all-pages]
 
 Uses the HTTPS origin in EXACT_TOOLCHAIN_ORIGIN; for a directory, run exact-bootstrap
 APP DIRECTORY CACHE --airgapped-origin -- update. Verifies the pack before changing
-app.json. A check reads no pack.
+the pin. A check reads no pack.
 
 Hosts: none; it takes no host.
 Target: none.
 Optional arguments:
   --trust-root <path>  Root trust file or enrolled directory for read-only --releases verification.
 Flags:
-  --check      Report the qualified pin without changing app.json.
+  --check      Report the qualified pin without changing the current pin. May record verification in app.json.
   --releases   With --check, verify and list the releases of the signed catalog.
   --all-pages  Walk hash-chained catalog history pages back to sequence 1 (requires --releases).
 Global flags: --json, --strict, --help.
