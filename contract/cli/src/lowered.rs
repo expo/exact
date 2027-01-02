@@ -501,7 +501,7 @@ pub(crate) fn compile_file_lowered<'a>(
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
-    compile_file_lowered_with_holes(
+    let mut result = compile_file_lowered_with_holes(
         &mut cx,
         file,
         assets,
@@ -513,13 +513,13 @@ pub(crate) fn compile_file_lowered<'a>(
         (None, false),
         BTreeMap::new(),
         None,
-    )
-    .map_err(|mut all| {
-        // A file with a path gets these where its errors are resolved.
+    );
+    // A file with a path gets these where its errors are resolved.
+    if let Err(all) = &mut result {
         let lines = crate::store_lines::StoreLines::of(file);
         all.iter_mut().for_each(|e| lines.add_to(e));
-        all
-    })
+    }
+    result
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -32,14 +32,14 @@ pub(crate) fn starts_from_request(file: &File, ex: &Expanded) -> Vec<TypeError> 
                 ", set the state from an action that runs once the answer is there",
             ),
         };
-        let message = format!(
+        let mut error = TypeError::new("type-state-reads-request", format!(
             "`state {}` in `{child}` starts from a prop that reads the {kind} `{}` of `{}`: with no `if`, `match` or `for` between the two, they start together, and a state's initializer runs once, before its instance's requests are asked, so it would see only {seen}. Read the prop in a `derive` or in the view{told}, or use `{child}` inside an `if` that waits for the answer",
             shown(state),
             shown(request),
             name(ex.requests[request].1),
-        );
-        let message = file.with_line(child, state, message);
-        TypeError::new("type-state-reads-request", message, span)
+        ), span);
+        error.message = file.with_line(child, state, error.message);
+        error
     };
     let mut refused: Vec<TypeError> = (root.states.iter())
         .zip(ex.owners.iter().zip(&ex.state_instances))
