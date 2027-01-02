@@ -220,7 +220,7 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### Back ignores the Cancel button
 
-`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. While the control is disabled, Back does nothing and the page stays open. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
+`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. While the control is disabled, Back leaves the page open. In a browser, this also applies to [Escape on a modal page](navigation.md#let-a-page-ask-for-a-sheet) and attempts to dismiss a [sheet](navigation.md#sheets). Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
 
 ### A box with `role="dialog"` doesn't open as a sheet
 
@@ -770,6 +770,15 @@ If a constant removes a branch, the publisher first checks the full plan for err
 ```sh
 grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt
 ```
+
+To see what a save of `app.ts` costs, run `exact dev web` with the same variable, edit the file and read the ending lines.
+
+```sh
+EXACT_FRAMING_CENSUS=progress exact dev web --no-interactive 2> progress.txt
+grep -E '"ended":"web_(prepare|assets)"' progress.txt
+```
+
+When only the code inside `app.ts` changed, the `web_prepare` line has `reused_files` and splits its time. `typescript_ms` and `bundle_ms` are the checker and the bundler, which can run side by side. `readdress_ms` is the time to put the module's new address into the `rewritten_files`, and `policies_ms` the time to compute the policies of the documents. `web_assets` writes the site.
 
 On a large site, you can start fixing errors while the check runs. In a terminal, `exact check web` shows the number found so far and the latest error. Use `--progress` to keep a record on standard error, even with `--json`.
 

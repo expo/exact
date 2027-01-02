@@ -635,6 +635,7 @@ fn try_answer_cold_block_inner(
         scroll,
         bfc_block_offset: Some(sp.bfc_offset.map_or(resolved_leading, |p| p.y)),
         self_collapsing: collapsing,
+        measured: false,
         end_margin_strut: end_strut,
         out_of_flow: absolute.into(),
         proof: metrics.block_proof(height),
@@ -1000,6 +1001,7 @@ fn solve_childless(
             overflow: child.overflow,
             bfc_block_offset: child.bfc_block_offset,
             self_collapsing: true,
+            measured: false,
             end_margin_strut: child.end_margin_strut,
             proof: child.proof,
             ..Default::default()

@@ -729,7 +729,8 @@ impl Child {
             // clamped content box (CSS 2 §10.3.3 measures from that edge).
             let end = match f.metrics.size[0] {
                 Some(w) if w < f.metrics.edges[0] && self.r == self.l => {
-                    self.l + w - f.metrics.edges[0]
+                    let gutter = ctx.tree.style(ctx.node).start_gutter();
+                    self.l + (w + gutter - f.metrics.edges[0]).min(Z)
                 }
                 _ => self.r,
             };

@@ -44,7 +44,7 @@ component App:
     text "Welcome"
 ```
 
-Run `exact check web app.contract --jobs 2` to check the release and development pages with at most two threads working at once. The caller counts when it works and waits while workers project routes. Use `--jobs 1` to run one job at a time. Exact uses at most eight threads even if you request more. `exact dev web`, `exact build web` and `exact --static-web build` take `--jobs` too.
+Run `exact check web app.contract --jobs 2` to check the release and development pages with at most two threads working at once. The caller counts when it works and waits while workers project routes. Use `--jobs 1` to run one job at a time. Exact uses at most eight threads even if you request more. `exact dev web`, `exact build web` and the command below take `--jobs` too.
 
 Run `exact --static-web build . --out dist` beside `app.json` and `app.contract`. `dist` must not exist before the first build. After the build succeeds, open `dist/index.html`. Run the same command again after an edit to replace `dist`. Do not add, change or remove files there, or the build can refuse.
 

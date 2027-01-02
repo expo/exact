@@ -48,6 +48,11 @@ fn declares(plan: &Plan, name: &str) -> bool {
     plan.query_params.iter().any(|q| plan.str(q.name) == name)
 }
 
+/// `template` with the percent-encoded `key` in place of its `%s`.
+pub fn template_url(template: &str, key: &str) -> String {
+    template.replace("%s", &encode_uri_component(key))
+}
+
 /// Canonicalize a route URL against the plan's declared router table.
 /// `None` validates the plan's table at construction; `Some` opens a URL.
 pub fn canonical_url(plan: &Plan, raw: Option<&str>) -> Result<String, exact_location::Refusal> {
@@ -678,6 +683,31 @@ impl Routes {
         self.eval_url(raw, |(r, p, q, t, rd, _), url| {
             loc::canonical_resolved(r, p, q, t, rd, true, Some(url))
         })
+    }
+
+    /// The route that `template` opens for any key in place of its `%s`, or why there is none.
+    pub fn template_route(&self, template: &str) -> Result<usize, String> {
+        let url = template_url(template, "a b");
+        let opened = self.canonical_url(&url)?;
+        let route = self.table.matches_pattern_index(&opened);
+        let route = route.ok_or("only the notfound route matches")?;
+        // Two keys that open one address show that the key is lost.
+        if self.canonical_url(&template_url(template, "b a"))? == opened {
+            return Err(self.with_redirects(|rules| {
+                let rule = rules.iter().find(|rule| {
+                    loc::RedirectTable::rewrite(core::slice::from_ref(*rule), &url, |_| Ok("/"))
+                        .is_ok_and(|(_, status)| status.is_some())
+                });
+                match rule {
+                    Some(r) => format!(
+                        "redirect \"{}\" -> {} drops the key",
+                        r.from_pattern, r.to_route
+                    ),
+                    None => "the address drops the key".into(),
+                }
+            }));
+        }
+        Ok(route)
     }
 
     pub fn window_target(&self, raw: &str) -> Result<(loc::WindowPolicy, Option<String>), String> {
