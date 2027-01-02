@@ -62,6 +62,10 @@ pub(crate) fn sheets(
     );
     plan.facts.replies.style(plan, icons, &mut layout_css);
     active::events::refresh_style(plan, &mut layout_css);
+    if crate::list_window::scrolls_smoothly(plan) {
+        layout_css
+            .push_str("@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}");
+    }
     // A script can show any other control later: in another arm, or on the next route.
     let scripted = !page.activation.is_empty();
     let shown = |site: &usize| scripted || page.control_sites.contains(site);
