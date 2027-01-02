@@ -513,3 +513,95 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     });
   }, 30000);
 }
+
+// The type pass leaves a component with eight calls unexpanded.
+const leaves = '      Leaf(label="leaf")\n'.repeat(8);
+const buttonParts = `component Leaf(label: string):
+  view:
+    text label
+component MyBtn(label: string, id: string = ""):
+  slot
+  state downs = 0
+  action pressDown:
+    downs = downs + 1
+  view:
+    button id=id appearance="none" pointerdown=pressDown testId=label:
+      children
+      text \`\${downs}\`
+`;
+const button = (label, id, indent = '      ') =>
+  `${indent}MyBtn(label=${label}${id ? `, id=${id}` : ''}):\n${indent}  text ${label}\n`;
+
+// The pressed button has neither a test id nor an id.
+const pressed = async (page, name) => {
+  await press(page, name);
+  const focused = await page.waitForFunction(() => document.activeElement.dataset.testid || document.activeElement.id);
+  return focused.jsonValue();
+};
+
+published('a command finds its element among buttons that share a body', 'shared-targets', `component App:
+  state live = "live"
+  action goOther:
+    focus("other")
+  action goFixed:
+    focus("b")
+  action goLive:
+    live = "later"
+    focus("later")
+  view:
+    column:
+      button "Go other" press=goOther
+      button "Go fixed" press=goFixed
+      button "Go live" press=goLive
+      button "Other" id="other"
+${leaves}${button('"none"')}${button('"fixed"', '"b"')}${button('"computed"', 'live')}${buttonParts}`, '/',
+async page => {
+  expect(await pressed(page, 'Go other')).toBe('other');
+  expect(await pressed(page, 'Go fixed')).toBe('fixed');
+  expect(await pressed(page, 'Go live')).toBe('computed');
+  await page.getByTestId('fixed').click();
+  expect(await page.getByTestId('fixed').textContent()).toBe('fixed1');
+  expect(await page.getByTestId('none').textContent()).toBe('none0');
+});
+
+published('a command finds the element of its own row when every row has the id', 'row-targets', `component App:
+  action go:
+    focus("b")
+  view:
+    column:
+${leaves}      for row in ["one", "two"] key=row:
+        column:
+          button \`Go \${row}\` press=go
+${button('`${row} a`', '"a"', '          ')}${button('`${row} b`', '"b"', '          ')}${buttonParts}`, '/',
+async page => {
+  expect(await pressed(page, 'Go two')).toBe('two b');
+  expect(await pressed(page, 'Go one')).toBe('one b');
+});
+
+published('a command finds the element of its own page when two pages have the id', 'page-targets', `routes nav:
+  home "/" render=build Home
+  doc "/docs" render=build Doc
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  action go:
+    focus("a")
+  view:
+    column:
+      button "Go home" press=go
+      a "Docs" href="/docs"
+${button('"home"', '"a"')}component Doc:
+  action go:
+    focus("a")
+  view:
+    column:
+      button "Go docs" press=go
+${button('"docs"', '"a"')}${buttonParts}`, '/', async page => {
+  expect(await pressed(page, 'Go home')).toBe('home');
+  await page.getByText('Docs', {exact: true}).click();
+  expect(await pressed(page, 'Go docs')).toBe('docs');
+  await page.goBack();
+  expect(await pressed(page, 'Go home')).toBe('home');
+});
