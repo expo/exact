@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(feature = "origin")]
 #[path = "windows_tests/returning.rs"]
 mod returning;
 
