@@ -894,17 +894,23 @@ for(const engine of ['chromium','firefox','webkit'])test('copy, cut and drag pil
     await second.press('ControlOrMeta+z');
     expect(await second.evaluate(n=>n.value)).toBe(' now');
   }
-  const unfocused=await field.evaluate(n=>{
-    n.focus();n.setSelectionRange(0,2);
-    const copy=new ClipboardEvent('copy',{clipboardData:new DataTransfer(),cancelable:true});
-    n.dispatchEvent(copy);
-    n.select();n.blur();getSelection().removeAllRanges();
-    const dataTransfer=new DataTransfer();
-    dataTransfer.setData('text/plain','other');
-    n.dispatchEvent(new DragEvent('dragstart',{dataTransfer}));
-    return [[...copy.clipboardData.types],dataTransfer.getData('text/plain'),[...dataTransfer.types]];
-  });
-  expect(unfocused).toEqual([['text/plain'],'other',['text/plain']]);
+  for(const blur of [false,true]){
+    const result=await field.evaluate((n,blur)=>{
+      n.focus();n.setSelectionRange(0,2);
+      const copy=new ClipboardEvent('copy',{clipboardData:new DataTransfer(),cancelable:true});
+      n.dispatchEvent(copy);
+      n.select();
+      if(blur)n.blur();
+      getSelection().removeAllRanges();
+      const dataTransfer=new DataTransfer();
+      dataTransfer.setData('text/plain','other');
+      n.dispatchEvent(new DragEvent('dragstart',{dataTransfer}));
+      const cut=new ClipboardEvent('cut',{clipboardData:new DataTransfer(),cancelable:true});
+      n.dispatchEvent(cut);
+      return [[...copy.clipboardData.types],dataTransfer.getData('text/plain'),[...dataTransfer.types],cut.defaultPrevented,n.value];
+    },blur);
+    expect(result).toEqual([['text/plain'],'other',['text/plain'],false,original]);
+  }
   const dropped=await second.evaluate(n=>{
     n.focus();n.setSelectionRange(0,0);
     const dataTransfer=new DataTransfer();

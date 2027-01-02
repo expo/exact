@@ -171,17 +171,22 @@ function styledEditor(){
     if(node===n&&(k===0||k===n.childNodes.length))return k?value.length:0;
     return sourceAt(shownBefore(node,k),node.nodeType===3?k===0:right);
   }
+  // Only a live selection in this field may supply a copy, cut or drag.
   function read(){
     if(document.activeElement!==n||composing)return;
-    const s=document.getSelection(),points=s&&[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset];
-    if(!s?.rangeCount||!n.contains(s.anchorNode)||!n.contains(s.focusNode)||last?.every((v,i)=>v===points[i]))return;
-    last=points;
-    const r=s.getRangeAt(0);
-    start=offsetAt(r.startContainer,r.startOffset,true);
-    end=r.collapsed?start:offsetAt(r.endContainer,r.endOffset,false);
-    back=!r.collapsed&&(s.anchorNode!==r.startContainer||s.anchorOffset!==r.startOffset);
-    notify();
-  }
+    const s=document.getSelection();
+    if(!s?.rangeCount||!n.contains(s.anchorNode)||!n.contains(s.focusNode))return;
+    const points=[s.anchorNode,s.anchorOffset,s.focusNode,s.focusOffset];
+    if(!last?.every((v,i)=>v===points[i])){
+      last=points;
+      const r=s.getRangeAt(0);
+      start=offsetAt(r.startContainer,r.startOffset,true);
+      end=r.collapsed?start:offsetAt(r.endContainer,r.endOffset,false);
+      back=!r.collapsed&&(s.anchorNode!==r.startContainer||s.anchorOffset!==r.startOffset);
+      notify();
+    }
+/*copy{*/    return s.rangeCount===1&&start!==end;
+/*}else{*//*}copy*/  }
 /*atoms{*/  function normalizeTokens(){
     for(const [i,j,,,,kind] of runs){
       if(!kind)continue;
@@ -496,9 +501,7 @@ function styledEditor(){
     if(k==='z'||k==='y'){e.preventDefault();/*beforeinput{*/propose(k==='z'&&!e.shiftKey?'historyUndo':'historyRedo')/*}else{*/history(k==='z'&&!e.shiftKey)/*}beforeinput*/}
   });
 /*copy{*/  for(const type of ['copy','cut'])n.addEventListener(type,e=>{
-    if(!n._atoms/*fonts{*/&&!n.hasAttribute('data-exact-fonts')/*}else{*//*}fonts*/||e.defaultPrevented||!e.clipboardData||composing)return;
-    read();
-    if(start===end)return;
+    if(!n._atoms/*fonts{*/&&!n.hasAttribute('data-exact-fonts')/*}else{*//*}fonts*/||e.defaultPrevented||!e.clipboardData||!read())return;
     e.preventDefault();
 /*atoms{*/    if(!n._atoms||!copyAtoms(e.clipboardData,value,runs,start,end))
   /*}else{*//*}atoms*/    e.clipboardData.setData('text/plain',value.slice(start,end));
@@ -538,8 +541,7 @@ function styledEditor(){
   let drop=null;
 /*atoms{*/  n.addEventListener('dragstart',e=>{
     drop=null;
-    if(!n._atoms||document.activeElement!==n||e.defaultPrevented||!e.dataTransfer||composing)return;
-    read();
+    if(!n._atoms||e.defaultPrevented||!e.dataTransfer||!read())return;
     copyAtoms(e.dataTransfer,value,runs,start,end);
   });
   // Some browsers expose custom types only during drop.
