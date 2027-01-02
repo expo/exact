@@ -21,6 +21,7 @@ final class Sidebar: XCTestCase {
     XCTAssertTrue(shortcut.waitForExistence(timeout: 10), app.debugDescription)
     XCTAssertFalse(account.exists)
     XCTAssertTrue(add.isHittable)
+    let coverFrame = app.frame
     let coverWidth = placement.frame.width
     hinge.angle = .pi
     XCTAssertTrue(account.wait(for: \.isHittable, toEqual: true, timeout: 10), app.debugDescription)
@@ -44,6 +45,22 @@ final class Sidebar: XCTestCase {
     XCTAssertEqual(placement.frame.width, coverWidth, accuracy: 1)
     accountShortcut()
     app.buttons["Refresh"].tap()
+    XCTAssertTrue(app.staticTexts["Opened 1"].exists)
+    shortcut.tap()
+    let compose = app.buttons["Compose"]
+    XCTAssertTrue(compose.waitForExistence(timeout: 5))
+    hinge.angle = .pi
+    XCTAssertTrue(account.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertTrue(app.staticTexts["/deck/42"].exists)
+    compose.tap()
+    let cancel = app.buttons["cancel"]
+    XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+    hinge.angle = 0
+    XCTAssertTrue(app.wait(for: \.frame.width, toEqual: coverFrame.width, timeout: 10))
+    XCTAssertTrue(cancel.isHittable)
+    accountShortcut()
+    cancel.tap()
+    XCTAssertTrue(compose.waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["Opened 1"].exists)
     hinge.angle = .pi
     XCTAssertTrue(account.wait(for: \.isHittable, toEqual: true, timeout: 10))

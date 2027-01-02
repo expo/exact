@@ -145,9 +145,18 @@ fn only_a_native_tab_accessory_links_its_layout() {
             &Selected::of(&BuildAction::Link),
         )
         .unwrap();
-        super::super::host_defines(&hooks, &Default::default())
+        let swift = super::super::host_defines(&hooks, &Default::default())
             .into_iter()
-            .any(|(selected, flag)| selected && flag == "TAB_ACCESSORY")
+            .any(|(selected, flag)| selected && flag == "TAB_ACCESSORY");
+        let mut own = Selected::of(&BuildAction::Link);
+        own.config.select_controls(&hooks);
+        let core = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
+        let args = core_archive_recipe("out", &core, Some("links.rs")).unwrap();
+        assert_eq!(
+            swift,
+            args.iter().any(|arg| arg.contains("exact_tab_accessory"))
+        );
+        swift
     };
     assert!(selected("navigationTabAccessory=true", "", false));
     assert!(selected(

@@ -137,6 +137,10 @@ fn tab_sidebar_and_its_actions_follow_the_display() -> Result<()> {
         button "Add deck" press=insert
       row role="tablist""#,
     );
+    let decks = decks.replace(
+        r#"button "Insert" press=insert"#,
+        r#"button "Compose" press=newDeck"#,
+    );
     fs::write(&source, decks)?;
     let product = build::build_simulator_app("duo-sidebar", &source)?;
     let out = build::product_directory("ui-tests").join("duo-sidebar");

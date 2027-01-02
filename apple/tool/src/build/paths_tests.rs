@@ -147,20 +147,21 @@ fn uikit_readers_join_only_an_sdk_that_declares_their_names() {
 fn tab_sidebar_placement_requires_a_reader_and_the_ios_27_sdk() {
     for reader in [
         "tabs/SidebarTabs",
+        "panes/TabSidebar",
         "tabs/SidebarVisibility",
         "panes/AdjacentBar",
         "tabs/TabBarHost",
     ] {
         for sdk in ["26.4", "27.0"] {
             let mut sources = Vec::new();
-            sources.swift(true, reader);
+            sources.push(root().join(format!("apple/{reader}.swift")));
             with_sdk(&version(sdk), |path| {
                 sdk_readers(&mut Default::default(), &mut sources, path)
             })
             .unwrap();
             assert_eq!(
                 linked(&sources, "tabs/SidebarPlacement.swift"),
-                reader != "tabs/TabBarHost" && sdk == "27.0",
+                matches!(reader, "tabs/SidebarTabs" | "panes/TabSidebar") && sdk == "27.0",
                 "{reader} {sdk}"
             );
         }

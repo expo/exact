@@ -85,6 +85,7 @@ private final class SidebarContent {
 
   var shown: Bool {
     guard #available(iOS 18.0, *), let tabs, showsTabSidebar(tabs),
+      tabs.traitCollection.horizontalSizeClass == .regular,
       let view = tabs.viewIfLoaded, view.window != nil, !view.isHidden
     else { return false }
     return true

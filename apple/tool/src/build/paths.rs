@@ -74,11 +74,9 @@ pub(super) fn sdk_readers(
 ) -> Result<()> {
     sources.sdk_swift(hooks.tab_placement, "tabs/SeparateTab", sdk)?;
     sources.sdk_swift(hooks.live_routes(), "swift/SheetPlacement", sdk)?;
-    let sidebar = sources.iter().any(|p| {
-        p.ends_with("tabs/SidebarTabs.swift")
-            || p.ends_with("tabs/SidebarVisibility.swift")
-            || p.ends_with("panes/AdjacentBar.swift")
-    });
+    let sidebar = sources
+        .iter()
+        .any(|p| p.ends_with("tabs/SidebarTabs.swift") || p.ends_with("panes/TabSidebar.swift"));
     sources.sdk_swift(sidebar, "tabs/SidebarPlacement", sdk)?;
     if !sdk.is_empty()
         && sources

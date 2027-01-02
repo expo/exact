@@ -37,7 +37,9 @@ import UIKit
           host.snapshot?.node(owner.node)?.generation == owner.generation,
           TabBarHost.attached(to: host)?.ownsAccessory(owner.node) != true
         else { return }
-        if exact_session_update_owner(session, owner, nil) > 0 { host.take() }
+        let result = exact_session_update_owner(session, owner, nil)
+        guard result >= 0 else { return host.refuse(host.sessionError()) }
+        if result > 0 { host.take() }
       }
     }
   }
