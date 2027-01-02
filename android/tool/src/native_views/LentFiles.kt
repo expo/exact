@@ -15,6 +15,8 @@ abstract class LentFiles : ContentProvider() {
     /** The copy at [uri], or null for any other address. */
     protected abstract fun file(uri: Uri): File?
 
+    protected open fun displayName(uri: Uri, file: File): String = file.name
+
     override fun onCreate() = true
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
@@ -30,7 +32,7 @@ abstract class LentFiles : ContentProvider() {
         val cursor = MatrixCursor(columns)
         val file = file(uri) ?: return cursor
         if (columns.isNotEmpty()) {
-            cursor.addRow(columns.map { if (it == OpenableColumns.SIZE) file.length() else file.name })
+            cursor.addRow(columns.map { if (it == OpenableColumns.SIZE) file.length() else displayName(uri, file) })
         }
         return cursor
     }

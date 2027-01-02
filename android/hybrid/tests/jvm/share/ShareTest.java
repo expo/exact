@@ -82,7 +82,7 @@ public final class ShareTest {
         }
     }
 
-    private static void picture(SharedPngs provider, Uri uri, int width) throws Exception {
+    private static void picture(SharedPngs provider, Uri uri, int width, String name) throws Exception {
         assert uri.getScheme().equals("content");
         assert uri.getAuthority().equals("dev.exact.test.exact-share");
         assert provider.getType(uri).equals("image/png");
@@ -94,7 +94,7 @@ public final class ShareTest {
         refused(provider, Uri.parse(uri.toString().replace("-share/", ".other/")), "r");
         refused(provider, Uri.parse(uri.toString().replace("-share/", "-share/sub/")), "r");
         var row = (MatrixCursor) provider.query(uri, null, null, null, null);
-        assert row.values.equals(List.of(read.file().getName(), read.file().length()));
+        assert row.values.equals(List.of(name, read.file().length()));
     }
 
     /** What one share of files sends, or null when it is refused. */
@@ -167,7 +167,7 @@ public final class ShareTest {
         }
         OpenUrlNative.launches = new String[] {
             "\0" + "6,3\0Stale\0private", "\0" + "7,3,404\0Partial\0private",
-            "\0" + "7,3\0Card\0", "https://example.com", "\0" + "7,4,3\0Pair\0caption"
+            "\0" + "7,3\0../月:計/\\?🧑🏽‍🎓.PNG\0", "https://example.com", "\0" + "7,4,3\0Pair\0caption"
         };
         OpenUrlKt.drainActions(app, 1, 1, () -> true);
         app.runNext();
@@ -192,7 +192,8 @@ public final class ShareTest {
             for (int i = 0; i < streams.size(); i++) {
                 var uri = send.clip.items.get(i).uri();
                 assert uri.equals(streams.get(i));
-                picture(provider, uri, send == pair && i == 0 ? 4 : 3);
+                picture(provider, uri, send == pair && i == 0 ? 4 : 3,
+                        send == single ? "月計🧑🏽‍🎓.png" : i == 0 ? "Pair.png" : "Pair 2.png");
             }
         }
         var folder = new File(app.getCacheDir(), "exact-share");

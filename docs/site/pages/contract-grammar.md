@@ -3295,8 +3295,14 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 ### Links, sharing and files
 
 On iOS, macOS, Windows and the web, declare `mutation outcome as shape string` and use
-`send outcome = share(url=link)` inside an action. Leave out `preview=` when using `send`.
+`send outcome = share(url=link)` inside an action.
 Disable the button with `disabled=pending(outcome)` while the sheet is open.
+
+On iOS and macOS, `send outcome = share(title="Weekly Summary", files=["#report"], preview="#thumb")`
+shows the thumbnail and suggests `Weekly Summary.png` for the report. The title also
+appears without a thumbnail. The web ignores `preview=` and refuses element pictures
+in `files=`. Guard the picture with `page.canSharePictures` from `exactPage()` and
+share text or a link in the other branch.
 
 On iOS and macOS, resume the task when the activity or service reports `"completed"`.
 Dismissing the picker or cancelling the composer gives `"cancelled"`. Both values run

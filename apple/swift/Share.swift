@@ -195,7 +195,17 @@ extension AppleShareDecoder.Request {
       !presenter.isBeingDismissed, !presenter.isBeingPresented,
       presenter.presentedViewController == nil
     else { return nil }
-    for image in images { items.append(image.render()) }
+    var picture = shown?.render()
+    for (index, source) in images.enumerated() {
+      let image = source.render()
+      if title.isEmpty {
+        items.append(image)
+      } else {
+        guard let data = image.pngData() else { return nil }
+        items.append(png(data, index: index))
+        if picture == nil { picture = sharePreview(image) }
+      }
+    }
     let retire: (@MainActor () -> Void)?
     do {
       retire = try files.insert(
@@ -204,7 +214,6 @@ extension AppleShareDecoder.Request {
       return nil
     }
     guard !items.isEmpty else { return nil }
-    let picture = shown?.render()
     let sheet =
       excerpt.sheet(items, title, picture)
       ?? UIActivityViewController(

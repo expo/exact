@@ -36,7 +36,7 @@ component App:
   action link:
     share(url="https://example.org/results")
   action picture:
-    send outcome = share(files=["#chart"])
+    send outcome = share(title="Weekly report", files=["#chart"], preview="#chart")
   view:
     main navigationBack="back" width="100%" height="100%" navigationKey=`${top(nav).id}`:
       for e in stack(nav) key=e.id:

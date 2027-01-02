@@ -402,6 +402,10 @@ fn only_an_app_file_selects_the_share_reader() {
     for (call, files) in [
         (r#"share(text="Words")"#, false),
         (r##"share(files=["#card"])"##, false),
+        (
+            r##"send outcome = share(title="Card", files=["#card"], preview="#card")"##,
+            false,
+        ),
         (r#"share(files=["app:/data/words.csv"])"#, true),
         (r#"send outcome = share(files=[path])"#, true),
     ] {
@@ -436,11 +440,14 @@ component App:
             &mut String::new(),
             &mut String::new(),
         );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("Sheet.swift")),
+            call.contains("files=")
+        );
         for name in [
             "ShareCopies.swift",
             "ShareFiles.swift",
             "ActivityFile.swift",
-            "Sheet.swift",
         ] {
             assert_eq!(
                 sources.iter().any(|p| p.ends_with(name)),
@@ -474,7 +481,7 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     let commands = select(&rich, false, false, false).unwrap();
     assert!(commands.share_html && !commands.share_preview);
     let chosen = contract::compile(
-        "component App:\n  action send:\n    share(text=\"Hello\", preview=\"#chart\")\n  view:\n    button \"Send\" id=\"chart\" press=send\n",
+        "component App:\n  mutation result as shape string\n  action send:\n    send result = share(text=\"Hello\", preview=\"#chart\")\n  view:\n    button \"Send\" id=\"chart\" press=send\n",
     )
     .unwrap();
     assert!(select(&chosen, false, false, false).unwrap().share_preview);

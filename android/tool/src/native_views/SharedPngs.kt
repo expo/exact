@@ -15,5 +15,7 @@ class SharedPngs : LentFiles() {
         return file
     }
 
+    override fun displayName(uri: Uri, file: File): String = uri.getQueryParameter("name") ?: file.name
+
     override fun getType(uri: Uri) = "image/png"
 }

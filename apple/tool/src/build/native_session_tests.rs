@@ -1117,33 +1117,30 @@ fn inset_clip_links_only_for_a_clipped_leaf() {
 
 #[test]
 fn share_answers_select_the_matching_archive_and_observer() {
-    for (call, answers, html) in [
-        (r#"share(text="Review")"#, false, false),
-        (
-            r#"send outcome = share(text="Review") key="word""#,
-            true,
-            false,
-        ),
-        (
-            r#"send outcome = share(text="Review", html="<b>Review</b>") key="word""#,
-            true,
-            true,
-        ),
-    ] {
+    let plain = r#"share(text="Review")"#;
+    let preview = r##"send outcome = share(text="Review", preview="#card") key="word""##;
+    let rich = r#"send outcome = share(text="Review", html="<b>Review</b>") key="word""#;
+    for call in [plain, preview, rich] {
+        let answers = call != plain;
+        let html = call == rich;
         let plan = contract::compile(&format!(
-            r#"component App:
+            r##"component App:
   mutation outcome as shape string parallel
   action send:
     {call}
   view:
-    button "Share" press=send
-"#
+    button "Share" id="card" press=send
+"##
         ))
         .unwrap();
         let bindings = host_without("").emit(&plan).unwrap();
         let links = |file: &str| bindings.required_sources.iter().any(|p| p.ends_with(file));
         assert_eq!(links("ActivityResult.swift"), answers);
         assert_eq!(links("Excerpt.swift"), html);
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_share_preview"),
+            call == preview
+        );
         assert_eq!(
             bindings.required_cfgs.contains(&"exact_share_results"),
             answers

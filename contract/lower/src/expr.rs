@@ -159,7 +159,7 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
         "share" => &["title", "text", "url", "files"],
         "motion" => &["transition"],
         // One source has one signature, so a send always has the place of `html`.
-        exact_plan::SHARE_SEND => &["title", "text", "url", "files", "html"],
+        exact_plan::SHARE_SEND => &["title", "text", "url", "files", "html", "preview"],
         "stopSounds" => &["group"],
         "setSounds" => &["group", "gain", "playbackRate", "pan", "ramp"],
         _ => return args.iter().map(Some).collect(),

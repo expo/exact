@@ -220,11 +220,22 @@ pub fn plan_shares_app_files(plan: &Plan, host: &str) -> bool {
 
 /// The fifth argument carries HTML. A parallel key is consumed before the send.
 pub fn sends_share_html(plan: &Plan) -> bool {
+    share_uses(plan, 4, |op| op.op == Opcode::Send)
+}
+
+pub fn sends_share_preview(plan: &Plan) -> bool {
+    share_uses(plan, 5, |op| op.op == Opcode::Send)
+}
+
+/// Pictures and app files both use item providers on iOS.
+pub fn shares_attachments(plan: &Plan) -> bool {
+    share_uses(plan, 3, |_| true)
+}
+
+fn share_uses(plan: &Plan, index: usize, applies: impl Fn(&Instruction) -> bool) -> bool {
     plan.actions.iter().any(|row| {
         let ops = exact_plan::bytecode::instructions_of(plan.code_at(row.body));
-        share_argument(plan, ops.map(Result::ok), 4, false, |op| {
-            op.op == Opcode::Send
-        })
+        share_argument(plan, ops.map(Result::ok), index, false, &applies)
     })
 }
 
@@ -257,6 +268,7 @@ fn share_argument(
             || skip_pictures
                 && match op.op {
                     Opcode::Str => plan.str(StrId(op.args[0] as u32)).starts_with('#'),
+                    Opcode::Some => omitted[first],
                     Opcode::List => omitted[first..].iter().all(|&picture| picture),
                     _ => false,
                 };

@@ -139,8 +139,8 @@ pub(super) fn share(args: &[Value], origin: Option<u32>) -> Option<Box<ShareRequ
             .to_owned(),
         #[cfg(any(not(exact_core_product), exact_share_preview))]
         preview: match args.get(5) {
+            None | Some(Value::Option(None)) => None,
             Some(named) => Some(picture(named)?),
-            None => None,
         },
     }))
 }
