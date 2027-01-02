@@ -185,7 +185,7 @@ impl Server {
             // Inactive for a standalone release.
             development, test_hooks, embedded_faces,
             // Recomputed from the plan and the view, or used only to emit browser code.
-            anchor_rows, early_input, early_presses, command_key,
+            anchor_rows, early_input, early_presses, command_key, window_slots,
             app_mutations, web_tools, id_declarations, id_lookups, svg_definitions, grouped_parts,
             argument_proofs, dialog_copies, part_rules, custom_properties, split_custom_writer,
             slider_css, materials, dialog_row_ids, dialog_row_handlers,
@@ -215,7 +215,7 @@ impl Server {
             container_units, action_bodies, multiple_handlers, transactional, keyed_resources,
             input_gates, bound_split, split_navigation, joined, keyed_stack, keys_match,
             has_tabpanel, page_in_flow, pane_frames, covering_css, route_ops, scroll_retention,
-            indexed, url_input, viewport_reads, wake_door, tx_split, variable_address,
+            indexed, url_input, viewport_reads, wake_door, tx_split, shared_templates, variable_address,
             scroll_keys, keeps_static, tx_constant_derives, image_sources, live_images
         } tests {
             inline_finite_conditions_seed, route_index_work, scan_route_patterns,
