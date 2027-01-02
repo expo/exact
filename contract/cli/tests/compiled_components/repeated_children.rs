@@ -10,10 +10,12 @@ fn a_fill_drawn_twice_keeps_what_each_place_gives_it() {
     let twice = "children\n      children";
     let styled = "with style(color=\"#112233\"):\n        children\n      children";
     let merged = "row a11y-merge=true:\n        children\n      children";
+    let counter = "Frame():\n          let label = `Saves ${count}`\n          text label";
     for (places, fill, refusal) in [
         (styled, "Tag(name=\"x\")", None),
         (styled, "text \"x\"", None),
         (merged, "Save(done=add)", None),
+        (twice, counter, None),
         (twice, "Box():\n          Scrolls(done=add)", None),
         (
             twice,
@@ -71,13 +73,15 @@ component Scrolls(done: action):
       button "Save" press=send
 "#
         );
-        let [shared, inline] =
-            [contract::compile(&src), contract::compile_inline(&src)].map(|plan| {
-                plan.map(|plan| snap_tree(&boot(plan.redecode().unwrap()).unwrap()))
-                    .map_err(|e| e.id)
-            });
-        assert_eq!(shared, inline, "{fill} in {places}");
-        assert_eq!(shared.err().as_deref(), refusal, "{fill} in {places}");
+        let plans = [contract::compile(&src), contract::compile_inline(&src)];
+        if let Some(reason) = refusal {
+            for plan in plans {
+                assert_eq!(plan.unwrap_err().id, reason, "{fill} in {places}");
+            }
+        } else {
+            let [shared, inline] = plans.map(|p| p.unwrap().redecode().unwrap());
+            assert!(super::explore(&src, shared, inline).unwrap() > 0);
+        }
     }
 }
 
@@ -389,11 +393,16 @@ component Ask:
     }
 }
 
-/// A call-sized slot wrapper (like ButtonCore/CardSurface/FieldLabel) shares its frame for
-/// callers whose `children` hold no `scroll`, while keeping scroll-bearing callers inline
-/// so `lower-scroll-unbounded` and height propagation match inline expansion identically.
+/// Scroll-free calls share their body even if a button's child reads its height.
+/// The bounded scroll stays inline and the unbounded one is refused.
 #[test]
 fn sized_children_frames_scroll_free_callers_and_keeps_scroll_callers_inline() {
+    let plans = |source: &str, uses: &[(&str, usize)]| {
+        let [shared, inline] = [contract::compile, contract::compile_inline]
+            .map(|compile| compile(source).unwrap().redecode().unwrap());
+        assert_eq!(super::bare_actions::uses(&shared), uses);
+        (shared, inline)
+    };
     let src = r#"component App:
   state clicks = 0
   action bump:
@@ -420,17 +429,16 @@ component BtnCore(height: number, press: action):
       row:
         children
 "#;
-    let shared = contract::compile(src).expect("framed compile");
-    let inline = contract::compile_inline(src).expect("inline compile");
-    assert!(
-        !shared.component_uses.is_empty(),
-        "scroll-free sized-children callers should frame"
+    let caption = src.replacen(
+        "      children",
+        "      let size = `Height ${h}`\n      text size\n      children",
+        1,
     );
-    let r_shared = boot(shared.redecode().unwrap()).unwrap();
-    let r_inline = boot(inline.redecode().unwrap()).unwrap();
-    assert_eq!(snap_tree(&r_shared), snap_tree(&r_inline));
-    // Mixed callers: two plain callers share the frame, while a scroll caller with shrink=0
-    // stays inline and is still refused with `lower-scroll-unbounded`.
+    for source in [src, &caption] {
+        let (shared, inline) = plans(source, &[("BtnCore", 1), ("BtnWrap", 3)]);
+        assert!(super::explore(source, shared, inline).unwrap() > 0);
+    }
+
     let mixed_bad = r#"component App:
   view:
     column height=600:
@@ -448,27 +456,12 @@ component BoxWrap(shrink: number):
     column min-height=0 flex-shrink=shrink:
       children
 "#;
-    assert_eq!(
-        contract::compile(mixed_bad).unwrap_err().id,
-        "lower-scroll-unbounded"
-    );
-    assert_eq!(
-        contract::compile_inline(mixed_bad).unwrap_err().id,
-        "lower-scroll-unbounded"
-    );
-    // Mixed valid callers: plain callers share the frame, bounded scroll caller stays inline.
-    let mixed_ok = mixed_bad.replace("BoxWrap(shrink=0):", "BoxWrap(shrink=1):");
-    let m_shared = contract::compile(&mixed_ok).expect("mixed ok framed");
-    let m_inline = contract::compile_inline(&mixed_ok).expect("mixed ok inline");
-    assert_eq!(
-        m_shared.component_uses.len(),
-        2,
-        "only the 2 scroll-free callers frame"
-    );
-    assert_eq!(
-        snap_tree(&boot(m_shared.redecode().unwrap()).unwrap()),
-        snap_tree(&boot(m_inline.redecode().unwrap()).unwrap()),
-    );
+    for compile in [contract::compile, contract::compile_inline] {
+        assert_eq!(compile(mixed_bad).unwrap_err().id, "lower-scroll-unbounded");
+    }
+    let bounded = mixed_bad.replace("BoxWrap(shrink=0):", "BoxWrap(shrink=1):");
+    let (shared, inline) = plans(&bounded, &[("BoxWrap", 2)]);
+    super::boot_pair(&bounded, shared, inline).unwrap().unwrap();
 }
 
 #[test]

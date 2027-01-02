@@ -473,10 +473,16 @@ impl Lowerer<'_> {
         name: String,
         ty: &Ty,
         body: Code,
-        owner: Option<ArmsId>,
+        mut owner: Option<ArmsId>,
         span: Span,
     ) -> Result<(u32, DerivesId), LowerError> {
         let (index, row) = self.push_view_derive(name, ty, body, span)?;
+        // A fill draws in the caller's scope and adds no frame.
+        for &(fill, (_, caller)) in self.fills.iter().rev() {
+            if owner == Some(fill) {
+                owner = caller;
+            }
+        }
         self.b.set_derive_unsettled(row, owner);
         Ok((index, row))
     }
