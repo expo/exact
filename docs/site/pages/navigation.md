@@ -1641,7 +1641,7 @@ component Home:
   inject:
     title: string
   view:
-    column:
+    column padding=16:
       text title testId="title"
       link "Edit" href="/edit" testId="edit"
 
@@ -1668,7 +1668,7 @@ component Editor:
     if top(nav).id == visit && !dirty:
       nav = back(nav)
   view:
-    column -exact-confirm-leave=dirty:
+    column -exact-confirm-leave=dirty padding=16:
       input bind=draft aria-label="Title" placeholder="Title" testId="draft"
       button "Cancel" press=cancel testId="cancel"
       button "Save" press=submit testId="save"
@@ -1676,7 +1676,7 @@ component Editor:
 
 A task moves without asking. Include every edited field in `dirty` and restore them all on Cancel.
 
-For a [server write](contract.md#send-a-mutation), set `visit` when you submit. In the mutation's `then` action, copy what you sent to the saved values and raise `request`. If the person has typed more since, the draft is still dirty and the sheet stays open. Don't call `closeIfSaved` there: it would record whichever page is on top when the reply arrives.
+For a [server write](contract.md#send-a-mutation), set `visit` when you submit. Check the reply in the mutation's `then` action. A 2xx reply that matches the declared shape runs `then` even if it says `{"kind":"Busy"}`. Copy what you sent to the saved values and raise `request` only if the reply confirms the write. If the person has typed more since, the draft is still dirty and the sheet stays open. Don't call `closeIfSaved` there: it would record whichever page is on top when the reply arrives.
 
 Save the example as `app.contract` and this test as `app.test.contract`, then run `exact test`. `clock settle` runs the task.
 
