@@ -5,7 +5,6 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import kotlin.concurrent.thread
-import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 /**
@@ -13,9 +12,11 @@ import kotlin.coroutines.suspendCoroutine
  * the screen stays there.
  */
 suspend fun clearImageCache(context: ExactModuleContext): Double {
-    val caches = context.androidContext?.cacheDir ?: return 0.0
+    val android = context.androidContext ?: return 0.0
     return suspendCoroutine { reply ->
-        thread(name = "Clear image cache") { reply.resume(clear(caches)) }
+        thread(name = "Clear image cache") {
+            reply.resumeWith(runCatching { clear(android.cacheDir) })
+        }
     }
 }
 

@@ -23,7 +23,12 @@ struct LocalImageCache_ClearImageCacheArgs {}
     try files.createSymbolicLink(
       at: root.appendingPathComponent("exact-image-cache/link"),
       withDestinationURL: root.appendingPathComponent("other"))
+    let cache = root.appendingPathComponent("exact-image-cache")
+    let alias = cache.appendingPathComponent("public/alias.exic")
+    try files.createSymbolicLink(
+      at: alias, withDestinationURL: root.appendingPathComponent("other/d.exic"))
     precondition(ImageCacheModule.clear(in: root) == 320)
+    precondition(files.fileExists(atPath: alias.path))
     precondition(ImageCacheModule.clear(in: root) == 0)
     // A picture that is being written and the app's other files stay.
     for path in [
@@ -31,5 +36,10 @@ struct LocalImageCache_ClearImageCacheArgs {}
     ] {
       precondition(files.fileExists(atPath: root.appendingPathComponent(path).path), path)
     }
+    try files.moveItem(at: cache, to: root.appendingPathComponent("saved"))
+    try files.createSymbolicLink(
+      at: cache, withDestinationURL: root.appendingPathComponent("other"))
+    precondition(ImageCacheModule.clear(in: root) == 0)
+    precondition(files.fileExists(atPath: root.appendingPathComponent("other/d.exic").path))
   }
 }

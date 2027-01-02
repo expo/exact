@@ -2809,7 +2809,8 @@ component App:
 ```
 
 The answer is the size of the removed files in bytes. Clearing the cache
-leaves pictures on the screen and downloads in progress alone. The web has no
+leaves pictures on the screen and downloads in progress alone. Android also
+keeps the list of picture addresses it checks at launch. The web has no
 such call, because a page cannot clear the browser's cache. In an app that also
 builds for the web, put the button in a component that only phones show, under
 `if page.platform == "ios":` and `"android"`.
