@@ -143,7 +143,7 @@ The web, Android and Linux draw the header in the page as you wrote it. Before a
 
 On these hosts the `header` is an ordinary box, so its title and buttons stand under each other until you lay them out. Write `display="flex" align-items="center"` on the `header` and `flex=1` on the title to put them in one row, as this app does. To keep a subtitle under the title, put both in a `column` with `flex=1`. With `viewport-fit="cover"` on the root, give the `header` `padding-top="var(--exact-safe-area-inset-top)"` to keep it clear of the status bar. On a screen that does not scroll, put this padding [on the route](pitfalls.md#a-safe-area-inset-is-zero-inside-a-route) instead, so that the content also starts below the bar on iOS.
 
-- On iOS, tapping the selected segment in the title runs that tab’s `press` again. Check whether the tab is already selected in your action to scroll its list back to the top.
+- Activating the selected tab in a header runs its `press` again, including in the title’s segmented control on iOS and macOS. Check whether the tab is already selected in your action to scroll its list back to the top.
 - `exact check` warns [`lower-header-unplaced`](#warnings-and-refusals) for anything else in the header, such as a second search field. iOS leaves it out.
 - On iOS, a large title shrinks into the bar as the page scrolls. In an app with `viewport-fit="cover"`, iOS finds the scroller by itself if one vertical `scroll` or `list` starts at the top of the page. Otherwise, set `navigationScroll` on the route's outer element to the `id` of the scroller. Without it, the large title stays in place, and in a `cover` app the content shows through behind it.
 - For a small title on iOS and a level 1 heading elsewhere, choose the level by platform: `aria-level=(page.platform == "ios" ? 2 : 1)`, with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
@@ -303,7 +303,7 @@ On macOS, a button in the `header` shows only in that menu, and a button in the 
 
 ### Put actions and search at the bottom
 
-In a native header on macOS or iOS, write `button "Undo" -exact-visibility-priority="high" press=undo` to keep Undo visible longer as space shrinks. The system moves `low` items into overflow before `standard` items (the default), then `high` items. This preference preserves the order of the buttons. It also applies to the iOS bottom toolbar. Before iOS 27, UIKit uses its default order.
+In a native header on macOS or iOS, write `button "Undo" -exact-visibility-priority="high" press=undo` to keep Undo visible longer as space shrinks. The system moves `low` items into overflow before `standard` items (the default), then `high` items. On iOS 17 through 26, Exact applies these priorities in a header with a centered inline title or segmented control. It moves lower-priority buttons into a high-priority menu or More and returns them to their places when the pane widens. UIKit handles priority on iOS 27 and later, including in the bottom toolbar.
 
 On iPadOS 16 and later, set `toolbarPlacement="editor"` on the route header to keep the title at the leading edge and show only the chevron for the system Back button. Use `toolbarPlacement="browser"` for the same layout with history navigation. Both styles show the title inline, even with an `h1`, and omit the wordmark image. Put `toolbarPlacement="center"` on each action button you want in the middle, directly inside the header. UIKit decides which actions fit as the window narrows.
 
