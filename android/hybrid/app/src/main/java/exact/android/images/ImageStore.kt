@@ -288,7 +288,7 @@ class ImageStore(
         // By their boxes one as large as the screen has room, and two have not.
         var left = maxRamBytes / 2
         first = specs.filter { it.away == 0f && it.widthPx > 0 && it.heightPx > 0 && it.fit and FIT_MASK != FIT_NONE }
-            .filter { it.url.startsWith("http") || bundledAssetPath(it.url) != null }
+            .filter { it.url.startsWith("http") || !SIGNED_PICTURES && bundledAssetPath(it.url) != null }
             .distinctBy(::keyOf)
             .take(MOST_EXPECTED)
             .takeWhile {

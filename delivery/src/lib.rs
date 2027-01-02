@@ -519,16 +519,15 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
             if !android_picture(name) {
                 continue;
             }
-            if !envelope.linked_capabilities.contains(ANDROID_PICTURES) {
+            let binding = picture_binding(name, file);
+            // Every APK can read the bytes that it shipped.
+            let shipped = envelope.linked_capabilities.contains(&binding);
+            if !shipped && !envelope.linked_capabilities.contains(ANDROID_PICTURES) {
                 return Err(Error::Envelope(format!(
                     "picture {name} (requires an APK with {ANDROID_PICTURES})"
                 )));
             }
-            let binding = picture_binding(name, file);
-            if !apk_readers.is_empty()
-                && name.starts_with("assets/")
-                && !envelope.linked_capabilities.contains(&binding)
-            {
+            if !shipped && !apk_readers.is_empty() && name.starts_with("assets/") {
                 return Err(Error::Envelope(format!(
                     "picture {name} is read from the APK by {}",
                     apk_readers.join(", ")

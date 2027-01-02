@@ -613,6 +613,31 @@ mod android_pictures {
     }
 
     #[test]
+    fn an_older_apk_keeps_taking_the_pictures_it_shipped() {
+        let (mut fixture, mut update) = android_picture_candidate();
+        let name = "assets/mark.png";
+        fixture
+            .envelope
+            .linked_capabilities
+            .remove(ANDROID_PICTURES);
+        update.linked_capabilities.remove(ANDROID_PICTURES);
+        fixture
+            .envelope
+            .linked_capabilities
+            .insert(picture_binding(name, b"red"));
+        let mut newer = update.clone();
+        for (release, bytes) in [(&mut newer, b"blue".as_slice()), (&mut update, b"red")] {
+            release.assets.insert(name.into(), blob(bytes));
+            release
+                .linked_capabilities
+                .insert(picture_binding(name, bytes));
+        }
+        assert!(refused_picture(&fixture, &newer, name).contains(ANDROID_PICTURES));
+        let signed = fixture.signed(3, &update);
+        fixture.open().stage_update(signed.input(), SCHEMA).unwrap();
+    }
+
+    #[test]
     fn apk_only_readers_refuse_changed_bundled_artwork() {
         let (mut fixture, mut update) = android_picture_candidate();
         let name = "assets/cover.png";
