@@ -410,39 +410,6 @@ pub fn decode_string(text: &[u8]) -> Option<String> {
 /// Compute the deterministic SHA-256 digest of a plan's root state schema.
 /// Names and field order are significant; plan-local identifiers are omitted.
 pub fn state_schema(plan: &Plan) -> Result<String, String> {
-    fn name(hash: &mut Sha256, text: &str) {
-        hash.update((text.len() as u64).to_le_bytes());
-        hash.update(text.as_bytes());
-    }
-    fn shape(
-        plan: &Plan,
-        ty: TypesId,
-        depth: usize,
-        seen: &mut BTreeMap<u32, [u8; 32]>,
-    ) -> Result<[u8; 32], String> {
-        if depth > 64 {
-            return Err("state schema exceeds 64 levels; simplify the state type".into());
-        }
-        if let Some(digest) = seen.get(&ty.0) {
-            return Ok(*digest);
-        }
-        let row = plan.type_(ty);
-        let mut hash = Sha256::new();
-        hash.update([row.kind as u8, u8::from(row.elem.is_some())]);
-        name(&mut hash, plan.str(row.name));
-        if let Some(elem) = row.elem {
-            hash.update(shape(plan, elem, depth + 1, seen)?);
-        }
-        hash.update(row.fields.len.to_le_bytes());
-        for id in row.fields.iter() {
-            let field = plan.field(id);
-            name(&mut hash, plan.str(field.name));
-            hash.update(shape(plan, field.ty, depth + 1, seen)?);
-        }
-        let digest = hash.finalize().into();
-        seen.insert(ty.0, digest);
-        Ok(digest)
-    }
     let mut seen = BTreeMap::new();
     let mut hash = Sha256::new();
     hash.update(b"exact3/state-schema/v1\0");
@@ -451,6 +418,48 @@ pub fn state_schema(plan: &Plan) -> Result<String, String> {
         hash.update(shape(plan, slot.ty, 0, &mut seen)?);
     }
     Ok(format!("{:x}", hash.finalize()))
+}
+
+/// The digest of one type, which two plans share if its values can move between them: the kind,
+/// the names and types of its fields, and what it holds.
+pub fn type_shape(plan: &Plan, ty: TypesId) -> Result<String, String> {
+    let digest = shape(plan, ty, 0, &mut BTreeMap::new())?;
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn name(hash: &mut Sha256, text: &str) {
+    hash.update((text.len() as u64).to_le_bytes());
+    hash.update(text.as_bytes());
+}
+
+fn shape(
+    plan: &Plan,
+    ty: TypesId,
+    depth: usize,
+    seen: &mut BTreeMap<u32, [u8; 32]>,
+) -> Result<[u8; 32], String> {
+    if depth > 64 {
+        return Err("state schema exceeds 64 levels; simplify the state type".into());
+    }
+    if let Some(digest) = seen.get(&ty.0) {
+        return Ok(*digest);
+    }
+    let row = plan.type_(ty);
+    let mut hash = Sha256::new();
+    hash.update([row.kind as u8, u8::from(row.elem.is_some())]);
+    name(&mut hash, plan.str(row.name));
+    if let Some(elem) = row.elem {
+        hash.update(shape(plan, elem, depth + 1, seen)?);
+    }
+    hash.update(row.fields.len.to_le_bytes());
+    for id in row.fields.iter() {
+        let field = plan.field(id);
+        name(&mut hash, plan.str(field.name));
+        hash.update(shape(plan, field.ty, depth + 1, seen)?);
+    }
+    let digest = hash.finalize().into();
+    seen.insert(ty.0, digest);
+    Ok(digest)
 }
 
 /// Decode an observed value (accepting positional records up to 2 MiB, 65,536

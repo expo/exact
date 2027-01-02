@@ -510,8 +510,12 @@ impl Producer for Meshes {
             }
         }
         for (owner, mesh) in meshes {
-            // The second word of a record is its model and its part.
-            let had = out.record(owner, 0).map(|record| record.words[1] >> 16);
+            // With one registered model, a surviving owner keeps all its parts.
+            let had = if self.models.len() == 1 && mesh.is_some() {
+                None
+            } else {
+                out.record(owner, 0).map(|record| record.words[1] >> 16)
+            };
             let keeps = mesh.map_or(0, |mesh| self.held(mesh.model, 0..0).model.parts.len());
             // An owner that shows another model, or none, loses the parts of the
             // one it showed.
@@ -531,10 +535,11 @@ impl Producer for Meshes {
             for part in 0..keeps as u32 {
                 let held = &mut self.models[model as usize];
                 let (tint, payload) = &mut held.materials[part as usize];
-                let bytes = material(&held.model.parts[part as usize].pose, *tint);
+                let mut make =
+                    || out.payload(&material(&held.model.parts[part as usize].pose, *tint));
                 let payload = match self.faults[MeshFault::MaterialEach as usize] {
-                    true => out.payload(&bytes),
-                    false => *payload.get_or_insert_with(|| out.payload(&bytes)),
+                    true => make(),
+                    false => *payload.get_or_insert_with(make),
                 };
                 let words = [u32::from_le_bytes(mesh.tint), model << 16 | part];
                 let draw = Draw::new(key(model, part) | index as u64);

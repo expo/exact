@@ -14,6 +14,119 @@ fn percentage(decimal: &str) -> AnchorSide {
 }
 
 #[test]
+fn position_try_checks_both_insets_before_rounding_the_margin_box() {
+    use LengthValue::{Auto, Px};
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, block());
+    let cb = tree.insert(
+        Some(root),
+        BoxStyle {
+            position: Position::Relative,
+            border: physical_sides([px(3); 4]),
+            ..sized(100., 60.)
+        },
+    );
+    let mut option = |width, right, bottom, left_margin| {
+        tree.insert(
+            Some(cb),
+            BoxStyle {
+                position: Position::Absolute,
+                inset: [Px(10.), Px(right), bottom, Px(60.)],
+                margin: [Px(1.), Px(7.), Px(9.), left_margin],
+                ..sized(width, 20.)
+            },
+        )
+    };
+    let exact = option(20., 10., Px(20.), Px(3.));
+    let wide = option(20.015625, 10., Px(20.), Px(3.));
+    let tall = option(20., 10., Px(20.015625), Px(3.));
+    let automatic = option(20., 10., Auto, Auto);
+    let crossed = tree.insert(
+        Some(cb),
+        BoxStyle {
+            position: Position::Absolute,
+            inset: [Px(0.), Px(41.), Auto, Px(60.)],
+            ..sized(0., 0.)
+        },
+    );
+    // With only the right inset set, the left margin meets the padding edge.
+    let mut from_right = |left_margin| {
+        tree.insert(
+            Some(cb),
+            BoxStyle {
+                position: Position::Absolute,
+                inset: [Px(10.), Px(10.), Auto, Auto],
+                margin: [Px(0.), Px(7.), Px(0.), Px(left_margin)],
+                ..sized(20., 20.)
+            },
+        )
+    };
+    let reaches_left = from_right(63.);
+    let passes_left = from_right(63.015625);
+    tree.insert(Some(exact), sized(200., 150.));
+    let mut job = session(tree);
+    run(&mut job, root, 250, 3);
+    let scope = AnchorSizes::from_layout(&job).unwrap();
+    for target in [exact, reaches_left] {
+        assert_eq!(scope.fits_position_try(target), Ok(true));
+    }
+    for target in [wide, tall, crossed, passes_left] {
+        assert_eq!(scope.fits_position_try(target), Ok(false));
+    }
+    assert_eq!(
+        scope.fits_position_try(automatic),
+        Err("position try margin")
+    );
+}
+
+#[test]
+fn position_try_uses_the_grid_lines_for_both_insets_and_fit() {
+    use GridLine::Line;
+    use GridTrackSize::Length;
+    use LengthValue::{Auto, Px};
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, block());
+    let grid = tree.insert(
+        Some(root),
+        BoxStyle {
+            display: Display::Grid,
+            position: Position::Relative,
+            grid: GridStyle {
+                columns: vec![Length(Px(40.5)), Length(Px(60.))],
+                rows: vec![Length(Px(50.))],
+            },
+            gap: [Px(3.25), Px(0.)],
+            ..block()
+        },
+    );
+    let anchor = tree.insert(Some(grid), sized(20.75, 15.));
+    let mut child = |width| {
+        let mut style = sized(width, 12.);
+        style.position = Position::Absolute;
+        style.grid_item.placement = [[Line(2), Line(3)], [Line(1), Line(2)]];
+        style.inset = [Px(0.), Auto, Auto, Px(2.25)];
+        tree.insert(Some(grid), style)
+    };
+    let exact = child(57.75);
+    let wide = child(57.765625);
+    let mut job = session(tree);
+    run(&mut job, root, 320, 3);
+    assert_eq!(
+        AnchorSizes::from_layout(&job).err(),
+        Some("anchor grid area")
+    );
+    let scope =
+        AnchorSizes::from_layout_with_grids(&job, exact_layout_grid::fixed_positioned_areas)
+            .unwrap();
+    let inset =
+        |edge| scope.resolve_inset(exact, &[anchor], edge, AnchorSide::Edge(InsetEdge::Right));
+    assert_eq!(inset(InsetEdge::Left), Ok(Some(px(-23))));
+    assert_eq!(inset(InsetEdge::Right), Ok(Some(px(83))));
+    assert_eq!(scope.fits_position_try(exact), Ok(true));
+    assert_eq!(scope.fits_position_try(wide), Ok(false));
+}
+
+#[test]
 fn the_last_available_anchor_follows_tree_order_across_positioned_subtrees() {
     let mut tree = SimpleTree::default();
     let root = tree.insert(

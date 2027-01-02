@@ -24,6 +24,10 @@ pub(in super::super) struct Frame {
     pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
     pub screen: account::Screen,
+    /// Its drop tells the thread of the account that this window shows nothing of the last login.
+    #[cfg(all(feature = "account", feature = "collection-windows"))]
+    #[expect(dead_code, reason = "only its drop counts")]
+    pub left: Option<std::sync::Arc<account::Left>>,
     #[cfg(feature = "commands")]
     pub commands: commands::Bindings,
     #[cfg(feature = "commands")]
@@ -99,6 +103,18 @@ pub(in super::super) struct Frame {
     pub active: Vec<active::Active>,
     pub blur: Option<crate::host::Editor>,
     pub aim: Vec<(u32, crate::host::Aimed)>,
+}
+
+#[cfg(feature = "account")]
+impl Frame {
+    /// Takes everything of a login out of its window.
+    pub fn blank() -> Self {
+        Self {
+            size: (1, 1),
+            screen: account::Screen::Waiting,
+            ..Default::default()
+        }
+    }
 }
 
 #[cfg(feature = "app-code")]

@@ -8,6 +8,8 @@ use exact_plan::{Items, RoutePresentation, RouteSplitsRow, Value};
 
 #[path = "route_split_sheets.rs"]
 mod sheets;
+#[path = "route_sidebar.rs"]
+pub(crate) mod sidebar;
 #[path = "route_split_storage.rs"]
 mod storage;
 use sheets::sheet_rows;
@@ -1416,11 +1418,8 @@ pub(crate) fn runtime_for(
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
-    // `routeSplitColumns` counts columns as `exact_route::project_stacks_with_presentation_requests`
-    // does. As in `active_split_layout`, a list can grow until the one after it has its minimum, which
-    // `others` keeps for the separators. Two visits to one route have a separator each.
-    // Each stays with its visit, so it keeps focus and a drag when the other closes. A visit that
-    // replaces its owner takes it over.
+    // As in active_split_layout, reserve each following list's minimum width.
+    // A separator stays with its visit through focus and drags. A replacement inherits it.
     let asks = any_asks(plan);
     let field = composition(plan);
     let covered = super::covered::enabled(plan);
@@ -1430,7 +1429,7 @@ pub(crate) fn runtime_for(
     }
     let mut source =
         include_str!("route-split.js").replace("/*list.preview*/", crate::list_window::PREVIEW);
-    // A marker MUST expand before one that encloses it: `split-resize`, then `split-fit`, then `split-decl`.
+    // Expand inner markers before the markers that enclose them.
     for (choice, selected) in [
         // The mounted panes still hold the old requests until the push paints.
         ("field-panes", field && (asks || pane_modal)),
@@ -1478,6 +1477,8 @@ pub(crate) fn runtime_for(
         ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-fit", asks || overflows(plan)),
+        ("split-embed", embed),
+        ("split-sidebar", decl_split && sidebar::enabled(plan)),
         ("split-decl", decl_split),
         ("split-modal", has_modal),
         ("split-scopes", crate::bindings::scoped(plan)),
@@ -1486,7 +1487,6 @@ pub(crate) fn runtime_for(
             "split-inert",
             empty_inert || crate::output::covered_inert(plan),
         ),
-        ("split-embed", embed),
         ("split-control", controls),
         ("split-position", crate::route_scroll::places(plan)),
         ("split-reading", development),

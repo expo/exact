@@ -1,6 +1,9 @@
 //! What a leaf answers when it is measured, and how its sizes relate.
 use super::*;
 
+/// Whether this product lays out an element as an HTML button ([`LeafSizing::Button`]).
+pub const BUTTON_BOXES: bool = cfg!(exact_button_boxes);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LeafSizing {
     #[default]
@@ -76,6 +79,11 @@ pub trait MeasureLeaf {
     /// Unwrapped text width, height and baseline when no minimum is requested.
     fn unwrapped_text(&self) -> Result<Option<[U; 3]>, LeafFailure> {
         Ok(None)
+    }
+    /// Whether the source is a picture with a valid answer: at a given size it takes that size and
+    /// has no baseline.
+    fn is_picture(&self) -> bool {
+        false
     }
     /// Whether text on one line has the height of `unwrapped_text` at every width that line fits.
     fn is_one_line_wherever_it_fits(&self) -> bool {
@@ -219,6 +227,9 @@ pub(super) fn transfer_natural(
 
 /// Deterministic fixed metrics, optionally related by a natural content-box ratio.
 impl MeasureLeaf for LeafMetrics {
+    fn is_picture(&self) -> bool {
+        self.baseline.is_none() && self.valid([None; 2])
+    }
     fn measure(&self, known: [Option<U>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let mut answer = *self;
         if !self.valid([None; 2]) {

@@ -116,7 +116,7 @@ export function declaredSplitTests({ test, afterAll }) {
     }
   }, engines);
 
-  declaredSplitFocusTests({ regressionTest, engines, fillFilter, frames });
+  declaredSplitFocusTests({ regressionTest, engines, fillFilter, frames, resizeAndPaint });
 
   homeTest('split-default', 800, 'shows the default child without a visit', async (page, url) => {
     const row = page.getByRole('link', { name: 'All Decks' });

@@ -5,6 +5,10 @@ component App:
   state late = "2026-12-24"
   state end = "18:00"
   state count = 7
+  state total = 7
+  state alarm = "18:00"
+  state sent = ""
+  state code = "a b"
   action keepTime(value: string):
     if value != "":
       time = value
@@ -21,6 +25,12 @@ component App:
     end = value < "14:00" ? "14:00" : value
   action setCount(value: string):
     count = parseNumber(value) ?? 7
+  action setTotal(value: string):
+    total = parseNumber(value) ?? 7
+  action send:
+    sent = alarm
+  action setCode(value: string):
+    code = value.toUpperCase()
   action reset:
     end = "20:00"
   view:
@@ -31,5 +41,9 @@ component App:
       input type="date" value=late change=keepLate aria-label="Late"
       input type="time" value=end input=setEnd aria-label="End"
       input type="number" value=count.toString() input=setCount aria-label="Count"
+      input type="number" value=total.toString() change=setTotal aria-label="Total"
+      input type="time" bind=alarm submit=send aria-label="Alarm"
+      input value=code input=setCode aria-label="Code"
       button "Reset" press=reset
       text `${time} ${date} ${local} ${late} ${end} ${count}` role="status"
+      text `${total} ${alarm} ${sent} ${code}` testId="left"

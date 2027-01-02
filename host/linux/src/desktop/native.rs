@@ -343,7 +343,7 @@ fn caption(held: Option<Widget>, c: &Control, hold: impl FnOnce(&Widget)) {
     let moves = inline::moves_lines(c);
     let fits = |w: &Widget| inline::label(w).is_some() && w.is::<inline::Paragraph>() == moves;
     let held = held.filter(fits).unwrap_or_else(|| {
-        // The label fills its paragraph, which draws the underline from its own corner.
+        // The label fills its paragraph, which draws the lines from its own corner.
         let new: Widget = match moves {
             true => inline::Paragraph::caption(label(gtk4::Align::Fill)).upcast(),
             false => label(gtk4::Align::Center).upcast(),

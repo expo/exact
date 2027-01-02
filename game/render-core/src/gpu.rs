@@ -68,6 +68,23 @@ struct Base {
     capacity: (u32, u32),
 }
 
+impl Base {
+    fn write_web_globals(&self, w: &mut Writer, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        w.write(self.globals, 0, bytes);
+        // A queue write after a staged pose copy forces a separate submission.
+        // Only the adjacent pose write can trade places with this uniform.
+        if let [.., Command::WriteBuffer { buffer, .. }, _] = w.commands.as_slice() {
+            if self.pose.is_some_and(|poses| poses.contains(buffer)) {
+                let end = w.commands.len();
+                w.commands.swap(end - 2, end - 1);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct MadePipeline {
     handle: Handle<RenderPipeline>,
@@ -634,8 +651,12 @@ impl Gpu {
 
     /// Writes a pass's uniforms.
     pub fn globals(&mut self, w: &mut Writer, bytes: &[u8]) {
-        let globals = self.base.as_ref().expect("prepared").globals;
-        w.write(globals, 0, bytes);
+        let base = self.base.as_ref().expect("prepared");
+        if cfg!(target_arch = "wasm32") {
+            base.write_web_globals(w, bytes);
+        } else {
+            w.write(base.globals, 0, bytes);
+        }
     }
 
     /// The view a frame for `target` draws colour into, made when the target is
@@ -762,6 +783,42 @@ impl Gpu {
 #[cfg(test)]
 pub(crate) fn pipeline_sizes() -> (usize, usize) {
     (size_of::<MadePipeline>(), size_of::<Made>())
+}
+
+#[test]
+fn web_uniforms_precede_only_an_adjacent_pose_write() {
+    let poses = [Handle::new(1, 1), Handle::new(2, 1)];
+    let base = Base {
+        layout: Handle::new(0, 1),
+        globals: Handle::new(3, 1),
+        pose: Some(poses),
+        capacity: (1, 0),
+    };
+    let bytes = [7; GLOBALS_BYTES as usize];
+    for pose in poses {
+        let mut w = Writer::default();
+        w.write(pose, 40, &[5; 40]);
+        base.write_web_globals(&mut w, &bytes);
+        let ordered = |commands: &[Command]| {
+            matches!(commands, [
+                Command::WriteBuffer { buffer: a, bytes: u, offset: 0 },
+                Command::WriteBuffer { buffer: b, bytes: p, offset: 40 },
+            ] if *a == base.globals && *b == pose
+                && u.offset == 40 && u.length == bytes.len() as u32
+                && p.offset == 0 && p.length == 40)
+        };
+        assert!(ordered(&w.commands));
+        w.commands.swap(0, 1);
+        assert!(!ordered(&w.commands));
+    }
+
+    let mut w = Writer::default();
+    w.write(poses[0], 0, &[1; 40]);
+    w.push(Command::EndRenderPass);
+    w.write(Handle::new(1, 2), 0, &[2; 40]);
+    let before = w.commands.clone();
+    base.write_web_globals(&mut w, &bytes);
+    assert_eq!(w.commands[..before.len()], before);
 }
 
 #[test]

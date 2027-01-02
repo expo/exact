@@ -4023,6 +4023,25 @@ component Row:
 5:22 [type-persist-child] only root state can use `persist`. Move `state open = … persist` to `A` and pass it as a prop. To share edits, pair a value prop and its setter in `Row` with `bind shown = setShown` and call `Row(bind=open)`
 ```
 
+### `type-persist-key`
+
+```contract
+store Appearance:
+  state scheme = "system" persist key="scheme"
+
+component App:
+  state theme = "system" persist key="scheme"
+  store appearance = Appearance()
+  view:
+    text `${theme} ${appearance.scheme}`
+```
+
+```text
+2:27 [type-persist-key] `appearance.scheme` and `theme` would share the saved value `scheme`. Give each state a `key` of its own
+  5:3: `theme` is declared here
+  6:3: `store appearance = Appearance(…)` puts this store into `App`
+```
+
 ### `type-persist-type`
 
 ```contract
@@ -10730,6 +10749,13 @@ component A:
 `…` is … in … and in …. Rename one of the two bindings
 ```
 
+### `contract-members-interface`
+
+```text
+`…` declares …, and `…` declares …: declare it alike in both files, or rename one
+…: the file does not parse…
+```
+
 ### `contract-members-owner`
 
 ```text
@@ -10746,6 +10772,7 @@ component A:
 ### `contract-members-unlisted`
 
 ```text
+a `use` line reads this file, and the `members` line of `…` reads `…` in its place: end the `use` line with `by platform` too
 no `members "…"` line in `…` lists this file, so its members belong to no component: list it in the component's body
 no `members "…"` line in `…` lists this text, so its members belong to no component: compile the component's file by its path
 ```

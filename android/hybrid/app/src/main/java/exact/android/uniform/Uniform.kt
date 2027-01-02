@@ -294,6 +294,7 @@ internal class UniformPage {
     private var early: Thread? = null
     /** Whether Android's splash window covers this one. */
     private var splash = { false }
+    private var apply = 0L
 
     /** Whether the renderer draws the page. The host does where it cannot. */
     var draws = false
@@ -317,6 +318,8 @@ internal class UniformPage {
             val shaders = shaders(cache)
             // Android loads one library at a time, and the host draws first then, which needs the engine's.
             if (!shaders.exists()) Native.ensureLoaded()
+            // Android looks a native method up when it is called first, and not while a library loads, as the GPU's does next.
+            apply = UniformNative.apply()
             UniformNative.prepare(shaders.path)
         }
     }
@@ -329,12 +332,12 @@ internal class UniformPage {
         val shaders = shaders(cache)
         val compiles = !shaders.exists()
         val opened = UniformNative.open(shaders.path, density, dark, palette)
-        if (opened != 0L) UniformScenes.join(session, opened, UniformNative.apply())
+        if (opened != 0L) UniformScenes.join(session, opened, apply)
         coloured = palette
         view = opened
         DecoderNative.isHere = opened != 0L
         draws = opened != 0L && !compiles
-        if (opened != 0L && compiles) thread(name = "uniform compiles") {
+        if (opened != 0L) thread(name = "uniform compiles") {
             val can = UniformNative.compiled(opened)
             main.post {
                 canDraw = can

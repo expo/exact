@@ -109,7 +109,9 @@ fn styled_child<'a>(
             let source = tree.leaf_source(ch).flatten();
             return source
                 .filter(|src| {
-                    is_simple_leaf(cs, src.as_ref()) || is_image_in_flow(cs, src.as_ref())
+                    is_simple_leaf(cs, src.as_ref())
+                        || is_image_in_flow(cs, src.as_ref())
+                        || is_image_without_width(cs, src.as_ref())
                 })
                 .map(Some);
         }
@@ -186,6 +188,7 @@ fn try_answer_cold_block_inner(
         || sp.exclusions.is_some()
         || sp.clearance_floor.is_some()
         || sp.writing != Writing::default()
+        || sp.orthogonal_flow
     {
         return None;
     }

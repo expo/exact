@@ -1271,7 +1271,18 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let reusable = |r: &ResourcesRow| r.each.is_empty() && reuse_inputs(plan, r);
     let check = sources::checks_calls(plan);
     let key = if check { "pageKey" } else { "JSON.stringify" };
-    let (forget, prepare) = if plan.resources.iter().any(reusable) {
+    // Parameterless reads share a constant key. Each actual call still gets
+    // its own argument array after the gate and refresh checks.
+    let empty = !plan.resources.is_empty()
+        && plan.resource_pages.is_empty()
+        && plan
+            .resources
+            .iter()
+            .all(|r| r.each.is_empty() && r.args.is_empty());
+    let arguments = pick(empty, "const args=[];");
+    let (forget, prepare) = if empty {
+        ("", "const key='[]';".to_owned())
+    } else if plan.resources.iter().any(reusable) {
         let prepare = format!(
             "const raw=row.rawArgs?.();\
              if(raw&&row.enabled&&!forced.has(i)&&row.previousArgs?.every((v,j)=>Object.is(v,raw[j])))continue;\
@@ -1318,6 +1329,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
              if(!enabled){{if(row.enabled||row.pending||row.failed)esmChanged=true;row.enabled=false;row.pending=false;row.failed=false;row.failure=null;row.lastKey=null;{forget}row.seq={retired};continue;}}\
              {prepare}\
              if(row.enabled&&!forced.has(i)&&row.lastKey===key)continue;\
+             {arguments}\
              esmChanged=true;row.enabled=true;row.lastKey=key;\
              const seq=row.seq={id},fnName=row.appEsm;{reject}\
              if({confirmed}{guarded}{ready}){{\

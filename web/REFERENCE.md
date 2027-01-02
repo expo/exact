@@ -189,6 +189,7 @@ The app and output paths must be UTF-8. The build refuses another path by name
 | `--out <dir>` | Required | Output directory. Must be new or written by an earlier build of the same app. |
 | `--dev` | Off (release by default) | Builds a development site and writes `provenance.json`. |
 | `--json` | Off | Prints the JSON operation envelope and measures each file's exact Brotli size in `result.files`. |
+| `--jobs <n>` | Automatic, up to 8 | Limits how many threads work at once. See [how many workers a build uses](../docs/site/pages/pitfalls.md). |
 | `--closure` | Off | With `--json`, adds `result.closure`, which says where the build settled each handler, binding, property, style, resource and slot: `build`, `markup` or `script`. |
 | `--map` | Requires `--json` | Includes private TypeScript source maps in `result.app_source_maps` without changing published files. |
 | `--previous <dir>` | None | Compares against an earlier build from the same app and toolchain revision, records changed inputs, and refuses to drop a URL that `pages=` listed before unless a literal route or a `redirect` covers it (`web.url-continuity`). |
@@ -410,6 +411,43 @@ The compressed size is that of Brotli at quality 5, as a server sends it that
 compresses each reply. With `--json`, the numbers are bytes in
 `result.largest_page`. Files that the page loads are not in them.
 
+### Edits that keep the open page
+
+`exact dev web` starts the saved build in the open document. The page keeps
+its address, state, focus, selection, scroll positions, typed text and open
+dialogs. This holds for
+
+- an edit of a function in `app.ts` or in a file that it imports. The page
+  loads the new module and asks every resource again. The last answers stay on
+  screen until the new ones arrive, and a late answer of the old module is
+  dropped. A resource with `pages` shows its loaded pages until the first one
+  has answered again, and then that one.
+- an edit of the view: text, style, an attribute, an element added or removed,
+  also in a route that the page shows.
+
+A state keeps its value if its name, its component and its type stay the same.
+The state of a row also needs the same key and a loop over the same list. A
+state that you renamed or gave another type starts over. So does one whose
+value you have not changed in the page, which lets an edited initial value
+show. A mutation that is waiting for its reply finishes first, for up to five
+seconds.
+
+Tasks, CSS animations, media and frames start again, and so does what a module
+drew itself. Nothing is stored for this: a reload by hand starts the app as it
+does without an edit.
+
+The page reloads, and the terminal says why, after
+
+- a change to a grant that a module of the page uses, a source module that
+  the page did not have, a `fetch` origin in `app.json` or the use of
+  WebAssembly
+- a change to the Content Security Policy, and after any edit of a page that
+  has one in development, such as a page with stateless packages
+- a change to a script in the document's head, or a page that starts from a
+  module script
+- a failed build and its repair, and `r` in the terminal
+- any edit of a page with a canvas world, or of a page of a release build.
+
 ### Preview the release build
 
 `exact dev web --release` serves the pages of a release build and reloads them
@@ -450,7 +488,8 @@ a plural rule runs the full build. So does an edit that affects shared
 strings, generated code, styles or assets, or a table that a module imports.
 A wording change to an unused message leaves the open page alone.
 Pages that keep separate copies of list rows, text nodes or hidden views
-reload on save. So do pages that deliver field edits on leaving a route.
+take the new build as [after any other edit](#edits-that-keep-the-open-page).
+So do pages that deliver field edits on leaving a route.
 Routes that select a language with `lang=` rebuild their documents. Use
 `exact check web` to check the whole app.
 
@@ -1120,7 +1159,8 @@ component App:
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Never send `answer.refusal` or `answer.failures`. They are for the server and can quote a parameter or a reply. For `None`, use the published route, including the shell for a guard that needs browser state.
-- An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
+- An interactive document includes whole replies, even fields the page never shows. Call only sources whose replies any visitor may read. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
+- The browser fetches successful answers over 512 KiB again, and `answer.left_out` names the resources for your log. A reply that a guard or the page’s [opening scroll offset](#open-a-request-page-at-a-scroll-offset) needs stays in the document at any size within your `Limits`.
 - If a reply fails, does not decode or has another shape, the interactive document holds only its status or the kind of failure. It adds `code` and `reason` when the app reads `failure(resource)`.
 - A rendered page gives `failure(resource).message` a text for an HTTP status, such as `stock: HTTP 503 from https://shop.example`. That text has the declared origin of the source. For any other failed reply the message is empty, because its text can name addresses inside your network: show a text of your own for `code`, as in `failed(shelf) ? "Ask in the shop" : ...`. `answer.failures` has the full text for your log, such as `shelf: Connection refused (os error 111)`.
 - A non-finite argument (such as `0 / 0`) or a header value with a line break or zero byte fails only that read. The server and browser check before sending a request or calling the app. The page and `answer.failures` get the source name and the cause, with no argument or header value. For a list that asks with both `none` and `some(0 / 0)`, the browser adopts the answer for `none` and reports the other member as failed. A valid argument lets the read start again.
@@ -1130,7 +1170,32 @@ component App:
 - Serve the published files of the same build beside interactive documents. `None` also means that the app reads neither HTTP nor `app.ts`, so the published page is complete.
 - Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses account data and reads from [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web`. A document without scripts also refuses package operations, `app.ts` reads, persisted state, timers, viewport and clock reads.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
+- If a resource argument [names the server](../docs/site/pages/contract.md#let-a-person-choose-the-server), the browser fetches that resource and any others whose requests depend on its answer. `answer.left_out` lists the ones the first view needs. Even if only another page uses the argument, `render_compiled` skips request rendering for the whole app. Serve the published route when it returns `None`.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
+
+#### Open a request page at a scroll offset
+
+With `render_interactive` or `render_public`, set `scrollTop` or `scrollLeft` on
+[`scroll document`](../docs/site/pages/navigation.md#going-back) to choose where the page opens.
+Back restores the reader’s own position. Here the page opens 80 pixels down when the
+server answers `item` with the title "Seven".
+
+```text
+scroll document height="100dvh" min-height=2400 scrollTop=(item.title == "Seven" ? 80 : 0):
+  text item.title
+```
+
+Use a number, initial state or an answer the server can read. If the offset reads a
+source in `app.ts`, name it with `--public-source` and [answer it with `render_public`](#answer-appts-reads-from-the-server).
+For that offset `render_interactive` returns `None`.
+
+`exact build web --release --request-server` refuses offsets that depend on persisted
+state, `exactViewport()`, `exactTime()`, `exactPage()`, the URL fragment, a resource
+whose argument names the server, an unlisted `app.ts` source, a package operation or
+the dimensions of a picture from a source. The message names the attribute and its line.
+
+Only a page with a script can set the opening offset. When `render_compiled` encounters
+an offset, even a constant one, it returns `None`. Serve the published route.
 
 #### Deploy a request server without the app directory
 
@@ -1810,9 +1875,13 @@ dimensions becomes a CSS rule, they need no resize listener.
 
 ## Uniform renderer trial
 
-Set `"renderer": "uniform"` in `app.json` to try Uniform on an unrouted static document. Give an empty `box` a positive fixed `width` and `height` and an opaque hex `background-color`. The published page paints the box after the browser loads. Text and native input work through the HTML. If the browser cannot supply Canvas 2D, the box keeps its CSS fill.
+Set `"renderer": "uniform"` in `app.json` to try Exact's renderer on the web. The browser still handles text and input.
 
-In an app with routes, the trial can paint a plain rounded background around a native input. Give the view an opaque fill and equal circular radii. The field and its contents stay in the document. The browser keeps its own fill at fractional display scales, in print, and in forced colors.
+On a static page without routes, give at least one empty `box` inside another element a positive fixed `width` and `height` and an opaque hex `background-color`. Use no handlers or other styles on that box. Every box with a background must meet these rules. Use only boxes, rows, columns, text and text inputs in the body. The published page paints the boxes after the browser loads. If the browser cannot supply Canvas 2D, the boxes keep their CSS fills.
+
+In an app with routes, put a native text input directly inside a plain row. Use literal values for the row’s opaque `background-color` and its `border-radius`. Give all four corners the same circular radius. Leave off handlers, margins, borders and shadows. The row can set its width, height, padding, gaps, `display`, `flex-direction`, `align-items` and text color. The field and its contents stay in the document.
+
+Uniform paints the background when the display scale is a whole number and the row’s edges fall on device pixels. The radius must be a whole number from 1 to 64 device pixels. Both dimensions must allow at least one device pixel between the corners. Otherwise the browser keeps its own fill, as it does in print and in forced colors.
 
 ## Lengths and paint
 

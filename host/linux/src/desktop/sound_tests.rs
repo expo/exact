@@ -2,6 +2,7 @@
 use super::*;
 use crate::desktop::{
     close_tests::window_worker,
+    mpsc::{channel, Sender},
     origin::tests::{channels, compiled, open_window, target, wait_for, Pages},
     Action, LaunchUrl,
 };
@@ -11,7 +12,6 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU32, Ordering},
-        mpsc::{channel, Sender},
         Mutex,
     },
 };

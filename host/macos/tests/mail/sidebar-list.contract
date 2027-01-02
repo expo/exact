@@ -19,6 +19,8 @@ component App:
     main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
       column flex=1 min-height=0 position="relative":
         outlet
+      column id="help" popover="auto" width="12rem" height=90 testId="panel":
+        button "Close" popovertarget="help" popovertargetaction="hide" testId="hide"
       row role="tablist":
         button "Library" role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") testId="library"
         button "Collections" role="tab" aria-controls="panel-collections" aria-selected=(nav.tab == "collections") press=pick("collections") testId="collections"
@@ -44,8 +46,15 @@ component Library:
     duplicate = !duplicate
   action switchList:
     other = !other
-  action compose:
-    nav = push(nav, "/compose")
+  state count = 42
+  state holdShare = true
+  action cancelShare:
+    if holdShare:
+      holdShare = false
+      count = count + 1
+      preventDefault()
+  action add:
+    count = count + 1
   view:
     column navigationScroll=(other ? "other" : "decks") height="100%":
       list id="decks" scrolldragstart=start scrolldragend=finish -exact-scroll-content-inset="42px 0px 24px" testId="decks" listStyle="sidebar" flex=1 min-height=0:
@@ -61,18 +70,23 @@ component Library:
               elif i == 3:
                 Count(value=42, prominence="decreased")
               else:
-                Count(value=42)
+                Count(value=(i == 23 ? count : 42))
               image "symbol:forward-chevron" aria-hidden=true testId=`chevron-${i}`
         section:
           header:
             text "Actions"
           text gestures testId="gestures"
-          button "Compose" press=compose testId="compose"
+          link "Compose" href=path("compose") testId="compose"
+          button "Add" press=add testId="add"
+          button "Help" popovertarget="help" testId="help"
+          button "Share" commandfor="share" command="show-modal" testId="share"
           button "Scheme" aria-keyshortcuts="Meta+K" press=scheme testId="scheme"
           button "Load" press=load testId="load"
           button "Toggle" press=toggle testId="toggle"
           button "Duplicate" press=twice testId="twice"
           button "Switch" press=switchList testId="switch"
+      dialog id="share" role="alertdialog" aria-label="Share" cancel=cancelShare closedby="any":
+        button "Mail" press=add commandfor="share" command="close"
       scroll id="other" height=2:
         text "Other"
 
@@ -82,6 +96,8 @@ component NoDeck:
 
 component Deck(name: string):
   state query = ""
+  action jump:
+    nav = replace(nav, "/deck/23")
   action openCard:
     nav = push(nav, path("card", name))
   view:
@@ -90,6 +106,7 @@ component Deck(name: string):
       link "Cards" href=path("cards", name, q="owl") testId="cards"
       input type="search" bind=query aria-label="Search" testId="search"
       button "Open card" press=openCard testId="card"
+      button "Last" press=jump testId="last"
       // The worker engine is only for an app with a virtualized list.
       list virtualized=true height=96 estimated-item-height=24:
         for i in range(40) key=i:

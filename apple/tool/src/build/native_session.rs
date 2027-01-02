@@ -209,6 +209,11 @@ impl Host {
                 "Use `::view-transition-new` and `::view-transition-old` in a standalone UIKit app or remove both blocks from the embedded view.",
             ));
         }
+        if selection::list_search(plan) {
+            return Err(Failure::check(
+                "Remove searchBarPlacement from the embedded list or use a standalone UIKit app.",
+            ));
+        }
         if selection::inline_cancel(plan) {
             return Err(Failure::check(
                 "Remove `cancel` from the embedded search field or use a standalone UIKit app.",
@@ -593,6 +598,7 @@ impl Host {
                     "exact_composition",
                 ),
                 (commands.share_results, "exact_share_results"),
+                (commands.share_preview, "exact_share_preview"),
                 (commands.show_file, "exact_show_file"),
                 (commands.url_results, "exact_url_results"),
                 (commands.share_html, "exact_share_html"),

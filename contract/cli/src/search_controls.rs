@@ -76,6 +76,9 @@ fn uikit_only(root: &[Node], host: &str) -> Result<(), LowerError> {
         };
         for a in attrs {
             let why = match a.name.as_str() {
+                "searchBarPlacement" if matches!(&a.value, Expr::Str(s, _) if s == "list-header") => {
+                    continue
+                }
                 "searchBarPlacement" | "searchScopeActivation" => {
                     "places a search field and its scopes itself"
                 }

@@ -154,6 +154,19 @@ impl First {
     }
 }
 
+/// New elements have no text to compare. The next patch can adopt their
+/// text node in the same way it adopts text from the document.
+pub(crate) fn fresh_text(out: &mut String) -> Result<(), String> {
+    let text_graph = "if(row.text!==undefined){const value=String(row.text);node._text??=node.firstChild;if(node._text){if(node._text.data!==value)node._text.data=value;}else if(node.textContent!==value){node.textContent=value;node._text=node.firstChild;}}";
+    if out.contains(text_graph) {
+        out.patch(
+            text_graph,
+            "if(row.text!==undefined){const value=String(row.text);if(fresh)node.textContent=value;else{node._text??=node.firstChild;if(node._text){if(node._text.data!==value)node._text.data=value;}else if(node.textContent!==value){node.textContent=value;node._text=node.firstChild;}}}",
+        )?;
+    }
+    Ok(())
+}
+
 /// Wire single-pass settled cold activation (`coldPatch`), lazy `_door` allocation,
 /// dead-before-place keyed reconciliation, and in-place single-loop fresh specialization
 /// into `patch()`.
@@ -300,14 +313,7 @@ pub(crate) fn wire_cold_patch(
         "if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);",
         "if(fresh||node.getAttribute(name)!==String(value))node.setAttribute(name,value);",
     )?;
-    // Specialize fresh text node write when `bindings::dom` installed `node._text` fast path.
-    let text_graph = "if(row.text!==undefined){const value=String(row.text);node._text??=node.firstChild;if(node._text){if(node._text.data!==value)node._text.data=value;}else if(node.textContent!==value){node.textContent=value;node._text=node.firstChild;}}";
-    if out.contains(text_graph) {
-        out.patch(
-            text_graph,
-            "if(row.text!==undefined){const value=String(row.text);if(fresh)node.textContent=value;else{node._text??=node.firstChild;if(node._text){if(node._text.data!==value)node._text.data=value;}else if(node.textContent!==value){node.textContent=value;node._text=node.firstChild;}}}",
-        )?;
-    }
+    fresh_text(&mut out)?;
 
     // 4. Pass `coldPatch` as the `adopting` flag to admitted `controlRow(node,row,fresh)`.
     out = out.replace(
