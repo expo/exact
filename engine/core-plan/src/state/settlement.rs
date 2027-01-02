@@ -300,6 +300,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 #[cfg(exact_route_results)]
                 result,
                 did_reset: action_did_reset,
+                #[cfg(exact_reset_inputs)]
+                sibling_reset,
                 fenced,
             } = writes(&self.plan, state, turn).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
@@ -339,6 +341,41 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 &kept_owners,
                 &mut kept_intents,
             );
+            #[cfg(not(exact_list_selection))]
+            let mut locals = LocalWrites::new();
+            // Only the last assignment to the router reaches admission.
+            let mut did_reset = false;
+            if let Some(slot) = self.plan.router {
+                if let Some((_, value)) = writes.iter().rev().find(|(id, _)| *id == slot) {
+                    let (routes, link) = state
+                        .routing()
+                        .filter(|(routes, link)| link.admits(&self.plan, routes, value))
+                        .ok_or_else(|| {
+                            refuse(ActionError::RouterRefused, CoreFault::InvalidPlan)
+                        })?;
+                    #[cfg(exact_route_results)]
+                    if let Some(intent) = result {
+                        opening = intent
+                            .stage::<DATA, SELECT>(
+                                &self.plan,
+                                state,
+                                context,
+                                value,
+                                &mut locals,
+                                &mut journal,
+                            )
+                            .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
+                    }
+                    did_reset = action_did_reset
+                        && (link.operations.reset)(
+                            routes,
+                            &state.graph.slots[slot.0 as usize].value,
+                            value,
+                        );
+                }
+            }
+            #[cfg(exact_reset_inputs)]
+            let reset_inputs = did_reset || sibling_reset;
             let mutation_changes = if DATA {
                 state
                     .data
@@ -352,6 +389,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             &mut writes,
                             head,
                             mutation_reply,
+                            #[cfg(exact_reset_inputs)]
+                            reset_inputs,
                         )
                     })
                     .transpose()?
@@ -389,39 +428,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let name = self.plan.str(row.name);
                 check_value(&self.plan, row.ty, value, false)
                     .map_err(|e| refuse(ActionError::write(e, name), CoreFault::TypeMismatch))?;
-            }
-            #[cfg(not(exact_list_selection))]
-            let mut locals = LocalWrites::new();
-            // Only the last assignment to the router reaches admission.
-            let mut did_reset = false;
-            if let Some(slot) = self.plan.router {
-                if let Some((_, value)) = writes.iter().rev().find(|(id, _)| *id == slot) {
-                    let (routes, link) = state
-                        .routing()
-                        .filter(|(routes, link)| link.admits(&self.plan, routes, value))
-                        .ok_or_else(|| {
-                            refuse(ActionError::RouterRefused, CoreFault::InvalidPlan)
-                        })?;
-                    #[cfg(exact_route_results)]
-                    if let Some(intent) = result {
-                        opening = intent
-                            .stage::<DATA, SELECT>(
-                                &self.plan,
-                                state,
-                                context,
-                                value,
-                                &mut locals,
-                                &mut journal,
-                            )
-                            .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
-                    }
-                    did_reset = action_did_reset
-                        && (link.operations.reset)(
-                            routes,
-                            &state.graph.slots[slot.0 as usize].value,
-                            value,
-                        );
-                }
             }
             if const { SELECT & crate::ROOT_FONT != 0 } {
                 if let Some(font) = font.as_deref() {
@@ -573,6 +579,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             #[cfg(exact_visit_visible)]
             if let Some((slot, value)) = state.covered_by(&self.plan, &staging.candidate.changes) {
                 staging.stage(turn, slot.0 as usize, value)?;
+            }
+            #[cfg(exact_reset_inputs)]
+            if DATA && reset_inputs {
+                staging.reset_drafts(turn, &mut locals)?;
             }
             let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
             if edited_visit {
@@ -838,6 +848,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
                 if writes.reset {
                     if DATA && !did_reset {
+                        #[cfg(exact_reset_inputs)]
+                        staging.reset_drafts(turn, &mut locals)?;
                         staging.reset::<SELECT>(turn, &mut demands, false, false)?;
                         staging.restart(turn, &demands)?;
                     }

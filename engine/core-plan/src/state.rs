@@ -986,6 +986,8 @@ struct ActionIntents {
     around: Vec<reveals::Around>,
     head: Option<usize>,
     did_reset: bool,
+    #[cfg(exact_reset_inputs)]
+    sibling_reset: bool,
     fenced: bool,
 }
 fn install<const DATA: bool, const SELECT: u32>(

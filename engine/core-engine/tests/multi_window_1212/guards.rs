@@ -180,7 +180,10 @@ component App:
         let [first] = engine.take_calls().try_into().ok().expect("first send");
         let reply = Reply::Called(Ok(Value::Number(1.).to_bytes()));
         assert_eq!(engine.deliver(&first.capability, reply), Verdict::Accepted);
-        assert_eq!(engine.take_calls().len(), 1, "next queue head");
+        assert!(
+            engine.take_calls().is_empty(),
+            "the sign-out ended the queue"
+        );
         assert_eq!(engine.url(), "/login");
         let h = take_and_ack(&mut engine).header;
         assert_eq!(engine.navigation_epoch(), 1);

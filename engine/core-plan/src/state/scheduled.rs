@@ -39,6 +39,59 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 }
 
+#[cfg(all(exact_reset_inputs, not(exact_core_no_std)))]
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    /// An unguarded sibling keeps its route. End its automatic requests
+    /// before a turn can ask with the new settings and the old draft.
+    pub fn end_inputs(&mut self) -> Option<Result<Vec<SlotsId>, ActionError>> {
+        if !DATA || !self.plan.has_waiting_sends() && self.plan.request_drafts().is_empty() {
+            return None;
+        }
+        Some(self.settle_intents(ActionIntents {
+            sibling_reset: true,
+            ..Default::default()
+        }))
+    }
+}
+
+#[cfg(exact_reset_inputs)]
+impl data::Staging<'_> {
+    pub(super) fn reset_drafts(
+        &mut self,
+        turn: &mut Turn<'_>,
+        locals: &mut LocalWrites<Value>,
+    ) -> Result<(), CoreFault> {
+        for id in self.plan.request_drafts() {
+            let row = self.plan.slot(id);
+            let steps = self
+                .state
+                .bodies
+                .resolve(self.plan, row.init)
+                .map_err(|_| CoreFault::InvalidPlan)?;
+            let run = self.state.run.ok_or(CoreFault::InvalidPlan)?;
+            let initial = |context| {
+                let mut scope = Image::<true>::new(self.state, &self.candidate.changes);
+                scope.context = context;
+                let value =
+                    run(&steps, self.plan, &mut scope).map_err(|_| CoreFault::InvalidPlan)?;
+                if !value.conforms(self.plan, row.ty) {
+                    return Err(CoreFault::TypeMismatch);
+                }
+                Ok(value)
+            };
+            if row.owner.is_some() {
+                for owner in self.state.region.iter().flat_map(|r| r.live.owners(id.0)) {
+                    let value = initial(owner.clone())?;
+                    owner.stage(locals, id.0, value, exact_core_eval::equivalent)?;
+                }
+            } else {
+                self.stage(turn, id.0 as usize, initial(Context::default())?)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(exact_fenced_sends)]
 pub(super) fn fenced_answers<'a>(
     plan: &'a Plan,

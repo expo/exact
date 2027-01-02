@@ -1,0 +1,86 @@
+//! Field values that can reach a request without a new edit (LLP 1212.000 D4).
+use crate::{bytecode, Code, EventKind, MutationMode, Opcode, Plan, SlotsId};
+use alloc::collections::BTreeSet;
+
+impl Plan {
+    /// Fields read automatically, including the state to which a task
+    /// copies a field after a pause.
+    pub fn request_drafts(&self) -> BTreeSet<SlotsId> {
+        let mut drafts = BTreeSet::new();
+        if self.router.is_none() || self.resources.is_empty() && self.mutations.is_empty() {
+            return drafts;
+        }
+        let writes = |action| {
+            self.action(action)
+                .writes
+                .iter()
+                .map(|w| self.write(w).slot)
+        };
+        for handler in &self.handlers {
+            if matches!(handler.event, EventKind::Input | EventKind::Change) {
+                drafts.extend(writes(handler.action));
+            }
+        }
+        if drafts.is_empty() {
+            return drafts;
+        }
+        let mut automatic = BTreeSet::new();
+        let reads = |code: Code, slots: &mut BTreeSet<SlotsId>| {
+            for op in bytecode::input_instructions(self, &self.code_at(code)).flatten() {
+                if op.op == Opcode::LoadSlot {
+                    slots.insert(SlotsId(op.args[0] as u32));
+                }
+            }
+        };
+        for resource in &self.resources {
+            for arg in resource
+                .args
+                .iter()
+                .chain(resource.gate.iter())
+                .chain(resource.each.iter())
+            {
+                reads(self.arg(arg).expr, &mut automatic);
+            }
+        }
+        let mut copies = alloc::vec::Vec::new();
+        for timer in &self.timers {
+            let mut inputs = BTreeSet::new();
+            reads(self.action(timer.action).body, &mut inputs);
+            automatic.extend(&inputs);
+            reads(timer.gate, &mut automatic);
+            reads(timer.key, &mut automatic);
+            if !inputs.is_empty() {
+                copies.push((inputs, timer.action));
+            }
+        }
+        loop {
+            let before = drafts.len();
+            for (inputs, action) in &copies {
+                if !inputs.is_disjoint(&drafts) {
+                    drafts.extend(writes(*action));
+                }
+            }
+            if before == drafts.len() {
+                break;
+            }
+        }
+        drafts.retain(|&id| automatic.contains(&id) && Some(id) != self.router);
+        drafts
+    }
+
+    /// An ordinary queue can hold a request that has no ticket yet.
+    pub fn has_waiting_sends(&self) -> bool {
+        self.router.is_some()
+            && self.mutations.iter().enumerate().any(|(_i, row)| {
+                #[cfg(exact_kept_mutations)]
+                if self
+                    .kept_mutations
+                    .iter()
+                    .any(|k| k.mutation.0 as usize == _i)
+                {
+                    return false;
+                }
+                row.mode == MutationMode::Queue
+            })
+    }
+}

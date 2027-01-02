@@ -741,6 +741,9 @@ component App:
             guard && send
         );
         assert_eq!(links.contains(marker), guard && send);
+        let inputs = exact_plan::code_links::RESET_INPUTS;
+        assert_eq!(exact_core_link::archive_code(&plan).links(inputs), send);
+        assert_eq!(links.contains(inputs), send);
         exact_core_link::enable_plan_updates(&mut links);
         assert_eq!(links.matches(marker).count(), 1);
     }

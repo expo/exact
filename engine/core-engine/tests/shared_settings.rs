@@ -791,3 +791,100 @@ component App:
         assert!(window.engine.take_work().is_empty());
     }
 }
+
+fn switch_with_draft(sibling: bool, guarded: bool, submitted: bool) {
+    let mut source = include_str!("shared_settings/drafts.contract").to_owned();
+    if guarded {
+        source = source.replace(r#"state draft = """#, r#"state draft = "" persist"#);
+        source = source.replace(
+            "  login",
+            "    when token != \"\" else redirect login\n  login",
+        );
+    }
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let store = Arc::new(Store::default());
+    let mut window = Window::open(&app, &store, 1);
+    window.engine.set_plain_clock();
+    let edit = |window: &mut Window, text: &str| {
+        let node = window.node("draft");
+        window.engine.post(Event::Text {
+            node,
+            text: text.into(),
+        });
+        assert_eq!(window.engine.run(), Verdict::Accepted);
+    };
+    let advance = |window: &mut Window, ms| {
+        window.engine.post(Event::Clock { by_ms: Some(ms) });
+        while window.engine.run() == Verdict::Accepted {}
+    };
+    answer(&mut window, r#""ready""#);
+    edit(&mut window, "private");
+    if submitted {
+        advance(&mut window, 100.);
+        let search = window.engine.take_work();
+        assert_eq!(search.len(), 1);
+        assert!(search[0].url.ends_with("/private"));
+    }
+    window.press("enqueue");
+    window.press("enqueue");
+    let held = window.engine.take_work();
+    assert_eq!(held.len(), 1);
+    assert!(held[0].url.ends_with("/save"));
+    if sibling {
+        Window::open(&app, &store, 2).press("switch");
+        window.wake();
+    } else {
+        window.press("switch");
+    }
+    assert_eq!(window.text("token"), "new");
+    window.engine.deliver(
+        &held[0].capability,
+        Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: br#""saved""#.to_vec(),
+        },
+    );
+    advance(&mut window, 200.);
+    let requests = window.engine.take_work();
+    let sent: Vec<_> = requests
+        .iter()
+        .map(|r| {
+            (
+                r.url.as_str(),
+                r.headers[0].1.as_str(),
+                String::from_utf8_lossy(&r.body),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [(
+            "https://draft.example/search/inbox",
+            "Bearer new",
+            "".into()
+        )]
+    );
+    assert_eq!(window.text("status"), "idle");
+    edit(&mut window, "fresh");
+    advance(&mut window, 200.);
+    let fresh = window.engine.take_work();
+    assert_eq!(fresh.len(), 2);
+    assert!(fresh.iter().all(|r| r.headers[0].1 == "Bearer new"));
+    assert!(fresh.iter().any(|r| r.url.ends_with("/fresh")));
+    assert!(fresh
+        .iter()
+        .any(|r| String::from_utf8_lossy(&r.body).contains("fresh")));
+}
+
+#[test]
+fn drafts_end_on_a_local_reset() {
+    switch_with_draft(false, false, false);
+    switch_with_draft(false, true, true);
+}
+
+#[test]
+fn drafts_end_on_a_sibling_reset() {
+    switch_with_draft(true, false, true);
+    switch_with_draft(true, true, false);
+}

@@ -31,7 +31,38 @@ pub(crate) fn fences_sends(plan: &Plan) -> bool {
 pub(crate) fn resets_rows(plan: &Plan) -> Checked<bool> {
     let fenced = |&id: &u32| plan.str(plan.resources[id as usize].source) != "exactAccount";
     let restores = plan.facts.blur_redirects() && guard_sources(plan).iter().any(fenced);
-    Ok(plan.router.is_some() && may_reset(plan) && (restores || !first_values(plan)?.is_empty()))
+    Ok(plan.router.is_some()
+        && may_reset(plan)
+        && (restores
+            || !first_values(plan)?.is_empty()
+            || plan.has_waiting_sends()
+            || !plan.request_drafts().is_empty()))
+}
+
+/// The writes run before gates and timer keys are read. The enclosing
+/// transaction can still restore both the fields and the queue on refusal.
+fn end_inputs(plan: &Plan) -> Checked<String> {
+    let mut code = String::new();
+    let drafts = plan.request_drafts();
+    let mut owned = Vec::new();
+    for (i, &id) in crate::resource::slots(plan).iter().enumerate() {
+        if drafts.contains(&exact_plan::SlotsId(id)) {
+            let slot = &plan.slots[id as usize];
+            if slot.owner.is_some() {
+                owned.push(i);
+                continue;
+            }
+            let initial = request_expr(plan, slot.init)?;
+            code += &format!("s{i}={initial};");
+        }
+    }
+    if !owned.is_empty() {
+        code += &include_str!("reset-locals.js").replace("/*slots*/", &format!("{owned:?}"));
+    }
+    if plan.has_waiting_sends() {
+        code += "for(const m of mutations)if(m.waiting?.length){m.waiting=[];m.next=Infinity;m.stalled=null;}";
+    }
+    Ok(code)
 }
 
 /// Whether a `reset` ends answers or the client of `app.ts`, so the page tells one apart from
@@ -89,7 +120,12 @@ pub(super) fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
     let first = first_values(plan)?;
     let hears = plan.facts.route_options.fresh.is_some();
     if resets_rows(plan)? || hears && !first.is_empty() {
-        let source = include_str!("drop-rows.js").replace("/*first*/", &first);
+        let mut source = if first.is_empty() {
+            "function $dropRows(){}\n".into()
+        } else {
+            include_str!("drop-rows.js").replace("/*first*/", &first)
+        };
+        source.after("function $dropRows(){", &end_inputs(plan)?)?;
         let source = source.replace("/*gates*/", gate_call(&runtime));
         let source = select_template(&source, "drops", drops_answers(plan));
         let refreshes = crate::routes::requests::refreshable(plan);

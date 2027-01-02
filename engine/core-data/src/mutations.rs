@@ -680,6 +680,20 @@ impl<
         handlers
     }
 
+    pub(super) fn assigned_mutations(&self, writes: &[(SlotsId, Value)]) -> Vec<usize> {
+        let mut assigned = Vec::new();
+        if !self.mutation_by_slot.is_empty() {
+            assigned.extend(
+                writes
+                    .iter()
+                    .filter_map(|(id, _)| self.mutation_by_slot.get(id).copied()),
+            );
+            assigned.small_sort();
+            assigned.dedup();
+        }
+        assigned
+    }
+
     pub fn mutations(
         &self,
         plan: &Plan,
@@ -688,12 +702,32 @@ impl<
         writes: &mut Vec<(SlotsId, Value)>,
         head: Option<usize>,
         landed: Option<(Capability, Answer)>,
+        _reset: bool,
     ) -> Result<MutationChanges<F>, CoreFault> {
         let mut rows = BTreeMap::new();
         let mut result = MutationChanges {
             sent: self.sent,
             ..MutationChanges::default()
         };
+        // Entries with a ticket keep their original request. Retire waiting
+        // entries in the same proposal as the reset, before adding new sends.
+        #[cfg(exact_reset_inputs)]
+        if _reset {
+            for (index, row) in self.mutations.iter().enumerate() {
+                if row.waiting.is_empty() {
+                    continue;
+                }
+                let staged = self.staged(&mut rows, index);
+                let count = staged.waiting.len();
+                #[cfg(exact_send_keys)]
+                while let Some(entry) = staged.waiting.pop_front() {
+                    staged.take_key(entry.id.seq);
+                }
+                #[cfg(not(exact_send_keys))]
+                staged.waiting.clear();
+                result.adjust_refreshes(self, plan, index, -(count as isize), Some(false))?;
+            }
+        }
         for &(target, seq, ref cause) in &self.pending_failures {
             let Target::Mutation { index, .. } = target else {
                 continue;

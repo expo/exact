@@ -1177,3 +1177,52 @@ component App:
     expect(await stored()).toContain('next');
   }, [], {}, engine);
 }
+
+const drafts = await Bun.file(new URL('../../engine/core-engine/tests/shared_settings/drafts.contract', import.meta.url)).text();
+for (const guarded of [false, true]) {
+  const source = guarded ? drafts
+    .replace('state draft = ""', 'state draft = "" persist')
+    .replace('  login', '    when token != "" else redirect login\n  login') : drafts;
+  for (const sibling of [false, true]) {
+    const where = sibling ? 'another tab' : 'this tab';
+    published(`drafts end on reset in ${where} ${guarded ? 'with' : 'without'} guards`,
+      `drafts-${guarded}-${sibling}`, source, '/', async page => {
+        const other = sibling ? await page.context().newPage() : page;
+        if (sibling) await other.goto(page.url());
+        await page.clock.install({time: new Date('2026-01-01T00:00:00Z')});
+        await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'));
+        await page.addInitScript(() => {
+          const fetch = window.fetch;
+          window.sent = [];
+          window.fetch = async (url, options) => {
+            if (!url.startsWith('https://draft.example/')) return fetch(url, options);
+            const path = new URL(url).pathname;
+            sent.push([path, new Headers(options.headers).get('Authorization'), options.body || '']);
+            if (path === '/save' && !window.finish) await new Promise(done => window.finish = done);
+            return Response.json('ok');
+          };
+        });
+        await page.reload();
+        const field = page.getByLabel('Draft');
+        await field.fill('private');
+        if (guarded) await page.clock.runFor(100);
+        await press(page, 'Enqueue');
+        await press(page, 'Enqueue');
+        const requests = () => page.evaluate(() => sent.splice(0));
+        expect((await requests()).map(row => row[0])).toEqual(
+          guarded ? ['/search/inbox', '/search/private', '/save'] : ['/search/inbox', '/save']);
+        await press(other, 'Switch');
+        await page.getByText('new', {exact: true}).waitFor();
+        await page.evaluate(() => finish());
+        await page.clock.runFor(201);
+        await page.getByText('idle', {exact: true}).waitFor();
+        expect(await requests()).toEqual([['/search/inbox', 'Bearer new', '']]);
+        await field.fill('fresh');
+        await page.clock.runFor(201);
+        expect(await requests()).toEqual([
+          ['/search/fresh', 'Bearer new', ''],
+          ['/save', 'Bearer new', '{"text":"fresh"}'],
+        ]);
+      });
+  }
+}

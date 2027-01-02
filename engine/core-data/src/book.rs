@@ -1336,22 +1336,16 @@ book! {
         writes: &mut Vec<(SlotsId, Value)>,
         head: Option<usize>,
         landed: Option<(Capability, Answer)>,
+        #[cfg(exact_reset_inputs)] reset: bool,
     ) -> Result<Option<MutationEffects>, CoreFault> {
         if !SENDS {
             return Ok(None);
         }
         let mut sends = sends;
-        let mut assigned = Vec::new();
-        if !self.mutation_by_slot.is_empty() {
-            assigned.extend(
-                writes
-                    .iter()
-                    .filter_map(|(id, _)| self.mutation_by_slot.get(id).copied()),
-            );
-            assigned.small_sort();
-            assigned.dedup();
-        }
-        if assigned.is_empty()
+        let mut assigned = self.assigned_mutations(writes);
+        #[cfg(not(exact_reset_inputs))]
+        let reset = false;
+        if !reset && assigned.is_empty()
             && head.is_none()
             && sends.is_empty()
             && landed.is_none()
@@ -1379,7 +1373,7 @@ book! {
                 observing.push((*index, address));
             }
         }
-        let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
+        let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed, reset)?;
         #[cfg(exact_send_keys)]
         let keys = changes.keys(plan, |i| self.declaration(i));
         let effects = MutationEffects::from_changes::<OWNERS, F>(changes);
