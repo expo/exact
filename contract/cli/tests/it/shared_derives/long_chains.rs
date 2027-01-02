@@ -1,0 +1,231 @@
+//! Chains of derives in a component that are longer than a value can nest.
+use super::*;
+
+/// `links` derives `d0` and on, each of which reads the one before it as `link` writes it.
+fn chain(links: usize, first: &str, reverse: bool, link: impl Fn(&str) -> String) -> String {
+    let mut lines: Vec<String> = (0..links)
+        .map(|i| match i {
+            0 => format!("  derive d0 = {first}\n"),
+            _ => format!("  derive d{i} = {}\n", link(&format!("d{}", i - 1))),
+        })
+        .collect();
+    if reverse {
+        lines.reverse();
+    }
+    lines.concat()
+}
+
+/// `uses` calls of a child that holds `chain` and shows `shown`.
+fn app(chain: &str, uses: usize, shown: &str, members: &str) -> String {
+    let calls: String = (0..uses)
+        .map(|i| format!("      Child(n=m * 10 + {i}, id=\"c{i}\")\n"))
+        .collect();
+    format!(
+        "component App:\n  state m: number = 1\n  state on: bool = false\n  action more:\n    m = m + 1\n  view:\n    column:\n      button \"More\" press=more testId=\"more\"\n{calls}\ncomponent Child(n: number, id: string):\n{chain}{members}  view:\n    column:\n{shown}"
+    )
+}
+
+/// The compiler's main thread has room for these depths; a test thread has 2 MiB.
+fn on_small_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(f)
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn boot(plan: exact_plan::Plan) -> Runner<Empty> {
+    Runner::boot(
+        plan,
+        Empty,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap()
+}
+
+fn press(runner: &mut Runner<Empty>, id: &str) {
+    let key = runner.kernel().find_by_test_id(id)[0];
+    let view = runner.kernel().node_by_key(key).unwrap().id;
+    runner.dispatch(view, Event::Press).unwrap();
+}
+
+fn text(runner: &Runner<Empty>, id: &str) -> String {
+    let key = runner.kernel().find_by_test_id(id)[0];
+    let node = runner.kernel().node_by_key(key).unwrap();
+    node.props.str(PropId::Text).unwrap().to_owned()
+}
+
+fn trapped(runner: &Runner<Empty>) -> bool {
+    runner.journal().any(|line| line.contains("trapped"))
+}
+
+/// Each form of a chain, with the value at its end for a prop of `n` and a number of links.
+type Form = (
+    &'static str,
+    fn(&str) -> String,
+    &'static str,
+    fn(usize, usize) -> usize,
+);
+const FORMS: [Form; 4] = [
+    ("n + 1", |d| format!("{d} + 1"), "", |n, links| n + links),
+    (
+        "n + 1",
+        |d| format!("{d} + {d} - {d} + 1"),
+        "",
+        |n, links| n + links,
+    ),
+    (
+        "n + 1",
+        |d| format!("n > 0 ? {d} + 1 : 0"),
+        "",
+        |n, links| n + links,
+    ),
+    (
+        "n > 0 ? some(n) : none",
+        |d| format!("{d} == none ? none : some(({d} ?? 0) + 1)"),
+        " ?? 0",
+        |n, links| n + links - 1,
+    ),
+];
+
+#[test]
+fn a_long_chain_in_a_component_shows_the_value_of_each_instance() {
+    for links in [30, 200, 1_000] {
+        for (form, (first, link, end, value)) in FORMS.into_iter().enumerate() {
+            for reverse in [false, true] {
+                on_small_stack(move || {
+                    let last = format!("d{}{end}", links - 1);
+                    let shown = format!(
+                        "      text `${{{last}}}` testId=id\n      box width=({last}) height=4\n"
+                    );
+                    let plan =
+                        contract::compile(&app(&chain(links, first, reverse, link), 2, &shown, ""))
+                            .unwrap_or_else(|e| panic!("form {form}, {links} links: {e}"));
+                    let mut runner = boot(plan);
+                    for m in 1..=2 {
+                        for i in 0..2 {
+                            let shown = text(&runner, &format!("c{i}"));
+                            let expected = value(m * 10 + i, links).to_string();
+                            assert_eq!(shown, expected, "form {form}, {links} links");
+                        }
+                        press(&mut runner, "more");
+                    }
+                    assert!(!trapped(&runner), "form {form}, {links} links");
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_chain_adds_the_same_rows_for_each_instance() {
+    on_small_stack(|| {
+        let plan = |links, uses| {
+            let shown = format!(
+                "      text `${{d{0}}}`\n      text `${{d{0}}}!`\n",
+                links - 1
+            );
+            let chain = chain(links, "n + 1", false, |d| format!("{d} + 1"));
+            contract::compile_inline(&app(&chain, uses, &shown, "")).unwrap()
+        };
+        for links in [200, 1_000] {
+            let plans: Vec<_> = [2, 4, 6].map(|uses| plan(links, uses)).into();
+            let grown = |size: fn(&exact_plan::Plan) -> usize| {
+                let sizes: Vec<_> = plans.iter().map(size).collect();
+                assert_eq!(
+                    sizes[2] - sizes[1],
+                    sizes[1] - sizes[0],
+                    "{links}: {sizes:?}"
+                );
+                (sizes[1] - sizes[0]) / 2
+            };
+            let rows = grown(|plan| plan.derives.len());
+            assert!(rows <= links / 50 + 2, "{links} links take {rows} rows");
+            // Each link adds a number and a sum, once for an instance.
+            let code = grown(|plan| plan.code.len());
+            assert!(code <= links * 16, "{links} links take {code} bytes");
+        }
+    });
+}
+
+#[test]
+fn a_long_chain_that_fails_runs_only_where_it_is_shown() {
+    on_small_stack(|| {
+        // `range` refuses a negative count.
+        let chain = chain(200, "range(0 - n).length", false, |d| format!("{d} + 1"));
+        let guarded = "      text (on ? `${d199}` : \"off\") testId=id\n      button \"On\" press=show testId=`${id}on`\n";
+        let members = "  state on: bool = false\n  action show:\n    on = true\n";
+        let plan = contract::compile(&app(&chain, 2, guarded, members)).unwrap();
+        contract::check(&plan).unwrap();
+        let mut runner = boot(plan);
+        assert_eq!(text(&runner, "c0"), "off");
+        press(&mut runner, "more");
+        assert!(!trapped(&runner));
+        let key = runner.kernel().find_by_test_id("c0on")[0];
+        let view = runner.kernel().node_by_key(key).unwrap().id;
+        let shown = runner.dispatch(view, Event::Press);
+        assert!(shown.is_err() || trapped(&runner));
+    });
+}
+
+#[test]
+fn states_and_actions_read_the_end_of_a_long_chain() {
+    on_small_stack(|| {
+        let chain = chain(200, "n + 1", false, |d| format!("{d} + 1"));
+        let members = "  state kept: number = 0\n  action keep:\n    kept = kept == 0 ? d199 : 0\n";
+        let shown = "      text `${kept}` testId=id\n      button \"Keep\" press=keep testId=`${id}keep`\n      Held(value=d199, id=`${id}held`)\n";
+        let held = "\ncomponent Held(value: number, id: string):\n  state first: number = value\n  action again:\n    first = value\n  view:\n    column:\n      button \"Again\" press=again testId=`${id}again`\n      text `${first}` testId=id\n";
+        let mut runner = boot(contract::compile(&(app(&chain, 2, shown, members) + held)).unwrap());
+        assert_eq!(text(&runner, "c1held"), "211");
+        press(&mut runner, "more");
+        assert_eq!(text(&runner, "c1held"), "211");
+        press(&mut runner, "c1keep");
+        press(&mut runner, "c1heldagain");
+        assert_eq!(text(&runner, "c1"), "221");
+        assert_eq!(text(&runner, "c1held"), "221");
+        assert_eq!(text(&runner, "c0"), "0");
+        assert!(!trapped(&runner));
+    });
+}
+
+#[test]
+fn an_action_that_could_run_a_link_it_skips_is_refused() {
+    on_small_stack(|| {
+        let chain = chain(200, "n + 1", false, |d| format!("n > 0 ? {d} + 1 : 0"));
+        let members = "  state kept: number = 0\n  action keep:\n    kept = d199\n";
+        let shown = "      button `${kept}` press=keep\n";
+        let refusal = contract::compile(&app(&chain, 2, shown, members)).unwrap_err();
+        assert_eq!(refusal.id, "syntax-derive-depth");
+        assert!(refusal.message.contains("read it in the view"), "{refusal}");
+        contract::compile(&app(&chain, 2, "      text `${d199}`\n", "")).unwrap();
+    });
+}
+
+#[test]
+fn chains_through_nested_components_stop_at_the_calls_that_can_nest() {
+    let nested = |links: usize, components: usize| {
+        let chain = chain(links, "n + 1", false, |d| format!("{d} + 1"));
+        let mut source = app(
+            &chain,
+            2,
+            &format!("      C1(n=d{}, id=id)\n", links - 1),
+            "",
+        );
+        for c in 1..=components {
+            let shown = match c == components {
+                true => format!("    text `${{d{}}}` testId=id\n", links - 1),
+                false => format!("    C{}(n=d{}, id=id)\n", c + 1, links - 1),
+            };
+            source += &format!("\ncomponent C{c}(n: number, id: string):\n{chain}  view:\n{shown}");
+        }
+        on_small_stack(move || contract::compile(&source))
+    };
+    let runner = boot(nested(200, 4).unwrap());
+    assert_eq!(text(&runner, "c1"), (11 + 200 * 5).to_string());
+    assert!(!trapped(&runner));
+    let refusal = nested(1_000, 8).unwrap_err();
+    assert_eq!(refusal.id, "syntax-derive-depth", "{refusal}");
+}

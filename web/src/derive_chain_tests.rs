@@ -214,7 +214,7 @@ fn conditions(routed: bool, links: usize) -> String {
 
 /// A page shares a component whose chain is this short. It writes the others out at each call.
 const SHARED: usize = 14;
-const COMPONENT_CHAINS: [usize; 3] = [SHARED, 30, 90];
+const COMPONENT_CHAINS: [usize; 5] = [SHARED, 30, 90, 200, 1_000];
 
 /// A page that calls one component twice. Its styles, text, branch, rows and action read the last
 /// of `links` derives, which is 0 while `cur` is "home" and grows with `base` while it is "shop".
@@ -412,8 +412,8 @@ fn a_shared_component_holds_each_derive_of_a_long_chain_once() {
     assert!(short > 2 * publish(false, false, 9), "{short}");
     for development in [false, true] {
         let sizes = COMPONENT_CHAINS.map(|links| publish(false, development, links));
-        let [first, _, last] = sizes;
-        let links = COMPONENT_CHAINS[2] - COMPONENT_CHAINS[0];
+        let [first, .., last] = sizes;
+        let links = COMPONENT_CHAINS[4] - COMPONENT_CHAINS[0];
         assert!(last < first + 300 * links, "{development}: {sizes:?}");
         assert!(first < 60_000, "{development}: {sizes:?}");
     }

@@ -764,6 +764,12 @@ impl Lowerer<'_> {
             // Still compile once to preserve any lowering-time expression validation,
             // without adding a dead derive row to the plan (`P9`).
             let _ = self.typed_code(value, scope, locals)?;
+        } else if let Some((inner, around)) =
+            self.enter_link(name, value, span, arm, scope, locals)?
+        {
+            self.nodes_ordered(body, parent, arm, next_order, &inner, locals, parent_tag);
+            self.leave_link(around);
+            return Ok(());
         } else {
             let (code, ty) = self.sharing_general(|l| l.typed_code(value, scope, locals))?;
             let (d_idx, _) =
