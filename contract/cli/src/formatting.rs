@@ -38,18 +38,19 @@ fn format_in(
     let Err(error) = &standalone else {
         return standalone;
     };
-    if error.id != "syntax-unknown-style" {
-        return standalone;
-    }
     let Ok(raw) = parse_source_partial_raw(src, 0) else {
         return standalone;
     };
-    if raw.uses.is_empty() && raw.components.iter().all(|c| c.members.lines.is_empty()) {
+    let members = raw.members.is_some();
+    if !members
+        && (error.id != "syntax-unknown-style"
+            || raw.uses.is_empty() && raw.components.iter().all(|c| c.members.lines.is_empty()))
+    {
         return standalone;
     }
     let root = app_root(path).map_err(first)?;
     format_scoped(src, canonical, |text| {
-        let (file, _) = sources::load_in(cx, path, text, &root).map_err(first)?;
+        let (file, _) = load_edit(cx, path, text, &root, members).map_err(first)?;
         if !canonical {
             check(&file)?;
         }
@@ -59,4 +60,28 @@ fn format_in(
 
 fn first(mut errors: Vec<CompileError>) -> CompileError {
     errors.remove(0)
+}
+
+/// Load a members file in its owner's scope. The file's source id identifies
+/// the edits that belong to it when a migration also checks other files.
+pub(crate) fn load_edit(
+    cx: &mut CompileCx<'_>,
+    path: &Path,
+    text: &str,
+    root: &Path,
+    members: bool,
+) -> Result<(File, u32), Vec<CompileError>> {
+    if !members {
+        return sources::load_in(cx, path, text, root).map(|(file, _)| (file, 0));
+    }
+    let key = crate::cx::contract_key(path);
+    let app = root.join("app.contract");
+    let entry = sources::read_entry_source(cx, root, &app)?;
+    cx.contract_overlays.insert(key.clone(), text.into());
+    let (file, sources) = sources::load_in(cx, &app, &entry.text, root)?;
+    if let Some(id) = sources.paths().iter().position(|p| p == &key) {
+        return Ok((file, id as u32));
+    }
+    // A different entry in the directory cannot validate this file.
+    sources::load_in(cx, path, text, root).map(|(file, _)| (file, 0))
 }

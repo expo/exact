@@ -287,19 +287,6 @@ pub(crate) fn read_all_in(
 }
 
 impl Loader<'_, '_> {
-    fn observe_paths(&mut self) {
-        if let Some(paths) = &mut self.cx.observed_paths {
-            paths.extend_from_slice(&self.sources.paths);
-            paths.extend_from_slice(&self.sources.consulted);
-        }
-    }
-
-    fn load_inputs(&mut self) -> Result<(), Vec<CompileError>> {
-        self.load_implicit_packages()?;
-        self.load_api_bases()?;
-        self.load_static_data()
-    }
-
     fn selected_entry(&self, file: &File) -> Option<File> {
         // A session without a host or a target answers `exactPage().platform` as the web.
         let hostless = self.cx.hostless.then_some("web");
@@ -314,6 +301,7 @@ impl Loader<'_, '_> {
         &mut self,
         path: &Path,
         authored: Result<(), Vec<CompileError>>,
+        written: Option<&mut Option<Box<File>>>,
     ) -> Result<File, Vec<CompileError>> {
         let resolve = |sources: &Sources, all: Vec<CompileError>| {
             all.into_iter()
@@ -408,9 +396,17 @@ impl Loader<'_, '_> {
         let library = library::read(&self.sources, self.app_root);
         match self.scope(crate::dials::runtime(design.as_ref().map(|d| &*d.text))) {
             Ok((mut file, mut scopes)) => {
+                file.library = library.components;
+                file.library_packages = library.packages;
+                file.design = design;
+                file.package_designs = package_designs;
+                let mut sample = None;
+                if let Some(out) = written.or(self.cx.preview.as_ref().map(|_| &mut sample)) {
+                    *out = crate::previews::store_source(&file, self.vars.as_ref());
+                }
+                self.sources.store_lines = Arc::new(crate::store_lines::StoreLines::of(&file));
                 contract_syntax::stores::lift(&mut file)
                     .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
-                self.sources.store_lines = Arc::new(crate::store_lines::StoreLines::of(&file));
                 if let Some(tokens) = &self.vars {
                     let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
                     if !inputs.refused.is_empty() {
@@ -419,10 +415,6 @@ impl Loader<'_, '_> {
                     }
                     self.sources.var_fallbacks.extend(inputs.fallbacks);
                 }
-                file.library = library.components;
-                file.library_packages = library.packages;
-                file.design = design;
-                file.package_designs = package_designs;
                 let manifest = self.sources.manifest.as_ref();
                 let preview = if let Some(name) = &self.cx.preview {
                     let app = manifest.expect("preview admission holds the manifest");
@@ -459,12 +451,17 @@ impl Loader<'_, '_> {
                     };
                 let mut launch = None;
                 if let Some((name, strings)) = preview {
-                    let (sample, options) =
-                        crate::previews::select(&file, name, strings, target, |base| {
+                    let (sample, options) = crate::previews::select(
+                        sample.as_deref().unwrap_or(&file),
+                        name,
+                        strings,
+                        target,
+                        |base| {
                             let normalized = contract_syntax::normalize_merged(base);
                             finish(base, normalized)
-                        })
-                        .map_err(|errors| resolve(&self.sources, errors))?;
+                        },
+                    )
+                    .map_err(|errors| resolve(&self.sources, errors))?;
                     file = sample;
                     launch = Some(options);
                 }

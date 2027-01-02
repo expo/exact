@@ -744,3 +744,35 @@ component Entry:
     .unwrap();
     assert_eq!(split.encode(), flat.encode());
 }
+
+#[test]
+fn formatting_and_migrating_members_keeps_the_owners_store_and_imported_style() {
+    let app = App::new();
+    let root = app.write("app.contract", "store Desk:\n  state draft = \"\"\n  action edit(value: string):\n    draft = value\ncomponent App:\n  store desk = Desk()\n  members \"./part.contract\"\n  view:\n    button desk.draft press=reset\n");
+    app.write("styles.contract", "style Card:\n  padding=12\n");
+    let style = "use Card from \"./styles.contract\"\ncomponent Note:\n  view:\n    text \"Note\" style=[Card]\n";
+    for (start, call) in [
+        ("", "desk.edit(\"a\")"),
+        (style, "desk.edit(\"b\")"),
+        (style, "let value = 1"),
+    ] {
+        let source = format!(
+            "{start}members App:\n  state names: string[] = []\n  action reset:\n    {call}  \n"
+        );
+        let part = app.write("part.contract", &source);
+        let before = contract::compile_path(&root).unwrap().encode();
+        let mut session = contract::CompileSession::new();
+        for canonical in [false, true] {
+            let formatted =
+                contract::format_source_at(&part, &source, canonical, |_| Ok(())).unwrap();
+            assert!(formatted.contains(call));
+            app.write("part.contract", &formatted);
+            assert_eq!(contract::compile_path(&root).unwrap().encode(), before);
+        }
+        let legacy = source.replace("string[]", "list<string>");
+        let after = session.migrate_path_source(&part, &legacy).unwrap();
+        assert!(after.contains("names: string[]"));
+        app.write("part.contract", &after);
+        assert_eq!(contract::compile_path(&root).unwrap().encode(), before);
+    }
+}

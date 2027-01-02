@@ -13,6 +13,7 @@ use crate::bake::{BakedSession, BootOptions, ViewId};
 use crate::{CompileError, Strings};
 use contract_lower::tags::style;
 use contract_syntax::inline::visit_visible;
+use contract_syntax::stores::preview_store;
 use contract_syntax::{
     Action, Attr, Component, Expr, File, Node, Param, PreviewDecl, Span, TypeExpr,
 };
@@ -86,7 +87,7 @@ pub fn previews_path_json(
     filter: Option<&str>,
     stdin_src: Option<&str>,
 ) -> Result<serde_json::Value, Vec<CompileError>> {
-    let (file, srcs, app_root) = load_multifile(path, stdin_src)?;
+    let (file, srcs, app_root) = load_multifile(path, stdin_src, None)?;
     let items: Vec<serde_json::Value> = file
         .previews()
         .iter()
@@ -132,7 +133,8 @@ pub fn verify_previews_path_json(
     filter: Option<&str>,
     stdin_src: Option<&str>,
 ) -> Result<serde_json::Value, Vec<CompileError>> {
-    let (file, srcs, app_root) = load_multifile(path, stdin_src)?;
+    let mut source = None;
+    let (file, srcs, app_root) = load_multifile(path, stdin_src, Some(&mut source))?;
     let strings = crate::strings::load(&app_root, path)?;
     let mut normalized_base = file.clone();
     let _ = contract_syntax::normalize_merged(&mut normalized_base);
@@ -140,7 +142,7 @@ pub fn verify_previews_path_json(
     let mut results = Vec::new();
     let mut all_ok = true;
     // Each preview sizes the components that it draws.
-    let mut written = file.clone();
+    let mut written = source.unwrap_or_else(|| Box::new(file.clone()));
     if let Some(app) = written.names.vnext_mut().unsized_app.take() {
         written.components = app.components;
         written.names.vnext_mut().previews = app.previews;
@@ -152,7 +154,7 @@ pub fn verify_previews_path_json(
                 continue;
             }
         }
-        let base = (&file, &written);
+        let base = (&file, &*written);
         let item = verify_one_preview(
             base,
             base_types.as_ref(),
@@ -176,6 +178,7 @@ pub fn verify_previews_path_json(
 fn load_multifile(
     path: &Path,
     stdin_src: Option<&str>,
+    written: Option<&mut Option<Box<File>>>,
 ) -> Result<(File, crate::sources::Sources, std::path::PathBuf), Vec<CompileError>> {
     let src = match stdin_src {
         Some(s) => s.to_string(),
@@ -209,8 +212,15 @@ fn load_multifile(
         cx.contract_overlays.insert(p, Arc::<str>::from(t));
     }
     let mut refused = crate::sources::Refused::default();
-    let (file, srcs) =
-        crate::sources::load_partial_in(&mut cx, path, &src, &app_root, &mut refused)?;
+    let (file, srcs) = crate::sources::load_partial_with_sources(
+        &mut cx,
+        path,
+        &src,
+        &app_root,
+        &mut refused,
+        written,
+    );
+    let file = file?;
     if !refused.errors.is_empty() {
         return Err(refused.errors);
     }
@@ -608,6 +618,22 @@ fn preview_types(base: &File, strings: Option<Arc<Strings>>) -> Option<Types> {
         .map(contract_lower::preview_types)
 }
 
+/// A preview can own a store in place of the component that normally provides it.
+/// Keep the scoped source so that ordinary store expansion runs on that root.
+pub(crate) fn store_source(
+    file: &File,
+    tokens: Option<&contract_lower::var_tokens::Tokens>,
+) -> Option<Box<File>> {
+    let mut bindings = file.previews().iter().flat_map(|p| &p.provides);
+    bindings.find_map(|b| preview_store(file, b))?;
+    let mut source = Box::new(file.clone());
+    if let Some(tokens) = tokens {
+        // The loader checks the same inputs and reports their errors in the app.
+        contract_lower::var_tokens::rewrite_inputs(&mut source, tokens);
+    }
+    Some(source)
+}
+
 /// Synthesize a throwaway root component (`__PreviewRoot`) wrapping `p.body` and `p.provides`,
 /// supplying noop action stubs for any omitted `action(...)` props/injects and neutralizing
 /// route-only `chrome` refusals. `base_file` answers for the types, and `written` has the
@@ -620,7 +646,16 @@ fn build_preview_file(
     let mut synth = written.clone();
     synth.names.authored_root = Some(base_file.authored_root().span);
     let mut stub_actions: Vec<Action> = Vec::new();
-    let mut provides = p.provides.clone();
+    let mut provides = Vec::new();
+    let mut owned = Vec::new();
+    for binding in &p.provides {
+        if let Some(used) = preview_store(written, binding) {
+            owned.push(used);
+        } else {
+            provides.push(binding.clone());
+        }
+    }
+    let values = provides.len();
     let mut body = p.body.clone();
 
     fill_omitted_action_props(
@@ -634,7 +669,13 @@ fn build_preview_file(
 
     let mut states = Vec::new();
     let mut derives = Vec::new();
-    let authored = p.provides.len()..provides.len();
+    let authored = values..provides.len();
+    // Bind stores after the fallback actions. Each expands to several bindings.
+    provides.extend(owned.iter().map(|used| contract_syntax::Binding {
+        name: used.alias.clone(),
+        expr: Expr::Ident(used.alias.clone(), used.span),
+        span: used.span,
+    }));
     if let Some(root) = base_file.components.first() {
         crate::dials::preview(
             root,
@@ -722,7 +763,10 @@ fn build_preview_file(
         params: Default::default(),
         anatomy: Default::default(),
         members: Default::default(),
-        stores: Default::default(),
+        stores: contract_syntax::stores::Stores {
+            owned,
+            ..Default::default()
+        },
         span: p.span,
     };
     synth.components.insert(0, root);
@@ -778,6 +822,7 @@ fn fill_omitted_action_props<'a>(
                     let supplied = if inject {
                         slots.iter().any(|b| b.name == param.name)
                             || provides.iter().any(|b| b.name == param.name)
+                            || param.name.contains('.')
                     } else {
                         args.iter().any(|a| a.name == param.name)
                     };
