@@ -111,3 +111,52 @@ fn the_only_image_that_shrinks_gets_another_source() {
         }
     }
 }
+
+/// An image with a ratio loads and goes while the column around it gets and loses a height, which a
+/// percentage of it needs to hold.
+#[test]
+fn an_image_with_a_ratio_follows_the_height_of_its_column() {
+    let auto = LengthValue::Auto;
+    let rigid = BoxStyle {
+        flex_shrink: 0.,
+        ..sized(px(10.), px(200.))
+    };
+    let sizes = [
+        [auto, LengthValue::Percent(0.5)],
+        [auto, px(250.)],
+        [px(250.), auto],
+        [LengthValue::Percent(1.), auto],
+        [auto; 2],
+    ];
+    for (size, align) in sizes
+        .into_iter()
+        .flat_map(|size| [AlignItems::Stretch, AlignItems::FlexStart].map(|align| (size, align)))
+    {
+        let mut photo = image(size, auto);
+        photo.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        photo.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: false,
+        };
+        let column = |height| BoxStyle {
+            align_items: align,
+            size: [auto, height],
+            ..flex(FlexDirection::Column)
+        };
+        let photo = Node(photo, UNLOADED, vec![]);
+        let inner = node(column(auto), vec![photo, node(rigid.clone(), vec![])]);
+        let tree = block(vec![node(flex(FlexDirection::Row), vec![inner])]);
+        let [given, free] = [px(300.), auto].map(|height| Edit::Style(2, column(height)));
+        let edits = [
+            given.clone(),
+            free.clone(),
+            given.clone(),
+            Edit::Text(3, loaded(4, 2)),
+            Edit::Text(3, UNLOADED),
+            free,
+            Edit::Window(280),
+            given,
+            Edit::Window(320),
+        ];
+        assert_fresh(tree, &edits);
+    }
+}

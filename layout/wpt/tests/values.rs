@@ -206,6 +206,25 @@ fn side_name(property: &str, side: &str) -> String {
     }
 }
 
+// Accept only whole-component variables. Each binding must supply one
+// anchor function so substitution cannot change the number of sides.
+pub fn try_insets(name: &str, value: &str) -> Option<Declarations> {
+    if SIDES.contains(&name) && crate::anchors::variable(value).is_some() {
+        return Some(vec![(name.into(), value.into())]);
+    }
+    if name != "inset" {
+        return None;
+    }
+    SIDES
+        .into_iter()
+        .zip(sides(&words(value))?)
+        .map(|(side, part)| {
+            (crate::anchors::variable(part).is_some() || part == "auto" || dim(part, true))
+                .then(|| (side.into(), part.into()))
+        })
+        .collect()
+}
+
 pub fn physical(name: &str, writing: exact_layout::Writing) -> Option<String> {
     use exact_layout::{Direction, WritingMode};
     let rtl = writing.direction == Direction::Rtl;
@@ -962,6 +981,7 @@ fn validate(name: &str, value: &str) -> Result<(), String> {
         ),
         "scrollbar-width" => one_of(value, "auto thin none"),
         "z-index" => value == "auto" || value.parse::<i32>().is_ok(),
+        "opacity" => number(value.strip_suffix('%').unwrap_or(value)).is_some(),
         "font-family" => font_family(value),
         "font-weight" => one_of(value, "normal bold 400 700"),
         "font-size" => dim(value, false),

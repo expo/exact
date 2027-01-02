@@ -77,6 +77,7 @@ exact-filesystem = { path = "../filesystem" }
 exact-session = { path = "../session" }
 
 [target.'cfg(unix)'.dependencies]
+exact-loader = { path = "../loader" }
 exact-session-host = { path = "../session/host" }
 exact-session-host-engine = { path = "../session/host/engine" }
 exact-session-verify = { path = "../session/verify" }

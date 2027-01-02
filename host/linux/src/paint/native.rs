@@ -92,7 +92,8 @@ pub trait Native {
         Grid::ONE
     }
 
-    /// Draw on another grid from here on.
+    /// Draw on another grid from here on. A painter that takes poses
+    /// must return this grid from `grid` until the layer closes.
     #[cfg(feature = "poses")]
     fn set_grid(&mut self, _grid: Grid) {}
 
@@ -254,6 +255,22 @@ pub trait Native {
     fn set_sidebar(&mut self, _active: bool) {}
 
     fn replay(&mut self, _frame: &mut Frame, _quads: &[Quad]) {}
+}
+
+/// Bitmap drawing uses the grid of the current layer, even without a native text engine.
+#[cfg(feature = "poses")]
+impl Native for Grid {
+    fn grid(&self) -> Grid {
+        *self
+    }
+
+    fn set_grid(&mut self, grid: Grid) {
+        *self = grid;
+    }
+
+    fn trims_layers(&self) -> bool {
+        true
+    }
 }
 
 impl<F: FnMut(u32, Kind, Rect) -> bool> Native for F {

@@ -688,3 +688,45 @@ fn trailing_inline_padding_contributes_to_the_minimum_in_both_measurements() {
         assert_eq!(direct, minimum, "{white_space:?}");
     }
 }
+
+/// With `line-break: anywhere` a break also falls before the last space.
+#[test]
+fn anywhere_breaks_around_a_place_before_the_last_space_stay_in_order() {
+    for pattern in [
+        "xP ", "xxP ", "xPP ", "x[P ]", "x[P] ", "x P ", "xP W ", "xPy P ",
+    ] {
+        for mode in [WhiteSpace::Normal, WhiteSpace::PreLine, WhiteSpace::PreWrap] {
+            for (line_break, word_break) in [
+                (LineBreak::Anywhere, WordBreak::Normal),
+                (LineBreak::Auto, WordBreak::BreakAll),
+            ] {
+                let style = TextStyle {
+                    white_space: mode,
+                    line_break,
+                    word_break,
+                    ..Default::default()
+                };
+                for width in [0.5, 1., 1.5, 2., 3.] {
+                    let settings = Settings {
+                        width: px(width),
+                        ..Default::default()
+                    };
+                    let mut shaper = DeterministicShaper { em: 1. };
+                    let p = Prepared::new(
+                        &items_for(pattern, Direction::Ltr),
+                        &[style.clone(), style.clone()],
+                        settings,
+                        &mut shaper,
+                    )
+                    .unwrap();
+                    let breaks: Vec<_> = p.breaks.iter().map(|b| b.byte()).collect();
+                    assert!(
+                        breaks.is_sorted(),
+                        "{pattern} {mode:?} {line_break:?} {breaks:?}"
+                    );
+                    p.layout(&mut shaper, None);
+                }
+            }
+        }
+    }
+}

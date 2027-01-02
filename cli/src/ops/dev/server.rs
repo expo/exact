@@ -347,13 +347,13 @@ impl DevServer {
     /// Build again and reload every open page.
     #[cfg(test)]
     pub fn rebuild(&mut self) -> BuildOutcome {
-        self.publish(true, None, || false)
+        self.publish(true, None, |_| false)
     }
 
     /// Build again, and reload the open pages only if the site changed. A change to a file that
     /// the site does not use leaves them, and what is typed in them, as they are.
     pub fn refresh(&mut self) -> BuildOutcome {
-        self.publish(false, None, || false)
+        self.publish(false, None, |_| false)
     }
 
     /// Refresh after a save, or rebuild if a person asked for it. The site stays as it is if a
@@ -367,14 +367,14 @@ impl DevServer {
             .filter(|paths| paths.len() == 1)
             .and_then(|paths| paths.first().cloned());
         let asked = inputs.changed().is_none();
-        self.publish(asked, only.as_deref(), || inputs.superseded())
+        self.publish(asked, only.as_deref(), |paths| inputs.superseded_by(paths))
     }
 
     fn publish(
         &mut self,
         force: bool,
         changed: Option<&Path>,
-        superseded: impl FnOnce() -> bool,
+        superseded: impl FnOnce(Option<&[PathBuf]>) -> bool,
     ) -> BuildOutcome {
         self.ios_enabled = false;
         self.generation += 1;
@@ -455,7 +455,7 @@ impl DevServer {
                 )
             };
         // A translation is written in a few milliseconds and reloads no page, so it never waits.
-        if translation.is_none() && superseded() {
+        if translation.is_none() && superseded(passed.then_some(&source_paths)) {
             // The next translation edit would start from this build instead of the published one.
             self.session.forget_translation();
             if passed {

@@ -56,6 +56,11 @@ pub(super) struct Child {
     inline_fit: InlineFit,
     inline_limits: [U; 2],
     probe_height: U,
+    /// The layout of a float that was measured before it is placed, and its margin box.
+    sized: Option<(FragmentId, [U; 2])>,
+    measures: bool,
+    /// The line beside which a float is placed.
+    line: Option<U>,
     export_origin: LayoutPoint,
     exports: Vec<ExclusionRect>,
     justify: Justify,
@@ -116,6 +121,16 @@ pub(crate) static ALIGNMENT: Alignment = Alignment {
 /// The inline span is the parent's content box. The block position is a
 /// point. Only the containing block knows the space on either side of it.
 fn static_rectangle(child: &BoxStyle, parent: &BoxStyle, width: U) -> Option<StaticPositionRect> {
+    Some(StaticPositionRect {
+        size: physical_size(parent.writing, [width, Z]),
+        align: static_alignment(child, parent)?,
+    })
+}
+
+pub(super) fn static_alignment(
+    child: &BoxStyle,
+    parent: &BoxStyle,
+) -> Option<[StaticAlignment; 2]> {
     use StaticAlignment as A;
     let writing = parent.writing;
     let inline = usize::from(writing.mode.is_vertical());
@@ -164,10 +179,7 @@ fn static_rectangle(child: &BoxStyle, parent: &BoxStyle, width: U) -> Option<Sta
         Some((SelfPosition::Start, true)) => A::SafeSpaceStart,
         _ => align[block],
     };
-    Some(StaticPositionRect {
-        size: physical_size(writing, [width, Z]),
-        align,
-    })
+    Some(align)
 }
 
 pub(super) fn alignment_offset((position, safe): (SelfPosition, bool), spare: U) -> U {
@@ -179,20 +191,39 @@ pub(super) fn alignment_offset((position, safe): (SelfPosition, bool), spare: U)
     }
 }
 
-/// A frame without alignment rules refuses a box that requests an inline
-/// position or a positioned box that requests a block-axis position.
+/// A positioned box needs the block's alignment rules only for its static
+/// position. The containing block handles placement between definite insets.
 /// At `display: contents`, link the parent's rule when scanning DOM edges.
 /// The wrapper's `float` and `position` have no effect on its children.
 #[inline(never)]
 pub fn requests_alignment(child: &BoxStyle, parent: &BoxStyle) -> bool {
-    child.part != Some(BoxPart::RenderedLegend)
-        && (!plain_align(child.grid_item.justify_self)
-            || !plain_align(parent.grid_container.justify_items)
-            || parent.grid_container.legacy_text_align
-                && (child.display == Display::Contents
-                    || in_flow(child)
-                        && legacy_alignment(resolved_alignment(child, parent), parent))
-            || positioned(child) && !plain_align(child.grid_item.align_self))
+    if child.part == Some(BoxPart::RenderedLegend) {
+        return false;
+    }
+    let contained = positioned(child)
+        && child.display != Display::Contents
+        && parent.display != Display::Contents
+        && parent.contains_positioned(child.position);
+    let uses_static = |axis| {
+        !contained
+            || parent
+                .writing
+                .axis_sides(axis)
+                .into_iter()
+                .all(|side| child.inset[side].is_auto())
+    };
+    let justify = !plain_align(child.grid_item.justify_self)
+        || !plain_align(parent.grid_container.justify_items);
+    if justify && uses_static(0) {
+        return true;
+    }
+    let legacy = parent.grid_container.legacy_text_align
+        && (child.display == Display::Contents
+            || in_flow(child) && legacy_alignment(resolved_alignment(child, parent), parent));
+    if legacy {
+        return true;
+    }
+    positioned(child) && !plain_align(abspos_self_alignment(child, 1)) && uses_static(1)
 }
 
 fn in_flow(child: &BoxStyle) -> bool {
@@ -464,6 +495,33 @@ impl Child {
         if matches!(child.inline_fit, InlineFit::MeasureAlignment) && !has_children(ctx, node) {
             child.align_ratio(ctx, None)?;
         }
+        Ok(child)
+    }
+    /// A float to lay out without placing it.
+    pub fn measured(
+        f: &mut MeasuredBlockFrame,
+        ctx: &StepContext<'_>,
+        node: NodeKey,
+    ) -> Result<Self, UnitDiagnostic> {
+        let mut child = Self::new(f, ctx, node)?;
+        child.measures = true;
+        Ok(child)
+    }
+    /// The layout and the margin box of a float made by `measured`, once it has ended.
+    pub fn size(&self) -> Option<(FragmentId, [U; 2])> {
+        self.sized.filter(|_| self.measures)
+    }
+    /// A float to place no higher than `line`, whose size can be known.
+    pub fn beside(
+        f: &mut MeasuredBlockFrame,
+        ctx: &StepContext<'_>,
+        node: NodeKey,
+        size: Option<(FragmentId, [U; 2])>,
+        line: Option<U>,
+    ) -> Result<Self, UnitDiagnostic> {
+        let mut child = Self::new(f, ctx, node)?;
+        child.line = line;
+        child.sized = size;
         Ok(child)
     }
     // An adjoining block aligns to its fit before margin collapse. Its
@@ -780,11 +838,12 @@ impl Child {
         }
         None
     }
-    fn answer(&mut self, f: &mut MeasuredBlockFrame, ctx: &StepContext<'_>) -> FrameStep {
-        let FrameAnswer::Layout(id) = ctx.child.unwrap().expect("completed block child answer")
-        else {
-            unreachable!()
-        };
+    fn answer(
+        &mut self,
+        f: &mut MeasuredBlockFrame,
+        ctx: &StepContext<'_>,
+        id: FragmentId,
+    ) -> FrameStep {
         let Fragment {
             size,
             bfc_block_offset,
@@ -798,6 +857,14 @@ impl Child {
         let parent_writing = ctx.tree.style(ctx.node).writing;
         let lm = logical::LogicalMargins::from_physical(parent_writing, self.m);
         let [child_inline, child_block] = logical::logical_size(parent_writing, size);
+        if self.measures {
+            f.hold(ctx, id);
+            let width = child_inline + lm.inline_low + lm.inline_high;
+            let height = child_block + lm.block_start + lm.block_end;
+            self.sized = Some((id, [width.max(Z), height.max(Z)]));
+            f.phase = Phase::Children;
+            return FrameStep::Continue;
+        }
         if self.bfc && child_block > self.probe_height && !f.rects().is_empty() {
             let previous = (self.l, self.r, self.band_closed);
             let axis = usize::from(self.space.orthogonal_flow);
@@ -1128,7 +1195,13 @@ impl Child {
                     self.y = (self.base + if f.adjoins { Z } else { sum(f.pending) })
                         .max(self.clearance.unwrap_or(U::MIN))
                         .max(float_top.unwrap_or(U::MIN))
+                        .max(self.line.unwrap_or(U::MIN))
                         + lm.block_start;
+                }
+                if let Some((id, _)) = self.sized {
+                    self.inline_fit = InlineFit::Child;
+                    let size = ctx.arena.borrow(id).size;
+                    self.required = logical::logical_size(parent_writing, size)[0];
                 }
                 if let InlineFit::Measure(block) = self.inline_fit {
                     self.stage = Stage::Intrinsic;
@@ -1171,7 +1244,7 @@ impl Child {
                 self.reset_band(f)
             }
             Stage::Band => {
-                if self.bfc && !f.rects().is_empty() {
+                if self.bfc && !f.rects().is_empty() && !self.measures {
                     if f.extras().index_floats() {
                         #[cfg(debug_assertions)]
                         {
@@ -1261,10 +1334,20 @@ impl Child {
                 self.stage = Stage::Layout
             }
             Stage::Layout => {
+                if let Some((id, _)) = self.sized {
+                    return self.answer(f, ctx, id);
+                }
                 self.stage = Stage::Receive;
                 return f.ask_box(ctx, self.node, self.space);
             }
-            Stage::Receive => return self.answer(f, ctx),
+            Stage::Receive => {
+                let FrameAnswer::Layout(id) =
+                    ctx.child.unwrap().expect("completed block child answer")
+                else {
+                    unreachable!()
+                };
+                return self.answer(f, ctx, id);
+            }
             Stage::Export => {
                 if let Some(mut e) = self.exports.get(self.scan).copied() {
                     self.scan += 1;

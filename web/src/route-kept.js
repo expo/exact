@@ -20,6 +20,7 @@ function keptSet(id,row){
   keptVersion++;
 }
 function keptLoad(id,from=id){
+  /*leave{*/if(leaveSkips(from))return;/*}else{*//*}leave*/
   /*kept-work{*/$work.keptReads=($work.keptReads||0)+1;/*}else{*//*}kept-work*/
   const row=current().kept?.[from];
   if(Array.isArray(row)&&row.length<=keptWidth)

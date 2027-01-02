@@ -65,6 +65,7 @@ pub(super) fn wire(
     let hooks = guarded_turn.iter();
     pairs.extend(hooks.map(|(hook, code)| (*hook, code.as_str())));
     crate::route_results::wire(plan, &mut runtime)?;
+    crate::leave::wire(plan, &mut runtime)?;
     let mut runtime = host::replace_many(&runtime, &pairs, false).unwrap_or(runtime);
     let locals = instances
         && !cold_patch
@@ -78,7 +79,7 @@ pub(super) fn wire(
     let runtime = crate::leaf_updates::turn(plan, runtime)?;
     let runtime = events::replace_once(&runtime, "/*turn.validate*/", derive_validation)?;
     let mut runtime = if development {
-        crate::turn_work::instrument(runtime)?
+        crate::leave::unreported(plan, crate::turn_work::instrument(runtime)?)
     } else {
         crate::turn_work::report(plan, runtime)?
     };
