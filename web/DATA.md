@@ -454,7 +454,7 @@ Use plain `text` for live editable content. For a formatted response after publi
 
 The [history example](tests/routes/replies.contract) fetches a page on demand and keeps eight entries. It validates the echoed feed and cursor, sequence order and run bounds before replacing visible state. More fetches the next page. Snapshot explicitly replaces history after expiry. This requires a history API. It cannot subscribe to a server that only sends events. The [browser tests](tests/routed-input-mutation-browser.test.mjs) supply example service responses for all three screens.
 
-For an editor buffer, `exact check --strict --stdin` checks preview admission against that buffer and saved imports. For a web release, also run `exact --static-web build APP --out NEW_DIRECTORY`. A strict preview check alone cannot establish publishability.
+For an editor buffer of `app.contract`, `exact check --strict --stdin` checks the buffer and its saved imports for the hosts that `app.json` selects, and leaves out the preview. If `app.json` selects no host, the command checks preview admission instead. Some settings, such as `controls` or `frame_health` with mode `core`, select iOS without a `host` entry. For a web release, also run `exact --static-web build APP --out NEW_DIRECTORY`. A strict preview check alone cannot establish publishability.
 
 
 ## Follow a declared stream

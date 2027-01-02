@@ -302,7 +302,9 @@ A collection is a set of records of one type, each found by its key. With `origi
 
 An `origin` collection has one string key. A web app can declare several local collections. Native apps can declare at most one. See [which hosts accept each kind](contract.md#collections).
 
-The web, iOS, macOS, Android, Linux and Windows all refuse a collection declared with `from`. To list rows from a source, read it with a `resource`.
+iOS and macOS accept a collection declared with `from` in a standalone app with one window and no sign-in. They refuse a composite key, `order served`, fields read from another place in the reply and a source with `next`. [Declare a collection](data.md#declare-a-collection) has an example and more limits.
+
+The web, Android, Linux and Windows refuse a collection declared with `from`. To list rows from a source there, read it with a `resource`.
 
 ### style
 
@@ -1651,7 +1653,7 @@ The compiler has 108 tags, including the headings `h1` to `h6`. Other tags with 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
 | `text` | Text. `role="heading"` with `aria-level` makes a heading. | All six |
-| `h1` to `h6` | A heading of that level. | All six |
+| `h1` to `h6` | A heading of that level. It can hold one `link`, on a line of its own, with [no text or other element beside it](accessibility.md#names-images-and-headings). | All six |
 | `p` | A paragraph. | Web, Android, Linux, Windows |
 | `strong`, `em` | Bold and italic text, alone or inside a `text`. | All six |
 | `time` | A date or time, with `datetime` and `format`. | All five |
@@ -1724,7 +1726,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android, [Linux](platforms/linux.md#play-a-video) and [Windows](platforms/windows.md#play-part-of-a-video). On iOS and macOS, `poster` needs a standalone app. Linux and Windows refuse every `controls` value except the literal `false`. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. `metadata=MediaMetadata(…)` gives the [lock screen](../../@main/modules/BUILTINS.md#keep-listening-in-the-background) a title and a picture. |
-| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | Android. Web, iOS, macOS and Linux need something that draws it, such as a game or one of the ways that follow. On iOS and Linux, the app's Rust data crate can draw it. The web, Android and standalone iOS and macOS apps draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
+| `canvas` | A surface that a module, a game or [your own Rust and shaders](../../@main/contract/reference/docs/recipes/gpu-module.md) draw. | Android. Web, iOS, macOS and Linux need something that draws it, such as a game or one of the ways that follow. On iOS and Linux, the app's Rust data crate can draw it. The web, Android and standalone iOS and macOS apps without collections or signed updates draw [a WGSL fragment shader](../../@main/contract/reference/docs/recipes/gpu-shader.md) from `@exact/shader`. The web, macOS, Android, Linux, Windows and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) also draw a canvas declared in `surfaces` in `app.json`. Windows requires that declaration. |
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file, a `data:text/html` URL or an HTTPS address with `height` and `navigate=`. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 

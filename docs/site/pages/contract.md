@@ -1668,7 +1668,11 @@ A router is a value. An action moves to another screen by assigning a new router
 
 Use `reset` only when a person signs in or out. It clears what the last person left, not just the stack. Every [`restore` state](data.md#keep-a-value-with-its-window) gets its declared value again, such as a search, a selection or a setting, also if it has nothing to do with the screens. To move to another part of the app, such as another folder, use `go`, `replace`, `back` or `push`, which leave these states alone.
 
-In an app without `partition account`, it deletes every answer that a resource with [`keep`](contract-grammar.md#resources-and-mutations) stored. A `keep` resource that the same action refreshes can store its new answer. `reset` does not stop a mutation of the root, so [set it to `none`](sign-in.md#drop-the-answer-to-a-write-at-sign-out) in the sign-out.
+In an app without `partition account`, it deletes every answer that a resource with [`keep`](contract-grammar.md#resources-and-mutations) stored. A `keep` resource that the same action refreshes can store its new answer. In the window that calls `reset`, a request that a mutation of the root has already sent goes on, so [set the mutation to `none`](sign-in.md#drop-the-answer-to-a-write-at-sign-out) in the sign-out. With `queue` or `parallel`, `none` clears only the value, and the answer still arrives.
+
+`reset` drops the writes that earlier actions left waiting in a `queue` without `keep`. A write that the same action sends keeps its place. Another open window also drops its waiting writes when it hears of the `reset`. In an app with route guards, they [fail there instead](sign-in.md#drop-the-answer-to-a-write-at-sign-out).
+
+In every window, a state that a field writes and an automatic request reads, such as a search while typing or an autosave, gets its declared value again. [Show screens only to signed-in people](sign-in.md#show-screens-only-to-signed-in-people) has the details.
 
 `reset` also sets every resource back to its `else` value and asks again if its `when` still holds, so nothing that the last person loaded stays on the screen. An answer from the build is asked for again too.
 
@@ -2951,7 +2955,9 @@ component ArticlePage(slug: string):
 
 ### Collections
 
-`collection notes: Note key id origin:` declares a set of records that the app keeps, keyed by `id`. To list rows from a source, read it with a `resource`. The web, iOS, macOS, Android, Linux and Windows all refuse a collection declared with `from source()`.
+A collection declared with `from source()` keeps a read-only copy of a public list. iOS and macOS accept it in a standalone app with one window and no sign-in. [Declare a collection](data.md#declare-a-collection) has an example and more limits. The web, Android, Linux and Windows refuse it. On those hosts, list the rows with a `resource`, which also works on iOS and macOS.
+
+`collection notes: Note key id origin:` declares a set of records that the app keeps, keyed by `id`.
 
 - In an action, change records with `write notes.add(...)`, `write notes.put(...)`, `write notes.set(key, ...)` or `write notes.remove(key)`. Use `write result = notes.add(...)` to inspect `pending(result)`, `failed(result)` and `failure(result)`.
 - Read the rows in one `list virtualized=true` with literal `height` and `estimated-item-height`. Write `for row in notes:` without `key=` because the collection already declares its key (`type-collection-window`).

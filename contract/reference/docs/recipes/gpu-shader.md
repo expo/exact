@@ -116,12 +116,12 @@ them over the picture. A shader with textures, several passes or compute needs a
 
 On Android, a page can show four shader canvases at a time, and a further one
 sets `error`. The build refuses a shader canvas in a dialog or a sheet, beside a
-game from `worlds`, or in an app with signed updates. A build on Windows refuses
-every shader canvas.
+game from `worlds`, or in an app with signed updates. An Android build on a
+Windows computer refuses every shader canvas. Build that app on macOS or Linux.
 
-Standalone iOS and macOS apps without signed updates can draw up to four
-shader canvases. The build compiles the WGSL to Metal. The clock pauses when
-the app becomes inactive or the user turns on Reduce Motion. The app
+Standalone iOS and macOS apps without collections or signed updates can draw up
+to four shader canvases. The build compiles the WGSL to Metal. The clock pauses
+when the app becomes inactive or the user turns on Reduce Motion. The app
 can also use `copyText` and compiled app code such as `app.c`. On iOS, the
 build refuses a `template` beside a shader canvas.
 
