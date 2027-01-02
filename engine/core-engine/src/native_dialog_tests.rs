@@ -1334,7 +1334,8 @@ fn modal_placement_keeps_the_authored_edges_and_presentation() {
       dialog id="top" aria-label="Top" testId="top" position="absolute" top=0
       button "Open" commandfor="dual" command="show-modal"
       dialog id="dual" aria-label="Dual" testId="dual" popover="auto" background-color="white" position="absolute" top=0
-      dialog id="static" aria-label="Static" testId="static" background-color="white" top=0
+      dialog id="default" aria-label="Default" testId="default" background-color="white" top=0
+      dialog id="static" aria-label="Static" testId="static" position="static" background-color="white" top=0
       dialog id="fill" aria-label="Fill" testId="fill" position="absolute" inset=0 navigationPresentation="overlay"
 "#,
     );
@@ -1345,6 +1346,7 @@ fn modal_placement_keeps_the_authored_edges_and_presentation() {
         ("top", 4),
         ("fill", 6),
         ("dual", 4),
+        ("default", 4),
         ("static", 0),
     ] {
         let node = host.node(name);
