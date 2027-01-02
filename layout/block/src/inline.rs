@@ -35,6 +35,16 @@ struct Span {
     next: usize,
     style: Option<usize>,
 }
+/// Where a paragraph's lines go on once a float with content before it is placed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AfterFloat {
+    NextLine,
+    /// The line that holds the float is broken again beside it.
+    LineAgain,
+    /// As `LineAgain`, and the line stays at this block offset: some of its content
+    /// stands before the float.
+    LineStays(U),
+}
 pub(crate) struct Paragraph {
     items: Items,
     minimum_items: Option<Box<Items>>,
@@ -100,9 +110,8 @@ pub(crate) struct Paragraph {
     /// Floats with content before them in the paragraph, by source offset:
     /// each enters the exclusion space when the line holding it is broken.
     deferred: alloc::collections::VecDeque<(usize, NodeKey)>,
-    /// A deferred float being laid out, and whether the line job restarts
-    /// after it.
-    placing: Option<(Child, bool)>,
+    /// A deferred float being laid out, and where the line job goes on after it.
+    placing: Option<(Child, AfterFloat)>,
     /// The run was opened by its first box, which it takes whatever follows.
     opener: bool,
     /// In-flow inline content has been met in the run.
@@ -384,6 +393,12 @@ impl Paragraph {
         };
         if style != 0 {
             self.plain_cacheable = false;
+        }
+        if self.stack.iter().any(|span| span.style.is_some()) {
+            self.items.begin_text(self.source, style);
+            if let Some(m) = &mut self.minimum_items {
+                m.begin_text(self.source, style);
+            }
         }
         let (_, version, _) = ctx.tree.text_source(node);
         self.text_digest = crate::inline_cache::mix_text_node(
@@ -781,21 +796,25 @@ impl Paragraph {
         budget: &mut Budget,
         scan: &mut ScanText<'_>,
     ) -> InlineStep {
-        if let Some((mut float, restart)) = self.placing.take() {
+        if let Some((mut float, after)) = self.placing.take() {
             let step = float.step(f, ctx);
             if matches!(f.phase, Phase::Children) {
                 f.phase = Phase::Inline;
-                if restart {
+                if after != AfterFloat::NextLine {
                     // Break the line in hand again, with the float in the
                     // exclusions. The lines before it stay: one without height
                     // shares the float's top, but was there first.
-                    self.job = LineJob::from_line(self.line_start);
+                    let job = LineJob::from_line(self.line_start);
+                    self.job = match after {
+                        AfterFloat::LineStays(block) => job.stay(block),
+                        _ => job,
+                    };
                     let ex = f.extras();
                     ex.dirty_exclusions |= ex.bands_from != self.bands_before;
                     ex.bands_from = self.bands_before;
                 }
             } else {
-                self.placing = Some((float, restart));
+                self.placing = Some((float, after));
             }
             return InlineStep::Work(step);
         }
@@ -1131,14 +1150,22 @@ impl Paragraph {
                                 (gap.1 - gap.0).max(Z) == offer && first(bottom) == Some(gap)
                             })
                     });
-                if let Some(&(_, node)) = self.deferred.front().filter(|&&(at, _)| {
+                if let Some(&(at, node)) = self.deferred.front().filter(|&&(at, _)| {
                     !f.intrinsic()
                         && at >= line.source.start
                         && (at < line.source.end || at == line.source.end && !line.forced)
                 }) {
                     self.deferred.pop_front();
                     match Child::new(f, ctx, node) {
-                        Ok(child) => self.placing = Some((child, true)),
+                        Ok(child) => {
+                            let after = if at > line.source.start {
+                                self.moved = moved;
+                                AfterFloat::LineStays(line.block)
+                            } else {
+                                AfterFloat::LineAgain
+                            };
+                            self.placing = Some((child, after));
+                        }
                         Err(error) => return InlineStep::Work(error.into()),
                     }
                 } else {
@@ -1225,7 +1252,7 @@ impl Paragraph {
                     return self.finish_pass(f, ctx);
                 };
                 match Child::new(f, ctx, node) {
-                    Ok(child) => self.placing = Some((child, false)),
+                    Ok(child) => self.placing = Some((child, AfterFloat::NextLine)),
                     Err(error) => return InlineStep::Work(error.into()),
                 }
                 InlineStep::Work(FrameStep::Continue)

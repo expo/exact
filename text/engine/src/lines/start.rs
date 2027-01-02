@@ -29,4 +29,12 @@ impl LineJob {
             ..Self::default()
         }
     }
+
+    /// The next line stays at this block offset, although its first word may no longer
+    /// fit beside a float that stands after some of its content.
+    pub fn stay(mut self, block: LayoutUnit) -> Self {
+        self.block = block;
+        self.stays = true;
+        self
+    }
 }

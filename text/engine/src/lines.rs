@@ -910,10 +910,7 @@ impl Measure {
     ) -> Option<f64> {
         let cells = &p.flow.cells;
         let mut fit_end = p.trim_end_at(end).max(self.start).min(end);
-        if p.filter == BreakFilter::Layout
-            && fit_end + 1 < end
-            && (p.hangs_at(end - 1) || p.preserved_newline(end))
-        {
+        if p.filter == BreakFilter::Layout && fit_end + 1 < end && p.hangs_at(end - 1) {
             fit_end = p.measured_end(fit_end, end);
         }
         if p.plain_measure {
@@ -929,8 +926,7 @@ impl Measure {
         {
             fit_end = end - 1;
         }
-        // Fit the separator before a preserved newline, even if paint trims it.
-        if !soft && !p.preserved_newline(end) || end + 1 == cells.len() && cells[end].is_place() {
+        if !soft || end + 1 == cells.len() && cells[end].is_place() {
             fit_end = p.before_ending_places(self.start, fit_end);
         }
         self.advance_tabs(p, fit_end, budget)?;
@@ -977,6 +973,8 @@ pub struct LineJob {
     pub continuation: bool,
     break_cursor: usize,
     filtering_band: bool,
+    /// The next line takes the first gap at `block` if its first word fits none there.
+    stays: bool,
     /// Regular choices first, then emergency choices, as in `Scan::seen`.
     choices: [Vec<BreakPoint>; 2],
     paint_scratch: paint::PaintScratch,
@@ -1246,6 +1244,7 @@ impl LineJob {
         self.start = end;
         self.block = self.block.add(height);
         self.continuation = true;
+        self.stays = false;
     }
 
     fn scan_line(
@@ -1313,6 +1312,8 @@ impl LineJob {
                         )
                 }) {
                     segment = b
+                } else if let Some(&first) = available.first().filter(|_| self.stays) {
+                    segment = first
                 } else {
                     // Empty inline positions can stand beside the exclusion
                     // even when the first word must move below it.
