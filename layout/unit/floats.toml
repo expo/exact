@@ -154,7 +154,6 @@ class = "host"
 reason = "An answer passes on the ratio of a host's measurement, and a font-relative block's ems times its font size are truncated once."
 "answer" = "call 1, field 1"
 "answer_complex" = "local 3, call 32, field 1"
-"measure_image" = "local 1, call 4, field 1"
 "read_em_block" = "named 2, local 1, arithmetic 1, call 5, field 1"
 
 ["layout/api/src/leaf/metrics.rs"]
@@ -169,6 +168,11 @@ reason = "A host's measurement states its ratio as a float. A ratio equal to the
 "ratio_components" = "named 1, local 1, arithmetic 1, comparison 1, call 2"
 "transfer_natural" = "named 1, local 3, arithmetic 2, call 2"
 "valid" = "local 1, comparison 1, call 2, constant 1, field 1"
+
+["layout/api/src/leaf/simple.rs"]
+class = "host"
+reason = "An image's measurement passes on the ratio that the host states."
+"measure_image" = "local 1, call 4, field 1"
 
 ["layout/api/src/natural.rs"]
 class = "distribution"
@@ -397,11 +401,15 @@ reason = "Inline flex support stores item flex factors from computed style, test
 "EMPTY" = "constant 3"
 "SimpleItem" = "stored 3"
 "SimpleLine" = "stored 1"
-"child_is_simple" = "comparison 3, constant 3, field 3"
 "default" = "call 1"
 "leaf_layout_space" = "comparison 1, constant 1, field 1"
 "resolve_line_flex" = "named 5, local 7, arithmetic 5, comparison 3, cast 2, call 7, constant 5, field 9"
 "reveal_held_bases" = "comparison 4, constant 4, field 4"
+
+["layout/flex/src/simple_inline/children.rs"]
+class = "distribution"
+reason = "The flex factors are tested against zero and one to decide what the fast path can lay out and which item can flex; no share is computed from a float."
+"child_is_simple" = "comparison 3, constant 3, field 3"
 "validate_flex_children" = "comparison 2, constant 2, field 2"
 
 ["layout/flex/src/simple_inline/grower.rs"]
@@ -425,7 +433,8 @@ reason = "An item's grow factor is tested against zero, one and the sum of its l
 ["layout/grid/src/simple_inline/tiles.rs"]
 class = "distribution"
 reason = "A square tile is told by its ratio of 1 / 1 and its width, which can be 100%."
-"is_square_tile" = "call 1, constant 3"
+"fills_column" = "constant 1"
+"is_square_tile" = "call 1, constant 2"
 
 ["layout/flex/src/layout/cold.rs"]
 class = "distribution"
