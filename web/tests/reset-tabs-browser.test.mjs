@@ -1,13 +1,14 @@
 // LLP 1172.007.000 D5: one tab signs a person out with `reset`, and the next one in. The other tab
 // drops the rows of the first person when it hears of the `reset`, whatever it heard before.
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
 import {webPublisher} from './support/browser.mjs';
 
+const png=readFileSync(join(import.meta.dir,'pictures/assets/thumb.png'));
 const source=(guard,out)=>`routes nav:
   tab home "/"${guard}
   tab login "/login"
@@ -244,7 +245,75 @@ component App:
       text rows.join(", ") testId="rows"
       outlet
 ${screens}`;
-const servers={},pairs=[],answers={'Bearer ann':['Oak']};
+// A send of one tab is still on its way, or waits in a queue, when another tab changes the person.
+const sends=`routes nav:
+  home "/" Home:
+    when token != "" else redirect login
+  login "/login" Login
+source save() -> string:
+  method POST
+  origin serving
+  url "/save"
+component App:
+  state token = "" persist
+  state note = "" persist
+  state failures = ""
+  mutation saved as shape string queue then done
+    on failed(e):
+      failures = \`\${failures} \${e.code}\`
+  mutation checked as shape string
+  action done:
+    note = \`\${token} saved\`
+  action save:
+    send saved = save()
+  action check:
+    send checked = save()
+  action enter(name: string):
+    token = name
+    note = ""
+    nav = reset(nav, "/")
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      button "Ann" press=enter("ann")
+      button "Bo" press=enter("bo")
+      button "Save" press=save
+      button "Check" press=check
+      text token testId="token"
+      text \`\${saved ?? "none"}|\${checked ?? "none"}|\${note}|\${failures}\` testId="sends"
+      text (pending(saved) ? "waits" : "idle") testId="pending"
+      outlet
+${screens}`;
+// The server lets the browser keep its answers and does not say that they depend on the token.
+const tokens=`source thumb(id: string, token: string) -> Image:
+  origin serving
+  url "/thumb?id={id}"
+  header "Authorization" "Bearer {token}"
+source title(id: string, token: string) -> string:
+  origin serving
+  url "/title?id={id}"
+  header "authorization" "Bearer {token}"
+component App:
+  state token = ""
+  state shown: string[] = []
+  resource pictures = thumb(id, token) for id in shown
+  resource titles = title(id, token) for id in shown
+  action enter(name: string):
+    token = name
+    shown = ["a"]
+  action leave:
+    token = ""
+    shown = []
+  view:
+    column:
+      for id, i in shown key=id:
+        image (pictures.at(i)?.src ?? "") alt=id width=40 height=40
+      button "Ann" press=enter("ann")
+      button "Bo" press=enter("bo")
+      button "Leave" press=leave
+      text titles.join(", ") testId="titles"
+      text \`\${pictures.map(p => \`\${p.width}\`).join(", ")}\` testId="widths"
+`;
+const servers={},asked=[],pairs=[],answers={'Bearer ann':['Oak']};
 let root,browser,person,held,late;
 beforeAll(async()=>{
   root=mkdtempSync(join(tmpdir(),'exact-reset-tabs-'));
@@ -259,6 +328,8 @@ beforeAll(async()=>{
   servers.launched=publish('launched',launched);
   servers.faded=publish('faded',faded,{web_routes:{client_shell:true,transition:'fade'}});
   servers.twice=publish('twice',twice);
+  servers.sends=publish('sends',sends);
+  servers.tokens=publish('tokens',tokens);
   servers.themed=publish('themed',themed,{web_settings:{version:1,slots:{theme:{from:[{key:'old-theme'}]}}}});
   browser=await suiteBrowser('chromium',{needs:['bfcache'],ignoreDefaultArgs:['--disable-back-forward-cache']});
 },120000);
@@ -293,6 +364,17 @@ function publish(name,source,manifest={}){
       if(searchParams.has('me'))return Response.json({name});
     }
     if(pathname==='/session')return person?Response.json([person]):new Response('',{status:503});
+    if(pathname==='/thumb'||pathname==='/title'){
+      const token=request.headers.get('Authorization');
+      asked.push(pathname+' '+token);
+      const headers={'Cache-Control':'max-age=600','Content-Type':pathname==='/thumb'?'image/png':'application/json'};
+      return new Response(pathname==='/thumb'?png:JSON.stringify(token),{headers});
+    }
+    if(pathname==='/save'){
+      const name=person;
+      await late?.promise;
+      return Response.json(name);
+    }
     if(pathname==='/pair'){
       pairs.push([searchParams.get('who'),searchParams.get('token')].join());
       return Response.json([searchParams.get('token')]);
@@ -660,4 +742,53 @@ test('a field that takes the reset back keeps the answer of a guard that is the 
     late=undefined;
     await context.close();
   }
+},30000);
+
+test('a tab ends its sends and drops their answers when another tab changes the person',async()=>{
+  const context=await browser.newContext();
+  person='Oak';
+  try{
+    const [first,second]=[await context.newPage(),await context.newPage()];
+    for(const page of [first,second])await visit(page,servers.sends,'/login');
+    await press(second,'Ann');
+    await shows(first,'token','ann');
+    await press(first,'Check');
+    await shows(first,'sends','none|Oak||');
+    late=Promise.withResolvers();
+    const sent=first.waitForRequest(request=>request.url().endsWith('/save'));
+    await press(first,'Save');
+    await press(first,'Save');
+    await sent;
+    await shows(first,'pending','waits');
+    await press(second,'Bo');
+    await shows(first,'token','bo');
+    await shows(first,'sends','none|none|| unknown offline');
+    await shows(first,'pending','idle');
+    late.resolve();
+    person='Fir';
+    // The next send is the next person's. An earlier answer would have come before its own.
+    await press(first,'Save');
+    await shows(first,'sends','Fir|none|bo saved| unknown offline');
+  }finally{
+    late?.resolve();
+    late=undefined;
+    await context.close();
+  }
+},30000);
+
+test('an answer that the browser keeps for one token is not given to the next',async()=>{
+  const context=await browser.newContext();
+  try{
+    const page=await context.newPage();
+    await visit(page,servers.tokens);
+    for(const [name,token] of [['Ann','Bearer ann'],['Bo','Bearer bo']]){
+      await press(page,name);
+      await shows(page,'widths','16');
+      await page.waitForFunction(()=>document.querySelector('[data-testid="titles"]').textContent);
+      expect(await page.getByTestId('titles').textContent()).toBe(token);
+      await press(page,'Leave');
+      await shows(page,'titles','');
+    }
+    expect(asked.toSorted()).toEqual(['/thumb Bearer ann','/thumb Bearer bo','/title Bearer ann','/title Bearer bo']);
+  }finally{await context.close();}
 },30000);

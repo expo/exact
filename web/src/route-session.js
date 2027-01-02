@@ -241,7 +241,7 @@ function routeFenceCommit(){
     turn.waits=null;
     if(arrived)turn.receive({navigationType:'traverse'});
   }/*}else{*//*}split-blur*/
-  let safeUrl='/';if(typeof url==='string'&&url){try{safeUrl=routeURL(url,true).url;}catch{safeUrl='/';}}const top=routeTop();
+  /*fence-sends{*/if(typeof $fenceSends==='function')$fenceSends();/*}else{*//*}fence-sends*/let safeUrl='/';if(typeof url==='string'&&url){try{safeUrl=routeURL(url,true).url;}catch{safeUrl='/';}}const top=routeTop();
   /*stays{*/let stays=false;/*}else{*//*}stays*/
   if(typeof routeAdmit==='function'&&top&&!cleared){try{
     if([nav.stack,...(nav.tabs??[]).map(t=>t[1])].every(stack=>stack.every(e=>{
