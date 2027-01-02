@@ -830,7 +830,7 @@ fn scroll_into_view_follows_its_options() {
     scroll id="page" width=200 height=100
       column height=300 flex-shrink=0
       scroll id="inner" width=200 height=60 flex-shrink=0
-        column width=600 flex-shrink=0
+        column width=600 flex-shrink=0 aria-hidden=true
           column height=200 flex-shrink=0
           text "Target" id="target" width=100 height=20 flex-shrink=0 margin-left=300
           column height=200 flex-shrink=0
