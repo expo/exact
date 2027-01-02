@@ -11,7 +11,6 @@ use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
-    fs::OpenOptions,
     io::Write,
     path::Path,
 };
@@ -668,6 +667,13 @@ pub(crate) fn emit_plan(out: &Path, plan: &[u8]) -> Result<(), Box<Diagnostic>> 
     Ok(())
 }
 
+fn write_artifact(path: &Path, bytes: &[u8], duplicate: Option<&Path>) -> std::io::Result<()> {
+    if duplicate.is_some_and(|first| std::fs::hard_link(first, path).is_ok()) {
+        return Ok(());
+    }
+    std::fs::File::create_new(path)?.write_all(bytes)
+}
+
 pub(crate) fn publish_recorded(
     out: &Path,
     files: BTreeMap<String, Vec<u8>>,
@@ -775,23 +781,14 @@ pub(crate) fn publish_recorded(
             let brotli = (measure == Measure::ExactBrotli).then(|| compressed[&revision]);
             // A watched generation is immutable. A link stays inside its fresh stage,
             // so a later save can replace any one URL without writing through a sibling.
-            let linked = if census.dev_site.is_some() && name.ends_with(".html") && asset.is_none()
-            {
-                let first = pages.entry(revision.clone()).or_insert(name);
-                *first != name
-                    && files[*first] == *bytes
-                    && std::fs::hard_link(stage.path().join(*first), &path).is_ok()
-            } else {
-                false
-            };
-            if !linked {
-                OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&path)
-                    .and_then(|mut file| file.write_all(bytes))
-                    .map_err(write_refusal)?;
-            }
+            let duplicate =
+                if census.dev_site.is_some() && name.ends_with(".html") && asset.is_none() {
+                    let first = pages.entry(revision.clone()).or_insert(name);
+                    (*first != name && files[*first] == *bytes).then(|| stage.path().join(*first))
+                } else {
+                    None
+                };
+            write_artifact(&path, bytes, duplicate.as_deref()).map_err(write_refusal)?;
             (bytes.len() as u64, brotli, revision)
         } else {
             let asset = asset

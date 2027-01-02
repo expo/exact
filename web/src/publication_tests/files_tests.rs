@@ -349,6 +349,15 @@ fn image_diagnostics_name_the_script_or_font_type() {
 }
 
 #[test]
+fn a_failed_link_still_writes_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.html");
+    let missing = dir.path().join("missing.html");
+    crate::output::write_artifact(&path, b"page", Some(&missing)).unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"page");
+}
+
+#[test]
 fn repeated_documents_share_only_immutable_development_files() {
     use std::fs;
     let source = r#"routes nav:
@@ -365,6 +374,28 @@ component App:
     let first = request.out.clone();
     let home = "index.html";
     let other = "de/other/index.html";
+    for (folder, development) in [("release", false), ("dev", true)] {
+        let mut export = request.clone();
+        export.development = development;
+        export.out.set_file_name(folder);
+        let built = crate::build_unmeasured(&export);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let index = export.out.join(home);
+        let sibling = export.out.join(other);
+        let page = fs::read(&index).unwrap();
+        assert_eq!(fs::read(&sibling).unwrap(), page);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_ne!(
+                index.metadata().unwrap().ino(),
+                sibling.metadata().unwrap().ino(),
+                "{folder}"
+            );
+        }
+        fs::write(index, "edited").unwrap();
+        assert_eq!(fs::read(sibling).unwrap(), page);
+    }
     let built = session.build_observed(&request).0;
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let original = fs::read(first.join(home)).unwrap();
