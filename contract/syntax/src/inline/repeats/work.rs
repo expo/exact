@@ -2,15 +2,16 @@
 //!
 //! Each place has a request, a mutation, a task or an ID of its own. The checks read those of the
 //! first place for all of them. A request or a task at the root runs while the conditions around
-//! its place hold, and a check follows what these read and not their value. The first place is
-//! therefore enough if the conditions around the others read the same names and call nothing. A
-//! finding at one of these declarations could be needed at each place, so its span stands for
-//! itself ([`Shared`](crate::inline::Shared)) and the page is then expanded again with these
-//! places apart.
+//! its place hold. A check follows the names that these read and which of them they compare, as a
+//! comparison can test that an answer is current. It does not follow their value. The first place
+//! is therefore enough if the conditions around the others read and compare the same and call
+//! nothing. A finding at one of these declarations could be needed at each place, so its span
+//! stands for itself ([`Shared`](crate::inline::Shared)) and the page is then expanded again with
+//! these places apart.
 
 use super::{common, Drawn, Path};
 use crate::inline::{arms::Places, routes::collect_expr_idents, Ctx, Gate};
-use crate::{Expr, Span};
+use crate::{BinOp, Expr, Span};
 use std::collections::BTreeSet;
 
 /// How many of each declaration an expansion has.
@@ -35,8 +36,15 @@ pub(in crate::inline) struct Work {
 /// The span of what a draw declares, and whether it runs while the conditions around hold.
 pub(in crate::inline) type Lifted = (Span, bool);
 
-/// The names that a condition reads, or `None` if a check can depend on more than these.
-type Condition = Option<BTreeSet<String>>;
+/// What a condition reads, or `None` if a check can depend on more.
+type Condition = Option<Reads>;
+
+#[derive(Clone, Default)]
+struct Reads {
+    names: BTreeSet<String>,
+    /// The names on the two sides of each comparison, in one order.
+    compared: BTreeSet<[BTreeSet<String>; 2]>,
+}
 
 impl<'a> Ctx<'a> {
     /// Whether the places of a fill can share its work.
@@ -93,7 +101,7 @@ impl<'a> Ctx<'a> {
     fn conditions(&self) -> impl Iterator<Item = Condition> + use<'_, 'a> {
         self.gates.iter().map(|gate| match gate {
             Gate::Shown(condition) => self.plain(condition),
-            _ => Some(BTreeSet::new()),
+            _ => Some(Reads::default()),
         })
     }
 
@@ -108,9 +116,24 @@ impl<'a> Ctx<'a> {
         if condition.walk().any(calls) {
             return None;
         }
-        let mut reads = BTreeSet::new();
-        collect_expr_idents(condition, &mut BTreeSet::new(), &mut reads);
-        let bound = reads.iter().any(|name| self.binders.contains(name));
+        let names = |e: &Expr| {
+            let mut names = BTreeSet::new();
+            collect_expr_idents(e, &mut BTreeSet::new(), &mut names);
+            names
+        };
+        let compared = condition.walk().filter_map(|e| match e {
+            Expr::Binary(BinOp::Eq | BinOp::Ne, a, b, _) => {
+                let mut sides = [names(a), names(b)];
+                sides.sort();
+                Some(sides)
+            }
+            _ => None,
+        });
+        let reads = Reads {
+            names: names(condition),
+            compared: compared.collect(),
+        };
+        let bound = reads.names.iter().any(|name| self.binders.contains(name));
         (!bound).then_some(reads)
     }
 
@@ -128,12 +151,19 @@ impl<'a> Ctx<'a> {
         }
         let common = common(&drawn.paths.borrow()[0], path);
         let reads = |conditions: &mut dyn Iterator<Item = Condition>| -> Condition {
-            let all: Option<Vec<_>> = conditions.skip(common).collect();
-            Some(all?.into_iter().flatten().collect())
+            conditions
+                .skip(common)
+                .try_fold(Reads::default(), |mut all, reads| {
+                    let reads = reads?;
+                    all.names.extend(reads.names);
+                    all.compared.extend(reads.compared);
+                    Some(all)
+                })
         };
         let first = reads(&mut work.conditions.iter().cloned());
         let here = reads(&mut self.conditions());
-        matches!((first, here), (Some(first), Some(here)) if here.is_subset(&first))
+        matches!((first, here), (Some(first), Some(here))
+            if first.names == here.names && first.compared.is_subset(&here.compared))
     }
 
     /// Note that this place holds the work of `drawn`.

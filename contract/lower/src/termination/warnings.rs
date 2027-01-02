@@ -86,7 +86,7 @@ pub fn plan_warnings_mapped(plan: &Plan, mapped: &Sites) -> Vec<LowerError> {
 
 /// The list steps of one plan, which are estimated once for all the views they are named from.
 #[derive(Default)]
-pub(crate) struct Estimates(OnceCell<(Vec<SiteBound>, RefCell<Visits>)>);
+pub(crate) struct Estimates(pub(super) OnceCell<(Vec<SiteBound>, RefCell<Visits>)>);
 
 pub(crate) fn append(
     result: &Result<(Plan, Option<Sites>), Vec<LowerError>>,

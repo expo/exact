@@ -535,7 +535,7 @@ The type check and those passes still copy `children` into each place in cases s
 
 - The places can show at the same time, as two `children` in one `column` do.
 - A `for` stands between the place and the `if` or `match`.
-- `children` contains a `resource` or a `task`, and the conditions around the two places read different names or call a function.
+- `children` contains a `resource` or a `task`, and the conditions around the two places read different names, compare different ones or call a function, or a `match` chooses between the places.
 - The app declares a `collection`.
 
 The passes that choose which components share a body also copy `children` that contain a `resource`, a `mutation` or a `task`, or that call `localId`.
@@ -845,7 +845,7 @@ component Badge(name: string):
     text `${inbox.unread} unread`
 ```
 
-For a `resource` or a `task`, the conditions of the later arms may read only names that the first arm’s condition reads, and none of them may call a function. Otherwise the later arm gets a copy.
+For a `resource` or a `task`, the `if` conditions around a later place must read the same names as those around the first place and repeat each `==` or `!=` between names there. None of them may call a function. Otherwise the later place gets a copy. So does each arm of a `match`.
 
 A label that contains another such wrapper is expanded once for the arms with a box and once for those with a link or a button, because the inner wrapper follows different rules in each.
 

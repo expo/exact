@@ -1278,25 +1278,6 @@ fn check_with_sites(
         }
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
-    let strings = types.shapes.strings.clone();
-    let apart = |errors: &[TypeError], expanded: &contract_syntax::Expanded| {
-        let found = errors.iter().map(|e| (e.span, &*e.message));
-        let at = (expanded.shared_calls()).apart(found, !errors.is_empty());
-        if at.is_empty() {
-            return None;
-        }
-        let mut apart = file.clone();
-        contract_syntax::inline::keep_calls_apart(&mut apart, at);
-        let kind = (capture_sites, capture_callers, copies);
-        let (result, holes) = check_with_sites(&apart, kind, style_attr, strings.clone());
-        result.err().map(|errors| (Err(errors), holes))
-    };
-    // A place can hide the refusal of another.
-    if expanded.shared_calls().works() && !sink.errors.is_empty() {
-        if let Some(refused) = apart(&sink.errors, &expanded) {
-            return refused;
-        }
-    }
     // The checks would visit every copy.
     if contract_syntax::inline::Refusal::names(&sink.errors, contract_syntax::inline::COPIES) {
         return (Err(sink.errors), sink.holes);
@@ -1328,8 +1309,16 @@ fn check_with_sites(
     contract_syntax::hygiene(&mut expanded, file);
     phase.end(|| expanded.counts());
     expanded.own_layouts();
-    if let Some(refused) = apart(&sink.errors, &expanded) {
-        return refused;
+    let found = sink.errors.iter().map(|e| (e.span, &*e.message));
+    let at = (expanded.shared_calls()).apart(found, !sink.errors.is_empty());
+    if !at.is_empty() {
+        let mut apart = file.clone();
+        contract_syntax::inline::keep_calls_apart(&mut apart, at);
+        let kind = (capture_sites, capture_callers, copies);
+        let strings = types.shapes.strings.clone();
+        if let (Err(errors), holes) = check_with_sites(&apart, kind, style_attr, strings) {
+            return (Err(errors), holes);
+        }
     }
     let holes = sink.holes;
     if sink.errors.is_empty() {
