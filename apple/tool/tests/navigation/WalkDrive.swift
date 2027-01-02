@@ -48,7 +48,7 @@ extension FrameObserver {
     }
   #endif
 
-  func drive(
+  @MainActor func drive(
     _ step: [String: String], _ controller: ScreenController, _ h: SessionView, _ window: UIWindow
   ) throws {
     changeCaptureTop(step, h)
@@ -294,6 +294,88 @@ extension FrameObserver {
       }
     #endif
     #if FIELD
+      #if NAVIGATION && SCROLL
+        if let step = step["list-search"] {
+          guard let field = editField(h, named: "Find") as? UISearchTextField,
+            let bar = sequence(first: field as UIView, next: \.superview).first(where: {
+              $0 is UISearchBar
+            }) as? UISearchBar,
+            let header = bar.superview, let list = header.superview as? UIScrollView,
+            let item = h.navigation.values.first?.topViewController?.navigationItem,
+            item.titleView != nil, item.searchController == nil
+          else { throw NSError(domain: "missing list bar or navigation title", code: 1) }
+          if step == "edit" {
+            list.contentOffset = .zero
+            guard field.becomeFirstResponder() else { throw NSError(domain: "focus", code: 1) }
+            field.insertText("bound")
+            return
+          }
+          if step == "cancel" {
+            guard field.becomeFirstResponder() else { throw NSError(domain: "refocus", code: 1) }
+            bar.delegate?.searchBarCancelButtonClicked?(bar)
+            guard field.text == "", !field.isFirstResponder else {
+              throw NSError(domain: "Cancel left a query or keyboard", code: 1)
+            }
+            return
+          }
+          var failures = [String]()
+          let id = UInt32(field.tag)
+          let originalDelegate = field.delegate
+          if var node = h.snapshot?.node(id) {
+            node.flags |= SceneFlag.fieldBare
+            if selectedViewType(h, node) != type(of: header) { failures.append("bare styling") }
+            let draft = UITextField()
+            draft.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
+            h.views[id] = draft
+            if draft.markedTextRange == nil || selectedViewType(h, node) != UITextField.self {
+              failures.append("composing editor replaced")
+            }
+            h.views[id] = field
+          }
+          if field.textInputHost !== h { failures.append("owner") }
+          for automation in [false, true] {
+            let elements = h.accessibleContent(
+              UInt32(list.tag), forAutomation: automation, inside: true)
+            if !elements.contains(where: { ($0 as? UIView) === bar || $0 is UIToolbar }) {
+              failures.append("Cancel missing for automation=\(automation)")
+            }
+          }
+          bar.delegate?.searchBarSearchButtonClicked?(bar)
+          if field.isFirstResponder { failures.append("Return") }
+          _ = field.becomeFirstResponder()
+          if let scene = h.snapshot {
+            h.applyInputGates([id], scene, { _ in true }, { _ in true })
+            if header.isUserInteractionEnabled || field.isFirstResponder || bar.showsCancelButton {
+              failures.append("inert search bar")
+            }
+            h.applyInputGates([id], scene, { _ in false }, { _ in false })
+            if !header.isUserInteractionEnabled || !field.becomeFirstResponder() {
+              failures.append("search bar stayed inert")
+            }
+          }
+          holdLeavingField(h, false, [], [id])
+          h.remove(id)
+          if header.superview != nil && header.alpha != 0 {
+            failures.append("visible while leaving")
+          }
+          h.endLeavingField()
+          if header.superview != nil || !field.isDescendant(of: bar)
+            || field.delegate !== originalDelegate
+          {
+            failures.append("detachment")
+          }
+          h.update(id)
+          h.mount(id)
+          guard let next = h.views[id] as? UISearchTextField, next !== field,
+            next.text == "bound", next.isDescendant(of: list)
+          else {
+            failures.append("restoring query")
+            throw NSError(domain: failures.joined(separator: ", "), code: 1)
+          }
+          if !failures.isEmpty { throw NSError(domain: failures.joined(separator: ", "), code: 1) }
+          return
+        }
+      #endif
       if step["probe-field-writes"] != nil {
         guard let field = editField(h) else {
           throw NSError(domain: "field write probe needs a mounted editor", code: 1)

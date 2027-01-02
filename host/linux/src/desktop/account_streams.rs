@@ -7,7 +7,6 @@ use exact_core_engine::StreamCommand;
 use std::collections::VecDeque;
 
 pub(super) struct Streams {
-    pub rows: String,
     live: Option<Live>,
 }
 
@@ -22,12 +21,12 @@ struct Live {
 }
 
 impl Streams {
-    pub fn new(rows: String) -> Option<Box<Self>> {
-        (!rows.is_empty()).then(|| Box::new(Self { rows, live: None }))
+    pub fn new(rows: &str) -> Option<Box<Self>> {
+        (!rows.is_empty()).then(|| Box::new(Self { live: None }))
     }
 
     /// Give the shown engine what its connections report.
-    pub fn hear<B: LeasedBackend + 'static>(&mut self, door: &mut AccountDoor<'_, B>) {
+    pub fn hear<'a, B: LeasedBackend + 'static, S: Seat<'a, B>>(&mut self, door: &mut S) {
         let generation = door.generation();
         self.live.take_if(|live| live.generation != generation);
         let (Some(live), Some(engine)) = (&self.live, door.engine()) else {
@@ -44,9 +43,9 @@ impl Streams {
 
     /// Do what the shown engine asks of its connections. Call once the door has its requests
     /// and the engine has handed out its cancelled work, which stops the streams it retires.
-    pub fn run<B: LeasedBackend + 'static>(
+    pub fn run<'a, B: LeasedBackend + 'static, S: Seat<'a, B>>(
         &mut self,
-        door: &mut AccountDoor<'_, B>,
+        door: &mut S,
         input: &Sender<Action>,
     ) {
         let generation = door.generation();
@@ -139,8 +138,9 @@ fn a_stop_cancels_a_start_waiting_for_the_store() {
         hours: None,
     };
     let opener = opener(font, Rc::new(Cell::new(window)), rows.into());
-    let mut door = AccountDoor::open(fixture.config, &store, opener, Arc::new(|| {})).unwrap();
-    let mut streams = Streams::new(rows.into()).unwrap();
+    let door = AccountDoor::open(fixture.config, &store, opener, Arc::new(|| {})).unwrap();
+    let mut door = Alone::new(door);
+    let mut streams = Streams::new(rows).unwrap();
     let (input, _events) = mpsc::channel();
     // The store becomes busy between taking the work and filling the header.
     assert!(door.take_outbound().requests.is_empty());

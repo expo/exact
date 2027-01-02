@@ -298,7 +298,7 @@ pub(crate) fn vendor_attr_len(src: &str, pos: usize) -> Option<usize> {
     (after.starts_with('=') && !after.starts_with("==")).then_some(len)
 }
 
-fn scan_ident_tail(bytes: &[u8], pos: &mut usize) {
+pub(crate) fn scan_ident_tail(bytes: &[u8], pos: &mut usize) {
     while *pos < bytes.len()
         && (bytes[*pos].is_ascii_alphanumeric()
             || bytes[*pos] == b'_'

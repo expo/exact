@@ -667,3 +667,30 @@ component App:
     stages::host_session(&plan, &mut census, &mut String::new(), &[], (true, false)).unwrap();
     assert!(census.inspector.unwrap().positions().is_some());
 }
+
+#[test]
+fn only_a_fade_that_can_reset_listens_for_drafts() {
+    for verb in ["open", "reset"] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state draft = ""
+  resource result = lookup(draft) as shape string
+  action change:
+    nav = {verb}(nav, "/")
+  view:
+    column:
+      input bind=draft aria-label="Draft"
+      button "Change" press=change
+      text result
+"#
+        );
+        let raw = contract::compile(&source).unwrap();
+        let mut plan = crate::plan::Plan::new(&raw);
+        plan.facts.route_options.slide = true;
+        plan.facts.route_options.page_fade = true;
+        let script = crate::page_motion::script(&plan);
+        assert_eq!(script.contains("$slideEdit"), verb == "reset");
+    }
+}

@@ -10,6 +10,8 @@ use crate::{Component, Span, SyntaxError};
 pub struct MembersLine {
     /// The path as written.
     pub path: String,
+    /// `by platform`: a target's own sibling of the file replaces it (LLP 1091).
+    pub by_platform: bool,
     /// The line's place among the component's own members.
     pub at: Splice,
     /// Where.
