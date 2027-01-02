@@ -8,7 +8,7 @@ use crate::{
     parts::{Edges, meet},
     quick::QuickSet,
     render::{Chunk, Draws, Renderer, Shown},
-    tiles::{Place, Port, SPARE, Tiles},
+    tiles::{AWAY, Place, Port, Tiles},
 };
 use exact_gpu_device::*;
 use std::ops::Range;
@@ -327,7 +327,7 @@ impl Tiles {
     ) -> (Spans, Vec<RasterKey>) {
         let placed = placed_in(&self.renderer.groups, base(at, clip), scrolled);
         let screen = [whole.size.width as f32, whole.size.height as f32];
-        let spare = SPARE * i64::from(whole.size.width) * i64::from(whole.size.height);
+        let spare = AWAY * i64::from(whole.size.width) * i64::from(whole.size.height);
         let wanted = match self.renderer.has_all(spare) {
             true => vec![],
             false => {
