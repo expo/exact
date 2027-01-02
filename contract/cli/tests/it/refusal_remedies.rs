@@ -397,6 +397,90 @@ fn an_action_held_outside_a_prop_is_refused_where_it_is_written() {
 }
 
 #[test]
+fn an_optional_module_answer_needs_a_record_or_a_repeatable_read() {
+    let app = crate::diagnostics::App::new();
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"sample.cards","name":"Cards"},"packages":["local/cards"]}"#,
+    );
+    let declare = |kind: &str, answer: &str| {
+        app.write(
+            "modules/cards/module.contract",
+            &format!("type Entry = {{ value: option<string> }}\nmodule:\n  {kind} lookup() -> {answer}\n"),
+        );
+    };
+    let compile = |body: &str| {
+        let source = format!(
+            r#"use lookup as load, Entry from "local/cards"
+component App:
+  {body}
+  view:
+    text "Cards"
+"#
+        );
+        contract::compile_path(&app.write("app.contract", &source))
+    };
+    let resource = "resource card = load() as shape string?";
+    let send = |shape: &str| {
+        format!("mutation card as shape {shape}\n  action open:\n    send card = load()")
+    };
+    declare("async", "option<string>");
+    for (body, id, at) in [
+        (resource.into(), "contract-module-kind", (3, 3)),
+        (
+            "action open:\n    load()".into(),
+            "contract-module-kind",
+            (4, 5),
+        ),
+        (send("string"), "contract-module-answers", (5, 5)),
+        (send("string?"), "type-option-option", (3, 26)),
+        (send("Entry"), "contract-module-answers", (5, 5)),
+    ] {
+        let e = compile(&body).unwrap_err();
+        assert_eq!(e.id, id, "{body}: {e}");
+        assert_eq!((e.span.line, e.span.col), at, "{body}: {e}");
+        for term in [
+            "`load`",
+            "`local/cards`",
+            "For `async`",
+            "`app.ts`",
+            "optional field",
+            "update all callers",
+            "`read lookup`",
+            "resource",
+        ] {
+            assert!(e.message.contains(term), "{body}: {e}");
+        }
+        assert!(
+            !e.message.contains("send m =") && !e.message.contains("write `as shape"),
+            "{e}"
+        );
+    }
+    declare("read", "option<string>");
+    compile(resource).unwrap();
+    declare("present", "option<string>");
+    let e = compile(&send("Entry")).unwrap_err();
+    assert!(
+        e.message.contains("optional field")
+            && e.message
+                .contains("repeatable `async` query with no TypeScript callers"),
+        "{e}"
+    );
+    for kind in ["async", "present"] {
+        declare(kind, "Entry");
+        compile(&send("Entry")).unwrap();
+    }
+    declare("async", "option<string>");
+    app.write(
+        "app.ts",
+        r#"import { lookup } from "local/cards";
+export async function findCard() { return { value: await lookup() }; }
+"#,
+    );
+    compile(&send("Entry").replace("load()", "findCard()")).unwrap();
+}
+
+#[test]
 fn an_optional_module_argument_refuses_an_action_where_it_is_written() {
     let app = crate::modules::bell_app_with_sound();
     let refused = |value: &str| {

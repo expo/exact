@@ -65,7 +65,11 @@ pub(super) fn stmts(
                     continue;
                 }
                 if let Some(shape) = shapes.get(target.as_str()) {
-                    check_answers(m, args, Some(shape), target, *span, errors);
+                    if let Some(e) = surfaces.optional_send(m, *span, Some(shape)) {
+                        errors.push(e);
+                    } else {
+                        check_answers(m, args, Some(shape), target, *span, errors);
+                    }
                 }
                 match call(m, std::mem::take(args), *span, surfaces) {
                     Ok(rewritten) => *args = rewritten,
@@ -76,6 +80,10 @@ pub(super) fn stmts(
                 let Some(m) = modules.get(name.as_str()) else {
                     continue;
                 };
+                if let Some(e) = surfaces.optional_send(m, *span, None) {
+                    errors.push(e);
+                    continue;
+                }
                 let refusal = match (m.kind, &m.answers) {
                     (ModuleKind::Send, None) => None,
                     (ModuleKind::Send, Some(_)) => Some(format!(
