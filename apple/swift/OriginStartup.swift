@@ -253,6 +253,7 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
         installOriginTransport(self, host)
         mounted = host
         guard !windowless else {
+          pumpAppTransport(host)
           dropStart()
           if hasPositiveLayout { layout(host, in: view.safeAreaLayoutGuide.layoutFrame) }
           return

@@ -816,6 +816,7 @@ impl Collecting {
         if let Some(line) = journal {
             lines.push(line);
         }
+        let before = self.engine.next_turn_index();
         let verdict = self.engine.apply_origin_writes(ticket, owed, lines, || {
             hook_rc
                 .borrow_mut()
@@ -823,6 +824,11 @@ impl Collecting {
                 .conclude_publish(owed_backup.clone(), false, mark_refused)
         });
         if verdict == Verdict::Accepted {
+            // Recording this answer can also deliver a kept failure. Admit its
+            // edits before the writer collects the work released by this answer.
+            if self.engine.plan().has_kept_mutations() {
+                self.after_turns(before);
+            }
             let mut hook = hook_rc.borrow_mut();
             hook.state.conclude_publish(owed_backup, true, mark_refused);
             if exact_plan::collection::KEPT_MUTATIONS && hook.state.has_published_window() {

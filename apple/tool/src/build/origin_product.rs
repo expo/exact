@@ -497,7 +497,10 @@ pub(super) fn command(
         probe,
         (selected.collection, hooks.clock),
     );
-    directory.as_mut_os_string().push(selected.colour_suffix());
+    let code = exact_apple_stamp::host_manifest::sha256_hex(selected.code.to_string().as_bytes());
+    directory
+        .as_mut_os_string()
+        .push(format!("-{}", &code[..12]));
     if images {
         directory.as_mut_os_string().push("-img");
     }

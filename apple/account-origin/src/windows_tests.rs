@@ -1276,6 +1276,8 @@ fn taking_a_window_intent_posts_and_forgets_a_kept_refusal() {
     };
     loop {
         wait();
+        #[cfg(exact_canvas_images)]
+        check_idle_image_reports(&mut app, view);
         let before = app.signal.count();
         assert_eq!(take(), 0);
         let after = app.signal.count();
@@ -1292,4 +1294,28 @@ fn taking_a_window_intent_posts_and_forgets_a_kept_refusal() {
     unsafe { exact_account_view_free(view) };
     app.settle();
     assert_eq!(app.notes(), [vec!["error"], vec!["error"]]);
+}
+
+#[cfg(all(feature = "windows", exact_canvas_images))]
+fn check_idle_image_reports(app: &mut App, view: *mut c_void) {
+    let mut size = exact_scene::NaturalImageSize {
+        session: app.engine(A).engine().session(),
+        revision: 0,
+        node: 0,
+        generation: 0,
+        width: 12.,
+        height: 12.,
+        source_offset: 0,
+        source_count: 1,
+    };
+    let report = |size| unsafe {
+        crate::view::exact_account_view_image_sizes(view, size, 1, b"x".as_ptr(), 1)
+    };
+    let before = app.signal.count();
+    let turn = app.engine(A).next_turn_index();
+    assert!(report(&size));
+    size.width = f32::NAN;
+    assert!(!report(&size));
+    assert_eq!(app.engine(A).next_turn_index(), turn);
+    assert_eq!(app.signal.count(), before);
 }

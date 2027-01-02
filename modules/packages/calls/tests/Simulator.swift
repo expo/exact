@@ -13,6 +13,7 @@ import UIKit
   let defaults = UserDefaults.standard
   defaults.removeObject(forKey: "decline")
   if history {
+    defaults.removeObject(forKey: "fresh")
     // A process started by simctl spawn can use a cache outside the app container.
     let cache = try! FileManager.default.url(
       for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -47,9 +48,12 @@ import UIKit
   // Deliver the call actions in one turn. Waiting between them lets UIKit
   // connect the foreground scene while the server acknowledges the first call.
   let deadline = Date().addingTimeInterval(10)
-  while !UserDefaults.standard.bool(forKey: "decline") && Date() < deadline {
+  while (!defaults.bool(forKey: "decline") || (history && !defaults.bool(forKey: "fresh")))
+    && Date() < deadline
+  {
     RunLoop.main.run(mode: .tracking, before: deadline)
   }
+  precondition(!history || defaults.bool(forKey: "fresh"), "no HTTP answer before adoption")
   receiver.provider(kit, didDeactivate: AVAudioSession.sharedInstance())
   Task { @MainActor in
     // A process started by simctl spawn has no scene request from SpringBoard.
@@ -70,10 +74,8 @@ import UIKit
             return view.subviews.flatMap(labels)
           }
           let rows = labels(root.view).sorted()
-          if rows != ["Saved", "answer", "decline", "incoming", "incoming"] {
-            try? await Task.sleep(for: .milliseconds(50))
-            continue
-          }
+          NSLog("First window layout %@", rows)
+          precondition(rows == ["Fresh", "Saved", "answer", "decline", "incoming", "incoming"])
           precondition(defaults.integer(forKey: "starts") == 2, "database reopened at adoption")
         }
         receiver.provider(kit, perform: CXEndCallAction(id))

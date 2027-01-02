@@ -1,7 +1,7 @@
 import ExactTransport
 import UIKit
 
-private func finishPushTurn<T>(_: T) -> Bool { false }
+@inline(__always) private func finishWindowlessWake<T>(_: T) -> Bool { false }
 
 final class TransportOwner {
   let carrier = URLCarrier(queue: .main)
@@ -17,7 +17,7 @@ final class TransportOwner {
     linkSourcePictures(host, self)
     carrier.attach(session: session) { [weak host] in
       guard let host else { return }
-      if !finishPushTurn(host) { host.take() }
+      if !finishWindowlessWake(host) { host.take() }
     }
     carrier.pumped = { [weak host, weak self] in
       self?.flushKept(sessionId: host?.identity ?? 0)
@@ -172,9 +172,7 @@ private func openSession(
   _ view: SessionView, _ session: UnsafeMutableRawPointer, _ location: String, restore: Bool
 ) -> Bool {
   if restore, let kept = TransportOwner.readKeptData() {
-    let owner = view.transport ?? TransportOwner()
-    if view.transport == nil { owner.carrier.attach(session: session, changed: {}) }
-    let opened = owner.carrier.openKept(location: location, kept: kept)
+    let opened = URLCarrier.openKept(session: session, location: location, kept: kept)
     // A collection stages the saved answers and opens on its own clock.
     if !stagesKeptAnswers(view) { return opened }
   }

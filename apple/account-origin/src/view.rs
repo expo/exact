@@ -340,11 +340,16 @@ entry!(exact_account_view_image_sizes(v, records: *const exact_scene::NaturalIma
     let Some(sizes) = v.remember(result) else {
         return false;
     };
-    let ok = v.verdict("report sizes for the shown image", |engine| engine.image_sizes(&sizes),
-        &[Verdict::Accepted, Verdict::Idle, Verdict::Dropped]);
-    v.prune();
-    if ok {
-        v.origin().woke();
+    let mut ran = false;
+    let ok = v.verdict("report sizes for the shown image", |engine| {
+        let before = engine.next_turn_index();
+        let verdict = engine.image_sizes(&sizes);
+        ran = before != engine.next_turn_index();
+        verdict
+    }, &[Verdict::Accepted, Verdict::Idle, Verdict::Dropped]);
+    if ran {
+        v.prune();
+        v.post_released();
     }
     ok
 });
