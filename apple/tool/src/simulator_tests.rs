@@ -1,5 +1,22 @@
 use super::*;
 
+#[test]
+fn cold_app_setup_has_more_time_than_probes() {
+    for (command, seconds) in [
+        ("install", 180),
+        ("launch", 180),
+        ("bootstatus", 90),
+        ("spawn", 30),
+        ("terminate", 30),
+    ] {
+        assert_eq!(
+            command_limit(&[command, "device", "app"]),
+            Duration::from_secs(seconds),
+            "{command}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_failed_probe_keeps_its_status_and_separate_streams() {

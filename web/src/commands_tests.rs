@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn focus_alone_omits_scroll_lookup_options() {
+    let code = crate::expr_tests::build(
+        r#"component App:
+  action move:
+    focus("entry")
+  view:
+    column:
+      input id="entry" aria-label="Entry"
+      button "Move" press=move
+"#,
+    )
+    .unwrap();
+    assert!(code.contains("function focusById("));
+    for unused in ["revealById", "includeAriaHidden", "includeInert"] {
+        assert!(!code.contains(unused), "{unused}");
+    }
+}
+
+#[test]
 fn only_pages_that_restore_a_row_ship_the_offset_calculation() {
     for arg in ["", ", offset=0", ", offset=within"] {
         let source = format!(
@@ -16,6 +35,7 @@ fn only_pages_that_restore_a_row_ship_the_offset_calculation() {
 "#
         );
         let code = crate::expr_tests::build(&source).unwrap();
+        assert!(!code.contains("revealById"));
         assert_eq!(
             code.contains("offsetAt(at)+offset"),
             !arg.is_empty(),

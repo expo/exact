@@ -1346,12 +1346,19 @@ pub fn load_sizes(p: &Plan) -> bool {
     p.nodes.iter().any(|n| takes_load_size(p, &n))
 }
 
-/// Whether an action hears a pinch.
+/// Whether a host needs to project the midpoint of a pinch into page coordinates.
 pub fn pinches(p: &Plan) -> bool {
     use exact_plan::EventKind::{Pinch, Pinchrelease};
     p.handlers
         .iter()
         .any(|h| matches!(h.event, Pinch | Pinchrelease))
+}
+
+/// Whether an action follows a pan before the finger lifts.
+pub fn pan_updates(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Panupdate)
 }
 
 /// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be

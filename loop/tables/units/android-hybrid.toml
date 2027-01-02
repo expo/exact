@@ -17,6 +17,7 @@ paths = [
     "apple/glass/ButtonConfiguration.swift",
     "apple/glass/GlassHost.swift",
     "apple/tool/tests/gestures/down-capture",
+    "apple/tool/tests/gestures/photo-pan/app.contract",
     "apple/tool/tests/navigation/visit_picker.contract",
     "apps/hello",
     "apps/notes",

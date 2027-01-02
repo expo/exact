@@ -697,6 +697,11 @@ class SceneState : SlotOwner() {
                 stickyChanged = transforms.updateSticky(this, node)
                 if (stickyChanged) gesturesChanged = true
                 node.inert = geometry and 1 != 0
+                // A cover can take the contact without changing the gesture declaration.
+                if (GESTURE_TRANSFORMS && (oldInert != node.inert && id in gestureNodeIds ||
+                        (oldFlags xor node.flags) and FLAG_COVERED != 0 && gestureNodeIds.isNotEmpty())) {
+                    gesturesChanged = true
+                }
                 if (geometry and 16 != 0 && node.kind == KIND_FIELD) {
                     val previous = if (isNew) priorFields?.get(id) else oldGen.takeIf { oldKind == KIND_FIELD }
                     if (previous != nextGeneration) {

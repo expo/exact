@@ -12,6 +12,7 @@ doctest = false
 
 [features]
 account-modules = ["exact-auth-door/account-modules", "exact-apple-session/app-modules", "dep:exact-js-value"]
+account-module-streams = ["account-modules", "exact-apple-session/module-pulls"]
 account-streams = ["exact-auth-door/stream-retirement", "exact-apple-session/event-streams"]
 account-sockets = ["account-actor", "exact-apple-session/actor-sockets"]
 account-actor = ["app-sources", "dep:exact-js-api", "dep:exact-service-http", "dep:libc", "dep:socket2", "exact-auth-door/account-actor"]
@@ -60,6 +61,7 @@ exact-library-session = { path = "../../app-library/session", features = ["http"
 exact-auth-door = { path = "../../auth/door", features = ["compiled-streams"] }
 
 [dev-dependencies]
+exact-js-api = { path = "../../js/api" }
 exact-app = { path = "../../app-library/sdk" }
 exact-js-ts-build = { path = "../../js/ts-build" }
 exact-module-schema = { path = "../../modules/schema" }

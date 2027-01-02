@@ -57,7 +57,10 @@ pub(super) fn check_report(
         summary
     };
     let mut target_findings = Vec::new();
-    let preview = request.host.is_none() && request.flag("strict");
+    // An app that names its hosts is checked for those alone.
+    let preview = request.host.is_none()
+        && request.flag("strict")
+        && super::named_hosts(&path).is_none_or(|hosts| hosts.is_empty());
     let host = request.host.or(preview.then_some("preview"));
     let mut unchecked = None;
     let admission_plan = host.and_then(|host| {
@@ -1070,6 +1073,14 @@ pub(super) fn check_report(
                 Ok(rows) => requirements = rows,
                 Err(error) => findings.push(Diagnostic::new(ids::CHECK_FINDING, error.to_string())),
             }
+        }
+        if request.verb == "check"
+            && host == "ios"
+            && !is_origin
+            && standalone::is_standalone(request, host)
+            && !findings.iter().any(is_error)
+        {
+            findings.extend(standalone::stack_height(&ctx));
         }
         // `--strict` fails on a warning, so it omits what a shipped app runs without.
         let warn = request.verb == "check" && !request.flag("strict");

@@ -197,7 +197,7 @@ impl Ctx<'_> {
     }
 
     fn path_of_arms(&self) -> Path {
-        let chosen = |gate: &Gate| matches!(gate, Gate::Shown(_) | Gate::Option);
+        let chosen = |gate: &Gate| matches!(gate, Gate::Shown(_) | Gate::Option(_));
         let arms = self.arms.iter().zip(&self.gates);
         arms.map(|(&arm, gate)| (arm, chosen(gate))).collect()
     }

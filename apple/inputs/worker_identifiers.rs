@@ -6,6 +6,8 @@ use exact_apple_session::identifiers;
 pub(super) struct IdentifierRows {
     entries: Vec<(u32, u32, usize)>,
     text: String,
+    /// The stamp of the table before this one, and how many of its first entries are the same.
+    follows: Option<((u64, u64), usize)>,
 }
 
 impl IdentifierRows {
@@ -18,11 +20,12 @@ impl IdentifierRows {
         Some((slot, id, &self.text[self.end(index)..end]))
     }
 
-    fn prefix(&self, count: usize, exact: bool) -> Self {
+    fn prefix(&self, count: usize, exact: bool, stamp: Option<(u64, u64)>) -> Self {
         let text_end = self.end(count);
         let mut rows = Self {
             entries: Vec::with_capacity(if exact { count } else { self.entries.len() }),
             text: String::with_capacity(if exact { text_end } else { self.text.len() }),
+            follows: stamp.map(|stamp| (stamp, count)),
         };
         rows.entries.extend_from_slice(&self.entries[..count]);
         rows.text.push_str(&self.text[..text_end]);
@@ -58,7 +61,7 @@ impl Frame {
                 matching += 1;
                 return;
             }
-            let rows = changed.get_or_insert_with(|| old.prefix(matching, false));
+            let rows = changed.get_or_insert_with(|| old.prefix(matching, false, self.stamp));
             rows.text.push_str(name);
             rows.entries.push((slot, id, rows.text.len()));
         });
@@ -67,7 +70,7 @@ impl Frame {
         if let Some(rows) = changed {
             self.rows = Some(Arc::new(rows));
         } else if matching != old.entries.len() {
-            self.rows = (matching != 0).then(|| Arc::new(old.prefix(matching, true)));
+            self.rows = (matching != 0).then(|| Arc::new(old.prefix(matching, true, self.stamp)));
         } else if self.stamp.is_some_and(|s| s.0 == stamp.0) {
             return;
         }
@@ -93,11 +96,19 @@ pub unsafe extern "C" fn exact_worker_identifiers(
     }) else {
         return cursor;
     };
+    let follows = rows.as_ref().and_then(|rows| rows.follows);
+    let follows = follows.filter(|(stamp, _)| {
+        let cursor = cursor.as_ref();
+        cursor.is_some_and(|cursor| cursor.matches_stamp(Some(*stamp)))
+    });
+    let same = follows.map_or(0, |(_, count)| count);
+    let last = rows.as_ref().and_then(|rows| rows.entries[..same].last());
     identifiers::read_test_identifiers(
+        last.map_or(0, |(slot, ..)| slot + 1),
         |_, visit| {
             if let Some(rows) = &rows {
-                let mut start = 0;
-                for &(slot, id, end) in &rows.entries {
+                let mut start = rows.end(same);
+                for &(slot, id, end) in &rows.entries[same..] {
                     visit(slot, id, &rows.text[start..end]);
                     start = end;
                 }

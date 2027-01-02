@@ -140,10 +140,25 @@ pub(crate) enum InlineStep {
 /// What a frame with an inline phase keeps between its runs.
 #[derive(Default)]
 pub(crate) struct Held {
+    pub(crate) line_feed: Option<fn(FontId) -> bool>,
     pub(crate) balance: Option<exact_text::lines::BalancePolicy>,
     /// The look-ahead of the positioned boxes before a run, made and read
     /// only by a frame registered with it.
     pub(crate) lookahead: Option<Box<dyn core::any::Any>>,
+}
+
+impl BlockFrame {
+    /// Forward the host's isolated line-feed guarantee to paragraph preparation.
+    pub fn with_line_feed(mut self, check: Option<fn(FontId) -> bool>) -> Self {
+        if let Some(check) = check {
+            let held = self
+                .flow
+                .held
+                .get_or_insert_with(|| Box::new(Held::default()));
+            held.downcast_mut::<Held>().unwrap().line_feed = Some(check);
+        }
+        self
+    }
 }
 
 /// The inline phase of a run that starts at the frame's cursor, with the most lines it shows.
@@ -1006,7 +1021,13 @@ impl Paragraph {
                         .styles
                         .get_or_insert_with(|| alloc::rc::Rc::new(vec![root.clone()]))
                         .clone();
-                    let job = Preparation::new(
+                    let check = f
+                        .held
+                        .as_ref()
+                        .and_then(|held| held.downcast_ref::<Held>())
+                        .and_then(|held| held.line_feed);
+                    let job = Preparation::with_line_feed(
+                        check,
                         items,
                         styles,
                         settings,

@@ -874,3 +874,121 @@ fn a_recovery_after_a_stolen_key_survives_a_stop_after_each_write() {
     }
     assert!(stops >= 5, "only {stops} writes were interrupted");
 }
+
+fn launch_session(fixture: &Fixture) -> Result<crate::host::HostSession> {
+    let trust = fixture.bootstrap();
+    let config = crate::host::HostConfig {
+        store_root: fixture.dir.path().into(),
+        embedded_dir: fixture.embedded.directory.clone(),
+        envelope: fixture.envelope.clone(),
+        embedded_schema: fixture.embedded.schema,
+        embedded_assets: Default::default(),
+        bootstrap: crate::host::BootstrapTrust {
+            domain: trust.domain,
+            channel: trust.channel,
+            root_version: trust.root_version,
+            root_text: String::from_utf8(trust.root_bytes).unwrap(),
+            targets_seq_floor: 0,
+            time_floor: 0,
+        },
+        schema_version: SCHEMA,
+    };
+    crate::host::HostSession::launch(config, PriorTermination::Unknown)
+}
+
+/// Runs `step` on a disk with space for `writes` more files.
+fn with_space<T>(writes: u32, step: impl FnOnce() -> T) -> T {
+    record::WRITES_LEFT.set(Some(writes));
+    let done = step();
+    record::WRITES_LEFT.set(None);
+    done
+}
+
+#[test]
+fn a_full_disk_starts_the_healthy_update() {
+    // The launch writes the boot attempt and then the crash marker.
+    for allowed in 0..2 {
+        let fixture = Fixture::new();
+        let mut store = fixture.open();
+        let id = fixture.install(&mut store, 1, &[("plan", b"healthy")]);
+        healthy(&mut store, id);
+        drop(store);
+        let session = with_space(allowed, || launch_session(&fixture));
+        assert_eq!(session.unwrap().active_release(), ActiveRelease::Staged(id));
+    }
+}
+
+#[test]
+fn a_disk_that_fills_after_an_attempt_is_on_record_fails_no_later_step() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    let first = fixture.install(&mut store, 1, &[("plan", b"first")]);
+    healthy(&mut store, first);
+    let second = fixture.install(&mut store, 2, &[("plan", b"second")]);
+    drop(store);
+    // Each step has space for its record and none for the crash marker.
+    let mut session = with_space(1, || launch_session(&fixture)).unwrap();
+    assert_eq!(session.active_release(), ActiveRelease::Staged(second));
+    session.suspend().unwrap();
+    with_space(1, || session.resume()).unwrap();
+    with_space(1, || session.mark_first_pixel(0)).unwrap();
+    // A rollback also writes its quarantine, and the refusal where a host keeps one.
+    let writes = 2 + u32::from(cfg!(feature = "refusals"));
+    let left = with_space(writes, || session.report_unhealthy("broken", 1)).unwrap();
+    assert_eq!(left, ActiveRelease::Staged(first));
+    with_space(1, || session.mark_first_pixel(2)).unwrap();
+    assert!(!session.crash_marker_slot().is_armed());
+    session.mark_healthy(30_002).unwrap();
+}
+
+#[test]
+fn a_release_the_host_refuses_is_left_for_the_healthy_one_on_a_full_disk() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    let first = fixture.install(&mut store, 1, &[("plan", b"first")]);
+    healthy(&mut store, first);
+    fixture.install(&mut store, 2, &[("plan", b"second")]);
+    drop(store);
+    let mut session = launch_session(&fixture).unwrap();
+    // Space for the quarantine, its refusal and the attempt, and none for the crash marker.
+    let writes = 2 + u32::from(cfg!(feature = "refusals"));
+    let left = with_space(writes, || session.reject_launch()).unwrap();
+    assert_eq!(left, ActiveRelease::Staged(first));
+    assert!(session.boot_id().is_some());
+    assert!(!session.crash_marker_slot().is_armed());
+}
+
+#[test]
+fn a_full_disk_starts_the_release_that_a_rollback_left() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    let first = fixture.install(&mut store, 1, &[("plan", b"first")]);
+    healthy(&mut store, first);
+    fixture.install(&mut store, 2, &[("plan", b"second")]);
+    drop(store);
+    let mut session = launch_session(&fixture).unwrap();
+    session.mark_first_pixel(0).unwrap();
+    session.report_unhealthy("broken", 1).unwrap();
+    drop(session);
+    // The rollback began an activation that has no launch lock yet.
+    let session = with_space(0, || launch_session(&fixture));
+    assert_eq!(
+        session.unwrap().active_release(),
+        ActiveRelease::Staged(first)
+    );
+}
+
+#[test]
+fn an_unfinished_first_launch_leaves_the_next_binary_its_updates() {
+    for allowed in 0..2 {
+        let mut fixture = Fixture::new();
+        record::WRITES_LEFT.set(Some(allowed));
+        let first = fixture.try_open_at(fixture.dir.path());
+        record::WRITES_LEFT.set(None);
+        assert!(first.is_err());
+        fixture.root.version = 2;
+        let mut store = fixture.open();
+        let id = fixture.install(&mut store, 1, &[]);
+        assert_eq!(store.select_launch().unwrap(), ActiveRelease::Staged(id));
+    }
+}

@@ -546,13 +546,14 @@ fn select(plan: &Plan) -> Selection {
                 seen.request_fullscreen |= name == "requestFullscreen" && element;
                 seen.page_fullscreen |= name == "requestFullscreen" && !element;
                 seen.exit_fullscreen |= name == "exitFullscreen";
-                seen.reveal |= name == "scrollIntoView";
+                seen.reveal |= name == "scrollIntoView" && instruction.args[1] == 4;
                 seen.scrolls |=
                     matches!(name, "scrollIntoView" | "scrollBy" | "focus" | "selectText");
                 seen.select_text |= name == "selectText";
                 seen.claims_focus |= matches!(name, "focus" | "selectText");
-                seen.focus |=
-                    name == "focus" || seen.select_text || seen.reveal || seen.request_fullscreen;
+                seen.focus |= matches!(name, "focus" | "scrollIntoView")
+                    || seen.select_text
+                    || seen.request_fullscreen;
                 seen.blur |= name == "blur";
                 seen.clear_selection |= name == "removeAllRanges";
                 seen.root_font |= name == "setRootFontSize";
@@ -1184,7 +1185,8 @@ pub(crate) fn wire(
             selection.reveal_end,
             selection.geometry,
             selection.metrics,
-            selection.popover
+            selection.seek
+                || selection.popover
                 || selection.context
                 || selection.picture
                 || selection.media_seek

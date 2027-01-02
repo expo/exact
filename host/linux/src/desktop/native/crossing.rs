@@ -42,6 +42,9 @@ pub(in crate::desktop) struct Queue {
     /// Whether the window tells the listeners around a press of it first.
     #[cfg(feature = "commands")]
     pub early: Cell<bool>,
+    /// Whether the window follows a press on a disabled fixed box.
+    #[cfg(feature = "commands")]
+    pub blocked: Cell<bool>,
 }
 
 impl Queue {

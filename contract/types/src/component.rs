@@ -1011,6 +1011,7 @@ fn refine_element_handlers(
                     "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease"
                     | "resize" => vec![Ty::Number, Ty::Number],
                     "pinch" | "pinchrelease" | "zoomend" => vec![Ty::Number; 3],
+                    "panupdate" => vec![Ty::Number, Ty::Number, Ty::Number, Ty::Bool],
                     "transformgeometry" => vec![Ty::Number; 4],
                     "transformrelease" => vec![Ty::Number; 6],
                     "reorderdrop" => {

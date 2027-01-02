@@ -631,6 +631,20 @@ fn length_metric(name: &str) -> String {
     }
 }
 
+// A swipe's named content can be a row link. Its symbols are styled by
+// lowering and need no markers for the scroll's separator.
+fn row_content(plan: &Plan, site: usize, node: &NodesRow) -> bool {
+    if marked(plan, node) {
+        return true;
+    }
+    let Some(parent) = crate::mode::parent(plan, node) else {
+        return false;
+    };
+    direct(plan, parent.0 as usize, PropId::SwipeContent).is_some_and(|content| {
+        marked(plan, &plan.node(parent)) && direct(plan, site, PropId::Id) == Some(content)
+    })
+}
+
 fn symbol(plan: &Plan, site: usize, source: &str) -> Option<(NodesId, &'static str)> {
     let row = plan.node(NodesId(site as u32));
     let name = source.strip_prefix("symbol:")?.trim_start_matches("sf/");
@@ -977,9 +991,7 @@ fn stylesheet(plan: &Plan, leaves_copies: bool, fold_borders: bool) -> String {
     // A chevron marks a row that is a link, so its texts have no underline, as in native lists.
     // The card would cut off a focus ring around the row, so the ring stands inside.
     let link = |(site, n): (usize, NodesRow)| {
-        let swiped = |row: NodesId| props::has_prop(plan, row.0 as usize, PropId::SwipeContent);
-        props::has_prop(plan, site, PropId::Href)
-            && (marked(plan, &n) || crate::mode::parent(plan, &n).is_some_and(swiped))
+        props::has_prop(plan, site, PropId::Href) && row_content(plan, site, &n)
     };
     if included(plan).any(link) {
         let swipe = crate::swipes::ATTRIBUTE;

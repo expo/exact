@@ -1,7 +1,6 @@
 use super::*;
 use alloc::rc::Weak;
 use core::any::Any;
-use exact_core::SmallSort;
 use exact_plan::SlotsId;
 
 // Only a plan with conditional mutations links the observer index.
@@ -37,7 +36,7 @@ pub struct MutationEffects {
     /// The keys of the sends of a keyed mutation that have not ended.
     #[cfg(exact_send_keys)]
     pub keys: Vec<(usize, Value)>,
-    prepared: Box<dyn Any>,
+    pub(super) prepared: Box<dyn Any>,
 }
 
 impl MutationEffects {
@@ -1336,22 +1335,16 @@ book! {
         writes: &mut Vec<(SlotsId, Value)>,
         head: Option<usize>,
         landed: Option<(Capability, Answer)>,
+        #[cfg(exact_reset_inputs)] reset: bool,
     ) -> Result<Option<MutationEffects>, CoreFault> {
         if !SENDS {
             return Ok(None);
         }
         let mut sends = sends;
-        let mut assigned = Vec::new();
-        if !self.mutation_by_slot.is_empty() {
-            assigned.extend(
-                writes
-                    .iter()
-                    .filter_map(|(id, _)| self.mutation_by_slot.get(id).copied()),
-            );
-            assigned.small_sort();
-            assigned.dedup();
-        }
-        if assigned.is_empty()
+        let mut assigned = self.assigned_mutations(writes);
+        #[cfg(not(exact_reset_inputs))]
+        let reset = false;
+        if !reset && assigned.is_empty()
             && head.is_none()
             && sends.is_empty()
             && landed.is_none()
@@ -1379,13 +1372,17 @@ book! {
                 observing.push((*index, address));
             }
         }
-        let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed)?;
-        #[cfg(exact_send_keys)]
-        let keys = changes.keys(plan, |i| self.declaration(i));
-        let effects = MutationEffects::from_changes::<OWNERS, F>(changes);
-        #[cfg(exact_send_keys)]
-        let effects = MutationEffects { keys, ..effects };
-        Ok(Some(effects))
+        let changes = Data::mutations(self, plan, sends, assigned, writes, head, landed, reset)?;
+        Ok(Some(self.effects(plan, changes)))
+    }
+
+    #[cfg(exact_reset_inputs)]
+    fn guard_reset(
+        &self,
+        plan: &Plan,
+        changes: &mut Option<MutationEffects>,
+    ) -> Result<(), CoreFault> {
+        self.reset_waiting(plan, changes)
     }
 
     fn prepare<'a>(
@@ -1417,6 +1414,7 @@ book! {
 
     #[cfg(not(exact_core_no_std))]
     fn canonical_encode(&self, omit_cached: bool, out: &mut Vec<u8>) -> BTreeMap<u64, u64> {
+        use exact_core::SmallSort;
         let mut ticket_map = BTreeMap::new();
         out.extend_from_slice(&(self.resources.len() as u64).to_le_bytes());
         for row in &self.resources {

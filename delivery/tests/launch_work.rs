@@ -105,10 +105,10 @@ fn work_subprocess() {
         fixture.envelope.embedded_bundle_id = "next binary".into();
         let mut store =
             Delivery::open(path, fixture.envelope, fixture.embedded, bootstrap).unwrap();
-        assert!(matches!(
-            store.begin_launch(SCHEMA),
-            Err(Error::CompatibilityReceipt)
-        ));
+        assert_eq!(
+            store.begin_launch(SCHEMA).unwrap().active,
+            ActiveRelease::Embedded
+        );
         println!("work_ns={}", start.elapsed().as_nanos());
     } else if mode.starts_with("blob") {
         let signed = fixture.signed(

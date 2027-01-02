@@ -449,35 +449,60 @@ component ExternalLink(page: string):
 
 A child that also owns a data resource or a task has fewer places:
 
-- With a data resource, do not use a component `key=` or a `some` or `none`
-  arm. In a row, use one `for` that is not virtualized, and put no `if`,
+- With a data resource, a request under an `if` or any view `match` arm can
+  use the child's own state, without a `key=`. It cannot use a name that the
+  arm binds. In a row, use one `for` that is not virtualized, and put no `if`,
   `match` or second `for` around the loop or around the child in its row.
 - With a task, use the child at a fixed place, under an `if`, in a
   `match` arm other than `some` and `none`, or in a tab panel as described
   below.
-- On a page that an `outlet` shows, the route's own component can own a task.
-  Outside a tab panel, a child on that page can do the same if it has its own
-  state, no mutation or data resource and no scheduling option, such as `wait=`.
-- The web and tvOS refuse a task on a page. There, keep the task and its state
-  in the root, share the state with `provide` and read it on the page with
-  `inject`.
+- A call with `key=` outside loops, tab panels, route screens and other keyed
+  calls can own a read, a mutation and any task together, even without state.
+- On a page that an `outlet` shows, the route's own component can own any task,
+  even without a `state`. Use scheduling options supported by the target.
+  This works on the web, iOS, macOS, Android, Linux and Windows.
+- A child that supplies the page's outer element follows the same rule, even if
+  it also has a mutation or a data resource. For example, the route's component
+  can have `Clock()` as its whole view, with no `if` around the call. A child
+  inside the page's outer element needs its own state, no scheduling option,
+  and no mutation, data resource or `provide`.
+- `exact check tvos` and `exact build tvos` refuse every task and route,
+  including a task in the root. In an
+  [Apple TV game](../../../docs/site/pages/platforms/index.md), read the HUD
+  values from the game record with `exactSurface` in the root and pass them to
+  the child as props.
 - A tab panel can hold a child with a data resource or a task when the panel is
   outside every other tab panel, no `for`, `if` or `match` surrounds the panel
   or the child, and neither the child nor a component around it has a `key=`.
-  For a task, the panel must also be outside any route screen.
+  On a page that an `outlet` shows, these limits do not apply to a child with a
+  task. It follows the rule above for a child inside the page's outer element.
 
 If the child unmounts during a send, the session keeps the accepted write
 until it finishes or the session ends. Unmounting clears the mutation's
 result and status. A late reply cannot run that send's handlers, even if
 the child appears again.
 
-The mutation's `refreshes` can name only the child's own resources. Under
-an `if` or view `match` arm, those resources request nothing while the
-child is hidden. In a tab panel, they do not wait for the tab to be
-selected and continue while another tab is selected.
+The mutation's `refreshes` can name the child's own resources, a store
+resource such as `desk.note`, or a resource
+passed directly through a prop or an injection. For example, call
+`Editor(entries=notes)` and write
+`mutation saved as shape string refreshes entries` in `Editor`. See
+[Refresh a page from its sheet](../../../docs/site/pages/contract.md#refresh-a-page-from-its-sheet)
+for a whole app. A successful save refreshes the root resource even if the
+child closes before the reply arrives. A failed save refreshes it only if no
+other write to that resource is pending.
 
-To refresh a root resource after the child closes, declare the mutation in
-the root component and pass the action that sends it as a prop.
+A computed value such as `notes.slice(0)` cannot be refreshed. Pass the
+resource and slice it in the child. A child that receives one row of a `for`
+cannot refresh the list through that row. Declare the list resource in the root
+and pass it directly.
+
+Under an `if` or view `match` arm, the child's own resources request nothing
+while the child is hidden. In a tab panel, the child's own resources do not
+wait for the tab to be selected and continue while another tab is selected.
+
+To run a `then` or `on failed` action after the child closes, declare the
+mutation in the root component and pass the action that sends it as a prop.
 
 Finite string parameters are written `enum<"draft", "published">`. Members must be
 quoted, distinct strings, with at least one member. A literal call argument must be a

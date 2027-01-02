@@ -317,7 +317,7 @@ pub(crate) fn write(path: &Path, value: &impl Serialize) -> Result<()> {
 
 #[cfg(test)]
 thread_local! {
-    /// How many more writes of this thread reach the disk before the process counts as stopped.
+    /// How many more writes of this thread reach the disk before it counts as full.
     pub(crate) static WRITES_LEFT: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
@@ -325,7 +325,10 @@ pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     #[cfg(test)]
     if let Some(left) = WRITES_LEFT.get() {
         let left = left.checked_sub(1);
-        WRITES_LEFT.set(Some(left.ok_or(io::Error::other("stopped"))?));
+        WRITES_LEFT.set(Some(
+            left.ok_or(io::ErrorKind::StorageFull)
+                .map_err(io::Error::from)?,
+        ));
     }
     let dir = path.parent().expect("store file has a parent");
     let mut temp = NamedTempFile::new_in(dir)?;
@@ -354,6 +357,10 @@ pub(crate) fn transaction(root: &Path) -> Result<Lock> {
 }
 
 pub(crate) fn lock_file(path: &Path) -> Result<File> {
+    #[cfg(test)]
+    if WRITES_LEFT.get() == Some(0) && !path.exists() {
+        return Err(io::Error::from(io::ErrorKind::StorageFull).into());
+    }
     let file = OpenOptions::new()
         .read(true)
         .write(true)

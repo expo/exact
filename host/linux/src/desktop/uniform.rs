@@ -79,12 +79,34 @@ pub(super) struct Painter {
     moved: HashSet<(u32, u32)>,
 }
 
+#[cfg(all(test, feature = "signed-live"))]
+impl Sheets {
+    /// The numbers of the pictures that it brings, and of those that it ends.
+    pub fn numbers(&self) -> [HashSet<u32>; 2] {
+        let sheets = || self.all.iter().map(|sheet| &sheet.sheet);
+        let new = sheets().flat_map(|sheet| &sheet.pictures);
+        let gone = sheets().flat_map(|sheet| &sheet.gone);
+        [
+            new.map(|(number, _)| *number).collect(),
+            gone.copied().collect(),
+        ]
+    }
+
+    /// The shapes that it draws, such as those of an `svg` and of a symbol, each with its colour.
+    pub fn outlines(&self) -> Vec<([u8; 4], Arc<uniform::Outline>)> {
+        let items = self.all.iter().flat_map(|sheet| &sheet.sheet.page.items);
+        let outlines = items.filter_map(|item| match item {
+            uniform::Item::Outlined(drawn) => Some((drawn.colour, drawn.outline.clone())),
+            _ => None,
+        });
+        outlines.collect()
+    }
+}
+
+type Symbols = HashMap<String, Arc<exact_vector::record::Record>>;
+
 impl Painter {
-    pub fn new(
-        drawings: &vector::Catalogue,
-        symbols: &HashMap<String, Arc<exact_vector::record::Record>>,
-        scale: i32,
-    ) -> Self {
+    fn vectors(drawings: &vector::Catalogue, symbols: &Symbols) -> uniform::Vectors {
         let mut vectors = uniform::Vectors::default();
         for (site, drawing) in drawings {
             vectors.insert(*site, drawing.as_ref().clone());
@@ -96,12 +118,27 @@ impl Painter {
                 exact_vector::shapes::Drawing::read(&bytes).ok()
             });
         }
+        vectors
+    }
+
+    pub fn new(drawings: &vector::Catalogue, symbols: &Symbols, scale: i32) -> Self {
         Self {
-            reader: uniform::Reader::new(vectors, fonts::letter),
+            reader: uniform::Reader::new(Self::vectors(drawings, symbols), fonts::letter),
             files: HashMap::new(),
             scale: scale.max(1) as f32,
             moved: HashSet::new(),
         }
+    }
+
+    /// Take the drawings and symbols of another release, and let go of the pictures of the last one.
+    /// The window keeps the pixels of a picture by its number, so the reader stays to count on.
+    #[cfg(feature = "signed-live")]
+    pub fn replace(&mut self, drawings: &vector::Catalogue, symbols: &Symbols) {
+        self.reader.set_vectors(Self::vectors(drawings, symbols));
+        for source in self.files.drain().map(|(source, _)| source) {
+            self.reader.forget(&source);
+        }
+        self.moved.clear();
     }
 
     /// The page without what the navigation hides, the `dialog` and the popovers that are open, and the
@@ -336,7 +373,10 @@ pub(super) fn measure(engine: &mut CoreEngine) {
     engine.set_portable_symbols(true);
     engine.set_tier2_layout_factory(
         Box::new(|| {
-            exact_core_layout::driver_all_with_inline(Rc::new(RefCell::new(fonts::shaper())))
+            exact_core_layout::driver_all_with_line_feed(
+                Rc::new(RefCell::new(fonts::shaper())),
+                exact_uniform_text::BundledShaper::keeps_line_feed,
+            )
         }),
         Box::new(()),
     );

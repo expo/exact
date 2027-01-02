@@ -929,20 +929,29 @@ if page == "scores":
     text `Score ${score}`
 ```
 
-The page reloads after a change to a view it has loaded, or to anything in the
-first script, such as state, an action, the navigation around the views, a view
-too small for a file of its own or one in the `else` of a test for a route. To
-give that view a file, name its route in an `if` or `elif`. The page also reloads
-if the edited view is the first to use something that the first script must bring,
-such as the first text field of the app.
+The open page starts the new build and keeps its state after
+
+- a change to a view that the page has loaded
+- a change to anything in the first script, such as state, an action or the
+  navigation around the views
+- an edit that makes a view the first to use something that the first script
+  must bring, such as the first text field of the app.
+
+[Edits that keep the open page](#edits-that-keep-the-open-page) lists the edits
+that reload the page instead, and says which state starts over.
+
+The first script also holds a view too small for a file of its own and one in
+the `else` of a test for a route. To give the view in the `else` a file, name
+its route in an `if` or `elif`.
 
 Elements are numbered through the whole app. In development each view has spare
 numbers for new elements. Edits before, inside and after `if showKeys` use the
 same numbers reserved for Help. This also works when a screen in an `outlet`
 reads the flag through `inject`. A child route keeps its own spare numbers.
-If a view outgrows its space, the views after it get new numbers and a page
-that has loaded one of them reloads once. An app whose views were too small
-to split when `exact dev` started keeps one script until you restart it.
+If a view outgrows its space, the views after it get new numbers. A page that
+has loaded one of them then starts the new build in the same way. An app whose
+views were too small to split when `exact dev` started keeps one script until
+you restart it.
 
 The browser can keep a private copy of a public script at
 `/regions/<digest>.js`. The development server sends

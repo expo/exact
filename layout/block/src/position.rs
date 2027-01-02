@@ -169,6 +169,7 @@ impl MeasuredBlockFrame {
                 _ => self.resolved_leading,
             }),
             self_collapsing: collapsing,
+            measured: false,
             end_margin_strut: end,
             exclusions_out: out,
             out_of_flow: exported.into(),

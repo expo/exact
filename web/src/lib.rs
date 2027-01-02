@@ -327,8 +327,9 @@ fn prepare_inner(
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
                 if !module.checked_by_bundler() {
+                    let cache = census.app_bundle.as_mut();
                     type_warning =
-                        app_data::types::check(app, authored, map, &modules, None, None)?;
+                        app_data::types::check(app, authored, map, &modules, None, None, cache)?;
                 }
                 module_inputs.extend(modules.keys().cloned());
                 inputs.extend(modules);
@@ -350,6 +351,7 @@ fn prepare_inner(
                         &ts_inputs,
                         Some(&ts_sources),
                         direct.as_ref(),
+                        census.app_bundle.as_mut(),
                     )?;
                 }
                 module_inputs.extend(ts_inputs.keys().cloned());
@@ -374,7 +376,11 @@ fn prepare_inner(
     plan.expansions = Some(&expansions);
     plan.moved = Some(&moved);
     plan.places = Some((map, app));
-    readers.check_baked(&plan, &mut replies, map, app)?;
+    let live_entry = options.fragment.is_none() && manifest.get("web").is_none();
+    let live_replies = replies.enabled();
+    routes::codec::read_options(&mut plan, manifest)
+        .map_err(input_error("Check web route options in app.json"))?;
+    let refused_rows = readers.check_baked(&plan, &mut replies, live_entry, map, app, census)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
     #[cfg(test)]
@@ -387,8 +393,6 @@ fn prepare_inner(
     plan.facts.kept_pictures =
         kept_pictures::read(manifest, &plan).map_err(input_error(kept_pictures::FIX))?;
     output::check_declared_paths(&plan, manifest)?;
-    routes::codec::read_options(&mut plan, manifest)
-        .map_err(input_error("Check web route options in app.json"))?;
     plan.facts.route_options.embedded = census.embed.is_some();
     plan.facts.route_options.hosted = census.embed.is_some() || options.fragment.is_some();
     if census.embed.is_none() && census.fragment.is_none() && routes::declared(&plan).reset {
@@ -468,7 +472,10 @@ fn prepare_inner(
     }
     let snapshot =
         snapshot::Snapshot::read(manifest.get("web"), app, &mut external_inputs, resolve)?;
-    if plan.facts.replies.enabled() && (snapshot.is_some() || options.fragment.is_some()) {
+    // A refused row counts as live from here on, but its own refusal already names the remedy.
+    if (live_replies || plan.facts.replies.enabled() && !refused_rows)
+        && (snapshot.is_some() || options.fragment.is_some())
+    {
         return Err(invalid(
             "Live replies require a standalone web entry",
             "Remove snapshots and fragments from the live entry",
@@ -685,21 +692,23 @@ fn prepare_inner(
         module.edit(others, &encoded_plan, cold_entries, assets)
     });
     let omitted = census.unpublished;
+    let tools = (census.app_bundle.as_mut()).map(|cache| std::mem::take(&mut cache.times));
     if let Some(cache) = &mut census.dev_site {
-        if let Some(site) = cache.reuse(
+        if let Some((site, work)) = cache.reuse(
             edit.as_ref(),
             omitted,
             &hash,
             &plan,
             manifest,
             &collected.head_sources,
+            &census.jobs,
         ) {
             if omitted {
-                preparing.end(|| [("reused_check", 1)]);
+                preparing.end(|| work.check(tools));
                 return Ok(site);
             }
             let witness = witness::build_witness_for_files(&compiled, &site.files, &hash);
-            preparing.end(|| [("reused_files", site.files.len())]);
+            preparing.end(|| work.site(tools, site.files.len()));
             return Ok(Prepared {
                 plan: encoded_plan,
                 assets: collected.fingerprints,

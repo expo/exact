@@ -1,9 +1,9 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -839,10 +839,7 @@
-             });
-             if let Some((active, receipt)) = boot.active.zip(active_receipt) {
-                 if !self.compatible(active, &receipt, schema) {
+@@ -859,10 +859,7 @@
+             if let Some(active) = boot.active {
+                 if !active_receipt.is_some_and(|receipt| self.compatible(active, &receipt, schema))
+                 {
 -                    boot.active = boot.healthy.take().filter(|healthy| {
 -                        recovery_pin = self.verify_recovery(*healthy).ok();
 -                        recovery_pin.is_some()

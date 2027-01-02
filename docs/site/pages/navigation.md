@@ -97,6 +97,39 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux. For Win
 
 `follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
 
+## Give a full-screen stack a height
+
+Screens with `position="absolute" inset=0` add nothing to the height of `main`. If nothing else gives `main` a height, it is zero points tall, and so is a list with `flex=1` in one of its screens. On iOS the window is then blank, without even the title. Give `main` `height="100%"` so that the list fills the window below the header and scrolls.
+
+```contract
+routes nav:
+  home "/"
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          header requires="navigation-bar":
+            text "Library" role="heading"
+          list testId="books" listStyle="inset-grouped" flex=1:
+            section:
+              row:
+                text "The Secret Garden"
+```
+
+Without `position="absolute"`, a screen is as tall as its content and gives `main` that height. A list in it is then as tall as all its rows and does not scroll by itself. When the stack shares the window with other content, such as a tab bar, give the box around the screens the space that is left, as the `column` around the `outlet` in [A mail app](#a-mail-app) does.
+
+Save the example as `app.contract` and this test as `app.test.contract`, then run `exact test --target ios app.test.contract`.
+
+```contract-test
+test "the list has a positive height":
+  size 390x844
+  expect layout "books" height >= 1
+```
+
+To see the test fail, remove `height="100%"` from `main` and run it again. The list measures zero points tall. For this standalone app, `exact check ios` also warns about the height of `main`. The test computes the layout without a device, so it does not show whether the title appears in the iOS navigation bar.
+
 ## What a header becomes
 
 Put a `header` first in the route's component, after an optional `head`. Give it one heading for the title. A header with only bar controls can omit the heading.
@@ -479,6 +512,25 @@ For a header search on iOS, you can also request `searchBarPlacement="button"`. 
 
 An `option` with `disabled` stays visible and cannot be chosen, on macOS and in a page on iOS. The search bar of an iOS `header` cannot show that, so leave the option out with an `if` there.
 
+### Put the system search bar in a list
+
+On iOS, a list can start with the system search bar, which scrolls with the rows. Make an `input type="search"` the first child of the `list` and set `searchBarPlacement="list-header"`:
+
+```contract
+component App:
+  state query = ""
+  view:
+    list width="100%" height="100%":
+      input type="search" bind=query aria-label="Find" searchBarPlacement="list-header" height=56
+      text "First"
+```
+
+Write the value literally, and put the field directly inside the `list`, not inside an `if`. The list can also have `listStyle="grouped"`, `"inset-grouped"` or `"plain"`, with its sections after the field.
+
+- **iOS** shows Cancel while the person edits. Cancel clears the query and dismisses the keyboard. The build of a UIKit app of your own that embeds an Exact session refuses this placement, so leave it out there.
+- **Web, macOS and Android** show the `input` as you wrote it, at the top of the list.
+- **Linux and Windows** refuse `searchBarPlacement`. Leave it out of the entry for those hosts. In a list with one of those styles, also move the field into a row of a `section`, because without the attribute such a list takes only sections.
+
 ### Hide the bar or make it clear
 
 `navigationBar` on the route's outer element takes one of five values:
@@ -706,7 +758,7 @@ To give a screen a movement of its own, such as a fade, [choose how it opens and
 
 On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
 
-Within the same web document, Back and Forward also return focus to the control that had it, such as the link that opened the next page. If that control is gone, hidden or disabled, focus moves to the page's first heading. An action that goes back can focus another control instead with `focus` or `selectText`, as [Sheets](#sheets) shows.
+On the web, a page that opens takes the focus, so that a screen reader starts there. So does the page that `reset` opens, as after sign-in. A tab that the person selects keeps the focus. Within the same web document, Back and Forward also return focus to the control that had it, such as the link that opened the next page. If that control is gone, hidden or disabled, focus moves to the page's first heading. An action that goes back can focus another control instead with `focus` or `selectText`, as [Sheets](#sheets) shows.
 
 To link to a part of a page, give the part an `id`, as in `h2 "Install" id="install"`, and write `link "Install" href="/guide#install"`. On a standalone web page or an embedded app with document history, the link scrolls the window and any scroll box around the part, if the part is there when the page opens. In an app with an `outlet`, one of its links must also name the part in full, as here. For a computed name, such as `` `/guide#${name}` ``, or a part that appears later, such as with its data, read `fragment(top(nav))` in the view. The page then scrolls when the part appears, unless the reader clicks, types or scrolls first.
 
@@ -777,7 +829,7 @@ The links open `/repo/team/notes` and `/note?id=team%2Fnotes`. On the note page,
 
 A "Next" button on a page can change the page in place. Both of these leave the list under the new page:
 
-- `nav = replace(nav, path("message", id))` changes the page on top. Another `id` makes the page a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes. A change to only the query can [keep the visit](#change-a-filter-or-section).
+- `nav = replace(nav, path("message", id))` changes the page on top. Another `id` makes the page a new visit: its state starts anew, and it opens at its top. If the address is the same, nothing changes. A change to only the query can [keep the visit](#change-a-filter-or-section). On the first screen of a stack, `replace` with another route changes nothing and says so in the browser's console or the log of `exact dev`. Use `reset` there, as for a row of tabs without `tab` routes.
 - `nav = go(back(nav), path("message", id))` takes the page away and opens another in one step. The page is a new visit even at the same address.
 
 On the web, neither adds an entry to the browser's history, and nor does `reset` in an action. The address changes in place, so the browser's Back button skips the page that was there. A `link` that `navigate=follow` handles does add an entry, even where the new page takes the place of the one on top, and Back returns to the page with the link.
@@ -1389,7 +1441,7 @@ component Deck(name: string):
 
 With a draft in Birds, picking Trees leaves Birds selected and asks before replacing it. **Keep Editing** leaves the text and history alone. **Discard** opens Trees once. Back asks the same question when it would remove the editor. Resizing the window preserves the visit and asks nothing.
 
-Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request.
+Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. For a **Save** button that also closes the editor, see [Save and close a sheet without a discard question](#save-and-close-a-sheet-without-a-discard-question). A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request.
 
 On the web, the question also covers the browser's own Back and Forward. The browser moves before it tells the page, so the address changes for a moment and then returns. The history keeps every entry, and after **Discard** the draft does not come back with Forward. A browser without the [Navigation API](https://developer.mozilla.org/en-US/docs/Web/API/Navigation_API) loses the entries after the page that the person chose. Reloading, closing the tab or following a link to another site shows the browser's own question instead, in its own words. A browser asks it only if the person has used the page. An app that uses `-exact-confirm-leave` sends its whole navigation script with the first page.
 
@@ -1556,7 +1608,106 @@ main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="1
 - The value can read state or `exactViewport()`. An open page then changes its presentation when the value changes.
 - On Android the page opens in the box that holds the `outlet`, as a `modal` route without `detents` does. For a sheet with heights there, write `modal` and `detents` on the route line.
 - In a browser, a computed `"modal"` makes the page a modal dialog with the size that you give it, not a sheet. The page below stays visible behind it, so set a `background-color`. For a sheet in the browser, write `modal` on the route line and leave out `navigationPresentation`.
+- In a browser, Escape on that modal page presses the control that the root's `navigationBack` names. With `navigationBack="back"`, give the Cancel button `id="back"` and let its action ask before it closes the page. While Cancel is disabled, Escape leaves the page open. Without such a control, Escape goes back.
+- While a popover or a modal `dialog` is open, Escape in a browser neither presses that control nor goes back. Even on a published `render=build` page with only links, Escape can load the route session. It returns to the history entry that opened the modal. If you opened the modal directly, Escape shows the parent in the same history entry.
 - Linux and Windows refuse the attribute.
+
+### Save and close a sheet without a discard question
+
+On iOS, iPadOS, macOS and the web, put `-exact-confirm-leave` on the routed editor's root to ask before Back throws away a draft. Keep **Cancel** separate from Back: here it means “discard my edit”, so don't name it in `navigationBack`.
+
+If **Save** writes the title and calls `back(nav)` in the same action, the router still sees the draft as dirty. It asks whether to discard the edit and rolls back the write. **Discard** repeats only the move.
+
+Instead, save in memory first. Each press raises `request` so a [`change` task](contract.md#timers) runs right after the action. It closes the sheet only if the same visit is on top and the draft matches the saved title. A blank title fails that check because `save` refuses it.
+
+```contract
+routes nav:
+  home "/" Home:
+    edit "/edit" modal Editor
+
+component App:
+  state title = "Trip"
+  provide:
+    title
+    save
+  action save(value: string):
+    if value.trim() != "":
+      title = value
+  action follow(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      outlet
+
+component Home:
+  inject:
+    title: string
+  view:
+    column:
+      text title testId="title"
+      link "Edit" href="/edit" testId="edit"
+
+component Editor:
+  inject:
+    title: string
+    save: action(string)
+  state draft = title
+  state visit = 0
+  state request = 0
+  derive dirty = draft != title
+  action submit:
+    save(draft)
+    closeIfSaved()
+  action cancel:
+    draft = title
+    closeIfSaved()
+  action closeIfSaved:
+    visit = top(nav).id
+    request = request + 1
+  task finish when request > 0 key=request:
+    change(leave)
+  action leave:
+    if top(nav).id == visit && !dirty:
+      nav = back(nav)
+  view:
+    column -exact-confirm-leave=dirty:
+      input bind=draft aria-label="Title" placeholder="Title" testId="draft"
+      button "Cancel" press=cancel testId="cancel"
+      button "Save" press=submit testId="save"
+```
+
+A task moves without asking. Include every edited field in `dirty` and restore them all on Cancel.
+
+For a [server write](contract.md#send-a-mutation), set `visit` when you submit. In the mutation's `then` action, copy what you sent to the saved values and raise `request`. If the person has typed more since, the draft is still dirty and the sheet stays open. Don't call `closeIfSaved` there: it would record whichever page is on top when the reply arrives.
+
+Save the example as `app.contract` and this test as `app.test.contract`, then run `exact test`. `clock settle` runs the task.
+
+```contract-test
+test "save, cancel and protect a rejected edit":
+  tap "edit"
+  clock settle
+  type "draft" "Weekend"
+  tap "save"
+  clock settle
+  expect tree missing "draft"
+  expect text "title" == "Weekend"
+  tap "edit"
+  clock settle
+  type "draft" "Monday"
+  tap "cancel"
+  clock settle
+  expect tree missing "draft"
+  expect text "title" == "Weekend"
+  tap "edit"
+  clock settle
+  type "draft" " "
+  tap "save"
+  clock settle
+  expect text "draft" == " "
+  back
+  clock settle
+  expect text "draft" == " "
+```
 
 ### Return a choice from a sheet
 

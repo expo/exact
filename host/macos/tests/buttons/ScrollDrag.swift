@@ -61,6 +61,7 @@ extension ExactMacAppDelegate {
 
     precondition(host.performAccessiblePress(node("more")!))
     expect("NMM")
+    precondition(page.contentView.bounds.minY > 0)
     scroller.part = .knob
     begin(page, down)
     expect("NMM")
