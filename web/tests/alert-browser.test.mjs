@@ -20,10 +20,14 @@ component App:
   state cancels = 0
   state draft = ""
   state suppress = false
+  state busy = true
   action abandon:
     cancels = cancels + 1
   action rename:
     who = "Sam"
+  action ask:
+    busy = !busy
+    showModal("busy")
   view:
     column accent-color="#245683":${alert('plain', [])}${alert('live', [], '`Remove ${who}?`')}${alert('titled', ['h2 "Remove?"'])}${
   alert('elsewhere', ['if page.platform == "ios":', '  h2 "Remove?"'])}${
@@ -71,16 +75,23 @@ component App:
         button "Find" -exact-return-presses="default" press=rename commandfor="search" command="close"
         button "Cancel" commandfor="search" command="close"
       button "Busy" commandfor="busy" command="show-modal"
+      button "Check" press=ask
       dialog id="busy" role="alertdialog" aria-label="Save changes?":
         text "Waiting for a connection."
         button "Cancel" commandfor="busy" command="close"
-        button "Save" disabled=true -exact-return-presses="default" press=rename commandfor="busy" command="close"
+        button "Save" disabled=busy -exact-return-presses="default" press=rename commandfor="busy" command="close"
       button "Suppress" commandfor="suppress" command="show-modal"
       dialog id="suppress" role="alertdialog" aria-label="Rename?":
         text "The link will change."
         input type="checkbox" bind=suppress aria-label="Do not ask again"
         button "Cancel" commandfor="suppress" command="close"
         button "Rename" -exact-return-presses="default" press=rename commandfor="suppress" command="close"
+      button "Account" commandfor="account" command="show-modal"
+      dialog id="account" role="alertdialog" aria-label="Choose account":
+        input autocomplete="username" aria-label="User"
+        button "Cancel" commandfor="account" command="close"
+        button "Next" -exact-return-presses="default" press=rename commandfor="account" command="close"
+      input type="password" autocomplete="current-password" aria-label="Password" submit=abandon
 `;
 
 const dir = mkdtempSync(join(tmpdir(), 'exact-alert-'));
@@ -114,6 +125,15 @@ beforeAll(() => {
   const siblings = confirm.replace('column:', 'column color-scheme="dark":')
     + confirm.replaceAll('ask', 'other').replace('Open', 'Alternate');
   publish('parent', app + '  view:\n    column:\n' + siblings.replace(/^ /gm, '   '));
+  publish('slot', app + '  view:\n    column:\n' + confirm.replace('column:', 'Frame():').replace(/^ /gm, '   ') + `
+      Frame():
+        text "Other"
+component Frame:
+  slot
+  view:
+    column color-scheme="dark":
+      children
+`);
   publish('choice', app + `  action dark:
     setScheme("dark")
   view:
@@ -200,6 +220,33 @@ test('a screen reader hears the question as the name of the alert and not again 
 }, 30000);
 
 for (const engine of engines) {
+  test(`${engine}: showModal keeps the preferred action across disabled and enabled openings`, async () => {
+    const page = await (await suiteBrowser(engine)).newPage();
+    await page.goto(`http://127.0.0.1:${server.port}/site/`);
+    const open = page.getByRole('button', {name: 'Check'});
+    const dialog = page.locator('#busy');
+    for (const enabled of [true, false, true]) {
+      await open.click();
+      expect(await dialog.evaluate(d => d === document.activeElement ? 'dialog' : document.activeElement.textContent))
+        .toBe(enabled ? 'Save' : 'dialog');
+      await page.keyboard.press('Enter');
+      expect(await dialog.isVisible()).toBe(!enabled);
+      if (!enabled) await page.keyboard.press('Escape');
+    }
+    await page.close();
+  });
+
+  test(`${engine}: a username paired with an outside password still presses the prompt default`, async () => {
+    const page = await (await suiteBrowser(engine)).newPage();
+    await page.goto(`http://127.0.0.1:${server.port}/site/`);
+    await page.getByRole('button', {name: 'Account'}).click();
+    expect(await page.getByLabel('User').evaluate(e => !!e.form && !e.closest('form'))).toBe(true);
+    await page.keyboard.press('Enter');
+    expect(await page.getByTestId('who').textContent()).toBe('Sam');
+    expect(await page.getByTestId('cancels').textContent()).toBe('0');
+    await page.close();
+  });
+
   test(`${engine}: a disabled default leaves Return to the focused button`, async () => {
     const page = await (await suiteBrowser(engine)).newPage();
     await page.goto(`http://127.0.0.1:${server.port}/site/`);
@@ -227,7 +274,7 @@ for (const engine of engines) {
   test(`${engine}: the card and destructive ink follow the app over the system`, async () => {
     const page = await (await suiteBrowser(engine)).newPage();
     const schemes = {};
-    for (const [site, system] of [['fixed', 'dark'], ['choice', 'light'], ['parent', 'light']]) {
+    for (const [site, system] of [['fixed', 'dark'], ['choice', 'light'], ['parent', 'light'], ['slot', 'light']]) {
       await page.emulateMedia({colorScheme: system});
       await page.goto(`http://127.0.0.1:${server.port}/${site}/`);
       if (site === 'choice') await page.getByRole('button', {name: 'Dark'}).click();
@@ -237,6 +284,7 @@ for (const engine of engines) {
     }
     expect(schemes).toEqual({
       fixed: ['light', 'light'], choice: ['dark', 'dark'], parent: ['dark', 'dark', 'light dark', 'light dark'],
+      slot: ['dark', 'dark'],
     });
     await page.close();
   });
@@ -322,7 +370,7 @@ for (const engine of engines) for (const mode of engine === 'chromium' ? ['', '-
     const page = await (await suiteBrowser(engine)).newPage();
     await page.goto(`http://127.0.0.1:${server.port}/site${mode}/`);
     await page.getByRole('button', {name: 'Prompt'}).click();
-    const field = page.getByRole('textbox');
+    const field = page.getByRole('alertdialog').getByRole('textbox');
     await page.keyboard.press('Enter');
     expect(await field.isVisible()).toBe(true);
     await field.fill('Sam');

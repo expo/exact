@@ -40,7 +40,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     value(plan).is_some()
         || local(plan)
             && (plan.strings.iter().any(mentions_accent)
-                || crate::press_keys::ALERT_DEFAULT.emitted(plan, plan.facts.tx_split))
+                || crate::press_keys::ALERT_DEFAULT.emitted(plan))
 }
 
 /// The document's rules, empty for a design without an accent whose app publishes none of its own.

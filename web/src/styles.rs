@@ -225,11 +225,12 @@ pub(crate) fn alert_inherits_scheme(plan: &crate::plan::Plan, site: usize) -> Op
     {
         return None;
     }
-    let mut ancestors = crate::mode::ancestry(plan, crate::mode::parent(plan, &node));
     Some(
-        ancestors.any(|id| {
-            crate::plan::first_style(plan, &plan.node(id), StyleId::ColorScheme).is_some()
-        }),
+        plan.ancestors_of(std::iter::once((node.parent, node.arm)))
+            .into_iter()
+            .any(|id| {
+                crate::plan::first_style(plan, &plan.node(id), StyleId::ColorScheme).is_some()
+            }),
     )
 }
 
@@ -278,7 +279,7 @@ pub(crate) fn add_alert_rules(plan: &crate::plan::Plan, confirmation: bool) {
         let card = crate::routes::select_template(
             card,
             "preferred",
-            crate::press_keys::ALERT_DEFAULT.emitted(plan, plan.facts.tx_split),
+            crate::press_keys::ALERT_DEFAULT.emitted(plan),
         );
         rules.insert(card.lines().collect());
     }
