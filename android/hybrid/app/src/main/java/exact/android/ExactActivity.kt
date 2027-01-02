@@ -154,7 +154,7 @@ open class ExactActivity : IconActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (UNIFORM) scene.uniform.prepare(codeCacheDir)
+        if (UNIFORM) scene.uniform.prepare(codeCacheDir) { splashExit.covers }
         val appHost = application as? ExactAppHost
         if (OWNS_APP && appHost == null) {
             check(!ROOT_SETTINGS) { "Persisted state requires a shared Android app session" }
@@ -550,6 +550,8 @@ open class ExactActivity : IconActivity() {
         }
         if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener { syncMedia() }
         if (Build.VERSION.SDK_INT >= 31) {
+            // Only an activity that Android starts anew in a task of its own is sure to have one.
+            splashExit.covers = isTaskRoot && savedInstanceState == null
             hideLateSplash(window, splashExit)
             splashScreen.setOnExitAnimationListener { view ->
                 val separateWindow = Build.VERSION.SDK_INT < 35 && view.iconView is android.view.SurfaceView

@@ -69,8 +69,10 @@ internal fun testSplashExit() {
 
     var hidden = 0
     val covered = exit()
+    covered.covers = true
     covered.attached { hidden++ }
     check(hidden == 0) { "hid the splash before the page" }
+    check(!covered.covers) { "counted on a splash window that goes in the next frame" }
     covered.afterApply(content)
     check(hidden == 1) { "kept a splash over the page that Android has not handed over" }
     covered.attached { hidden++ }
