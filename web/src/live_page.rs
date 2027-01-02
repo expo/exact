@@ -38,6 +38,10 @@ pub(crate) fn turn(plan: &Plan, census: &Census, runtime: &mut String) -> Result
             "/*mode.body*/",
             "r.exactLive?.open?.();/*mode.body*/r.exactLive?.visit?.();",
         ),
+        (
+            "/*turn.commands*/",
+            "r.exactLive?.adopt?.(prepared);/*turn.commands*/",
+        ),
         ("/*turn.commit*/", "r.exactLive?.settle?.();/*turn.commit*/"),
     ])
 }

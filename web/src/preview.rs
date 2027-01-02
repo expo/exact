@@ -591,21 +591,34 @@ impl Previews {
 
     pub fn document_head(
         &self,
-        fit: &FrameSizing,
-        development: bool,
+        census: &crate::census::Census,
+        manifest: &Value,
         assets: &mut BTreeMap<String, Vec<u8>>,
     ) -> String {
         if self.origins.is_empty() {
             return String::new();
         }
+        let fit = &census.frame_sizing;
+        let development = census.development;
         let list = |local: bool| {
             let origins = self.origins.iter().map(String::as_str);
             let listed = origins.filter(|origin| local || *origin != LOCAL);
             listed.collect::<Vec<_>>().join(" ")
         };
         let origins = list(true);
-        let mut head =
-            format!(r#"<meta http-equiv="Content-Security-Policy" content="frame-src {origins}">"#);
+        // The local port hides a change to the origins in the manifest. Keep the declaration's
+        // digest with the policy so an open gallery reloads on that edit too.
+        let policy = crate::control_emission::optional(
+            development && census.dev_previews && self.separate(),
+            || {
+                let digest =
+                    crate::chunk_api::digest(manifest["web_previews"].to_string().as_bytes());
+                format!(r#" data-preview-policy="{digest}""#)
+            },
+        );
+        let mut head = format!(
+            r#"<meta http-equiv="Content-Security-Policy"{policy} content="frame-src {origins}">"#
+        );
         let marker = crate::sanitize::escape_inline_style(&format!(
             "[data-{}]",
             contract_lower::dataset::FRAME_SIZING_KEY

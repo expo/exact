@@ -27,23 +27,15 @@ impl Request {
     pub(super) fn send(
         &self,
         stream: &mut Response<impl Write>,
-        ((tag, source), policy): (&(String, String), Option<&str>),
+        (state, policy): (&ActiveState, Option<&str>),
         status: u16,
         kind: &str,
         mut body: impl Read + Seek,
         size: u64,
     ) -> io::Result<()> {
         if kind == HTML {
-            let mut headers = String::new();
-            if let Some(policy) = policy {
-                let hash = exact_static_web::chunk_api::inline_digest(source.as_bytes());
-                let policy =
-                    policy.replacen("script-src ", &format!("script-src 'sha256-{hash}' "), 1);
-                if policy.contains(['\r', '\n']) {
-                    return Err(io::Error::other("Invalid document policy"));
-                }
-                headers = format!("Content-Security-Policy: {policy}\r\n");
-            }
+            let gallery = !state.release && state.previews.is_some();
+            let (tag, headers) = page::script(&state.revision, state.since, policy, gallery)?;
             write_headers(stream, status, kind, size + tag.len() as u64, &headers)?;
             if !self.head {
                 // The tag goes at the end of the head, and the rest needs no buffer.
@@ -281,7 +273,7 @@ fn a_short_region_is_an_incomplete_response() {
     };
     let result = request.send(
         &mut stream,
-        (&Default::default(), None),
+        (&ActiveState::default(), None),
         200,
         JAVASCRIPT,
         Cursor::new(b"abc"),

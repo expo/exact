@@ -125,7 +125,7 @@ const exactNeeds=/*needs*/;
       };
     },
     // Ends the modules and observers of the rows. The caller ends the rest.
-    leave(){hidden=true;try{patch(r,[]);}catch(error){console.error(error);}},
+    leave(keep=[]){hidden=true;try{patch(r,keep);}catch(error){console.error(error);}},
   };
   // The first turn that the page accepts takes the state over. `turn` calls `open` before its body
   // and `settle` once it has committed, so a turn that waits for a view tries again with the state.
@@ -136,6 +136,7 @@ const exactNeeds=/*needs*/;
     let cells=[];
     const back=()=>{for(const run of undo.splice(0))run();};
     Object.assign(r.exactLive,{
+      adopt:held.adopt,
       open(){back();cells=[];put(held,cells,undo);},
       visit(){putVisits(held);},
       settle(){
@@ -143,7 +144,7 @@ const exactNeeds=/*needs*/;
         // An instance that the new view does not show starts afresh when it appears.
         const live=identity=>typeof scopeRefs!=='undefined'?scopeRefs.has(identity):typeof routeSeen==='undefined'||(routeSeen.has?.(identity)??true);
         for(const identity of cells)if(!live(identity))routeLocals.delete(identity);
-        r.exactLive.open=r.exactLive.visit=r.exactLive.settle=null;
+        r.exactLive.adopt=r.exactLive.open=r.exactLive.visit=r.exactLive.settle=null;
         r.exactLive.opened=true;
       },
     });

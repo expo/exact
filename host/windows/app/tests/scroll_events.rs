@@ -183,7 +183,7 @@ fn a_reveal_and_a_sideways_turn_tell_a_move_and_an_end() {
         ))
     };
     let mut plain = page(
-        r#"scroll id="box""#,
+        r#"scroll id="box" aria-hidden=true"#,
         "column id=`row-${n}` height=20 flex-shrink=0",
         r#""row-50", block="start""#,
     );

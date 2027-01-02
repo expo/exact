@@ -432,17 +432,23 @@ value you have not changed in the page, which lets an edited initial value
 show. A mutation that is waiting for its reply finishes first, for up to five
 seconds.
 
-Tasks, CSS animations, media and frames start again, and so does what a module
-drew itself. Nothing is stored for this: a reload by hand starts the app as it
-does without an edit.
+With [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes),
+you can edit a story in its own tab or inside the gallery. On loopback or
+HTTPS, a compatible save keeps the field focused and the same text selected,
+even if you selected it backwards. Keep the frame in the same place with
+the same address and sandbox. A change to `web_previews` reloads the page.
+
+Other frames, tasks, CSS animations and media start again, and so does what
+a module drew itself. A reload by hand starts the app as it does without an edit.
 
 The page reloads, and the terminal says why, after
 
 - a change to a grant that a module of the page uses, a source module that
   the page did not have, a `fetch` origin in `app.json` or the use of
   WebAssembly
-- a change to the Content Security Policy, and after any edit of a page that
-  has one in development, such as a page with stateless packages
+- a change to the Content Security Policy or a save whose scripts the browser
+  cannot verify. Outside a gallery, pages with a policy in development still
+  reload, including pages with stateless packages
 - a change to a script in the document's head, or a page that starts from a
   module script
 - a failed build and its repair, and `r` in the terminal
@@ -582,9 +588,10 @@ With `--json`, the build lists each file's raw and Brotli sizes in
 options that affect the output. Changing only the output directory leaves
 this hash unchanged.
 
-With `--dev`, the build also writes `provenance.json`. Its `elements` table
-maps each element to the source range of its declaration, including its
-children. A key starts with the route URL and `#`, followed by zero-based
+With `--dev`, the build also writes `provenance.json`. In version 2, each
+value in `elements` is a zero-based index into `ranges`. The range covers
+the element's declaration, including its children. Version 1 stored the
+range at each key. A key starts with the route URL and `#`, followed by zero-based
 child indices from the route root. For example, `/#0` identifies the first
 child on the home page. Release builds omit this file.
 

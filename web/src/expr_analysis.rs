@@ -4,8 +4,20 @@ use crate::visit_writes::finite_writes;
 use exact_plan::{ArmsId, Code, Opcode, RegionKind, RegionsId, Value};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
 };
+
+/// Reachability visits each bytecode range once. Different handlers can print
+/// the same argument even when their remaining arguments differ.
+pub(super) fn argument_uses(plan: &Plan) -> HashMap<Code, usize> {
+    let mut uses = HashMap::new();
+    for handler in plan.view_handlers() {
+        for id in handler.args.iter() {
+            *uses.entry(plan.arg(id).expr).or_default() += 1;
+        }
+    }
+    uses
+}
 
 pub(super) fn changes_inputs(op: Opcode, deferred: bool) -> bool {
     use Opcode::*;
