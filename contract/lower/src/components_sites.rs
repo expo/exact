@@ -150,13 +150,82 @@ pub(super) fn use_counts(expanded: &contract_syntax::Expanded) -> BTreeMap<&str,
     counts
 }
 
-impl Uses<'_> {
-    pub(super) fn places(&self, span: Span) -> usize {
-        match self.single {
-            Some(site) if site.call == span => self.total,
-            _ => 1,
+/// A retained call draws its fill once per live outlet. The checked
+/// expansion also visits dead arms to report errors in them.
+fn live<'a, 'b>(
+    view: &'a [Node],
+    draws: &'b BTreeMap<&'b str, usize>,
+) -> impl Iterator<Item = (&'a Node, usize)> + use<'a, 'b> {
+    let mut pending = vec![(view, 1usize)];
+    std::iter::from_fn(move || loop {
+        let (nodes, places) = pending.pop()?;
+        let Some((node, rest)) = nodes.split_first() else {
+            continue;
+        };
+        if !rest.is_empty() {
+            pending.push((rest, places));
+        }
+        match node {
+            Node::Use {
+                name,
+                children,
+                span,
+                ..
+            } => {
+                if !children.is_empty() {
+                    let count = draws.get(name.as_str()).copied().unwrap_or(1);
+                    pending.push((Node::fill_of(children, *span), places.saturating_mul(count)));
+                }
+            }
+            Node::When {
+                cond,
+                then,
+                otherwise,
+                ..
+            } => {
+                let on = contract_syntax::inline::settled(cond);
+                if on != Some(false) {
+                    pending.push((then, places));
+                }
+                if on != Some(true) {
+                    pending.push((otherwise, places));
+                }
+            }
+            _ => pending.extend(node.child_lists().map(|kids| (kids, places))),
+        }
+        return Some((node, places));
+    })
+}
+
+pub(super) fn fill_places<'a>(
+    root: &'a Component,
+    called: &[Component],
+    repeats: &BTreeSet<&str>,
+    keep: &BTreeSet<String>,
+    uses: &BTreeMap<&str, Uses<'_>>,
+) -> BTreeMap<&'a str, usize> {
+    let mut places = BTreeMap::new();
+    if !repeats.iter().any(|name| keep.contains(*name)) {
+        return places;
+    }
+    let mut draws = BTreeMap::new();
+    for c in called.iter().filter(|c| repeats.contains(c.name.as_str())) {
+        let count = live(&c.view, &BTreeMap::new())
+            .filter(|(n, _)| matches!(n, Node::Children { .. }))
+            .count();
+        draws.insert(c.name.as_str(), count);
+    }
+    for (node, count) in live(&root.view, &draws) {
+        if let Node::Use { name, span, .. } = node {
+            if let Some(u) = uses
+                .get(name.as_str())
+                .filter(|u| count > 1 && u.single.is_some_and(|s| s.call == *span))
+            {
+                places.insert(name.as_str(), count.min(u.total));
+            }
         }
     }
+    places
 }
 
 pub(super) fn root_counts<'a>(

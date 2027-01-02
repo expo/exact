@@ -264,6 +264,10 @@ component Counter:
     let (plan, _) = accepted(&source);
     assert_eq!(uses(&plan), [("Counter", 2), ("Frame", 6), ("Panel", 1)]);
     assert_eq!(plan.component_slots.len(), 2);
+
+    let dead = source.replace("if wide:", "if false:");
+    let (plan, _) = accepted(&dead);
+    assert!(!uses(&plan).iter().any(|&(name, _)| name == "Panel"));
 }
 
 #[test]
@@ -291,6 +295,32 @@ component Icon(filled: bool):
         circle r=2
 "#;
     shares_alike("copied drawing", source, &[]);
+
+    let dir = super::Folder::new();
+    dir.write("app.contract", source);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+        .current_dir(&*dir)
+        .args([
+            "build",
+            "app.contract",
+            "--target",
+            "web",
+            "--costs",
+            "costs.jsonl",
+            "-o",
+            "app.plan",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let costs = std::fs::read_to_string(dir.join("costs.jsonl")).unwrap();
+    let panel = costs
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|row| row["kind"] == "component" && row["name"] == "Panel")
+        .unwrap();
+    assert_eq!(panel["blocker"]["name"], "Icon");
+    assert_eq!(panel["blocker"]["line"], 12);
 }
 
 #[test]

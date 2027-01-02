@@ -1161,6 +1161,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 effective_uses = next;
             }
         }
+        let places = sites::fill_places(&ex.root, &called, &repeats, &keep, &use_counts);
         let site_weight = |name: &str, spans: &[(Span, u32)], min_uses: usize| -> usize {
             spans.iter().fold(0usize, |acc, &(sp, ch)| {
                 let w = match body_site_owner.get(&(name, sp, ch)) {
@@ -1173,7 +1174,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         }
                     }
                     None if min_uses > 1 && contexts[name].len() == 1 => {
-                        use_counts.get(name).map_or(1, |uses| uses.places(sp))
+                        places.get(name).copied().unwrap_or(1)
                     }
                     None => 1,
                 };

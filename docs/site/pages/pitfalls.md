@@ -536,7 +536,7 @@ component Tab(size: number):
 
 Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check can hold such a view once for all its places. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body.
 
-A component can share its body when its view starts with an `if` and each arm calls a component directly. You can leave out the extra `column` around the `if`. Here four calls share one `Panel` body. Press a counter and only its own count changes.
+When a view starts with an `if`, Exact normally needs four uses to share the body. One call in a fill can count several times when the wrapper draws it in different arms. Each arm of the root `if` can hold one direct component call, one supported element or nothing. A `with style` around an arm’s call prevents sharing. Here four calls share one `Panel` body without an extra `column` around the `if`. Press a counter and only its own count changes.
 
 ```contract
 component App:
