@@ -61,6 +61,7 @@ private class FileSlot(val app: ExactModuleContext) {
 private class Strings(private val values: List<String>) {
     constructor(text: String) : this(text.split('|'))
     fun getString(index: Int) = values[index]
+    fun optString(index: Int) = values.getOrNull(index).orEmpty()
     override fun toString() = values.joinToString("|")
 }
 
@@ -324,35 +325,64 @@ suspend fun main() {
         check(provider.grants.takeLast(2) == listOf("first", "replacement"))
     }
 
+    suspend fun siblingRotation() {
+        provider.refresh = "first"
+        check(signIn() == "signed_in")
+        val original = account
+        account = window()
+        account.reply(provider, "exactAccount")
+        provider.refresh = "second"
+        request("rotate in sibling", true)
+        account = original
+        val notifications = provider.signedOut
+        provider.refused = "invalid_grant"
+        rejected("stale refusal")
+        provider.refused = ""
+        request("adopt grant", true)
+        check(provider.grants.last() == "second" && provider.signedOut == notifications)
+    }
+
     suspend fun staleActivity() {
-        for (subject in listOf("reader", "", "another")) {
-            provider.responseSubject = "reader"
-            provider.subject = "reader"
-            provider.refresh = "first"
-            check(signIn() == "signed_in")
-            val otherWindow = window()
-            if (subject.isEmpty()) {
-                otherWindow.reply(provider, "exactSignOut")
-            } else {
-                provider.refresh = "second"
-                provider.responseSubject = subject
-                provider.subject = subject
-                check(otherWindow.reply(provider, "exactSignIn").decodeToString() == "signed_in")
-            }
-            val saved = provider.sealed
-            val notifications = provider.signedOut
-            provider.refused = "invalid_grant"
-            rejected("stale refusal")
-            provider.refused = ""
-            check(provider.sealed === saved)
-            if (subject == "reader") {
-                val count = provider.grants.size
-                request("adopt grant", true)
-                check(provider.grants.size == count + 1)
-                check(provider.grants.last() == "second" && provider.signedOut == notifications)
-            } else {
+        for (refusal in listOf("", "invalid_grant")) {
+            for (subject in listOf("reader", "", "another")) {
+                provider.responseSubject = "reader"
+                provider.subject = "reader"
+                provider.refresh = "first"
+                check(signIn() == "signed_in")
+                val started = CompletableFuture<Unit>()
+                val resume = CompletableFuture<Unit>()
+                provider.beforeRefresh = {
+                    started.complete(Unit)
+                    resume.get(10, TimeUnit.SECONDS)
+                }
+                val old = issue()
+                started.get(10, TimeUnit.SECONDS)
+                val otherWindow = window()
+                if (subject.isEmpty()) {
+                    otherWindow.reply(provider, "exactSignOut")
+                } else {
+                    // A new login may return the very same subject and refresh token.
+                    provider.responseSubject = subject
+                    provider.subject = subject
+                    check(otherWindow.reply(provider, "exactSignIn").decodeToString() == "signed_in")
+                }
+                val saved = provider.sealed
+                val notifications = provider.signedOut
+                provider.responseSubject = "reader"
+                provider.subject = "reader"
+                provider.refresh = "late"
+                provider.refused = refusal
+                resume.complete(Unit)
+                rejected("previous login", old)
+                provider.refused = ""
+                check(provider.sealed === saved) { "previous login" }
                 check(provider.signedOut == notifications + 1)
                 request("discard stale account", false)
+                account = window()
+                account.reply(provider, "exactAccount")
+                provider.subject = subject
+                provider.responseSubject = subject
+                request("reopen account", subject.isNotEmpty())
             }
         }
     }
@@ -362,7 +392,10 @@ suspend fun main() {
     cancelledSignIn()
     provider.cancel = false
     expiredReplacement()
+    siblingRotation()
     staleActivity()
+    provider.responseSubject = "reader"
+    provider.subject = "reader"
     failedErasure()
 }
 

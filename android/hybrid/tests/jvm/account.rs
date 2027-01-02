@@ -114,6 +114,7 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
             "catch (_: java.security.InvalidKeyException)",
             "catch (_: java.security.KeyStoreException)",
         ),
+        ("previous login", " || kept.loginId != previous.loginId", ""),
         ("retry GET", "answer.status == 401", "false"),
         ("retry POST", "else if (mayRetry)", "else if (true)"),
         ("expired token", "now >= expires", "now > expires"),

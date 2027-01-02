@@ -23,6 +23,7 @@ internal class Login(
     private val bearer: String? = null,
     private val expires: Long = Long.MAX_VALUE,
     val refresh: String? = null,
+    val loginId: String = "",
 ) {
     fun value(now: Long) = if (bearer == null || now >= expires) null else "Bearer $bearer"
 
@@ -243,7 +244,10 @@ internal class Account(
             val subject = identity(response, read(userInfo, null, bearer))
             require(previous == null || previous.subject == subject)
             val refresh = (response.opt("refresh_token") as? String)?.takeIf { it.isNotBlank() }
-            if (resource.isEmpty()) Login(subject) else Login(subject, bearer, expires, refresh ?: previous?.refresh)
+            if (resource.isEmpty()) return Login(subject)
+            val grant = refresh ?: previous?.refresh
+            val id = previous?.loginId ?: if (grant == null) "" else java.util.UUID.randomUUID().toString()
+            Login(subject, bearer, expires, grant, id)
         } catch (_: IOException) {
             throw UserInfoFailure("userinfo_unavailable")
         } catch (_: Exception) {
@@ -326,7 +330,8 @@ private class GrantStore(context: android.content.Context, config: List<String>)
                 javax.crypto.spec.GCMParameterSpec(128, bytes, 0, 12))
             cipher.updateAAD(aad)
             val data = org.json.JSONArray(String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8))
-            Login(data.getString(0), refresh = data.getString(1))
+            // Older grants have two fields. Their first refresh keeps the empty login id.
+            Login(data.getString(0), refresh = data.getString(1), loginId = data.optString(2))
         } catch (_: Exception) {
             Login()
         }
@@ -334,10 +339,8 @@ private class GrantStore(context: android.content.Context, config: List<String>)
 
     fun replace(previous: Login, next: Login): Login? = synchronized(app) {
         val kept = load()
-        if (kept.subject != previous.subject || kept.refresh != previous.refresh) {
-            if (next.subject.isNotEmpty()) return null
-            return if (kept.subject == previous.subject) kept else Login()
-        }
+        if (kept.subject != previous.subject || kept.loginId != previous.loginId) return Login()
+        if (kept.refresh != previous.refresh) return if (next.subject.isEmpty()) kept else null
         save(next)
         next
     }
@@ -400,7 +403,7 @@ private class GrantStore(context: android.content.Context, config: List<String>)
                 null
             } ?: encrypt(newKey())
             cipher.updateAAD(aad)
-            val bytes = org.json.JSONArray(listOf(login.subject, login.refresh)).toString().toByteArray()
+            val bytes = org.json.JSONArray(listOf(login.subject, login.refresh, login.loginId)).toString().toByteArray()
             write(cipher.iv + cipher.doFinal(bytes))
         }
     }

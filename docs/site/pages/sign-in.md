@@ -877,9 +877,11 @@ UserInfo again and keeps any replacement refresh token. On a 401, Android
 retries a GET or HEAD once if it gets a new access token. Otherwise the
 app receives the original 401 response and its body. Android never replays
 a write. If the token endpoint returns `invalid_grant`, Android signs the
-person out unless another activity has already saved a replacement
-refresh token for the same account. In that case, the next request uses
-the replacement.
+person out unless another activity has already rotated the refresh token
+for this login. In that case, the next request uses the replacement.
+If another activity signs out or signs in again while a refresh is running,
+the late refresh cannot change the saved login or retry the request.
+This holds even when the same person signs in again.
 Without a refresh token, sign in again after expiry or activity recreation.
 
 Sign out before switching accounts. `exactSignOut()` clears the local

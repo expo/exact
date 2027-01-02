@@ -210,7 +210,7 @@ Each window has its own `nav`, state and tasks. The host and the kind of [collec
 - **Mac or iPad, public list.** A [collection declared with `from`](data.md#declare-a-collection) runs in one window.
 - **Mac, iPad or Linux, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
 - **iOS, local collection.** On iPad, scenes share a local `origin` collection. Each scene keeps its own [`restore` values](data.md#keep-a-value-with-its-window). If the app uses `callEvents`, the collection requires one window. On a device with only one scene, the route opens in place.
-- **Android.** Activities in the same process share a local `origin` collection. Each window sees its own pending edits. The other windows see them as the store saves them, in the same order.
+- **Android.** Activities in the same process share a local `origin` collection. Each window sees its own pending edits. The other windows see them as the store saves them, in the same order. These records belong to the installation and stay on the device after sign-out. For private records, [read from your API after sign-in](sign-in.md#sign-in-on-android). Android refuses `partition account keep-sealed`.
 - **Linux.** The windows [share a local collection](platforms/linux.md#show-a-collection-in-several-windows), also in an app with a route guard. Windows also [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
 
 [Check which hosts run it](data.md#check-which-hosts-run-it) lists the other limits of a collection and the hosts that refuse one.
