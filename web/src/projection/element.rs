@@ -187,7 +187,7 @@ pub(super) fn open(
         && node
             .props
             .str(PropId::ImageSource)
-            .is_some_and(|source| plan.facts.templates.contains_key(source))
+            .is_some_and(|source| plan.facts.templates.at(plan, &authored, source).is_some())
     {
         ("svg", nodes::SVG)
     } else if let Some(custom_tag) = native_view {
@@ -409,6 +409,7 @@ pub(super) fn open(
         crate::control::readonly(plan, site.0 as usize, &authored),
         " readonly",
     );
+    attrs.push_if(props::switches(plan, site.0 as usize), " switch");
     // Adoption by position keeps the published attributes on the upgraded field.
     attrs.push_if(
         plan.facts.replies.handle_sites.contains(&(site.0 as usize))
@@ -497,7 +498,8 @@ pub(super) fn open(
                     attrs.push_str(&fields);
                 }
                 PropId::ImageSource if inline_symbol => {
-                    let art = props::symbol(plan, value.as_str().unwrap_or_default())
+                    let source = value.as_str().unwrap_or_default();
+                    let art = props::artwork::symbol_at(plan, &authored, source)
                         .map_err(needs)?
                         .at_site(plan, site);
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));

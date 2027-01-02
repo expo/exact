@@ -134,6 +134,7 @@ impl Lobby {
 
 /// What the engine of a window is made with.
 struct Place {
+    rooted: bool,
     window: Rc<Cell<WindowState>>,
     font: text::Font,
     #[cfg(feature = "event-streams")]
@@ -155,7 +156,7 @@ fn opener(places: Places) -> WindowOpener {
             #[cfg(feature = "event-streams")]
             &place.rows,
         )?;
-        engine.engine_mut().set_rooted(id != 1);
+        engine.engine_mut().set_rooted(place.rooted);
         Ok(engine)
     })
 }
@@ -703,6 +704,7 @@ impl<'a, B: LeasedBackend + 'static> Host<'a, B> {
         }));
         let row = font.row;
         let place = Place {
+            rooted: port.rooted(),
             window: window.clone(),
             font,
             #[cfg(feature = "event-streams")]
@@ -873,6 +875,7 @@ impl Account {
             hears: Arc::new(move |id, action| {
                 let _ = queue.send(Said::Hears(id, action));
             }),
+            folder: self.config.base.clone(),
         };
         let group = Group::of_account(self.app.clone(), shared);
         let turns = exact_core_plan::plan_reads_orientation(plan);

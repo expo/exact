@@ -209,6 +209,7 @@ fn run_with<const MOTION: bool>(
     let transport = package_api::Transport::for_issuer(&record.auth.issuer)?;
     let pictures = super::pictures::fetches(&app, &plan);
     let namespace = record.namespace(&app.id, system, &path)?;
+    let returns = plan.has_restoration_state().then(|| plan.clone());
     let Some(api::Payload::Account(record)) = app.payload.take() else {
         unreachable!()
     };
@@ -223,13 +224,14 @@ fn run_with<const MOTION: bool>(
     let (id, name) = (app.id.clone(), app.name.clone());
     browser::launch(&id, auth.clone(), callback, read, move |browser| {
         let root = data_root()?.join("accounts");
+        let base = root.join(&namespace);
         let config = DoorConfig {
             second_client: None,
             grants: vec![auth.access_secret.clone()],
             auth,
             envelope,
             read: exact_plan::collection::CollectionPlan::decode_extended,
-            base: root.join(&namespace),
+            base: base.clone(),
             url: entry.url().into(),
             silent: Duration::from_secs(10),
         };
@@ -316,6 +318,9 @@ fn run_with<const MOTION: bool>(
                 connected.calls
             }),
         };
+        if let Some(plan) = returns {
+            options = options.returning(&plan, || Ok(base));
+        }
         present::<MOTION>(config, open, browser, name, options, answers, turns)
     })
 }

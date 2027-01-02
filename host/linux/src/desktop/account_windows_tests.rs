@@ -63,6 +63,7 @@ component Notebook:
     column:
       text `Page ${top(nav).url}`
       text (signedIn ? account.subject : "Nobody")
+      text `Made ${made}`
       text `Read ${item.name}`
       text `Sent ${answer}`
       button "Sign in" press=signIn
@@ -287,18 +288,64 @@ async fn close_waiting(service: Receiver<Call>) {
     press(&first, "Leave").await;
 }
 
+/// The app ends with two windows open, and both come back until a person signs out.
+async fn come_back(app: Rc<App>) {
+    let windows = Windows::default();
+    let first = windows.next("Page /").await;
+    press(&first, "Sign in").await;
+    shows(&[&first], &["north"]).await;
+    press(&first, "More").await;
+    let second = windows.next("Page /more").await;
+    press(&first, "Add").await;
+    shows(&[&first], &["Made 1"]).await;
+    press(&second, "Add").await;
+    press(&second, "Add").await;
+    shows(&[&second], &["Made 2"]).await;
+    let folder = app.data.get().unwrap().join("windows");
+    let records = [(folder.join("0"), "made=1"), (folder.join("1"), "made=2")];
+    for (path, made) in &records {
+        let read = || std::fs::read(path).unwrap_or_default();
+        until(made, || String::from_utf8_lossy(&read()).contains(made)).await;
+        // As if the app had ended now.
+        app.records.borrow_mut().push((path.clone(), read()));
+    }
+    press(&second, "Leave").await;
+    until("the closed window", || !second.is_visible()).await;
+    press(&first, "Leave").await;
+
+    until("the next launch", || app.launches.get() == 2).await;
+    let windows = Windows::default();
+    let second = windows.next("Page /more").await;
+    let first = windows.next("Page /").await;
+    shows(&[&second], &["north", "Made 2"]).await;
+    shows(&[&first], &["north", "Made 1"]).await;
+    press(&first, "Sign out").await;
+    shows(&[&first, &second], &["Nobody", "Page /", "Made 0"]).await;
+    let gone = || records.iter().all(|(path, _)| !path.exists());
+    until("the records to end", gone).await;
+    press(&second, "Sign in").await;
+    shows(&[&first, &second], &["south", "Page /", "Made 0"]).await;
+    press(&second, "Leave").await;
+    press(&first, "Leave").await;
+}
+
 /// What the hand knows of the app that runs beside it.
 #[derive(Default)]
 struct App {
+    /// Where the account keeps its data.
+    data: OnceCell<std::path::PathBuf>,
+    /// Files that the next launch finds.
+    records: RefCell<Vec<(std::path::PathBuf, Vec<u8>)>>,
     launches: Cell<u32>,
     fixture: OnceCell<fixture::Notebook>,
     /// What a second launch brings forward.
     front: Rc<glib::WeakRef<Window>>,
 }
 
-/// Run the app `times` over the same data, with `hand` beside it.
+/// Run `source` `times` over the same data, with `hand` beside it.
 fn launched<H: Future<Output = ()> + 'static>(
     name: &str,
+    source: String,
     times: u32,
     prepare: impl Fn(&mut Account) + 'static,
     hand: impl FnOnce(Receiver<Call>, Rc<App>) -> H,
@@ -308,7 +355,7 @@ fn launched<H: Future<Output = ()> + 'static>(
     let hand = hand(calls, shown.clone());
     alone(name, hand, move |name| {
         let manifest = include_str!("../../../../apps/notes/release/app.json");
-        let fixture = fixture::notebook_serving(service, NOTES, manifest, &[]).unwrap();
+        let fixture = fixture::notebook_serving(service, &source, manifest, &[]).unwrap();
         let fixture = shown.fixture.get_or_init(|| fixture);
         let root = fixture.data.path();
         let auth = fixture.config.auth.clone();
@@ -321,6 +368,10 @@ fn launched<H: Future<Output = ()> + 'static>(
             shown.launches.set(launch);
             let (mut account, heard) = Account::new(config(fixture), &plan, false);
             prepare(&mut account);
+            (shown.data).get_or_init(|| account.config.base.clone());
+            for (path, record) in shown.records.take() {
+                std::fs::write(path, record).map_err(|e| e.to_string())?;
+            }
             let store = store.clone();
             let open = move |_| Ok((store, ()));
             let setup = |_: &mut Options, window: &Window| {
@@ -343,6 +394,7 @@ fn launched<H: Future<Output = ()> + 'static>(
 fn the_windows_of_an_account_sign_in_and_out_together() {
     launched(
         "account::several::tests::the_windows_of_an_account_sign_in_and_out_together",
+        NOTES.into(),
         2,
         |_| {},
         use_windows,
@@ -356,6 +408,7 @@ fn the_windows_of_an_account_sign_in_and_out_together() {
 fn seeded_a_sign_out_that_one_window_hears_is_refused() {
     launched(
         "account::several::tests::seeded_a_sign_out_that_one_window_hears_is_refused",
+        NOTES.into(),
         2,
         |account| account.seed = Seed::TellsOne,
         use_windows,
@@ -374,6 +427,7 @@ fn an_account_opens_without_the_window_that_signed_in() {
     });
     launched(
         "account::several::tests::an_account_opens_without_the_window_that_signed_in",
+        NOTES.into(),
         1,
         move |account| account.opens = gate.clone(),
         |_, app| close_early(starts, app),
@@ -385,8 +439,21 @@ fn an_account_opens_without_the_window_that_signed_in() {
 fn a_window_that_closes_waits_for_its_reply_out_of_sight() {
     launched(
         "account::several::tests::a_window_that_closes_waits_for_its_reply_out_of_sight",
+        NOTES.into(),
         1,
         |_| {},
         |service, _| close_waiting(service),
+    );
+}
+
+#[test]
+#[ignore = "requires a GTK display"]
+fn the_windows_of_an_account_come_back_until_a_sign_out() {
+    launched(
+        "account::several::tests::the_windows_of_an_account_come_back_until_a_sign_out",
+        NOTES.replacen("state made = 0", "state made = 0 restore", 1),
+        2,
+        |_| {},
+        |_, app| come_back(app),
     );
 }
