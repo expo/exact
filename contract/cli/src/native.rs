@@ -29,32 +29,25 @@ pub fn check_protocol_routes(
     routes: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), String> {
     for (scheme, template) in routes {
-        check_template(plan, template, &format!("{scheme}://example/item?x=1")).map_err(|why| {
+        let refuse = |why: &str| {
             format!(
                 "app.json protocol_handlers: {scheme} cannot open {template} ({why}). \
                  Declare the destination in routes and pass %s in a string query parameter."
             )
-        })?;
-    }
-    Ok(())
-}
-
-/// Resolve the path `template` with `example` in place of its `%s`, or say why it opens no page.
-pub fn check_template(
-    plan: &exact_plan::Plan,
-    template: &str,
-    example: &str,
-) -> Result<(), String> {
-    let url = template.replace("%s", &exact_core_route::encode_uri_component(example));
-    let route = exact_core_route::canonical_url(plan, Some(&url))
-        .map_err(|e| format!("{:?}: {}", e.reason, e.detail))?;
-    // A redirect can reach a declared route. A notfound fallback cannot.
-    let unmatched = plan.routes.iter().any(|r| r.notfound)
-        && exact_core_route::route_table(plan)
-            .matches_pattern(&route)
-            .is_none();
-    if unmatched {
-        return Err("only the notfound route matches".into());
+        };
+        let example =
+            exact_core_route::encode_uri_component(&format!("{scheme}://example/item?x=1"));
+        let url = template.replace("%s", &example);
+        let route = exact_core_route::canonical_url(plan, Some(&url))
+            .map_err(|e| refuse(&format!("{:?}: {}", e.reason, e.detail)))?;
+        // A redirect can reach a declared route. A notfound fallback cannot.
+        if plan.routes.iter().any(|r| r.notfound)
+            && exact_core_route::route_table(plan)
+                .matches_pattern(&route)
+                .is_none()
+        {
+            return Err(refuse("only the notfound route matches"));
+        }
     }
     Ok(())
 }

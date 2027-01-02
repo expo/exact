@@ -179,7 +179,14 @@ enum DoubleLaunch: ExactLaunchDefaults {
         check(appLiveWindowCount(app) == 2)
         check(app.sessionView!.stepTarget("add").id != nil, "the first window left its page")
       case "bad":
+        // No later write follows the refusal.
+        let refuses = IndexDouble.folder.path + ".refuses"
+        check(FileManager.default.createFile(atPath: refuses, contents: nil))
+        let calls = IndexDouble.calls
         await press(app, "bad")
+        await until("refusal") { IndexDouble.calls > calls }
+        check(!IndexDouble.items.values.contains("Last"))
+        try! FileManager.default.removeItem(atPath: refuses)
         await until("last") { IndexDouble.items.values.contains("Last") }
         check(!IndexDouble.items.values.contains("Backslash"))
       case "retry", "io":

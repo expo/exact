@@ -58,12 +58,11 @@ fn a_kind_offers_the_rows_of_the_local_collection() {
     swift += "func appOriginLinks() {\n    return links\n}\n";
     rows.link(&mut header, &mut swift);
     assert!(swift.contains(
-        r#"rows(links, "room", "/rooms/%s", 3, 2, collectionRowsSearch, collectionRowsChanged)
+        r#"rows(links, "room", "/rooms/%s", 3, 2, true, collectionRowsChanged)
     return links
 "#
     ));
     for text in [
-        "let collectionRowsSearch = true",
         "func appSpotlightRoute(_ id: String) -> String",
         r#"let template = "/rooms/%s""#,
     ] {
@@ -76,7 +75,7 @@ fn a_kind_offers_the_rows_of_the_local_collection() {
     let quiet = rooms(ROOMS, json!({"room": quiet})).unwrap().unwrap();
     let mut swift = String::from("    return links\n");
     quiet.link(&mut String::new(), &mut swift);
-    assert!(swift.contains("let collectionRowsSearch = false"));
+    assert!(swift.contains("3, 2, false, collectionRowsChanged)"));
     assert!(!swift.contains("appSpotlightRoute") && !handler(&quiet));
     let other = json!({"city": {"title": "City", "rows": "cities"}, "tag": {"title": "Tag"}});
     assert!(rooms(ROOMS, other).unwrap().is_none());
@@ -99,7 +98,7 @@ fn a_kind_that_cannot_offer_its_rows_says_what_to_change() {
         (
             ROOMS,
             with("url", json!("/halls/%s")),
-            "Declare the destination",
+            "intents.entities.room.url cannot open /halls/%s",
         ),
         (ROOMS, with("rows", json!("halls")), "Set `rows` to `rooms`"),
         (

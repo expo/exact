@@ -35,18 +35,19 @@ final class LiveRows: @unchecked Sendable {
 }
 
 /// The first call comes when the store opens, the later ones after a write that changes a label.
+/// With `search` off, the only call comes without rows.
 func collectionRowsChanged(_ raw: UnsafeRawPointer?) {
-  let rows = LiveRows(raw!)
+  let rows = raw.map(LiveRows.init)
   DispatchQueue.main.async {
     guard let app = NSApp.delegate as? ExactMacAppDelegate else { return }
     let key = unsafeBitCast(CollectionIndex.self, to: UnsafeRawPointer.self)
-    if let index = objc_getAssociatedObject(app, key) as? CollectionIndex {
+    if let rows, let index = objc_getAssociatedObject(app, key) as? CollectionIndex {
       Task { await index.update(rows) }
       return
     }
     let directory = macOriginDirectory()
     guard directory.own else { return }
-    guard collectionRowsSearch else {
+    guard let rows else {
       Task { await CollectionIndex.leave(directory.path) }
       return
     }
@@ -84,6 +85,7 @@ actor CollectionIndex: NSObject, CSSearchableIndexDelegate {
     guard !updating else { return }
     updating = true
     defer { updating = false }
+    var failed = false
     while pending {
       pending = false
       let requested = requests
@@ -93,34 +95,36 @@ actor CollectionIndex: NSObject, CSSearchableIndexDelegate {
           retry?.cancel()
           retry = nil
           delay = 1
+          failed = false
           for done in requested { done() }
           continue
         }
       } catch {
         NSLog("Exact could not update the collection's rows in Spotlight: %@", "\(error)")
       }
+      failed = true
       requests.append(contentsOf: requested)
     }
-    // A forced batch includes a domain reset, even for an empty store. A missing batch
-    // here means recording or sending it failed. No later write need wake us.
-    if !requests.isEmpty && retry == nil {
+    // No later write need wake us.
+    if failed && retry == nil {
       retry = Task { [weak self, delay] in
         do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-        await self?.retryRequests()
+        await self?.tryAgain()
       }
       delay = min(delay * 2, 30)
     }
   }
 
-  private func retryRequests() async {
+  private func tryAgain() async {
     retry = nil
-    if !requests.isEmpty { await update(live) }
+    await update(live)
   }
 
+  /// False if the rows could not be recorded or Spotlight's acceptance could not.
   private func take(_ rows: LiveRows, force: Bool) async throws -> Bool {
     var reset = false
     let (batch, changes) = receiveRows { exact_rows_owed(rows.raw, force, &reset, $0, $1) }
-    guard let batch else { return false }
+    guard let batch else { return !reset }
     var sent = false
     defer { if !sent { _ = exact_rows_finish(batch, false) } }
     if reset { try await index.deleteSearchableItems(withDomainIdentifiers: [Self.domain]) }

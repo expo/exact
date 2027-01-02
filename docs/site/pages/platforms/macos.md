@@ -652,17 +652,17 @@ component Detail(id: string):
 - `rows` names the collection. Only one kind can name it.
 - Each row needs a string field `title` or `name`, which Spotlight shows. A string field `description` appears below it unless it is empty.
 - `url` is the path that opens a row. The percent-encoded key replaces `%s`. Use a path segment only if no key is `.` or `..` or contains a slash, backslash or NUL. Otherwise, [put the key in a query](../navigation.md), as in `/room?id=%s`.
-- `search` puts the rows into Spotlight. To remove them, keep the kind and set `search` to `false`. The next launch that opens the collection clears its rows from Spotlight. If the app cannot remove the index record beside the collection, it leaves the Spotlight items in place and retries at the next launch.
+- `search` puts the rows into Spotlight. To remove them, keep the kind and set `search` to `false`. The next launch that opens the collection clears its rows from Spotlight. If that fails, the launch after it tries again. Once the rows are cleared, the app does no further work for Spotlight.
 
 Spotlight leaves out a row whose key is an empty string. It also leaves out a row if its address is invalid or opens a different route. For example, if `/rooms/new` opens a creation page, the room with key `new` stays out. The app logs the kind once for such addresses.
 
-Each saved write updates the index, even if no list shows the row. If the app quits during a change, the next launch brings Spotlight up to date with the collection.
+Each saved write updates the index, even if no list shows the row. If Spotlight refuses an update, the app tries again after one second, then at growing intervals of up to 30 seconds. If the app quits during a change, the next launch brings Spotlight up to date with the collection.
 
 A selected result opens its path as a [link into the app](../../../@main/modules/AUTHORING.md#open-a-link-in-the-app) does, with the same choice of window. If the row was deleted in the meantime, its page opens with that key, so let the page say that the row is gone. While an app that opens several windows runs with all of them closed, a selection opens none, as with a link.
 
 To try it, run `exact build macos`, open the app and press **Add General**. Then search for "General" in Spotlight. A run with `--exact-origin-dir` leaves Spotlight unchanged.
 
-With [signed updates](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), the installed app keeps its `url`. It refuses an update that changes the collection's fields or has no page for that `url`. To change them, release a new app.
+With [signed updates](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), the installed app keeps its `url`. It refuses an update that changes the collection's fields. While `search` is on, it also refuses one that has no page for that `url`. To change them, release a new app.
 
 `exact check macos` refuses `url` and `"search": true` in an app without a local collection, and in one whose collection has `partition account`. The builds for other platforms ignore them. Shortcuts does not offer these rows yet. To index something else, use a [Swift provider](../../../@main/modules/AUTHORING.md#open-a-link-in-the-app) with `app.spotlight` and leave `search` out.
 

@@ -4,7 +4,7 @@
 //! batch leaves the domain's contents unknown, so the next pass replaces the entire domain.
 use exact_collection::storage::{collection_prefix, PrimaryRecord};
 use exact_collection_api::{origin::collection_id, Value};
-use exact_core_route::{encode_uri_component, RouteTables, Routes};
+use exact_core_route::{template_url, RouteTables, Routes};
 use exact_store_api::{
     Admission, Batch, Bound, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory,
 };
@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::{fs, io, ptr};
 
-/// Each notification transfers one reference to the live rows.
+/// Takes one reference to the live rows, or null when `search` is off.
+type Changed = extern "C" fn(*const Rows);
+
 #[derive(Clone)]
 pub(crate) struct Labels {
     /// The kind in `intents.entities`, for messages.
@@ -26,7 +28,7 @@ pub(crate) struct Labels {
     pub url: String,
     pub title: usize,
     pub detail: Option<usize>,
-    pub changed: extern "C" fn(*const Rows),
+    pub changed: Changed,
     pub search: bool,
 }
 
@@ -34,10 +36,6 @@ pub(crate) struct Labels {
 struct Label {
     title: String,
     detail: Option<String>,
-}
-
-fn address(url: &str, id: &str) -> String {
-    url.replace("%s", &encode_uri_component(id))
 }
 
 type Live = BTreeMap<String, Label>;
@@ -164,8 +162,8 @@ pub(crate) struct Delivery {
 }
 
 impl Rows {
-    fn open(path: PathBuf, live: Live, labels: &Labels) -> Self {
-        let read = labels.search.then(|| published(&path)).flatten();
+    fn open(path: PathBuf, live: Live) -> Self {
+        let read = published(&path);
         let reset = read.is_none();
         let (mut given, length, whole) = read.unwrap_or_default();
         let mut pending = Changes::new();
@@ -190,12 +188,10 @@ impl Rows {
         }
     }
 
-    fn apply(&self, changes: Changes, search: bool) {
+    fn apply(&self, changes: Changes) {
         let mut current = self.current.lock().unwrap();
         for (id, label) in changes {
-            if search {
-                current.pending.insert(id.clone(), label.clone());
-            }
+            current.pending.insert(id.clone(), label.clone());
             match label {
                 Some(label) => {
                     current.live.insert(id, label);
@@ -320,7 +316,7 @@ impl Reader {
         let Labels { kind, url, .. } = &self.labels;
         let destination = self
             .routes
-            .canonical_url(&address(url, id))
+            .canonical_url(&template_url(url, id))
             .ok()
             .and_then(|path| self.routes.table.matches_pattern_index(&path));
         if destination.is_none() || destination != self.destination {
@@ -385,87 +381,84 @@ impl Tracker {
     }
 }
 
-/// The collection whose rows are kept, and the routes that open them.
-pub(crate) struct Tracked {
-    collection: u32,
-    labels: Labels,
-    routes: Arc<RouteTables>,
-    destination: Option<usize>,
+/// What the writer does for the rows of its collection.
+pub(crate) enum Tracked {
+    /// `search` is off. The app removes what an earlier version gave Spotlight.
+    Off(Changed),
+    On {
+        collection: u32,
+        labels: Labels,
+        routes: Arc<RouteTables>,
+        destination: Option<usize>,
+    },
 }
 
 impl Tracked {
     pub(crate) fn new(plan: &exact_plan::Plan, name: &str, labels: Labels) -> Result<Self, String> {
+        if !labels.search {
+            return Ok(Self::Off(labels.changed));
+        }
         let routes = Routes::new(plan)?;
-        // Match the route admitted at build time. A redirect can drop the key, in
-        // which case even two different keys resolve to the same address.
-        let example = routes.canonical_url(&address(&labels.url, "a b"))?;
-        let destination = routes.table.matches_pattern_index(&example).filter(|_| {
-            plan.redirects.is_empty()
-                || routes.canonical_url(&address(&labels.url, "b a")).as_ref() != Ok(&example)
-        });
-        Ok(Self {
+        Ok(Self::On {
             collection: collection_id(&plan.app_id, name).map_err(|e| format!("{e:?}"))?,
+            destination: routes.template_route(&labels.url).ok(),
             labels,
             routes: routes.tables().clone(),
-            destination,
         })
-    }
-
-    /// Whether the plan has a page for a row.
-    #[cfg(any(test, exact_origin_updates))]
-    pub(crate) fn opens(&self) -> bool {
-        self.destination.is_some()
     }
 }
 
-/// The store's directory. Without `labels` it only passes calls on.
-pub(crate) struct Directory {
-    native: NativeDirectory,
+/// The store's directory. Without `tracked` it only passes calls on.
+pub(crate) struct Directory<D = NativeDirectory> {
+    native: D,
     tracked: Option<Tracked>,
 }
 
-impl Directory {
-    pub(crate) fn new(native: NativeDirectory, tracked: Option<Tracked>) -> Self {
+impl<D: StoreDirectory> Directory<D> {
+    pub(crate) fn new(native: D, tracked: Option<Tracked>) -> Self {
         Self { native, tracked }
     }
 
-    fn track(
-        &self,
-        store: <NativeDirectory as StoreDirectory>::Handle,
-        dir: &Path,
-    ) -> Result<Handle, Refusal> {
-        let tracker = if let Some(tracked) = &self.tracked {
-            let reader = Reader {
-                primary: [&collection_prefix(tracked.collection)[..], &[1]].concat(),
-                labels: tracked.labels.clone(),
-                routes: Routes::sharing(tracked.routes.clone()),
-                destination: tracked.destination,
-                told: Cell::new(false),
-            };
-            let live = reader.read(&store)?;
-            let rows = Rows::open(beside(dir, ".rows.given"), live, &reader.labels);
-            let tracker = Tracker {
-                reader,
-                rows: Arc::new(rows),
-            };
-            tracker.notify();
-            Some(tracker)
-        } else {
-            None
+    fn track(&self, store: D::Handle, dir: &Path) -> Result<Handle<D::Handle>, Refusal> {
+        let tracker = match &self.tracked {
+            None => None,
+            Some(Tracked::Off(changed)) => {
+                changed(ptr::null());
+                None
+            }
+            Some(Tracked::On {
+                collection,
+                labels,
+                routes,
+                destination,
+            }) => {
+                let reader = Reader {
+                    primary: [&collection_prefix(*collection)[..], &[1]].concat(),
+                    labels: labels.clone(),
+                    routes: Routes::sharing(routes.clone()),
+                    destination: *destination,
+                    told: Cell::new(false),
+                };
+                let live = reader.read(&store)?;
+                let rows = Arc::new(Rows::open(beside(dir, ".rows.given"), live));
+                let tracker = Tracker { reader, rows };
+                tracker.notify();
+                Some(tracker)
+            }
         };
         Ok(Handle { store, tracker })
     }
 }
 
-impl StoreDirectory for Directory {
-    type Handle = Handle;
+impl<D: StoreDirectory> StoreDirectory for Directory<D> {
+    type Handle = Handle<D::Handle>;
 
-    fn open(&self, dir: &Path, epoch: Epoch) -> Result<Handle, Refusal> {
+    fn open(&self, dir: &Path, epoch: Epoch) -> Result<Self::Handle, Refusal> {
         let store = self.native.open(dir, epoch)?;
         self.track(store, dir)
     }
 
-    fn open_next(&self, dir: &Path) -> Result<(Handle, Epoch), Refusal> {
+    fn open_next(&self, dir: &Path) -> Result<(Self::Handle, Epoch), Refusal> {
         let (store, epoch) = self.native.open_next(dir)?;
         Ok((self.track(store, dir)?, epoch))
     }
@@ -474,14 +467,14 @@ impl StoreDirectory for Directory {
         &self,
         dir: &Path,
         admit: &mut Admission<'_>,
-    ) -> Result<Option<(Handle, Epoch)>, Refusal> {
+    ) -> Result<Option<(Self::Handle, Epoch)>, Refusal> {
         let opened = self.native.open_next_when(dir, admit)?;
         opened
             .map(|(store, epoch)| Ok((self.track(store, dir)?, epoch)))
             .transpose()
     }
 
-    fn close(&self, handle: Handle) -> Result<(), Refusal> {
+    fn close(&self, handle: Self::Handle) -> Result<(), Refusal> {
         self.native.close(handle.store)
     }
 
@@ -490,12 +483,12 @@ impl StoreDirectory for Directory {
     }
 }
 
-pub(crate) struct Handle {
-    store: <NativeDirectory as StoreDirectory>::Handle,
+pub(crate) struct Handle<S> {
+    store: S,
     tracker: Option<Tracker>,
 }
 
-impl Store for Handle {
+impl<S: Store> Store for Handle<S> {
     fn opened_durable(&self) -> bool {
         self.store.opened_durable()
     }
@@ -519,11 +512,8 @@ impl Store for Handle {
         let changes = tracker.changes(&self.store, batch)?;
         self.store.commit(batch, durability)?;
         if !changes.is_empty() {
-            let search = tracker.reader.labels.search;
-            tracker.rows.apply(changes, search);
-            if search {
-                tracker.notify();
-            }
+            tracker.rows.apply(changes);
+            tracker.notify();
         }
         Ok(())
     }
@@ -562,7 +552,8 @@ pub(crate) unsafe extern "C" fn exact_rows_drop(rows: *const Rows) {
 
 /// # Safety
 /// The caller holds a reference from the writer, passes a writable reset flag and finishes each
-/// batch once. The receiver only borrows its arguments.
+/// batch once. The receiver only borrows its arguments. A null batch with the reset flag set
+/// could not be recorded, and without it nothing is owed.
 #[no_mangle]
 pub(crate) unsafe extern "C" fn exact_rows_owed(
     rows: *const Rows,
@@ -582,8 +573,12 @@ pub(crate) unsafe extern "C" fn exact_rows_owed(
             );
             Box::into_raw(Box::new(delivery))
         }
-        Ok(None) => ptr::null_mut(),
+        Ok(None) => {
+            *reset = false;
+            ptr::null_mut()
+        }
         Err(error) => {
+            *reset = true;
             eprintln!("Cannot record the rows offered to Spotlight: {error}");
             ptr::null_mut()
         }

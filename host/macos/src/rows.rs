@@ -5,6 +5,7 @@
 //! `rows` feature), so a row that no list shows is found too. A selected row opens as a link.
 use contract::Manifest;
 use exact_apple_tool::{build::native_views::ENCODE, reject_if};
+use exact_core_route::Routes;
 use exact_plan::{collection::CollectionPlan, TypeKind};
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -61,9 +62,12 @@ pub(crate) fn select(
         let Some(url) = entity["url"].as_str() else {
             return Err(format!("{at} offers the rows of the collection `{name}`. Add the path that opens one, such as `\"url\": \"/{name}/%s\"`."));
         };
-        contract::native::check_template(plan, url, "a b").map_err(|why| {
-            format!("{at}.url cannot open {url} ({why}). Declare the destination in routes with a string in place of %s.")
-        })?;
+        // The running app asks the same of its plan.
+        Routes::new(plan)
+            .and_then(|routes| routes.template_route(url))
+            .map_err(|why| {
+                format!("{at}.url cannot open {url} ({why}). Declare the destination in routes with a string in place of %s.")
+            })?;
         let mapped = manifest.maps_spotlight();
         reject_if!(search && mapped =>
             "{at}.search puts the rows into Spotlight, and app.spotlight lets a module open what it put there. Keep one of them.");
@@ -101,18 +105,18 @@ impl Rows {
         header.push_str(HEADER);
         let detail = self.detail.map_or("UInt32.max".into(), |at| at.to_string());
         let call = format!(
-            "    exact_origin_links_rows(links, {:?}, {:?}, {}, {detail}, collectionRowsSearch, collectionRowsChanged)\n",
-            self.kind, self.url, self.label
+            "    exact_origin_links_rows(links, {:?}, {:?}, {}, {detail}, {}, collectionRowsChanged)\n",
+            self.kind, self.url, self.label, self.search
         );
         let end = swift
             .rfind("    return links\n")
             .expect("an origin registry");
         swift.insert_str(end, &call);
-        writeln!(swift, "\nlet collectionRowsSearch = {}", self.search).unwrap();
         if self.search {
             write!(
                 swift,
-                "@MainActor func appSpotlightRoute(_ id: String) -> String {{ rowRoute(id) ?? \"\" }}
+                "
+@MainActor func appSpotlightRoute(_ id: String) -> String {{ rowRoute(id) ?? \"\" }}
 private func rowRoute(_ raw: String) -> String? {{
   let template = {:?}
 {ENCODE}",

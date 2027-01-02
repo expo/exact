@@ -335,14 +335,10 @@ fn accepts_update(product: Product, installed: &[u8], candidate: &[u8]) -> Resul
     }
     // The layout above holds the collection and the fields that label its rows.
     #[cfg(feature = "rows")]
-    if let Some(labels) = product.rows {
-        let name = &plan.declaration().name;
-        let opens = |plan: &CollectionPlan| {
-            rows::Tracked::new(plan.plan(), name, labels.clone()).map(|rows| rows.opens())
-        };
-        if !opens(&plan)? && opens(&installed)? {
-            return Err(format!("No page opens the rows at {}", labels.url));
-        }
+    if let Some(rows::Labels { url, .. }) = product.rows.filter(|labels| labels.search) {
+        exact_core_route::Routes::new(plan.plan())?
+            .template_route(&url)
+            .map_err(|why| format!("No page opens the rows at {url} ({why})"))?;
     }
     product
         .links
