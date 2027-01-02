@@ -830,3 +830,59 @@ fn a_missing_bound_beside_an_outlet_stays_for_the_author() {
     );
     assert_eq!(limits.len(), 1, "{limits:#?}");
 }
+
+#[test]
+fn literal_rules_charge_only_reachable_callback_branches() {
+    let source = r#"type Rule = { kind: string, n: number }
+data limits: Rule[] = [Rule(kind="min", n=5), Rule(kind="max", n=20)]
+source read() as shape Rule[4]:
+  url "https://bounds.example/rules"
+fn fails(r: Rule, v: string) -> bool = r.kind == "min" ? v.length < r.n : v.split("").filter(c => c == "!").length > 0
+fn invalid(rules: Rule[], v: string) -> bool = rules.filter(r => fails(r, v)).length > 0
+component App:
+  state note = ""
+  state rules: Rule[4] = [Rule(kind="min", n=5)]
+  resource remote = read() as shape Rule[4] else empty()
+  action typed(v: string):
+    note = v
+  view:
+    column:
+      input value=note aria-label="Note" input=typed
+      text (EXPR ? "invalid" : "valid")
+"#;
+    let check = |expr: &str, count| {
+        let findings = render_findings(&source.replace("EXPR", expr));
+        assert_eq!(findings.len(), count, "{expr}: {findings:?}");
+        for finding in findings {
+            assert_eq!(finding.id, "lower-termination-bound");
+            assert!(finding.message.contains("split"), "{expr}: {finding:?}");
+        }
+    };
+    check(r#"invalid([Rule(kind="min", n=5)], note)"#, 0);
+    check("invalid(limits, note)", 1);
+    check("invalid(rules, note)", 1);
+    check("invalid(remote, note)", 1);
+    check(
+        r#"invalid(limits.map(r => Rule(kind=note, n=r.n)), note)"#,
+        1,
+    );
+    check(
+        r#"limits.some(r => r.n < 5 ? note.split("").length > 0 : false)"#,
+        0,
+    );
+    check(
+        r#"limits.some(r => r.n <= 5 ? note.split("").length > 0 : false)"#,
+        1,
+    );
+    check("invalid([Rule(kind=note, n=5)], note)", 1);
+    let predicate = r#"r => "chars" != r.kind ? false : note.split("").length > 0"#;
+    for expr in [
+        format!("limits.some({predicate})"),
+        format!("limits.every({predicate})"),
+        format!("limits.find({predicate}).isSome()"),
+        r#"sum(limits.map(r => r.kind == "chars" ? note.split("").length : 0)) > 0"#.to_owned(),
+    ] {
+        check(&expr, 0);
+        check(&expr.replace("chars", "max"), 1);
+    }
+}

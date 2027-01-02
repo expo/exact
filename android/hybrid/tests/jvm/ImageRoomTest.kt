@@ -156,20 +156,20 @@ internal object ImageRoomTest {
                 store.looking { here = store.getUnlessGiven(url(id), SIDE, SIDE, FIT_FILL, asks = false) != null }
                 here
             }
-            check(show().sorted() == listOf(1, 2, 3, 4)) { "within two screens ${here()}" }
+            check(show().sorted() == listOf(1, 2, 3)) { "within a screen, before a scroll ${here()}" }
             check(loads == (1..PICTURES).toSet()) { "a picture that was not decoded had no load: $loads" }
             check(asked.size == PICTURES && asked.values.all { it == 1 }) { "$asked" }
             check(disk.awaitIdle()) { "pictures have not reached the disk cache" }
             check(show().isEmpty()) { "the page at rest decoded a picture again" }
             page.scrollY = SIDE.toFloat()
-            check(show() == listOf(5)) { "after a scroll by a screen ${here()}" }
+            check(show().sorted() == listOf(4, 5)) { "within two, after a scroll by a screen ${here()}" }
             // A drag can show the last one without a scroll.
             scene.nodes.getValue(PICTURES).gestureSpec = "pan"
             scene.revision++
             check(show() == listOf(PICTURES)) { "one that can move ${here()}" }
             scene.nodes.getValue(PICTURES).gestureSpec = ""
 
-            // The cache has room for eight of the twelve that are within two screens of this one.
+            // The cache has room for eight of the nine that are within one screen of this one.
             screen = 4
             page.scrollY = 0f
             scene.revision++

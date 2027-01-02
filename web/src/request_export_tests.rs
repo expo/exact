@@ -208,6 +208,7 @@ fn request_export_names_unsupported_features_before_publishing() {
                 files: Ok([("surface.wasm".into(), b"compiled".to_vec())].into()),
                 sources: Vec::new(),
             }),
+            jobs: None,
         };
         let result = build_public(&site, Some(&recording), &[]);
         assert_ne!(result.exit_code, 0, "{name}");
@@ -636,6 +637,7 @@ fn request_export_checks_the_staged_server_before_publishing() {
         prepared.receipt,
         &mut prepared.assets,
         crate::Measure::RawOnly,
+        &census.jobs,
         Some(server),
     )
     .err()

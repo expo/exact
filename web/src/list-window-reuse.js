@@ -1,3 +1,19 @@
+// A browser can dispatch a click to the same element after it leaves and rejoins the rail.
+// Keep each pressed slot out of the pool until its pointer is released.
+function windowPresses(rail,signal){
+  const held=new Map(),options={capture:true,passive:true,signal};
+  rail.addEventListener('pointerdown',e=>{
+    let slot=e.target;
+    while(slot&&slot.parentElement!==rail)slot=slot.parentElement;
+    if(slot)held.set(e.pointerId,slot);
+  },options);
+  const release=e=>held.delete(e.pointerId);
+  for(const name of ['pointerup','pointercancel'])addEventListener(name,release,options);
+  return slot=>{
+    for(const pressed of held.values())if(pressed===slot)return true;
+    return false;
+  };
+}
 function windowReuse(node,row){
   node.dataset.k=row.key;
   if(row.press&&!node._door)node._door=e=>r.contains(node)&&node._press?node._press(e):'Dropped';
@@ -13,16 +29,25 @@ function windowReuse(node,row){
     if(node.getAttribute(name)!==s)node.setAttribute(name,s);
   }
   if(row.text!==undefined){
-    const value=String(row.text);
-    if(node.firstElementChild){node.textContent=value;node._text=node.firstChild;node._rows=null;}
-    else{
-      node._text??=node.firstChild;
-      if(node._text){if(node._text.data!==value)node._text.data=value;}
-      else if(node.textContent!==value){node.textContent=value;node._text=node.firstChild;}
+    // The previous text node may have been replaced while its row was mounted.
+    const value=String(row.text),text=node.firstChild;
+    if(text?.nodeType===3&&!text.nextSibling){
+      if(text.data!==value)text.data=value;
+      node._text=text;
+    }else{
+      if(text||value)node.textContent=value;
+      node._text=node.firstChild;
+      node._rows=null;
     }
   }/*list.artwork*/else{
-    if(node._text){node._text.remove();node._text=null;}
     const kids=row.children||[],dom=node.children;
+    if(node.childNodes.length!==dom.length){
+      for(let child=node.firstChild,next;child;child=next){
+        next=child.nextSibling;
+        if(child.nodeType!==1)child.remove();
+      }
+    }
+    node._text=null;
     let di=0;
     for(let ki=0;ki<kids.length;ki++){
       const kr=kids[ki];

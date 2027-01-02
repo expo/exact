@@ -21,6 +21,8 @@ pub struct Recording<'a> {
     pub app_source_maps: bool,
     /// Compiles the types under `surfaces` in `app.json`.
     pub surfaces: Option<crate::world::Compile>,
+    /// The most threads that work at once. The caller counts.
+    pub jobs: Option<std::num::NonZeroUsize>,
 }
 
 fn digest(bytes: &[u8]) -> String {
