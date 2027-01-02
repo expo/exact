@@ -109,11 +109,11 @@ final class AppRouteRoots {
     var modals: [UInt32: [ExactSceneEntry]] = [:]
     for e in entries where !tabbed || entryPresentedStack(e) != 0 {
       if e.modal_group == 0 {
-        // On collapse, a retained detail covers the page before it in the same column.
+        // A pushed page or, on collapse, a retained detail covers the one before it in its column.
         let key = SlotKey(outlet: e.outlet, column: e.column)
         if macPaneHidden(e) {
           covering(e.node)
-        } else if let page = columns.updateValue(e.node, forKey: key), nodes.contains(e.node) {
+        } else if let page = columns.updateValue(e.node, forKey: key) {
           covering(page)
         }
         if e.column != 3 {
