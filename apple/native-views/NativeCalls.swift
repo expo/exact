@@ -91,15 +91,23 @@ extension SessionView {
       else { return false }
       return exact_app_modules_live(session, id)
     }
+    let element = { [weak self] () -> ExactNativeView? in
+      guard let self, self.snapshot?.node(node)?.generation == mount else { return nil }
+      #if os(macOS)
+        return mountedMacView(self, node)
+      #else
+        return self.views[node]
+      #endif
+    }
     #if os(macOS)
       let define = { [weak self] term in
         self.map { macDefine($0, term, node, mount) } ?? false
       }
-      services.begin(context, define: define, live: live)
+      services.begin(context, element: element, define: define, live: live)
     #else
       let resolve = context.userActivation ? presentationOrigin(node, mount) : nil
       let wait = context.userActivation ? dialogWait(self) : nil
-      services.begin(context, wait: wait, resolve: resolve, live: live)
+      services.begin(context, wait: wait, element: element, resolve: resolve, live: live)
     #endif
     host.requests[id] = Task { @MainActor [weak self, weak host] in
       defer {

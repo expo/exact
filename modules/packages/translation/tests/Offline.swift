@@ -50,6 +50,63 @@ final class ForegroundApp: NSApplication {
 }
 
 @main struct Offline {
+  @MainActor static func panels() async throws {
+    let window = NSWindow(
+      contentRect: NSRect(x: 100, y: 100, width: 540, height: 320),
+      styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.makeKeyAndOrderFront(nil)
+    let root = window.contentView!
+    let host = ExactSDKHost(anchor: root)
+    defer {
+      host.close()
+      window.close()
+    }
+    let module = ExactTranslationModule(context: ExactModuleContext())
+    func show(_ id: UInt64, _ label: NSTextField) async throws -> Bool {
+      let call = CallContext(
+        sessionId: 1, generation: 1, owner: 1, requestId: id,
+        origin: .userGesture, userActivation: true, foreground: true)
+      host.begin(call, element: { label }) { true }
+      host.bind(module.context, call, grants: [])
+      defer { host.retire(id) }
+      return try await module.presentTranslation(
+        context: call, args: .init(text: label.stringValue, element: "sentence"))
+    }
+    let first = NSTextField(labelWithString: "Bonjour le monde")
+    let second = NSTextField(labelWithString: "Buenos días")
+    let stale = try await show(1, first)
+    precondition(!stale)
+    for (id, label) in [(2, first), (3, second)] {
+      label.frame.origin = CGPoint(x: id * 100, y: id * 50)
+      root.addSubview(label)
+      let existing = Set(NSApp.windows)
+      let pending = Task { try await show(UInt64(id), label) }
+      let deadline = ContinuousClock.now + .seconds(10)
+      var dismissed = false
+      while ContinuousClock.now < deadline {
+        if let panel = NSApp.windows.first(where: { $0.isVisible && !existing.contains($0) }) {
+          precondition(root.subviews.last?.frame == label.frame)
+          do {
+            _ = try await show(4, label)
+            fatalError("Two presentations in one window")
+          } catch ModuleCallError.busy {}
+          dismissed = true
+          panel.cancelOperation(nil)
+          break
+        }
+        try await Task.sleep(for: .milliseconds(30))
+      }
+      precondition(dismissed)
+      while root.subviews.last !== label && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(30))
+      }
+      precondition(root.subviews.last === label)
+      let shown = try await pending.value
+      precondition(shown)
+    }
+  }
+
   @MainActor static func windows() async throws {
     func reader(_ id: UInt64) -> (NSWindow, ExactSDKHost, Task<String, Error>) {
       let window = NSWindow(
@@ -108,6 +165,7 @@ final class ForegroundApp: NSApplication {
     let call = CallContext(
       sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app,
       userActivation: false, foreground: true)
+    if #available(macOS 14.4, *) { try await panels() }
     let setup = ExactTranslation_PrepareTranslationArgs(source: "ja", target: "fr")
     let tea = ExactTranslation_TranslateArgs(source: "ja", target: "en", text: "お茶を飲む", id: "tea")
     guard #available(macOS 26, *) else {

@@ -42,6 +42,7 @@ public final class ExactSDKHost {
     let live: () -> Bool
     let wait: (() async -> Void)?
     var resolve: ((_ starting: Bool) -> ExactPresenter?)?
+    var element: (() -> ExactNativeView?)?
     var define: ((_ term: String) -> Bool)?
     #if !os(macOS)
       weak var scene: UIWindowScene?
@@ -98,12 +99,13 @@ public final class ExactSDKHost {
 
   public func begin(
     _ call: CallContext, wait: (() async -> Void)? = nil,
+    element: (() -> ExactNativeView?)? = nil,
     resolve: ((Bool) -> ExactPresenter?)? = nil, define: ((String) -> Bool)? = nil,
     live: @escaping () -> Bool
   ) {
     guard !closed, requests[call.requestId] == nil else { return }
     requests[call.requestId] = Request(
-      call: call, live: live, wait: wait, resolve: resolve, define: define)
+      call: call, live: live, wait: wait, resolve: resolve, element: element, define: define)
     #if !os(macOS)
       requests[call.requestId]?.scene = pageScene
     #endif
@@ -269,6 +271,11 @@ extension ExactModuleContext {
       try sdk(call).requests[call.requestId]?.define?(term) ?? false
     }
   #endif
+
+  /// Resolve the element of the call again after any wait for a screen transition.
+  public func presentationElement(_ call: CallContext) throws -> ExactNativeView? {
+    try sdk(call).requests[call.requestId]?.element?()
+  }
 
   /// Present from the originating foreground scene only. The returned action
   /// dismisses the SDK screen when the engine revokes the request.

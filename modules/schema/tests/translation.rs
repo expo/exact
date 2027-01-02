@@ -15,7 +15,9 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
             ("translationStatus", "status"),
             ("translate", "translate"),
             ("prepareTranslation", "prepare"),
+            ("presentTranslation", "present"),
         ] {
+            let app = tempfile::tempdir().unwrap();
             let load = |request: &str, toolchain: &Path| {
                 let mut builder = PlanBuilder::new(0, 0);
                 builder.module(
@@ -29,7 +31,7 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
                     "",
                 );
                 local::apple_provider(
-                    &root,
+                    app.path(),
                     target,
                     builder.plan(),
                     id,
@@ -71,13 +73,59 @@ fn translation_links_only_the_selected_calls_and_gates_preparation() {
                 panic!("expected one call")
             };
             assert_eq!(op.name, name);
-            assert_eq!(op.requires_user_activation, slice == "prepare");
-            assert_eq!(op.requires_foreground, slice == "prepare");
-            assert_eq!(pkg.sources.len(), 2);
+            assert_eq!(
+                op.requires_user_activation,
+                matches!(slice, "prepare" | "present")
+            );
+            assert_eq!(
+                op.requires_foreground,
+                matches!(slice, "prepare" | "present")
+            );
+            let expected = match (slice, target) {
+                ("present", Target::Ios) => "17.4",
+                ("present", Target::Macos) => "14.4",
+                _ => "26.0",
+            };
+            let support = pkg
+                .schema
+                .default_provider(target)
+                .unwrap()
+                .targets
+                .iter()
+                .find(|t| t.target == target)
+                .unwrap();
+            assert_eq!(support.min_os.as_deref(), Some(expected));
+            assert_eq!(
+                pkg.sources.iter().any(|p| p.ends_with("Pair.swift")),
+                slice != "present"
+            );
+            assert_eq!(
+                pkg.sources.iter().any(|p| p.ends_with("Present.swift")),
+                slice == "present"
+            );
             assert_eq!(
                 pkg.sources.iter().any(|p| p.ends_with("Prepare.swift")),
                 slice == "prepare"
             );
+            if slice == "present" {
+                let manifest = app.path().join("app.json");
+                let set_minimum = |os| {
+                    let json = serde_json::json!({"host": {(target.as_str()): {"minimumOS": os}}});
+                    std::fs::write(&manifest, json.to_string()).unwrap();
+                };
+                set_minimum(expected);
+                load(&request, &root).unwrap();
+                set_minimum(if target == Target::Ios {
+                    "17.3"
+                } else {
+                    "14.3"
+                });
+                let refusal = load(&request, &root).err().unwrap();
+                assert!(refusal.message.contains(expected));
+                assert!(refusal
+                    .message
+                    .contains(&format!("host.{}.minimumOS", target.as_str())));
+            }
             assert!(load(&format!("schema:{slice}:stale"), &root).is_err());
             assert!(load(&format!("schema:other:{digest}"), &root).is_err());
         }

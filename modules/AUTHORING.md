@@ -6953,7 +6953,15 @@ the typed answer survives.
 
 ### Host a SwiftUI chart and present Translate
 
-Use one local module for a Swift Charts view and a Translate button.
+For the system translation panel alone, import `presentTranslation` from
+`"@exact/translation"` and declare `mutation shown as shape bool`. From a press,
+call `send shown = presentTranslation(text=sentence, element="original")`
+beside `text sentence id="original"`. Omit `element` to use the presenting view.
+The call returns true on dismissal or false if the named element is gone or
+out of sight. A second presentation in the same window gets `busy`.
+The panel needs iOS 17.4 or macOS 14.4. The offline calls still need version 26.
+
+To host both controls yourself, use one local module for a Swift Charts view and a Translate button.
 The [panel fixture](https://github.com/expo/exact/blob/main/host/macos/tests/package/Panel.contract) shows
 how to place multiple instances on one screen. For this example, set
 `host.ios.minimumOS` to `"17.4"` and `host.macos.minimumOS` to `"14.4"`

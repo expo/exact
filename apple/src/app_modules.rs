@@ -182,10 +182,10 @@ pub fn wire(
     Ok((body, Shape::from_plan(plan, source.ty)?))
 }
 
-/// The element beside which AppKit shows the result of a standard package's call.
-#[cfg(exact_host_appkit)]
+/// The element beside which a standard package presents its result.
 fn named_element(target: &str, args: &[u8]) -> Option<String> {
     return_if!(!target.starts_with("local/@exact/") => None);
+    return_if!(!cfg!(exact_host_appkit) && !target.starts_with("local/@exact/translation.") => None);
     let args: serde_json::Value = serde_json::from_slice(args).ok()?;
     Some(args.get("element")?.as_str()?.to_owned())
 }
@@ -569,7 +569,6 @@ impl Pending<Ticket> {
                     continue;
                 }
             };
-            #[cfg(exact_host_appkit)]
             let origin =
                 named_element(&target, &args).map_or(origin, |id| Some(engine.named_origin(&id)));
             let stamp = CoreEngine::info(&capability);
