@@ -1063,6 +1063,16 @@ fn only_view_commands_need_a_second_module_drain_and_a_frame_ticket() {
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.worker_engine && selected.archive_plan.app_modules);
         let (header, swift) = emit_links(&selected);
+        let (development, _) = emit_links(&select_for_plan(&plan, &config, false));
+        for entry in ["take", "live", "publish", "reply"] {
+            let native = format!("exact_app_modules_{entry}");
+            let worker = format!("exact_worker_app_modules_{entry}");
+            assert!(development.contains(&format!("{native}(")));
+            assert!(!development.contains(&format!("{worker}(")));
+            assert!(!header.contains(&format!("{native}(")));
+            assert!(header.contains(&format!("{worker}(")));
+            assert!(swift.contains(&format!("let {native} = {worker}")));
+        }
         let flags = selected.archive_plan.product_rustflags();
         let capture = "func captureMacViewCommands(_ view: SessionView) {\n  view.pumpAppModules()";
         assert_eq!(swift.contains(capture), commands, "{name}");
@@ -1090,15 +1100,8 @@ fn shop_shapes_balanced_titles_on_the_list_worker_in_release() {
         let selected = select_for_plan(&plan, &config, release);
         assert!(selected.tier2 && selected.transport && selected.archive_plan.images);
         assert_eq!(selected.worker_engine, release);
-        assert!(selected.archive_plan.app_modules && selected.native_views);
-        let (header, swift) = emit_links(&selected);
-        for entry in ["take", "live", "publish", "reply"] {
-            let native = format!("exact_app_modules_{entry}");
-            let worker = format!("exact_worker_app_modules_{entry}");
-            assert_eq!(header.contains(&format!("{native}(")), !release);
-            assert_eq!(header.contains(&format!("{worker}(")), release);
-            assert_eq!(swift.contains(&format!("let {native} = {worker}")), release);
-        }
+        // Its module call is compiled code, and its entry field is a Swift view.
+        assert!(!selected.archive_plan.app_modules && selected.native_views);
     }
 }
 

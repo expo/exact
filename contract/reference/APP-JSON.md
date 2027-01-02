@@ -123,7 +123,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `theme_color` | color | The web manifest's theme color, which a browser uses for its toolbar and an installed app's title bar. |
 | `color_scheme_dark` | object | Replacements in a dark scheme: `background_color`, `theme_color` and `icons`. |
 | `userInterfaceStyle` | `automatic`, `light` or `dark` | The appearance from launch. `automatic` (default) follows the device; `light` or `dark` fixes it on iOS, tvOS, macOS and the web. Android, Linux and Windows follow the device. |
-| `renderer` | `platform` or `uniform` | Who draws the app: `platform` (default) is each platform's own drawing, and `uniform` is [Exact's own drawing](#draw-the-app-with-exacts-renderer) on iOS, macOS, Android, Linux and Windows. The web refuses it in every app. |
+| `renderer` | `platform` or `uniform` | By default each platform draws the app. Choose `uniform` for [Exact's renderer](#draw-the-app-with-exacts-renderer) on iOS, macOS, Android, Linux and Windows, or to try [solid fills and rounded backgrounds on the web](../../web/REFERENCE.md#uniform-renderer-trial). |
 | `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and if that is a game category, an iOS build turns [Game Mode](#ios-bundle-settings) on unless `host.ios.gameMode` is `false`. |
 | `privacy_policy` | https URL | The URL of the privacy policy for the app's store listings. |
 | `variants` | object of `{ idSuffix, name, icons, host, env }` by name | Builds of the app under another identity, such as [a development build beside the released app](#install-a-development-build-beside-the-app). |
@@ -191,7 +191,9 @@ Text without a font of its own is set in [Exact's fonts](../../fonts/README.md):
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
-`exact check` refuses `"uniform"` for the web in every app, and for Linux in an app with a game or with `host.linux.drawing`.
+On the web, the [Uniform trial](../../web/REFERENCE.md#uniform-renderer-trial) paints empty boxes with a solid fill on static pages without routes. In an app with routes, it paints rounded backgrounds around native text inputs. `exact check web` requires at least one qualifying box or background for the selected kind of page.
+
+`exact check tvos` refuses `"uniform"` in every app. `exact check linux` refuses it in an app with a game or with `host.linux.drawing`.
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out. The app's log names what a page lacks after `The uniform renderer leaves this out:`.
 
@@ -228,7 +230,7 @@ A link that starts the app opens in its first window. While the app runs, `windo
 
 Windows that are hidden or minimized come after the visible ones.
 
-This applies to an app that can open more than one window: it calls `openWindow`, has a link that opens a window, or sets `window=` to `reuse`, `single` or `new` on a route. Any other app, and any app with a collection, opens the link in its first window.
+These rules also apply to apps with a local collection. To enable multiple windows, call `openWindow`, add a link that opens a window, or set `window=` to `reuse`, `single` or `new` on a route. A single-window app opens the link in its only window. An app with an [account collection](../../docs/site/pages/sign-in.md#keep-records-per-account) uses its main window if open, then the first available window.
 
 ### Web links on Android
 
@@ -901,7 +903,12 @@ An iOS background handler can await an `async` operation from a `local/*` packag
 
 In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`. Put
 `watch.contract` beside `app.contract` and declare `Workout` first. The watch app runs this
-Contract even with the iPhone out of reach. `app.ts` and network requests stay on the phone.
+Contract even with the iPhone out of reach. `app.ts` stays on the phone.
+
+The watch can answer calls and send HTTP requests itself. Write that code in
+[compiled app code](../../docs/site/pages/rust.md#widgets-and-apple-watch) such as `app.rs`, or
+in the `watchos.ts` file described below. To send requests from compiled code, add a `net.fetch`
+grant to `grants` in `app.json`. `watchos.ts` exports its own grants.
 
 By default, users can install the watch app on its own. If it needs the iPhone app to work,
 add `"independent": false` inside `watch`. This sets
@@ -1236,7 +1243,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `background.sync` | `@exact/background` | `queryAvailability`, `registerSync`, `requestSync` and `unregisterSync` |
 | `background.transfer` | `@exact/background` | `enqueueTransfer` and the `transferProgress` stream (`enqueueTransfer` also needs a URL-origin grant) |
 | `clipboard.read` | `@exact/clipboard` | `readText`, [`readImage`](../../modules/PACKAGES.md#paste-a-picture) and [`hasProbableWebURL`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) |
-| `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeItems`, `writeUrl`, `writeImage`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (standalone iOS and macOS apps without collections, and on iOS without Canvas drawers or `worlds`) |
+| `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeItems`, `writeUrl`, `writeImage`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (macOS apps without an account collection, and standalone iOS apps without collections, Canvas drawers or `worlds`) |
 | `device.age-range` | `@exact/age-range` | `requestPlayAgeSignals` on Android. `isEligibleForAgeFeatures`, `requiredRegulatoryFeatures` and `requestAgeRange` on iOS. The app ID needs [Declared Age Range](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.declared-age-range). |
 | `device.bluetooth` | `@exact/bluetooth` | `requestBluetooth`, `write`, and the `state`, `scan` and `notifications` streams on iOS and Android |
 | `device.calls-push` | `@exact/calls` | The `callEvents` stream on iOS, beside `device.calls` on the [call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios). The app ID needs Push Notifications. |
@@ -1286,7 +1293,11 @@ In a release APK with `dataActor`, every `net.websocket` grant in `app.ts`, used
 
 Apple releases require `wss://`. For Apple builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs `dataActor`. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
-On Linux, `dataActor` works beside a [collection that stays on the device](../../docs/site/pages/typescript.md#keep-a-client-on-linux). Test it with `exact test --target linux`. On macOS, each window of a device-local collection can keep a session actor. On iOS, a collection needs an [account app](../../docs/site/pages/sign-in.md#keep-records-per-account). An account actor runs in macOS and iOS builds. Test with `exact test --target ios` or `exact test --target macos`. The actor can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. Each window has its own actor and can read a reply in parts with `exact:fetch`. Sign-out retires every actor. The account actor cannot use `exactBodyFrom`, `exactBodyTo` or `local/storage`.
+On Linux, `dataActor` works beside a [collection that stays on the device](../../docs/site/pages/typescript.md#keep-a-client-on-linux). On macOS, each window of a device-local collection can keep a session actor. On iOS, a collection needs an [account app](../../docs/site/pages/sign-in.md#keep-records-per-account). An account actor runs in macOS and iOS builds.
+
+Run `exact test` without a target to test `dataActor` beside a device collection or an account collection. To check one host's limits, add `--target android`, `--target linux` or `--target macos` for a device collection, or `--target ios` or `--target macos` for an account collection.
+
+The actor of an iOS or macOS account app can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. Each window has its own actor and can read a reply in parts with `exact:fetch`. Sign-out retires every actor. The account actor cannot use `exactBodyFrom`, `exactBodyTo` or `local/storage`.
 
 By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. A build reads the grant lines without running the file, so write them as [strings it can join](../../docs/site/pages/typescript.md#what-a-function-can-use).
 
@@ -1299,7 +1310,9 @@ On native hosts, `crypto.subtle.digest` accepts `SHA-1`, `SHA-256`, `SHA-384` an
 
 For an app that calls a named TypeScript source, `exact check ios`, `exact check android` and `exact check --strict` flag a grant string that needs a function call or another file, `timers` or `sqlite.open` with `contract-ts-grants`. Use `after(ms, action)` in a Contract task for a delay. For SQLite on iOS, expose the operations through an [app-owned module](../../modules/AUTHORING.md).
 
-A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). In `exact dev ios`, a standalone iOS app without a collection, a standalone macOS app or an Android, Linux or Windows app, you can [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use). Declare a matching `net.fetch` grant in `app.ts`. Linux refuses the import in some apps, such as one with an account, a document store or native modules, and on Windows `app.ts` cannot both import `exact:http` and call a native module. The linked section lists these limits.
+A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Contract source](../../web/DATA.md#data-layers-and-appts). For a TypeScript mutation, [import `fetch` from `exact:http`](../../docs/site/pages/typescript.md#what-a-function-can-use) and declare a matching `net.fetch` grant in `app.ts`. Without a collection, this works in `exact dev ios`, in standalone iOS and macOS apps and on Android, Linux and Windows. With a device-local collection, use the import on macOS, Android or Linux. With an [account collection](../../docs/site/pages/sign-in.md#keep-records-per-account), use `dataActor` in a standalone macOS or iOS build.
+
+Linux refuses the import in an app with an account and requires `dataActor` to use it with a document store or native modules. On Windows, `app.ts` cannot both import `exact:http` and call a native module.
 
 A stateless call can issue a request only for a non-durable mutation sent by an action. The [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) can request on any one-shot call from its sources, with up to eight requests out at once. With `dataActor`, every function in `app.ts` uses `await fetch(url, options)` from `exact:http`.
 

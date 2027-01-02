@@ -128,12 +128,10 @@ fn every_app_and_corpus_compiles_and_the_button_migration_is_complete() {
     // The import of `deck.contract` in a `by platform` line also reads `deck.ios.contract`.
     let of_a_platform = |path: &Path| {
         let name = path.file_name().unwrap().to_string_lossy();
-        let mut parts = name.split('.');
-        let (Some(stem), Some(target)) = (parts.next(), parts.next()) else {
-            return false;
-        };
-        contract::MODULE_TARGETS.contains(&target)
-            && imported.contains(&path.with_file_name(format!("{stem}.contract")))
+        contract::platform_readers(path).next().is_some()
+            && (name.strip_suffix(".contract").unwrap().rsplit_once('.')).is_some_and(
+                |(stem, _)| imported.contains(&path.with_file_name(format!("{stem}.contract"))),
+            )
     };
     let roots = |path: &&PathBuf| !imported.contains(*path) && !of_a_platform(path);
     for path in paths.iter().filter(roots) {
@@ -176,6 +174,12 @@ fn every_app_and_corpus_compiles_and_the_button_migration_is_complete() {
                         .expect("Local Chat declares a streaming POST");
                 }
                 for (file, span) in map.button_migrations() {
+                    // A header action takes its look from its role, and its own color stays.
+                    let text = std::fs::read_to_string(file).unwrap();
+                    let line = text.lines().nth(span.line as usize - 1).unwrap();
+                    if line.contains("-exact-button-role=") {
+                        continue;
+                    }
                     failures.push(format!(
                         "{}:{}:{}: styled default button needs appearance=\"none\"",
                         file.display(),

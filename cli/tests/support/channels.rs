@@ -226,8 +226,12 @@ fn build(
     (home, job)
 }
 
+fn keys(home: &Path) -> PathBuf {
+    home.join("release")
+}
+
 fn sequence(home: &Path) -> String {
-    fs::read_to_string(home.join("release/sequence")).unwrap()
+    fs::read_to_string(keys(home).join("sequence")).unwrap()
 }
 
 fn refused(dir: &Path, command: &str, reason: &str) {
@@ -407,7 +411,7 @@ fn enrollment_requires_the_archived_build_and_its_embedded_assets() {
     fs::write(&assets, "{}").unwrap();
     refused(dir, &job, "delivery-assets.json");
     assert_eq!(sequence(&home), "0");
-    assert!(!home.join("release/enrollment.json").exists());
+    assert!(!keys(&home).join("enrollment.json").exists());
     fs::write(&assets, original).unwrap();
     pass(dir, &job);
     refused(dir, &job, "already enrolled");
@@ -748,7 +752,7 @@ fn approval_covers_enrollment_payload_and_every_predecessor() {
     candidate(dir, "first");
     refused(dir, &both, "receipt differs");
     let revert = approval(dir);
-    let sequence_file = south.join("release/sequence");
+    let sequence_file = keys(&south).join("sequence");
     fs::rename(&sequence_file, &missing).unwrap();
     refused(dir, &revert, "route south");
     assert_eq!(fs::read_link(&current).unwrap(), link);
@@ -830,7 +834,7 @@ fn channel_selection_does_not_reinterpret_other_push_modes_or_paths() {
     std::os::unix::fs::symlink(home.join("release"), dir.join(ORIGIN)).unwrap();
     refused(dir, PUSH, "not a link");
     assert_eq!(sequence(&home), "1");
-    assert!(!home.join("release/current").exists());
+    assert!(!keys(&home).join("current").exists());
 }
 
 #[test]
@@ -915,7 +919,7 @@ fn a_release_needs_one_origin_and_one_stream_per_route() {
     let north = enroll(dir, "north", "production", 1);
     let south = enroll(dir, "south", "production", 1);
     candidate(dir, "first");
-    let entry = south.join("release/enrollment.json");
+    let entry = keys(&south).join("enrollment.json");
     let mut member: Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
     member["channel"] = json!("preview");
     fs::write(&entry, member.to_string()).unwrap();

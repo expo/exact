@@ -736,7 +736,7 @@ fn lower_body<'a>(
     let placeholder = l.b.constant(&Value::Unit);
     for (i, s) in root.states.iter().enumerate() {
         let ty = l.ty_id(&root_types.slots[i])?;
-        let id = l.b.slot(&s.name, ty, placeholder);
+        let id = l.b.slot(root.saved_name(&s.name), ty, placeholder);
         l.b.set_slot_persist(id, root.persists(&s.name));
         if root.persist.iter().any(|p| p.restore && p.name == s.name) {
             l.b.restore_slot(id);

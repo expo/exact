@@ -957,6 +957,7 @@ mod scoped_workspace {
             previous: None,
             app_source_maps: false,
             surfaces: None,
+            jobs: None,
         };
         let result = crate::build_recorded(request, Some(&recording));
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
