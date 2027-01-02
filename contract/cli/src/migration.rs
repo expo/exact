@@ -204,9 +204,14 @@ impl crate::CompileSession {
             let mut tables = None;
             let mut tried_tables = false;
             let mut refused = standalone;
-            while let Ok((file, id)) =
-                crate::formatting::load_edit(cx, path, &after, &root, members)
-            {
+            let key = crate::cx::contract_key(path);
+            let load = |cx: &mut _, text: &str| {
+                let app = members.then(|| crate::formatting::load_in_app(cx, &key, text));
+                app.flatten().unwrap_or_else(|| {
+                    crate::sources::load_in(cx, path, text, &root).map(|(file, _)| (file, 0))
+                })
+            };
+            while let Ok((file, id)) = load(cx, &after) {
                 refused = None;
                 let Err(errors) = crate::sources::check_source_types(&file, tables.clone()) else {
                     break;

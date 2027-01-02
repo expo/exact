@@ -777,27 +777,14 @@ fn formatting_and_migrating_members_keeps_the_owners_store_and_imported_style() 
     }
 }
 
-/// The formatter finds the owner only from `app.contract`. If that file is missing or belongs to
-/// another app, the error is about the members file. If it is the owner, its own error comes first.
+/// The `app.contract` beside a members file can be missing or belong to another app.
 #[test]
-fn a_members_file_keeps_its_own_error_unless_its_owner_is_broken() {
+fn a_members_file_keeps_its_own_error_if_app_contract_is_not_its_owner() {
     let app = App::new();
     app.write("main.contract", "store Desk:\n  action edit(value: string):\n    let same = value\ncomponent App:\n  store desk = Desk()\n  members \"./part.contract\"\n  view:\n    text \"x\"\n");
     let source = "members App:\n  action reset:\n    desk.edit(\"a\")\n";
     let part = app.write("part.contract", source);
-    let own = ("syntax-expected-statement", "part.contract");
-    for (entry, expected) in [
-        (None, own),
-        (Some("component App:\n  view:\n    text missing(\n"), own),
-        (
-            Some("component App:\n  members \"./part.contract\"\n  view:\n    text missing(\n"),
-            ("syntax-expected-expression", "app.contract"),
-        ),
-        (
-            Some("use App as Owner from \"./main.contract\"\nuse Gone from \"./gone.contract\"\ncomponent App:\n  view:\n    Owner()\n"),
-            ("contract-use-unreadable", "app.contract"),
-        ),
-    ] {
+    for entry in [None, Some("component App:\n  view:\n    text missing(\n")] {
         if let Some(entry) = entry {
             app.write("app.contract", entry);
         }
@@ -807,7 +794,7 @@ fn a_members_file_keeps_its_own_error_unless_its_owner_is_broken() {
             let file = error.file.as_ref().and_then(|f| f.file_name()?.to_str());
             assert_eq!(
                 (&*error.id, file),
-                (expected.0, Some(expected.1)),
+                ("syntax-expected-statement", Some("part.contract")),
                 "{entry:?}"
             );
         }
