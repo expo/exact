@@ -797,7 +797,7 @@ pub(super) fn fields(
         let empty = census.view_functions.constant("Object.freeze({})", None);
         format!("key:{key},attrs:{empty}")
     } else if scope.fixed_fields {
-        format!("path:k,key:$prior?.key??{key},attrs:$prior?.attrs??{{{attrs}}}")
+        format!("path:k,key:$prior?.key??{key},attrs:$attrs??{{{attrs}}}")
     } else {
         format!("key:{key},attrs:{{{attrs}}}")
     }
@@ -822,12 +822,15 @@ pub(super) fn emit(
         .with(Some(scope.next(true)), None, false)
         .in_region(id as u32);
     inner.direct_rows = true;
+    let views = matches!(range, Rows::Views(_));
     // The numeric cases have a single frame and occurrence zero.
     let numeric = |census: &mut Census, inner: &Scope| -> Checked<String> {
         let body = super::nested(plan, None, Some(arm), census, inner, false)?;
         let path = format!(r#"'[[{id},"'+v+':0"]]'"#);
         let frame = if inner.fixed_fields {
-            format!("const $prior=prior?.[v],k=$prior?.path??{path};")
+            // Only the key and path survive a change to a view's style.
+            let attrs = if views { "null" } else { "$prior?.attrs" };
+            format!("const $prior=prior?.[v],k=$prior?.path??{path},$attrs={attrs};")
         } else {
             format!("const k={path},items=[v];")
         };
@@ -876,7 +879,7 @@ pub(super) fn emit(
                 return Ok(None);
             };
             let inputs = crate::bindings::inputs(plan, codes, scope)?;
-            inner.fixed_fields = !inputs.is_empty() && fixed_fields(plan, arm);
+            inner.fixed_fields = views || !inputs.is_empty() && fixed_fields(plan, arm);
             let reads = crate::expr::RangeReads::default();
             inner.range_reads = Some(reads.clone());
             let body = numeric(census, &inner)?;
@@ -895,7 +898,12 @@ pub(super) fn emit(
                     let map = census.view_functions.declare("_,k,env,prior", &group);
                     let deps = crate::shapes::inputs(plan, scope, inputs);
                     let rows = format!("kept('range:{id}',k,{deps},{map})");
-                    return Ok(Some(output(plan, id, rows)));
+                    // A passive range is the only child of its container.
+                    return Ok(Some(if views {
+                        Output::Children(rows)
+                    } else {
+                        output(plan, id, rows)
+                    }));
                 }
                 let map = census.view_functions.declare("k", &group);
                 format!("{map}(k)")
@@ -1007,25 +1015,32 @@ pub(crate) fn position_values(plan: &Plan, live: &[String], census: &mut Census)
 }
 
 // Only a range of empty, style-only views produces a position object.
-// On a key match, the node already has the right parent and place. Leave
-// unexpected children and extra declarations to the full patch.
+// On a key match, the node already has the right parent and place.
+// Extra declarations still need a complete style rewrite.
 fn positioned_leaf(plan: &Plan) -> Option<String> {
     let names = positions(plan)?;
     let support = pick(names.contains(&"translate"), "&&'translate' in node.style");
-    let mut changes = Vec::new();
     let mut writes = String::new();
     for name in &names {
-        changes.push(format!("prev?.{name}!==value.{name}"));
-        writes.push_str(&format!("css.{name}=value.{name};"));
+        // CSSOM can omit a trailing zero length from an individual translation.
+        let zero = pick(
+            *name == "translate",
+            "&&css.translate+' 0px'!==value.translate",
+        );
+        // Read the live declaration only when an unchanged value might need repair.
+        writes.push_str(&format!(
+            "if(prev?.{name}!==value.{name}||css.{name}!==value.{name}{zero}||css.getPropertyPriority('{name}'))css.{name}=value.{name};"
+        ));
     }
     let count = names.len();
-    let changed = changes.join("||");
     Some(format!(
-        "else if(node&&node._row!==row&&typeof row.attrs.style==='object'&&!node.firstChild{support}){{\
-         const value=row.attrs.style,prev=node._row.attrs.style;if({changed}){{\
-         const css=node.style;{writes}if(css.length==={count}){{\
-         const cls=row.attrs.class;if(cls&&node.getAttribute('class')!==cls)node.setAttribute('class',cls);\
-         node._row=row;node.onclick=null;cursor=node.nextElementSibling;continue;}}}}}}"
+        "else if(node&&node._row!==row&&typeof row.attrs.style==='object'{support}){{\
+         const value=row.attrs.style,prev=node._row.attrs.style,css=node.style;\
+         if(node.firstChild)node.textContent='';\
+         if(node.getAttribute('data-k')!==row.key)node.setAttribute('data-k',row.key);\
+         {writes}if(css.length==={count}){{\
+         const cls=row.attrs.class??null;if(node.getAttribute('class')!==cls){{if(cls===null)node.removeAttribute('class');else node.setAttribute('class',cls);}}\
+         node._row=row;if(node.onclick)node.onclick=null;cursor=node.nextElementSibling;continue;}}}}"
     ))
 }
 
@@ -1071,7 +1086,13 @@ pub(crate) fn ordered_dom(
     // A fixed text row has no handlers or children. Once its text node
     // exists, change it in place and let the normal cursor step run.
     let leaf = if plain { positioned_leaf(plan) } else { None }.unwrap_or_default();
-    let matched = pick(plan.facts.range_prior.get() && !crate::leaf_updates::text_preview(plan), "else if(node?._text&&node._row?.attrs===row.attrs&&Object.hasOwn(row,'path')){const value=String(row.text);if(node._text.data!==value)node._text.data=value;node._row=row;}");
+    if !leaf.is_empty() {
+        guard_press(&mut source)?;
+    }
+    let text = plan.facts.range_prior.get()
+        && !passive_views(plan, 0)
+        && !crate::leaf_updates::text_preview(plan);
+    let matched = pick(text, "else if(node?._text&&node._row?.attrs===row.attrs&&Object.hasOwn(row,'path')){const value=String(row.text);if(node._text.data!==value)node._text.data=value;node._row=row;}");
     source.patch_all(&[
         (
             "let node=old.get(row.key);const fresh=!node;old.delete(row.key);",
@@ -1099,6 +1120,11 @@ pub(crate) fn unbound_dom(plan: &Plan, mut source: String) -> Checked<String> {
         format!("const old=new Map(rows.map(row=>[row.key,0]));for(let node=parent.firstElementChild,next;node;node=next){{next=node.nextElementSibling;const key=node.getAttribute('data-k');if(old.get(key)===0)old.set(key,node);else {remove}}}")
     })?;
     source.patch_all(&[ATTRIBUTE_KEYS, WRITE_KEY])?;
+    guard_press(&mut source)?;
+    Ok(source)
+}
+
+fn guard_press(source: &mut String) -> Checked<()> {
     // Other door templates can install input or component listeners even
     // when the row has no press action.
     let door = format!("if(!node._door){{{PRESS}}}");
@@ -1106,7 +1132,7 @@ pub(crate) fn unbound_dom(plan: &Plan, mut source: String) -> Checked<String> {
         let guarded = door.replacen("if(!node._door)", "if(row.press&&!node._door)", 1);
         source.patch(&door, &guarded)?;
     }
-    Ok(source)
+    Ok(())
 }
 
 // Direct rows never recur by descriptor identity. Keep the normal attribute,
