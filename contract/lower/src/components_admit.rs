@@ -603,15 +603,12 @@ pub(crate) fn prepare_with_expanded_tier(
         }
         return None;
     }
-    let mut use_counts = BTreeMap::<&str, usize>::new();
-    for (at, instance) in expanded.instances.iter().enumerate().skip(1) {
-        *use_counts.entry(&instance.component).or_default() += expanded.times(at);
-    }
+    let mut use_counts = sites::use_counts(expanded);
     let keyed = if allow_frames {
         let (counts, targets) = crate::components_frames::reachable_component_uses(file);
         for (name, count) in counts {
             let entry = use_counts.entry(name).or_default();
-            *entry = (*entry).max(count);
+            entry.total = entry.total.max(count);
         }
         targets
     } else {
@@ -705,7 +702,7 @@ pub(crate) fn prepare_with_expanded_tier(
         } else {
             crate::components_frames::min_uses(c, false)
         };
-        let count = use_counts.get(c.name.as_str()).copied().unwrap_or(0);
+        let count = use_counts.get(c.name.as_str()).map_or(0, |u| u.total);
         if count < min_count || web == Some(false) && count == 2 && panels.contains(c.name.as_str())
         {
             if let Some(cs) = census.as_deref_mut() {
@@ -1187,6 +1184,9 @@ pub(crate) fn prepare_with_expanded_tier(
                             1
                         }
                     }
+                    None if min_uses > 1 && contexts[name].len() == 1 => {
+                        use_counts.get(name).map_or(1, |uses| uses.places(sp))
+                    }
                     None => 1,
                 };
                 acc.saturating_add(w)
@@ -1207,7 +1207,7 @@ pub(crate) fn prepare_with_expanded_tier(
             let c = file.components.iter().find(|c| c.name == *name);
             // Without an enclosing element, the nested call inherits its
             // caller's placement. Its shared body assumes a plain parent.
-            let forwards_root = c.is_some_and(|c| matches!(c.view.as_slice(), [Node::Use { .. }]));
+            let forwards_root = c.is_some_and(crate::components_frames::forwards_root);
             let mut by_ctx: BTreeMap<ContextKey, Vec<(Span, u32)>> = BTreeMap::new();
             for &(span, chain, ctx, why) in all {
                 let reason = match ctx {

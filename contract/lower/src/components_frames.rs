@@ -580,21 +580,17 @@ pub(crate) fn min_uses(c: &Component, nested: bool) -> usize {
 /// The components with an `image` at their root, also in an arm of a root `if` or through the
 /// component that is their root.
 pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
-    fn at_root(view: &[Node], found: &BTreeSet<&str>) -> bool {
-        match view {
-            [Node::Element { tag, .. }] => tag == "image",
-            [Node::Use { name, .. }] => found.contains(name.as_str()),
-            [Node::WithStyle { body, .. }] => at_root(body, found),
-            [Node::When {
-                then, otherwise, ..
-            }] => at_root(then, found) || at_root(otherwise, found),
-            _ => false,
-        }
-    }
     let mut found = BTreeSet::new();
     loop {
         let more: Vec<_> = (components.iter())
-            .filter(|c| !found.contains(c.name.as_str()) && at_root(&c.view, &found))
+            .filter(|c| {
+                !found.contains(c.name.as_str())
+                    && at_root(&c.view, &|n| match n {
+                        Node::Element { tag, .. } => tag == "image",
+                        Node::Use { name, .. } => found.contains(name.as_str()),
+                        _ => false,
+                    })
+            })
             .map(|c| c.name.as_str())
             .collect();
         if more.is_empty() {
@@ -602,6 +598,22 @@ pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
         }
         found.extend(more);
     }
+}
+
+/// A root choice and a style scope pass the caller's placement on to their children.
+fn at_root(view: &[Node], test: &impl Fn(&Node) -> bool) -> bool {
+    match view {
+        [Node::WithStyle { body, .. }] => at_root(body, test),
+        [Node::When {
+            then, otherwise, ..
+        }] => at_root(then, test) || at_root(otherwise, test),
+        [node] => test(node),
+        _ => false,
+    }
+}
+
+pub(crate) fn forwards_root(c: &Component) -> bool {
+    at_root(&c.view, &|n| matches!(n, Node::Use { .. }))
 }
 
 fn root_element_tag(view: &[Node]) -> Option<&str> {
@@ -618,9 +630,10 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
         // Each arm mounts one root or none, in the region that takes the place of the root.
         Node::When {
             then, otherwise, ..
-        } if [then, otherwise]
-            .iter()
-            .all(|arm| arm.is_empty() || root_element_tag(arm).is_some_and(|tag| tag != "svg")) =>
+        } if [then, otherwise].iter().all(|arm| {
+            matches!(&arm[..], [] | [Node::Use { .. }])
+                || root_element_tag(arm).is_some_and(|tag| tag != "svg")
+        }) =>
         {
             Some("if")
         }

@@ -125,3 +125,36 @@ pub(super) fn published_selection(
     };
     cached.and_then(|selection| prune_elements(file, keep, selection))
 }
+
+/// One call in a retained fill can stand for several places in the checked
+/// view. Count them together only when they all belong to the same caller.
+#[derive(Default)]
+pub(super) struct Uses<'a> {
+    pub total: usize,
+    single: Option<&'a contract_syntax::Instance>,
+}
+
+pub(super) fn use_counts(expanded: &contract_syntax::Expanded) -> BTreeMap<&str, Uses<'_>> {
+    let mut counts = BTreeMap::<&str, Uses>::new();
+    for (at, site) in expanded.instances.iter().enumerate().skip(1) {
+        let uses = counts.entry(&site.component).or_default();
+        if uses.total == 0 {
+            uses.single = Some(site);
+        } else if let Some(first) = uses.single {
+            if first.parent != site.parent || first.call != site.call {
+                uses.single = None;
+            }
+        }
+        uses.total += expanded.times(at);
+    }
+    counts
+}
+
+impl Uses<'_> {
+    pub(super) fn places(&self, span: Span) -> usize {
+        match self.single {
+            Some(site) if site.call == span => self.total,
+            _ => 1,
+        }
+    }
+}
