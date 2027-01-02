@@ -325,13 +325,15 @@ impl Census {
     pub(crate) fn read_settings(
         &mut self,
         manifest: &serde_json::Value,
-        plan: &Plan,
+        plan: &mut Plan,
     ) -> Result<(), Box<exact_diag::Diagnostic>> {
         use crate::{diagnostic::input_error, shortcuts, web_persist};
         self.mounted_refs = manifest["web_mounted_references"] == true;
+        plan.facts.mounted_refs = self.mounted_refs;
         self.settings = web_persist::Settings::read(manifest, plan, &self.restored).map_err(
             input_error("Declare root persisted states in web_settings.slots in app.json"),
         )?;
+        plan.facts.window_slots = web_persist::window_slots(plan, self);
         self.tooltips = contract::TooltipSettings::from_manifest(manifest)
             .map_err(input_error("Check the web_tooltips settings in app.json"))?;
         self.shortcuts = shortcuts::read(manifest, plan).map_err(input_error(

@@ -216,6 +216,27 @@ component App:
       text rows.join(", ") testId="rows"
       outlet
 ${screens}`;
+// Only the first person's screen has the timer.
+const beating=`routes nav:
+  home "/" Home
+  login "/login" Login
+component App:
+  state who = "ann"
+  state seen = ""
+  action beat:
+    seen = who
+  action switch:
+    who = "bo"
+    nav = reset(nav, "/login")
+  task beats when who == "ann":
+    every(frame, beat)
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      button "Switch" press=switch
+      text who testId="who"
+      text seen testId="seen"
+      outlet
+${screens}`;
 // Each request names the person twice, from two saved states. The script of each screen loads alone.
 const twice=`routes nav:
   home "/" Home:
@@ -236,11 +257,16 @@ component App:
     who = ""
     token = ""
     nav = reset(nav, "/login")
+  action forgotten:
+    forget who
+    forget token
+    nav = reset(nav, "/login")
   view:
     main navigationKey=\`\${top(nav).id}\`:
       button "Ann" press=enter("ann")
       button "Bo" press=enter("bo")
       button "Leave" press=leave
+      button "Forget" press=forgotten
       text rows.join(", ") testId="rows"
       outlet
 ${screens}`;
@@ -258,6 +284,7 @@ beforeAll(async()=>{
   servers.paged=publish('paged',gated(false));
   servers.launched=publish('launched',launched);
   servers.faded=publish('faded',faded,{web_routes:{client_shell:true,transition:'fade'}});
+  servers.beating=publish('beating',beating,{web_routes:{client_shell:true,transition:'fade'}});
   servers.twice=publish('twice',twice);
   servers.themed=publish('themed',themed,{web_settings:{version:1,slots:{theme:{from:[{key:'old-theme'}]}}}});
   browser=await suiteBrowser('chromium',{needs:['bfcache'],ignoreDefaultArgs:['--disable-back-forward-cache']});
@@ -493,6 +520,95 @@ for(const [what,names] of [['switches to another person',['Bo']],['signs out and
       expect(pairs.filter(pair=>!['ann,ann','bo,bo'].includes(pair))).toEqual([]);
     }finally{await context.close();}
   },30000);
+
+test('a tab forgets the values when another forgets them and signs out',async()=>{
+  const context=await browser.newContext();
+  try{
+    const [first,second]=[await context.newPage(),await context.newPage()];
+    for(const page of [first,second])await visit(page,servers.twice);
+    await press(first,'Ann');
+    for(const page of [first,second])await shows(page,'rows','ann');
+    // The first tab hears of each step of the sign-out before the next one.
+    await second.evaluate(()=>{
+      for(const name of ['setItem','removeItem']){
+        const step=Storage.prototype[name];
+        Storage.prototype[name]=function(...args){
+          for(const end=Date.now()+40;Date.now()<end;);
+          return step.apply(this,args);
+        };
+      }
+    });
+    await press(second,'Forget');
+    for(const page of [second,first]){
+      await shows(page,'rows','');
+      await page.getByText('Sign in').waitFor();
+    }
+  }finally{await context.close();}
+},30000);
+
+test('a tab that could not show a saved value stores the same value when its own person sets it',async()=>{
+  const context=await browser.newContext();
+  try{
+    const [first,second]=[await context.newPage(),await context.newPage()];
+    for(const page of [first,second])await visit(page,servers.plain);
+    await press(second,'Ann');
+    await shows(first,'token','ann');
+    await first.evaluate(()=>{
+      const text=Object.getOwnPropertyDescriptor(Node.prototype,'textContent');
+      window.refusals=0;
+      Object.defineProperty(Node.prototype,'textContent',{...text,set(){
+        window.refusals++;
+        throw Error('The page refuses the turn');
+      }});
+      window.allow=()=>Object.defineProperty(Node.prototype,'textContent',text);
+      window.back=new Promise(done=>addEventListener('storage',event=>event.newValue==='"ann"'&&done()));
+    });
+    await press(second,'Bo');
+    await first.waitForFunction(()=>window.refusals);
+    await press(second,'Ann');
+    await first.evaluate(()=>window.back.then(window.allow));
+    await press(first,'Bo');
+    await shows(second,'token','bo');
+  }finally{await context.close();}
+},30000);
+
+test('a frame timer of the last person does not run after a switch that waited for a fade',async()=>{
+  const context=await browser.newContext();
+  try{
+    const page=await context.newPage();
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await visit(page,servers.beating);
+    await shows(page,'seen','ann');
+    const seen=await page.evaluate(async()=>{
+      // The browser never takes its picture, so only the frame can start the change.
+      document.startViewTransition=()=>({types:new Set(),ready:Promise.resolve(),finished:new Promise(()=>{}),skipTransition(){}});
+      const text=id=>document.querySelector(`[data-testid="${id}"]`).textContent;
+      [...document.querySelectorAll('button')].find(button=>button.textContent==='Switch').click();
+      const waits=text('who');
+      while(text('who')!=='bo')await new Promise(requestAnimationFrame);
+      return [waits,text('seen')];
+    });
+    expect(seen).toEqual(['ann','ann']);
+  }finally{await context.close();}
+},30000);
+
+test('an app inside another page signs in and out',async()=>{
+  const context=await browser.newContext(),out=join(root,'inside');
+  const built=Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER),'--static-web','build',join(root,'twice'),'--out',out,'--json','--embed']);
+  expect(built.exitCode,built.stdout.toString().slice(0,1300)).toBe(0);
+  try{
+    const page=await context.newPage();
+    await page.route('**/inside.js',route=>route.fulfill({path:join(out,'index.js')}));
+    await page.route(servers.twice.url.href,route=>route.fulfill({contentType:'text/html',
+      body:'<div id="host"></div><script type="module">import {mount} from "/inside.js";mount(document.getElementById("host"),{shadow:false});</script>'}));
+    await visit(page,servers.twice);
+    await page.getByText('Sign in').waitFor();
+    await press(page,'Ann');
+    await shows(page,'rows','ann');
+    await press(page,'Leave');
+    await shows(page,'rows','');
+  }finally{await context.close();}
+},30000);
 
 // A browser promises no order between the two events, and a page can paint between them.
 for(const last of ['token','reset'])

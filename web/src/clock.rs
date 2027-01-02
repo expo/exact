@@ -264,6 +264,7 @@ pub(crate) fn wire(
         helper.before("t.k=k;", "if(t.frame)t.epoch++;")?;
         helper.before(SELECT_TASK, "syncFrames();")?;
         let mut frame = String::from(include_str!("clock-frame.js"));
+        frame.before("frameNow = c.now();", crate::routes::slide::settle(plan))?;
         if plan.facts.development {
             // The clock of a browser test has no display. A frame task runs on it at 60 Hz from
             // the time it was armed, as on the engine.

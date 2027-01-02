@@ -218,9 +218,10 @@ pub(crate) fn forgets(plan: &Plan, op: &Instruction) -> bool {
 
 /// Whether a `reset` of this tab stores the persisted values before the other tabs hear of it.
 pub(crate) fn fences(plan: &Plan) -> bool {
-    has_persisted_slots(plan)
-        && crate::routes::declared(plan).reset
-        && (plan.facts.route_options.fresh.is_some() || !plan.route_guards.is_empty())
+    let shared = |id: &u32| persisted_root(plan, *id) && !plan.facts.window_slots.contains(id);
+    plan.facts.route_options.fresh.is_some()
+        && plan.facts.cold_region.is_none()
+        && crate::resource::slots(plan).iter().any(shared)
 }
 
 /// Save persisted slots at the outer commit marker. A nested blur can still roll back

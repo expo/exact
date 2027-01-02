@@ -417,8 +417,7 @@ fn prepare_inner(
         let sheets = map.declared_modals().iter().cloned().chain(compact);
         plan.facts.route_options.sheets = sheets.collect();
     }
-    census.read_settings(manifest, &plan)?;
-    plan.facts.mounted_refs = census.mounted_refs;
+    census.read_settings(manifest, &mut plan)?;
     census.web_auth = contract::web_auth(manifest).ok().flatten();
     census.webpage_origin = manifest["app"]["origin"]
         .as_str()

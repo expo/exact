@@ -82,20 +82,21 @@ function persistNews(named) {
     for (const row of PERSIST_SLOTS) {
       /*window{*/if (row[4]) continue;/*}else{*//*}window*/
       const raw = globalThis.localStorage.getItem(row[1]);
-      // An imported value is saved under its own key until it changes.
-      if (raw === null && named !== row[1]/*settings{*/ && globalThis.localStorage.getItem(row[1] + ':import')/*}else{*//*}settings*/) continue;
-      const value = raw === null ? row.initial : persistDecode(row, raw);
+      /*settings{*/// An imported value is saved under its own key until it changes.
+      if (raw === null && named !== row[1] && globalThis.localStorage.getItem(row[1] + ':import')) continue;
+      /*}else{*//*}settings*/const value = raw === null ? row.initial : persistDecode(row, raw);
       if (value === undefined) continue;
       const next = persistSnapshot(value);
-      if (next !== row.saved) news.push([row, value, next]);
+      if (next !== row.saved) news.push([row, value, next, raw]);
     }
   } catch { return []; }
   return news;
 }
-// `heard` keeps `persistSave` from storing the value again. A refused turn leaves `saved` alone.
+// `heard` keeps `persistSave` from storing the value again. After a refused turn it can be old, so
+// `persistSave` compares it with the storage.
 function persistHear(named) {
-  for (const [row, value, next] of persistNews(named)) {
-    row.heard = next;
+  for (const [row, value, next, raw] of persistNews(named)) {
+    row.heard = [next, raw];
     write(row[0], value);
   }
 }
@@ -222,7 +223,7 @@ function persistTold(sent) {
       if (next === undefined || row.saved === next) continue;
       /*shares{*/const heard = row.heard;
       row.heard = undefined;
-      if (heard === next) {
+      if (heard?.[0] === next && heard[1] === globalThis.localStorage.getItem(key)) {
         row.saved = next;
         continue;
       }
