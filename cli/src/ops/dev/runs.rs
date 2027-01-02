@@ -195,7 +195,7 @@ fn inputs(
     if let Some(scripts) = watch::WebScripts::new(&root, lookups) {
         paths.retain(|path| scripts.uses(&root, path));
     }
-    paths.extend(SETTINGS.map(|name| app.join(name)));
+    paths.extend(SETTINGS.map(|name| root.join(name)));
     paths.extend(std::env::current_exe());
     paths.extend(lookups.iter().cloned());
     let mut hash = Sha256::new();

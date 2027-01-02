@@ -405,6 +405,14 @@ impl InputWatch {
     /// made, and show nothing if so. The save stays pending, and [`Self::rebuild`] builds it next.
     /// A build that a person asked for is always shown, and so is one after [`HOLD`].
     pub fn superseded(&mut self) -> bool {
+        self.superseded_by(None)
+    }
+
+    fn web_only(&self) -> bool {
+        !self.watch_ios && self.ts_imports.is_none() && self.data.is_none()
+    }
+
+    pub(super) fn superseded_by(&mut self, web: Option<&[PathBuf]>) -> bool {
         let over = |since: SystemTime| since.elapsed().map_or(true, |held| held >= HOLD);
         if self.changed.is_none() || self.held.is_some_and(over) {
             return false;
@@ -418,7 +426,14 @@ impl InputWatch {
         );
         // A file that was written again with the same contents replaces nothing.
         let data = self.data.as_ref().map(Data::read);
-        let newer = self.differing(data.as_ref()).iter().any(|path| {
+        let mut edits = self.differing(data.as_ref());
+        // A save can introduce an import. Only this build knows which scripts it read.
+        if let Some(paths) = web.filter(|_| self.web_only() && !edits.is_empty()) {
+            if let Some(scripts) = WebScripts::new(&self.root, paths) {
+                edits.retain(|path| scripts.uses(&self.root, path));
+            }
+        }
+        let newer = edits.iter().any(|path| {
             let known = self.contents.get(path).and_then(|(_, digest)| *digest);
             known.is_none() || path.is_symlink() || digest(path) != known
         });
@@ -674,12 +689,17 @@ impl InputWatch {
         self.captured = SystemTime::now() + 2 * TIME_STEP;
     }
 
+    pub(super) fn watch_ios_preview(&mut self) {
+        self.watch_ios = true;
+    }
+
     pub(super) fn observe_preview(
         &mut self,
         paths: Vec<PathBuf>,
         complete: bool,
         started: SystemTime,
     ) {
+        self.watch_ios_preview();
         self.observe_since(SourceTarget::IosPreview, paths, complete, started);
     }
 
@@ -784,7 +804,7 @@ impl InputWatch {
             self.refresh_contents(changed.as_mut());
             // Keep the pre-build stamps even for unused scripts. A concurrent edit
             // can make one of them an import while this build is running.
-            if self.ts_imports.is_none() && self.data.is_none() {
+            if self.web_only() {
                 if let (Some(edits), Some(scripts)) = (&mut changed, &self.web_scripts) {
                     edits.retain(|path| scripts.uses(&self.root, path));
                 }

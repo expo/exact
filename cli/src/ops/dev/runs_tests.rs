@@ -343,3 +343,83 @@ fn web_restarts_and_live_edits_follow_typescript_resolution() {
     fs::write(&helper, "export const label = 'Prepare'").unwrap();
     run(503, true);
 }
+
+#[cfg(unix)]
+#[test]
+fn web_settings_use_the_same_root_as_lookups() {
+    let temp = app();
+    let root = temp.path().canonicalize().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let link = dir.path().join("alias");
+    std::os::unix::fs::symlink(&root, &link).unwrap();
+    let env = root.join(".env");
+    fs::write(&env, "LANGUAGE=en").unwrap();
+    let hash = |p: &Path| inputs(p, false, &[env.clone()].into(), None, std::iter::empty());
+    let before = hash(&root).unwrap();
+    assert_eq!(Some(before.clone()), hash(&link));
+    fs::write(&env, "LANGUAGE=fr-FR").unwrap();
+    assert_ne!(Some(before), hash(&link));
+}
+
+#[test]
+fn web_saves_during_publication() {
+    let temp = app();
+    let root = temp.path().canonicalize().unwrap();
+    let helper = root.join("helper.ts");
+    fs::write(&helper, "export const n=1").unwrap();
+    let mut inputs = watch::InputWatch::new(&root);
+    inputs.observe(watch::SourceTarget::Web, vec![], true);
+    fs::write(root.join("app.contract"), PAGE.replace("Milk", "Tea")).unwrap();
+    let mut builds = 0;
+    inputs.rebuild(false, |inputs| {
+        builds += 1;
+        fs::write(&helper, "export const n=2").unwrap();
+        assert!(!inputs.superseded_by(Some(&[])));
+    });
+    assert_eq!(builds, 1);
+
+    fs::write(root.join("app.ts"), "import './helper'").unwrap();
+    let mut held = Vec::new();
+    inputs.rebuild(false, |inputs| {
+        if held.is_empty() {
+            fs::write(&helper, "export const n=3").unwrap();
+        }
+        let paths = vec![helper.clone()];
+        held.push(inputs.superseded_by(Some(&paths)));
+        inputs.observe(watch::SourceTarget::Web, paths, true);
+    });
+    assert_eq!(held, [true, false]);
+}
+
+#[test]
+fn web_keeps_independent_typescript_inputs() {
+    let temp = app();
+    let root = temp.path().canonicalize().unwrap();
+    let scripts = watch::WebScripts::new(&root, []).unwrap();
+    for name in ["types.d.ts", "modules/example/api.ts", "assets/demo.ts"] {
+        assert!(scripts.uses(&root, &root.join(name)), "{name}");
+    }
+    let helper = root.join("helper.ts");
+    fs::write(&helper, "export const n=1").unwrap();
+    #[cfg(unix)]
+    {
+        let link = root.join("link.ts");
+        std::os::unix::fs::symlink(&helper, &link).unwrap();
+        assert!(scripts.uses(&root, &link));
+        let imported = watch::WebScripts::new(&root, [&link]).unwrap();
+        assert!(imported.uses(&root, &helper));
+    }
+    for native in [false, true] {
+        let mut inputs = watch::InputWatch::new(&root);
+        inputs.observe(watch::SourceTarget::Web, vec![], true);
+        if native {
+            inputs.opens(Some("macos"));
+        } else {
+            inputs.observe(watch::SourceTarget::Web, vec![], false);
+        }
+        fs::write(&helper, format!("export const native={native}")).unwrap();
+        let mut builds = 0;
+        inputs.rebuild(false, |_| builds += 1);
+        assert_eq!(builds, 1);
+    }
+}
