@@ -78,27 +78,8 @@ pub(crate) fn wire(plan: &Plan, census: &Census, runtime: &mut String) -> Result
         let ty = plan.type_(s.ty).elem.ok_or("Missing collection shape")?;
         let shape =
             crate::web_persist::record_reader(plan, ty).ok_or("Invalid collection shape")?;
-        let prefix = format!("#point:{i}:");
-        let stamps = plan.app_id == "com.exact.notebook"
-            && name == "notes"
-            && order == "updatedAt"
-            && desc == "true"
-            && plan.type_(ty).fields.iter().any(|id| {
-                let field = plan.field(id);
-                plan.str(field.name) == order
-                    && plan.type_(field.ty).kind == exact_plan::TypeKind::Number
-            })
-            && plan
-                .resources
-                .iter()
-                .any(|r| plan.str(r.source) == "exactTime")
-            && plan
-                .slots
-                .iter()
-                .filter_map(|s| plan.str(s.name).strip_prefix(&prefix))
-                .all(|op| op.starts_with("Add:") || op.starts_with("Put:"));
         windows.push(format!(
-            "{i}:{{name:{},key:{},order:{},desc:{desc},stamps:{stamps},fields:{shape}[1],\
+            "{i}:{{name:{},key:{},order:{},desc:{desc},fields:{shape}[1],\
              slot:{},pending:{},current:{},failure:{}}}",
             quote(name),
             quote(key),
@@ -112,11 +93,12 @@ pub(crate) fn wire(plan: &Plan, census: &Census, runtime: &mut String) -> Result
     if windows.is_empty() {
         return Ok(());
     }
-    runtime.after("function turn(body){", "localEdit=[];")?;
 
+    // All routed documents share the declared route prefix. A site without
+    // routes publishes a single index that can be mounted in any directory.
     let base = crate::commands::scheme_path(plan)?
         .map(|path| quote(&format!("{}/", path.trim_end_matches('/'))))
-        .unwrap_or_else(|| "new URL('.',document.baseURI).pathname".into());
+        .unwrap_or_else(|| "new URL('.',location.href).pathname".into());
     runtime.push_str(&format!(
         "const localWindows={{{}}},localApp={},localBase={base};",
         windows.join(","),
@@ -133,15 +115,22 @@ pub(crate) fn windows(plan: &Plan, script: &mut String) -> Result<(), String> {
     }
     script.after(
         "const onScroll=event=>{",
-        "if(row.collection)localScroll(row.collection,node,pitch);",
+        "if(row.collection)localScroll(row.collection,state);",
     )?;
     script.before(
         "if(state.next===rows)return;",
         r#"if(row.collection){
         const {start=0,total=0}=row.collection;
-        state.rail.style.minHeight=total*pitch+'px';
-        state.offsetAt=i=>(start+i)*pitch;
-        state.rowAt=y=>Math.max(0,Math.floor(y/pitch)-start);
+        if(!state.localOffset){
+            state.localOffset=state.offsetAt;
+            state.localRow=state.rowAt;
+            state.offsetAt=i=>state.localStart*pitch+state.localOffset(i);
+            state.rowAt=y=>state.localRow(y-state.localStart*pitch);
+            const publish=state.publish;
+            if(publish)state.publish=(height,force)=>publish(height+state.tail,force);
+        }
+        state.tail=(total-start-rows.length)*pitch;
+        if(!state.publish)state.rail.style.minHeight=total*pitch+'px';
         if(state.localStart!==start)state.rows=null;
         state.localStart=start;
     }"#,

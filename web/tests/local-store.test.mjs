@@ -80,3 +80,48 @@ for(const engine of [chromium,firefox,webkit])test(engine.name()+' ordered trans
     expect(timings).toMatchObject({count:128,first:['9999',9999],changed:['0',10000],last:['1',1]});
   }finally{await browser.close();server.stop(true);}
 },180000);
+
+test('reject damaged counts and field descriptors without changing the store',async()=>{
+  const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('test')});
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    await page.goto(server.url.href);
+    await page.addScriptTag({content:fixture});
+    const messages=await page.evaluate(async()=>{
+      await transact([],true);
+      const errors=[];
+      const attempt=async points=>{
+        try{await transact(points,true);errors.push('accepted');}
+        catch(e){errors.push(e.message);}
+      };
+      await attempt([put(['bad',Infinity])]);
+      w.seek=150;
+      for(const count of [0,1,129]){
+        const tx=(await db).transaction(['catalog','rows'],'readwrite');
+        const meta=tx.objectStore('catalog'),rows=tx.objectStore('rows');
+        const catalog=await localRequest(meta.get('collections'));
+        catalog.notes.count=300;
+        meta.put(catalog,'collections');
+        for(let i=0;i<count;i++)rows.put(localPosition(w,{id:String(i),stamp:i}));
+        await attempt([]);
+        w.seek=0;
+        await attempt([put(['extra',10])]);
+        const table=(await db).transaction('rows').objectStore('rows');
+        if(await localRequest(table.count())!==count)errors.push('changed');
+        w.seek=150;
+      }
+      for(const fields of [null,[null],[],[['id',['s']],['stamp',['n']]]]){
+        const meta=(await db).transaction('catalog','readwrite').objectStore('catalog');
+        const catalog=await localRequest(meta.get('collections'));
+        catalog.notes.shape.fields=fields;
+        catalog.notes.count=fields?.length===2?1:129;
+        meta.put(catalog,'collections');
+        await attempt([]);
+      }
+      return errors;
+    });
+    expect(messages[0]).toContain('invalid');
+    expect(messages.slice(1).map(m=>m.includes('damaged'))).toEqual(Array(10).fill(true));
+  }finally{await browser.close();server.stop(true);}
+},30000);

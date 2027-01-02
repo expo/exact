@@ -659,6 +659,14 @@ pub(crate) fn script(
             delivery,
             [bare, draft, preparation_failures, has_kept],
         );
+        if crate::local_collection::writable(plan).next().is_some() {
+            template.before(
+                "/*paths.turn-enter*/",
+                "const outerEdit=localEdit;try{localEdit=[];",
+            )?;
+            template.after("/*paths.turn-leave*/", "}finally{localEdit=outerEdit}")?;
+            template.before("/*persist.commit*/", "localCommit();")?;
+        }
         let cached_paths = paths.as_ref().is_some_and(|paths| paths.cache);
         template.patch(
             "/*paths.turn-enter*/",
@@ -683,9 +691,6 @@ pub(crate) fn script(
         let mut template = template;
         if transport.ranges {
             template.before("/*persist.commit*/", "seeRanges();")?;
-        }
-        if crate::local_collection::writable(plan).next().is_some() {
-            template.before("/*persist.commit*/", "localCommit();")?;
         }
         let template = crate::web_persist::wire_commit(!persisted_slots.is_empty(), &template)?;
         let template = checkpoint(

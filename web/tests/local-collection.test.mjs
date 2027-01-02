@@ -93,15 +93,23 @@ for(const engine of [chromium,firefox,webkit])test(engine.name()+' signed-out No
     expect(await rows(a)).toEqual(await rows(b));
     expect((await rows(a)).length).toBe(4);
     await a.evaluate(()=>{
-      IDBObjectStore.prototype.add=()=>{throw new DOMException('full','QuotaExceededError');};
+      const add=IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add=()=>{
+        IDBObjectStore.prototype.add=add;
+        throw new DOMException('full','QuotaExceededError');
+      };
     });
     await a.getByTestId('draft').fill('keep');
     await a.getByTestId('add').click();
     await a.getByTestId('add-failed').waitFor();
-    expect(await a.getByTestId('unavailable').isVisible()).toBe(true);
+    expect(await a.getByTestId('unavailable').isVisible()).toBe(false);
     expect(await a.getByTestId('draft').inputValue()).toBe('keep');
     expect(await a.getByTestId('add-failed').innerText()).toContain('full');
     expect(await rows(a)).toEqual(await rows(b));
+    await a.getByTestId('add').click();
+    await a.getByTestId('open-keep').waitFor();
+    expect(await a.getByTestId('add-failed').count()).toBe(0);
+    expect(await a.getByTestId('unavailable').count()).toBe(0);
   }finally{await browser.close();server.stop(true);}
 },180000);
 
@@ -119,7 +127,9 @@ test('reopen after the browser closes during an edit',async()=>{
       const insert=IDBObjectStore.prototype.add;
       IDBObjectStore.prototype.add=function(...args){
         const request=insert.apply(this,args);
-        request.addEventListener('success',()=>{
+        request.addEventListener('success',event=>{
+          // Hold the writer before it can request an explicit commit.
+          event.stopImmediatePropagation();
           const hold=()=>{this.get(request.result).onsuccess=hold;};
           hold();
           window.inserted=true;
@@ -251,3 +261,277 @@ type Clock`);
   expect(finding.message).toContain('without a partition');
   expect(finding.range.line).toBe(mixed.split('\n').findIndex(s=>s.startsWith('collection shared'))+1);
 },30000);
+
+test('two presses before navigation both reach storage',async()=>{
+  const {server}=serve();
+  const browser=await chromium.launch();
+  try{
+    const context=await browser.newContext();
+    let page=await context.newPage();
+    await context.addInitScript(()=>{
+      const start=IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction=function(...args){
+        window.connection=this;
+        return start.apply(this,args);
+      };
+    });
+    let seed=1218;
+    for(let i=0;i<200;i++){
+      await page.goto(server.url.href);
+      await page.getByTestId('draft').fill(String(i));
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+      await page.evaluate(([delay,reopening])=>{
+        setTimeout(()=>{
+          if(reopening){
+            IDBFactory.prototype.open=()=>({});
+            connection.dispatchEvent(new Event('versionchange'));
+          }
+          const press=()=>document.querySelector('[data-testid=add]').click();
+          press();
+          press();
+          location.href='about:blank';
+        },delay);
+      },[seed%7,i%8===0]);
+      await page.waitForURL('about:blank');
+      if(i%10===0){
+        await page.close();
+        page=await context.newPage();
+      }
+      await page.goto(server.url.href);
+      await page.getByTestId('draft').waitFor();
+      const count=await page.evaluate(async()=>{
+        const [{name}]=await indexedDB.databases();
+        const open=indexedDB.open(name);
+        return new Promise(resolve=>{open.onsuccess=()=>{
+          const db=open.result;
+          db.transaction('rows').objectStore('rows').count().onsuccess=e=>resolve(e.target.result);
+          db.close();
+        };});
+      });
+      expect(count).toBe(2*(i+1));
+    }
+  }finally{await browser.close();server.stop(true);}
+},240000);
+
+test('failed installation retries on focus and a version change reopens',async()=>{
+  const {server}=serve();
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    await page.addInitScript(()=>{
+      const open=IDBFactory.prototype.open;
+      IDBFactory.prototype.open=()=>{throw new DOMException('blocked','SecurityError');};
+      window.resume=()=>IDBFactory.prototype.open=open;
+    });
+    await page.goto(server.url.href);
+    await page.getByTestId('unavailable').waitFor();
+    await page.evaluate(()=>{resume();dispatchEvent(new Event('focus'));});
+    await page.getByTestId('unavailable').waitFor({state:'detached',timeout:3000});
+    await add(page,'one');
+    await page.evaluate(async()=>{
+      const [{name}]=await indexedDB.databases();
+      await new Promise(resolve=>indexedDB.deleteDatabase(name).onsuccess=resolve);
+    });
+    await page.getByTestId('open-one').waitFor({state:'detached',timeout:3000});
+    await add(page,'two');
+  }finally{await browser.close();server.stop(true);}
+},30000);
+
+test('nested turns, a thrown action and ties leave the authored values intact',async()=>{
+  const html=readFileSync(join(first,'index.html'),'utf8').replace('const localAll=',`
+    window.probe=()=>{
+      const put=id=>localPoint(localAll[0],'Put',[id,id,7],['id','title','updatedAt']);
+      turn(()=>{put('discard');throw Error('stop');});
+      turn(()=>{put('a');turn(()=>{});put('b');});
+    };
+    const localAll=`);
+  const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(html,{headers:{'Content-Type':'text/html'}})});
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    await page.goto(server.url.href);
+    await page.getByTestId('draft').waitFor();
+    await page.evaluate(()=>probe());
+    await page.getByTestId('open-b').waitFor();
+    expect(await rows(page)).toEqual([['row-a','a'],['row-b','b']]);
+    await page.evaluate(async()=>{
+      const [{name}]=await indexedDB.databases();
+      await new Promise(resolve=>indexedDB.open(name,2).onsuccess=resolve);
+    });
+    await page.getByTestId('unavailable').waitFor();
+    await page.getByTestId('add').click();
+    await page.getByTestId('add-failed').waitFor();
+    expect(await page.getByTestId('add-failed').innerText()).toContain('newer publication');
+  }finally{await browser.close();server.stop(true);}
+},60000);
+
+test('measured rows keep their heights when the window moves',async()=>{
+  const site=publish(source.replace('row height=48','row padding=4'),'measured');
+  const {server}=serve(site);
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    await page.goto(server.url.href);
+    await page.getByTestId('draft').waitFor();
+    await page.addStyleTag({content:'[data-testid^=row-]{height:84px!important}[data-testid^=row-][data-testid$="1"]{height:65px!important}'});
+    await page.evaluate(async()=>{
+      const [{name}]=await indexedDB.databases();
+      const open=indexedDB.open(name);
+      await new Promise(resolve=>open.onsuccess=resolve);
+      const db=open.result,tx=db.transaction(['catalog','rows'],'readwrite');
+      const meta=tx.objectStore('catalog');
+      meta.get('collections').onsuccess=event=>{
+        const state=event.target.result;
+        state.notes.count=320;
+        meta.put(state,'collections');
+        for(let i=0;i<320;i++){
+          const id=String(i);
+          tx.objectStore('rows').put({name:'notes',id,rank:-i,tie:new TextEncoder().encode(id),row:{id,title:id,updatedAt:i}});
+        }
+      };
+      await new Promise(resolve=>tx.oncomplete=resolve);
+      db.close();
+      dispatchEvent(new Event('focus'));
+    });
+    for(const id of [319,0,319]){
+      await page.getByTestId('notes').evaluate((node,id)=>node.scrollTop=id?0:node.scrollHeight,id);
+      await page.getByTestId('row-'+id).waitFor({timeout:5000});
+      await page.waitForFunction(()=>{
+        const items=[...document.querySelectorAll('[data-testid^=row-]')].map(n=>n.getBoundingClientRect()).sort((a,b)=>a.top-b.top);
+        return items.length>1&&items.every((item,i)=>!i||item.top>=items[i-1].bottom-1);
+      },null,{timeout:3000});
+    }
+  }finally{await browser.close();server.stop(true);}
+},60000);
+
+test('a published route tree shares one store across direct and linked visits',async()=>{
+  const routes=`routes nav:
+  home "/book" render=build
+  detail "/book/note/7" render=build
+  entry "/book/entry/:id" render=request
+  notfound render=build
+
+`;
+  const site=publish(routes+source.replace('      if failed(notes):',`      link href=path("detail"):
+        text "Detail"
+      if failed(notes):`),'routes');
+  const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(req){
+    const path=new URL(req.url).pathname;
+    const file=path==='/book/entry/7'?process.env.EXACT_LOCAL_REQUEST||join(site,'routes/2.html'):
+      join(site,path.endsWith('index.html')?path:path+'/index.html');
+    return new Response(Bun.file(file),{headers:{'Content-Type':'text/html'}});
+  }});
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(server.url.origin+'/book');
+    await add(page,'linked');
+    await page.getByText('Detail',{exact:true}).click();
+    await page.waitForURL('**/book/note/7');
+    await page.getByTestId('open-linked').waitFor();
+    const saved=await rows(page);
+    for(const path of ['/book/note/7/','/book/note/7/index.html','/book/index.html','/book/entry/7']){
+      await page.goto(server.url.origin+path);
+      await page.getByTestId('open-linked').waitFor();
+      expect(await rows(page)).toEqual(saved);
+      if(path.endsWith('entry/7')&&process.env.EXACT_LOCAL_REQUEST){
+        await page.getByText('On this device',{exact:true}).waitFor();
+      }
+    }
+  }finally{await browser.close();server.stop(true);}
+},90000);
+
+test('a queued mutation can publish beside a collection',async()=>{
+  const site=publish(source.replace('component Notebook:',`source rename(title: string) -> Note:
+  url "https://feed.example/notes"
+  method "POST"
+  body json
+
+component Notebook:
+  mutation remote as shape Note queue
+  action sendNote:
+    send remote = rename(draft)`).replace('      if failed(notes):',`      button "Send" press=sendNote
+      if failed(notes):`),'queued');
+  const {server}=serve(site);
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    await page.goto(server.url.href);
+    await add(page,'local');
+    expect((await rows(page)).length).toBe(1);
+  }finally{await browser.close();server.stop(true);}
+},60000);
+
+test('two surviving tabs finish an interrupted multi-row action once',async()=>{
+  const site=publish(source.replace('  action open(n: Note):',`    write notes.add(Note(title="pair",updatedAt=0))
+  action open(n: Note):`),'pair');
+  const {server}=serve(site);
+  const browser=await chromium.launch();
+  try{
+    const context=await browser.newContext();
+    const [sender,...peers]=await Promise.all([0,1,2].map(async()=>{
+      const page=await context.newPage();
+      await page.goto(server.url.href);
+      await page.getByTestId('draft').waitFor();
+      return page;
+    }));
+    await sender.getByTestId('draft').fill('one');
+    await sender.evaluate(()=>{
+      document.querySelector('[data-testid=add]').click();
+      location.href='about:blank';
+    });
+    await sender.waitForURL('about:blank');
+    await Promise.all(peers.map(async page=>{
+      await page.getByTestId('open-pair').waitFor({timeout:10000});
+      expect((await rows(page)).map(row=>row[1])).toEqual(['one','pair']);
+      expect(await page.getByTestId('unavailable').count()).toBe(0);
+    }));
+    expect(await rows(peers[0])).toEqual(await rows(peers[1]));
+  }finally{await browser.close();server.stop(true);}
+},60000);
+
+test('an incompatible collection does not block its sibling',async()=>{
+  const site=publish(source.replace('type Clock',`collection copies: Note key id origin:
+  order (title desc)
+
+type Clock`).replace('  action open(n: Note):',`  action copy:
+    write copies.add(Note(title=draft,updatedAt=0))
+  action open(n: Note):`).replace('      if failed(notes):',`      button "Copy" press=copy testId="copy"
+      if failed(notes):`)+`      list virtualized=true height=192 estimated-item-height=48 testId="copies":
+        for n in copies:
+          row height=48:
+            text n.title testId="copied"
+`,'sibling');
+  let current=first;
+  const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(Bun.file(join(current,'index.html')))});
+  const browser=await chromium.launch();
+  try{
+    const page=await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(server.url.href);
+    await add(page,'original');
+    await page.evaluate(async()=>{
+      const [{name}]=await indexedDB.databases();
+      const open=indexedDB.open(name);
+      await new Promise(resolve=>open.onsuccess=resolve);
+      const db=open.result,tx=db.transaction('catalog','readwrite');
+      const meta=tx.objectStore('catalog');
+      meta.get('collections').onsuccess=event=>{
+        const catalog=event.target.result;
+        catalog.notes.shape.desc=false;
+        meta.put(catalog,'collections');
+      };
+      await new Promise(resolve=>tx.oncomplete=resolve);
+      db.close();
+    });
+    current=site;
+    await page.reload();
+    await page.getByTestId('unavailable').waitFor();
+    await page.getByTestId('draft').fill('separate');
+    await page.getByTestId('copy').click();
+    await page.getByTestId('copied').waitFor();
+    await page.reload();
+    expect(await page.getByTestId('copied').innerText()).toBe('separate');
+  }finally{await browser.close();server.stop(true);}
+},60000);
