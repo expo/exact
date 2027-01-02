@@ -1,6 +1,7 @@
 //! Formatting with the compiler's import scope.
 
 use crate::cx::{contract_key, CompileCx};
+use crate::workspace_policy::read_for_diagnostics;
 use crate::{app_root, sources, CompileError};
 use contract_syntax::fmt::{format_canonical, format_checked, format_scoped};
 use contract_syntax::{parse_source_partial_raw, File};
@@ -105,29 +106,34 @@ pub(crate) fn load_in_app(
 ) -> Option<Result<(File, u32), Vec<CompileError>>> {
     let app = (key.ancestors().skip(1))
         .map(|dir| dir.join("app.contract"))
-        .find(|app| cx.held_contract_text(app).is_some() || app.is_file())
-        .filter(|app| app != key);
-    let loaded = app.as_ref().and_then(|app| load_from(cx, app, key, text));
+        .find(|app| cx.held_contract_text(app).is_some() || app.is_file());
+    let dir = app.as_deref().and_then(Path::parent);
+    let app = app.as_deref().filter(|app| *app != key);
+    let loaded = app.and_then(|app| load_from(cx, app, dir?, key, text));
     loaded.or_else(|| {
-        let owners = owners(cx, key)?;
-        (owners.iter().filter(|owner| Some(*owner) != app.as_ref()))
-            .find_map(|owner| load_from(cx, owner, key, text))
+        let owners = owners(cx, key, dir)?;
+        (owners.iter().filter(|owner| Some(owner.as_path()) != app))
+            .find_map(|owner| load_from(cx, owner, dir.or(owner.parent())?, key, text))
     })
 }
 
-/// The files that can list `key` in a `members` line: those of its app, or without an
-/// `app.contract` those of the folders above it, as nothing else reaches it.
-fn owners(cx: &CompileCx<'_>, key: &Path) -> Option<Vec<PathBuf>> {
+/// The files that can list `key` in a `members` line: those of its app in `app`, or without an
+/// `app.contract` those of the folders above it, as nothing else reaches it. A workspace policy
+/// bounds the search and its reads.
+fn owners(cx: &mut CompileCx<'_>, key: &Path, app: Option<&Path>) -> Option<Vec<PathBuf>> {
     let parent = key.parent()?;
-    let app = crate::properties::enclosing_app(parent);
+    let workspace = cx.policy_root().map(Path::to_path_buf);
+    let inside = |path: &Path| workspace.as_ref().is_none_or(|root| path.starts_with(root));
+    let app = app.filter(|app| inside(app));
     let mut files = Vec::new();
-    match &app {
+    match app {
         Some(app) => contract_files(app, MAX_DEPTH, &mut files),
-        None => (parent.ancestors()).for_each(|dir| contract_files(dir, 0, &mut files)),
+        None => (parent.ancestors().take_while(|dir| inside(dir)))
+            .for_each(|dir| contract_files(dir, 0, &mut files)),
     }
-    let held = cx.contract_overlays.keys().filter(|file| match &app {
+    let held = cx.contract_overlays.keys().filter(|file| match app {
         Some(app) => file.starts_with(app),
-        None => file.parent().is_some_and(|dir| key.starts_with(dir)),
+        None => inside(file) && file.parent().is_some_and(|dir| key.starts_with(dir)),
     });
     files.extend(held.cloned());
     files.sort();
@@ -137,7 +143,7 @@ fn owners(cx: &CompileCx<'_>, key: &Path) -> Option<Vec<PathBuf>> {
     let stem = name.split('.').next()?;
     files.retain(|file| {
         let text = cx.held_contract_text(file);
-        let text = text.or_else(|| std::fs::read_to_string(file).ok());
+        let text = text.or_else(|| read_for_diagnostics(cx.policy.as_mut(), file));
         file != key && text.is_some_and(|text| text.contains("members") && text.contains(stem))
     });
     Some(files)
@@ -161,18 +167,16 @@ fn contract_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Load the program whose entry is `app`, if it uses the file `key`, with `text` in its place.
+/// Load the program in the folder `root` whose entry is `app`, if it uses the file `key`, with
+/// `text` in its place.
 fn load_from(
     cx: &mut CompileCx<'_>,
     app: &Path,
+    root: &Path,
     key: &Path,
     text: &str,
 ) -> Option<Result<(File, u32), Vec<CompileError>>> {
-    let root = match app.ends_with("app.contract") {
-        true => app.parent()?.to_owned(),
-        false => app_root(app).ok()?,
-    };
-    let entry = sources::read_entry_source(cx, &root, app).ok()?;
+    let entry = sources::read_entry_source(cx, root, app).ok()?;
     cx.contract_overlays.insert(key.into(), text.into());
     let given = cx.page_target.clone();
     let readers = crate::platform_readers(key).map(|target| Some(target.to_owned()));
@@ -182,10 +186,48 @@ fn load_from(
             cx.page_target = target;
             let mut refused = sources::Refused::default();
             let (loaded, sources) =
-                sources::load_partial_with_sources(cx, app, &entry.text, &root, &mut refused, None);
+                sources::load_partial_with_sources(cx, app, &entry.text, root, &mut refused, None);
             let id = sources.paths().iter().position(|path| path == key)?;
             Some(refused.join(loaded).map(|file| (file, id as u32)))
         });
     cx.page_target = given;
     found
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::workspace_policy::{ActivePolicy, WorkspacePolicy};
+    use std::fs;
+
+    const OWNER: &str = "component App:\n  members \"./ws/part.contract\"\n";
+
+    /// The search for an owner obeys the workspace policy as the reads of a program do.
+    #[test]
+    fn owners_are_read_under_the_workspace_policy() {
+        let top = std::env::temp_dir().join(format!("exact-owners-{}", std::process::id()));
+        fs::create_dir_all(top.join("ws/parts")).unwrap();
+        let top = top.canonicalize().unwrap();
+        let ws = top.join("ws");
+        fs::write(top.join("outside.contract"), OWNER).unwrap();
+        fs::write(ws.join("main.contract"), OWNER).unwrap();
+        fs::write(ws.join("large.contract"), OWNER.repeat(20)).unwrap();
+        std::os::unix::fs::symlink("../outside.contract", ws.join("link.contract")).unwrap();
+        let key = ws.join("parts/part.contract");
+        let policy = WorkspacePolicy::new(&ws, 200, 4096).unwrap();
+        let mut found = Vec::new();
+        // The policy holds too when the app around the file is larger than the workspace.
+        for app in [false, true] {
+            if app {
+                fs::write(top.join("app.contract"), OWNER).unwrap();
+            }
+            let mut cx = CompileCx::empty();
+            cx.policy = Some(ActivePolicy::from_policy(&policy));
+            let owners = owners(&mut cx, &key, app.then_some(top.as_path())).unwrap();
+            found.push((owners, cx.policy.unwrap().total_read_bytes));
+        }
+        fs::remove_dir_all(&top).unwrap();
+        let expected = (vec![ws.join("main.contract")], OWNER.len());
+        assert_eq!(found, [expected.clone(), expected]);
+    }
 }

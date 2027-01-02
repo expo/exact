@@ -835,3 +835,18 @@ fn a_members_file_finds_an_owner_of_any_name() {
         }
     }
 }
+
+/// An editor can hold an `app.contract` that is not saved yet.
+#[test]
+fn a_members_file_finds_its_owner_beside_an_unsaved_app() {
+    let source =
+        "members App:\n  state names: list<string> = []\n  action reset:\n    desk.edit(\"a\")\n";
+    let app = App::new();
+    let part = app.write("parts/part.contract", source);
+    app.write("screens/home.contract", "store Desk:\n  action edit(value: string):\n    let same = value\ncomponent App:\n  store desk = Desk()\n  members \"../parts/part.contract\"\n  view:\n    text \"x\"\n");
+    let mut session = contract::CompileSession::new();
+    let unsaved = "component App:\n  view:\n    text \"x\"\n";
+    session.set_contract_overlay(app.0.join("app.contract"), unsaved);
+    let migrated = session.migrate_path_source(&part, source).unwrap();
+    assert!(migrated.contains("names: string[]"), "{migrated}");
+}

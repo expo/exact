@@ -342,6 +342,12 @@ fn each_store_line_has_its_own_status_of_a_write() {
     assert_eq!(slots.len(), 3);
     assert!(slots.windows(2).all(|pair| pair[0] < pair[1]), "{slots:?}");
 
+    // Each of the three owners has the write of its store and those of the two stores in it.
+    let within = "  store a = Inner()\n  store b = Inner()\n  action add:\n    write added = notes.add(Note(title=\"a\"))\n    a.add()\n    b.add()\n\nstore Inner():\n  action add:\n    write added = notes.add(Note(title=\"b\"))\n";
+    let mut slots = app(within, "button \"x\" press=two.add").unwrap();
+    slots.dedup();
+    assert_eq!(slots.len(), 9, "{slots:?}");
+
     for (members, shown, id, said) in [
         (
             add,
@@ -377,5 +383,61 @@ fn each_store_line_has_its_own_status_of_a_write() {
         let refused = app(members, shown).unwrap_err();
         assert_eq!(refused[0].id, id, "{refused:?}");
         assert!(refused[0].message.contains(said), "{refused:?}");
+    }
+}
+
+/// A guard, an `assert` and a property outside the component read no write by hand either. A guard
+/// reads a derive of it, and a property in the component reads it.
+#[test]
+fn outside_its_owner_the_status_of_a_write_is_refused_as_by_hand() {
+    let add = "  action add:\n    write added = notes.add(Note(title=\"a\"))\n  derive busy = pending(added)\n";
+    let inside = "  always \"still\":\n    expect pending(§added) == false || §busy\n";
+    let compile = |by_hand: bool, routes: &str, outside: &str| {
+        let (prefix, members, store) = match by_hand {
+            true => ("", add, String::new()),
+            false => (
+                "desk.",
+                "  store desk = Desk()\n",
+                format!("store Desk():\n{add}"),
+            ),
+        };
+        let source = format!("type Note = {{ id: string, title: string }}\n\ncollection notes: Note key id origin:\n  order (id)\n\nroutes nav:\n  home \"/\" Home\n{routes}\ncomponent App:\n{members}{inside}  view:\n    main:\n      button \"a\" press=§add\n      outlet\n\ncomponent Home:\n  view:\n    list virtualized=true height=384 estimated-item-height=48:\n      for n in notes:\n        text n.title\n\n{outside}{store}");
+        let root = Folder::app(&[("app.contract", &source.replace('§', prefix))]);
+        let refused = contract::CompileSession::new().compile_path_ported(&root);
+        refused
+            .map(|_| ())
+            .map_err(|e| (e[0].id.to_string(), e[0].message.replace("desk.", "")))
+    };
+    let guard = |when: &str| format!("  far \"/far\" Home\n    when {when} else redirect home\n");
+    for (routes, outside, id) in [
+        (
+            guard("!pending(§added)"),
+            "",
+            Some("type-route-guard-scope"),
+        ),
+        (guard("!failed(§added)"), "", Some("type-route-guard-scope")),
+        (
+            String::new(),
+            "assert App():\n  expect pending(§added) == false\n\n",
+            Some("type-pending-argument"),
+        ),
+        (
+            String::new(),
+            "always \"still\":\n  expect pending(§added) == false\n\n",
+            Some("syntax-property-component"),
+        ),
+        (guard("!§busy"), "", None),
+    ] {
+        let [store, hand] = [false, true].map(|by_hand| compile(by_hand, &routes, outside));
+        assert_eq!(
+            store.as_ref().err(),
+            hand.as_ref().err(),
+            "{routes}{outside}"
+        );
+        assert_eq!(
+            store.err().map(|(id, _)| id).as_deref(),
+            id,
+            "{routes}{outside}"
+        );
     }
 }
