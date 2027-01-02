@@ -149,12 +149,13 @@ pub(crate) fn positioned(
 }
 
 /// UIKit draws a tab accessory in a capsule over the page, so the row takes no space there and has
-/// the capsule's width: 21 points from each side of an iPhone, and 20 of an iPad.
-pub(crate) fn tab_accessory(attrs: &[Attr], platform: Option<&str>) -> Option<Vec<Attr>> {
+/// the capsule's width: 21 points from each side of an upright iPhone, and 20 of an iPad. Without a
+/// native tab bar there is no capsule, and the row stands in the page as written.
+pub(crate) fn tab_accessory(attrs: &[Attr], beside_bar: bool) -> Option<Vec<Attr>> {
     let row = attrs
         .iter()
         .find(|a| a.name == "navigationTabAccessory" && matches!(a.value, Expr::Bool(true, _)))?;
-    if platform != Some("ios") || attrs.iter().any(|a| a.name == "position") {
+    if !beside_bar || attrs.iter().any(|a| a.name == "position") {
         return None;
     }
     let place = |name: &str, value| Attr {

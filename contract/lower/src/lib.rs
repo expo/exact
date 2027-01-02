@@ -446,6 +446,7 @@ pub(crate) struct Lowerer<'a> {
     anchors: values::Anchors,
     hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
+    beside_bar: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
     pub(crate) components: components::Compiled<'a>,
     pub(crate) cx: cx::LowerCx,
@@ -612,6 +613,7 @@ fn lower_with_sites(
         anchors: Default::default(),
         hint_ids: Default::default(),
         host_transforms: Default::default(),
+        beside_bar: Default::default(),
         inherited_styles: Vec::new(),
         arm_scopes: BTreeMap::new(),
         declaration_arms: grouped::declaration_arms(ex),
@@ -1064,6 +1066,11 @@ fn lower_body<'a>(
         return Err(Vec::new());
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
+    // UIKit draws a tab bar for two `tab` routes or more.
+    let routes = l.file.routes.iter().flat_map(|r| &r.rows);
+    if l.cx.shortcut_platform == Some("ios") && routes.filter(|r| r.tab).count() > 1 {
+        warnings::tabs::beside_bar(view, &l.file.styles, false, &mut l.beside_bar);
+    }
     if let Some(prep) = compiled {
         let kept = l.expandable(prep, full_ex);
         let (apart, in_box) = l.drawn_apart(prep, full_ex, &kept);

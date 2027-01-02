@@ -107,29 +107,64 @@ component App:
 }
 
 /// On iOS the row stands in UIKit's capsule, so it leaves no gap in the page and fits the capsule.
-/// On another platform, or with a `position` of its own, it stays as written.
+/// Where it can stand without a native tab bar, on another platform, or with a `position` of its
+/// own, it stays as written.
 #[test]
-fn an_ios_tab_accessory_takes_no_space_in_the_page() {
+fn an_ios_tab_accessory_takes_no_space_beside_a_native_tab_bar() {
     use {exact_core_plan::BindingKey, exact_kernel_style::StyleId};
+    const ROW: &str = "row navigationTabAccessory=true:\n  text \"Player\"\n";
+    const TABS: &str = "row role=\"tablist\":\n  button role=\"tab\" press=pick(\"home\"):\n    image \"symbol:home\"\n    text \"Home\"\n  button role=\"tab\" press=pick(\"more\"):\n    image \"symbol:list\"\n    text \"More\"\n";
+    let under = |head: &str, body: &str| {
+        let body: String = body.lines().map(|l| format!("  {l}\n")).collect();
+        format!("{head}:\n{body}")
+    };
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.contract");
-    let placed = |host: &str, own: &str| {
+    let placed = |host: &str, home: &str, view: &str| {
+        let view = under("column", view).replace('\n', "\n    ");
+        let player = ROW.replace('\n', "\n    ");
         let source = format!(
-            "component App:\n  view:\n    column:\n      text \"Page\"\n      row navigationTabAccessory=true{own}:\n        text \"Player\"\n"
+            "routes nav:\n  {home} \"/\"\n  tab more \"/more\"\nstyle Own:\n  appearance=\"none\"\ncomponent App:\n  state on = true\n  action pick(name: string):\n    nav = select(nav, name)\n  view:\n    {view}\ncomponent Player:\n  view:\n    {player}\n"
         );
-        std::fs::write(&path, source).unwrap();
-        let Ok(contract::PortCompiled::Ordinary(plan, _)) =
-            contract::compile_path_ported_for_target(&path, host)
-        else {
-            unreachable!()
+        std::fs::write(&path, &source).unwrap();
+        let plan = match contract::compile_path_ported_for_target(&path, host) {
+            Ok(contract::PortCompiled::Ordinary(plan, _)) => plan,
+            Ok(_) => unreachable!(),
+            Err(errors) => panic!("{source}\n{errors:?}"),
         };
-        [StyleId::PositionType, StyleId::Left, StyleId::Right]
+        [StyleId::Left, StyleId::Right]
             .map(|id| plan.bindings.iter().filter(|b| b.is_style(id)).count())
     };
-    assert_eq!(placed("ios", ""), [1, 1, 1]);
-    assert_eq!(placed("ios", " position=\"relative\""), [1, 0, 0]);
+    let (own, class) = ("\"tablist\" appearance=\"none\"", "\"tablist\" class=Own");
+    let plain = format!("{ROW}{TABS}");
+    let mut in_capsule = vec![];
+    for (name, view) in [
+        ("plain", plain.clone()),
+        ("same arm", under("if on", &plain)),
+        ("row in an arm", under("if on", ROW) + TABS),
+        ("row of a component", format!("Player()\n{TABS}")),
+        ("bar in an arm", ROW.to_owned() + &under("if on", TABS)),
+        ("two arms", under("if on", ROW) + &under("if on", TABS)),
+        ("own bar", plain.replace("\"tablist\"", own)),
+        ("own bar by class", plain.replace("\"tablist\"", class)),
+        ("another box", under("column", ROW) + TABS),
+        ("no bar", ROW.to_owned()),
+    ] {
+        match placed("ios", "tab home", &view) {
+            [1, 1] => in_capsule.push(name),
+            other => assert_eq!(other, [0, 0], "{name}"),
+        }
+    }
+    assert_eq!(
+        in_capsule,
+        ["plain", "same arm", "row in an arm", "row of a component"]
+    );
+    let relative = plain.replace("=true", "=true position=\"relative\"");
+    assert_eq!(placed("ios", "tab home", &relative), [0, 0]);
+    // UIKit draws no bar for one `tab` route.
+    assert_eq!(placed("ios", "home", &plain), [0, 0]);
     for host in ["android", "macos", "web"] {
-        assert_eq!(placed(host, ""), [0, 0, 0], "{host}");
+        assert_eq!(placed(host, "tab home", &plain), [0, 0], "{host}");
     }
 }
 
