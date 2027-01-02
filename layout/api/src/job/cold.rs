@@ -179,7 +179,7 @@ pub(crate) struct ColdObsSink {
     pub(crate) drained_leaf_questions: u32,
     /// The runs that ended, by which a pass checks its records.
     #[cfg(debug_assertions)]
-    ended: Vec<u64>,
+    pub(super) ended: Vec<u64>,
 }
 
 impl ColdObsSink {
