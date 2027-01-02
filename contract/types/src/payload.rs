@@ -116,6 +116,7 @@ handlers! {
     // Two fingers, or a trackpad, moved in a pinch, and it ended.
     "pinch",
     "pinchrelease",
+    "zoomend",
     "loadedmetadata",
     "durationchange",
     "fullscreenchange",
@@ -242,7 +243,7 @@ pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusiv
         return Some(given..=given + 1);
     }
     let payload = match attr {
-        "pinch" | "pinchrelease" => 3,
+        "pinch" | "pinchrelease" | "zoomend" => 3,
         "transformgeometry" => 4,
         "transformrelease" => 6,
         "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease" | "reorderdrop"
@@ -359,6 +360,7 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("resize", _) => numbers(&["width", "height"]),
         ("pan", _) => numbers(&["dx", "dy"]),
         ("panrelease", _) => numbers(&["vx", "vy"]),
+        ("zoomend", _) => numbers(&["scale", "centerX", "centerY"]),
         ("pinch" | "pinchrelease", _) => numbers(&["scale", "x", "y"]),
         ("detentrelease", _) => numbers(&["target", "velocity"]),
         ("heightrelease", _) => numbers(&["height", "velocity"]),
@@ -515,7 +517,7 @@ pub fn handler_arity_message(
     }
     let hint = match event {
         "close" if !params.is_empty() => {
-            ". To learn which button closed the dialog, use dialog `bind` and give the button a `value`"
+            ". For a dialog without `bind`, use `action finish(choice: string)` to receive the closing button’s `value`. With `bind`, use an optional parameter such as `choice: string?`"
         }
         _ => "",
     };
