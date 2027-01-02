@@ -1,7 +1,8 @@
-//! Underlines at a distance of the app's own, and those of several boxes under one run. Pango has no
-//! attribute for either, so the presenters draw them over the letters, as Pango draws its own.
+//! Underlines at a distance of the app's own, and the lines that other boxes draw under or through a
+//! run. Pango has no attribute for either, so the presenters draw them over the letters, as Pango
+//! draws its own.
 use super::pango;
-use crate::paint::{LineLook, Underline};
+use crate::paint::{LineLook, Placed};
 use exact_core_engine::ParagraphFacts;
 #[cfg(any(feature = "wayland-desktop", feature = "frames"))]
 use pangocairo::cairo;
@@ -20,7 +21,7 @@ struct Ink {
 }
 
 impl Ink {
-    /// Like the lines of Pango, an underline is as opaque as the letters.
+    /// Like the lines of Pango, it is as opaque as the letters.
     fn over(self, text: u32) -> u32 {
         let letters = self.letters.unwrap_or(text);
         self.line
@@ -28,11 +29,12 @@ impl Ink {
     }
 }
 
-/// The underline of some bytes of a text.
+/// A line of some bytes of a text.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Moved {
     start: i32,
     end: i32,
+    through: bool,
     /// From the baseline to the top of the line, in layout pixels. Without one, the font decides.
     offset: Option<f32>,
     /// The font of the line, if it is not that of the letters.
@@ -48,9 +50,10 @@ impl Moved {
         letters: Option<u32>,
     ) -> impl Iterator<Item = Self> + '_ {
         let (start, end) = (bytes.start as i32, bytes.end as i32);
-        let line = move |line: &Underline| Self {
+        let line = move |line: &Placed| Self {
             start,
             end,
+            through: line.through,
             offset: line.offset,
             face: line.around.map(|around| around.face),
             ink: Ink {
@@ -58,7 +61,21 @@ impl Moved {
                 letters: line.around.map_or(letters, |around| around.letters),
             },
         };
-        look.underlines.iter().map(line)
+        look.placed.iter().map(line)
+    }
+
+    /// The first byte of its letters.
+    pub fn start(&self) -> usize {
+        self.start as usize
+    }
+
+    /// Whether the app gives it no colour or place, and a font of this size and family puts it.
+    pub fn is_plain_underline(&self, letters: ParagraphFacts) -> bool {
+        let font = |face: ParagraphFacts| (face.size, face.family);
+        !self.through
+            && self.offset.is_none()
+            && self.ink.line.is_none()
+            && self.face.is_none_or(|own| font(own) == font(letters))
     }
 
     /// From the baseline to the top of the line, and its thickness, where its font puts it.
@@ -67,7 +84,10 @@ impl Moved {
         (context, line): (&pango::Context, &pango::LayoutLine),
         (a, b): (i32, i32),
     ) -> (f64, f64) {
-        let place = |m: pango::FontMetrics| (-m.underline_position(), m.underline_thickness());
+        let place = |m: pango::FontMetrics| match self.through {
+            true => (-m.strikethrough_position(), m.strikethrough_thickness()),
+            false => (-m.underline_position(), m.underline_thickness()),
+        };
         let own = self.face.map(|face| {
             let mut font = context.font_description().unwrap_or_default();
             if let Some(family) = super::family(face.family) {
@@ -86,7 +106,8 @@ impl Moved {
             let items = runs.iter().map(|run| run.item());
             let items = items.filter(|i| i.offset() < b && i.offset() + i.length() > a);
             let fonts = items.map(|i| place(i.analysis().font().metrics(None)));
-            fonts.fold((0, 0), |(top, thick), m| (top.max(m.0), thick.max(m.1)))
+            let lowest = fonts.reduce(|(top, thick), m| (top.max(m.0), thick.max(m.1)));
+            lowest.unwrap_or_default()
         });
         (
             self.offset.map_or_else(|| px(top), f64::from),
@@ -95,7 +116,7 @@ impl Moved {
     }
 }
 
-/// A part of an underline in one line of a text, in layout pixels.
+/// A part of such a line in one line of a text, in layout pixels.
 pub(crate) struct Stroke {
     ink: Ink,
     left: f64,

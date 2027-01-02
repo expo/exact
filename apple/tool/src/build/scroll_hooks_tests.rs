@@ -1093,10 +1093,10 @@ fn split_sidebar_links_without_an_inspector() {
         let plan = contract::compile(&source.replace("sidebar", style)).unwrap();
         let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
         let path = std::path::Path::new("app.contract");
-        for host in ["ios", "macos"] {
+        for host in ["ios", "macos", "web"] {
             contract::check_plan_target(&plan, host, None, path).unwrap();
         }
-        for host in ["android", "web", "linux", "windows"] {
+        for host in ["android", "linux", "windows"] {
             let result = contract::check_plan_target(&plan, host, None, path);
             if expected {
                 let message = &result.unwrap_err()[0].message;
@@ -1113,6 +1113,10 @@ fn split_sidebar_links_without_an_inspector() {
                 .any(|(_, row)| row.grouped_edges & (1 << 13) != 0),
             expected
         );
+        use crate::build::core_product::{registered_product, Own};
+        let product = registered_product(&plan, Own::Core, true, true);
+        let flags = product.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_sidebar_links"), expected);
         let mut hooks = SwiftHooks {
             owner: crate::build::swift_hooks::owner_policy(&plan),
             appearance: true,
@@ -1338,4 +1342,28 @@ fn split_sidebar_route_scroll() {
             .replace(" navigationScroll=\"decks\"", "")
             .replace("id=\"decks\"", "id=`decks-${top(nav).id}`"),
     );
+}
+
+#[test]
+fn only_routed_lists_with_links_select_route_rows() {
+    let list = include_str!("../../tests/navigation/nested-sheet.contract");
+    let plain = include_str!("../../tests/navigation/sheet_return.contract");
+    for (source, navigation, expected) in [
+        (plain, true, false),
+        (list, false, false),
+        (list, true, true),
+    ] {
+        let plan = contract::compile(source).unwrap();
+        let mut hooks = SwiftHooks {
+            hrefs: crate::selection::hrefs(&plan),
+            window_host: navigation,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("RouteRow.swift")),
+            expected
+        );
+    }
 }

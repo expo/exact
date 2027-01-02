@@ -2183,8 +2183,9 @@ receiver sees. Share files only where `page.canShareFiles` is true.
 receivers such as Mail and Notes. The web and Android share `text=` only.
 On iOS and macOS, `preview="#id"` shows another element of the screen in the
 share sheet, such as the chart of a tall report. The receiver gets only what the
-other arguments name. The web and Android refuse it: put that call inside
-`if page.platform == "ios"` or `"macos"`.
+other arguments name. The same preview works with `send outcome = share(…)`.
+A title suggests a PNG filename for each captured picture on iOS, macOS and Android.
+The web ignores `preview=`. Android and Windows refuse it.
 
 ```contract
 component App:
