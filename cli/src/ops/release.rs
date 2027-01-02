@@ -894,6 +894,9 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
         return Outcome::refused(warnings);
     }
     let mut outcome = build_target(request, host_str, manifest);
+    if host_str == "ios" {
+        warnings.retain(|warning| !outcome.findings.contains(warning));
+    }
     outcome.findings.append(&mut warnings);
     outcome
 }

@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "check_app_code_tests.rs"]
 mod app_code;
+#[path = "check_settings_tests.rs"]
+mod settings;
 
 #[test]
 fn seeked_names_the_unsupported_target_and_its_repair() {
@@ -769,7 +771,7 @@ fn translated_collections_need_no_language_picker() {
 }
 
 fn run_with_manifest(command: &str, manifest: Option<Value>) -> exact_op::Envelope {
-    let app = tempfile::tempdir().unwrap();
+    let app = tempfile::Builder::new().prefix("units").tempdir().unwrap();
     let source = "component App:\n  state units = \"metric\" persist\n  action flip:\n    units = \"imperial\"\n  view:\n    button units press=flip\n";
     std::fs::write(app.path().join("app.contract"), source).unwrap();
     if let Some(manifest) = manifest {

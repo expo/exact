@@ -546,8 +546,8 @@ pub(super) fn build_grant_warning(request: &Request) -> Option<Diagnostic> {
     Some(compiler_diagnostic(ids::CHECK_WARNING, &warning.error).range(range))
 }
 
-/// The warnings of a development build for iOS, which skips the target check. They need the iOS
-/// source selection to see its arrangements.
+/// The warnings of a development build for iOS, which skips the target check.
+/// Both arrangements and saved settings depend on the selected iOS source.
 pub(super) fn build_source_warnings(request: &Request) -> Vec<Diagnostic> {
     let checks = request.host != Some("ios")
         || request.flag("release")
@@ -559,7 +559,12 @@ pub(super) fn build_source_warnings(request: &Request) -> Vec<Diagnostic> {
     let mut check = request.clone();
     check.flags.insert("strict", false);
     let (mut out, _) = check_source(&check, "app.contract", false, None);
-    (out.findings).retain(|d| d.actual.as_deref() == Some("[analyze-arranged-panes]"));
+    out.findings.retain(|d| {
+        matches!(
+            d.actual.as_deref(),
+            Some("[analyze-arranged-panes]" | "app.id")
+        )
+    });
     out.findings
 }
 
