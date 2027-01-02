@@ -892,9 +892,7 @@ pub(crate) fn plan_element_in(
     {
         return Err(FILE_INPUT.into());
     }
-    if kind == NodeType::Image
-        && crate::plan::first_style(plan, node, exact_kernel_style::StyleId::TintColor).is_some()
-    {
+    if super::props::artwork::tinted(plan, node) {
         return Err(super::props::RASTER_TINT.into());
     }
     if crate::media::jumps(plan, node) {

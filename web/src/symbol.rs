@@ -38,9 +38,19 @@ impl Templates {
     }
 }
 
-fn tinted(plan: &Plan, node: &NodesRow) -> bool {
+/// Whether an image has a tint. `"unset"` on a fixed source is none. On a changing source the
+/// compiler adds a choice for symbols, so there it stays a tint.
+pub(crate) fn tinted(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type == NodeType::Image as u8
-        && crate::plan::first_style(plan, node, StyleId::TintColor).is_some()
+        && crate::mode::style(plan, node, StyleId::TintColor)
+            .is_some_and(|b| tint_unset(plan, b.expr) != Some(true))
+}
+
+/// Whether a tint is unset or a color, when each of its choices is the same one.
+fn tint_unset(plan: &Plan, code: Code) -> Option<bool> {
+    fixed_kind(plan, code, |s| {
+        StyleValue::text_unsets(s, StyleId::TintColor)
+    })
 }
 
 /// The local files that a tinted image names itself.
@@ -568,11 +578,8 @@ const TEMPLATE_INK: &str =
 
 // A hidden SVG image still loads. Only omit it when no later turn can clear the tint.
 fn fixed_tint(plan: &Plan, node: &NodesRow) -> bool {
-    crate::mode::style(plan, node, StyleId::TintColor).is_some_and(|b| {
-        fixed_kind(plan, b.expr, |s| {
-            StyleValue::text_unsets(s, StyleId::TintColor)
-        }) == Some(false)
-    })
+    crate::mode::style(plan, node, StyleId::TintColor)
+        .is_some_and(|b| tint_unset(plan, b.expr) == Some(false))
 }
 
 /// WebKit needs the mask on the outer SVG. Without a tint the missing size
@@ -600,17 +607,12 @@ pub(crate) fn tinted_template(url: &str, dims: (u32, u32)) -> Symbol {
     }
 }
 
-/// Keeps the proportions of a tinted file when its image sets one axis or none.
+/// Keeps the proportions of a tinted file as an `<img>` of the file does.
 pub(crate) fn auto_css(plan: &Plan, node: &NodesRow) -> &'static str {
     if plan.facts.templates.tinted.is_empty() || tinted_files(plan, node).is_empty() {
         return "";
     }
-    let set = |id| crate::plan::first_style(plan, node, id).is_some();
-    match (set(StyleId::Width), set(StyleId::Height)) {
-        (true, true) => "",
-        (false, true) => "width:auto;",
-        (_, false) => "height:auto;",
-    }
+    crate::img_dims::auto_axes(plan, node).0
 }
 
 /// Fill a template with its tint. `css` is the tint's own declaration, or empty
@@ -781,9 +783,7 @@ pub(super) fn live_source(
         }
         // The page checks an icon name that is built from live data.
         let listed = plan.icons.is_empty();
-        if crate::plan::first_style(plan, &node, StyleId::TintColor).is_some()
-            && (sources.url || sources.open && listed)
-        {
+        if tinted(plan, &node) && (sources.url || sources.open && listed) {
             return Err(super::RASTER_TINT.into());
         }
         if let Some(why) = sources.missing.filter(|_| listed) {

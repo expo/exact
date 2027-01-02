@@ -417,6 +417,18 @@ component App:
             1,
             0,
         ),
+        // A file that is never tinted needs no size and keeps the attributes of an image.
+        (
+            r#"image "assets/scale.svg" alt="A" loading="eager" -exact-tint-color="unset""#.into(),
+            0,
+            1,
+        ),
+        (
+            format!(r#"for file in ["assets/a.svg", "assets/b.svg"] key=file:
+        image file alt=file {TINT}"#),
+            2,
+            0,
+        ),
         (r#"image "assets/a.svg" alt="A""#.into(), 0, 1),
         (r#"image (on ? "assets/a.svg" : "assets/b.svg") alt="A""#.into(), 0, 1),
         (
@@ -429,8 +441,10 @@ component App:
         assert_eq!(result.exit_code, 0, "{view}: {:?}", result.findings);
         assert_eq!(page.matches(r#" mask="url("#).count(), masks, "{view}: {page}");
         assert_eq!(page.matches("<img ").count(), images, "{view}: {page}");
-        // Only an image that changes its file needs a row in the page's table.
-        let row = view.contains("(on") && view.contains(TINT) && images == 0;
+        // Only an image that changes its file, or that repeats, needs a row in the page's table.
+        let row = (view.contains("(on") || view.contains("for "))
+            && view.contains(TINT)
+            && images == 0;
         assert_eq!(page.contains(r#""tint:"#), row, "{view}: {page}");
     }
     // The address of a mask has no quotes, so each other character in the name is escaped.

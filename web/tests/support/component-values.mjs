@@ -750,6 +750,13 @@ async function tintedFiles(build, visit, engine) {
     'assets/b.png': pixels([0, 0, 255]),
     'assets/mark.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="8"><path d="M0 0H24V8H0Z" fill="red"/></svg>',
   };
+  // A tinted file takes the box that the same file takes as an `<img>`.
+  const boxes = ['max-height=4', 'min-height=16', 'max-width=24', 'min-width=96', 'aspect-ratio="2 / 1"',
+    'max-width=24 max-height=2', 'width=96 max-height=8', 'height=16 max-width=48'];
+  const pairs = boxes.flatMap((box, i) => [
+    `      image "assets/a.png" ${box} alt="Plain ${i}"`,
+    `      image "assets/a.png" ${box} -exact-tint-color="currentColor" alt="Tinted ${i}"`,
+  ]).join('\n');
   const {result, out} = build('tinted-files-' + engine, `component App:
   state on = false
   state plain = false
@@ -766,14 +773,24 @@ async function tintedFiles(build, visit, engine) {
       image "assets/a.png" width=96 -exact-tint-color="currentColor" alt="Wide"
       image (on ? "assets/b.png" : "assets/a.png") height=16 -exact-tint-color="currentColor" alt="Tall choice"
       image "assets/a.png" -exact-tint-color="currentColor" alt="Natural"
-      Mark(source="assets/b.png")
+      Mark(source="assets/b.png", label="Component")
+      Mark(source=(on ? "assets/b.png" : "assets/a.png"), label="Component choice")
+      for file in ["assets/a.png", "assets/b.png"] key=file:
+        image file width=96 height=16 -exact-tint-color="currentColor" alt=("Row " + file)
+      image "assets/a.png" width=96 height=16 -exact-tint-color="unset" alt="Original unset"
       image "assets/a.png" width=96 height=16 alt="Original"
       image (on ? "assets/b.png" : "assets/a.png") width=96 height=16 alt="Original choice"
       button "Change" press=flip
       button "Clear" press=clear
-component Mark(source: string):
+${pairs}
+component Mark(source: string, label: string):
+  state open = false
+  action toggle:
+    open = !open
   view:
-    image source width=96 height=16 -exact-tint-color="currentColor" alt="Component"
+    column:
+      image source width=96 height=16 -exact-tint-color="currentColor" alt=label
+      button (open ? "Close" : "Open") press=toggle
 `, false, files);
   expect(result.exitCode, result.stdout.toString()).toBe(0);
   const html = readFileSync(join(out, 'index.html'), 'utf8');
@@ -790,7 +807,8 @@ component Mark(source: string):
     const red = [255, 0, 0], blue = [0, 0, 255], green = [0, 128, 0], yellow = [255, 255, 0];
     await page.emulateMedia({colorScheme: 'light'});
     await page.goto(url.href, {waitUntil: 'networkidle'});
-    const tinted = ['Fixed', 'Drawing', 'Choice', 'Tall', 'Wide', 'Tall choice', 'Natural', 'Component'];
+    const tinted = ['Fixed', 'Drawing', 'Choice', 'Tall', 'Wide', 'Tall choice', 'Natural', 'Component',
+      'Component choice', 'Row assets/a.png', 'Row assets/b.png'];
     const expectBoxes = async () => {
       for (const name of tinted) {
         const box = await page.getByRole('img', {name, exact: true}).boundingBox();
@@ -798,8 +816,15 @@ component Mark(source: string):
       }
     };
     await expectBoxes();
+    for (const [i, box] of boxes.entries()) {
+      const [plain, tint] = await Promise.all(['Plain ', 'Tinted '].map(async name => {
+        const {width, height} = await page.getByRole('img', {name: name + i, exact: true}).boundingBox();
+        return {width, height};
+      }));
+      expect(tint, box).toEqual(plain);
+    }
     for (const name of tinted) await expectInk(name, green);
-    for (const name of ['Original', 'Original choice']) {
+    for (const name of ['Original', 'Original unset', 'Original choice']) {
       expect(await page.getByRole('img', {name, exact: true}).evaluate(n => n.localName)).toBe('img');
       await expectInk(name, red);
     }
