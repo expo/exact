@@ -27,12 +27,13 @@ component App:
             text n.title
 "#;
 
-const SERVED: &str = r#"type Product = {
+pub(super) const SERVED: &str = r#"type Product = {
   id: number,
   title: string,
 }
 source products() -> Product[]:
   url "https://products.example/items"
+  timeout 1500
 collection items: Product key id from products():
   order (id)
 component App:
@@ -57,6 +58,11 @@ impl App {
         fs::create_dir(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         fs::write(dir.join("app.contract"), text).unwrap();
+        fs::write(
+            dir.join("app.json"),
+            r#"{"app":{"id":"org.example.rows","name":"Rows"}}"#,
+        )
+        .unwrap();
         Self(dir)
     }
 
@@ -505,15 +511,23 @@ fn a_collection_declaration_in_a_string_leaves_the_plan_ordinary() {
 }
 
 #[test]
-fn a_served_collection_names_the_missing_apple_carrier() {
+fn a_served_collection_selects_the_carrier() {
     let app = App::new("served", SERVED);
-    let source = app.source();
-    refuse_publication(
-        &source,
-        &source,
-        (7, 1),
-        "Apple builds do not yet carry the served collection `items`.",
-    );
+    let ((plan, _), selected) = origin::compile_for_build(
+        None,
+        &app.source(),
+        origin::Target::Standalone(&app.0, false),
+        false,
+        |errors| contract::format_compile_errors(&errors).into(),
+    )
+    .unwrap();
+
+    assert!(transport::should_link(true, false, &plan));
+    let selected = selected.unwrap();
+    let features = selected.archive.collection.features();
+    assert!(features.contains(&"served-timeout"));
+    let ((_, registry), _) = crate::selection::swift_origin_registry(&selected.envelope).unwrap();
+    assert!(registry.contains("exact_origin_links_requests(links)"));
 }
 
 #[test]
@@ -811,6 +825,7 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         let emitted = exact_core_link::emit_collection(&compiled.plan);
         let expected = match apple {
             OriginCollection::Flat => "exact_engine_origin::CollectionLinks::FLAT",
+            OriginCollection::Served { .. } => panic!("this fixture has no source"),
             OriginCollection::Projected => {
                 "exact_engine_origin::CollectionLinks::FLAT.with_projected_order()"
             }

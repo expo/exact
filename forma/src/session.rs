@@ -268,7 +268,30 @@ pub fn plan(
         // A role override's value is live (LLP 1121 stage 5): each build
         // sets its session's overrides from the batch and re-presents them.
         // Gaining or losing one moves the shape.
-        let tokens = changed_tokens(before.as_ref(), after.as_ref());
+        let mut tokens = changed_tokens(before.as_ref(), after.as_ref());
+        // The portable fold cannot see a change confined to a platform branch.
+        let scoped = |src: &str| {
+            if !contains_ascii_icase(src, "-exact-platform-color(") {
+                return None;
+            }
+            let mut design = crate::parse(src).ok()?;
+            let token = design
+                .tokens
+                .iter()
+                .find(|t| t.name.value.eq_ignore_ascii_case("AccentColor"))?;
+            let value = token.value.value.clone();
+            crate::select_accent(&mut design, "").ok()??;
+            Some(value)
+        };
+        if scoped(text) != scoped(&edited.text) {
+            structure = true;
+            if !tokens
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case("AccentColor"))
+            {
+                tokens.push("AccentColor".into());
+            }
+        }
         // A motion token is written into its rows at build (D3, D13): a
         // change to one, or to what it folds from, rebuilds.
         if !structure && !tokens.is_empty() {
