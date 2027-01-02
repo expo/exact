@@ -114,12 +114,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     fn construct_terminal_sibling(&self, plan: Plan, id: u64) -> Result<Self, String> {
-        Self::build_shell(
+        #[cfg_attr(not(exact_canvas_images), expect(unused_mut))]
+        let mut sibling = Self::build_shell(
             Admitted::new(plan, *self.admitted.links())?,
             id,
             |_| self.window.sibling(),
             self.host.sibling(),
-        )
+        )?;
+        #[cfg(exact_canvas_images)]
+        {
+            sibling.view.sites.portable_symbols = self.view.sites.portable_symbols;
+        }
+        Ok(sibling)
     }
 
     fn open_with_terminal_carry(

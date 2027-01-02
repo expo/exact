@@ -674,6 +674,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                     W::navigation_epoch(door, call.capability.window()),
                     call,
                     &self.inbox,
+                    #[cfg(all(exact_app_library, exact_app_direct))]
+                    &self.libraries,
                     #[cfg(feature = "account-files")]
                     door.account_files(),
                 );

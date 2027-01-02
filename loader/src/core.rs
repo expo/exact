@@ -72,6 +72,8 @@ pub(crate) struct WireGroup<C> {
     invalidates: bool,
     invalidation_headers: Vec<(String, String)>,
     from_cache: bool,
+    /// A later request for the same key has answered, so this answer is not kept.
+    superseded: bool,
 }
 
 pub(crate) struct State<C> {
@@ -408,11 +410,18 @@ impl<C> State<C> {
         };
         #[cfg(not(test))]
         let store_key = group.key.clone();
+        if group.superseded {
+            return;
+        }
+        for (_, older) in self.groups.range_mut(..group.wire_id) {
+            if older.key == store_key {
+                older.superseded = true;
+            }
+        }
         self.cache_mut().store(
             store_key,
             reply,
             *at,
-            group.wire_id,
             allow_non_2xx,
             ignore_age,
             allow_vary_star,
@@ -679,6 +688,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                     invalidates: false,
                                     invalidation_headers: Vec::new(),
                                     from_cache: true,
+                                    superseded: false,
                                 },
                             );
                             continue;
@@ -710,6 +720,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                     invalidates: false,
                                     invalidation_headers: Vec::new(),
                                     from_cache: true,
+                                    superseded: false,
                                 },
                             );
                             // ...and spawn at most one coalesced background conditional revalidation.
@@ -748,6 +759,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                                         invalidates: false,
                                         invalidation_headers: Vec::new(),
                                         from_cache: false,
+                                        superseded: false,
                                     },
                                 );
                                 transport.start(bg_x, &bg_req);
@@ -818,6 +830,7 @@ impl<C: Clone + rust_core::fmt::Debug> State<C> {
                         invalidates: false,
                         invalidation_headers: Vec::new(),
                         from_cache: false,
+                        superseded: false,
                     },
                 );
                 transport.start(x, &outbound);

@@ -398,6 +398,20 @@ impl Images {
         !self.packaged() && !self.remote()
     }
 
+    /// Whether every picture is a file or a symbol of the package, if there are any.
+    #[cfg(feature = "signed-live")]
+    pub(super) fn all_packaged(&self) -> bool {
+        #[cfg(feature = "picture-cache")]
+        if self.cache.is_some() {
+            return false;
+        }
+        #[cfg(feature = "pasted")]
+        if self.pasted.is_some() {
+            return false;
+        }
+        !self.remote() && self.documents.is_empty()
+    }
+
     /// Whether a picture comes from the package, a document or the clipboard.
     pub(super) fn packaged(&self) -> bool {
         #[cfg(feature = "pasted")]

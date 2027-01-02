@@ -140,6 +140,12 @@ These are the system interface's own rules, from its guide to writing an app (`d
       origin and scale until it closes. Check every pixel against a box
       laid out at the destination
       (`a_translated_layer_matches_the_box_laid_out_there`).
+    - While staging a display revision, `Host::pose` can take a centered
+      scale or translation from its companion. The revision must still hold
+      the current reader, with no pending changes. Read the mounted style
+      after presentation, on recovery and for calculations, projected
+      positions or transforms the companion cannot represent
+      (`resting_translation_uses_only_the_current_display`).
     - Keyframes take the colour scheme of their node. A node that is not
       displayed, or is in a closed dialog, leaves the engine, so its motion
       starts afresh when it is shown, as in CSS.
