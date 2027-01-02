@@ -335,7 +335,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
         P::Wakelock => Attribute(crate::wakelock::ATTRIBUTE, Printer::String, Target::Any),
-        P::ReturnPresses => Inert("Return already activates the focused control"),
+        P::ReturnPresses => Elsewhere("Return activates the focused control or the default button of a prompt"),
         P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
         P::ImagePlaceholder => Attribute(crate::image_fade::STAND_IN, Printer::Image, Target::Image),
         P::FadeDuration => Attribute(crate::image_fade::FADE, Printer::Number, Target::Image),

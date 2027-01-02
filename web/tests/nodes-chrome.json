@@ -579,7 +579,7 @@
   },
   {
    "property": "returnPresses",
-   "reason": "Return already activates the focused control"
+   "reason": "Return activates the focused control or the default button of a prompt"
   },
   {
    "property": "systemBarsHidden",

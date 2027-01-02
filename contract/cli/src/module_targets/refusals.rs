@@ -11,6 +11,32 @@ const IOS_AND_WEB: Hosts = (&["ios", "web"], "an iOS or web");
 const APPLE: Hosts = (&["ios", "macos"], "an iOS or macOS");
 const APPLE_AND_WEB: Hosts = (&["ios", "macos", "web"], "an iOS, macOS or web");
 
+/// A Web prompt forwards Return from its field. A header or a fieldless alert
+/// has no such key source. Lowering may group the buttons in an actions row.
+pub(crate) fn supports_return_default(plan: &Plan, target: &str) -> bool {
+    use exact_core_plan::{literal_text, text_fields};
+    if target != "web" {
+        return APPLE.0.contains(&target);
+    }
+    let prompts: BTreeSet<_> = text_fields(plan).filter_map(|n| n.parent).collect();
+    plan.nodes.iter().all(|button| {
+        if literal_text(plan, &button, PropId::ReturnPresses) != Some("default") {
+            return true;
+        }
+        let dialog = button.parent.and_then(|id| {
+            let parent = plan.node(id);
+            match literal_text(plan, &parent, PropId::AlertPart) {
+                Some("actions") => parent.parent,
+                _ => Some(id),
+            }
+        });
+        dialog.is_some_and(|id| {
+            prompts.contains(&id)
+                && literal_text(plan, &plan.node(id), PropId::SemanticTag) == Some("dialog")
+        })
+    })
+}
+
 const APPLE_WEB_LINUX: Hosts = (
     &["ios", "macos", "web", "linux"],
     "an iOS, macOS, Linux or web",

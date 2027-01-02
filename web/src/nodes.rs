@@ -426,6 +426,10 @@ pub(crate) fn input_attributes(
         emit(name, "");
     }
     let site = id.0 as usize;
+    let prompt = crate::press_keys::PROMPT;
+    if tag == "button" && (prompt.holds)(plan, site, &plan.node(id)) {
+        emit(prompt.attribute, "");
+    }
     if crate::press_keys::widget(plan, &plan.node(id))
         && (role.is_some() || !super::props::has_prop(plan, site, PropId::AccessibilityRole))
     {

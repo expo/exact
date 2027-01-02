@@ -486,6 +486,44 @@ component Footer:
 const mounted = {name: 'Cards', app: {id: 'dev.exact.cards', name: 'Cards'}, web_mounted_references: true};
 
 for (const engine of engines) {
+  for (const submit of [false, true]) {
+    published(`Return in a prompt with ${submit ? 'submit' : 'a default'} (${engine})`,
+      `prompt-${submit}-${engine}`, `component App:
+  state draft = ""
+  state saved = ""
+  action edit(next: string):
+    draft = next
+  action save:
+    saved = saved + draft
+  action send:
+    saved = "Sent"
+  view:
+    column:
+      button "Open" commandfor="rename" command="show-modal"
+      text saved id="saved"
+      dialog id="rename" aria-label="Rename" role="alertdialog":
+        text "Enter a name."
+        input aria-label="Name" value=draft input=edit${submit ? ' submit=send' : ''}
+        button "Cancel" commandfor="rename" command="close"
+        button "Save" commandfor="rename" command="close" press=save disabled=(draft == "") -exact-return-presses="default"
+`, '/', async page => {
+      await press(page, 'Open');
+      const field = page.getByRole('textbox');
+      if (!submit) {
+        await field.press('Enter');
+        expect(await page.locator('dialog').isVisible()).toBe(true);
+      }
+      await field.fill('Draft');
+      await field.evaluate(el => el.dispatchEvent(new KeyboardEvent('keydown',
+        {key: 'Enter', isComposing: true, bubbles: true, cancelable: true})));
+      expect(await page.locator('#saved').textContent()).toBe('');
+      expect(await page.locator('dialog').isVisible()).toBe(true);
+      await field.press('Enter');
+      expect(await page.locator('#saved').textContent()).toBe(submit ? 'Sent' : 'Draft');
+      expect(await page.locator('dialog').isVisible()).toBe(submit);
+    }, [], {}, engine);
+  }
+
   published(`each copy of a component opens and closes its own dialog (${engine})`,
     `copies-${engine}`, cards, '/', async page => {
       const read = card => page.getByTestId(`read-${card}`).textContent();

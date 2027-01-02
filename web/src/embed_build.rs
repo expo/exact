@@ -624,6 +624,7 @@ function __faces(doc,signal){{\n\
         crate::image_fade::SCRIPT,
         crate::orientation_lock::SCRIPT,
         crate::wakelock::SCRIPT,
+        crate::press_keys::PROMPT,
         crate::swipes::SCRIPT,
         crate::text_fit::SCRIPT,
         crate::hint_fit::SCRIPT,

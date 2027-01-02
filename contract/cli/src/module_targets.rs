@@ -240,8 +240,8 @@ pub fn check_plan_target(
     }
     check_platform(plan, None, target)?;
     if map.is_none()
-        && !matches!(target, "ios" | "macos")
         && exact_core_plan::native_tables::plan_uses_return_default(plan)
+        && !supports_return_default(plan, target)
     {
         return Err(vec![SourceMap::return_default_error(
             target,

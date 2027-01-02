@@ -697,6 +697,7 @@ pub(crate) fn project_plan<'p>(
     crate::image_fade::SCRIPT.publish(plan, &mut page, context.census);
     crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);
     crate::wakelock::SCRIPT.publish(plan, &mut page, context.census);
+    crate::press_keys::PROMPT.publish(plan, &mut page, context.census);
     crate::text_fit::SCRIPT.publish(plan, &mut page, context.census);
     crate::hint_fit::SCRIPT.publish(plan, &mut page, context.census);
     let fits = crate::view_that_fits::SCRIPT.publish(plan, &mut page, context.census);

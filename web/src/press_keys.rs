@@ -8,6 +8,14 @@ use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{Code, EventKind, NodesId, NodesRow};
 use std::collections::BTreeSet;
 
+pub(crate) const PROMPT: crate::scroll_start::BoxScript = crate::scroll_start::BoxScript {
+    attribute: "data-exact-default",
+    holds: |plan, site, _| props::direct(plan, site, PropId::ReturnPresses) == Some("default"),
+    source: include_str!("prompt.js"),
+    added: "",
+    ended: "root.removeEventListener('keydown',accept);",
+};
+
 pub(crate) fn widget(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type != NodeType::Pressable as u8
         && plan.events(node).any(|e| e == EventKind::Press)

@@ -87,7 +87,7 @@ fn only_one_visible_alert_button_can_take_return() {
 }
 
 #[test]
-fn only_apple_alerts_admit_an_explicit_default() {
+fn only_apple_alerts_admit_a_default_without_a_field() {
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, DISCARD).unwrap();
     let mut session = contract::CompileSession::new();
@@ -110,6 +110,19 @@ fn only_apple_alerts_admit_an_explicit_default() {
             assert!(errors[0].message.contains("Remove"));
             assert_eq!(checked.err().unwrap()[0].message, errors[0].message);
         }
+    }
+}
+
+#[test]
+fn web_admits_a_default_in_a_prompt() {
+    let path = std::path::Path::new("app.contract");
+    let source = DISCARD.replace(
+        "      button \"Delete\"",
+        "      input aria-label=\"Name\"\n      button \"Delete\"",
+    );
+    let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+    for source_map in [Some(&map), None] {
+        contract::check_plan_target(&plan, "web", source_map, path).unwrap();
     }
 }
 

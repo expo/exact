@@ -91,7 +91,7 @@ impl SourceMap {
         }
         if let Some(span) = sites
             .return_default
-            .filter(|_| !matches!(target, "ios" | "macos"))
+            .filter(|_| !crate::module_targets::supports_return_default(full, target))
         {
             errors.push(Self::return_default_error(target, span));
         }
