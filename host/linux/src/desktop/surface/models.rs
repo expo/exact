@@ -1,7 +1,7 @@
 //! `loadModel` and `unloadModel` of the app's own games (LLP 1183.007 L6).
 use super::{thread, Action, Backend, Event, Key, Pass};
+use crate::desktop::mpsc::Sender;
 use crate::world_models::{ModelRequests, Places, Shown};
-use std::sync::mpsc::Sender;
 
 /// What a game answered to a request, or none when a download has arrived.
 pub(super) type Answer = Option<(u64, Result<Shown, String>)>;
