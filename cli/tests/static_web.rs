@@ -997,16 +997,26 @@ fn documents(rows: &[serde_json::Value]) -> u64 {
 fn check_tells_findings_before_it_checks_again() {
     const MARK: &str = "      Mark()\n";
     let label = format!("{MARK}      text \"x\" aria-labelledby=\"missing\"\n");
-    let width = format!("{MARK}      view width=top(nav).name:\n        text \"Wide\"\n");
-    // The first refused document on each thread answers for the site. The build cannot
-    // list the widths, and knows it before it comes to a document.
+    let typed = format!("{MARK}      Typed()\n");
+    const TYPED: &str = r#"component Typed:
+  state effect = ""
+  action choose(value: string):
+    effect = value
+  view:
+    column:
+      input aria-label="Effect" value=effect change=choose
+      view -exact-exit-animation=effect:
+        text "Box"
+"#;
+    // The first refused document on each thread answers for the site. An exit animation must be
+    // one of a few words, and the build asks for them before it comes to a document.
     for (shell, what, jobs, again) in [
         (&label, "missing", "1", 1..=1),
         (&label, "missing", "4", 1..=4),
-        (&width, "width=", "1", 0..=0),
-        (&width, "width=", "4", 0..=0),
+        (&typed, "exit-animation=", "1", 0..=0),
+        (&typed, "exit-animation=", "4", 0..=0),
     ] {
-        let source = constant_arm_site(shell, "");
+        let source = constant_arm_site(shell, "") + TYPED;
         let line = source.lines().position(|line| line.contains(what)).unwrap() + 1;
         let (result, mut rows) = check_progress(&source, jobs);
         assert_eq!(result["verdict"], "findings", "{result:#}");

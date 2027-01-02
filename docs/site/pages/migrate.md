@@ -245,7 +245,7 @@ action follow(url: string):
 
 On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Keep private records in the account collection.
 
-In a Mac app with a local collection, a [compiled stream](rust.md#stream-values-to-a-screen) can update a transcript beside the room list. Declare the resource in the component that shows the room.
+In an iOS or macOS app with a local collection, a [compiled stream](rust.md#stream-values-to-a-screen) can update a transcript beside the room list. Declare the resource in the component that shows the room.
 
 ```text
 resource caption = transcript("general") as shape string else empty()
@@ -277,7 +277,7 @@ Use `EveryStream<T>` if the reader needs every update in order. The [Mac collect
 
 In an iOS or Mac account app, export compiled sources and call them from Contract instead of importing `exact:app` or `exact:table` in `app.ts`. On macOS, the check and build refuse either import. On iOS, `exact check ios` accepts them, but calls through `app.ts` fail in the built app.
 
-A Mac account collection can call a compiled source that returns one value, even when another source in the same library streams. If `transcript` opens a stream, the host cancels it before showing a sample. The resource fails once at run time with this message.
+A Mac account collection can call a compiled source that returns one value, even when another source in the same library streams. The Mac check refuses a call to a method whose signature declares a stream. If a callback opens a stream at run time, the host cancels it before showing a sample and the resource fails once.
 
 > Streams of compiled code do not reach an account collection yet. Return one value from `transcript` or stream from a TypeScript dataActor.
 
