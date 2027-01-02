@@ -1,7 +1,7 @@
 //! A game that looks around with the pointer, for the tests here and for
-//! `host/linux/trials/gtk/pointer_test.py`. M opens its menu, which needs the pointer itself. The record
-//! has how far the game turned and how often the main button went down, and goes to standard error
-//! too.
+//! `host/linux/trials/gtk/pointer_test.py`. M opens its menu, which needs the pointer itself. H asks
+//! the page to hide the canvas, and P pauses the game for good. The record has how far the game turned
+//! and how often the main button, H and Escape went down, and goes to standard error too.
 use exact_game_2d::{Atlas, Shape, Sprites};
 use exact_game_core::math::{Pose, Vec3};
 use exact_game_core::*;
@@ -19,7 +19,10 @@ pub struct Args {
 pub struct Eye {
     pub turned: [f32; 2],
     pub shots: u32,
+    pub hides: u32,
+    pub escapes: u32,
     pub menu: bool,
+    pub paused: bool,
 }
 components! {
     saved: [Eye],
@@ -41,18 +44,19 @@ impl Game for Look {
     }
     fn tick(world: &mut World, input: &Input, _: &Args) {
         let player = input.player(Player(0));
-        let ([x, y], shot, menu) = (
-            player.axis("look"),
-            player.pressed("shoot"),
-            player.pressed("menu"),
-        );
-        if [x, y] == [0.0; 2] && !shot && !menu {
+        let [x, y] = player.axis("look");
+        let keys = ["shoot", "hide", "escape", "menu", "pause"];
+        let [shot, hide, escape, menu, pause] = keys.map(|key| player.pressed(key));
+        if [x, y] == [0.0; 2] && ![shot, hide, escape, menu, pause].contains(&true) {
             return;
         }
         let eye = world.query::<&Eye>().iter().next().map(|(e, _)| e).unwrap();
         let mut now = world.require_mut::<Eye>(eye);
         now.turned = [now.turned[0] + x, now.turned[1] + y];
         now.shots += u32::from(shot);
+        now.hides += u32::from(hide);
+        now.escapes += u32::from(escape);
+        now.paused |= pause;
         now.menu ^= menu;
         let turned = now.turned[0];
         drop(now);
@@ -73,8 +77,15 @@ pub fn producers(renderer: &mut Renderer) {
 
 fn bindings(menu: bool) -> Bindings {
     let mut keys = Bindings::new();
-    keys.bind_action(Player(0), "menu", "KeyM").unwrap();
-    keys.bind_action(Player(0), "shoot", "MouseLeft").unwrap();
+    for (action, control) in [
+        ("menu", "KeyM"),
+        ("hide", "KeyH"),
+        ("pause", "KeyP"),
+        ("escape", "Escape"),
+        ("shoot", "MouseLeft"),
+    ] {
+        keys.bind_action(Player(0), action, control).unwrap();
+    }
     if !menu {
         keys.bind_axis(Player(0), "look", "PointerMotion", Default::default())
             .unwrap();
@@ -126,8 +137,18 @@ pub fn world(
         if was.is_some_and(|was| was.menu != eye.menu) {
             session.rebind(bindings(eye.menu))?;
         }
-        let ([x, y], shots, menu) = (eye.turned, eye.shots, eye.menu);
-        let record = format!(r#"{{"x":{x},"y":{y},"shots":{shots},"menu":{menu}}}"#);
+        if eye.paused {
+            let at = session.sim().unwrap().tick();
+            let (at, player) = (Tick(at.0 + 1), Player(0));
+            let kind = InputKind::Arguments(data::encode(&Args { paused: true }));
+            session.input(InputEvent { at, player, kind })?;
+        }
+        let [x, y] = eye.turned;
+        let (shots, hides, escapes) = (eye.shots, eye.hides, eye.escapes);
+        let (menu, paused) = (eye.menu, eye.paused);
+        let record = format!(
+            r#"{{"x":{x},"y":{y},"shots":{shots},"hides":{hides},"escapes":{escapes},"menu":{menu},"paused":{paused}}}"#
+        );
         // In one piece, since a window writes there at the same time.
         let _ = std::io::stderr().write_all(format!("turned {record}\n").as_bytes());
         Ok(Some(record))

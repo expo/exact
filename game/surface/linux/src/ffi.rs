@@ -341,7 +341,7 @@ pub unsafe extern "C" fn exact_linux_surface_point_v1(
     .get(usize::from(phase))
     .copied();
     let modifiers = modifiers(flags);
-    #[cfg(target_os = "linux")]
+    #[cfg(all(feature = "games", target_os = "linux"))]
     if kind == 3 {
         session.run(|canvas| {
             canvas.turn(at, [dx, dy]);
@@ -391,7 +391,7 @@ pub unsafe extern "C" fn exact_linux_surface_state_v1(session: *mut Session, at:
     let session = unsafe { &mut *session };
     session.run(|canvas| match state {
         0 | 1 => canvas.input(at, Input::Focus(state == 1)),
-        #[cfg(target_os = "linux")]
+        #[cfg(all(feature = "games", target_os = "linux"))]
         4 | 5 => {
             canvas.hold(at, state == 5);
             Ok(())
@@ -474,7 +474,7 @@ pub unsafe extern "C" fn exact_linux_surface_take_v1(
         }),
         #[cfg(all(feature = "models", target_os = "linux"))]
         6 => session.canvas.as_mut().and_then(Canvas::take_model),
-        #[cfg(target_os = "linux")]
+        #[cfg(all(feature = "games", target_os = "linux"))]
         7 => session.canvas.as_mut().and_then(Canvas::take_look),
         _ => session.error.take(),
     };

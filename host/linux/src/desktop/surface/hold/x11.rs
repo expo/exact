@@ -1,5 +1,6 @@
 //! A grab on X11. The server gives a program only the place of the pointer, which stops at the edge of
-//! the screen, so the pointer goes back to the middle of the canvas before it comes there.
+//! the screen, so the pointer goes back to the middle of the canvas before it comes there. Near an edge
+//! of the monitor it goes back to a place further in.
 use super::*;
 use std::ffi::{c_uint, c_ulong};
 
@@ -28,6 +29,9 @@ functions!(Api {
 /// How far from the middle the pointer goes before it is sent back, in pixels. A step back costs
 /// the server the part of a pixel that the pointer had gone.
 const FAR: i32 = 64;
+/// How far from each edge of the monitor the pointer is then, so that it can go [`FAR`] each way and
+/// one fast move further.
+const CLEAR: i32 = 4 * FAR;
 /// `XIGrabModeAsync`, `XIGrabSuccess` and `CurrentTime`.
 const ASYNC: c_int = 1;
 const SUCCESS: c_int = 0;
@@ -97,8 +101,18 @@ impl Grab {
             last: Cell::default(),
         };
         grab.home = grab.place();
-        grab.warp(to_middle.map(|way| (f64::from(way) * grab.scale) as i32));
-        // The server keeps the pointer on the screen, also if the middle is not.
+        let mut way = to_middle.map(|way| (f64::from(way) * grab.scale) as i32);
+        if let Some(monitor) = gdk.monitor_at_surface(surface) {
+            let area = monitor.geometry();
+            let sides = [(area.x(), area.width()), (area.y(), area.height())];
+            for (i, side) in sides.into_iter().enumerate() {
+                let [start, length] = [side.0, side.1].map(|s| (f64::from(s) * grab.scale) as i32);
+                let clear = CLEAR.min(length / 2);
+                let middle = grab.home[i] + way[i];
+                way[i] = middle.clamp(start + clear, start + length - clear) - grab.home[i];
+            }
+        }
+        grab.warp(way);
         grab.middle = grab.place();
         grab.last.set(grab.middle);
         Some(grab)

@@ -334,7 +334,11 @@ fn a_held_pointer_turns_a_game_that_looks_around() {
     };
     let mut window = Window::new(canvas(game, spec));
     window.rest();
-    let eye = |x, y, shots, menu| format!(r#"{{"x":{x},"y":{y},"shots":{shots},"menu":{menu}}}"#);
+    let eye = |x, y, shots, menu| {
+        format!(
+            r#"{{"x":{x},"y":{y},"shots":{shots},"hides":0,"escapes":0,"menu":{menu},"paused":false}}"#
+        )
+    };
     assert_eq!(window.record(), eye(0.0, 0.0, 0, false));
     let mut asked = window.canvas.take_look().unwrap();
     assert_ne!(asked, "0");
@@ -373,15 +377,18 @@ fn a_held_pointer_turns_a_game_that_looks_around() {
     window.canvas.hold(window.at, false);
     assert_eq!(turn(&mut window, [40.0, 8.0]), None);
 
-    // The menu needs the pointer itself, and the game asks again after it.
-    for menu in [true, false] {
-        window.canvas.hold(window.at, true);
+    let press = |window: &mut Window, code| {
         for down in [true, false] {
-            let key = Input::Key(Key::new("KeyM", down));
+            let key = Input::Key(Key::new(code, down));
             window.canvas.input(window.at, key).unwrap();
             window.frame();
         }
         window.rest();
+    };
+    // The menu needs the pointer itself, and the game asks again after it.
+    for menu in [true, false] {
+        window.canvas.hold(window.at, true);
+        press(&mut window, "KeyM");
         assert_eq!(window.record(), eye(1400.5, -8.0, 2, menu));
         asked = window.canvas.take_look().unwrap();
         assert_eq!(asked == "0", menu);
@@ -389,6 +396,10 @@ fn a_held_pointer_turns_a_game_that_looks_around() {
             assert_eq!(turn(&mut window, [40.0, 8.0]), None);
         }
     }
+
+    window.canvas.hold(window.at, true);
+    press(&mut window, "KeyP");
+    assert_eq!(window.canvas.take_look().as_deref(), Some("0"));
 }
 
 /// A window whose games keep their saves in `folder`.

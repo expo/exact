@@ -39,6 +39,7 @@ pub(super) struct Held {
     pinched: f64,
 }
 
+#[cfg(feature = "surface-games")]
 impl Held {
     /// Where the pointer was last, in the points of the canvas.
     pub(super) fn at(&self) -> [f32; 2] {
@@ -290,6 +291,7 @@ impl Live {
         });
     }
 
+    #[cfg(feature = "surface-games")]
     /// Passes on a button while the pointer is held, which has no place of its own then.
     pub(super) fn press_held(&self, phase: u8, button: u32) {
         let at = self.held.borrow().at;
@@ -363,6 +365,7 @@ impl Live {
     }
 
     pub(super) fn let_go(&self) {
+        #[cfg(feature = "surface-games")]
         self.let_pointer_go();
         self.cancel();
         self.release_keys();
@@ -417,6 +420,7 @@ impl Live {
                     self.held.borrow_mut().hovers = true;
                     self.leave();
                 } else if down == gdk::BUTTON_PRIMARY && !pen {
+                    #[cfg(feature = "surface-games")]
                     self.take_pointer();
                 }
             }
@@ -557,6 +561,10 @@ impl Live {
         event: Option<&gdk::Event>,
     ) -> glib::Propagation {
         use gdk::ModifierType as M;
+        #[cfg(feature = "surface-games")]
+        if self.released_by(keycode) {
+            return glib::Propagation::Stop;
+        }
         let typing = self.typing();
         let heard = match (&typing, event) {
             (Some(typing), Some(event)) => typing.hear(event),
@@ -608,6 +616,8 @@ impl Live {
     }
 
     fn release_key(&self, keycode: u32, state: gdk::ModifierType, event: Option<&gdk::Event>) {
+        #[cfg(feature = "surface-games")]
+        self.ends_release(keycode);
         if let (Some(typing), Some(event)) = (self.typing(), event) {
             typing.context.filter_keypress(event);
         }
@@ -722,6 +732,7 @@ pub(super) fn listen(view: &View, live: &Rc<Live>) {
     let focus = gtk4::EventControllerFocus::new();
     let to = live.clone();
     focus.connect_leave(move |_| {
+        #[cfg(feature = "surface-games")]
         to.let_pointer_go();
         to.release_keys();
     });

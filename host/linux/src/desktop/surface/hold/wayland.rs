@@ -145,7 +145,7 @@ static REGISTRY: HearsRegistry = HearsRegistry {
     global_remove: gone,
 };
 extern "C" fn offered(data: *mut c_void, _: Proxy, number: u32, name: *const c_char, _: u32) {
-    // SAFETY: `Lock::new` lends both during the round trip.
+    // SAFETY: `find` lends both during the round trip.
     let (to, name) = unsafe { (&mut *data.cast::<Offered>(), CStr::from_ptr(name)) };
     let is = |interface: &Interface| {
         // SAFETY: The names are constants.
@@ -210,6 +210,79 @@ extern "C" fn relative_motion(
     }
 }
 
+impl Api {
+    /// Sends a request, and answers the object that it makes.
+    ///
+    /// # Safety
+    /// The object is open, and the arguments and `makes` are those of the request.
+    unsafe fn ask(
+        &self,
+        to: Proxy,
+        request: u32,
+        makes: *const Interface,
+        arguments: &mut [Argument],
+    ) -> Proxy {
+        // SAFETY: Passed on from the caller.
+        unsafe {
+            (self.wl_proxy_marshal_array_flags)(to, request, makes, 1, 0, arguments.as_mut_ptr())
+        }
+    }
+}
+
+/// The managers of the constraints and of the motions, if the compositor has both.
+type Managers = Option<[Proxy; 2]>;
+/// Where the display keeps them until it closes. A compositor keeps each registry that it was asked
+/// for as long, so this asks for one.
+const MANAGERS: &str = "exact-pointer-managers";
+
+/// # Safety
+/// `display` is the connection of `gdk`, which this thread reads.
+unsafe fn managers(api: &Api, gdk: &gdk::Display, display: Proxy) -> Managers {
+    // SAFETY: Only this function uses the name, and always with this type.
+    if let Some(known) = unsafe { gdk.data::<Managers>(MANAGERS) } {
+        // SAFETY: The display keeps the value.
+        return unsafe { *known.as_ref() };
+    }
+    // SAFETY: Passed on from the caller.
+    let found = unsafe { find(api, display) };
+    // SAFETY: As above.
+    unsafe { gdk.set_data::<Managers>(MANAGERS, found) };
+    found
+}
+
+/// # Safety
+/// As for [`managers`].
+unsafe fn find(api: &Api, display: Proxy) -> Managers {
+    let registry_interface = symbol(c"wl_registry_interface")?.cast::<Interface>();
+    let mut offers = Offered::default();
+    // SAFETY: Each request has the arguments of its signature, and the registry and its queue end
+    // before `offers` does.
+    unsafe {
+        // A queue of its own keeps the events of GTK out of this round trip.
+        let queue = (api.wl_display_create_queue)(display);
+        let asker = (api.wl_proxy_create_wrapper)(display);
+        (api.wl_proxy_set_queue)(asker, queue);
+        let registry = api.ask(asker, GET_REGISTRY, registry_interface, &mut [NONE]);
+        (api.wl_proxy_wrapper_destroy)(asker);
+        let hears = (&raw const REGISTRY).cast();
+        (api.wl_proxy_add_listener)(registry, hears, (&raw mut offers).cast());
+        (api.wl_display_roundtrip_queue)(display, queue);
+        let bind = |global, interface: &'static Interface| {
+            let name = pointer(interface.name.cast());
+            let mut arguments = [number(global), name, number(1), NONE];
+            let manager = api.ask(registry, BIND, interface, &mut arguments);
+            // What it makes is heard in GTK's own queue.
+            (api.wl_proxy_set_queue)(manager, std::ptr::null_mut());
+            manager
+        };
+        let managers = offers.constraints.zip(offers.motions);
+        let managers = managers.map(|(c, m)| [bind(c, &CONSTRAINTS), bind(m, &MOTIONS)]);
+        (api.wl_proxy_destroy)(registry);
+        (api.wl_event_queue_destroy)(queue);
+        managers
+    }
+}
+
 pub(super) struct Lock {
     api: Api,
     /// Keeps the connection open.
@@ -229,10 +302,8 @@ impl Lock {
         live: Weak<Live>,
     ) -> Option<Self> {
         let api = Api::find()?;
-        let registry_interface = symbol(c"wl_registry_interface")?.cast::<Interface>();
         // SAFETY: The caller found a Wayland display, so these are of its kinds. GTK reads the
-        // connection on this thread alone. Each request has the arguments of its signature, and the
-        // registry and its queue end before `offers` does.
+        // connection on this thread alone. Each request has the arguments of its signature.
         unsafe {
             let display = (api.gdk_wayland_display_get_wl_display)(gdk.as_ptr().cast());
             let surface = (api.gdk_wayland_surface_get_wl_surface)(surface.as_ptr().cast());
@@ -240,34 +311,7 @@ impl Lock {
             if display.is_null() || surface.is_null() || device.is_null() {
                 return None;
             }
-            let ask = |to, request, makes: *const Interface, arguments: &mut [Argument]| {
-                let arguments = arguments.as_mut_ptr();
-                (api.wl_proxy_marshal_array_flags)(to, request, makes, 1, 0, arguments)
-            };
-            // A queue of its own keeps the events of GTK out of this round trip.
-            let queue = (api.wl_display_create_queue)(display);
-            let asker = (api.wl_proxy_create_wrapper)(display);
-            (api.wl_proxy_set_queue)(asker, queue);
-            let registry = ask(asker, GET_REGISTRY, registry_interface, &mut [NONE]);
-            (api.wl_proxy_wrapper_destroy)(asker);
-            let mut offers = Offered::default();
-            let hears = (&raw const REGISTRY).cast();
-            (api.wl_proxy_add_listener)(registry, hears, (&raw mut offers).cast());
-            (api.wl_display_roundtrip_queue)(display, queue);
-            let bind = |global, interface: &'static Interface| {
-                let name = pointer(interface.name.cast());
-                let mut arguments = [number(global), name, number(1), NONE];
-                let manager = ask(registry, BIND, interface, &mut arguments);
-                // What it makes is heard in GTK's own queue.
-                (api.wl_proxy_set_queue)(manager, std::ptr::null_mut());
-                manager
-            };
-            let managers = offers.constraints.zip(offers.motions);
-            let managers = managers.map(|(c, m)| [bind(c, &CONSTRAINTS), bind(m, &MOTIONS)]);
-            (api.wl_proxy_destroy)(registry);
-            (api.wl_event_queue_destroy)(queue);
-            let [constraints, motions] = managers?;
-
+            let [constraints, motions] = managers(&api, gdk, display)?;
             let (surface, device) = (surface.cast_const(), device.cast_const());
             let mut arguments = [
                 NONE,
@@ -276,8 +320,8 @@ impl Lock {
                 NONE,
                 number(ONESHOT),
             ];
-            let lock = ask(constraints, MAKE, &LOCKED, &mut arguments);
-            let motion = ask(motions, MAKE, &MOTION, &mut [NONE, pointer(device)]);
+            let lock = api.ask(constraints, MAKE, &LOCKED, &mut arguments);
+            let motion = api.ask(motions, MAKE, &MOTION, &mut [NONE, pointer(device)]);
             let made = Self {
                 api,
                 _gdk: gdk.clone(),
@@ -288,8 +332,6 @@ impl Lock {
             let data = made.live.cast();
             (api.wl_proxy_add_listener)(lock, (&raw const LOCK).cast(), data);
             (api.wl_proxy_add_listener)(motion, (&raw const WAY).cast(), data);
-            made.end(constraints);
-            made.end(motions);
             Some(made)
         }
     }

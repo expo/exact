@@ -191,6 +191,8 @@ cargo install --locked --profile linux --path host/linux --features query-clock,
 Add `context-menus` to the features if the app has `contextmenu` or `contextPopover`. If its window needs commands,
 such as pointer events or a status item, install [`exact-linux-query-commands`](../../../../docs/site/pages/rust-data.md#live-queries) with `surfaces` too.
 
+For [a game of your own](../../../../game/GUIDE.md#in-an-app-on-linux), put `surface-games` in place of `surfaces` in these commands.
+
 An app with [its own modules](../../../../modules/AUTHORING.md) needs no other presenter, because its build
 links one.
 

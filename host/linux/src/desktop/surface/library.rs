@@ -135,7 +135,7 @@ pub(super) enum Told {
     #[cfg(feature = "surface-models")]
     Model = 6,
     /// Whether a game looks around with the pointer.
-    #[cfg(feature = "surfaces")]
+    #[cfg(feature = "surface-games")]
     Looks = 7,
 }
 
@@ -263,7 +263,7 @@ impl Session {
     pub fn show(&mut self, at: u64, shown: bool) {
         unsafe { (self.library.state)(self.handle, at, 2 + u8::from(shown)) }
     }
-    #[cfg(feature = "surfaces")]
+    #[cfg(feature = "surface-games")]
     pub fn hold(&mut self, at: u64, held: bool) {
         unsafe { (self.library.state)(self.handle, at, 4 + u8::from(held)) }
     }

@@ -57,8 +57,18 @@ enum Server {
     Wayland(#[expect(dead_code)] wayland::Lock),
 }
 
-/// The pointer of one canvas. Dropping it lets go.
-pub(super) struct Hold {
+/// What a canvas asks of the pointer.
+#[derive(Default)]
+pub(super) struct Pointer {
+    /// Whether the game looks around with the pointer, which a click then takes.
+    looks: Cell<bool>,
+    hold: RefCell<Option<Hold>>,
+    /// The code of the Escape key that gave the pointer back, until it goes up.
+    escape: Cell<Option<u32>>,
+}
+
+/// The held pointer of one canvas. Dropping it lets go.
+struct Hold {
     server: Server,
     view: super::View,
     root: gtk4::Widget,
@@ -117,12 +127,14 @@ impl Live {
     /// Hears whether its game looks around with the pointer. Each change lets go of it.
     pub(super) fn looks(&self, looks: bool) {
         self.let_pointer_go();
-        self.looks.set(looks);
+        self.pointer.looks.set(looks);
     }
 
-    /// Takes the pointer after a click, if the game looks around with it.
+    /// Takes the pointer after a click, if the game looks around with it. Escape and the loss of the
+    /// keyboard release it, so the canvas has to have the keyboard.
     pub(super) fn take_pointer(self: &Rc<Self>) {
-        if !self.looks.get() || self.hold.borrow().is_some() {
+        let hears_keys = || self.view.upgrade().is_some_and(|view| view.has_focus());
+        if !self.pointer.looks.get() || self.pointer.hold.borrow().is_some() || !hears_keys() {
             return;
         }
         let Some(hold) = Hold::begin(self) else {
@@ -133,22 +145,31 @@ impl Live {
             return;
         };
         let given = matches!(hold.server, Server::X(_));
-        self.hold.replace(Some(hold));
+        self.pointer.hold.replace(Some(hold));
         if given {
             self.holds_pointer();
         }
     }
 
     fn holds(&self) -> bool {
-        self.hold
-            .borrow()
-            .as_ref()
-            .is_some_and(|hold| hold.held.get())
+        let hold = self.pointer.hold.borrow();
+        hold.as_ref().is_some_and(|hold| hold.held.get())
+    }
+
+    /// Whether the key gave the pointer back and is still down. The game does not get its repeats.
+    pub(super) fn released_by(&self, keycode: u32) -> bool {
+        self.pointer.escape.get() == Some(keycode)
+    }
+
+    pub(super) fn ends_release(&self, keycode: u32) {
+        if self.released_by(keycode) {
+            self.pointer.escape.set(None);
+        }
     }
 
     /// The display has given the pointer.
     fn holds_pointer(&self) {
-        if let Some(hold) = &*self.hold.borrow() {
+        if let Some(hold) = &*self.pointer.hold.borrow() {
             hold.held.set(true);
             hold.view.set_cursor_from_name(Some("none"));
             self.inbox.push(super::Input::Hold(true));
@@ -158,7 +179,7 @@ impl Live {
     /// Gives the pointer back to the person.
     pub(super) fn let_pointer_go(&self) {
         // Dropping it can call back into this canvas.
-        let hold = self.hold.take();
+        let hold = self.pointer.hold.take();
         if let Some(hold) = hold.filter(|hold| hold.held.get()) {
             for button in hold.buttons.take() {
                 self.press_held(input::CANCEL, button);
@@ -182,7 +203,7 @@ impl Live {
         use gdk::EventType::{ButtonPress, ButtonRelease, GrabBroken, KeyPress, MotionNotify};
         use glib::Propagation::{Proceed, Stop};
         let kind = event.event_type();
-        if self.hold.borrow().is_none() {
+        if self.pointer.hold.borrow().is_none() {
             return Proceed;
         }
         let given = self.holds();
@@ -190,6 +211,9 @@ impl Live {
         let escapes = kind == KeyPress && key.is_some_and(|key| key.keyval() == gdk::Key::Escape);
         // A compositor that has yet to answer does not keep the person from the window.
         if escapes || kind == GrabBroken || kind == ButtonPress && !given {
+            if escapes && given {
+                self.pointer.escape.set(key.map(|key| key.keycode()));
+            }
             self.let_pointer_go();
             return if escapes && given { Stop } else { Proceed };
         }
@@ -199,19 +223,19 @@ impl Live {
         let button = event.downcast_ref::<gdk::ButtonEvent>().map(|e| e.button());
         match (kind, button) {
             (MotionNotify, _) => {
-                let hold = self.hold.borrow();
+                let hold = self.pointer.hold.borrow();
                 if let Some(Server::X(grab)) = hold.as_ref().map(|hold| &hold.server) {
                     self.turns(grab.turned());
                 }
             }
             (ButtonPress, Some(button)) => {
-                if let Some(hold) = &*self.hold.borrow() {
+                if let Some(hold) = &*self.pointer.hold.borrow() {
                     hold.buttons.borrow_mut().push(button);
                 }
                 self.press_held(input::DOWN, button);
             }
             (ButtonRelease, Some(button)) => {
-                let down = self.hold.borrow().as_ref().is_some_and(|hold| {
+                let down = self.pointer.hold.borrow().as_ref().is_some_and(|hold| {
                     let mut buttons = hold.buttons.borrow_mut();
                     let place = buttons.iter().position(|down| *down == button);
                     place.map(|place| buttons.remove(place)).is_some()

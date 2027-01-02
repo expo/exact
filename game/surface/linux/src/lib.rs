@@ -304,30 +304,27 @@ impl Canvas {
     }
 
     /// Whether a game looks around with the pointer, if that changed (`games::Playing::take_look`).
-    #[cfg(target_os = "linux")]
+    #[cfg(all(feature = "games", target_os = "linux"))]
     pub fn take_look(&mut self) -> Option<String> {
         match &mut self.drawer {
-            #[cfg(feature = "games")]
             Drawer::Game(game) => game.take_look(),
             Drawer::Surface(_) => None,
         }
     }
 
     /// Tells a game that the window holds the pointer for it, or no longer does.
-    #[cfg(target_os = "linux")]
-    pub fn hold(&mut self, _at: u64, _held: bool) {
-        #[cfg(feature = "games")]
+    #[cfg(all(feature = "games", target_os = "linux"))]
+    pub fn hold(&mut self, at: u64, held: bool) {
         if let Drawer::Game(game) = &mut self.drawer {
-            game.hold(HostTime(_at), _held);
+            game.hold(HostTime(at), held);
         }
     }
 
     /// Turns a game by the way that the held pointer went, in points to the right and down.
-    #[cfg(target_os = "linux")]
-    pub fn turn(&mut self, _at: u64, _way: [f32; 2]) {
-        #[cfg(feature = "games")]
+    #[cfg(all(feature = "games", target_os = "linux"))]
+    pub fn turn(&mut self, at: u64, way: [f32; 2]) {
         if let Drawer::Game(game) = &mut self.drawer {
-            game.turn(HostTime(_at), _way);
+            game.turn(HostTime(at), way);
         }
     }
 

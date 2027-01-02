@@ -104,7 +104,7 @@ pub trait Output {
     /// The left edge, the top and the height of the text cursor in points.
     fn caret(&self, place: [f32; 3]);
     /// Whether the game looks around with the pointer from now on. Each call lets go of it.
-    #[cfg(feature = "surfaces")]
+    #[cfg(feature = "surface-games")]
     fn looks(&self, looks: bool);
 }
 /// The most messages that wait in either direction, and the bytes of those from the app.
@@ -115,7 +115,7 @@ const INPUTS: usize = 1024;
 
 pub const HOVER: u8 = 4;
 /// The kind of a [`Point`] that says how far a held pointer went.
-#[cfg(feature = "surfaces")]
+#[cfg(feature = "surface-games")]
 pub const WAY: u8 = 3;
 
 #[derive(Debug)]
@@ -134,7 +134,7 @@ pub enum Input {
     Model(Model),
     Focus(bool),
     /// The window holds the pointer for a game, or let go of it.
-    #[cfg(feature = "surfaces")]
+    #[cfg(feature = "surface-games")]
     Hold(bool),
     Show(bool),
 }
@@ -314,7 +314,7 @@ impl Inbox {
                 state.messages = (count, bytes);
             }
             // The ways of a held pointer add up, so that a busy game turns as far.
-            #[cfg(feature = "surfaces")]
+            #[cfg(feature = "surface-games")]
             if let (Input::Point(way), Some((_, Input::Point(last)))) =
                 (&input, state.inputs.back_mut())
             {
@@ -482,7 +482,7 @@ fn draw(
                 #[cfg(feature = "surface-models")]
                 Input::Model(model) => models.pass(&mut session, model),
                 Input::Focus(focused) => session.focus(at, focused),
-                #[cfg(feature = "surfaces")]
+                #[cfg(feature = "surface-games")]
                 Input::Hold(held) => session.hold(at, held),
                 Input::Show(shown) => session.show(at, shown),
             }
@@ -518,7 +518,7 @@ fn draw(
             out.report(session.report(file));
         }
         ended?;
-        #[cfg(feature = "surfaces")]
+        #[cfg(feature = "surface-games")]
         if let Some(looks) = session.take(Told::Looks) {
             out.looks(looks != "0");
         }
@@ -643,7 +643,7 @@ fn the_window_hears_where_the_text_cursor_is() {
         fn caret(&self, place: [f32; 3]) {
             self.0.set(place);
         }
-        #[cfg(feature = "surfaces")]
+        #[cfg(feature = "surface-games")]
         fn looks(&self, _: bool) {}
     }
     let window = Window(Default::default());
@@ -655,7 +655,7 @@ fn the_window_hears_where_the_text_cursor_is() {
     assert_eq!(window.0.get(), [40., 30.5, 20.]);
 }
 
-#[cfg(all(test, feature = "surfaces"))]
+#[cfg(all(test, feature = "surface-games"))]
 #[test]
 fn a_busy_game_hears_the_whole_way_of_a_held_pointer() {
     let inbox = Inbox::default();

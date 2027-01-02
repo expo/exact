@@ -2,7 +2,7 @@
 
     pointer_test.py exact
 
-`exact` is the CLI beside a presenter that has the `surfaces` feature. The game is the one of the tests in
+`exact` is the CLI beside a presenter that has the `surface-games` feature. The game is the one of the tests in
 `game/surface/linux`. On the X server of DISPLAY, which needs no window manager, `xdotool` moves the mouse. Then
 Weston 13 runs without a screen and with the module `weston_input.c`, which this test compiles.
 """
@@ -17,9 +17,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 CONTRACT = """
+type Seen = { hides: number }
+
 component App:
+  resource seen = exactSurface("look") as shape Seen
+  state shown = 0
+  action show:
+    shown = seen.hides
   view:
-    canvas surface=look() width="100%" height=300 aria-label="Look"
+    column:
+      details open=(seen.hides <= shown) toggle=show:
+        summary "Show" height=20
+        canvas surface=look() width="100%" height=300 aria-label="Look"
 """
 APP = {"app": {"id": "org.exact3.look", "name": "Look"}, "host": {"linux": {}}, "worlds": {"look": "look-game"}}
 ENGINE = ["2d", "core", "hosted", "input", "render-core", "session"]
@@ -70,9 +79,11 @@ fn main() -> Result<(), String> {
 """
 WIDTH = 480
 CLICK = [100, 120]
+# The summary above the canvas, which shows it again.
+SHOW = [100, 10]
 LEFT = 0x110
 # The code of each key in `linux/input-event-codes.h`.
-KEYS = {"Escape": 1, "m": 50}
+KEYS = {"Escape": 1, "Tab": 15, "p": 25, "ctrl": 29, "h": 35, "m": 50}
 
 
 def built(cli, folder):
@@ -138,38 +149,53 @@ class X11:
     env = {"GDK_BACKEND": "x11"}
 
     def __init__(self):
-        # The mouse goes as far as the test says.
-        self.run("xset", "m", "1/1", "0")
+        # The mouse goes as far as the test says, and a key that stays down repeats.
+        self.run("xset", "m", "1/1", "0", "r", "on", "r", "rate", 200, 40)
+        self.origin = [0, 0]
 
     def run(self, *args):
         return subprocess.run([str(arg) for arg in args], check=True, text=True,
                               stdout=subprocess.PIPE).stdout
 
     def front(self, look):
-        """Gives the newest window of the app the keyboard, and answers a place on its canvas."""
+        """Gives the newest window of the app the keyboard."""
         window = self.run("xdotool", "search", "--sync", "--onlyvisible", "--pid", look.app.pid).split()[-1]
         self.run("xdotool", "windowsize", "--sync", window, WIDTH, 360)
         until("focus", lambda: self.run("xdotool", "windowfocus", window, "getwindowfocus", "-f").strip() == window)
+        return window
+
+    def to_corner(self, look):
+        """Leaves the middle of the canvas 40 pixels from two edges of the screen."""
+        sides = [int(side) for side in self.run("xdotool", "getdisplaygeometry").split()]
+        self.origin = [sides[0] - WIDTH // 2 - 40, sides[1] - 170 - 40]
+        window = self.front(look)
+        self.run("xdotool", "windowmove", "--sync", window, *self.origin)
 
     def put(self, x, y):
-        self.run("xdotool", "mousemove", x, y)
+        self.run("xdotool", "mousemove", self.origin[0] + x, self.origin[1] + y)
 
     def place(self):
+        """Where the pointer is in the window."""
         words = self.run("xdotool", "getmouselocation").split()
-        return [int(word.split(":")[1]) for word in words[:2]]
+        return [int(word.split(":")[1]) - start for word, start in zip(words, self.origin)]
 
     def move(self, x, y):
         self.run("xdotool", "mousemove_relative", "--", x, y)
 
     def wait_held(self, _look):
-        """The window puts a held pointer in the middle of the canvas."""
+        """The window moves a held pointer to the middle of the canvas, or further from an edge of the screen."""
         until("held pointer", lambda: self.place() != CLICK)
+
+    def wait_free(self, _look, what):
+        until(what, lambda: self.place() == CLICK)
 
     def button(self, down):
         self.run("xdotool", "mousedown" if down else "mouseup", 1)
 
-    def key(self, name):
-        self.run("xdotool", "key", name)
+    def key(self, *names, seconds=0):
+        for down, keys in (("keydown", names), ("keyup", names[::-1])):
+            self.run("xdotool", down, *keys)
+            time.sleep(seconds if down == "keydown" else 0)
 
 
 class Wayland:
@@ -227,11 +253,24 @@ class Wayland:
         while last != (last := look.seen()):
             time.sleep(0.2)
 
+    def wait_free(self, look, what):
+        """The moves turn the game no longer."""
+
+        def still():
+            before = look.seen()
+            self.move(1, 0)
+            time.sleep(0.2)
+            return look.seen() == before
+
+        until(what, still)
+
     def button(self, down):
         self.pipe.write(f"button {LEFT} {int(down)}\n")
 
-    def key(self, name):
-        self.pipe.write(f"key {KEYS[name]} 1\nkey {KEYS[name]} 0\n")
+    def key(self, *names, seconds=0):
+        for down, keys in ((1, names), (0, names[::-1])):
+            self.pipe.write("".join(f"key {KEYS[name]} {down}\n" for name in keys))
+            time.sleep(seconds if down else 0)
 
 
 def turns(server, program, folder):
@@ -278,8 +317,7 @@ def turns(server, program, folder):
         assert look.seen()["x"] == x, look.seen()
 
         def released(why):
-            if isinstance(server, X11):
-                until(f"pointer back after {why}", lambda: server.place() == CLICK)
+            server.wait_free(look, f"pointer back after {why}")
             before = look.seen()
             for _ in range(5):
                 server.move(8, 3)
@@ -314,6 +352,67 @@ def turns(server, program, folder):
         take()
         move(-90, 0, 20)
 
+        # Another control of the page gets the keyboard.
+        server.key("ctrl", "Tab")
+        released("another control")
+        # So it does while the button is down, and the click then takes nothing.
+        server.put(*CLICK)
+        shots += 1
+        server.button(True)
+        look.until(f"shot {shots}", lambda seen: seen["shots"] == shots)
+        server.key("ctrl", "Tab")
+        server.button(False)
+        time.sleep(0.5)
+        released("a click that another control ended")
+
+        # Escape that stays down repeats, and the game gets none of it.
+        take()
+        server.key("Escape", seconds=1.5)
+        released("a long Escape")
+        assert look.seen()["escapes"] == 0, look.seen()
+        server.key("Escape")
+        look.until("Escape without a held pointer", lambda seen: seen["escapes"] == 1)
+
+        take()
+        server.key("h")
+        look.until("canvas to hide", lambda seen: seen["hides"] == 1)
+        released("the canvas hid")
+        server.put(*SHOW)
+        for down in (True, False):
+            server.button(down)
+        # The page lays the canvas out again.
+        time.sleep(1)
+        server.put(*CLICK)
+        released("the canvas came back")
+
+        if isinstance(server, X11):
+            server.to_corner(look)
+        take()
+        move(90, 70, 20)
+        move(-90, -70, 20)
+        server.key("p")
+        look.until("pause", lambda seen: seen["paused"])
+        # The pause begins with the next tick, which a game at rest takes at an input.
+        server.key("p")
+        released("a pause")
+
+
+def asks_once(server, program, folder):
+    """Each new lock uses the managers that the first one found."""
+    env = dict(server.env, WAYLAND_DEBUG="client")
+    with Look(program, folder, env) as look:
+        look.until("first picture", lambda seen: True)
+        asked = []
+        for _ in range(3):
+            server.put(*CLICK)
+            for down in (True, False):
+                server.button(down)
+            server.wait_held(look)
+            server.key("Escape")
+            asked.append(look.log.read_text().count(".get_registry("))
+            time.sleep(0.3)
+        assert asked[0] > 0 and len(set(asked)) == 1, f"registries after each lock: {asked}"
+
 
 def main(cli):
     with tempfile.TemporaryDirectory() as app, tempfile.TemporaryDirectory() as folder:
@@ -323,6 +422,7 @@ def main(cli):
         wayland = Wayland(folder)
         try:
             turns(wayland, program, folder)
+            asks_once(wayland, program, folder)
         except BaseException:
             print((folder / "weston.log").read_text()[-3000:], file=sys.stderr)
             raise
