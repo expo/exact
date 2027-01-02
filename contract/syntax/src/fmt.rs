@@ -871,7 +871,7 @@ impl<'a> Layout<'a> {
                     if let Some(i) = self.position(*span).filter(|&i| {
                         let authored = text(&self.tokens[i], self.lines);
                         authored == tag
-                            || (tag == "text"
+                            || (matches!(tag.as_str(), "text" | "column")
                                 && matches!(authored, "h1" | "h2" | "h3" | "h4" | "h5" | "h6"))
                     }) {
                         let next_is_paren_args = self
