@@ -389,6 +389,9 @@ impl JobState {
     /// record; the box itself has one.
     #[cfg(debug_assertions)]
     fn settled_all(&self, tree: &dyn LayoutTree, root: NodeKey) -> bool {
+        if tree.style(root).display == Display::None {
+            return true;
+        }
         self.deferred.framed.iter().all(|(&node, &declined)| {
             let in_lines = !tree.has_measured_leaf(node) && children::is_in_lines(tree, node);
             let has_record = node == declined && !node.is_anonymous_text() && !in_lines;
