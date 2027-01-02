@@ -1069,6 +1069,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let state = self.state.as_ref().unwrap();
         let region = state.region.as_ref().unwrap();
+        // The first pass of a reader's scroll: what it mounts is measured in the next. A reveal may
+        // get no second pass, and a jump to the end moves its target in each.
+        let mut scrolled = false;
         let mut measure = || -> Result<(), IndexError> {
             let mut index = geometry.borrow_mut();
             if old.port.is_none() {
@@ -1138,6 +1141,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if !refit && (new_width || new_body || new_height) {
                 next.invalidate(&mut index)?
             }
+            scrolled = step.abs() >= 1.
+                && matches!(target, WindowTarget::Anchor | WindowTarget::NativeClip)
+                && !old.placement.directed
+                && next.jump_buffer.is_none()
+                && old
+                    .contiguous_rows()
+                    .is_some_and(|(first, last)| index.range_measured(first..last + 1));
             for m in old.mounted.iter().filter(|_| !new_width && !refit) {
                 if let Child::Row(i) = m.child {
                     let slot = m.slot.expect("placed wrapper");
@@ -1300,7 +1310,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let changed = BTreeSet::new();
                     // A scroll cannot reorder keys. Even after a move, the same
                     // rows and spacers can stay if subscriptions still match.
-                    let (window, bands) = next.window_children()?;
+                    let (window, bands) = next.window_children(scrolled)?;
                     let confirmed = old.port == next.port
                         && next.sections_stand()
                         && !next.measured_reads.reset
