@@ -476,6 +476,60 @@ fn a_line_stays_beside_a_float_that_stands_after_its_first_text() {
     );
 }
 
+/// Removed white space before the float is no content, so the word moves below the float.
+#[test]
+fn a_word_moves_below_a_float_that_only_removed_space_precedes() {
+    for code in ["[ %ab]", "[\t%ab]"] {
+        assert_drawn(
+            code,
+            48,
+            0,
+            [
+                json!([
+                    [[[0, 0, 48, 32]], []],
+                    [[[0, 16, 32, 16]], []],
+                    [[[0, 0, 19, 16]], []],
+                    [[], [[0, 16, 32, 16]]]
+                ]),
+                json!([
+                    [[[0, 0, 48, 32]], []],
+                    [[[16, 16, 32, 16]], []],
+                    [[[0, 0, 19, 16]], []],
+                    [[], [[16, 16, 32, 16]]]
+                ]),
+            ],
+        );
+    }
+}
+
+/// Chromium puts the later float of each below the line. Until ours does, the line moves below
+/// it, and the text must not leave the paragraph.
+#[test]
+fn text_does_not_overflow_beside_a_float_that_leaves_it_no_room() {
+    for (code, width) in [
+        ("[a%b]", 32),
+        ("[a %b]", 16),
+        ("[cd %ab]", 48),
+        ("[%a%b]", 64),
+    ] {
+        for rtl in [false, true] {
+            let reading = observe(&document(code, width, 0, rtl)).unwrap();
+            let boxes = reading["boxes"].as_array().unwrap();
+            let lines = boxes
+                .iter()
+                .filter_map(|b| b["lines"].as_array())
+                .flatten()
+                .map(|r| [0, 2].map(|i| r[i].as_f64().unwrap() / 64.));
+            for [x, used] in lines {
+                assert!(
+                    x >= 0. && x + used <= f64::from(width),
+                    "{code:?}, right to left: {rtl}: {x} + {used}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn an_empty_inline_after_a_last_space_stands_before_the_closing_edge() {
     assert_drawn(

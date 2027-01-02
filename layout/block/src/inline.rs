@@ -41,9 +41,9 @@ enum AfterFloat {
     NextLine,
     /// The line that holds the float is broken again beside it.
     LineAgain,
-    /// As `LineAgain`, and the line stays at this block offset: some of its content
-    /// stands before the float.
-    LineStays(U),
+    /// As `LineAgain`, and the line stays at this block offset if its content before the
+    /// float, which ends at this cell, fits there.
+    LineStays(U, usize),
 }
 pub(crate) struct Paragraph {
     items: Items,
@@ -98,6 +98,8 @@ pub(crate) struct Paragraph {
     initialized: bool,
     /// The line in hand moved below a float.
     moved: bool,
+    /// Only floats with content of the line in hand before them stand beside it.
+    own_floats: bool,
     emit: Option<crate::line_output::LineOutput>,
     balanced: Option<Box<BalancedLines>>,
     /// By text style index: the inline boxes with block-axis padding or
@@ -278,6 +280,7 @@ impl Paragraph {
             start,
             initialized: false,
             moved: false,
+            own_floats: false,
             emit: None,
             box_edges: HashMap::new(),
             shifts: None,
@@ -806,7 +809,7 @@ impl Paragraph {
                     // shares the float's top, but was there first.
                     let job = LineJob::from_line(self.line_start);
                     self.job = match after {
-                        AfterFloat::LineStays(block) => job.stay(block),
+                        AfterFloat::LineStays(block, float) => job.stay(block, float),
                         _ => job,
                     };
                     let ex = f.extras();
@@ -1158,11 +1161,16 @@ impl Paragraph {
                     self.deferred.pop_front();
                     match Child::new(f, ctx, node) {
                         Ok(child) => {
-                            let after = if at > line.source.start {
-                                self.moved = moved;
-                                AfterFloat::LineStays(line.block)
-                            } else {
-                                AfterFloat::LineAgain
+                            // A line beside an earlier float can move below that one.
+                            self.own_floats =
+                                offer >= p.settings.width || self.own_floats && !moved;
+                            let content = p.float_after_content(line.bytes.start, at);
+                            let after = match content.filter(|_| self.own_floats) {
+                                Some(float) => {
+                                    self.moved = moved;
+                                    AfterFloat::LineStays(line.block, float)
+                                }
+                                None => AfterFloat::LineAgain,
                             };
                             self.placing = Some((child, after));
                         }
@@ -1170,6 +1178,7 @@ impl Paragraph {
                     }
                 } else {
                     self.committed += 1;
+                    self.own_floats = false;
                     if f.intrinsic() {
                         let indent = if self.committed == 1 {
                             p.settings.indent

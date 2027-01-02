@@ -970,7 +970,7 @@ pub struct LineJob {
     pub continuation: bool,
     break_cursor: usize,
     filtering_band: bool,
-    stays: bool,
+    stays: Option<usize>,
     /// Regular choices first, then emergency choices, as in `Scan::seen`.
     choices: [Vec<BreakPoint>; 2],
     paint_scratch: paint::PaintScratch,
@@ -1240,7 +1240,7 @@ impl LineJob {
         self.start = end;
         self.block = self.block.add(height);
         self.continuation = true;
-        self.stays = false;
+        self.stays = None;
     }
 
     fn scan_line(
@@ -1296,7 +1296,7 @@ impl LineJob {
                 self.probe_height = h;
                 let available = bands(self.block, self.block.add(h));
                 let end = p.flow.index(first_b.byte());
-                if let Some(b) = available.iter().copied().find(|&(left, right)| {
+                let holds = |(left, right): (LayoutUnit, LayoutUnit), end| {
                     let width = right.to_f64() - left.to_f64();
                     width >= p.settings.width.to_f64()
                         || fits(
@@ -1306,9 +1306,11 @@ impl LineJob {
                                 + indent,
                             width,
                         )
-                }) {
+                };
+                let beside = |gap: &&_| self.stays.is_some_and(|float| holds(**gap, float));
+                if let Some(b) = available.iter().copied().find(|&gap| holds(gap, end)) {
                     segment = b
-                } else if let Some(&first) = available.first().filter(|_| self.stays) {
+                } else if let Some(&first) = available.first().filter(beside) {
                     segment = first
                 } else {
                     // Empty inline positions can stand beside the exclusion
@@ -1348,6 +1350,7 @@ impl LineJob {
                         return Poll::Ready(());
                     }
                     self.block = self.block.add(h);
+                    self.stays = None;
                     self.break_cursor = next;
                     self.filtering_band = true;
                     continue;
