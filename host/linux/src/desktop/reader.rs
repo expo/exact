@@ -1,5 +1,5 @@
 //! The pages of each `iframe`, in web views of WebKitGTK (LLP 1231.000 D20).
-use super::{api, backend::Surface, entry, Action};
+use super::{api, backend::Surface, entry, mpsc::Sender, Action};
 use crate::host::asks::{self, Ask, Told};
 use exact_core_engine::CoreEngine;
 use exact_core_plan::{
@@ -15,7 +15,6 @@ use std::{
     rc::{Rc, Weak},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::Sender,
         Arc, Mutex,
     },
 };

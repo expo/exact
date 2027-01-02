@@ -138,7 +138,7 @@ pub const POPOVERS_REPAIR: &str = "This presenter was built without `showPopover
 /// Ends the protocol of a presenter whose windows share a collection.
 pub const COLLECTION_WINDOWS: &str = "+windows";
 
-pub const COLLECTION_WINDOWS_REPAIR: &str = "This presenter was built without support for multiple windows over a collection. Install it again with the `collection-windows` Cargo feature.";
+pub const COLLECTION_WINDOWS_REPAIR: &str = "This presenter was built without support for multiple windows over a collection or an account. Install it again with the `collection-windows` Cargo feature.";
 
 /// Ends the protocol of a presenter that links the pane of an `aside`.
 pub const SIDEBAR: &str = "+sidebar";
@@ -431,38 +431,26 @@ pub fn links_windows(plan: &Plan) -> bool {
     exact_core_link::plan_links_windows(plan, &["https://"])
 }
 
-/// Whether several windows of the app share its collection. Only the presenter of such an app
-/// links the code for it.
+/// Whether several windows of the app share its collection or its account. Only the presenter of
+/// such an app links the code for it.
 pub fn shares_collection(app: &App, plan: &Plan) -> bool {
-    let provider = app.provider(plan);
-    #[cfg(feature = "providers")]
-    let linked =
-        matches!(&app.payload, Some(Payload::Providers(data)) if data.collection.is_some());
-    #[cfg(not(feature = "providers"))]
-    let linked = false;
-    (linked || provider.collection()) && opens_windows(plan)
+    // The provider of an app that links native packages does not say what records it has.
+    let records = match &app.payload {
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(data)) => data.collection.is_some(),
+        #[cfg(feature = "account")]
+        Some(Payload::Account(_)) => true,
+        _ => false,
+    };
+    (records || app.provider(plan).collection()) && opens_windows(plan)
 }
 
-/// Refuse an app with a collection or an account that opens windows and cannot have several.
-pub(super) fn opens_beside_records(app: &App, plan: &Plan) -> Result<(), String> {
-    #[cfg(feature = "account")]
-    let signs_in = matches!(app.payload, Some(Payload::Account(_)));
-    #[cfg(not(feature = "account"))]
-    let signs_in = {
-        let _ = app;
-        false
-    };
-    let one = match signs_in {
-        true => "an account",
-        false if plan.route_guards.is_empty() => {
-            return match cfg!(feature = "collection-windows") {
-                true => Ok(()),
-                false => Err(COLLECTION_WINDOWS_REPAIR.into()),
-            }
-        }
-        false => "a collection and a route guard",
-    };
-    Err(format!("An app with {one} has one window on Linux, because a sign-out reaches only the window that asks for it. Remove `openWindow` and the `window` and `target` attributes on links to its pages from its Linux entry."))
+/// Refuse an app whose windows share a collection or an account without the code for it.
+pub(super) fn opens_beside_records() -> Result<(), String> {
+    match cfg!(feature = "collection-windows") {
+        true => Ok(()),
+        false => Err(COLLECTION_WINDOWS_REPAIR.into()),
+    }
 }
 
 /// Whether an element answers a secondary click. Only some presenters link the code for it.
