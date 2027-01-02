@@ -86,19 +86,17 @@ pub fn run_script<const MOTION: bool>() -> Result<(), String> {
 }
 
 #[cfg(feature = "app-code")]
-pub fn run_app_code<const HTTP: bool>(commands: bool) -> Result<(), String> {
-    let provider = if cfg!(feature = "script") {
-        #[cfg(feature = "script")]
-        {
-            api::Provider::AccountScript
-        }
-        #[cfg(not(feature = "script"))]
-        unreachable!()
-    } else {
-        api::Provider::account(commands && cfg!(feature = "commands"))
+pub fn run_app_code<const MOTION: bool, const HTTP: bool>(commands: bool) -> Result<(), String> {
+    #[cfg(feature = "script")]
+    let window = api::MotionWindow::AccountScript;
+    #[cfg(not(feature = "script"))]
+    let window = api::MotionWindow::Account;
+    let provider = match cfg!(feature = "script") || MOTION {
+        true => window.presenter(MOTION),
+        false => api::Provider::account(commands && cfg!(feature = "commands")),
     };
     let _ = HTTP;
-    run_with::<false>(
+    run_with::<MOTION>(
         provider,
         commands,
         #[cfg(feature = "providers")]
@@ -207,6 +205,7 @@ fn run_with<const MOTION: bool>(
     let transport = package_api::Transport::for_issuer(&record.auth.issuer)?;
     let pictures = super::pictures::fetches(&app, &plan);
     let namespace = record.namespace(&app.id, system, &path)?;
+    let returns = plan.has_restoration_state().then(|| plan.clone());
     let Some(api::Payload::Account(record)) = app.payload.take() else {
         unreachable!()
     };
@@ -236,6 +235,10 @@ fn run_with<const MOTION: bool>(
     let package_api::Account { auth, envelope, .. } = *record;
     browser::launch(&id, auth.clone(), callback, read, move |browser| {
         let root = data_root()?.join("accounts");
+        let options = match returns {
+            Some(plan) => options.returning(&plan, || Ok(root.join(&namespace))),
+            None => options,
+        };
         let config = DoorConfig {
             second_client: None,
             grants: vec![auth.access_secret.clone()],
