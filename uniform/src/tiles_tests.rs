@@ -308,6 +308,37 @@ fn a_scroll_moves_the_layer_and_draws_only_what_comes_near() {
 
 /// A phone's scale is seldom a whole number, and its screen is seldom a whole number of points.
 #[test]
+fn a_scroll_brings_a_distant_row_into_the_same_port() {
+    let top = 24_000_000;
+    let row = |y| Drawing {
+        rectangle: (8., y, 200., 40.),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let list = clipper(5, (0., 0., 256., 640.), 32_000_000.);
+    let page = lower(
+        &[row(0.), row(top as f32)],
+        &[list],
+        &Pictures::default(),
+        &Vectors::default(),
+        Scheme::Light,
+        1.,
+    )
+    .unwrap();
+    let mut window = Window::new(&page);
+    window.rest(0);
+    window.rest(-top);
+    let port = &window.tiles.ports(|_| false)[0];
+    assert_eq!(port.clip, [0, 0, 256, 640]);
+    let layer = &window.layers[0];
+    assert_eq!(layer.clip, port.clip);
+    assert_eq!(layer.offset, [0, -top]);
+    assert!(layer.tiles.iter().any(|tile| {
+        tile.edges == [0, top, 256, top + TILE] && matches!(tile.shows, Shows::Drawn(_))
+    }));
+}
+
+#[test]
 fn a_scroller_with_edges_between_two_pixels_is_a_layer() {
     let scale = 2.4375;
     let screen = (0., 0., 256. / scale, 640. / scale + 0.1);

@@ -1,6 +1,6 @@
 use super::origin::Origin;
 use super::{Assumptions, Bound, Input, Site, SiteBound, LIST_STEP_LIMIT};
-use exact_plan::{DerivesId, Plan, StrId, TypeKind, TypesId};
+use exact_plan::{DerivesId, Opcode, Plan, StrId, TypeKind, TypesId};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -692,6 +692,9 @@ pub(super) enum Form {
 pub(super) enum Literal {
     Number(f64),
     Text(StrId),
+    Bool(bool),
+    /// A flat slice of possible scalars in the pass, limited to eight per comparison operand.
+    Choices(usize, u8),
     Other,
 }
 
@@ -700,9 +703,105 @@ impl PartialEq for Literal {
         match (*self, *other) {
             (Self::Number(a), Self::Number(b)) => a.to_bits() == b.to_bits(),
             (Self::Text(a), Self::Text(b)) => a == b,
+            (Self::Bool(a), Self::Bool(b)) => a == b,
+            (Self::Choices(a, _), Self::Choices(b, _)) => a == b,
             (Self::Other, Self::Other) => true,
             _ => false,
         }
+    }
+}
+
+impl Literal {
+    fn alternatives<'a>(&'a self, pool: &'a [Literal]) -> &'a [Literal] {
+        match *self {
+            Self::Choices(start, count) => &pool[start..start + usize::from(count)],
+            Self::Other => &[],
+            _ => std::slice::from_ref(self),
+        }
+    }
+
+    pub(super) fn join(self, other: Self, pool: &mut Vec<Literal>, work: &mut Visits) -> Self {
+        if self == other {
+            return self;
+        }
+        let left = self.alternatives(pool);
+        let right = other.alternatives(pool);
+        if left.is_empty() || right.is_empty() {
+            return Self::Other;
+        }
+        let mut union = [Self::Other; 8];
+        let mut n = left.len();
+        work.count(n);
+        union[..n].copy_from_slice(left);
+        for &value in right {
+            work.count(left.len());
+            if !left.contains(&value) {
+                if n == union.len() {
+                    return Self::Other;
+                }
+                union[n] = value;
+                n += 1;
+            }
+        }
+        if n == left.len() {
+            return self;
+        }
+        if n == right.len() {
+            return other;
+        }
+        let start = pool.len();
+        work.count(n);
+        pool.extend_from_slice(&union[..n]);
+        Self::Choices(start, n as u8)
+    }
+
+    pub(super) fn compare(
+        self,
+        op: Opcode,
+        other: Self,
+        pool: &[Literal],
+        plan: &Plan,
+        work: &mut Visits,
+    ) -> Self {
+        let mut result = None;
+        // An interned string can appear at many sites. Bound the bytes read per instruction.
+        let mut remaining = 1024;
+        for &a in self.alternatives(pool) {
+            for &b in other.alternatives(pool) {
+                work.count(1);
+                let order = match (a, b) {
+                    (Self::Number(x), Self::Number(y)) => x.partial_cmp(&y),
+                    (Self::Text(x), Self::Text(y)) if x == y => Some(std::cmp::Ordering::Equal),
+                    (Self::Text(x), Self::Text(y)) => {
+                        let (x, y) = (plan.str(x), plan.str(y));
+                        let bytes = x.len() + y.len();
+                        if bytes > remaining {
+                            return Self::Other;
+                        }
+                        remaining -= bytes;
+                        work.count(bytes);
+                        Some(x.encode_utf16().cmp(y.encode_utf16()))
+                    }
+                    (Self::Bool(x), Self::Bool(y)) if matches!(op, Opcode::Eq | Opcode::Ne) => {
+                        Some(x.cmp(&y))
+                    }
+                    _ => return Self::Other,
+                };
+                let answer = match op {
+                    Opcode::Eq => order.is_some_and(|o| o.is_eq()),
+                    Opcode::Ne => !order.is_some_and(|o| o.is_eq()),
+                    Opcode::Lt => order.is_some_and(|o| o.is_lt()),
+                    Opcode::Le => order.is_some_and(|o| o.is_le()),
+                    Opcode::Gt => order.is_some_and(|o| o.is_gt()),
+                    Opcode::Ge => order.is_some_and(|o| o.is_ge()),
+                    _ => return Self::Other,
+                };
+                if result.replace(answer).is_some_and(|old| old != answer) {
+                    return Self::Other;
+                }
+            }
+        }
+        result.map_or(Self::Other, Self::Bool)
     }
 }
 

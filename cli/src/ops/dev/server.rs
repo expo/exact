@@ -260,6 +260,11 @@ impl DevServer {
         Ok(server)
     }
 
+    /// Limit the threads of this and each later build.
+    pub fn limit_jobs(&mut self, jobs: Option<std::num::NonZeroUsize>) {
+        self.session.jobs = jobs;
+    }
+
     /// Give `site` a second origin if its pages load previews from one.
     fn serve_previews(&mut self, site: &Path) -> Result<Option<PreviewOrigin>, String> {
         if !exact_static_web::needs_dev_origin(site) {

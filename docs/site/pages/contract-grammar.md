@@ -126,10 +126,10 @@ declaration = use | type | enum | fn | data
             | style | keyframes | theme | font | sound | timeline
             | decoration | atom | color-profile
             | app | routes | component | store | members | assert | preview ;
-members     = "members" NAME block( member | provision ) ;
+members     = "members" NAME [ block( member | provision ) ] ;
 ```
 
-To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component.
+To split a component across files, write its [members](#components-and-actions) in a separate file under `members Name:`, where `Name` is the component's name. Load the file with `members "./path.contract"` inside the component. With `by platform` at the end of the line, each platform can have [its own members](contract.md#give-a-platform-its-own-members).
 
 Write tests (`test`) and top-level properties (`always`, `after` and `never`) in a [test file](testing.md) beside the app. A component can also declare properties inside its body.
 
@@ -145,7 +145,7 @@ use-name = NAME [ "as" NAME ] ;
 
 `use * as shop from "./shop.contract"` lets this file call the other file's functions, record constructors and package operations as `shop.total(cart)`. Only the names that the file calls are imported. To use a component, a style or a type name, import it by name. The alias must differ from every other name in the file, including its states and parameters and the members of its component in other files (`contract-use-shadows`, `contract-use-duplicate`).
 
-With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. `parts.contract` must exist, and its path must start with `./` or `../`. Both files declare each name in the line, with the same props, callbacks, slots, parameters, results, fields and values (`contract-use-interface`). See [Use another file on one platform](contract.md#use-another-file-on-one-platform) and [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
+With `by platform` at the end of the line, a build for iOS reads `parts.ios.contract` when it exists beside `parts.contract`. The [order of the files](contract.md#use-another-file-on-one-platform) also has one for iOS and macOS, `parts.apple.contract`, and one for every platform except the web, `parts.native.contract`. `parts.contract` must exist, and its path must start with `./` or `../`. Both files declare each name in the line, with the same props, callbacks, slots, parameters, results, fields and values (`contract-use-interface`). See [Use another file on one platform](contract.md#use-another-file-on-one-platform) and [Give a platform its own styles](styles.md#give-a-platform-its-own-styles).
 
 ### type and enum
 
@@ -300,7 +300,9 @@ A collection is a set of records of one type, each found by its key. With `origi
 - `partition account keep-sealed` keeps each signed-in account's records apart. Only an `origin` collection takes it.
 - `title from "/meta/title"` reads a field from another place in the reply. Only a collection with `from` takes it.
 
-An `origin` collection has one string key. A served collection can use a two-field key. An app declares at most one collection, and not every host accepts one. See [Keep records in a collection](data.md#keep-records-in-a-collection).
+An `origin` collection has one string key. A web app can declare several local collections. Native apps can declare at most one. See [which hosts accept each kind](contract.md#collections).
+
+The web, iOS, macOS, Android, Linux and Windows all refuse a collection declared with `from`. To list rows from a source, read it with a `resource`.
 
 ### style
 
@@ -693,7 +695,7 @@ A `component` holds state, actions and a view. [Components and actions](#compone
 
 ```text
 store      = "store" NAME [ "(" param [ "=" expr ] { "," param [ "=" expr ] } [ "," ] ")" ] block( store-part ) ;
-store-part = state | derive | query | resource | mutation | action | task | inject | store-use | "members" STRING NL ;
+store-part = state | derive | query | resource | mutation | action | task | inject | store-use | "members" STRING [ "by" "platform" ] NL ;
 store-use  = "store" NAME "=" NAME "(" [ expr { "," expr } [ "," ] ] ")" NL ;
 ```
 
@@ -779,7 +781,7 @@ section    = "props" block( param [ "=" expr ] NL )
            | "parts" block( NAME ":" NAME { NAME } NL )
            | "params" block( NAME ":" NAME "=" STRING { NAME "=" ( STRING | NUMBER ) } NL )
            | tool | store-use
-           | "members" STRING NL
+           | "members" STRING [ "by" "platform" ] NL
            | "requires" expr NL
            | ( "always" | "after" | "never" ) ...
            | "view" block( node ) ;
@@ -2213,7 +2215,7 @@ On Windows, a text `input` and a `textarea` send the four events. The other elem
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All six |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All six |
 
-Android sends them from a focused text field, or a `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). It also sends them from a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and from a focused tab in a tab list, to an action on that control or around it. Linux sends all three [between the focused element and the page or the open dialog](interactions.md#keyboard). In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, and nothing sends the other two. `exact check linux` refuses all three in an app with `worlds`. On Windows, a text field without a `keycapture` on it or around it [keeps the keys that it uses](interactions.md#keyboard).
+Android sends them from a focused text field, or a `canvas` or `view` with `tabindex`, and [needs an action on that element or a `keycapture` around the field](interactions.md#keyboard). It also sends them from a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids) to an action on that control or around it. A focused tab in a tab list, option in a listbox or item in a tree does the same if it is pressable. [Keyboard](interactions.md#keyboard) lists the exceptions. Linux sends all three [between the focused element and the page or the open dialog](interactions.md#keyboard). In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, and nothing sends the other two. `exact check linux` refuses all three in an app with `worlds`. On Windows, a text field without a `keycapture` on it or around it [keeps the keys that it uses](interactions.md#keyboard).
 
 `keydown` goes from the focused element out to the root. `keycapture` goes the other way, before it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus, as in `column tabindex=0 keydown=key`. A `button` can have `0` or `-1`. `exact check linux` refuses any other `tabindex` value.
 
@@ -3043,7 +3045,7 @@ For the element's size, take a `HoverEvent` instead. The width and height of a
 
 `exact check` refuses a field on a host that does not send it, and names what works there.
 
-Not every element sends keys. On Android, a keyboard sends keys to a focused text field, `canvas` or `view`. It also sends them to a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and to a focused tab in a tab list. Such a control needs an action on it or around it. A `canvas` or `view` needs `tabindex` and its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture`, or a `keycapture` around it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus. [Keyboard](interactions.md#keyboard) describes each host.
+Not every element sends keys. On Android, a keyboard sends keys to a focused text field, `canvas` or `view`. It also sends them, with [some exceptions](interactions.md#keyboard), to a focused button, link, checkbox or switch in a [toolbar or a grid cell](controls.md#toolbars-and-grids), and to a focused tab in a tab list, option in a listbox or item in a tree. These controls must be pressable and need a key action on or around them. A `canvas` or `view` needs `tabindex` and its own `keydown` or `keyup`, and a field needs its own `keydown`, `keyup` or `keycapture`, or a `keycapture` around it. On Linux, a literal `tabindex=0` lets a `view` without `press` take the focus. [Keyboard](interactions.md#keyboard) describes each host.
 
 On the web, Escape closes this popup unless an action inside it used the key:
 
@@ -3251,8 +3253,8 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `copyText(text)` | Copies text. It needs the `clipboard.write` grant. The action gets no result. On the web the browser can refuse, for example on a page served over plain HTTP, and the reason is in its console. In a `copy` or `cut` action it writes to the event, which also works over plain HTTP. | All five, Windows. All but Android and Windows [refuse it in some apps](../../@main/modules/BUILTINS.md#copy-text). |
-| `copyImage("#id")` | Copies a [picture of a mounted element](../../@main/modules/BUILTINS.md#copy-a-picture). Write the ID as a literal, as in `copyImage("#chart")`. It needs the `clipboard.write` grant. On macOS, use a local collection or omit collections. On iOS, omit collections, `worlds` and `canvas` drawers. On the other hosts, and in an iOS app with a `collection`, copy a description with `copyText`. | iOS, macOS |
+| `copyText(text)` | Copies text. It needs the `clipboard.write` grant. The action gets no result. On the web the browser can refuse, for example on a page served over plain HTTP, and the reason is in its console. In a `copy` or `cut` action it writes to the event, which also works over plain HTTP. | All five, Windows. iOS, macOS and Linux [refuse it in some apps](../../@main/modules/BUILTINS.md#copy-text). |
+| `copyImage("#id")` | Copies a [picture of a mounted element](../../@main/modules/BUILTINS.md#copy-a-picture). Write the ID as a literal, as in `copyImage("#chart")`. It needs the `clipboard.write` grant. On macOS, omit account collections. On iOS, omit collections, `worlds` and `canvas` drawers. On web, Android, Linux, Windows and in an iOS account app, copy a description with `copyText`. | iOS, macOS |
 | `format(id, command[, value])` | Formats the selection in a Markdown editor. `"moveBlockUp"` and `"moveBlockDown"` move the block at the selection. | Web, iOS, macOS, Android, Linux, Windows |
 
 ### Events in progress

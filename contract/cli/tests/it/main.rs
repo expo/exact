@@ -188,6 +188,7 @@ mod page_transition;
 mod permission;
 mod plan_surface;
 mod platform_arms;
+mod platform_files;
 mod plurals;
 mod popover_surface;
 mod post_message;

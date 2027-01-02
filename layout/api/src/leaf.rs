@@ -16,8 +16,8 @@ mod metrics;
 use memo::*;
 pub use metrics::*;
 pub use simple::{
-    is_image_in_flow, is_image_of_given_width, is_simple_absolute_image, is_simple_leaf,
-    measure_image, measure_open_image, measure_simple_leaf, natural_image_width,
+    is_image_in_flow, is_image_of_given_width, is_image_without_width, is_simple_absolute_image,
+    is_simple_leaf, measure_image, measure_open_image, measure_simple_leaf, natural_image_width,
 };
 
 type U = LayoutUnit;
