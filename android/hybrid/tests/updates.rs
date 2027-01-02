@@ -134,7 +134,7 @@ fn staged_for(bootstrap: &str, set: &str) -> (String, String) {
     std::fs::write(app.path().join("delivery.json"), bootstrap).unwrap();
     let build = r#"set -eu
 app_dir=$1; stage=$1; nv_stage=$1; installed=0; use_core=1
-has_images=1; allow_cleartext=0; has_app_code=0; has_open_url=0; has_live_updates=0; drawn=; back_to_first_tab=0; has_fonts=0; has_tier2=0
+has_images=1; has_background_playback=0; has_media_artwork=0; allow_cleartext=0; has_app_code=0; has_open_url=0; has_live_updates=0; drawn=; back_to_first_tab=0; has_fonts=0; has_tier2=0
 printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\nviewport_scheme=1\nshared_streams=1\nlossless_changes=1\nhas_data_actor=0\nmodule_streams=1\nbound_shapes=1\nbound_dashes=1\nbound_outlines=1\nvector_loops=1\n' > "$stage/providers.meta"
 host_tool() { if [ "$1" = exact-core-link ]; then echo "0 1 1 1 1 0 14,16 0"; else sort "$5"; fi; }
 "#;
@@ -158,9 +158,14 @@ delivery_assets
 #[cfg(unix)]
 #[test]
 fn the_build_hands_over_every_host_feature_it_links() {
-    let plain = "app-code=0\nback-to-first-tab=off\nbound_dashes=1\nbound_shapes=1\ncleartext=0\nclipboard-writer=1\ndrawn=\nfonts=0\nfonts=0\nimages=1\n\
-                 keyboard=1\nlive-updates=0\nmaterial-sp=14,16\nnatural-orientation=off\nopen-url=0\ntier2-text=0\ntier2-text=0\nvector_loops=1\n";
+    let plain = "app-code=0\nback-to-first-tab=off\nbound_dashes=1\nbound_shapes=1\ncleartext=0\nclipboard-writer=1\ndrawn=\nfonts=0\nfonts=0\nimages=0\n\
+                 keyboard=1\nlive-updates=0\nmaterial-sp=14,16\nnatural-orientation=off\nopen-url=0\npictures=1\ntier2-text=0\ntier2-text=0\nvector_loops=1\n";
+    // A video poster links the store even though --has-images answers 0.
     assert_eq!(staged(""), (plain.into(), String::new()));
+    assert_eq!(
+        staged("has_images=0; has_background_playback=1; has_media_artwork=1").0,
+        plain
+    );
     let (facts, _) = staged(
         "has_app_code=1; has_fonts=1; has_tier2=1; back_to_first_tab=1; drawn=\"the app's surfaces\"; \
          mkdir \"$stage/src\"; touch \"$stage/src/natural-orientation\"",
@@ -245,7 +250,7 @@ fn only_linked_readers_enter_the_update_client() {
     .join("\n");
     let script = format!(
         r#"set -eu
-app_dir=/nowhere; host_dir=host; has_delivery_refusals=$2; has_collection=$4; has_images=$5
+app_dir=/nowhere; host_dir=host; has_delivery_refusals=$2; has_collection=$4; has_images=$5; has_background_playback=0; has_media_artwork=0
 . "$1"
 has_delivery=$3
 host_library() {{ echo "$1 $2 $4"; }}
@@ -439,7 +444,9 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     assert!(passes(&[&host]).0);
     // The same client without records or refusal reports.
     let mut plain = walk(&Path::new(HOST).join("delivery"), "kt");
-    plain.retain(|path| !path.ends_with("refusals/Refusals.kt"));
+    plain.retain(|path| {
+        !path.ends_with("refusals/Refusals.kt") && !path.ends_with("pictures/ReleasePictures.kt")
+    });
     plain.push(Path::new(HOST).join("CollectionStub.kt"));
     let classes = folder("plain");
     kotlin(&[&host, &android, &shell, &stdlib], &classes, &plain);
@@ -453,7 +460,8 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
             return false;
         }
         let bytes = std::fs::read(class).unwrap();
-        name.starts_with("RefusalsStub")
+        name.starts_with("ReleasePictures")
+            || name.starts_with("RefusalsStub")
             || name.starts_with("CollectionStub")
             || [stub.as_slice(), b"CollectionStub.kt", declaration]
                 .iter()

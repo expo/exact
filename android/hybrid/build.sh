@@ -1341,7 +1341,7 @@ if [ "$has_routes" = "1" ]; then
     set -- "$@" "$host_dir"/predictiveback/*.kt
 fi
 [ "$has_delivery" = 0 ] || set -- "$@" "$host_dir"/delivery/*.kt "$host_dir/delivery/refusals/$refusals_source"
-[ "$has_delivery$has_images" != 11 ] || set -- "$@" "$host_dir/delivery/pictures/ReleasePictures.kt"
+if [ "$has_delivery" = 1 ] && delivery_pictures; then set -- "$@" "$host_dir/delivery/pictures/ReleasePictures.kt"; fi
 if [ "$has_local_calls" = 1 ]; then
     set -- "$@" "$host_dir"/localcalls/*.kt
     if [ "$has_native_views" = 0 ]; then

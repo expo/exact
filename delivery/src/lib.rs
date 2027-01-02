@@ -505,12 +505,15 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
     if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
         return Err(Error::Envelope(format!("grant {grant}")));
     }
-    let android = cfg!(any(
-        feature = "android-pictures",
-        not(any(target_os = "android", target_os = "ios"))
-    )) && (envelope.target == "android-arm64"
-        || envelope.linked_capabilities.contains(ANDROID_HOST));
+    #[cfg(feature = "android-pictures")]
+    let android =
+        envelope.target == "android-arm64" || envelope.linked_capabilities.contains(ANDROID_HOST);
+    #[cfg(feature = "android-pictures")]
     if android {
+        let apk_reader = envelope
+            .linked_capabilities
+            .iter()
+            .find_map(|cap| cap.strip_prefix(ANDROID_APK_PICTURES));
         for (name, file) in &manifest.assets {
             if !android_picture(name) {
                 continue;
@@ -521,6 +524,13 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
                 )));
             }
             let binding = picture_binding(name, file);
+            if let Some(reader) = apk_reader {
+                if name.starts_with("assets/") && !envelope.linked_capabilities.contains(&binding) {
+                    return Err(Error::Envelope(format!(
+                        "picture {name} is read from the APK by {reader}"
+                    )));
+                }
+            }
             if !manifest.linked_capabilities.contains(&binding) {
                 return Err(Error::Envelope(format!(
                     "picture {name} requires {binding}"
@@ -534,6 +544,7 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
                 Error::Envelope(format!("{what}, which only a new binary can change"))
             })?;
     for cap in missing {
+        #[cfg(feature = "android-pictures")]
         if android && supplied_picture(manifest, cap) {
             continue;
         }
@@ -831,13 +842,15 @@ pub fn mac_plan_binding(name: &str, bytes: &[u8]) -> String {
 
 pub const MAC_PLAN: &str = "host.macos.v1.plan:";
 pub const ANDROID_HOST: &str = "host.android.v1";
+pub const ANDROID_APK_PICTURES: &str = "host.android.v1.apk-pictures:";
 pub const ANDROID_PICTURES: &str = "host.android.v1.pictures";
 
 pub const ANDROID_PICTURE_EXTENSIONS: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
 ];
 
-fn android_picture(name: &str) -> bool {
+#[cfg(feature = "android-pictures")]
+pub fn android_picture(name: &str) -> bool {
     if name.contains('\\')
         || name
             .split('/')
@@ -859,6 +872,7 @@ fn android_picture(name: &str) -> bool {
         })
 }
 
+#[cfg(feature = "android-pictures")]
 fn picture_binding(name: &str, file: &Blob) -> String {
     format!(
         "{ANDROID_HOST}.file:{name}#{}",
@@ -867,6 +881,7 @@ fn picture_binding(name: &str, file: &Blob) -> String {
 }
 
 // A release can replace a bundled picture only with the bytes its build named.
+#[cfg(feature = "android-pictures")]
 fn supplied_picture(manifest: &BundleManifest, cap: &str) -> bool {
     let Some((name, _)) = cap
         .strip_prefix("host.android.v1.file:")

@@ -454,7 +454,15 @@ pub fn retain_picture_readers(
     let readers: &[&str] = match app.target.as_str() {
         "ios-arm64" => &[IOS_PICTURES, IOS_RELEASE_ICONS],
         MAC_TARGET => &[MAC_PICTURES],
-        "android-arm64" => &[crate::ANDROID_PICTURES],
+        #[cfg(feature = "android-pictures")]
+        "android-arm64" => {
+            let before = listed.len();
+            listed.retain(|cap| {
+                !(cap == crate::ANDROID_PICTURES || cap.starts_with(crate::ANDROID_APK_PICTURES))
+                    || app.linked_capabilities.contains(cap)
+            });
+            return listed.len() != before;
+        }
         _ => return false,
     };
     let mut changed = false;

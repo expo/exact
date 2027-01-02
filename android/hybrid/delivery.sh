@@ -29,6 +29,11 @@ plan_answers() {
     host_tool exact-core-link "$@"
 }
 
+# Playback controls can show artwork even when the page has no image nodes.
+delivery_pictures() {
+    [ "$has_images" = 1 ] || [ "$has_background_playback$has_media_artwork" = 11 ]
+}
+
 # Checks the signed root, refuses by name what an update cannot serve yet, and writes the
 # bootstrap with the host features this build links and the digests of the files an update
 # replaces. The first call stops a build that cannot have updates. The second, before packaging,
@@ -50,11 +55,11 @@ delivery_assets() {
             # that change and the keyboard's focus for all plans.
             case $name in
                 has-focus-stops | has-live-options | has-pan | has-route-sheets) ;;
-                has-images) printf 'images=%s\n' "$has_images" ;;
                 has-app-sources) printf 'app-sources=%s\n' "$app_ibc" ;;
                 *) printf '%s=%s\n' "${name#has-}" "$answer" ;;
             esac
         done 3< "$stage/plan-queries"
+        if delivery_pictures; then echo pictures=1; fi
         # The build can add these to what the plan asked for.
         printf 'fonts=%s\ntier2-text=%s\napp-code=%s\n' "$has_fonts" "$has_tier2" "$has_app_code"
         [ -z "${EXACT_EVENT_STREAMS-}" ] || printf 'event-streams=%s\n' "$(printf '%s' "$EXACT_EVENT_STREAMS" | tr '\n' ';')"
@@ -112,7 +117,7 @@ delivery_library() {
     delivery_features="" refusals_source=RefusalsStub.kt
     [ "$has_delivery_refusals" = 0 ] || delivery_features=refusals refusals_source=Refusals.kt
     if [ "$has_collection" = 1 ]; then delivery_features="${delivery_features:+$delivery_features,}collection"; fi
-    if [ "$has_images" = 1 ]; then delivery_features="${delivery_features:+$delivery_features,}pictures"; fi
+    if delivery_pictures; then delivery_features="${delivery_features:+$delivery_features,}pictures"; fi
     host_library delivery 'Delivery*' '' "$delivery_features"
 }
 

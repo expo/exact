@@ -930,14 +930,21 @@ fn an_older_apk_takes_text_but_refuses_a_picture_by_name() {
     use std::fs;
 
     let mut feed = Feed::new();
-    feed.sign("one", "shipped.json", 1);
     let root = &feed.dir.0;
     let path = root.join("two/manifest.json");
     let load =
         |path| serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap();
     let mut manifest = load(path.clone());
     let mut newer = load(root.join("shipped.json"));
-    newer["linked_capabilities"] = serde_json::json!([ANDROID_PICTURES]);
+    // A video poster links the store without an image node in the plan.
+    let poster = "host.android.v1.video-poster";
+    newer["linked_capabilities"] = serde_json::json!([poster]);
+    fs::write(root.join("shipped.json"), newer.to_string()).unwrap();
+    manifest["linked_capabilities"] = newer["linked_capabilities"].clone();
+    fs::write(root.join("one/manifest.json"), manifest.to_string()).unwrap();
+    feed.digest = format!("{:x}", Sha256::digest(manifest.to_string()));
+    feed.sign("one", "shipped.json", 1);
+    newer["linked_capabilities"] = serde_json::json!([poster, ANDROID_PICTURES]);
     fs::write(root.join("new.json"), newer.to_string()).unwrap();
     manifest["linked_capabilities"] = newer["linked_capabilities"].clone();
     let add = |manifest: &mut serde_json::Value, name: &str, bytes: &[u8]| {
@@ -964,8 +971,25 @@ fn an_older_apk_takes_text_but_refuses_a_picture_by_name() {
     feed.sign("two", "shipped.json", 3);
     let staged = feed.stage("one", "two");
     assert_eq!(staged.verdict, Verdict::Pass, "{:?}", staged.findings);
+    let digest = exact_delivery::encode_hex(mobile::common::blob(b"blue").sha256);
+    manifest["linked_capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(format!("host.android.v1.file:assets/mark.png#{}", &digest[..16]).into());
     add(&mut manifest, "assets/mark.png", b"blue");
     let out = feed.run("push --check --bootstrap shipped.json --recovery one/update.json --candidate two/manifest.json");
+    assert_eq!(out.verdict, Verdict::Findings);
+    let why = &out.findings[0].message;
+    assert!(
+        why.contains("assets/mark.png") && why.contains(ANDROID_PICTURES),
+        "{why}"
+    );
+
+    fs::remove_file(root.join("two/update.json")).unwrap();
+    feed.digest = format!("{:x}", Sha256::digest(manifest.to_string()));
+    feed.sign("two", "new.json", 4);
+    let expect = receipt.result["comparison"].as_str().unwrap();
+    let out = feed.run(&format!("push --stage --bootstrap shipped.json --recovery one/update.json --candidate two/update.json --expect {expect} --out stage-picture"));
     assert_eq!(out.verdict, Verdict::Findings);
     let why = &out.findings[0].message;
     assert!(
