@@ -781,4 +781,68 @@ component Home:
             hand.0.close();
         });
     }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_word_whose_text_turns_off_leaves_the_focus_to_its_neighbour() {
+        const APP: &str = r#"component App:
+  state off = false
+  action turn:
+    off = true
+    focus("drop")
+  view:
+    column width=300 gap=8:
+      row role="toolbar" aria-label="Tools" gap=8:
+        button "Bold"
+        text disabled=off:
+          text "or "
+          text "drop" id="drop" role="button" press=turn
+          text " it"
+        button "Last"
+"#;
+        let name = "worker::tests::pressed_words::hand::a_word_whose_text_turns_off_leaves_the_focus_to_its_neighbour";
+        in_window(name, contract::compile(APP).unwrap(), async {
+            let hand = Hand::opened("Bold").await;
+            hand.click("1", "Bold").await;
+            hand.focused("Bold").await;
+            hand.key("Right").await;
+            focused(&hand, "drop").await;
+            // The action asks for the word, which cannot have the focus any more.
+            hand.key("Return").await;
+            hand.focused("Last").await;
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn the_keys_pass_over_a_word_whose_role_is_empty() {
+        const APP: &str = r#"component App:
+  state kind = ""
+  action run:
+    kind = ""
+  view:
+    column width=300 gap=8:
+      button "Before"
+      row role="toolbar" aria-label="Tools" gap=8:
+        text:
+          text "See "
+          text "plain" role=kind press=run
+          text " or "
+          text "help" role="link" press=run
+        button "Italic"
+"#;
+        let name =
+            "worker::tests::pressed_words::hand::the_keys_pass_over_a_word_whose_role_is_empty";
+        in_window(name, contract::compile(APP).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            hand.key("Tab").await;
+            focused(&hand, "help").await;
+            hand.key("Right").await;
+            hand.focused("Italic").await;
+            hand.0.close();
+        });
+    }
 }

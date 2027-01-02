@@ -355,7 +355,8 @@ pub(in crate::desktop) fn skipped(word: &Widget) -> bool {
 pub(in crate::desktop) fn member(widget: &Widget) -> Option<(Target, Role, bool)> {
     let data = widget.downcast_ref::<Shown>()?.imp();
     let made = data.made.borrow();
-    let made = made.as_ref().filter(|made| made.presses)?;
+    let stops = |made: &&Made| made.presses && roles::pressed_role(made.role).is_some();
+    let made = made.as_ref().filter(stops)?;
     Some((
         super::target(widget)?,
         made.role,

@@ -1141,8 +1141,8 @@ impl Display {
                 at: Cell::default(),
                 keeps: {
                     let keeps = stack.keeps(i);
-                    let keeps = keeps.filter_map(|t| widgets.get(&t));
-                    keeps.map(|n| n.widget.clone()).collect()
+                    let keeps = keeps.filter_map(|t| native::aim::shown(widgets, t));
+                    keeps.collect()
                 },
                 #[cfg(feature = "popover-commands")]
                 before: {

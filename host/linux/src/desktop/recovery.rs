@@ -14,7 +14,10 @@ pub(super) fn allowed(
     let takes = |node: u32| {
         controls.iter().any(|c| match c.target.node == node {
             true => c.enabled,
-            false => inline::word(c, node).is_some_and(|(_, word)| word.takes_focus()),
+            false => {
+                let word = inline::word(c, node).filter(|_| c.enabled);
+                word.is_some_and(|(_, word)| word.takes_focus())
+            }
         })
     };
     active
@@ -92,7 +95,9 @@ pub(super) fn reached(controls: &[Control]) -> impl Iterator<Item = Target> + '_
 }
 
 fn words(controls: &[Control]) -> impl Iterator<Item = Target> + '_ {
-    let words = controls.iter().flat_map(inline::words);
+    // A text that is off or behind a dialog turns its words off too.
+    let texts = controls.iter().filter(|c| c.enabled);
+    let words = texts.flat_map(inline::words);
     words.filter(|(_, word)| word.member()).map(|(t, _)| t)
 }
 

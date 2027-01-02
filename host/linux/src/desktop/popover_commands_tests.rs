@@ -624,6 +624,38 @@ fn a_word_opens_a_panel_beside_it_and_gets_the_focus_back() {
     );
 }
 
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_word_closes_the_panel_that_it_opened() {
+    const APP: &str = r#"component App:
+  state said = "Said"
+  action turn:
+    togglePopover("card", source="rules")
+  action told(e: ToggleEvent):
+    said = said + " " + e.newState
+  view:
+    column width=400 height=300 gap=8:
+      text said
+      text:
+        text "rules" id="rules" role="button" press=turn
+      column id="card" popover="auto" role="dialog" aria-label="Card" width=120 height=60 toggle=told:
+        text "Terms"
+"#;
+    run("a_word_closes_the_panel_that_it_opened", APP, async {
+        let hand = Hand::opened("Said").await;
+        let word = labelled(hand.0.upcast_ref(), "rules").unwrap();
+        hand.click_in("1", &word, 0.02).await;
+        says(&hand, " open").await;
+        hand.shows("Terms").await;
+        hand.click_in("1", &word, 0.02).await;
+        says(&hand, " open closed").await;
+        paints(&hand).await;
+        says(&hand, " open closed").await;
+        gone(&hand, "Terms").await;
+        hand.0.close();
+    });
+}
+
 fn boot(source: &str) -> crate::Host {
     let plan = contract::compile(source).unwrap();
     crate::Host::boot_product(plan, "/", (), (), (360, 400), api::desktop_links()).unwrap()
