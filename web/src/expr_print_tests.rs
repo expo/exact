@@ -512,3 +512,38 @@ fn menu_target_lookup_leaves_unrelated_row_conditions_shared() {
     eprintln!("{prints} inline expansions");
     assert!(prints <= 2 * (depth + 1), "{prints} inline expansions");
 }
+
+#[test]
+fn a_text_prints_as_one_sum_and_keeps_its_wrapped_parts() {
+    let source = r#"fn twice(x: string) -> string = `${x}-${x}`
+component App:
+  state a = 0
+  state b = ""
+  derive plain = `${a} ${b} ${a}!`
+  derive right = b + (b + "x")
+  derive choice = (a == 1 ? `${b}x` : `${b}y`) + b
+  derive called = twice(b.trim() + "x") + b
+  action add:
+    a = a + 1
+    b = b + "x"
+  view:
+    column:
+      button "Add" press=add
+      text `${plain} ${right} ${choice} ${called}`
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let printed = [0, 1, 2, 3].map(|i| crate::expr::expr(&plan, plan.derives[i].body).unwrap());
+    let sum = r#"(String(s0)+" "+s1+" "+String(s0)+"!")"#;
+    assert_eq!(
+        printed,
+        [
+            sum,
+            r#"(s1+(s1+"x"))"#,
+            r#"(((s0===1)?(s1+"x"):(s1+"y"))+s1)"#,
+            r#"(((l0)=>(l0+"-"+l0))((s1.trim()+"x"))+s1)"#,
+        ]
+    );
+    let standalone = crate::lowering::lower(&plan, plan.derives[0].body).unwrap();
+    assert_eq!(standalone.value.js(), sum);
+}

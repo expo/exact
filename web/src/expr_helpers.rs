@@ -604,3 +604,14 @@ pub(crate) fn concat_fits(left: &str, right: &str) -> String {
 pub(crate) fn checked_concat(left: &str, right: &str) -> String {
     format!("$concat({left},{right})")
 }
+
+/// `left+right` for two strings. When `left` is already such a sum, `right` joins it inside the
+/// same parentheses: a pair for each part of a long text overflows the browser's stack.
+pub(crate) fn join(left: &str, right: &str, left_is_sum: bool) -> String {
+    let left = if left_is_sum {
+        &left[1..left.len() - 1]
+    } else {
+        left
+    };
+    ["(", left, "+", right, ")"].concat()
+}

@@ -66,7 +66,7 @@ pub(crate) enum Disposition {
 
 #[path = "expr_helpers.rs"]
 mod helpers;
-pub(crate) use helpers::{call_form, checked_concat, concat_fits, Helper, Helpers};
+pub(crate) use helpers::{call_form, checked_concat, concat_fits, join, Helper, Helpers};
 
 /// The names the rows and arms around an expression bind, outermost first,
 /// one frame a row or arm, as the runner pushes them (LoadItem, LoadIndex and
@@ -216,6 +216,9 @@ struct Entry {
     forwards: bool,
     // Static UTF-8 byte upper bound for strings and scalar number/bool proof for short path segments.
     text_bound: Option<usize>,
+    /// The length of `js` when it is a sum of strings in one pair of parentheses. Code that wraps
+    /// or names the script changes its length, so the next part then starts a new sum.
+    sum_len: Option<usize>,
     number_text: bool,
     bool_text: bool,
     scalar_text: bool,

@@ -57,6 +57,10 @@ impl Entry {
             })
     }
 
+    pub(super) fn is_sum(&self) -> bool {
+        self.sum_len == Some(self.js.len()) && self.js.starts_with('(')
+    }
+
     pub(super) fn simple_read(&self) -> bool {
         !self.js.starts_with('[')
             && self
