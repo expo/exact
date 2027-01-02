@@ -49,6 +49,15 @@ class SpareBitmapsTest {
         assertFalse(last.isRecycled)
     }
 
+    @Test fun oneThatIsLargerThanTheRoomStaysAlone() {
+        val small = spare.take(SIDE, SIDE)
+        val large = spare.take(2 * SIDE, 2 * SIDE)
+        spare.add(small)
+        spare.add(large)
+        assertEquals(listOf(true, false), listOf(small, large).map(Bitmap::isRecycled))
+        assertSame(large, spare.take(2 * SIDE, 2 * SIDE))
+    }
+
     private companion object {
         const val SIDE = 40
     }

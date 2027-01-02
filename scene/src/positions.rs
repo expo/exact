@@ -129,11 +129,19 @@ impl Snapshot {
     }
 
     /// Whether the renderer can move this leaf box by shifting its drawing alone.
-    pub fn plain_translation(&self, node: u32, [tx, ty]: [f32; 2]) -> bool {
+    pub fn plain_translation(&self, node: u32, position: [f32; 2]) -> bool {
+        self.plain_at(node, position, self.row::<Transform>(node).map(|(t, _)| t))
+    }
+
+    /// For a transform row borrowed from this snapshot, the offset the renderer can apply alone.
+    pub fn plain_offset(&self, row: &Transform) -> Option<[f32; 2]> {
+        let by = [row.tx, row.ty];
+        self.plain_at(row.node, by, Some(row)).then_some(by)
+    }
+
+    fn plain_at(&self, node: u32, [tx, ty]: [f32; 2], row: Option<&Transform>) -> bool {
         self.item(node).is_some_and(|i| i.node.kind == Kind::Box as u32 && i.children.is_empty())
-            && self.row::<Transform>(node).map_or(tx == 0. && ty == 0., |(t, _)| {
-                *t == Position::new(node, tx, ty).transform()
-            })
+            && row.map_or(tx == 0. && ty == 0., |t| *t == Position::new(node, tx, ty).transform())
             && self.row::<BoxShadow>(node).is_none()
             && self.row::<PressFeedback>(node).is_none()
             && self.row::<KeyframeAnim>(node).is_none()

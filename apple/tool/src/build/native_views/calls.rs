@@ -844,14 +844,23 @@ pub(super) fn host(script_streams: bool) -> String {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(super) enum Pulls {
+    #[default]
+    None,
+    Script,
+    Account,
+}
+
 pub(super) fn registry(
     entries: &[Operation],
     commands: &str,
     start: &str,
     separate: bool,
-    script_streams: bool,
+    pulls: Pulls,
     out: &mut String,
 ) {
+    let paced = pulls != Pulls::None;
     if entries.iter().any(|op| op.reads_picks) {
         out.push_str("@_spi(Picker) import ExactAppModules\n");
     }
@@ -888,14 +897,10 @@ pub(super) fn registry(
                 );
             }
         }
-        let callback = if script_streams && !stream {
-            ""
-        } else {
-            ", publish"
-        };
+        let callback = if paced && !stream { "" } else { ", publish" };
         let call =
             format!("try await {module}Invoke(provider, {name:?}, context, bytes{callback})");
-        if *stream && !script_streams {
+        if *stream && pulls != Pulls::Script {
             writeln!(
                 operations,
                 r#"      let value = {call}
@@ -915,7 +920,7 @@ pub(super) fn registry(
         (
             "import struct ExactModules.CallContext\nimport enum ExactModules.ModuleCallError",
             "",
-            if script_streams {
+            if paced {
                 "invokeStreamingModule(_ host: AppModuleHost"
             } else {
                 "invokeAppModule(_ host: AppModuleHost"
@@ -923,7 +928,7 @@ pub(super) fn registry(
             " = { _ in false }",
         )
     };
-    let suspend = if script_streams { "async " } else { "" };
+    let suspend = if paced { "async " } else { "" };
     writeln!(out,r#"
 import Foundation
 {imports}

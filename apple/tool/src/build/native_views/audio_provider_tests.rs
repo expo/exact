@@ -404,6 +404,330 @@ fn account_call_events_use_the_login() -> crate::Result<()> {
 }
 
 #[test]
+fn account_stream_checks_the_purpose_without_a_bundle() -> crate::Result<()> {
+    account_recorder(false).map(drop)
+}
+
+#[test]
+fn account_stream_can_run_beside_incoming_calls() -> crate::Result<()> {
+    account_recorder(true).map(drop)
+}
+
+const EMPTY_RECORDER: &str = r#"import ExactAppModules
+import struct ExactModules.CallContext
+final class RecorderModule: ExactModule {
+  func titles(context: CallContext) -> AsyncStream<String> {
+    AsyncStream { $0.finish() }
+  }
+}
+"#;
+
+fn account_recorder(calls: bool) -> crate::Result<(tempfile::TempDir, Packages)> {
+    let dir = history_app()?;
+    let app = dir.path();
+    let manifest = app.join("app.json");
+    let fixture = root().join("contract/tests/fixtures/account");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(fixture.join("app.json"))?)?;
+    let page = if calls {
+        let mut transport: serde_json::Value = serde_json::from_slice(&fs::read(&manifest)?)?;
+        transport["auth"] = doc["auth"].take();
+        transport["app"] = doc["app"].take();
+        doc = transport;
+        root().join("modules/packages/calls/tests/ios/account.contract")
+    } else {
+        doc["packages"] = serde_json::json!([]);
+        doc["grants"] = serde_json::json!(["media.microphone"]);
+        fixture.join("app.contract")
+    };
+    doc["packages"]
+        .as_array_mut()
+        .unwrap()
+        .push("local/recorder".into());
+    fs::write(&manifest, doc.to_string())?;
+    let provider = app.join("modules/recorder");
+    fs::create_dir_all(provider.join("ios"))?;
+    fs::write(provider.join("ios/Recorder.swift"), EMPTY_RECORDER)?;
+    fs::write(
+        provider.join("module.contract"),
+        "module:\n  requires media.microphone\n  stream titles: string lossless(2)\n",
+    )?;
+    let source = fs::read_to_string(page)?.replace(
+        "  view:",
+        "  resource caption = titles() as shape string\n  view:",
+    );
+    let entry = app.join("app.contract");
+    fs::write(
+        &entry,
+        format!("use titles from \"local/recorder\"\n{source}"),
+    )?;
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let check =
+        || crate::admit::check_ios_product(compiled.plan.plan(), app, true, true, true, false);
+    if !calls {
+        let errors = check().unwrap_err();
+        let purpose = "apple.permissions.NSMicrophoneUsageDescription";
+        assert!(
+            errors.iter().any(|e| e.key.as_deref() == Some(purpose)),
+            "{errors:?}"
+        );
+        doc["apple"]["permissions"]["NSMicrophoneUsageDescription"] = "Record a voice note.".into();
+        fs::write(&manifest, doc.to_string())?;
+    }
+    check().unwrap();
+    let (own, product) = crate::build::account_origin::tests::admit_origin(
+        app,
+        &contract::Manifest::read(app).unwrap(),
+        crate::build::BuildAction::LinkPath {
+            core: true,
+            out: None,
+        },
+        crate::build::Options::release(true),
+        false,
+    )?;
+    assert!(product.origin.unwrap().account_module_streams);
+    check_account_sources(&own.packages, app, "iphonesimulator");
+    Ok((dir, own.packages))
+}
+
+fn check_account_sources(packages: &Packages, app: &Path, sdk: &str) {
+    let ctx = Build {
+        out: app,
+        cache: app,
+        resources: app,
+        sdk: "",
+        sdk_name: sdk,
+        triple: "",
+        has_exact_modules: false,
+    };
+    packages
+        .provider_inputs(&ctx, Composition::Embedded, &[], "")
+        .unwrap();
+    let mut sources = Vec::new();
+    packages.add_host_sources(sdk, &mut sources);
+    assert!(sources.iter().any(|p| p.ends_with("ScriptStreams.swift")));
+    let bindings = fs::read_to_string(app.join("LocalRecorderBindings.swift")).unwrap();
+    assert!(bindings.contains("guard await publish(sample)"));
+    let mut registry = String::new();
+    packages.emit_registration(&mut registry, Composition::Embedded);
+    assert!(
+        registry.contains("func invokeStreamingModule("),
+        "{registry}"
+    );
+    assert!(registry
+        .contains("try await LocalRecorderInvoke(provider, \"titles\", context, bytes, publish)"));
+    assert!(
+        registry.contains("declaredRefusal(reason: \"empty stream\")"),
+        "{registry}"
+    );
+}
+
+#[test]
+fn mac_account_stream_selects_the_provider_and_pulls() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let packages = mac_recorder(app);
+    check_account_sources(&packages, app, "macosx");
+}
+
+fn mac_recorder(app: &Path) -> Packages {
+    let provider = app.join("modules/recorder");
+    fs::create_dir_all(provider.join("macos")).unwrap();
+    fs::write(provider.join("macos/Recorder.swift"), EMPTY_RECORDER).unwrap();
+    fs::write(
+        provider.join("module.contract"),
+        "module:\n  stream titles: string lossless(2)\n",
+    )
+    .unwrap();
+    mac_account_packages(
+        app,
+        "titles",
+        "local/recorder",
+        "resource caption = titles() as shape string",
+    )
+}
+
+#[test]
+fn mac_account_settings_alone_link_no_pulls() {
+    let dir = tempfile::tempdir().unwrap();
+    let packages = mac_account_packages(
+        dir.path(),
+        "openLoginItemSettings",
+        local::login_item::PACKAGE_ID,
+        "mutation openedSettings as shape bool
+  action settings:
+    send openedSettings = openLoginItemSettings()",
+    );
+    let mut sources = Vec::new();
+    packages.add_host_sources("macosx", &mut sources);
+    assert!(!sources.iter().any(|p| p.ends_with("ScriptStreams.swift")));
+    let mut registry = String::new();
+    packages.emit_registration(&mut registry, Composition::Embedded);
+    assert!(registry.contains("func invokeAppModule("), "{registry}");
+}
+
+fn mac_account_packages(app: &Path, name: &str, package: &str, call: &str) -> Packages {
+    let fixture = root().join("apps/notes/release");
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.join("app.json")).unwrap()).unwrap();
+    doc["packages"] = serde_json::json!([package]);
+    fs::write(app.join("app.json"), doc.to_string()).unwrap();
+    let source = fs::read_to_string(fixture.join("app.contract"))
+        .unwrap()
+        .replace("  view:", &format!("  {call}\n  view:"));
+    let entry = app.join("app.contract");
+    fs::write(&entry, format!("use {name} from \"{package}\"\n{source}")).unwrap();
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported_for_target(&entry, "macos").unwrap()
+    else {
+        panic!()
+    };
+    let mut packages = macos_mapped(compiled.plan.plan(), app, Some(&compiled.map)).unwrap();
+    let mut archive = crate::build::CoreArchivePlan {
+        piece: "account-origin".into(),
+        app_modules: true,
+        ..Default::default()
+    };
+    packages.select_mac_streams(&mut archive);
+    assert_eq!(archive.account_module_streams, name == "titles");
+    packages
+}
+
+#[test]
+fn ios_account_explains_storage_beside_a_stream() {
+    let app = crate::build::account_origin::tests::files_app(&[
+        (
+            "type Note =",
+            "use titles from \"local/recorder\"\ntype Note =",
+        ),
+        (
+            "  view:",
+            "  resource caption = titles() as shape string\n  view:",
+        ),
+    ]);
+    let dir = app.path();
+    let provider = dir.join("modules/recorder");
+    fs::create_dir_all(provider.join("ios")).unwrap();
+    fs::write(provider.join("ios/Recorder.swift"), "").unwrap();
+    fs::write(
+        provider.join("module.contract"),
+        "module:\n  stream titles: string lossless(2)\n",
+    )
+    .unwrap();
+    let mut doc = contract::Manifest::read(dir).unwrap().json;
+    doc["packages"] = serde_json::json!(["local/storage", "local/recorder"]);
+    fs::write(dir.join("app.json"), doc.to_string()).unwrap();
+    let error = crate::build::account_origin::selected(dir).unwrap_err();
+    assert!(
+        error.contains("local/storage") && error.contains("Swift stream"),
+        "{error}"
+    );
+}
+
+#[test]
+fn ios_account_names_the_call_beside_a_stream() -> crate::Result<()> {
+    let (app, _) = account_recorder(false)?;
+    let dir = app.path();
+    let schema = dir.join("modules/recorder/module.contract");
+    fs::write(
+        &schema,
+        fs::read_to_string(&schema)? + "  read title() -> string\n",
+    )?;
+    let entry = dir.join("app.contract");
+    let source = fs::read_to_string(&entry)?
+        .replace("use titles", "use titles, title")
+        .replace(
+            "  view:",
+            "  resource first = title() as shape string\n  view:",
+        );
+    fs::write(&entry, source)?;
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let errors =
+        crate::admit::check_ios_product(compiled.plan.plan(), dir, true, true, true, false)
+            .unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.key.as_deref() == Some("modules.send")
+                && error.message.contains("`title`")),
+        "{errors:?}"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links the generated providers and runs them on a Mac and an iOS simulator"]
+fn an_initial_pull_does_not_count_as_a_sample() -> crate::Result<()> {
+    let harness = r#"import Foundation
+import ExactModules
+
+extension ExactSDKHost: ModuleServiceLifetime {}
+final class SessionView: NSObject {}
+@main struct Test {
+  @MainActor static func main() async throws {
+    let view = SessionView()
+    let host = AppModuleHost.owned(by: view)
+    let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: 1,
+      origin: .app, userActivation: false, foreground: true)
+    host.requests[1] = Task {}
+    precondition(pullModuleStream(view, 1, 0))
+    do {
+      _ = try await invokeAppModule(host, "local/recorder.titles", context, Data())
+      print("unexpected success")
+    } catch ModuleCallError.declaredRefusal(let reason) {
+      print(reason)
+    }
+  }
+}
+"#;
+    let mac = tempfile::tempdir()?;
+    let (_ios, ios) = account_recorder(false)?;
+    for (host, packages) in [("macos", mac_recorder(mac.path())), ("ios", ios)] {
+        let dir = tempfile::tempdir()?;
+        let out = dir.path();
+        let mut args = build(host, &packages, out);
+        fs::write(out.join("Test.swift"), harness)?;
+        args.extend(strings(&[
+            "-parse-as-library",
+            "-I",
+            ".",
+            "Test.swift",
+            "AppModules.swift",
+        ]));
+        for file in ["NativeProviders.swift", "ScriptStreams.swift"] {
+            args.push(
+                root()
+                    .join("apple/native-views")
+                    .join(file)
+                    .display()
+                    .to_string(),
+            );
+        }
+        args.extend(strings(&["-o", "test"]));
+        crate::run_swift_in(out, &args, out)?;
+        let program = out.join("test");
+        let path = program.to_str().unwrap();
+        let result = if host == "ios" {
+            let device =
+                crate::simulator::Simulator::fresh_named("f3-account-streams-of-packages")?;
+            crate::simulator::simctl(&["spawn", &device.id, path])?
+        } else {
+            crate::run(path, &[])?
+        };
+        assert_eq!(result, "empty stream", "{host}");
+    }
+    Ok(())
+}
+
+#[test]
 fn local_call_events_require_one_window() -> crate::Result<()> {
     let dir = history_app()?;
     let entry = dir.path().join("app.contract");

@@ -849,6 +849,7 @@ pub struct CoreArchivePlan {
     pub event_streams: String,
     pub app_modules: bool,
     pub script_streams: bool,
+    pub account_module_streams: bool,
     pub module_emissions: bool,
     pub mac_view_commands: bool,
     /// Resources that read one live stream share its provider call (LLP 1172.008.003 D4).
@@ -1152,10 +1153,8 @@ pub fn core_archive_recipe(
     Ok(args)
 }
 
-/// The parts of the engine that a plan selects, whether or not its app has a collection.
-/// Both archives take them from here. [`host_cfgs`] holds the flags of the ordinary archive
-/// alone: the engine behind a collection has such a part in any case, or the app's check
-/// refuses it beside a collection.
+/// Ordinary and collection archives share these flags. [`host_cfgs`] holds
+/// the features that a collection always links or refuses at admission.
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([

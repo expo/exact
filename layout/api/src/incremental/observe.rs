@@ -601,6 +601,10 @@ impl ObservedNode {
         old
     }
     fn set_accepted(&mut self, arena: &FragmentArena, frag: FragmentId) {
+        debug_assert!(
+            arena.is_laid_out(frag),
+            "a box takes a measure as its layout"
+        );
         if self.accepted() != Some(frag) {
             arena.retain(frag);
             if let Some(old) = self.replace_accepted(Some(frag)) {
@@ -954,8 +958,13 @@ impl crate::job::JobState {
                 }
                 ObservedEntry::Allows(..) => continue,
             };
-            // Nobody reads the boxes inside a measure.
-            let measure = kind == CacheKind::Measure;
+            // Nobody reads the boxes inside a measure. Since an edit, one can stand where a layout
+            // had answered.
+            let measure = match kind {
+                CacheKind::Layout => false,
+                CacheKind::Measure => true,
+                CacheKind::MeasuredByLayout => arena.with(asked, |f| f.measured),
+            };
             // Where only a layout run asked those for it, they lose that at the next run. From the
             // cache, it would be taken for a measure of its own, which they hold on to.
             if measure && !self.holds_measured(node, asked) {

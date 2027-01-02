@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {turnBrowser,fixtureReady,selectByTyping} from './support/browser.mjs';
+import './native-control-repairs-browser.test.mjs';
 let browser,server,temp,html,site,publicationMode;
 const seedFailures=[];
 function test(name,check,limit){for(const mode of ['release','development'])browserTest(`${mode} ${name}`,async()=>{publicationMode=mode;await check()},limit)}
@@ -408,7 +409,6 @@ test('readonly work stays at one changed attribute beside retained rows',async()
 test('excess readonly writes fail the same property law',async()=>{for(const n of [8,64])expect(readonlyFailures(await readonlyCost(n,true))).toBe(true)});
 test('static input readonly is a native property',async()=>{await page('readonly-static-input',async(e,send)=>{expect(await e(`document.querySelector('input').readOnly`)).toBe(true);expect((await ax(send,'input'))[0].states.readonly).toBe(true);if(publicationMode==='release')expect(await e(`document.scripts.length`)).toBe(0)})});
 
-import './native-control-repairs-browser.test.mjs';
 
 test('native focus outlines follow keyboard modality and preserve native input', async () => {
   await page('focus-outlines', async (evaluate, send) => {

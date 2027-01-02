@@ -20,6 +20,7 @@ notebook-write-stamps = ["projected-order"]
 timer = []
 # The build selects this for an app whose plan sends HTTP requests.
 requests = ["dep:exact-loader"]
+served-timeout = ["requests", "timer"]
 # The build selects this for a Mac app that offers its rows to Spotlight.
 rows = ["dep:exact-collection", "dep:exact-collection-api", "dep:exact-core-route"]
 header-secrets = ["requests", "dep:exact-apple-keychain", "exact-engine-origin/local-headers"]
