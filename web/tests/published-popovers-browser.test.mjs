@@ -191,3 +191,29 @@ for (const target of ['inside', 'press=open', 'popovertarget=panel', 'commandfor
     expect(await run(true)).toEqual(await run(false));
   }, 60000);
 }
+
+published('menu choices and plain actions start at the same column', 'checked-menu',
+  `component App:
+  state saved = true
+  action toggle:
+    saved = !saved
+  view:
+    column:
+      button "Options" popovertarget="menu"
+      column id="menu" popover="auto" role="menu":
+        button "Rename" role="menuitem" press=toggle
+        hr
+        button "Save" role="menuitemcheckbox" aria-checked=saved press=toggle
+        button "By date" role="menuitemradio" aria-checked=(!saved) press=toggle`, '/', async page => {
+    await press(page, 'Options');
+    const rows = page.getByRole('menu').locator('button');
+    const starts = () => rows.evaluateAll(items => items.map(item => {
+      const range = new Range();
+      range.selectNodeContents(item.lastElementChild);
+      return range.getBoundingClientRect().left;
+    }));
+    const aligned = await starts();
+    expect(aligned).toEqual(Array(3).fill(aligned[0]));
+    await page.getByRole('menuitemcheckbox', {name: 'Save', checked: true}).click();
+    expect(await starts()).toEqual(aligned);
+  });

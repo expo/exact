@@ -118,6 +118,12 @@ impl Lowerer<'_> {
     }
 
     fn menu_items(&self, nodes: &mut [Node], scope: &Scope) {
+        // On the web, keep plain actions in the same column as checkable siblings.
+        let reserve = self.cx.shortcut_platform == Some("web")
+            && nodes.iter().any(|n| {
+                matches!(n, Node::Element { tag, attrs, .. } if tag == "button"
+                    && attrs.iter().any(|a| a.name == "aria-checked"))
+            });
         for node in nodes {
             if let Node::Element {
                 tag,
@@ -130,8 +136,11 @@ impl Lowerer<'_> {
             {
                 if tag == "button" && !styled(attrs, &["color", "font", "font-weight", "font-size"])
                 {
-                    let checked = (attrs.iter().rfind(|a| a.name == "aria-checked"))
-                        .and_then(|a| self.menu_mark(&a.value, scope));
+                    let checked = attrs
+                        .iter()
+                        .rfind(|a| a.name == "aria-checked")
+                        .and_then(|a| self.menu_mark(&a.value, scope))
+                        .or_else(|| reserve.then_some(Expr::Bool(false, *span)));
                     attrs.splice(0..0, attrs_of(ITEM, *span));
                     let drawn = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "image");
                     let symbols = children.iter().take_while(|n| drawn(n)).count();
