@@ -70,6 +70,8 @@ impl DevServer {
     /// Register imports before the scan so a save during compilation can invalidate the result.
     pub fn collect_ios(&mut self, inputs: &mut InputWatch) {
         let Some(worker) = &mut self.ios else { return };
+        // A save can precede the first set of iOS lookups.
+        inputs.watch_ios_preview();
         if !worker.busy {
             return;
         }

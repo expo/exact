@@ -6131,7 +6131,7 @@ Its result, when it passes:
 ```text
 exact sign: Sign an update manifest offline.
 
-Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> [--sequence <integer>] --commit <string>
+Usage: exact sign <manifest> --keys <string> --bootstrap <path> [--ios-build <string>] --sha256 <string> [--sequence <integer>] --commit <string> [--enroll]
 
 Reserve the sequence. Write update.json beside the manifest.
 
@@ -6140,9 +6140,12 @@ Target: <manifest>, required. manifest.json.
 Arguments:
   --keys <string>  required. Release keys folder.
   --bootstrap <path>  required. Bundled delivery.json.
+  --ios-build <string>  optional. For iOS enrollment: RECORD_SHA256:EXECUTABLE.
   --sha256 <string>  required. Approved SHA-256 in lowercase hex.
   --sequence <integer>  optional. Default: the next one.
   --commit <string>  required. Source revision.
+Flags:
+  --enroll  Register the embedded release in its signed channel.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -6156,6 +6159,9 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "properties": {
+    "channel": {
+      "type": "string"
+    },
     "sequence": {
       "type": "integer"
     },
@@ -6176,13 +6182,15 @@ Its result, when it passes:
 ```text
 exact push: Check, stage or publish local updates.
 
-Usage: exact push [host] [--against <string>] [--keys <string>] [--sequence <integer>] [--commit <string>] [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
+Usage: exact push [host] [--channel <string>] [--against <string>] [--keys <string>] [--sequence <integer>] [--commit <string>] [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Use --against to check an iOS plan and its capabilities or sign a Mac update.
+Use --against to check an iOS plan or sign a Mac update.
+Use --channel to sign and publish to compatible apps, or add --check to preview.
 
 Hosts: ios, macos; optional (with none, uses app.json or prepared files).
 Target: none.
 Optional arguments:
+  --channel <string>  Local channel under channels/.
   --against <string>  iOS --check RECORD_SHA256:EXECUTABLE or Mac .app.
   --keys <string>  Release keys folder.
   --sequence <integer>  Default: the next.
@@ -6267,11 +6275,53 @@ Its result, when it passes:
         "bootstrap_provenance",
         "plan_decoding"
       ]
+    },
+    {
+      "required": [
+        "state",
+        "channel",
+        "enrolled",
+        "compatible",
+        "requires_binary",
+        "blocked",
+        "changed",
+        "comparison",
+        "bootstrap_provenance",
+        "plan_decoding",
+        "saved_states"
+      ]
     }
   ],
   "properties": {
     "admitted": {
       "type": "boolean"
+    },
+    "blocked": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "route": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "route",
+          "target",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "bootstrap_provenance": {
       "enum": [
@@ -6284,8 +6334,19 @@ Its result, when it passes:
     "changed": {
       "type": "integer"
     },
+    "channel": {
+      "type": "string"
+    },
     "comparison": {
       "type": "string"
+    },
+    "compatible": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "enrolled": {
+      "minimum": 1,
+      "type": "integer"
     },
     "excluded": {
       "type": "integer"
@@ -6417,6 +6478,10 @@ Its result, when it passes:
         "object",
         "null"
       ]
+    },
+    "requires_binary": {
+      "minimum": 0,
+      "type": "integer"
     },
     "saved_states": {
       "enum": [

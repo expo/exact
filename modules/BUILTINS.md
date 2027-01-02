@@ -710,8 +710,14 @@ component App:
 In this example both elements must be on screen. On iOS and macOS, a column can be the
 picture or the preview even without a background. The report includes its
 12 points of transparent padding. The Share button sits outside the report,
-so it stays out of the picture. The web, Android and Windows refuse `preview=` in
-a call that can run there.
+so it stays out of the picture. The web ignores `preview=` and still refuses pictures
+in `files=`. Android and Windows refuse `preview=` in a call that can run there.
+
+On iOS, macOS and Android the title suggests a filename for each captured PNG,
+including a template on iOS and macOS. For example, the report above goes to the receiver as `Weekly report.png`
+if it accepts the suggestion. Exact removes path separators and unsafe characters,
+limits the name to fit a filename and numbers additional pictures from 2.
+On iOS and macOS the preview keeps the original title even when you omit `preview=`.
 
 In a standalone iOS or macOS app without a collection, either ID can name a
 [`template`](../contract/cli/src/vocab/concepts.md#share-share-text-a-link-a-file-or-a-picture-of-an-element)
@@ -812,7 +818,7 @@ refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
 On iOS, macOS, Windows and the web, declare `mutation outcome as shape string` and
-write `send outcome = share(url=link)` in the action. Leave out `preview=`.
+write `send outcome = share(url=link)` in the action. You can include `preview=` on iOS, macOS and the web.
 On iOS and macOS the activity or service reports `"completed"` or
 `"cancelled"`. [Windows](../docs/site/pages/platforms/windows.md#share-text-a-link-or-a-file)
 also gives `"handoff"` when the chosen app does not say how it ended. On the [web](../web/DATA.md#read-how-a-share-ended) the

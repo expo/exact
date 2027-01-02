@@ -115,7 +115,7 @@ pub(crate) fn link_waits(plan: &Plan, h: &HandlersRow) -> bool {
 }
 
 pub(crate) fn handler(plan: &Plan, h: &HandlersRow, mode: &str, body: &str, link: bool) -> String {
-    let turn = format!("turn(({mode})=>{{{body}}})");
+    let turn = format!("{}(({mode})=>{{{body}}})", crate::leave::turn(plan));
     let waits = if link {
         link_waits(plan, h)
     } else {

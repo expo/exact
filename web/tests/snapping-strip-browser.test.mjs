@@ -519,6 +519,27 @@ for (const [name, down, list, item, size] of [
     near((await rest(page, down)).items[1001]?.[1], size, 'new item after a return');
   }, [], {}, engine);
 
+published('a measured list settles with the current motion preference', 'snap-motion', `component App:
+  view:
+    list virtualized=true testId="strip" height=400 estimated-item-height=60 scroll-snap-type="y mandatory":
+      for i in range(200) key=i:
+        view height=(50 + i % 3 * 10) scroll-snap-align="start"
+`, '/', async page => {
+  await rest(page, true);
+  for (const [reducedMotion, top, behavior] of [['reduce', 0, 'instant'], ['no-preference', 180, 'smooth']]) {
+    await page.emulateMedia({ reducedMotion });
+    expect(await page.getByTestId('strip').evaluate((node, top) => {
+      node.scrollTop = top;
+      const requests = [];
+      const scroll = node.scrollTo;
+      node.scrollTo = options => requests.push(options.behavior);
+      node.dispatchEvent(new Event('scrollend'));
+      node.scrollTo = scroll;
+      return requests;
+    }, top)).toEqual([behavior]);
+  }
+}, [], {}, engine);
+
 published('a list that rests inside an item longer than itself stays there', 'snap-long', `component App:
   view:
     list virtualized=true testId="strip" listStyle="none" width=390 height=400 estimated-item-height=1000 scroll-snap-type="y mandatory":

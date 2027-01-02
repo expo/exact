@@ -6,6 +6,114 @@ use crate::no_std_prelude::*;
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;
 
+/// Recover positioned areas and static alignments in a relative grid
+/// with default writing mode and fixed tracks and gaps at the start edge
+/// (CSS Grid 2 §10). Absolute children need definite lines. Auto-placed
+/// in-flow items must fit the explicit cells because implicit tracks
+/// can take their sizes from content.
+pub fn fixed_positioned_areas(
+    tree: &dyn LayoutTree,
+    grid: &Fragment,
+) -> Option<BTreeMap<NodeKey, OutOfFlow>> {
+    let style = tree.style(grid.node);
+    if style.display != Display::Grid
+        || style.position != Position::Relative
+        || style.writing != Writing::default()
+        || style.grid_container.auto_repeat != [None, None]
+        || style.grid_container.projected_subgrid
+        || style.overflow != [Overflow::Visible; 2]
+        || style.absolute_clearance != LayoutSides::default()
+    {
+        return None;
+    }
+    let tracks = [&style.grid.columns, &style.grid.rows];
+    let align = [style.justify_content.into(), style.align_content.into()];
+    let axis = |i: usize| AxisSizing::fixed(tracks[i], style.gap[i], align[i], tree.calc_table());
+    let axes = [axis(0)?, axis(1)?];
+    let origin = [
+        grid.border.left + grid.padding.left,
+        grid.border.top + grid.padding.top,
+    ];
+    let mut areas = BTreeMap::new();
+    let mut cells = tracks[0].len() * tracks[1].len();
+    let mut children = BoxChildren::new(grid.node);
+    for child in core::iter::from_fn(|| children.step(tree)).flatten() {
+        let item = tree.style(child);
+        if item.position == Position::Fixed {
+            continue;
+        }
+        let lines = item.grid_item.placement;
+        if item.position != Position::Absolute {
+            if lines != [[GridLine::Auto; 2]; 2] {
+                return None;
+            }
+            cells = cells.checked_sub(1)?;
+            continue;
+        }
+        let span = |i: usize| {
+            if lines[i].contains(&GridLine::Auto) {
+                return None;
+            }
+            let (first, count) = placement::placement(lines[i], tracks[i].len() as i64);
+            let first = first?;
+            let low = axes[i].positioned_edge(first, true)? + origin[i];
+            let high = axes[i].positioned_edge(first + count, false)? + origin[i];
+            Some((low, high - low))
+        };
+        let (x, width) = span(0)?;
+        let (y, height) = span(1)?;
+        areas.insert(
+            child,
+            grid_static_entry(
+                child,
+                style.writing,
+                LayoutPoint { x, y },
+                LayoutSize { width, height },
+                [0, 1].map(|axis| static_alignment(style, item, axis)),
+            ),
+        );
+    }
+    Some(areas)
+}
+
+fn static_alignment(parent: &BoxStyle, child: &BoxStyle, axis: usize) -> (AlignSelf, bool) {
+    let (align, safe) = item_alignment(parent, child, axis);
+    // As in Chromium, only the box's own alignment is safe here.
+    let own = abspos_self_alignment(child, axis) != GridAlignment::default();
+    (align, safe && own)
+}
+
+fn grid_static_entry(
+    node: NodeKey,
+    writing: Writing,
+    static_position: LayoutPoint,
+    size: LayoutSize,
+    alignment: [(AlignSelf, bool); 2],
+) -> OutOfFlow {
+    let inline = usize::from(writing.mode.is_vertical());
+    let reversed = writing.reversed_physical_axes();
+    let align = [0, 1].map(|physical| match alignment[physical ^ inline] {
+        (AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline, false) => {
+            StaticAlignment::SpaceEnd
+        }
+        (AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline, true) => {
+            StaticAlignment::SafeSpaceEnd
+        }
+        (AlignSelf::Center, false) => StaticAlignment::SpaceCenter,
+        (AlignSelf::Center, true) => StaticAlignment::SafeSpaceCenter,
+        (AlignSelf::Start | AlignSelf::FlexStart, true) => StaticAlignment::SafeSpaceStart,
+        _ if reversed[physical] => StaticAlignment::Far,
+        _ => StaticAlignment::Near,
+    });
+    OutOfFlow {
+        node,
+        static_position,
+        static_writing: writing,
+        static_rect: Some(StaticPositionRect { size, align }),
+        containing_block: None,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Axis {
     bounds: U,
@@ -169,10 +277,7 @@ impl Positioned {
         let sizing = logical_edges(writing, margins.sizing);
         let axes = core::array::from_fn(|axis| {
             let (align, safe) = if inset[axis] == [None; 2] && inherited.is_none() {
-                let (align, safe) = item_alignment(container, style, axis);
-                // As in Chromium, only the box's own alignment is safe here.
-                let own = abspos_self_alignment(style, axis) != GridAlignment::default();
-                (align, safe && own)
+                static_alignment(container, style, axis)
             } else {
                 resolve_alignment(
                     abspos_self_alignment(style, axis),
@@ -261,35 +366,13 @@ impl Positioned {
     pub fn static_entry(&self) -> OutOfFlow {
         let size = self.axes.map(|a| a.static_size);
         let start = self.axes.map(|a| i64::from(a.static_start.raw()));
-        let inline = usize::from(self.writing.mode != WritingMode::HorizontalTb);
-        let reversed = self.writing.reversed_physical_axes();
-        let mut align = [StaticAlignment::Near; 2];
-        for (axis, a) in self.axes.iter().enumerate() {
-            let physical = axis ^ inline;
-            align[physical] = match (a.align, a.safe) {
-                (AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline, false) => {
-                    StaticAlignment::SpaceEnd
-                }
-                (AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline, true) => {
-                    StaticAlignment::SafeSpaceEnd
-                }
-                (AlignSelf::Center, false) => StaticAlignment::SpaceCenter,
-                (AlignSelf::Center, true) => StaticAlignment::SafeSpaceCenter,
-                (AlignSelf::Start | AlignSelf::FlexStart, true) => StaticAlignment::SafeSpaceStart,
-                _ if reversed[physical] => StaticAlignment::Far,
-                _ => StaticAlignment::Near,
-            };
-        }
-        OutOfFlow {
-            node: self.node,
-            static_position: physical_offset(self.writing, self.parent_size, size, start),
-            static_writing: self.writing,
-            containing_block: None,
-            static_rect: Some(StaticPositionRect {
-                size: physical_size(self.writing, size),
-                align,
-            }),
-        }
+        grid_static_entry(
+            self.node,
+            self.writing,
+            physical_offset(self.writing, self.parent_size, size, start),
+            physical_size(self.writing, size),
+            self.axes.map(|a| (a.align, a.safe)),
+        )
     }
 
     pub fn offset(&self, physical: LayoutSize) -> LayoutPoint {
