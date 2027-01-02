@@ -11,7 +11,7 @@ use crate::{
     routes::split,
 };
 use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
-use exact_diag::{Diagnostic, Range};
+use exact_diag::Diagnostic;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, NodesId, RegionKind::Each};
 use exact_plan_analysis::viewport_reads::Reads;
@@ -134,7 +134,7 @@ pub(crate) struct Page {
     /// A page that no other covers has a Markdown text or field that the reader in the browser
     /// formats.
     pub(crate) shows_live_markdown: bool,
-    pub elements: BTreeMap<String, Range>,
+    pub elements: BTreeMap<String, usize>,
     /// What the media events of the document's own nodes need.
     pub(crate) media: crate::media::Early,
     pub region_links: Vec<String>,
@@ -211,7 +211,7 @@ struct Context<'a> {
     path: String,
     row_markup: Option<&'a crate::markup::row::Bake>,
     plan: &'a Plan<'a>,
-    ranges: Option<(provenance::NodeRanges<'a>, &'a Path)>,
+    sources: Option<(&'a contract::SourceMap, &'a Path)>,
     routes: &'a [(String, String)],
     census: &'a mut crate::census::Census,
     live: bool,
@@ -464,7 +464,7 @@ pub(crate) fn project_plan<'p>(
         path: String::new(),
         row_markup: row_markup.as_deref(),
         plan,
-        ranges: sources.map(|(map, app)| (provenance::NodeRanges::new(map), app)),
+        sources,
         routes,
         census,
         live,

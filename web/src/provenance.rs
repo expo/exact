@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -10,25 +10,96 @@ use exact_diag::{Diagnostic, Range};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Provenance {
-    pub version: u32,
+/// Number records in first-use order, independent of the map's iteration order.
+struct Dictionary<T>(HashMap<T, usize>);
+
+impl<T: Eq + std::hash::Hash> Dictionary<T> {
+    fn new() -> Self {
+        Self(HashMap::new())
+    }
+
+    fn index(&mut self, row: T) -> usize {
+        let next = self.0.len();
+        *self.0.entry(row).or_insert(next)
+    }
+
+    fn rows(self) -> impl Iterator<Item = T> {
+        let mut rows: Vec<_> = self.0.into_iter().collect();
+        rows.sort_unstable_by_key(|(_, index)| *index);
+        rows.into_iter().map(|(row, _)| row)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Provenance<T = usize> {
+    version: u32,
     pub inputs_sha256: String,
-    /// Each element's declaration, from its first token through its last, children included.
-    pub elements: BTreeMap<String, Range>,
+    #[serde(default)]
+    ranges: Vec<Range>,
+    /// Version 1 stored the range itself at each path.
+    elements: BTreeMap<String, T>,
+}
+
+impl Provenance {
+    pub(crate) fn collect(
+        inputs_sha256: String,
+        mut elements: BTreeMap<String, usize>,
+        map: &contract::SourceMap,
+        app: &Path,
+    ) -> Result<Self, String> {
+        // A plan node can appear on many pages, and several nodes can name one declaration.
+        let mut spans = Dictionary::new();
+        let mut nodes = HashMap::new();
+        for id in elements.values_mut() {
+            *id = match nodes.entry(*id) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    *entry.insert(spans.index(node_span(map, *id)?))
+                }
+            };
+        }
+        let mut lines = NodeRanges::new(map);
+        let ranges = spans
+            .rows()
+            .map(|(file, at)| lines.at(file, at, app))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            version: 2,
+            inputs_sha256,
+            ranges,
+            elements,
+        })
+    }
+
+    pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
+        let table: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        if table.version != 2 {
+            return Err("Unsupported provenance version; rebuild this site with --dev".into());
+        }
+        if table.elements.values().any(|&id| id >= table.ranges.len()) {
+            return Err("Invalid provenance range; rebuild this site with --dev".into());
+        }
+        Ok(table)
+    }
 }
 
 pub fn why(site: &Path, element: &str) -> Result<Range, String> {
     let bytes = std::fs::read(site.join("provenance.json"))
         .map_err(|e| format!("Cannot read provenance: {e}; build this site with --dev"))?;
-    let table: Provenance = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    if table.version != 1 {
-        return Err("Unsupported provenance version; rebuild this site with --dev".into());
-    }
-    table
-        .elements
-        .get(element)
-        .cloned()
+    let range = match Provenance::read(&bytes) {
+        Ok(table) => table
+            .elements
+            .get(element)
+            .map(|&id| table.ranges[id].clone()),
+        Err(error) => {
+            let table: Provenance<Range> = serde_json::from_slice(&bytes).map_err(|_| error)?;
+            if table.version != 1 {
+                return Err("Unsupported provenance version; rebuild this site with --dev".into());
+            }
+            table.elements.get(element).cloned()
+        }
+    };
+    range
         .ok_or_else(|| format!("No emitted element at {element}; use its path from the route root"))
 }
 

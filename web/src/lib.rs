@@ -1283,11 +1283,8 @@ fn prepare_inner(
         agent_manifest::attach(&compiled, &mut files, &collected.fingerprints)?;
     }
     if options.development && !census.edit_only {
-        let table = provenance::Provenance {
-            version: 1,
-            inputs_sha256: hash.clone(),
-            elements,
-        };
+        let table = provenance::Provenance::collect(hash.clone(), elements, map, app)
+            .map_err(projection::unsupported)?;
         files.insert(
             "provenance.json".into(),
             serde_json::to_vec(&table)
