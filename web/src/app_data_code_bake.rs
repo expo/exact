@@ -171,11 +171,12 @@ fn route_reached_ids(plan: &web_plan::Plan, url: &str) -> BTreeSet<u32> {
     crate::page_data::reached_resource_ids(plan, arms)
 }
 
-/// Whether an app can write `render=build` on one of its routes to fix the answer of `resource`,
-/// which then comes from compiled app code.
+/// Whether an app can write `render=build` on the route that shows the node `site` to fix the
+/// answer of `resource`, which then comes from compiled app code.
 pub(crate) fn a_route_fixes(
     plan: &web_plan::Plan,
     app: &Path,
+    site: usize,
     resource: exact_plan::StrId,
 ) -> bool {
     let Some(id) = plan.resources.iter().position(|row| row.name == resource) else {
@@ -195,27 +196,26 @@ pub(crate) fn a_route_fixes(
         let source = plan.str(plan.resources[id as usize].source);
         !direct || compiled.contains(source) || !super::app_source(plan, source)
     };
+    // Each tab keeps its pages open, so another route can read the resource too.
+    let arms = plan.lexical_arms(plan.node(exact_plan::NodesId(site as u32)).arm);
+    let shown = crate::route_results::guarded_route(plan, &arms);
     compiled.contains(source)
         && resource_steps(plan)
             .is_ok_and(|reads| fixable_resources(plan, &reads, &BTreeSet::from([source]))[id])
-        && {
-            let reading = |route: &exact_plan::RoutesRow| {
-                let pattern = plan.str(route.pattern);
-                let fixed = route.render != RenderPolicy::Build
-                    && !route.notfound
-                    && !pattern.contains([':', '*']);
-                let reached = fixed.then(|| route_reached_ids(plan, pattern));
-                reached.filter(|ids| ids.contains(&(id as u32)))
-            };
-            // Each open tab reads its resources on every route, so a guarded route, which cannot be
-            // built ahead, can be the one that shows the rows.
-            let guarded = (plan.route_guards.iter())
-                .any(|guard| reading(&plan.routes[guard.route.0 as usize]).is_some());
-            !guarded
-                && (plan.routes.iter())
-                    .filter_map(reading)
-                    .any(|ids| ids.into_iter().all(runs))
-        }
+        && plan.routes.iter().enumerate().any(|(index, route)| {
+            let pattern = plan.str(route.pattern);
+            let guarded = (plan.route_guards.iter()).any(|guard| guard.route.0 as usize == index);
+            if shown.is_some_and(|name| name != route.name)
+                || route.render == RenderPolicy::Build
+                || route.notfound
+                || guarded
+                || pattern.contains([':', '*'])
+            {
+                return false;
+            }
+            let reached = route_reached_ids(plan, pattern);
+            reached.contains(&(id as u32)) && reached.into_iter().all(runs)
+        })
 }
 
 enum EvalOutcome {

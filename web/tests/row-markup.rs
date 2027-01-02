@@ -329,7 +329,7 @@ fn an_unbaked_answer_is_refused_with_the_changes_that_publish_it() {
 #[test]
 fn a_refusal_leaves_out_render_build_where_it_cannot_publish() {
     let live_only = [format!("{IN_BROWSER}; {LIVE}")];
-    // A guarded route cannot use `render=build`, nor can one below it.
+    // A guarded route cannot use `render=build`, nor can one below it or one with a parameter.
     let guarded = |route: &str| {
         tabs("", "")
             .replace(
@@ -342,10 +342,17 @@ fn a_refusal_leaves_out_render_build_where_it_cannot_publish() {
     for route in [
         format!("  tab read \"/read\"\n{guard}"),
         format!("  tab box \"/box\":\n{guard}    read \"/read\"\n"),
+        "  tab box \"/box\":\n    read \"/read/:id\"\n".to_owned(),
     ] {
         let refusals = App::new(&guarded(&route), false, RUST).refusals();
         assert_eq!(refusals, live_only, "{route}");
     }
+    // A guard of another route does not matter.
+    let other = guarded(&format!(
+        "  tab read \"/read\"\n  tab box \"/box\"\n{guard}"
+    ));
+    let refusals = App::new(&other, false, RUST).refusals();
+    assert!(refusals[0].contains("render=build"), "{refusals:?}");
     // Nor can a route whose page also reads an app.ts that calls the compiled code.
     let both = tabs("", "").replace(
         DOC,

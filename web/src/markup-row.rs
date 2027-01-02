@@ -78,7 +78,7 @@ fn unbaked_refusal(
     if live_entry && !crate::static_pages::has_static_pages(plan) {
         ways.push("set `\"web_live_markdown\": true` in app.json".to_owned());
     }
-    if crate::app_data::code_bake::a_route_fixes(plan, app, reader.resource) {
+    if crate::app_data::code_bake::a_route_fixes(plan, app, site, reader.resource) {
         ways.push(
             "write `render=build` on the route that shows it if the answer never changes".into(),
         );
