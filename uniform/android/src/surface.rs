@@ -17,14 +17,16 @@ use std::{
     collections::VecDeque,
     ffi::{CStr, CString, c_char, c_int},
     fs::{self, File},
-    mem,
-    path::PathBuf,
+    io, mem,
+    path::{Path, PathBuf},
     sync::{
         Mutex,
         mpsc::{Receiver, Sender, TryRecvError, channel},
     },
 };
 
+/// What the file with the letters of the last start ends with, beside that of the shaders.
+pub const LETTERS: &str = "letters";
 /// The handles of a surface's renderer begin at a multiple of the second number after the first, and
 /// those of the tiles of every surface at the third. The host takes a tile's as a number above zero.
 const FIRST: u32 = 16;
@@ -152,6 +154,10 @@ impl Cache {
 
     /// Writes them if there are others than the file has. A launch without the file compiles them again.
     fn save(&mut self, device: &VulkanDevice) {
+        if let Some(letters) = exact_uniform::end_start() {
+            let written = write(&self.file.with_extension(LETTERS), &letters);
+            written.unwrap_or_else(|why| log(&format!("The letters are not kept: {why}")));
+        }
         let created = device.pipeline_cache().created;
         if mem::replace(&mut self.created, created) == created {
             return;
@@ -160,15 +166,19 @@ impl Cache {
             return;
         };
         if bytes != self.bytes {
-            // Whoever reads the file finds all of it.
-            let part = self.file.with_extension("part");
-            let written = fs::write(&part, &bytes).and_then(|()| fs::rename(&part, &self.file));
-            match written {
+            match write(&self.file, &bytes) {
                 Ok(()) => self.bytes = bytes,
                 Err(why) => log(&format!("The compiled shaders are not kept: {why}")),
             }
         }
     }
+}
+
+/// Writes a file of which whoever reads it finds all.
+fn write(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let part = file.with_extension("part");
+    fs::write(&part, bytes)?;
+    fs::rename(&part, file)
 }
 
 /// The buffer of the window that a frame draws, the frame that it had before, and when the window shows
