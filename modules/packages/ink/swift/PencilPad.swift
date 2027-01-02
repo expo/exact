@@ -25,10 +25,27 @@ extension InkStroke {
   }
 }
 
-final class InkPad: PKCanvasView, PKCanvasViewDelegate {
+// PKCanvasView forwards drawing callbacks to its delegate. Acting as its own
+// delegate would send the first touch back to the canvas recursively.
+private final class DrawingDelegate: NSObject, PKCanvasViewDelegate {
+  func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+    (canvasView as? InkPad)?.begin()
+  }
+
+  func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+    (canvasView as? InkPad)?.end()
+  }
+
+  func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+    (canvasView as? InkPad)?.commit()
+  }
+}
+
+final class InkPad: PKCanvasView {
+  private let listener = DrawingDelegate()
   weak var ink: Ink? {
     didSet {
-      delegate = ink == nil ? nil : self
+      delegate = ink == nil ? nil : listener
       isScrollEnabled = false
       isOpaque = false
       backgroundColor = .clear
@@ -72,24 +89,20 @@ final class InkPad: PKCanvasView, PKCanvasViewDelegate {
     drawing = PKDrawing(strokes: ink.strokes.compactMap { $0.stroke(in: rendered) })
   }
 
-  func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+  fileprivate func begin() {
     commit()
     started = ink?.style
     ended = false
     ink?.begin()
   }
 
-  func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+  fileprivate func end() {
     ended = true
     commit()
   }
 
-  func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-    commit()
-  }
-
   // PencilKit may deliver the finished drawing on either side of the tool-end callback.
-  private func commit() {
+  fileprivate func commit() {
     guard ended, let style = started, let ink, !bounds.isEmpty,
       drawing.strokes.count > ink.strokes.count, let last = drawing.strokes.last
     else { return }

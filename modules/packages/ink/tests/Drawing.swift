@@ -47,6 +47,7 @@ struct Drawing {
         window.sendEvent(event)
       }
     #else
+      precondition(pad.delegate != nil && pad.delegate !== pad)
       pad.layoutIfNeeded()
       let layer = UIView()
       layer.backgroundColor = .white
@@ -66,11 +67,11 @@ struct Drawing {
       let stroke = PKStroke(
         ink: PKInk(.pen, color: .black),
         path: PKStrokePath(controlPoints: samples, creationDate: Date()))
-      pad.canvasViewDidBeginUsingTool(pad)
-      pad.canvasViewDidEndUsingTool(pad)
+      pad.delegate?.canvasViewDidBeginUsingTool?(pad)
+      pad.delegate?.canvasViewDidEndUsingTool?(pad)
       pad.drawing = PKDrawing(strokes: [stroke])
-      pad.canvasViewDrawingDidChange(pad)
-      pad.canvasViewDrawingDidChange(pad)
+      pad.delegate?.canvasViewDrawingDidChange?(pad)
+      pad.delegate?.canvasViewDrawingDidChange?(pad)
     #endif
     precondition(names == ["strokeBegan", "strokeEnded"])
     props["strokes"] = lines
@@ -86,10 +87,10 @@ struct Drawing {
     #if os(iOS)
       copy.layoutIfNeeded()
       precondition(copy.drawing.strokes.first!.path.first!.location == CGPoint(x: 100, y: 50))
-      copy.canvasViewDidBeginUsingTool(copy)
+      copy.delegate?.canvasViewDidBeginUsingTool?(copy)
       copy.drawing = PKDrawing(strokes: copy.drawing.strokes + [stroke])
-      copy.canvasViewDrawingDidChange(copy)
-      copy.canvasViewDidEndUsingTool(copy)
+      copy.delegate?.canvasViewDrawingDidChange?(copy)
+      copy.delegate?.canvasViewDidEndUsingTool?(copy)
       precondition(names == ["strokeBegan", "strokeEnded", "strokeBegan", "strokeEnded"])
     #endif
     names = []
