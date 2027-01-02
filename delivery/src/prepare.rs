@@ -454,6 +454,15 @@ pub fn retain_picture_readers(
     let readers: &[&str] = match app.target.as_str() {
         "ios-arm64" => &[IOS_PICTURES, IOS_RELEASE_ICONS],
         MAC_TARGET => &[MAC_PICTURES],
+        #[cfg(feature = "android-pictures")]
+        "android-arm64" => {
+            let before = listed.len();
+            listed.retain(|cap| {
+                !(cap == crate::ANDROID_PICTURES || cap.starts_with(crate::ANDROID_APK_PICTURES))
+                    || app.linked_capabilities.contains(cap)
+            });
+            return listed.len() != before;
+        }
         _ => return false,
     };
     let mut changed = false;
@@ -481,7 +490,9 @@ fn signed_candidate(
             if retain_picture_readers(app, &mut manifest.linked_capabilities) {
                 let dir = blobs(candidate)?;
                 let files = (&dir, &manifest);
-                if check_plan_needs(files, files, needs, None, None)?.1 {
+                if app.target == "android-arm64"
+                    || check_plan_needs(files, files, needs, None, None)?.1
+                {
                     check_envelope(&manifest, envelope)?;
                     return Err(invalid(format!("{why}. Run exact push --check and sign its digest with the shipped delivery.json.")));
                 }
@@ -634,8 +645,8 @@ pub fn compare_with(
         ios.map(|build| (build, bootstrap_sha256.as_str(), None)),
         None,
     )?;
-    // Only a plan that was read shows that no picture needs the omitted readers.
-    if let Some(listed) = full.filter(|_| !read) {
+    // Android checks the manifest names in check_envelope. Apple needs a readable plan.
+    if let Some(listed) = full.filter(|_| !read && app.target != "android-arm64") {
         new.linked_capabilities = listed;
         check_envelope(&new, &config.envelope)?;
     }
