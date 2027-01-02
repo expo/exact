@@ -350,6 +350,44 @@ fn a_caption_has_the_lines_of_its_button() {
     assert_eq!(both, [wanted]);
 }
 
+/// The font of a smaller word, or of a part of Markdown, cannot place the strike of the text around it.
+#[test]
+fn seeded_a_window_draws_the_strike_of_a_text_over_words_of_another_font() {
+    let strike = "text-decoration=\"line-through\"";
+    let text = |inner: &str| {
+        decorated(&format!(
+            "      text {strike}:\n        text \"Ends \"\n        text \"today\" {inner}\n"
+        ))
+    };
+    let (controls, lines, _) = text("");
+    assert_eq!(lines, ["Strikethrough 0..5, Strikethrough 5..10"]);
+    assert!(text::moved(&controls[0]).is_empty());
+    for inner in [
+        "font-size=10",
+        "font-weight=800",
+        "font-family=\"monospace\"",
+    ] {
+        let (controls, lines, _) = text(inner);
+        assert_eq!(lines, [""], "{inner}");
+        assert_eq!(text::moved(&controls[0]).len(), 2, "{inner}");
+    }
+    let markdown = |words: &str| {
+        let (controls, lines, _) = decorated(&format!(
+            "      text {words:?} markup=\"markdown\" {strike}\n"
+        ));
+        (lines[0].is_empty(), text::moved(&controls[0]).len())
+    };
+    assert_eq!(markdown("Ends today"), (false, 0));
+    assert_eq!(markdown("Ends **today**"), (true, 2));
+    // A strike in the Markdown is another line than that of its text.
+    assert_eq!(markdown("Ends **~~today~~**"), (true, 3));
+    // A link keeps its own underline beside a strike that the host places.
+    let link = decorated(&format!(
+        "      link href=\"/\":\n        text {strike}:\n          text \"Plain \"\n          text \"small\" font-size=10\n"
+    ));
+    assert_eq!(link.1, ["Underline 0..6, Underline 6..11"]);
+}
+
 #[test]
 fn a_link_keeps_its_underline_beside_a_run_that_moves_its_own() {
     let link = |offset: &str| {
@@ -509,6 +547,33 @@ fn seeded_every_label_of_a_window_shows_each_underline_around_its_words() {
         assert!(line.len() > 30 && own.len() > 30, "{view}");
         assert!(none.is_empty() && no.is_empty(), "{view}");
         assert_eq!(shown(&view, green, blue), [line, own], "{view}");
+    }
+}
+
+/// The strike of a box is one bar over the letters, whatever their size and colour.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_every_label_of_a_window_draws_the_strike_of_a_box_as_one_bar() {
+    let strike = "color=\"#00ff00\" font-size=20 text-decoration=\"line-through\"";
+    let word = "text \"HHHHH\" color=\"#ff0000\" font-size=12 line-height=\"40px\"";
+    for view in [
+        format!("      text {strike} height=60:\n        {word}\n        text \"HHH\" color=\"#ff0000\" font-size=28\n"),
+        format!("      column {strike}:\n        {word} height=60\n"),
+        format!("      button width=200 height=60 {strike}:\n        {word}\n"),
+        format!("      button appearance=\"none\" height=60 {strike}:\n        {word}\n"),
+    ] {
+        let (controls, ..) = decorated(&view);
+        let (pixels, width) = window_picture(&controls[0], false);
+        let green = pixels.chunks_exact(4).enumerate().filter(|(_, p)| {
+            p[1] > p[0].max(p[2]).saturating_add(60)
+        });
+        let at: Vec<_> = green.map(|(i, _)| [i as i32 / width, i as i32 % width]).collect();
+        let side = |i: usize| {
+            let places = at.iter().map(|at| at[i]);
+            places.clone().max().unwrap() + 1 - places.min().unwrap()
+        };
+        assert!(side(1) > 30, "{view}");
+        assert_eq!(at.len() as i32, side(0) * side(1), "{view}");
     }
 }
 

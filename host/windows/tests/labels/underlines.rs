@@ -44,3 +44,51 @@ fn seeded_text_shows_its_own_underline_and_that_of_each_box_around_it() {
         }
     }
 }
+
+/// Firefox draws the same bar. Chrome draws it in the same colour and thickness, and moves it in a word
+/// of another size.
+#[test]
+fn seeded_a_strike_is_one_bar_over_words_of_another_look() {
+    let strike = "text-decoration=\"line-through\"";
+    for inner in [
+        "font-size=10",
+        "font-size=32",
+        "font-weight=800",
+        "font-size=12 text-decoration=\"underline #0000ff\"",
+    ] {
+        for around in [
+            "text color=\"#00ff00\" {strike}",
+            "button appearance=\"none\" color=\"#00ff00\" {strike}",
+        ] {
+            let around = around.replace("{strike}", strike);
+            let word = format!("text \"HHHHH\" color=\"#ff0000\" {inner}");
+            let source = format!(
+                r##"component App:
+  view:
+    column width=300 height=100 background-color="#ffffff" font-size=20 line-height="40px":
+      {around}:
+        {word}
+"##
+            );
+            for dpi in [96, 120, 192] {
+                let width = 300 * dpi / 96;
+                let frame = render_at(&source, (width, 100 * dpi / 96), dpi);
+                let pixels = frame.pixels.iter().enumerate();
+                let green = pixels.filter(|(_, p)| {
+                    let [b, g, r, _] = p.to_le_bytes();
+                    g > b.max(r).saturating_add(60)
+                });
+                let at: Vec<_> = green
+                    .map(|(i, _)| (i / width as usize, i % width as usize))
+                    .collect();
+                let side = |of: fn(&(usize, usize)) -> usize| {
+                    let low = at.iter().map(of).min().unwrap();
+                    at.iter().map(of).max().unwrap() + 1 - low
+                };
+                let (high, wide) = (side(|at| at.0), side(|at| at.1));
+                assert!(wide > 25, "{around}: {word} at {dpi}");
+                assert_eq!(at.len(), high * wide, "{around}: {word} at {dpi}");
+            }
+        }
+    }
+}

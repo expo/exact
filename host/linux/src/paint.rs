@@ -36,7 +36,7 @@ mod native;
 mod palette;
 pub use inline::{fill_inline, Run};
 #[cfg(any(feature = "line-looks", feature = "desktop"))]
-pub use lines::{Around, LineLook, Lined, Underline};
+pub use lines::{line_font, Around, LineLook, Lined, Placed};
 pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]

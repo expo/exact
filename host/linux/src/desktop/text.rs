@@ -1,5 +1,6 @@
 //! The labels of a GTK window, with the text that the worker measured.
 use super::*;
+use crate::paint::{line_font, Around, LineLook};
 pub(super) use crate::shaped::*;
 use exact_core_engine::ParagraphFacts;
 use exact_scene::{Role, Text};
@@ -175,22 +176,31 @@ pub(super) fn runs(
         );
         let (shown, look) = lined.of(id, palette, ink, 255);
         run.decoration = shown;
-        let mut push = |run: Run| {
-            if let Some(look) = &look {
-                line_looks.push((runs.len(), look.clone()));
+        let mut push = |mut run: Run, look: Option<LineLook>| {
+            if let Some(look) = look {
+                line_looks.push((runs.len(), look));
+                run.decoration |= OWN_LINES;
             }
             runs.push(run);
         };
-        run.decoration |= if look.is_some() { OWN_LINES } else { 0 };
         let Some(markdown) = markdown else {
-            push(run);
+            push(run, look);
             continue;
         };
         for part in markdown.runs(run.face) {
             let start = title.len();
             // Layout measures these line breaks and spaces in every `white-space`.
             title.push_str(&part.text);
-            let mut run = run;
+            let (mut run, mut look) = (run, look.clone());
+            // A part in another font does not move the lines of its text.
+            if m.text_decoration_line != 0 && line_font(part.face) != line_font(run.face) {
+                let around = Around {
+                    letters: run.ink,
+                    face: run.face,
+                };
+                let look = look.get_or_insert_default();
+                look.take(&mut run.decoration, Some(around));
+            }
             run.end = title.len() as u32;
             run.face = part.face;
             run.italic |= part.italic;
@@ -202,16 +212,16 @@ pub(super) fn runs(
                     None => links.push((start..title.len(), address)),
                 }
             }
-            push(run);
+            push(run, look);
         }
     }
-    if (line_looks.iter()).any(|(_, look)| !look.underlines.is_empty()) {
+    if (line_looks.iter()).any(|(_, look)| !look.placed.is_empty()) {
         let mut looks = std::mem::take(line_looks).into_iter().peekable();
         for (i, run) in runs.iter_mut().enumerate() {
             let look = looks.next_if(|(run, _)| *run == i).map(|(_, look)| look);
             let mut look = look.unwrap_or_default();
-            if run.decoration & 1 != 0 {
-                look.take_underline(&mut run.decoration);
+            if run.decoration & 3 != 0 {
+                look.take(&mut run.decoration, None);
                 run.decoration |= OWN_LINES;
             }
             if run.decoration & OWN_LINES != 0 {
@@ -245,13 +255,13 @@ pub(super) fn runs(
     runs
 }
 
-fn line_looks(c: &Control) -> &[(usize, crate::paint::LineLook)] {
+fn line_looks(c: &Control) -> &[(usize, LineLook)] {
     c.inner
         .as_ref()
         .map_or(&[], |inner| &inner.parts.line_looks)
 }
 
-/// The underlines that a presenter draws itself.
+/// The lines that a presenter draws itself.
 pub(super) fn moved(c: &Control) -> Vec<Moved> {
     let moved = line_looks(c).iter().filter_map(|(i, look)| {
         let run = c.runs.get(*i)?;
@@ -261,10 +271,10 @@ pub(super) fn moved(c: &Control) -> Vec<Moved> {
     moved.flatten().collect()
 }
 
-/// A bound on how far an underline can be from its baseline.
+/// A bound on how far such a line can be from its baseline.
 #[cfg(feature = "wayland-desktop")]
 pub(super) fn most_moved(c: &Control) -> i32 {
-    let lines = line_looks(c).iter().flat_map(|(_, look)| &look.underlines);
+    let lines = line_looks(c).iter().flat_map(|(_, look)| &look.placed);
     let far = lines.map(|line| {
         let font = line.around.map_or(0., |around| around.face.size);
         line.offset.map_or(font, f32::abs)
@@ -293,7 +303,8 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
             run.ink = None;
         }
         let look = looks.next_if(|(run, _)| *run == i).map(|(_, look)| look);
-        if link && look.is_none_or(|look| look.underlines.is_empty()) {
+        let under = |look: &LineLook| look.placed.iter().any(|line| !line.through);
+        if link && !look.is_some_and(under) {
             run.decoration |= 1;
         }
         run.apply(&attrs, start);

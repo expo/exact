@@ -54,18 +54,18 @@ impl Parts {
     fn moves_lines(&self) -> bool {
         self.line_looks
             .iter()
-            .any(|(_, look)| !look.underlines.is_empty())
+            .any(|(_, look)| !look.placed.is_empty())
     }
 }
 
-/// Whether a label of this control cannot draw all of its underlines.
+/// Whether a label of this control cannot draw all of its lines.
 pub(super) fn moves_lines(c: &Control) -> bool {
     c.inner
         .as_ref()
         .is_some_and(|inner| inner.parts.moves_lines())
 }
 
-/// Whether a text needs more than a label: for its underlines, for its elements, or to report what is selected.
+/// Whether a text needs more than a label: for its lines, for its elements, or to report what is selected.
 pub(super) fn needs_paragraph(c: &Control) -> bool {
     #[cfg(feature = "commands")]
     if c.meta.hears_selection {
@@ -331,8 +331,8 @@ fn lines(label: &Label) -> Vec<Line> {
 }
 
 glib::wrapper! {
-    /// A label with the boxes of its elements behind its text, and its symbols and the underlines
-    /// that Pango cannot place over it. Each word with a press is a widget over the label.
+    /// A label with the boxes of its elements behind its text, and its symbols and the lines that
+    /// Pango cannot place over it. Each word with a press is a widget over the label.
     pub(super) struct Paragraph(ObjectSubclass<ParagraphData>)
         @extends Widget,
         @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
@@ -348,7 +348,7 @@ pub(super) struct ParagraphData {
     /// Where the lines stood when the words were last placed over them.
     align: Cell<f32>,
     moved: RefCell<Vec<Moved>>,
-    /// The pixels that the underlines lie on, and what tells when these change.
+    /// The pixels that the lines lie on, and what tells when these change.
     pixels: Cell<Pixels>,
     painted: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
     dark: Cell<bool>,
@@ -424,7 +424,7 @@ impl WidgetImpl for ParagraphData {
         self.parent_snapshot(snapshot);
         #[cfg(feature = "commands")]
         self.report(&lines);
-        self.underline(snapshot, label, &lines);
+        self.draw_moved(snapshot, label, &lines);
         if parts.spaces.iter().all(|p| p.graphic.is_none()) {
             return;
         }
@@ -485,7 +485,7 @@ impl ParagraphData {
         }
     }
 
-    fn underline(&self, snapshot: &gtk4::Snapshot, label: &Label, lines: &[Line]) {
+    fn draw_moved(&self, snapshot: &gtk4::Snapshot, label: &Label, lines: &[Line]) {
         let moved = self.moved.borrow();
         if moved.is_empty() {
             return;
@@ -583,7 +583,8 @@ fn seeded_an_underline_lies_on_the_pixels_of_the_window() {
     let layout = pango::Layout::new(&context);
     layout.set_text("HHH");
     let look = crate::paint::LineLook {
-        underlines: [crate::paint::Underline {
+        placed: [crate::paint::Placed {
+            through: false,
             ink: None,
             offset: Some(4.),
             around: None,
