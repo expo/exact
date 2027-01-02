@@ -1,5 +1,6 @@
 //! Target-host plan-admission diagnostics with source ranges for native checks and builds.
 
+pub(super) use exact_apple_tool::admit::FIXED_REPAIR;
 use exact_core_plan::{AdmissionSite, BindingKey};
 use exact_diag::{ids, Applicability, Diagnostic, Fix, Range};
 use exact_op::Outcome;
@@ -218,8 +219,6 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
         Diagnostic::new(ids::CHECK_FINDING, message).fix(check_source_fix(host))
     ])
 }
-
-pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web and in Linux windows only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
 
 const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in an entry for the web, iOS, macOS, Android or Linux.";
 
@@ -898,7 +897,7 @@ pub(super) fn push_admission_missing(
             };
             let mut msg = format!("The {host} host does not take {what}");
             if let Some(h) = &hint {
-                msg.push_str("; fix: ");
+                msg.push_str(if key == "layout.position.fixed" { ". " } else { "; fix: " });
                 msg.push_str(h);
             }
             (msg, hint)

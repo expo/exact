@@ -122,6 +122,61 @@ component Badge:
 }
 
 #[test]
+fn a_standalone_ios_build_locates_fixed_positions_and_keeps_other_refusals() {
+    use super::super::finding;
+    use exact_apple_tool::{build, envelope};
+
+    let page = r#"component App:
+  state name = ""
+  view:
+    column height="100%":
+      box position="absolute" inset=0
+      box position="fixed" inset=0
+      box position=(name.includes("x") ? "fixed" : "absolute")
+      list virtualized=true height=240 padding=10:
+        for i in range(100) key=i:
+          column height=40:
+            text `${i}`
+"#;
+    let manifest = br#"{"app":{"id":"org.example.page","name":"Page"}}"#;
+    let (checked, app) = run(
+        "exact check ios",
+        &[("app.contract", page.as_bytes()), ("app.json", manifest)],
+    );
+    let options = build::Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let start = std::time::Instant::now();
+    let error = build::build_path(options, "page", &app.0.join("app.contract"), true).unwrap_err();
+    let built = envelope("build", start, Err(error));
+    let key = "layout.position.fixed";
+    let advice = finding(&checked, key).unwrap().expected.as_deref().unwrap();
+    assert!(advice.contains(r#"position="absolute""#));
+    for (out, id) in [(&built, "apple.check-failed"), (&checked, "check.finding")] {
+        assert_eq!(out.exit_code, 1);
+        assert_eq!(out.findings.len(), 3, "{:?}", out.findings);
+        let fixed = finding(out, key).unwrap();
+        assert_eq!(fixed.id, id);
+        assert_eq!(fixed.expected.as_deref(), Some(advice));
+        assert!(fixed.message.contains(advice));
+        let at = |r: &exact_diag::Range| (r.line, &page[r.start..r.end]);
+        assert_eq!(at(fixed.range.as_ref().unwrap()), (6, "position"));
+        assert_eq!(fixed.related.len(), 1);
+        assert_eq!(at(&fixed.related[0].range), (7, "position"));
+        for (other, line) in [("style-binding.computed", 7), ("list.window-insets", 8)] {
+            let issue =
+                finding(out, other).unwrap_or_else(|| panic!("{other}: {:?}", out.findings));
+            assert_eq!(issue.range.as_ref().unwrap().line, line);
+            assert_ne!(issue.expected.as_deref().unwrap(), advice);
+        }
+        let text = exact_cli::render::envelope(out);
+        assert_eq!(text.matches(advice).count(), 1, "{text}");
+    }
+}
+
+#[test]
 fn the_advice_for_an_unbounded_page_scroller_works_on_every_host() {
     let page =
         |words: &str| format!("component App:\n  view:\n    scroll {words}:\n      text \"Row\"\n");
