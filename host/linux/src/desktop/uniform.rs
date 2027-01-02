@@ -373,7 +373,10 @@ pub(super) fn measure(engine: &mut CoreEngine) {
     engine.set_portable_symbols(true);
     engine.set_tier2_layout_factory(
         Box::new(|| {
-            exact_core_layout::driver_all_with_inline(Rc::new(RefCell::new(fonts::shaper())))
+            exact_core_layout::driver_all_with_line_feed(
+                Rc::new(RefCell::new(fonts::shaper())),
+                exact_uniform_text::BundledShaper::keeps_line_feed,
+            )
         }),
         Box::new(()),
     );

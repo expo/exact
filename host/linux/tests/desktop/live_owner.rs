@@ -148,7 +148,9 @@ theme
     for bytes in [without_axis, without_value] {
         let content = owner.install.mounted(&bytes, ActiveRelease::Embedded);
         let Content { app, plan, .. } = content.unwrap();
-        let mut next = prepare(&host, &app, plan, &owner.facts, &mut None).unwrap();
+        let drawings = vector::decode(&app).unwrap();
+        let mut next =
+            prepare(&host, &app.images, drawings, plan, &owner.facts, &mut None).unwrap();
         next.frame().unwrap();
         shows(&next, "Night", plain);
         assert_eq!(next.engine.app_scheme(), 2);

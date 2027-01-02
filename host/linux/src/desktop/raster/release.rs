@@ -2,6 +2,11 @@
 use super::*;
 
 impl Cache {
+    /// Whether the release that the window shows has no picture.
+    pub fn empty(&self) -> bool {
+        self.opening.inputs.empty()
+    }
+
     /// Take the pictures of another release. A file can have other bytes under the same name.
     pub fn replace(&mut self, images: api::Images) {
         let mut opening = Opening::from(images);

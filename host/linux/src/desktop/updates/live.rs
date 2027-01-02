@@ -126,7 +126,8 @@ fn set_facts(host: &mut Host, facts: &DeliveryFacts) -> Result<(), String> {
 
 fn prepare(
     host: &Host,
-    app: &api::App,
+    images: &api::Images,
+    drawings: vector::Catalogue,
     plan: exact_plan::Plan,
     facts: &DeliveryFacts,
     turns: &mut Option<turn::Door>,
@@ -155,10 +156,10 @@ fn prepare(
     }
     let mut media = media_for(engine.plan());
     if let Some(media) = &mut media {
-        media.art = Some(Art {
-            images: app.images.clone(),
-            drawings: vector::decode(app)?,
-        });
+        media.art = Some(Box::new(Art {
+            images: images.clone(),
+            drawings,
+        }));
     }
     let mut next = Host::mounted(engine, ((), ()), host.size());
     next.media = media;
@@ -390,7 +391,8 @@ impl Handoff<Host> for Owner {
                     .map_err(|_| Error::Schema("Cannot load the fonts of the GTK release"))?;
                 let next = prepare(
                     current,
-                    &content.app,
+                    &content.app.images,
+                    content.catalogue,
                     content.plan,
                     &content.facts,
                     &mut self.turns,
@@ -434,7 +436,8 @@ impl Handoff<Host> for Owner {
         self.check_pending = false;
         self.fonts.show(retired.host.engine.plan())?;
         let plan = retired.host.engine.plan().clone();
-        *host = prepare(host, &self.app, plan, &self.facts, &mut self.turns)?;
+        let (images, drawings) = (&self.app.images, vector::decode(&self.app)?);
+        *host = prepare(host, images, drawings, plan, &self.facts, &mut self.turns)?;
         self.first = None;
         self.stable = false;
         Ok(true)

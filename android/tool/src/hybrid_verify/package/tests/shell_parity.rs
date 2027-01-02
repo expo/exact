@@ -136,22 +136,13 @@ fn each_app_has_the_kotlin_of_the_shell_build() {
     let app = dir.path();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
     let socket = socket();
-    // `plan-features.sh` answers most variables from the plan. `build.sh` sets these others,
-    // and adds the files of the last column after the loop.
-    for (source, selected, after) in [
-        (FIELDS, &["has_inputs", "has_keyboard"][..], &[][..]),
-        (TURNED, &[], &[]),
-        (SOUND, &["has_sounds"], &[]),
-        (
-            STREAM,
-            &["has_event_streams"],
-            &["streams/SocketStreamStub.kt"],
-        ),
-        (
-            &socket,
-            &["has_event_streams"],
-            &["streams/SocketStream.kt"],
-        ),
+    // Supply the inputs that `plan-features.sh` cannot read from the plan.
+    for (source, selected) in [
+        (FIELDS, &["has_inputs", "has_keyboard"][..]),
+        (TURNED, &[]),
+        (SOUND, &["has_sounds"]),
+        (STREAM, &["has_event_streams"]),
+        (&socket, &["has_event_streams", "has_socket_streams"]),
     ] {
         let built = features(app, source).kotlin_sources(&root, app).unwrap();
         let built: std::collections::BTreeSet<_> = (built.iter())
@@ -171,9 +162,7 @@ fn each_app_has_the_kotlin_of_the_shell_build() {
         selected.extend(rows.filter_map(|(name, query)| {
             exact_core_link::command::answer(&plan, &format!("--{query}"))?.then_some(name)
         }));
-        let mut expected = shell_sources(&root, &selected);
-        expected.extend(after.iter().map(|file| root.join(file)));
-        assert_eq!(built, expected, "{source}");
+        assert_eq!(built, shell_sources(&root, &selected), "{source}");
     }
 }
 

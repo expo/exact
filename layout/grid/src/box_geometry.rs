@@ -335,6 +335,8 @@ impl BoxGeometry {
         }
         if style.has_gutter() {
             geometry.fit_edges(style);
+            let cut = (box_edges[0] - geometry.edges[0]).max(LayoutUnit::ZERO);
+            geometry.start[0] = start[0] - cut.min(style.start_gutter());
         }
         Ok(geometry)
     }

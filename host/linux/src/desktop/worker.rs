@@ -428,7 +428,9 @@ pub(super) async fn run<const MOTION: bool, B: Backend>(
                     _ => {}
                 }
                 if step == Step::Replace {
-                    if let Some(art) = host.take_art() {
+                    let none = cache.empty() && catalogue.is_empty() && symbols.is_empty();
+                    let art = host.take_art();
+                    if let Some(art) = art.filter(|art| !none || !art.empty()) {
                         symbols = vector::symbols(&art.images)?;
                         catalogue = art.drawings;
                         cache.replace(art.images);

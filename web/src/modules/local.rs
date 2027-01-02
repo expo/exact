@@ -316,8 +316,11 @@ pub(super) fn bundle(
     resolve: &mut ResolveInput,
 ) -> Result<Bundle, Refused> {
     let scanner = pkg == local::SCANNER_PROVIDER;
-    let standard = scanner || pkg == local::MAPS_PROVIDER;
-    let (slug, schema) = if scanner {
+    let ink = pkg == local::INK_PROVIDER;
+    let standard = ink || scanner || pkg == local::MAPS_PROVIDER;
+    let (slug, schema) = if ink {
+        ("ink", local::ink::provider(plan, Target::Web)?)
+    } else if scanner {
         ("barcode-scanner", local::scanner::linked(plan)?)
     } else if standard {
         let mut schema = local::maps::projected(local::maps::Level::of(plan));
@@ -362,7 +365,9 @@ pub(super) fn bundle(
     };
     let file = if standard {
         // Resolve the SDK inside the app without writing a provider into its source tree.
-        let (source, file) = if scanner {
+        let (source, file) = if ink {
+            (local::ink::WEB.to_owned(), local::ink::PACKAGE_ID.into())
+        } else if scanner {
             let mut address = String::new();
             if workers {
                 address = decoder(&tools, &app, release, assets, resolve)?;

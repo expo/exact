@@ -108,7 +108,7 @@ pub(super) trait Backend {
     /// The pictures of the release that has just replaced another one, which are empty if it has none.
     /// `None` keeps those of the window, as a drawing has the files of its installation.
     #[cfg(feature = "signed-live")]
-    fn take_art(&mut self) -> Option<crate::host::Art> {
+    fn take_art(&mut self) -> Option<Box<crate::host::Art>> {
         None
     }
     /// The size that the window reports, with a sidebar beside the page.
@@ -392,7 +392,7 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
         }
     }
     #[cfg(feature = "signed-live")]
-    fn take_art(&mut self) -> Option<crate::host::Art> {
+    fn take_art(&mut self) -> Option<Box<crate::host::Art>> {
         let media = self.media.as_mut();
         Some(media.and_then(|m| m.art.take()).unwrap_or_default())
     }

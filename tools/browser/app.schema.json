@@ -1700,12 +1700,19 @@
               },
               "search": {
                 "type": "boolean",
-                "const": false,
-                "description": "Keep these rows out of Spotlight. Widget rows stay in the App Group by default."
+                "description": "Put the rows of a Mac app's local collection into Spotlight. Defaults to false. The rows that a widget offers stay out of it."
               },
               "rows": {
                 "type": "string",
-                "description": "The derive, state or resource of the root component with the rows that an iPhone widget offers, `{ id: string, title: string, description: string?, within: string? }[]`."
+                "description": "The derive, state or resource of the root component with the rows that an iPhone widget offers, `{ id: string, title: string, description: string?, within: string? }[]`. In a Mac app with a local collection, the name of that collection."
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^/.*%s.*$",
+                "not": {
+                  "pattern": "^//|%s.*%s|[#\\r\\n\\u2028\\u2029]"
+                },
+                "description": "The path that opens a row of a Mac app's local collection, such as /rooms/%s. The row's percent-encoded key replaces %s."
               },
               "within": {
                 "type": "string",

@@ -498,6 +498,30 @@ fn preview_offers_a_web_link_for_a_companion_query() {
 }
 
 #[test]
+fn a_strict_check_of_an_app_with_hosts_leaves_out_the_preview() {
+    let source = br#"component App:
+  state x = 0
+  action down(e: PointerEvent):
+    x = e.offsetX
+  view:
+    view height="10rem" pointerdown=down:
+      text `${x}`
+"#;
+    let app = |host: &str| {
+        format!(r#"{{"app":{{"id":"dev.exact.pad","name":"Pad"}},"host":{{{host}}}}}"#)
+    };
+    for (host, refused) in [("", true), (r#""web":{}"#, false)] {
+        let manifest = app(host);
+        let files: &[(&str, &[u8])] =
+            &[("app.contract", source), ("app.json", manifest.as_bytes())];
+        let (check, _) = run("exact check --strict", files);
+        let preview = finding(&check, "handlers.event.pointerdown");
+        assert_eq!(preview.is_some(), refused, "{:?}", check.findings);
+        assert_eq!(check.exit_code, i32::from(refused), "{:?}", check.findings);
+    }
+}
+
+#[test]
 fn preview_locates_only_the_refused_literal_link_properties() {
     let source = b"component App:\n  view:\n    column:\n      link href=\"/\":\n        text \"Home\"\n      link href=\"settings\":\n        text \"Settings\"\n      link href=\"details\":\n        text \"Details\"\n";
     let (check, _) = run("exact check --strict", &[("app.contract", source)]);

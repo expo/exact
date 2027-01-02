@@ -10,7 +10,7 @@ pub(crate) struct Media {
     turn: u64,
     /// The files of a release that replaced another one, until the window takes them.
     #[cfg(feature = "signed-live")]
-    pub art: Option<Art>,
+    pub art: Option<Box<Art>>,
 }
 
 /// The pictures and drawings that a release brings.
@@ -19,6 +19,13 @@ pub(crate) struct Media {
 pub(crate) struct Art {
     pub images: exact_linux_api::Images,
     pub drawings: std::collections::HashMap<u32, std::sync::Arc<exact_vector::shapes::Drawing>>,
+}
+
+#[cfg(feature = "signed-live")]
+impl Art {
+    pub(crate) fn empty(&self) -> bool {
+        self.images.empty() && self.drawings.is_empty()
+    }
 }
 
 impl Media {
