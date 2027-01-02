@@ -453,6 +453,10 @@ The first window to draw starts the health timer and update checks once
 per launch, even if the primary window is closed. The `mac_push` test serves a damaged
 file for a signed update, relaunches and then serves the intact file.
 
+The publisher records the local pictures the plan can display from the
+staged app, after exclusions and SVG rendering. Windows and native menus
+read them through the delegate that opened the plan (LLP 1172.014).
+
 A standalone Mac app with `delivery.json` can call `relaunch()`. Its signed
 capability selects the command. The delegate checks its update store.
 Only a staged release requests termination. The host asks the document
@@ -2620,10 +2624,10 @@ the latest value through the same collection view (LLP 1279.000).
 An account collection shares its compiled libraries across windows.
 Number calls at the origin because window engines can issue the same
 ticket. Keep the original door capability for delivery under its login.
-An account view has no worker to receive a display callback. Refuse a
-typed stream by name when the account plan calls it. The same library
-can answer other sources once. If a callback opens a stream at run time,
-cancel it and answer the call once with a failure that names the source.
+The account view schedules its own display callback on the same pacer
+as a local collection. Flush only that window’s buffered samples.
+Pass each open, sample and end through the account door under the
+original login lease (LLP 1172.009.001 §3).
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,
