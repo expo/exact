@@ -30,6 +30,7 @@ paths = [
     "web/tests/support/published-rows.mjs",
     "web/tests/support/scroll-commands.mjs",
     "web/tests/support/selection-regressions.mjs",
+    "web/tests/support/windowed-listbox.mjs",
     "tools/browser",
     "package.json",
     "bun.lock",
