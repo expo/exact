@@ -115,14 +115,15 @@ pub fn measure_open_image(
     Some((w, w, h, None))
 }
 
-/// The content width of an image whose own width is a percentage without a basis: its natural
-/// width, or the width that its height gives. A percentage of a height counts as `auto`: the caller
-/// knows that there is none around it.
+/// The content width of an image without its own width: its natural width, or the width that its
+/// height gives. A percentage of a height counts as `auto`: the caller knows that there is none
+/// around it. `basis` is the width that its padding in percent refers to.
 #[cold]
 #[inline(never)]
 pub fn natural_image_width(
     style: &BoxStyle,
     source: &dyn MeasureLeaf,
+    basis: Option<U>,
     calc: &CalcTable,
 ) -> Option<U> {
     // A limit to the height would limit the width by the ratio.
@@ -132,7 +133,7 @@ pub fn natural_image_width(
     {
         return None;
     }
-    let edges = box_edges(style, None, calc).ok()?;
+    let edges = box_edges(style, basis, calc).ok()?;
     let height = resolve_length(style.size[1], None, calc).ok()?;
     let height = height.map(|v| style.specified_border_size(v, 1, edges[1]) - edges[1]);
     Some(measure_image(style, source, [None, height], edges)?[0])
