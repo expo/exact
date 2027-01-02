@@ -6,6 +6,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
 import {publishedPage, scriptIn, webPublisher, withBrowserApp} from './support/browser.mjs';
 import {registerScriptStreams} from './support/script-streams.mjs';
+import '../../modules/packages/ink/tests/edits.mjs';
 
 const fixture = join(import.meta.dir, 'fixtures/local-read');
 

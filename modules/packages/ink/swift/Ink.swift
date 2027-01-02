@@ -1,6 +1,10 @@
 import ExactAppModules
 import Foundation
 
+#if os(iOS)
+  import UIKit
+#endif
+
 final class ExactInkModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
     [Ink.tag: Ink.factory { _, events in Ink(events: events) }]
@@ -17,9 +21,15 @@ extension InkPoint {
   }
 }
 
+private func inkColor(_ value: String?) -> String {
+  guard let value, value.utf8.count == 7, value.first == "#",
+    value.dropFirst().allSatisfy({ $0.isHexDigit })
+  else { return "#000000" }
+  return value
+}
+
 extension InkStroke {
   var rgb: UInt32 {
-    guard color.count == 7, color.first == "#" else { return 0 }
     return UInt32(color.dropFirst(), radix: 16) ?? 0
   }
 }
@@ -30,6 +40,9 @@ final class Ink: ExactInk_InkCanvas {
   private(set) var strokes: [InkStroke] = []
   private(set) var style = InkStroke(points: [], color: "#000000", width: 3, tool: .pen)
   override var view: ExactNativeView { pad }
+  #if os(iOS)
+    override var contentScrollView: UIScrollView? { nil }
+  #endif
 
   override init(events: ExactNativeEvents) {
     super.init(events: events)
@@ -40,23 +53,34 @@ final class Ink: ExactInk_InkCanvas {
     let old = previous
     previous = props
     style = InkStroke(
-      points: [], color: props.inkColor ?? "#000000",
+      points: [], color: inkColor(props.inkColor),
       width: max(0.1, props.inkWidth ?? 3), tool: props.tool ?? .pen)
     pad.configure(style, props.drawingPolicy == .pencilOnly)
-    var next = props.strokes
+    // A command can arrive before the app echoes the last drawing event.
+    var next = strokes
+    if old?.strokes != props.strokes {
+      next = props.strokes.compactMap { stroke in
+        guard !stroke.points.isEmpty else { return nil }
+        return InkStroke(
+          points: stroke.points, color: inkColor(stroke.color), width: stroke.width,
+          tool: stroke.tool)
+      }
+    }
     var edited = false
     if let old {
-      edited = true
       if old.clearVersion != props.clearVersion {
         next = []
-      } else if old.undoVersion != props.undoVersion {
+        edited = true
+      }
+      if old.undoVersion != props.undoVersion {
         _ = next.popLast()
-      } else if old.recolorVersion != props.recolorVersion {
+        edited = true
+      }
+      if old.recolorVersion != props.recolorVersion {
         next = next.map {
           InkStroke(points: $0.points, color: style.color, width: $0.width, tool: $0.tool)
         }
-      } else {
-        edited = false
+        edited = true
       }
     }
     if edited || strokes != next {

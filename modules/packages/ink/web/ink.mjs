@@ -89,17 +89,23 @@ class Pad {
     this.style = { color: rgb(inkColor), width: Math.max(0.1, inkWidth ?? 3), tool: tool ?? 'pen' };
     this.penOnly = drawingPolicy === 'pencilOnly';
     const changed = key => this.props && props[key] !== this.props[key];
-    let next = strokes;
-    if (changed('clearVersion')) next = [];
-    else if (changed('undoVersion')) next = strokes.slice(0, -1);
-    else if (changed('recolorVersion')) next = strokes.map(s => ({ ...s, color: this.style.color }));
+    const clear = changed('clearVersion');
+    const undo = changed('undoVersion');
+    const recolor = changed('recolorVersion');
+    const edited = clear || undo || recolor;
+    // The app may send a command before echoing the last drawing event.
+    let next = sameDrawing(this.props?.strokes, strokes) ? this.strokes
+      : strokes.filter(s => s.points.length).map(s => ({ ...s, color: rgb(s.color) }));
+    if (clear) next = [];
+    if (undo) next = next.slice(0, -1);
+    if (recolor) next = next.map(s => ({ ...s, color: this.style.color }));
     this.props = props;
-    if (next === strokes && sameDrawing(this.strokes, next)) return;
+    if (!edited && sameDrawing(this.strokes, next)) return;
     this.cancel();
     this.pad.replaceChildren();
     this.strokes = next;
     for (const stroke of next) this.draw(stroke);
-    if (next !== strokes) this.publish('edited', next);
+    if (edited) this.publish('edited', next);
   }
 
   cancel() {

@@ -228,7 +228,7 @@ The other Swift providers depend on interfaces the Watch app cannot use.
 | `@exact/language-model`, `@exact/translation` | SystemLanguageModel and TranslationSession are unavailable. |
 | `@exact/local-server` | The provider binds a BSD listener. [Physical watches do not support BSD sockets](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos). |
 | `@exact/login-item` | Login items require macOS. |
-| `@exact/maps`, `@exact/pencil` | Their native views require MKMapView or pencil interaction. |
+| `@exact/ink`, `@exact/maps`, `@exact/pencil` | Their native views require a drawing surface, MKMapView or pencil interaction. |
 | `@exact/oauth` | The Swift session requires an issuer transport and the package cannot scope its issuer grant. Use `@exact/auth-session` to open the authorization page. |
 | `@exact/sensors` | Its only stream, `hingeChanges`, needs UIHingeInteraction. Compiled code can use Core Motion. |
 
@@ -4990,10 +4990,12 @@ black pen of width 3. Set `drawingPolicy="pencilOnly"` to require a stylus.
 The default is `anyInput`. `strokeBegan` reports the previous count.
 `strokeEnded` returns the whole drawing with its new `count`.
 
-Increment one of `undoVersion`, `clearVersion` or `recolorVersion` to remove
+Increment `undoVersion`, `clearVersion` or `recolorVersion` to remove
 the last stroke, erase all strokes or apply `inkColor` to every stroke.
-Save the result from `edited`. A new view takes the current versions without
-repeating an edit.
+The view applies changed versions in order (clear, undo, recolor) and sends
+one `edited` event. Save its drawing in app state.
+The view skips strokes without points and uses black for invalid colors.
+A new view takes the current versions without repeating an edit.
 
 ### `@exact/pencil`
 

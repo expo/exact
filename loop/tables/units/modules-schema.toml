@@ -63,6 +63,7 @@ paths = [
   "modules/registry/declarations/device.json",
   "modules/registry/declarations/dictionary.json",
   "modules/registry/declarations/in-app-browser.json",
+  "modules/registry/declarations/ink.json",
   "modules/registry/declarations/language-model.json",
   "modules/registry/declarations/local-auth.json",
   "modules/registry/declarations/local-network.json",

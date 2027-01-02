@@ -882,6 +882,52 @@ fn pencil_interaction_delivers_typed_gestures() -> exact_apple_tool::Result<()> 
 }
 
 #[test]
+fn ink_canvas_links_only_with_a_placed_current_schema() {
+    use exact_apple_tool::build::native_views::local;
+
+    let app = repo_root().join("modules/packages/ink/tests/pad");
+    let plain = contract::compile("component App:\n  view:\n    text \"Guide\"\n").unwrap();
+    for host in ["ios", "macos"] {
+        let link = if host == "ios" {
+            local::ios
+        } else {
+            local::macos
+        };
+        let built = contract::compile_path_for_build(
+            &app.join("app.contract"),
+            Default::default(),
+            Some(host),
+        )
+        .unwrap();
+        let mut plan = built.compiled.0.unwrap().0;
+        let packages = link(&plan, &app).unwrap();
+        assert!(packages.selected() && packages.views && !packages.calls);
+        assert!(!link(&plain, &app).unwrap().selected());
+        let extension = plan.views[0].extension;
+        plan.strings.set(
+            extension.0 as usize,
+            format!("schema:core:{}", "0".repeat(64)),
+        );
+        let reason = link(&plan, &app).err().expect("linked stale ink");
+        assert!(
+            reason.contains("Recompile") && reason.contains("/ink"),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "draws over changing guides and rotates a release app on an iOS simulator"]
+fn ink_canvas_touch() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "package-ink",
+        "appearance/package-ink/app.contract",
+        "testPackageInk",
+        &include_str!("../appearance/ink/Observe.swift").replace("testInk", "testPackageInk"),
+    )
+}
+
+#[test]
 fn ink_canvas_requires_a_drawing_provider() {
     let app = repo_root().join("modules/packages/ink/tests/pad");
     for host in ["ios", "macos", "web"] {
