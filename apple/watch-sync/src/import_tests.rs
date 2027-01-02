@@ -2,7 +2,8 @@
 //! failures that a small world allows, and named cases for single orderings.
 //!
 //! The world is three phones, two revisions each, two selectable names, and a
-//! failure after any step. The search visits every store those reach.
+//! failure after any step. The search visits every store those reach, and one
+//! of each group that differs only in which phone is which.
 use super::import::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -25,6 +26,9 @@ struct World {
     values: [Option<Snapshot>; NAMES.len()],
     /// The snapshot the record stands for.
     source: Option<Snapshot>,
+    /// The highest revision of each phone that began an import, or 0 once the
+    /// phone is retired and the record refuses it at any revision.
+    begun: [u64; SENDERS.len()],
     generation: u64,
 }
 
@@ -52,7 +56,19 @@ fn name(n: &str) -> usize {
 /// Stop after any step to simulate an interruption.
 fn perform(world: &mut World, step: &Step, snapshot: Option<Snapshot>) {
     match step {
-        Step::Journal(journal) => world.meta.journal = Some(journal.clone()),
+        Step::Abandon(abandoned) => world.meta.abandoned = abandoned.clone(),
+        Step::Journal(journal) => {
+            if let Some(new) = snapshot {
+                let begun = &mut world.begun[new.sender];
+                assert!(
+                    *begun <= new.revision,
+                    "{new:?} began after revision {begun}: {:?}",
+                    world.meta
+                );
+                *begun = new.revision;
+            }
+            world.meta.journal = Some(journal.clone());
+        }
         Step::Invalidate => {}
         Step::Write(n) => {
             world.values[name(n)] = Some(snapshot.expect("a write has a snapshot"));
@@ -74,6 +90,11 @@ fn perform(world: &mut World, step: &Step, snapshot: Option<Snapshot>) {
                 }
             }
             assert!(record.retired.len() <= RETIRED);
+            for (sender, begun) in SENDERS.iter().zip(&mut world.begun) {
+                if record.retired.iter().any(|r| r == sender) {
+                    *begun = 0;
+                }
+            }
             world.meta.received = Some(record.clone());
             world.source = snapshot.or(world.source);
         }
@@ -106,6 +127,10 @@ fn assert_whole(world: &World) {
 
 /// The steps keep the order readers in other processes rely on.
 fn assert_ordered(steps: &[Step]) {
+    let steps = match steps {
+        [Step::Abandon(_), rest @ ..] => rest,
+        _ => steps,
+    };
     let [Step::Journal(_), Step::Invalidate, changes @ .., Step::Generation, Step::Invalidate, Step::Clear] =
         steps
     else {
@@ -133,17 +158,16 @@ enum Move {
 
 fn moves() -> Vec<Move> {
     let mut moves = Vec::new();
-    for policy in [0b01, 0b11] {
+    // A snapshot that carries only `x` is the same move under either selection.
+    for (policy, carries) in [(0b01, 0b11), (0b11, 0b01), (0b11, 0b11)] {
         for sender in 0..SENDERS.len() {
             for revision in 1..=2 {
-                for carries in [0b01, 0b11] {
-                    let snapshot = Snapshot {
-                        sender,
-                        revision,
-                        carries,
-                    };
-                    moves.push(Move::Apply { snapshot, policy });
-                }
+                let snapshot = Snapshot {
+                    sender,
+                    revision,
+                    carries,
+                };
+                moves.push(Move::Apply { snapshot, policy });
             }
         }
     }
@@ -180,6 +204,72 @@ fn imports(world: &World, moves: &[Move]) -> Vec<(Move, Vec<Step>, Option<Snapsh
     plans
 }
 
+/// The same store with its phones renamed in the order the metadata mentions
+/// them. Decisions only compare phones for equality, so stores that differ in
+/// those names decide alike. The order of abandoned imports matters only past
+/// `RETIRED`, which this world cannot reach, and one that the record already
+/// refuses changes no decision.
+fn canonical(world: &World) -> World {
+    fn index(sender: &str) -> usize {
+        SENDERS.iter().position(|s| *s == sender).unwrap()
+    }
+    let mut world = world.clone();
+    let World { meta, .. } = &mut world;
+    if let Some(r) = &meta.received {
+        meta.abandoned.retain(|s| {
+            !r.retired.contains(&s.sender) && (s.sender != r.sender || s.revision > r.revision)
+        });
+    }
+    let accepted = meta
+        .received
+        .iter()
+        .flat_map(|r| [&r.sender].into_iter().chain(&r.retired));
+    let pending = meta.journal.iter().filter_map(|j| j.sender.as_ref());
+    let mut order: Vec<usize> = Vec::new();
+    for sender in accepted.chain(pending) {
+        if !order.contains(&index(sender)) {
+            order.push(index(sender));
+        }
+    }
+    meta.abandoned.sort_by_key(|s| {
+        (
+            s.revision,
+            order
+                .iter()
+                .position(|o| *o == index(&s.sender))
+                .unwrap_or(SENDERS.len()),
+        )
+    });
+    for sender in meta
+        .abandoned
+        .iter()
+        .map(|s| index(&s.sender))
+        .chain(0..SENDERS.len())
+    {
+        if !order.contains(&sender) {
+            order.push(sender);
+        }
+    }
+    if order.is_sorted() {
+        return world;
+    }
+    let renamed = |sender: usize| order.iter().position(|o| *o == sender).unwrap();
+    let received = meta
+        .received
+        .iter_mut()
+        .flat_map(|r| [&mut r.sender].into_iter().chain(&mut r.retired));
+    let pending = meta.journal.iter_mut().filter_map(|j| j.sender.as_mut());
+    let abandoned = meta.abandoned.iter_mut().map(|s| &mut s.sender);
+    for sender in received.chain(pending).chain(abandoned) {
+        *sender = SENDERS[renamed(index(sender))].into();
+    }
+    for held in world.values.iter_mut().chain([&mut world.source]).flatten() {
+        held.sender = renamed(held.sender);
+    }
+    world.begun = std::array::from_fn(|i| world.begun[order[i]]);
+    world
+}
+
 #[test]
 fn every_reachable_store_is_one_import_or_refuses_readers() {
     let mut seen = HashSet::from([World::default()]);
@@ -201,9 +291,10 @@ fn every_reachable_store_is_one_import_or_refuses_readers() {
                     continue;
                 }
                 perform(&mut next, step, *snapshot);
-                if !seen.contains(&next) {
-                    seen.insert(next.clone());
-                    queue.push_back(next.clone());
+                let reached = canonical(&next);
+                if !seen.contains(&reached) {
+                    seen.insert(reached.clone());
+                    queue.push_back(reached);
                 }
             }
             assert!(next.meta.journal.is_none());
@@ -216,31 +307,19 @@ fn every_reachable_store_is_one_import_or_refuses_readers() {
             }
         }
     }
-    assert_eq!(seen.len(), 32_424);
+    assert_eq!(seen.len(), 26_202);
 }
 
 /// An unfinished import is finished, in one application, by the snapshot that
-/// began it and by any current snapshot of the phone already accepted.
+/// began it and by the newest snapshot that the accepted phone began.
 fn recovers(world: &World) {
     let Some(journal) = &world.meta.journal else {
         return;
     };
-    let mut finishers = Vec::new();
-    if let Some(sender) = &journal.sender {
-        let sender = SENDERS.iter().position(|s| s == sender).unwrap();
-        finishers.push((sender, journal.revision));
-    }
-    if let Some(record) = &world.meta.received {
-        let sender = SENDERS.iter().position(|s| *s == record.sender).unwrap();
-        // A newer journal of the same phone is finished by that revision.
-        let newer = journal
-            .sender
-            .as_ref()
-            .filter(|s| **s == record.sender)
-            .map_or(0, |_| journal.revision);
-        finishers.push((sender, record.revision.max(newer)));
-    }
-    for (sender, revision) in finishers {
+    let accepted = world.meta.received.as_ref().map(|r| &r.sender);
+    for finisher in journal.sender.iter().chain(accepted) {
+        let sender = SENDERS.iter().position(|s| s == finisher).unwrap();
+        let revision = world.begun[sender];
         for policy in [0b01, 0b11] {
             let snapshot = Snapshot {
                 sender,
@@ -376,6 +455,7 @@ fn a_narrower_selection_deletes_replicas_only_inside_an_accepted_import() {
     let meta = Meta {
         received: Some(record("phone", 1, &["x", "y"])),
         journal: None,
+        ..Meta::default()
     };
     // The retained context still carries both; this binary selects `x`.
     let decision = decide(&meta, &snapshot("phone", 1, &["x"]));
@@ -395,6 +475,7 @@ fn a_wider_selection_imports_the_accepted_revision_again() {
     let meta = Meta {
         received: Some(record("phone", 10, &["x"])),
         journal: None,
+        ..Meta::default()
     };
     assert_eq!(
         decide(&meta, &snapshot("phone", 10, &["x"])),
@@ -424,6 +505,7 @@ fn the_accepted_phone_finishes_a_replacement_phones_failed_import() {
             revision: 2,
             names: vec!["x".into(), "y".into()],
         }),
+        ..Meta::default()
     };
     let decision = decide(&meta, &snapshot("a", 1, &["x", "y"]));
     let Decision::Import(steps) = &decision else {
@@ -470,7 +552,8 @@ fn a_phone_past_the_retired_bound_is_imported() {
         for step in steps {
             match step {
                 Step::Record(record) => meta.received = Some(record),
-                Step::Journal(_)
+                Step::Abandon(_)
+                | Step::Journal(_)
                 | Step::Invalidate
                 | Step::Write(_)
                 | Step::Delete(_)
@@ -497,6 +580,7 @@ fn caches_expire_before_values_change_and_before_the_journal_clears() {
     let meta = Meta {
         received: Some(record("phone", 1, &["x", "y"])),
         journal: None,
+        ..Meta::default()
     };
     let Decision::Import(import) = decide(&meta, &snapshot("phone", 2, &["x"])) else {
         panic!("a newer revision is imported");
@@ -670,6 +754,103 @@ fn sign_out_can_skip_revisions_and_survives_a_late_delivery() {
         assert_eq!(end.meta.received, Some(record("a", 4, &[])));
         assert_eq!(end.values, [None, None]);
     }
+}
+
+/// Revision 4 begins and stops before it is recorded. Once its journal is gone,
+/// revision 3 stays refused and revision 4 can still be imported.
+#[test]
+fn an_abandoned_import_still_refuses_older_snapshots() {
+    let apply = |sender, revision, carries| Move::Apply {
+        snapshot: Snapshot {
+            sender,
+            revision,
+            carries,
+        },
+        policy: 0b11,
+    };
+    let retire_all = Move::Retire { policy: 0 };
+    let first = apply(0, 1, 0b11);
+    let cases = [
+        // A sign-out, then an empty selection, with and without a record.
+        (Some(first), apply(0, 4, 0), retire_all, apply(0, 3, 0b11)),
+        (None, apply(0, 4, 0), retire_all, apply(0, 3, 0b11)),
+        // A replacement phone, then the accepted phone's retained snapshot.
+        (Some(first), apply(1, 4, 0b11), first, apply(1, 3, 0b11)),
+    ];
+    for (before, newer, end, late) in cases {
+        let before: Vec<_> = before.into_iter().map(|m| (m, None)).collect();
+        let start = timeline(&World::default(), &before).pop().unwrap();
+        // `Step::Journal` and `Step::Invalidate` ran.
+        let begun = timeline(&start, &[(newer, Some(2))]).pop().unwrap();
+        for cut in timeline(&begun, &[(end, None)]) {
+            let whole = timeline(&cut, &[(end, None)]).pop().unwrap();
+            assert_eq!(
+                decision(&cut, late).0,
+                match cut.meta.journal {
+                    Some(_) => Decision::Blocked,
+                    None => Decision::Current,
+                }
+            );
+            assert!(whole.meta.journal.is_none());
+            assert_eq!(decision(&whole, late).0, Decision::Current);
+            assert!(matches!(decision(&whole, newer).0, Decision::Import(_)));
+        }
+    }
+}
+
+#[test]
+fn abandoned_imports_are_bounded_and_keep_the_latest() {
+    let mut meta = Meta::default();
+    for n in 0..RETIRED + 8 {
+        meta.journal = Some(Journal {
+            sender: Some(format!("phone-{n}")),
+            revision: 4,
+            names: vec!["x".into()],
+        });
+        let Decision::Import(steps) = retire(&meta, &[]) else {
+            panic!("phone {n}'s import was not retired");
+        };
+        let Step::Abandon(abandoned) = &steps[0] else {
+            panic!("phone {n}'s revision was lost: {steps:?}");
+        };
+        meta.abandoned = abandoned.clone();
+        meta.journal = None;
+    }
+    assert_eq!(meta.abandoned.len(), RETIRED);
+    assert_eq!(meta.abandoned[0].sender, "phone-8");
+    let saved = abandoned_json(&meta.abandoned);
+    assert_eq!(read_abandoned(&saved).unwrap(), meta.abandoned);
+    for (field, value) in [
+        ("revision", serde_json::json!(0)),
+        ("sender", serde_json::json!("phone-9")),
+        ("sender", serde_json::Value::Null),
+    ] {
+        let mut damaged = saved.clone();
+        damaged[0][field] = value;
+        assert!(read_abandoned(&damaged).is_err(), "{damaged}");
+    }
+    let mut long = meta.abandoned.clone();
+    long.push(Sent {
+        sender: "phone-0".into(),
+        revision: 1,
+    });
+    assert!(read_abandoned(&abandoned_json(&long)).is_err());
+    assert!(read_abandoned(&serde_json::Value::Null).is_err());
+}
+
+#[test]
+fn a_name_twice_is_damage_and_is_never_written() {
+    let saved = record("phone", 1, &["x", "y"]);
+    let mut json = saved.json();
+    json["names"] = serde_json::json!(["x", "x"]);
+    assert!(Record::read(&json).is_err());
+    json["sender"] = serde_json::json!("phone");
+    assert!(Journal::read(&json).is_err());
+    let Decision::Import(steps) = decide(&Meta::default(), &snapshot("phone", 1, &["y", "x", "y"]))
+    else {
+        panic!("a first snapshot is imported");
+    };
+    assert!(steps.contains(&Step::Record(saved)));
 }
 
 #[test]

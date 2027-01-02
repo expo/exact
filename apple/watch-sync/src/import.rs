@@ -7,7 +7,8 @@
 //! must stop the operation, including before first unlock (LLP 1172.009.000 D4).
 use serde_json::{json, Value};
 
-/// How many replaced phones' identities are remembered.
+/// How many replaced phones are remembered, and how many phones whose import
+/// was abandoned.
 pub const RETIRED: usize = 32;
 
 /// The last finished import.
@@ -34,6 +35,10 @@ pub struct Journal {
 pub struct Meta {
     pub received: Option<Record>,
     pub journal: Option<Journal>,
+    /// The highest revision of each phone whose import began and then lost its
+    /// journal to a retirement or another phone, oldest first. Nothing clears
+    /// it, so an older snapshot of that phone stays refused.
+    pub abandoned: Vec<Sent>,
 }
 
 /// A complete snapshot validated for this pairing. The host checks the sender,
@@ -42,12 +47,15 @@ pub struct Meta {
 pub struct Incoming {
     pub sender: String,
     pub revision: u64,
-    /// The names it carries that this binary selects, sorted.
+    /// The names it carries that this binary selects.
     pub names: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
+    /// Save `Meta::abandoned`. It comes before the journal that replaces the
+    /// abandoned one, so no interruption loses the revision.
+    Abandon(Vec<Sent>),
     Journal(Journal),
     /// Expire what other processes cached from the store (complication timelines).
     Invalidate,
@@ -72,8 +80,9 @@ pub enum Decision {
 /// Expire cached values before the first write so readers cannot serve the old
 /// account. Expire them again before clearing the journal so nothing cached
 /// during the import outlives it.
-fn steps(journal: Journal, values: Vec<Step>, record: Option<Record>) -> Vec<Step> {
-    let mut steps = vec![Step::Journal(journal), Step::Invalidate];
+fn steps(meta: &Meta, journal: Journal, values: Vec<Step>, record: Option<Record>) -> Vec<Step> {
+    let mut steps = Vec::from_iter(meta.abandon(&journal).map(Step::Abandon));
+    steps.extend([Step::Journal(journal), Step::Invalidate]);
     steps.extend(values);
     steps.extend(record.map(Step::Record));
     steps.extend([Step::Generation, Step::Invalidate, Step::Clear]);
@@ -94,6 +103,57 @@ impl Meta {
             self.journal.as_ref().map_or(&[], |j| &j.names),
         )
     }
+
+    /// The highest revision of this phone that an import recorded or began.
+    fn begun(&self, sender: &str) -> u64 {
+        let recorded = self
+            .received
+            .iter()
+            .map(|r| (r.sender.as_str(), r.revision));
+        let pending = self
+            .journal
+            .iter()
+            .filter_map(|j| Some((j.sender.as_deref()?, j.revision)));
+        let abandoned = self
+            .abandoned
+            .iter()
+            .map(|s| (s.sender.as_str(), s.revision));
+        recorded
+            .chain(pending)
+            .chain(abandoned)
+            .filter(|(s, _)| *s == sender)
+            .map(|(_, revision)| revision)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Whether the record alone refuses what is older than this revision.
+    fn recorded(&self, sent: &Sent) -> bool {
+        self.received.as_ref().is_some_and(|r| {
+            r.retired.contains(&sent.sender)
+                || (r.sender == sent.sender && r.revision >= sent.revision)
+        })
+    }
+
+    /// The new `abandoned` if `next` replaces the journal of another phone's
+    /// import, or of any phone's for a retirement.
+    fn abandon(&self, next: &Journal) -> Option<Vec<Sent>> {
+        let journal = self.journal.as_ref().filter(|j| j.sender != next.sender)?;
+        let sent = Sent {
+            sender: journal.sender.clone()?,
+            revision: journal.revision,
+        };
+        if self.recorded(&sent) || self.abandoned.contains(&sent) {
+            return None;
+        }
+        let mut abandoned = self.abandoned.clone();
+        abandoned.retain(|s| s.sender != sent.sender && !self.recorded(s));
+        if abandoned.len() >= RETIRED {
+            abandoned.remove(0);
+        }
+        abandoned.push(sent);
+        Some(abandoned)
+    }
 }
 
 /// Only a finished store answers `Current`. A pending journal requires an
@@ -106,28 +166,27 @@ pub fn decide(meta: &Meta, incoming: &Incoming) -> Decision {
     } else {
         Decision::Current
     };
-    if journal.is_some_and(|j| {
-        j.sender.as_deref() == Some(&incoming.sender) && j.revision > incoming.revision
-    }) {
-        return Decision::Blocked;
-    }
-    if old.is_some_and(|r| r.retired.contains(&incoming.sender)) {
+    if old.is_some_and(|r| r.retired.contains(&incoming.sender))
+        || meta.begun(&incoming.sender) > incoming.revision
+    {
         return unfinished;
     }
-    if let Some(r) = old.filter(|r| r.sender == incoming.sender) {
-        // A new binary can select different names in the same sealed snapshot.
-        if r.revision > incoming.revision
-            || (journal.is_none() && r.revision == incoming.revision && r.names == incoming.names)
-        {
-            return unfinished;
-        }
+    // A saved record with a name twice is refused, so never write one.
+    let names = merged(&incoming.names, &[]);
+    // A new binary can select different names in the same sealed snapshot.
+    if journal.is_none()
+        && old.is_some_and(|r| {
+            r.sender == incoming.sender && r.revision == incoming.revision && r.names == names
+        })
+    {
+        return unfinished;
     }
     let known = meta.known();
-    let mut values: Vec<Step> = incoming.names.iter().cloned().map(Step::Write).collect();
+    let mut values: Vec<Step> = names.iter().cloned().map(Step::Write).collect();
     values.extend(
         known
             .iter()
-            .filter(|n| !incoming.names.contains(n))
+            .filter(|n| !names.contains(n))
             .cloned()
             .map(Step::Delete),
     );
@@ -139,16 +198,17 @@ pub fn decide(meta: &Meta, incoming: &Incoming) -> Decision {
         retired.push(previous.sender.clone());
     }
     Decision::Import(steps(
+        meta,
         Journal {
             sender: Some(incoming.sender.clone()),
             revision: incoming.revision,
-            names: merged(&incoming.names, &known),
+            names: merged(&names, &known),
         },
         values,
         Some(Record {
             sender: incoming.sender.clone(),
             revision: incoming.revision,
-            names: incoming.names.clone(),
+            names,
             retired,
         }),
     ))
@@ -177,6 +237,7 @@ pub fn retire(meta: &Meta, allowed: &[String]) -> Decision {
         r
     });
     Decision::Import(steps(
+        meta,
         Journal {
             sender: None,
             revision: 0,
@@ -201,8 +262,9 @@ pub fn coherent(before: Option<&Mark>, after: Option<&Mark>) -> bool {
     matches!((before, after), (Some(a), Some(b)) if !a.journal && !b.journal && a.generation == b.generation)
 }
 
-/// The phone's identity and the last revision it spent.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// A phone's identity and one of its revisions. The phone saves the last one it
+/// spent.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Sent {
     pub sender: String,
     pub revision: u64,
@@ -250,7 +312,10 @@ fn names(value: &Value) -> Result<Vec<String>, InvalidMetadata> {
         names.push(name.to_owned());
     }
     names.sort();
-    names.dedup();
+    // A name twice can stand where another was lost, and its value would stay.
+    if names.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(InvalidMetadata);
+    }
     Ok(names)
 }
 
@@ -313,4 +378,25 @@ impl Sent {
     pub fn json(&self) -> Value {
         json!({"sender": self.sender, "revision": self.revision})
     }
+}
+
+/// Read `Meta::abandoned`.
+pub fn read_abandoned(value: &Value) -> Result<Vec<Sent>, InvalidMetadata> {
+    let saved = value.as_array().ok_or(InvalidMetadata)?;
+    if saved.len() > RETIRED {
+        return Err(InvalidMetadata);
+    }
+    let mut abandoned: Vec<Sent> = Vec::new();
+    for item in saved {
+        let sent = Sent::read(item)?;
+        if sent.revision == 0 || abandoned.iter().any(|s| s.sender == sent.sender) {
+            return Err(InvalidMetadata);
+        }
+        abandoned.push(sent);
+    }
+    Ok(abandoned)
+}
+
+pub fn abandoned_json(abandoned: &[Sent]) -> Value {
+    abandoned.iter().map(Sent::json).collect()
 }
