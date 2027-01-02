@@ -840,15 +840,22 @@ impl Shapes {
         let next = bodies.len();
         format!("shape{}", bodies.entry((action, body)).or_insert(next))
     }
-    pub fn action(&self, handler: &exact_plan::HandlersRow, body: &str, mode_arg: &str) -> String {
+    pub fn action(
+        &self,
+        plan: &Plan,
+        handler: &exact_plan::HandlersRow,
+        body: &str,
+        mode_arg: &str,
+    ) -> String {
         let params = (0..handler.args.len)
             .map(|i| format!("const p{i}=s[{}];", 6 + i))
             .collect::<String>();
         let result = pick(handler.event == exact_plan::EventKind::Hover, "return ");
+        let turn = crate::leave::turn(plan);
         self.function(
             Some(handler.action),
             format!(
-                "(e,s,k){{e.stopPropagation();{result}turn(({mode_arg})=>{{{params}{body}}})}}"
+                "(e,s,k){{e.stopPropagation();{result}{turn}(({mode_arg})=>{{{params}{body}}})}}"
             ),
         )
     }

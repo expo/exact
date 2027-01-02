@@ -14,12 +14,20 @@ const STACK = `routes nav:
 
 component App:
   state moves = 0
+  state near = "Rail about"
+  state far = "Rail note"
   action follow(url: string):
     moves = moves + 1
     nav = push(nav, url)
+  action jump(url: string):
+    nav = go(nav, url)
   view:
     main navigationKey=\`\${top(nav).id}\` navigate=follow:
       text \`\${moves}\` testId="moves"
+      column:
+        button near press=jump("/about")
+      column:
+        button far press=jump("/notes/7")
       outlet
 
 component Home:
@@ -146,9 +154,11 @@ beforeAll(() => {
   for (const [name, source] of Object.entries({stack: STACK, split: SPLIT, sheet: SHEET}))
     sites[name] = [false, true].map(dev => publishLiteral(dir, name + (dev ? '-dev' : ''), source, cli, dev));
   sites.plain = [publishLiteral(dir, 'plain', PLAIN, cli)];
-  sites.embed = join(dir, 'stack', 'embed');
-  const embed = Bun.spawnSync([cli, '--static-web', 'build', join(dir, 'stack'), '--out', sites.embed, '--embed']);
-  expect(embed.exitCode, embed.stdout.toString()).toBe(0);
+  for (const history of ['memory', 'document']) {
+    const out = sites[history] = join(dir, 'stack', history);
+    const embed = Bun.spawnSync([cli, '--static-web', 'build', join(dir, 'stack'), '--out', out, '--embed', '--history', history]);
+    expect(embed.exitCode, embed.stdout.toString()).toBe(0);
+  }
 }, 300000);
 afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
 
@@ -196,6 +206,17 @@ for (const engine of ['chromium', 'firefox', 'webkit']) describe(engine, () => {
     await heading(page, 'About');
     expect(await path(page)).toBe('/about');
     expect(await page.getByTestId('moves').textContent()).toBe('2');
+  });
+
+  check('a button that shares its code with its neighbour asks', 'stack', async given => {
+    for (const {out, routes: [{document}]} of sites.stack)
+      expect(await Bun.file(join(out, document)).text()).toContain('shapeSites');
+    const {page} = given, before = await editor(given);
+    await press(page, 'Rail about');
+    await asked(page);
+    await kept(page, '/notes/2', before);
+    await answer(page, 'Discard');
+    await heading(page, 'About');
   });
 
   check('an empty draft leaves without a question', 'stack', async given => {
@@ -268,6 +289,52 @@ for (const engine of ['chromium', 'firefox', 'webkit']) describe(engine, () => {
     await heading(page, 'Note 1');
     await kept(page, '/notes/1', before);
   });
+
+  check('a draft discarded under another page stays gone after a reload', 'stack', async given => {
+    const {page} = given;
+    await given.open('/');
+    await follow(page, 'One');
+    await heading(page, 'Note 1');
+    await draftIn(page);
+    await follow(page, 'About');
+    await heading(page, 'About');
+    await travel(page, -2);
+    await asked(page);
+    await answer(page, 'Discard');
+    await heading(page, 'Home');
+    await page.reload();
+    await travel(page, 1);
+    await heading(page, 'Note 1');
+    expect(await title(page).inputValue()).toBe('');
+    // The new draft of the same entry is kept.
+    await draftIn(page);
+    page.once('dialog', dialog => dialog.accept());
+    await page.reload();
+    await heading(page, 'Note 1');
+    expect(await title(page).inputValue()).toBe('Draft');
+  });
+
+  check('Back asks each time without the Navigation API', 'stack', async given => {
+    const {page} = given;
+    await given.open('/about');
+    // A link loads a document in such a browser. This press does not.
+    await press(page, 'Rail note');
+    for (let i = 0; i < 2; i++) {
+      await heading(page, 'Note 7');
+      expect(await title(page).inputValue()).toBe('');
+      await draftIn(page);
+      for (const choice of ['Keep Editing', 'Discard']) {
+        await travel(page, -1);
+        await asked(page);
+        expect(await path(page)).toBe('/notes/7');
+        expect(await title(page).inputValue()).toBe('Draft');
+        await answer(page, choice);
+      }
+      await heading(page, 'About');
+      await page.waitForFunction(() => location.pathname === '/about');
+      await travel(page, 1);
+    }
+  }, {init: () => Object.defineProperty(self, 'navigation', {value: undefined})});
 
   check('the browser asks before a document with a draft unloads', 'stack', async given => {
     const {page} = given;
@@ -343,30 +410,38 @@ for (const engine of ['chromium', 'firefox', 'webkit']) describe(engine, () => {
 
 test('an embedded app asks, and takes its question with it', async () => {
   const browser = await suiteBrowser('chromium');
-  const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
-    const {pathname} = new URL(request.url), file = Bun.file(join(sites.embed, pathname));
-    return pathname === '/' ? new Response('<main></main>', {headers: {'content-type': 'text/html'}})
-      : await file.exists() ? new Response(file) : new Response(null, {status: 404});
-  }});
   try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(10000);
-    for (const shadow of [false, true]) {
-      await page.goto(server.url.href);
-      await page.evaluate(async shadow => {
-        self.app = (await import('/index.js')).mount(document.querySelector('main'), {shadow});
-      }, shadow);
-      await follow(page, 'One');
-      await draftIn(page);
-      await page.evaluate(() => app.navigate('/'));
-      await asked(page);
-      expect(await page.evaluate(() => app.url)).toBe('/notes/1');
-      await page.evaluate(() => app.destroy());
-      await question(page).waitFor({state: 'detached'});
-      expect(await page.evaluate(() => dispatchEvent(new Event('beforeunload', {cancelable: true})))).toBe(true);
+    for (const history of ['memory', 'document']) {
+      const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
+        const {pathname} = new URL(request.url), file = Bun.file(join(sites[history], pathname));
+        return pathname === '/' ? new Response('<main></main>', {headers: {'content-type': 'text/html'}})
+          : await file.exists() ? new Response(file) : new Response(null, {status: 404});
+      }});
+      try {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(10000);
+        for (const shadow of [false, true]) {
+          await page.goto(server.url.href);
+          await page.evaluate(async shadow => {
+            self.app = (await import('/index.js')).mount(document.querySelector('main'), {shadow});
+          }, shadow);
+          await follow(page, 'One');
+          await draftIn(page);
+          await page.evaluate(() => app.navigate('/'));
+          await asked(page);
+          // The style of an alert applies outside the element that the app draws in.
+          expect(await question(page).evaluate(node => getComputedStyle(node).width)).toBe('320px');
+          expect(await page.evaluate(() => app.url)).toBe('/notes/1');
+          await page.evaluate(() => app.destroy());
+          await question(page).waitFor({state: 'detached'});
+          expect(await page.evaluate(() => dispatchEvent(new Event('beforeunload', {cancelable: true})))).toBe(true);
+        }
+        await page.close();
+      } finally {
+        server.stop(true);
+      }
     }
   } finally {
-    server.stop(true);
     await browser.close();
   }
 }, 60000);

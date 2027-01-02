@@ -988,7 +988,7 @@ impl<'a> NodeContext<'a> {
             }
             let mode_arg = crate::window_mode::argument(plan);
             press = if let Some((shapes, _)) = shape {
-                mounted_action = Some(shapes.action(&h, &body, mode_arg));
+                mounted_action = Some(shapes.action(plan, &h, &body, mode_arg));
                 "shapeDoor".into()
             } else {
                 body = census

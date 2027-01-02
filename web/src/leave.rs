@@ -20,9 +20,11 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     if !selected(plan) {
         return String::new();
     }
-    crate::projection::styles::add_alert_rules(plan);
+    crate::projection::styles::add_alert_rules(plan, false);
     let slide = plan.facts.route_options.slide;
     let source = crate::events::compact_script(include_str!("route-leave.js"));
+    let mounted = plan.facts.route_options.embedded;
+    let source = crate::routes::select_template(&source, "mounted", mounted);
     crate::routes::select_template(&source, "slide", slide)
 }
 

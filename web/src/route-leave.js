@@ -3,20 +3,24 @@
 // turn is, and only the router it settled on is kept for the answer.
 const leaveStop={reason:'Withheld'};
 let leaveHeld=null,leaveDialog=null,leaveReset=false,leaveUnloads=false;
-/* The browser entry of the visible page, the traversal back to it, and the entry that may pass. */
+/*owner-kept{*/
+// The visits at the last Discard, and the removed ones whose drafts are not read again.
+let leaveFrom=null,leaveGone;
+/*}else{*//*}owner-kept*/
+// The browser entry of the visible page, the traversal back to it, and the entry that may pass.
 let leaveAt,leaveTrip=null,leavePass=null;
 const leaveVisits=router=>/*tabs{*/router.tabs.flatMap(t=>t[1])/*}else{*/router.stack/*}tabs*/.map(e=>e[0]);
-/* The last pair in the key of a page's root is its visit. A page that no loop draws has no pair. */
+// The last pair in the key of a page's root is its visit. A page that no loop draws has no pair.
 function leaveVisit(node){
   const frame=node.dataset.k.match(/\[.*/);
   return frame?Number(JSON.parse(frame[0]).at(-1)[1].match(/\d+/)[0]):(published||nav).stack.at(-1)[0];
 }
-/* A removed page can still play its exit, so only live visits count. */
+// A removed page can still play its exit, so only live visits count.
 function leavePages(){
   const live=new Set(leaveVisits(published||nav));
   return [...r.querySelectorAll('[data-exact-leave]')].map(leaveVisit).filter(id=>live.has(id));
 }
-/* A turn that a person started. Timers, answers and other windows move without a question. */
+// A turn that a person started. Timers, answers and other windows move without a question.
 function leaveTurn(body){
   body.asks=true;
   const result=turn(body);
@@ -28,21 +32,25 @@ function leaveCheck(body){
   if(!arrives&&!body.asks||leaveReset&&visits.every(id=>id>=published.next))return;
   if(arrives&&key===leavePass)return;
   if(!leavePages().some(id=>!visits.includes(id)))return;
-  /* The question on the screen is about the first move. */
+  // The question on the screen is about the first move.
   leaveHeld??={nav,key,from:published/*split-push{*/,push:routeSplitPush/*}else{*//*}split-push*/};
   if(arrives)leaveReturn();
   else leaveShow();
   throw leaveStop;
 }
-/* The browser moves before it tells the page. Going back to the entry keeps those around it. */
+// The browser moves before it tells the page. Going back to the entry keeps those around it.
 function leaveReturn(){
   const entries=navigation.entries(),top=published.stack.at(-1)[0];
   const own=e=>{const s=e.getState();return s?.scope===routeScope&&s.router?.stack?.at(-1)?.[0]===top;};
   const home=entries.find(e=>e.key===leaveAt&&own(e))||entries.findLast(own)||entries.find(e=>e.key===leaveAt);
   const trip=leaveTrip={key:home?.key};
   const lost=()=>{if(leaveTrip===trip){leaveTrip=null;leaveShow();}};
-  /* A turn of its own ends first. */
-  queueMicrotask(()=>leaveTravel(trip.key,lost));
+  // A turn of its own ends first. Without the Navigation API no entry has a name, so the page gets
+  // a new one after the entry that the person chose.
+  queueMicrotask(()=>{
+    if(navigation.traverseTo)leaveTravel(trip.key,lost);
+    else{stamp(routeTop()[2],true);lost();}
+  });
 }
 function leaveTravel(key,lost){
   try{
@@ -51,7 +59,7 @@ function leaveTravel(key,lost){
     trip.finished.catch(()=>{});
   }catch{lost();}
 }
-/* Whether an arrival in the browser's history belongs to the question and needs no turn. */
+// Whether an arrival in the browser's history belongs to the question and needs no turn.
 function leaveArrives(){
   const {key}=historyEntry();
   if(key!==leavePass)leavePass=null;
@@ -79,48 +87,86 @@ function leaveShow(){
   text.textContent='Your edits to this draft will be lost.';
   dialog.append(text,button('Keep Editing',false),button('Discard',true));
   dialog.onclose=()=>{if(leaveDialog===dialog)leaveAnswer(false);};
-  /* A patch removes every child of `r` that it did not draw. */
-  r.parentNode.append(dialog);
-  dialog.showModal();
+  // A patch removes every child of `r` that it did not draw.
+  /*mounted{*/
+  // In the light DOM the rules of the app apply only below `data-exact-app`.
+  const scope=document.createElement('div');
+  scope.dataset.exactApp=r.dataset.exactApp;
+  scope.style.display='contents';
+  scope.append(dialog);
+  r.parentNode.append(scope);
+  /*}else{*/r.parentNode.append(dialog);
+  /*}mounted*/  dialog.showModal();
 }
 function leaveClose(){
   const dialog=leaveDialog,held=leaveHeld;
   leaveDialog=leaveHeld=null;
   dialog?.close();
-  dialog?.remove();
-  return held;
+  /*mounted{*/dialog?.parentNode.remove();
+  /*}else{*/dialog?.remove();
+  /*}mounted*/  return held;
 }
 function leaveAnswer(discard){
-  /* A Back under the question is still returning. */
+  // A Back under the question is still returning.
   if(leaveTrip)return;
   const {nav:next,key/*split-push{*/,push/*}else{*//*}split-push*/}=leaveClose();
-  if(!discard)return;
-  /*owner-kept{*/leaveForget(next);
-  /*}else{*//*}owner-kept*/if(key){
+  /*owner-kept{*/leaveFrom=discard?leaveVisits(published):null;
+  /*}else{*//*}owner-kept*/if(!discard)return;
+  if(key){
     leavePass=key;
-    leaveTravel(key,()=>{if(leavePass===key)leavePass=null;});
+    if(!navigation.traverseTo)history.back();
+    else leaveTravel(key,()=>{if(leavePass===key)leavePass=/*owner-kept{*/leaveFrom=/*}else{*//*}owner-kept*/null;});
   }else /*slide{*/routeSlide(()=>/*}else{*//*}slide*/turn(()=>{nav=next;/*split-push{*/routeSplitPush=push;/*}else{*//*}split-push*/})/*slide{*/)/*}else{*//*}slide*/;
 }
-/*owner-kept{*//* The entries of the browser carry the state of their pages. Forward must not bring back a draft
-that was discarded, so the entry at hand loses it, and a copy in another entry is not read. */
-function leaveForget(next){
-  const visits=leaveVisits(next),kept=keptCopy();
-  for(const id in kept)if(!visits.includes(+id)){
-    leaveGone.add(+id);
-    delete kept[id];
-  }
-  writeRecord({kept});
+/*owner-kept{*/
+// The entries of the browser carry the state of their pages. Forward must not bring back a draft
+// that was discarded, and only the entry at hand can be written, so the visits are listed. The list
+// outlives a reload, as the entries do.
+function leaveList(change){
+  const key='exact:discarded:'+routeScope;
+  try{
+    leaveGone??=new Set(JSON.parse(sessionStorage.getItem(key)));
+    if(change)sessionStorage.setItem(key,JSON.stringify([...leaveGone]));
+  }catch{leaveGone??=new Set();}
+  return leaveGone;
 }
-/*}else{*//*}owner-kept*//* After a turn that was accepted. The listener can keep a page out of the browser's back-forward
-cache, so it stands only while a page would ask. */
+function leaveForget(){
+  const live=leaveVisits(published),gone=leaveFrom.filter(id=>!live.includes(id));
+  if(!gone.length)return;
+  leaveFrom=null;
+  for(const id of gone)leaveList().add(id);
+  leaveList(true);
+}
+// Whether the copy of this visit in the entry was discarded. The entry is then written without it.
+function leaveSkips(id){
+  if(!leaveList().has(id))return false;
+  keptVersion++;
+  return true;
+}
+/*}else{*//*}owner-kept*/
+// The page has written its entry.
+function leaveStamped(){
+  leaveAt=historyEntry().key;
+  /*owner-kept{*/
+  // A new document can open a discarded visit again. From here on its new draft counts.
+  let back=false;
+  for(const id of leaveVisits(nav))if(leaveList().delete(id))back=true;
+  if(back)leaveList(true);
+  /*}else{*//*}owner-kept*/
+}
+// After a turn that was accepted. The listener can keep a page out of the browser's back-forward
+// cache, so it stands only while a page would ask.
 function leaveSettle(){
+  if(traversing===true)leavePass=null;
   if(leaveHeld&&leaveHeld.from!==published)leaveClose();
-  const unloads=leavePages().length>0;
+  /*owner-kept{*/if(leaveFrom)leaveForget();
+  /*}else{*//*}owner-kept*/  const unloads=leavePages().length>0;
   if(unloads===leaveUnloads)return;
   leaveUnloads=unloads;
   (unloads?addEventListener:removeEventListener)('beforeunload',leaveUnload);
 }
 function leaveUnload(event){event.preventDefault();}
-/*embed{*//* A mount that ends takes its question with it, as it does its listeners. */
+/*mounted{*/
+// A mount that ends takes its question with it, as it does its listeners.
 routeEmbedAc.signal.addEventListener('abort',leaveClose,{once:true});
-/*}else{*//*}embed*/
+/*}else{*//*}mounted*/

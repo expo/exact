@@ -1,6 +1,5 @@
 const keptRows=Object.create(null);
 let keptVersion=0,keptTurn;
-/*leave{*/const leaveGone=new Set();/*}else{*//*}leave*/
 const keptVisits=()=>nav.tabs.flatMap(t=>t[1]);
 function keptBegin(){
   return keptTurn=[keptTurn,keptVersion,[]];
@@ -21,7 +20,7 @@ function keptSet(id,row){
   keptVersion++;
 }
 function keptLoad(id,from=id){
-  /*leave{*/if(leaveGone.delete(from))return;/*}else{*//*}leave*/
+  /*leave{*/if(leaveSkips(from))return;/*}else{*//*}leave*/
   /*kept-work{*/$work.keptReads=($work.keptReads||0)+1;/*}else{*//*}kept-work*/
   const row=current().kept?.[from];
   if(Array.isArray(row)&&row.length<=keptWidth)
