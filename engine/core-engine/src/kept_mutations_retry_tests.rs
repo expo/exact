@@ -108,6 +108,14 @@ fn a_lost_operation_asks_its_resources_again() {
     assert_eq!(result(&w.engine), "", "a lost operation ran a handler");
 }
 
+fn refusal() -> Reply {
+    Reply::Response {
+        status: 422,
+        headers: vec![],
+        body: vec![],
+    }
+}
+
 #[test]
 fn a_new_send_clears_the_refusal_of_the_last_one() {
     let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
@@ -125,12 +133,7 @@ fn a_new_send_clears_the_refusal_of_the_last_one() {
     };
     w.action("buy");
     let refused = w.work();
-    let answer = Reply::Response {
-        status: 422,
-        headers: vec![],
-        body: vec![],
-    };
-    w.engine.deliver_reply(&refused.capability, answer);
+    w.engine.deliver_reply(&refused.capability, refusal());
     w.until(|e| result(e) == "error");
     assert_eq!(problem(&w), exact_plan::Value::str("error"));
     w.action("buy");
@@ -173,12 +176,7 @@ fn a_refusal_in_a_queue_stays_visible() {
     w.engine
         .deliver_reply(&first.capability, reply(r#"{"id":"first"}"#));
     let second = w.work();
-    let refusal = Reply::Response {
-        status: 422,
-        headers: vec![],
-        body: vec![],
-    };
-    w.engine.deliver_reply(&second.capability, refusal);
+    w.engine.deliver_reply(&second.capability, refusal());
     w.until(|e| {
         let bought = e.session.as_ref().unwrap().slot_by_name("bought");
         result(e) == "error" && bought == Some(&exact_plan::Value::NONE)
@@ -268,4 +266,72 @@ fn an_unseen_answer_that_no_longer_decodes_refreshes_without_a_handler() {
     w.until(|e| state(e) == "lost" && !e.kept_storage_waits());
     assert_eq!(w.work().method, "GET");
     assert_eq!(result(&w.engine), "");
+}
+
+fn failed(w: &Window) -> bool {
+    let session = w.engine.session.as_ref().unwrap();
+    session.mutation_snapshot("bought").unwrap().1 != exact_plan::Value::NONE
+}
+
+#[test]
+fn losing_the_next_queued_write_preserves_the_refusal() {
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let source = APP.replace("as shape Order\n", "as shape Order queue\n");
+    let mut w = Window::new(app(&source, &Memory::new(83)), 1, clock);
+    w.action("buy");
+    w.action("buy");
+    let first = w.work();
+    w.engine.deliver_reply(&first.capability, refusal());
+    w.until(|e| result(e) == "error");
+    let second = w.work();
+    assert!(failed(&w), "missing refusal before loss");
+    w.engine.deliver_reply(
+        &second.capability,
+        Reply::Failed {
+            kind: FailureKind::Network,
+            message: "lost".into(),
+        },
+    );
+    w.advance(300_001);
+    w.until(|e| state(e) == "lost" && !e.kept_storage_waits());
+    assert!(failed(&w), "lost reply cleared refusal");
+}
+
+#[test]
+fn a_retry_in_another_window_replaces_the_error_and_shows_its_answer() {
+    use exact_plan::Value;
+    for poll_during in [true, false] {
+        let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+        let memory = Memory::new(127);
+        let shared = app(&servers(), &memory);
+        let mut first = Window::new(shared.clone(), 1, clock.clone());
+        let mut other = Window::new(shared, 2, clock);
+        first.action("valid");
+        let work = first.work();
+        let receipt = || reply(r#"{"id":"order"}"#);
+        first.engine.deliver_reply(&work.capability, receipt());
+        first.until(|e| result(e) == "done " && seen(&memory));
+        first.action("buy");
+        first.until(|e| result(e) == "done error ");
+        let order = Value::some(Value::Record([Value::str("order")].into()));
+        let slot = |w: &Window| {
+            let session = w.engine.session.as_ref().unwrap();
+            session.slot_by_name("bought").unwrap().clone()
+        };
+        assert_eq!(slot(&first), order);
+        assert!(failed(&first));
+
+        other.action("valid");
+        let second = other.work();
+        if poll_during {
+            first.until(|e| state(e) == "sending");
+            assert!(!failed(&first));
+            assert_eq!(slot(&first), Value::NONE);
+        }
+        other.engine.deliver_reply(&second.capability, receipt());
+        other.until(|e| result(e) == "done " && !e.kept_storage_waits());
+        first.engine.poll_kept();
+        assert_eq!(slot(&first), order);
+        assert!(!failed(&first));
+    }
 }
