@@ -291,7 +291,7 @@ pub fn run_origin<const MOTION: bool, const HTTP: bool>(commands: bool) -> Resul
     };
     #[cfg_attr(not(feature = "app-code-direct"), allow(unused_mut))]
     let (mut app, plan) =
-        bundle.decode(|bytes| api::origin::decode_app_code::<MOTION>(bytes, HTTP))?;
+        bundle.decode(|bytes| api::origin::decode_app_code::<MOTION>(bytes, provider, HTTP))?;
     let (digest, path) = verify_and_digest(&app)?;
     let code_http = app.app_code.as_ref().is_some_and(|c| c.http);
     if std::env::args_os()

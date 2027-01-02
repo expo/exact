@@ -365,28 +365,29 @@ pub fn describe_app_code(
     Ok((app, p))
 }
 
-/// Decodes a Linux device-local collection package with compiled app code (and optional `app.ts`).
+/// Decodes the package of `presenter`, a Linux device-local collection with compiled app code (and
+/// optional `app.ts`).
 #[cfg(feature = "app-code")]
 pub fn decode_app_code<const MOTION: bool>(
     bytes: &[u8],
+    presenter: Provider,
     http: bool,
 ) -> Result<(App, CollectionPlan), String> {
     let (mut header, payload) = unpack(bytes)?;
+    // `validate_header` holds this protocol to the app.
+    if !header.protocol.starts_with(&presenter.protocol()) {
+        return Err("wrong Linux collection presenter".into());
+    }
     let Some(code) = header.app.app_code.as_ref() else {
         return Err("Missing compiled app code metadata for Linux collection".into());
     };
     #[cfg(feature = "script")]
-    let scripted = [
-        MotionWindow::OriginScript,
-        MotionWindow::OriginScriptHttp,
+    let scripted = match presenter.still() {
+        Provider::OriginScript | Provider::OriginScriptHttp => true,
         #[cfg(feature = "data-actor")]
-        MotionWindow::OriginScriptActor,
-    ]
-    .iter()
-    .any(|window| {
-        let protocol = window.presenter(MOTION).protocol();
-        header.protocol.starts_with(&protocol)
-    });
+        Provider::OriginScriptActor => true,
+        _ => false,
+    };
     #[cfg(not(feature = "script"))]
     let scripted = false;
     let envelope = if scripted {

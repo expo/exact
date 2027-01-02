@@ -226,6 +226,11 @@ pub fn updated_product(
     if app.surfaces.is_some() {
         return Err(super::surfaces::REFUSAL.into());
     }
+    // An update could bring motion later, so every app with updates would link the player.
+    if app.provider(p).supports_motion() {
+        let drags = interactions(p, false).drags;
+        return Err(super::motion::refusal("signed updates", drags).into());
+    }
     Ok(app)
 }
 

@@ -354,6 +354,45 @@ fn seeded_linux_apps_with_signed_updates_take_decorations() {
 }
 
 #[test]
+fn seeded_linux_signed_updates_refuse_motion_by_name() {
+    let boot = linux_bootstrap(&mut Fixture::new()).to_string();
+    let facts = std::str::from_utf8(LIVE).unwrap();
+    let facts = facts.replace("deliveryActivate()", "south = true");
+    let plain = facts.replace("  resource release = exactDelivery() as shape Facts\n", "");
+    let fades = " opacity=(south ? 0 : 1) transition=\"opacity 1s\"";
+    let swipes = " gesture=\"swipe(left, knee=56, commit=110)\" swipeleft=update";
+    let check = |source: &str, style: &str, uniform: bool| {
+        let mut app: Value = serde_json::from_str(&manifest(json!({"mode":"nextLaunch"}))).unwrap();
+        if uniform {
+            app["renderer"] = json!("uniform");
+        }
+        let column = format!("    column{style}:\n      button");
+        let source = source.replace("    button", &column);
+        let app = app.to_string();
+        let files: Files = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+            ("delivery.json", boot.as_bytes()),
+        ];
+        run("exact check linux", files).0
+    };
+    for source in [&plain, &facts] {
+        assert_eq!(check(source, "", false).exit_code, 0);
+        for (style, refused) in [(fades, "plays no transition"), (swipes, "takes no gesture")] {
+            let out = check(source, style, false);
+            let part = format!("The Linux window of an app with signed updates {refused}");
+            let mut found = out.findings.iter().map(|f| &f.message);
+            assert!(found.any(|m| m.contains(&part)), "{:?}", out.findings);
+        }
+    }
+    // The uniform renderer plays them in the window of installed facts.
+    for style in [fades, swipes] {
+        let out = check(&facts, style, true);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    }
+}
+
+#[test]
 fn seeded_linux_apps_with_signed_updates_play_a_video() {
     let clip = |source: &[u8], place: &str| {
         let source = String::from_utf8(source.to_vec()).unwrap();

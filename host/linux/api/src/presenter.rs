@@ -1148,14 +1148,17 @@ impl App {
             #[cfg(feature = "wall-clock")]
             Some(Payload::Facts(_)) => {
                 let uses = self.uses(plan);
-                return if uses.motion {
+                let commands =
+                    needs_commands(plan, &uses) || pointed_menus(plan) || self.workspace.is_some();
+                let timed = services::needs_clock(plan);
+                // With the uniform renderer, the window of facts alone has a player, also in an
+                // app with signed updates.
+                let drawn = self.uniform && !commands && !timed;
+                return if uses.motion && !drawn {
                     MotionWindow::Timed.presenter(true)
-                } else if needs_commands(plan, &uses)
-                    || pointed_menus(plan)
-                    || self.workspace.is_some()
-                {
+                } else if commands {
                     Provider::TimedCommands
-                } else if services::needs_clock(plan) {
+                } else if timed {
                     Provider::TimedFacts
                 } else {
                     Provider::Facts
@@ -1194,7 +1197,10 @@ impl App {
             }
             #[cfg(feature = "script")]
             Some(Payload::DeviceScript(_, module)) => {
-                let window = match super::script::sends(module) {
+                let sends = super::script::sends(module);
+                #[cfg(feature = "app-code")]
+                let sends = sends || self.app_code.as_ref().is_some_and(|code| code.http);
+                let window = match sends {
                     #[cfg(feature = "data-actor")]
                     _ if !self.data_actor.is_empty() => MotionWindow::OriginScriptActor,
                     true => MotionWindow::OriginScriptHttp,

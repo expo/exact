@@ -20,6 +20,8 @@ pub(super) fn plays(app: &App, presenter: Provider) -> bool {
     let linked = app.uniform
         && match &app.payload {
             None => true,
+            #[cfg(feature = "facts")]
+            Some(Payload::Facts(_)) => true,
             #[cfg(feature = "activities")]
             Some(Payload::Activities(_)) => true,
             #[cfg(feature = "activity-queries")]
@@ -52,10 +54,14 @@ pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Re
         Some(Payload::Device(_)) => "a collection",
         _ => return Ok(()),
     };
+    Err(refusal(part, drags))
+}
+
+pub(super) fn refusal(part: &str, drags: bool) -> String {
     if drags {
-        return Err(no_drags(part));
+        return no_drags(part);
     }
-    Err(format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform, and hides nothing by its visibility. Remove transition, animation, -exact-animation-start-time, -exact-exit-animation, visibility, scale, translate, rotate, transform, transform-origin and the styles of a drag timeline from its Linux entry"))
+    format!("The Linux window of an app with {part} plays no transition, animation, exit animation or transform, and hides nothing by its visibility. Remove transition, animation, -exact-animation-start-time, -exact-exit-animation, visibility, scale, translate, rotate, transform, transform-origin and the styles of a drag timeline from its Linux entry")
 }
 
 pub(super) fn no_drags(part: &str) -> String {
