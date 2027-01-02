@@ -1131,9 +1131,10 @@ fn core_and_origin_archives_run_the_wrapper_snapshot() {
     )
     .unwrap();
     // A development build can always pan.
-    let name = "rust-origin-development-conditional-pan";
+    let code = exact_apple_stamp::host_manifest::sha256_hex(b"flat");
+    let name = format!("rust-origin-{}-development-conditional-pan", &code[..12]);
     let origin = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
-        .map_or(out.work.join(name), |target| {
+        .map_or(out.work.join(&name), |target| {
             PathBuf::from(target).join(name)
         });
     assert!(command
