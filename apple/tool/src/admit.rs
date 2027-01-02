@@ -34,6 +34,10 @@ pub struct IosAdmissionRefusal {
 }
 
 impl IosAdmissionRefusal {
+    fn fixed_position(&self) -> bool {
+        self.key.as_deref() == Some("layout.position.fixed")
+    }
+
     /// Preserve a compiler-selected operand while mapping the other refusals to their nodes.
     pub fn sites(&self) -> impl Iterator<Item = AdmissionSite> + '_ {
         self.site
@@ -63,6 +67,7 @@ const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, 
 const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
 
 pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular, large or extra-large for `-exact-control-size`. Use a literal or a choice between these sizes.";
+pub const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web and in Linux windows only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
 pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS or macOS app or on the web. Remove it from other native elements.";
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
@@ -207,7 +212,12 @@ pub fn collect_paint_refusals(
     return_if!(gaps.is_empty() => false);
     // A literal choice cannot repair a declaration the host cannot present.
     let mut covered: BTreeSet<_> = reported.into_iter().collect();
-    covered.extend(refusals.iter().flat_map(IosAdmissionRefusal::sites));
+    covered.extend(
+        refusals
+            .iter()
+            .filter(|r| !r.fixed_position())
+            .flat_map(IosAdmissionRefusal::sites),
+    );
     let uses = gaps.iter().map(|&(_, s)| s).collect();
     for (node, id) in binding_declarations(plan, uses) {
         let site = node.map_or(Binding(id), |node| NodeBinding(node, id));
@@ -1283,8 +1293,31 @@ fn product_failure(
 ) -> crate::Failure {
     let failed = |message| crate::failure::check_failed(message, fix);
     let mut findings = Vec::new();
-    for refusal in refusals {
-        let sites: BTreeSet<_> = refusal.sites().collect();
+    let mut positions = None;
+    for refusal in refusals.iter().filter(|r| r.fixed_position()) {
+        positions
+            .get_or_insert_with(BTreeSet::new)
+            .extend(refusal.sites());
+    }
+    let has_fixed = positions.is_some();
+    for mut refusal in refusals {
+        let (sites, repair) = if refusal.fixed_position() {
+            let Some(sites) = positions.take() else {
+                continue;
+            };
+            (sites, Some(FIXED_REPAIR))
+        } else {
+            let repair = refusal
+                .key
+                .as_deref()
+                .filter(|_| has_fixed && refusal.guidance.is_none())
+                .and_then(exact_core_plan::lists::repair_for);
+            (refusal.sites().collect(), repair)
+        };
+        if let Some(hint) = repair {
+            refusal.message = format!("{} {hint}", refusal.message);
+            refusal.guidance = Some(hint.into());
+        }
         let mut finding = failed(refusal.message);
         finding.actual = refusal.key;
         finding.expected = refusal.guidance;
@@ -1302,7 +1335,9 @@ fn product_failure(
                 finding.related(range, "Another use.")
             };
         }
-        findings.push(finding);
+        if !has_fixed || finding.range.is_none() || !findings.contains(&finding) {
+            findings.push(finding);
+        }
     }
     if !other.is_empty() {
         findings.push(failed(format!("UIKit cannot present {}", other.join(". "))));

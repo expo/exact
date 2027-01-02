@@ -890,7 +890,9 @@ pub(super) fn admit_product(
                 .map(|(key, (_, ids))| (key, ids))
                 .collect(),
         }));
-    } else if host == AdmissionHost::UIKit && !sites.calculations.is_empty()
+    } else if host == AdmissionHost::UIKit
+        && (!sites.calculations.is_empty()
+            || !collection && admission.missing.contains_key("layout.position.fixed"))
         || refused_filter(plan, |key| reported.get(key).map(|(_, sites)| sites))
     {
         sites.collect(plan, &admission.missing, reported);
