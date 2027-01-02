@@ -13,12 +13,12 @@ const source = `routes nav:
 component App:
   mutation outcome as shape string
   action send:
-    send outcome = share(url="/word")
+    send outcome = share(url="/word", preview="#thumb")
   action visit(url: string):
     nav = push(nav, url)
   view:
     column:
-      button "Share" press=send
+      button "Share" id="thumb" press=send
       text (failed(outcome) ? "failed" : pending(outcome) ? "open" : outcome ?? "none") testId="outcome"
       if top(nav).name == "home":
         link "Second" href="/second" press=visit("/second")
@@ -29,8 +29,8 @@ ${prose}
 `;
 const sheet = () => {
   window.shares = [];
-  Object.defineProperty(Navigator.prototype, 'share', {configurable: true, value() {
-    window.shares.push(navigator.userActivation.isActive);
+  Object.defineProperty(Navigator.prototype, 'share', {configurable: true, value(data) {
+    window.shares.push(navigator.userActivation.isActive && !("preview" in data));
     return new Promise(done => { window.hand = done; });
   }});
 };

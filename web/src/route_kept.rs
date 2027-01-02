@@ -324,6 +324,7 @@ pub(super) fn instances(
     let runtime = select_template(&runtime, "startup", startup);
     let runtime = select_template(&runtime, "kept-initializer", delayed);
     let runtime = select_template(&runtime, "kept-bindings", graph);
+    let runtime = select_template(&runtime, "leave", crate::leave::selected(plan));
     let bounds = restore_bounds(plan, &slots.kept);
     let runtime = select_template(&runtime, "kept-bounds", !bounds.is_empty());
     let bounds = optional(!bounds.is_empty(), || {

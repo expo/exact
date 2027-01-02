@@ -86,6 +86,7 @@ pub(crate) struct Page {
     pub(crate) cold: crate::control::ColdControls,
     cold_unread: Vec<u32>,
     disabled_fieldset: bool,
+    sidebar_link: Option<u32>,
     selected_options: std::collections::BTreeSet<u32>,
     pub(crate) inline_press: bool,
     /// The controls in this markup that have rules in `Census::control_paint`.

@@ -215,7 +215,7 @@ fn departure_requires_a_boolean_on_the_routed_root() {
     for &target in contract::MODULE_TARGETS {
         for sites in [Some(&map), None] {
             let result = contract::check_plan_target(&plan, target, sites, path);
-            if matches!(target, "ios" | "macos") {
+            if matches!(target, "ios" | "macos" | "web") {
                 result.unwrap();
                 continue;
             }
