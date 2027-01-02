@@ -275,6 +275,31 @@ pub unsafe extern "C" fn exact_delivery_open_bootstrap(
     boxed_handle(result)
 }
 
+/// Whether a failed launch must stop because the embedded release cannot read saved data.
+///
+/// # Safety
+/// Both buffers must be readable for their declared lengths when nonzero.
+#[no_mangle]
+pub unsafe extern "C" fn exact_delivery_requires_update(
+    bootstrap: *const u8,
+    bootstrap_len: usize,
+    store_root: *const u8,
+    store_root_len: usize,
+) -> bool {
+    let Ok(bytes) = borrowed_slice(bootstrap, bootstrap_len) else {
+        return false;
+    };
+    let Ok(root) = borrowed_str(store_root, store_root_len) else {
+        return false;
+    };
+    let Ok(config) = serde_json::from_slice::<exact_delivery::DeliveryBootstrap>(bytes) else {
+        return false;
+    };
+    config
+        .requires_update(std::path::Path::new(root))
+        .unwrap_or(false)
+}
+
 /// Reads and verifies `name` from the active delivery release without recording a UI boot attempt
 /// or arming a crash marker (`LLP 1266.003` D2). Writes the verified asset bytes to `write`.
 ///

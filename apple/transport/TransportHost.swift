@@ -133,7 +133,7 @@ extension SessionView {
         if let planData = prepareScreenDeliveryPlan(screen) {
           screen.preloadedPlanData = planData
           owner.carrier.preload(planData: planData, location: path ?? screen.location)
-        } else {
+        } else if canPreloadEmbeddedPlan(Bundle.main) {
           owner.carrier.preload(
             planURL: Bundle.main.url(forResource: "hello", withExtension: "plan"),
             location: path ?? screen.location)
@@ -194,6 +194,8 @@ func pumpAppTransport(_ view: SessionView) {
 // Delivery builds preload the same release the app or session will open (LLP 1240.002 D1).
 @inline(__always)
 private func prepareScreenDeliveryPlan<T: UIViewController>(_: T) -> Data? { nil }
+
+private func canPreloadEmbeddedPlan(_: some NSObject) -> Bool { true }
 
 private func linkSourcePictures<T>(_ view: SessionView, _ transport: T) {}
 

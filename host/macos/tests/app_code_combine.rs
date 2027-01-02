@@ -523,21 +523,27 @@ component App:
         text "Restart to update" testId="ready"
       if release.seq == 1:
         text "Running update" testId="running"
+      if release.seq == 0:
+        text "Running build" testId="embedded"
 "#
         .replace("ADDRESS", &address.to_string()),
     )
     .unwrap();
     let out = build_folder();
-    let product = build_app(
-        app,
-        &MacosBuildOptions {
-            release: true,
-            unsigned: true,
-            out_dir: Some(out.path().to_owned()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let build = |number: &str| {
+        build_app(
+            app,
+            &MacosBuildOptions {
+                release: true,
+                unsigned: true,
+                out_dir: Some(out.path().to_owned()),
+                build_number_override: Some(number.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let product = build("1");
     let resources = product.bundle.join("Contents/Resources");
     let installed = mac_build(&resources.join("delivery.json")).unwrap();
     let roots = RootList::first(installed.root_text.clone()).unwrap();
@@ -567,12 +573,12 @@ component App:
         let bytes = fs::read(resources.join(name)).unwrap();
         blobs.insert(format!("/blobs/{}", exact_trust::sha256_hex(&bytes)), bytes);
     }
-    let probe = |steps| {
+    let probe = |executable: &Path, steps| {
         let report = out.path().join("updates.json");
-        probe_texts(&run_probe(&product.executable, &report, Some(steps), &[]))
+        probe_texts(&run_probe(executable, &report, Some(steps), &[]))
     };
     let server = std::thread::spawn(move || {
-        let mut replies = [200, 404, 503, 404].into_iter();
+        let mut replies = [200, 404, 503, 404, 404].into_iter();
         let mut pending = None;
         let mut pressed = false;
         let reply = |mut stream: std::net::TcpStream, status: &str, body: &[u8]| {
@@ -620,13 +626,28 @@ component App:
         }
         assert_eq!(replies.len(), 0);
     });
-    let failed = probe(concat!(
-        "wait-for:checking:5000;press:check;wait-for:joined:5000;",
-        "wait-for:selected:5000;wait-for:ready:5000;",
-        "press:check;wait-for:current:5000;press:check;wait-for:failed:5000"
-    ));
+    let failed = probe(
+        &product.executable,
+        concat!(
+            "wait-for:checking:5000;press:check;wait-for:joined:5000;",
+            "wait-for:selected:5000;wait-for:ready:5000;",
+            "press:check;wait-for:current:5000;press:check;wait-for:failed:5000"
+        ),
+    );
     assert!(failed.contains(&"Restart to update".into()), "{failed:?}");
-    let running = probe("wait-for:current:5000;wait-for:running:5000");
+    let moved = out.path().join("Moved.app");
+    let executable = moved.join(product.executable.strip_prefix(&product.bundle).unwrap());
+    fs::rename(&product.bundle, &moved).unwrap();
+    let running = probe(&executable, "wait-for:current:5000;wait-for:running:5000");
+    assert!(running.contains(&"Running update".into()), "{running:?}");
+    let next = build("2");
+    let next_boot = mac_build(&next.bundle.join("Contents/Resources/delivery.json")).unwrap();
+    assert_ne!(installed.embedded_bundle_id, next_boot.embedded_bundle_id);
+    let upgraded = probe(
+        &next.executable,
+        "wait-for:current:5000;wait-for:embedded:5000",
+    );
+    assert!(upgraded.contains(&"Running build".into()), "{upgraded:?}");
     std::net::TcpStream::connect(address)
         .unwrap()
         .write_all(b"GET /done HTTP/1.1\r\n\r\n")

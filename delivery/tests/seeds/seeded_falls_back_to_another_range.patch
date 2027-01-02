@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -1210,7 +1210,7 @@
+@@ -1213,7 +1213,7 @@
              if !reads_both(release.schema, current, candidate.writes) {
                  continue;
              }
@@ -11,7 +11,7 @@
                  older = true;
 --- a/delivery/src/record.rs
 +++ b/delivery/src/record.rs
-@@ -304,7 +304,7 @@
+@@ -319,7 +319,7 @@
      boot.targets_floor = boot.targets_floor();
      // A host without the rule for ranges can have kept a release of an older one.
      let range = boot.active.map(|active| active.range());

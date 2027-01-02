@@ -404,7 +404,7 @@ fn a_stage_of_an_older_binary_is_refused_again_when_it_is_activated() {
     let running = store.select_launch().unwrap();
     drop(store);
     // A binary without the limit stages the sequence, as one with a high floor does.
-    let forged = stream.release(A, NEXT);
+    let forged = stream.release(A, NEXT + 1);
     stream.app.targets_floor = NEXT;
     let id = stream
         .app
@@ -418,16 +418,16 @@ fn a_stage_of_an_older_binary_is_refused_again_when_it_is_activated() {
         matches!(
             refusal,
             Err(Error::Trust(TrustError::SequenceRange {
-                seq: NEXT,
+                seq,
                 end: NEXT
-            }))
+            })) if seq == NEXT + 1
         ),
         "an activation must check the range again: {refusal:?}"
     );
     store = stream.app.restart(store);
     assert_eq!(store.select_launch().unwrap(), running);
     stream.renew(B);
-    let next = stream.release(B, NEXT + 1);
+    let next = stream.release(B, NEXT + 2);
     let taken = stream.take(&mut store, &next).unwrap();
     store = stream.app.restart(store);
     assert_eq!(store.select_launch().unwrap(), ActiveRelease::Staged(taken));

@@ -1,0 +1,10 @@
+--- a/delivery/src/boot.rs
++++ b/delivery/src/boot.rs
+@@ -667,7 +667,6 @@
+         boot.active = fallback.as_ref().map(|(release, _)| *release);
+         boot.stable = fallback.is_some();
+         boot.next_activation()?;
+-        self.remember_schema(boot, schema_version);
+         Ok(Some(QuarantinedRelease {
+             release,
+             reason: reason.into(),

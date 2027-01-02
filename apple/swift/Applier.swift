@@ -1,11 +1,13 @@
 import CoreText
 import UIKit
 
+private func checkEmbeddedPlan(_: some NSObject) throws {}
 private func retainedPlan(_: some NSObject) -> Data? { nil }
 
 @inline(never)
 func loadBundledPlan() throws -> Data {
   let bundle = Bundle.main
+  try checkEmbeddedPlan(bundle)
   if let plan = retainedPlan(bundle) { return plan }
   guard let url = bundle.url(forResource: "hello", withExtension: "plan") else {
     throw NSError(domain: "embed a compiled plan; rebuild the bundle", code: 1)

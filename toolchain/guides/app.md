@@ -86,6 +86,18 @@ the variant's app id.
   6 MB (3 MB compressed), because it holds the update library and an
   engine for any plan instead of only its own.
 
+On iOS, macOS and Android, a new build starts with the release inside it.
+Reinstalling the same build keeps its update. If an update has migrated
+saved data beyond what the build can read, the app keeps a compatible
+update until a build can read the data. With no compatible reader the app
+stops before opening the data.
+
+After launch the app checks for the published update as on a new install.
+It remembers which releases it dropped. Publish a higher sequence to
+replace one. If your build already includes update 42 or supersedes it,
+set `"targets_seq_floor": 42` in `delivery.json` before building. The app
+then refuses sequences through 42, even on a device that had update 42.
+
 ### Let updates use new expressions
 
 An iOS or Mac release contains the expressions of its own screens and actions
@@ -663,14 +675,6 @@ frame or within 30 seconds after it. Android 11 and later tell the app how
 it ended, so memory pressure, a swipe from recents and a reinstall do not
 count. On Android 10, a launch that ends before its first frame counts
 whatever ended it.
-
-A new APK starts with the release inside it and drops the updates that the
-device took for the APK before. It then takes the published update like a
-new install, unless the device had dropped it. A dropped update needs a
-higher sequence to run again, also after a new APK. Before you build an
-APK that is newer than the published update, set `targets_seq_floor` in
-`delivery.json` to that update's sequence. The APK then refuses it and
-every earlier one, and waits for a higher sequence.
 
 ### Update a picture
 

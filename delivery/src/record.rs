@@ -77,9 +77,24 @@ pub(crate) struct BootRecord {
     pub activation: u64,
     #[serde(default, rename = "fr", skip_serializing_if = "Option::is_none")]
     pub failed_recovery: Option<crate::BootId>,
+    #[serde(default, rename = "v", skip_serializing_if = "Option::is_none")]
+    pub saved_schema: Option<u32>,
 }
 
 impl BootRecord {
+    /// Bundled hosts know the build's version. A release that has run may have
+    /// written a newer one, including on a host that kept only its receipt.
+    pub fn bundled_schema(&self, embedded: u32) -> u32 {
+        self.active
+            .filter(|_| self.pending.is_some() || self.stable)
+            .iter()
+            .chain(&self.healthy)
+            .fold(
+                self.saved_schema.unwrap_or(embedded).max(embedded),
+                |v, r| v.max(r.schema.writes),
+            )
+    }
+
     pub fn selection(&self) -> ActiveRelease {
         self.active
             .map_or(ActiveRelease::Embedded, |r| ActiveRelease::Staged(r.id))

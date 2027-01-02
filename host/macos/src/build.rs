@@ -1248,6 +1248,10 @@ fn build_compiled(
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), plan_name,
             bytes, ibc.as_deref(), None, is_update.then_some(plan)));
+    if let Some(json) = delivery_json {
+        apple_tool!("identify Mac build" =>
+            delivery::identify_build(&resources_dir, &stage_exec, &config.version, &config.build_number, &json));
+    }
     if signed {
         let child = declared_helper.map(|path| contents_dir.join(path));
         signer.sign(

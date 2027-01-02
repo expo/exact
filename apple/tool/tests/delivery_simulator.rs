@@ -1446,3 +1446,53 @@ fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
 #[cfg(target_os = "macos")]
 #[path = "delivery/kinds.rs"]
 mod kinds;
+
+#[test]
+#[ignore = "installs a signed update and two builds on one Simulator"]
+fn a_reinstall_keeps_the_update_and_a_new_build_starts_embedded() {
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 120;
+    let keys = Keys::new();
+    let update = keys.release(2, base + 20, &plan("Hello sequence 2"));
+    let origin = Origin::start(BTreeMap::from([update.blob.clone()]));
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("http://127.0.0.1:{}/metadata.json", origin.port);
+    let app = delivered_hello(dir.path(), &keys.root(base), &url, base);
+    let device = Simulator::fresh_named("p1-new-build-starts-embedded").unwrap();
+    device.install(&app).unwrap();
+    let mut journey = Journey {
+        device,
+        app,
+        evidence: dir.path().to_owned(),
+        launches: 0,
+    };
+    origin.serve(update.json());
+    let first = journey.launch();
+    assert_eq!(first.texts(), ["Hello world"]);
+    let before = journey.until("update selected", 30, |r| sequence(&r["a"]) == Some(2));
+    journey.stop(&first);
+
+    origin.serve(Vec::new());
+    journey.device.install(&journey.app).unwrap();
+    let second = journey.launch();
+    assert_eq!(second.texts(), ["Hello sequence 2"]);
+    journey.stop(&second);
+
+    let source = dir.path().join("app.contract");
+    let fixed = fs::read_to_string(&source)
+        .unwrap()
+        .replace("Hello world", "Hello fixed");
+    fs::write(&source, fixed).unwrap();
+    journey.app = build::build_app_from(OPTIONS, "delivery-hello", &source).unwrap();
+    journey.device.install(&journey.app).unwrap();
+    let third = journey.launch();
+    assert_eq!(third.texts(), ["Hello fixed"]);
+    let after = journey.record();
+    assert_ne!(before["b"], after["b"]);
+    assert_eq!(after["tv"], 2);
+    assert!(after["a"].is_null());
+    journey.stop(&third);
+}

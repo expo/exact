@@ -201,6 +201,7 @@ impl HostSession {
             schema: config.embedded_schema,
             assets: Arc::new(config.embedded_assets),
         };
+        let bundled = scope == StoreScope::Bundled;
         let (mut store, lock, before) = Delivery::open_locked(
             &config.store_root,
             config.envelope,
@@ -208,7 +209,11 @@ impl HostSession {
             config.bootstrap.into_trust_state(),
             scope,
         )?;
-        let version = config.schema_version;
+        let mut version = config.schema_version;
+        if bundled {
+            version = before.bundled_schema(version);
+        }
+        let selected = before.active;
         let mut pinned = None;
         let launch = match accepts {
             None => store.begin_launch_locked(lock, before, version, prior)?,
@@ -231,6 +236,11 @@ impl HostSession {
                 launch
             }
         };
+        if let Some(active) =
+            selected.filter(|r| bundled && launch.active == ActiveRelease::Staged(r.id))
+        {
+            version = version.max(active.schema.writes);
+        }
         let _ = store.update_history(None);
         let generation = pinned.unwrap_or_else(|| store.open_generation(launch.active))?;
         let marker = CrashMarkerSlot::default();

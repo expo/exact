@@ -408,6 +408,32 @@ fn bootstrap(root_text: &str) -> serde_json::Value {
 }
 
 #[test]
+fn a_build_names_its_code_version_and_embedded_release_independently_of_location() {
+    let config = bootstrap(&signed_root());
+    let build = |version: &str, number: &str, code: &[u8], plan: &[u8], floor: u64| {
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = dir.path();
+        let mut config = config.clone();
+        config["targets_seq_floor"] = floor.into();
+        let json = serde_json::to_vec(&config).unwrap();
+        let executable = bundle.join("app");
+        fs::write(&executable, code).unwrap();
+        record(bundle, Some(&json), "hello.plan", plan, None, None, None).unwrap();
+        let bytes = identify_build(bundle, &executable, version, number, &json).unwrap();
+        assert_eq!(fs::read(bundle.join("delivery.json")).unwrap(), bytes);
+        let cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes).unwrap();
+        cfg.embedded_bundle_id.unwrap()
+    };
+    let id = build("1", "1", b"code", b"plan", 0);
+    assert_eq!(id, build("1", "1", b"code", b"plan", 0));
+    assert_ne!(id, build("2", "1", b"code", b"plan", 0));
+    assert_ne!(id, build("1", "2", b"code", b"plan", 0));
+    assert_ne!(id, build("1", "1", b"fix", b"plan", 0));
+    assert_ne!(id, build("1", "1", b"code", b"fix", 0));
+    assert_ne!(id, build("1", "1", b"code", b"plan", 1));
+}
+
+#[test]
 fn a_scroll_release_can_credit_the_first_safe_area_padding_in_an_update() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

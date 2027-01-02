@@ -463,6 +463,18 @@ pub(super) fn link_and_finalize(
         exact_apple_stamp::stamp::ios_resources(ctx.app_dir, ctx.manifest, Some(ctx.bundle))
             .map_err(|(_, error)| Failure::check(error.message))?;
     }
+    let bootstrap = ctx
+        .delivery_json
+        .map(|json| {
+            delivery::identify_build(
+                ctx.bundle,
+                ctx.executable,
+                &opts.short_version,
+                &opts.build_version,
+                json,
+            )
+        })
+        .transpose()?;
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
@@ -482,7 +494,7 @@ pub(super) fn link_and_finalize(
     )?;
     delivery::record_links(
         &product,
-        ctx.delivery_json,
+        bootstrap.as_deref(),
         delivery_links,
         &ctx.hooks,
         ctx.app_dir,

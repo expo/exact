@@ -87,7 +87,7 @@ fn offline_binary_upgrade_fences_restored_older_trust() {
 
     let mut fixture = Fixture::new();
     let mut store = fixture.open();
-    let active = fixture.install(&mut store, 2, &[("plan", b"active")]);
+    fixture.install(&mut store, 2, &[("plan", b"active")]);
     let previous = fixture.trust();
     let mut older = fixture.open();
     let old = fixture.signed(3, &fixture.manifest(&[]));
@@ -107,7 +107,7 @@ fn offline_binary_upgrade_fences_restored_older_trust() {
     fs::remove_file(&path).unwrap();
     assert_eq!(
         fixture.open().begin_launch(SCHEMA).unwrap().active,
-        ActiveRelease::Staged(active)
+        ActiveRelease::Embedded
     );
     fs::write(&path, previous).unwrap();
 
@@ -124,10 +124,7 @@ fn offline_binary_upgrade_fences_restored_older_trust() {
     current
         .stage_update(fixture.signed(3, &fixture.manifest(&[])).input(), SCHEMA)
         .unwrap();
-    assert_eq!(
-        current.select_launch().unwrap(),
-        ActiveRelease::Staged(active)
-    );
+    assert_eq!(current.select_launch().unwrap(), ActiveRelease::Embedded);
 }
 
 #[test]
@@ -251,36 +248,6 @@ fn collection_refuses_forged_pin_lengths_for_roots_and_pinned_releases() {
     }
 }
 
-#[cfg(unix)]
-#[test]
-fn symlinked_fallback_receipt_does_not_block_active_launch() {
-    let mut fixture = Fixture::new();
-    let mut store = fixture.open();
-    let signed = fixture.signed(1, &fixture.manifest(&[]));
-    let fallback = fixture.install(&mut store, 1, &[]);
-    healthy(&mut store, fallback);
-    let active = fixture.install(&mut store, 2, &[("plan", b"active")]);
-    let receipt = release(&fixture, &signed).join("envelope.json");
-    let outside = fixture.dir.path().join("receipt");
-    fs::rename(&receipt, &outside).unwrap();
-    std::os::unix::fs::symlink(outside, receipt).unwrap();
-    drop(store);
-    fixture.envelope.embedded_bundle_id = "next binary".into();
-    let mut store = fixture.open();
-    let launch = store.begin_launch(SCHEMA);
-    assert_eq!(
-        launch.as_ref().map(|launch| launch.active).ok(),
-        Some(ActiveRelease::Staged(active)),
-        "a symlinked fallback must be ineligible without blocking the active release"
-    );
-    let id = launch.unwrap().boot_id.unwrap();
-    store.mark_first_pixel(id, 1).unwrap();
-    assert_eq!(
-        store.report_unhealthy(id, "rollback", SCHEMA, 2).unwrap(),
-        ActiveRelease::Embedded
-    );
-}
-
 #[test]
 fn a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces() {
     let mut fixture = Fixture::new();
@@ -319,7 +286,20 @@ fn a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces() {
         "an APK must refuse an update that its own release replaces"
     );
     let next = fixture.install(&mut store, 5, &[("app.plan", b"next")]);
-    boot(&mut store, next);
+    let attempt = boot(&mut store, next);
+    store.mark_first_pixel(attempt, 0).unwrap();
+    store
+        .report_unhealthy(attempt, "refused", SCHEMA, 1)
+        .unwrap();
+    drop(store);
+    fixture.envelope.embedded_bundle_id = "replacement".into();
+    let mut store = fixture.open();
+    store.begin_launch(SCHEMA).unwrap();
+    let dropped = fixture.signed(5, &fixture.manifest(&[("app.plan", b"next")]));
+    assert!(matches!(
+        store.stage_update(dropped.input(), SCHEMA),
+        Err(Error::Quarantined)
+    ));
     drop(store);
 
     // The floor comes from the APK at each read, so an older trust record does not lower it.
@@ -338,25 +318,6 @@ fn a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces() {
         drop(store);
         fs::write(&trust, &older).unwrap();
     }
-}
-
-#[test]
-fn a_new_binary_that_keeps_its_update_can_repair_it() {
-    let mut fixture = Fixture::new();
-    let mut store = fixture.open();
-    let update = fixture.install(&mut store, 4, &[("plan", b"plan")]);
-    healthy(&mut store, update);
-    drop(store);
-
-    fixture.envelope.embedded_bundle_id = "a new binary".into();
-    fixture.targets_floor = 4;
-    let mut store = fixture.open();
-    boot(&mut store, update);
-    let signed = fixture.signed(4, &fixture.manifest(&[("plan", b"plan")]));
-    assert!(
-        store.stage_update(signed.input(), SCHEMA).is_ok(),
-        "a kept update must stay repairable"
-    );
 }
 
 #[test]
@@ -1176,13 +1137,15 @@ fn binary_upgrade_promotes_only_a_verified_fallback() {
         let mut store = fixture.open();
         let mut a_manifest = fixture.manifest(&[("plan", b"A")]);
         a_manifest.grants.clear();
+        a_manifest.schema.max_read = SCHEMA + 1;
         let a_signed = fixture.signed(1, &a_manifest);
         let a = store.stage_update(a_signed.input(), SCHEMA).unwrap();
         store.stage_blob(a, blob(b"A").sha256, &b"A"[..]).unwrap();
         store.activate_at(a, SCHEMA, || Some(NOW)).unwrap();
         healthy(&mut store, a);
         let mut b_manifest = fixture.manifest(&[]);
-        b_manifest.grants.insert("camera".into());
+        b_manifest.schema.max_read = SCHEMA + 1;
+        b_manifest.schema.writes = SCHEMA + 1;
         let b = store
             .stage_update(fixture.signed(2, &b_manifest).input(), SCHEMA)
             .unwrap();
@@ -1198,19 +1161,20 @@ fn binary_upgrade_promotes_only_a_verified_fallback() {
         }
         fixture.envelope.grants.clear();
         let mut store = fixture.open();
-        let expected = if damaged.is_none() {
-            ActiveRelease::Staged(a)
-        } else {
-            ActiveRelease::Embedded
-        };
-        let launch = store.begin_launch(SCHEMA).unwrap();
+        let before = fixture.record();
+        let launch = store.begin_launch(SCHEMA + 1);
         assert_eq!(
-            launch.active, expected,
+            launch.as_ref().ok().map(|launch| launch.active),
+            damaged.is_none().then_some(ActiveRelease::Staged(a)),
             "binary upgrade must verify the fallback before promoting it"
         );
-        assert_eq!(store.select_launch().unwrap(), expected);
-        if damaged.is_none() {
-            assert_eq!(asset(&store.open_generation(expected).unwrap()), b"A");
+        if damaged.is_some() {
+            assert_eq!(fixture.record(), before);
+        } else {
+            assert_eq!(
+                asset(&store.open_generation(ActiveRelease::Staged(a)).unwrap()),
+                b"A"
+            );
         }
     }
 }

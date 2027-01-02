@@ -43,6 +43,15 @@ fn unix_secs() -> Option<u64> {
     Some(time.as_secs())
 }
 
+fn stream_root(root: &Path, bootstrap: &DeliveryBootstrap) -> Result<std::path::PathBuf> {
+    let stream = serde_json::to_vec(&(&bootstrap.domain, &bootstrap.channel))?;
+    Ok(
+        root.join(exact_delivery::encode_hex(exact_trust::sha256_bytes(
+            &stream,
+        ))),
+    )
+}
+
 impl Updates {
     /// Selects the newest verified release, or the embedded one, and records the launch.
     /// `root` is a directory only this app writes. Each domain and channel has its own store
@@ -58,12 +67,9 @@ impl Updates {
         let apk = root.join("apk");
         fs::create_dir_all(&apk)?;
         let stream: DeliveryBootstrap = serde_json::from_slice(bootstrap)?;
-        let stream = serde_json::to_vec(&(&stream.domain, &stream.channel))?;
         let session = HostSession::launch_bootstrap_assets_json(
             bootstrap,
-            root.join(exact_delivery::encode_hex(exact_trust::sha256_bytes(
-                &stream,
-            ))),
+            stream_root(root, &stream)?,
             apk,
             embedded,
             prior,

@@ -7,9 +7,9 @@ use exact_apple_delivery::{
     exact_delivery_mark_first_pixel, exact_delivery_mark_healthy, exact_delivery_open,
     exact_delivery_open_asset, exact_delivery_open_bootstrap, exact_delivery_open_with_prior,
     exact_delivery_read_active_asset, exact_delivery_reject_launch,
-    exact_delivery_report_unhealthy, exact_delivery_resume, exact_delivery_stage_blob_file,
-    exact_delivery_stage_metadata, exact_delivery_status, exact_delivery_suspend, BootstrapTrust,
-    HostConfig, SignedUpdateBundle, SignedUpdateMetadata,
+    exact_delivery_report_unhealthy, exact_delivery_requires_update, exact_delivery_resume,
+    exact_delivery_stage_blob_file, exact_delivery_stage_metadata, exact_delivery_status,
+    exact_delivery_suspend, BootstrapTrust, HostConfig, SignedUpdateBundle, SignedUpdateMetadata,
 };
 use exact_delivery::{encode_hex, BinaryEnvelope, Blob, BundleManifest, DeliveryBootstrap, Schema};
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -1297,6 +1297,20 @@ fn apple_delivery_c_abi_lifecycle_crash_marker_rollback_and_seeded_refusals() {
         assert!(exact_delivery_is_staged(h));
         assert_eq!(exact_delivery_launch_sequence(h), 2);
         exact_delivery_close(h);
+        let protected = |bytes: &[u8]| {
+            exact_delivery_requires_update(
+                bytes.as_ptr(),
+                bytes.len(),
+                bg_store.as_ptr(),
+                bg_store.len(),
+            )
+        };
+        assert!(!protected(&bs_json));
+        let older = DeliveryBootstrap {
+            schema_version: 0,
+            ..bootstrap
+        };
+        assert!(protected(&serde_json::to_vec(&older).unwrap()));
     }
 }
 

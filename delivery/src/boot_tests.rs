@@ -17,7 +17,7 @@ fn the_boot_record_fits_with_two_releases_and_maximum_width_values() {
         manifest_bytes: u64::MAX,
         envelope_bytes: u64::MAX,
     };
-    let boot = BootRecord {
+    let mut boot = BootRecord {
         owner: [3; 32],
         binary: [4; 32],
         root_floor: u64::MAX,
@@ -39,13 +39,25 @@ fn the_boot_record_fits_with_two_releases_and_maximum_width_values() {
         installed_stage: u64::MAX,
         activation: u64::MAX,
         failed_recovery: Some(BootId(u64::MAX)),
+        saved_schema: None,
     };
-    let bytes = serde_json::to_vec(&boot).unwrap();
+    assert_fits(&boot);
+    // A pending writer covers the schema unless it is itself the recovery.
+    boot.saved_schema = Some(u32::MAX);
+    boot.healthy = None;
+    assert_fits(&boot);
+    boot.healthy = Some(release);
+    boot.pending = None;
+    assert_fits(&boot);
+}
+
+fn assert_fits(boot: &BootRecord) {
+    let bytes = serde_json::to_vec(boot).unwrap();
     assert!(
         bytes.len() <= record::BOOT_BYTES,
         "max-width boot record uses {} bytes",
         bytes.len()
     );
-    assert!(serde_json::from_slice::<BootRecord>(&bytes).unwrap() == boot);
+    assert!(serde_json::from_slice::<BootRecord>(&bytes).unwrap() == *boot);
     println!("max-width boot record uses {} bytes", bytes.len());
 }

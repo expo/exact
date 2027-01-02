@@ -659,6 +659,31 @@ pub fn record(
     fs::write(bundle.join("delivery-assets.json"), assets).map_err(Into::into)
 }
 
+/// Bind delivery to the build before distribution can thin, encrypt or re-sign it.
+/// A copy carries the same identity even when its path and signature change.
+pub fn identify_build(
+    resources: &Path,
+    executable: &Path,
+    version: &str,
+    build: &str,
+    bootstrap: &[u8],
+) -> Result<Vec<u8>> {
+    let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(bootstrap)?;
+    let inputs = (
+        version,
+        build,
+        digest(fs::read(executable)?),
+        digest(fs::read(resources.join("delivery-assets.json"))?),
+        digest(bootstrap),
+    );
+    cfg.embedded_bundle_id = Some(digest(serde_json::to_vec(&inputs)?));
+    let bytes = serde_json::to_vec(&cfg)?;
+    exact_delivery::DeliveryBootstrap::parse_and_validate(&bytes)
+        .map_err(|e| format!("generated delivery.json: {e}"))?;
+    fs::write(resources.join("delivery.json"), &bytes)?;
+    Ok(bytes)
+}
+
 /// Appends the delivery link unit beside the archive the app already selected, so delivery
 /// adds only its own code and replaces nothing the app links (P9).
 pub(super) fn link(

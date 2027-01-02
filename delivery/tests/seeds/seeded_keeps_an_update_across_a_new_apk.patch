@@ -1,11 +1,11 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -815,7 +815,7 @@
-         }
-         let selected = before.active.is_some() || before.healthy.is_some();
-         let host = crate::feature_host(&self.envelope);
--        if !selected || host.is_some_and(|host| host.starts_embedded) {
-+        if !selected || host.is_some_and(|host| host.starts_embedded && false) {
-             let mut boot = BootRecord {
-                 binary: self.binary,
-                 ..before
+@@ -854,7 +854,7 @@
+             .is_some_and(|r| r.runtime_abi > self.envelope.runtime_abi);
+         let mut boot = before.clone();
+         let mut recovery_pin = None;
+-        if self.embedded.reads(schema) {
++        if false && self.embedded.reads(schema) {
+             boot.active = None;
+             boot.healthy = None;
+             boot.stable = false;

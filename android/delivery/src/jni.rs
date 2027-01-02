@@ -60,6 +60,18 @@ entry!(Java_exact_android_DeliveryNative_open(
     Ok(Box::into_raw(Box::new(updates)) as jlong)
 });
 
+entry!(Java_exact_android_DeliveryNative_requiresUpdate(
+    env, bootstrap: JByteArray<'frame>, root: JString<'frame>
+) -> jboolean {
+    let bytes = env.convert_byte_array(&bootstrap)?;
+    let root = PathBuf::from(root.try_to_string(env)?);
+    let result = (|| {
+        let stream: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
+        stream.requires_update(&super::stream_root(&root, &stream)?)
+    })();
+    Ok(result.unwrap_or(false))
+});
+
 entry!(Java_exact_android_DeliveryNative_boot(_env, updates: Updates) -> jlong {
     Ok(updates.boot() as jlong)
 });

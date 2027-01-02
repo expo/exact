@@ -753,14 +753,14 @@ fn preopened_crash_marker_flags_only_its_boot_and_only_within_the_window() {
 }
 
 #[test]
-fn binary_upgrade_revalidates_ota_and_keeps_quarantine_and_trust() {
+fn binary_upgrade_replaces_ota_and_keeps_quarantine_and_trust() {
     let mut fixture = Fixture::new();
     let mut store = fixture.open();
     let bad = fixture.install(&mut store, 1, &[]);
     let attempt = boot(&mut store, bad);
     store.mark_first_pixel(attempt, 0).unwrap();
     store.report_unhealthy(attempt, "bad", SCHEMA, 1).unwrap();
-    let active = fixture.install(&mut store, 5, &[("plan", b"old OTA")]);
+    fixture.install(&mut store, 5, &[("plan", b"old OTA")]);
     let trust = fixture.trust();
     drop(store);
 
@@ -768,7 +768,7 @@ fn binary_upgrade_revalidates_ota_and_keeps_quarantine_and_trust() {
     let mut store = fixture.open();
     assert_eq!(
         store.begin_launch(SCHEMA).unwrap().active,
-        ActiveRelease::Staged(active)
+        ActiveRelease::Embedded
     );
     drop(store);
     fixture.envelope.runtime_abi += 1;
@@ -1070,10 +1070,10 @@ fn embedded_root_upgrade_revokes_old_keys_and_preserves_floors() {
     fixture.root.targets.keys = vec![key.clone()];
     fixture.root.timestamp.keys = vec![key];
     let mut store = fixture.open();
-    assert!(matches!(
+    assert_eq!(
         store.begin_launch(SCHEMA).unwrap().active,
-        ActiveRelease::Staged(_)
-    ));
+        ActiveRelease::Embedded
+    );
     drop(store);
     let mut store = old_ext;
     assert!(
@@ -1279,13 +1279,20 @@ fn marker_installed_before_pixel_classifies_a_signal_across_the_transition() {
 #[test]
 fn automatic_recovery_keeps_the_only_schema_compatible_release() {
     let mut fixture = Fixture::new();
+    fixture
+        .envelope
+        .linked_capabilities
+        .insert(ANDROID_HOST.into());
     fixture.embedded.schema.max_read = SCHEMA + 1;
     let mut store = fixture.open();
-    let mut manifest = fixture.manifest(&[]);
+    let mut manifest = fixture.manifest(&[("app.plan", b"migration")]);
     manifest.schema.max_read = SCHEMA + 1;
     manifest.schema.writes = SCHEMA + 1;
     let id = store
         .stage_update(fixture.signed(1, &manifest).input(), SCHEMA)
+        .unwrap();
+    store
+        .stage_blob(id, blob(b"migration").sha256, &b"migration"[..])
         .unwrap();
     store.activate_at(id, SCHEMA, || Some(NOW)).unwrap();
     drop(store);

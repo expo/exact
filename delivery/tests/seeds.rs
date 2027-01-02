@@ -242,12 +242,6 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "repair::collection_refuses_forged_pin_lengths_for_roots_and_pinned_releases",
         "collection must refuse a manifest length supplied only by a forged pin",
     ),
-    #[cfg(unix)]
-    (
-        "seeded_blocks_upgrade_on_damaged_fallback",
-        "repair::symlinked_fallback_receipt_does_not_block_active_launch",
-        "a symlinked fallback must be ineligible without blocking the active release",
-    ),
     (
         "seeded_releases_lease_on_background_failure",
         "repair::busy_backgrounding_preserves_the_live_launch_lease",
@@ -399,11 +393,6 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "repair::a_new_apk_starts_with_its_own_release_and_refuses_what_that_replaces",
         "an APK must refuse an update that its own release replaces",
     ),
-    (
-        "seeded_raises_the_floor_of_a_kept_update",
-        "repair::a_new_binary_that_keeps_its_update_can_repair_it",
-        "a kept update must stay repairable",
-    ),
     #[cfg(target_os = "linux")]
     (
         "seeded_reads_blob_checkpoints_twice",
@@ -481,6 +470,11 @@ const SEEDS: &[(&str, &str, &str)] = &[
         "seeded_peeks_at_trust_for_a_clock_floor",
         "clock_floor_raise_launches_without_reading_trust",
         "launch must read the boot record once",
+    ),
+    (
+        "seeded_forgets_the_migrated_schema",
+        "host_session::a_build_keeps_the_reader_of_migrated_data_until_it_can_replace_it",
+        "a rollback must preserve the migrated schema",
     ),
     (
         "seeded_retires_across_incompatible_schema",

@@ -367,15 +367,9 @@ public final class DeliveryHost: @unchecked Sendable {
     return (h, exact_delivery_crash_marker_retain(h))
   }
 
-  private static func bundledBootstrap() throws -> (
-    bootstrapJSON: Data, storeRoot: URL, embeddedDir: URL, embeddedAssetsJSON: Data
-  ) {
+  private static func bundledStore() throws -> (Data, URL) {
     guard let configURL = Bundle.main.url(forResource: "delivery", withExtension: "json") else {
       throw Self.err("delivery.json missing from application bundle")
-    }
-    guard let assetsURL = Bundle.main.url(forResource: "delivery-assets", withExtension: "json")
-    else {
-      throw Self.err("delivery-assets.json missing from application bundle; rebuild it")
     }
     let bootstrapJSON = try Data(contentsOf: configURL)
     let baseDir =
@@ -390,6 +384,28 @@ public final class DeliveryHost: @unchecked Sendable {
       let container = baseDir
     #endif
     let storeRoot = container.appendingPathComponent("ExactDelivery", isDirectory: true)
+    return (bootstrapJSON, storeRoot)
+  }
+
+  static func requiresUpdate() -> Bool {
+    guard let (bootstrap, root) = try? bundledStore() else { return false }
+    var path = root.path
+    return bootstrap.withUnsafeBytes { bytes in
+      path.withUTF8 { store in
+        exact_delivery_requires_update(
+          bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, store.baseAddress, store.count)
+      }
+    }
+  }
+
+  private static func bundledBootstrap() throws -> (
+    bootstrapJSON: Data, storeRoot: URL, embeddedDir: URL, embeddedAssetsJSON: Data
+  ) {
+    guard let assetsURL = Bundle.main.url(forResource: "delivery-assets", withExtension: "json")
+    else {
+      throw Self.err("delivery-assets.json missing from application bundle; rebuild it")
+    }
+    let (bootstrapJSON, storeRoot) = try bundledStore()
     try FileManager.default.createDirectory(at: storeRoot, withIntermediateDirectories: true)
     return (
       bootstrapJSON, storeRoot, Bundle.main.resourceURL ?? Bundle.main.bundleURL,
@@ -467,16 +483,15 @@ public final class DeliveryHost: @unchecked Sendable {
     )
   }
 
-  /// Opens the bundled host for this launch, or logs why it did not open and returns nil so
-  /// the app runs its embedded plan (LLP 1172.014 E5). A crash from here on counts against the
-  /// release that runs.
+  /// Opens the bundled host for this launch. On failure, check the saved schema before
+  /// using the embedded plan (LLP 1172.014 E3).
   public static func launchBundled() -> DeliveryHost? {
     do {
       let host = try loadBundled()
       exact_delivery_catch_crashes(host.marker)
       return host
     } catch {
-      NSLog("ExactDelivery: running the embedded release: %@", error.localizedDescription)
+      NSLog("ExactDelivery: launch failed: %@", error.localizedDescription)
       return nil
     }
   }
@@ -524,10 +539,12 @@ public final class DeliveryHost: @unchecked Sendable {
   ) -> String? {
     if attached(to: owner) == nil { attach(open(), to: owner) }
     let names = withScript ? [name, "app.ibc"] : [name]
-    guard let host = attached(to: owner), host.runsStaged,
-      let files = launchAssets(owner, plan: name, names: names),
+    // nil selects the bundled plan. An empty path refuses to open the origin.
+    guard let host = attached(to: owner) else { return requiresUpdate() ? "" : nil }
+    guard host.runsStaged else { return nil }
+    guard let files = launchAssets(owner, plan: name, names: names),
       host.runsStaged, let plan = files[name]
-    else { return nil }
+    else { return requiresUpdate() ? "" : nil }
     do {
       let root = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -544,12 +561,12 @@ public final class DeliveryHost: @unchecked Sendable {
       }
       return file.path
     } catch {
-      NSLog("ExactDelivery: running the embedded release: %@", error.localizedDescription)
+      NSLog("ExactDelivery: launch failed: %@", error.localizedDescription)
       do { try host.abandon() } catch {
         NSLog("ExactDelivery: abandon failed: %@", error.localizedDescription)
       }
       detach(from: owner)
-      return nil
+      return requiresUpdate() ? "" : nil
     }
   }
 
@@ -627,7 +644,7 @@ public final class DeliveryHost: @unchecked Sendable {
         return files
       }
     } catch {
-      NSLog("ExactDelivery: running the embedded release: %@", error.localizedDescription)
+      NSLog("ExactDelivery: launch failed: %@", error.localizedDescription)
       do { try host.abandon() } catch {
         NSLog("ExactDelivery: abandon failed: %@", error.localizedDescription)
       }
@@ -1189,3 +1206,13 @@ public final class DeliveryHost: @unchecked Sendable {
     }
   }
 #endif
+
+func checkEmbeddedPlan(_ bundle: Bundle) throws {
+  if DeliveryHost.requiresUpdate() {
+    throw NSError(domain: "Update the app to open your saved data.", code: 1)
+  }
+}
+
+func canPreloadEmbeddedPlan(_ bundle: Bundle) -> Bool {
+  !DeliveryHost.requiresUpdate()
+}

@@ -75,9 +75,7 @@ impl Delivery {
         // Only retire streams observed healthy by this host. Never infer recency
         // from timestamps, version strings or directory names.
         if recent.len() > 2 {
-            let writes = boot
-                .active
-                .map_or(self.embedded.writes, |r| r.schema.writes);
+            let writes = boot.bundled_schema(self.embedded.writes);
             let previous = recent[1].owner;
             let before = recent.len();
             recent.retain(|s| {
@@ -119,9 +117,8 @@ impl Stream {
             || trust.targets_floor < boot.targets_floor()
             || boot.binary != self.binary
             || !self.schema.reads(schema)
-            || boot
-                .active
-                .is_some_and(|r| !boot.stable || !self.schema.reads(r.schema.writes))
+            || !self.schema.reads(boot.bundled_schema(self.schema.writes))
+            || (boot.active.is_some() && !boot.stable)
             || stage.is_some_and(|(stage, _)| stage.epoch != boot.installed_stage)
         {
             return Err(Error::StaleRelease);

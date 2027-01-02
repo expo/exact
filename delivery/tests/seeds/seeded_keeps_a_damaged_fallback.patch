@@ -1,11 +1,11 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -851,7 +851,7 @@
-         if !older {
+@@ -866,7 +866,7 @@
+         } else {
              boot.healthy = boot.healthy.filter(|healthy| {
                  self.release_receipt(*healthy)
 -                    .is_ok_and(|receipt| self.compatible(*healthy, &receipt, schema))
 +                    .map_or(true, |receipt| self.compatible(*healthy, &receipt, schema))
              });
-             if let Some(active) = boot.active {
-                 if !active_receipt.is_some_and(|receipt| self.compatible(active, &receipt, schema))
+             if !receipt.is_some_and(|r| self.compatible(active, &r, schema)) {
+                 let healthy = boot.healthy.take().ok_or(unreadable)?;

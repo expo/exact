@@ -671,9 +671,6 @@ pub struct FeatureHost {
     pub asset: &'static str,
     /// The assets an update must bring.
     pub files: &'static [HostFile],
-    /// Whether a new binary starts with the release it embeds, and not with an update that the
-    /// binary before it selected.
-    pub starts_embedded: bool,
 }
 
 impl FeatureHost {
@@ -838,7 +835,6 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
             asset: VECTORS,
             kept: true,
         }],
-        starts_embedded: false,
     },
     FeatureHost {
         target: "android-arm64",
@@ -868,7 +864,6 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
             ))]
             ANDROID_COLLECTION,
         ],
-        starts_embedded: true,
     },
 ];
 

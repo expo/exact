@@ -247,16 +247,11 @@ mod host_session {
         assert_eq!(app.trust(), trust);
     }
 
-    #[test]
-    fn retirement_respects_the_healthy_updates_writes() {
-        let mut app = Fixture::new();
-        let pinned = installed(&app, 1, b"one");
-        switch(&mut app, "second.app");
-        app.root.domain = "third.app".into();
+    fn migrate(app: &Fixture) {
         // Install recovery that can read both versions before migrating.
         for (sequence, plan, writes) in [(1, b"bridge".as_slice(), SCHEMA), (2, b"new", SCHEMA + 1)]
         {
-            let mut session = launch(&app);
+            let mut session = launch(app);
             let mut manifest = app.manifest(&[("main.plan", plan)]);
             manifest.schema.max_read = SCHEMA + 1;
             manifest.schema.writes = writes;
@@ -264,11 +259,74 @@ mod host_session {
             let id = stage_signed(&mut session, &signed, plan);
             session.activate(id, || Some(NOW)).unwrap();
             drop(session);
-            // Keep the original stream pinned until the migration.
             if sequence == 1 {
-                healthy(&mut launch(&app));
+                healthy(&mut launch(app));
             }
         }
+    }
+
+    #[test]
+    fn a_build_without_a_reader_must_not_fall_back_to_its_embedded_plan() {
+        let mut app = Fixture::new();
+        let blocked = |app: &Fixture| {
+            let bootstrap: DeliveryBootstrap =
+                serde_json::from_value(bootstrap_value(app)).unwrap();
+            bootstrap.requires_update(app.dir.path()).unwrap()
+        };
+        migrate(&app);
+        assert!(!blocked(&app), "activation alone has written nothing");
+        healthy(&mut launch(&app));
+        app.envelope.embedded_bundle_id = "incompatible replacement".into();
+        app.envelope.runtime_abi += 1;
+        assert!(try_launch(&app, PriorTermination::Unknown).is_err());
+        assert!(
+            blocked(&app),
+            "protect saved data even when the store refuses launch"
+        );
+        app.envelope.runtime_abi -= 1;
+        assert_eq!(asset(&launch(&app)), b"new");
+        app.embedded.schema.writes = SCHEMA + 1;
+        assert!(!blocked(&app));
+    }
+
+    #[test]
+    fn a_build_keeps_the_reader_of_migrated_data_until_it_can_replace_it() {
+        let mut app = Fixture::new();
+        migrate(&app);
+        healthy(&mut launch(&app));
+        app.envelope.embedded_bundle_id = "replacement".into();
+        let mut upgraded = launch(&app);
+        assert_eq!(asset(&upgraded), b"new");
+        let older = app.signed(3, &app.manifest(&[("main.plan", b"older")]));
+        assert!(
+            matches!(
+                upgraded.stage_metadata_json(&metadata(&older), NOW),
+                Err(Error::Schema(_))
+            ),
+            "a build must remember what its update wrote"
+        );
+        upgraded.mark_first_pixel(1).unwrap();
+        upgraded.report_unhealthy("crash", 2).unwrap();
+        assert_eq!(asset(&upgraded), b"bridge");
+        drop(upgraded);
+        app.envelope.embedded_bundle_id = "another replacement".into();
+        assert_eq!(
+            asset(&launch(&app)),
+            b"bridge",
+            "a rollback must preserve the migrated schema"
+        );
+        app.embedded.schema.writes = SCHEMA + 1;
+        app.envelope.embedded_bundle_id = "compatible replacement".into();
+        assert_eq!(asset(&launch(&app)), PLAN);
+    }
+
+    #[test]
+    fn retirement_respects_the_healthy_updates_writes() {
+        let mut app = Fixture::new();
+        let pinned = installed(&app, 1, b"one");
+        switch(&mut app, "second.app");
+        app.root.domain = "third.app".into();
+        migrate(&app);
         drop(pinned);
         let mut current = launch(&app);
         assert_eq!(asset(&current), b"new");

@@ -1,14 +1,10 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -856,10 +856,7 @@
-             if let Some(active) = boot.active {
-                 if !active_receipt.is_some_and(|receipt| self.compatible(active, &receipt, schema))
-                 {
--                    boot.active = boot.healthy.take().filter(|healthy| {
--                        recovery_pin = self.verify_recovery(*healthy).ok();
--                        recovery_pin.is_some()
--                    });
-+                    boot.active = boot.healthy.take();
-                     if boot.active.is_none()
-                         && schema.is_some_and(|schema| !self.embedded.reads(schema))
-                     {
+@@ -870,7 +870,6 @@
+             });
+             if !receipt.is_some_and(|r| self.compatible(active, &r, schema)) {
+                 let healthy = boot.healthy.take().ok_or(unreadable)?;
+-                recovery_pin = Some(self.verify_recovery(healthy)?);
+                 boot.active = Some(healthy);
+                 boot.stable = true;
+                 boot.next_activation()?;

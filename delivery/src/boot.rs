@@ -165,9 +165,6 @@ impl Delivery {
         let original = admit.is_some().then(|| before.clone());
         let (mut lock, mut boot, binary) = self.check_binary(lock, before, Some(schema_version))?;
         if matches!(binary, BinarySelection::EmbeddedOnly) {
-            if !self.embedded.reads(schema_version) {
-                return Err(Error::Schema("embedded bundle cannot read on-disk state"));
-            }
             if let Some(check) = admit.take() {
                 drop(lock);
                 if !check(self.preview(None)) {
@@ -287,6 +284,7 @@ impl Delivery {
             }
             None
         };
+        self.remember_schema(&mut boot, schema_version);
         if let Some(quarantine) = &quarantine {
             record::write(&self.quarantine_path(boot.quarantine), quarantine)?;
         }
@@ -669,6 +667,7 @@ impl Delivery {
         boot.active = fallback.as_ref().map(|(release, _)| *release);
         boot.stable = fallback.is_some();
         boot.next_activation()?;
+        self.remember_schema(boot, schema_version);
         Ok(Some(QuarantinedRelease {
             release,
             reason: reason.into(),

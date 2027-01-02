@@ -1,6 +1,6 @@
 --- a/delivery/src/boot.rs
 +++ b/delivery/src/boot.rs
-@@ -207,20 +207,6 @@
+@@ -204,20 +204,6 @@
                  }
              } else {
                  lease = self.launch_lease(boot.activation)?;

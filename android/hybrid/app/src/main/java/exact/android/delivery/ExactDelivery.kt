@@ -1,5 +1,6 @@
 package exact.android
 
+import android.app.AlertDialog
 import android.content.Context
 import android.util.Log
 import org.json.JSONObject
@@ -15,6 +16,7 @@ internal object DeliveryNative {
     }
 
     @JvmStatic external fun open(bootstrap: ByteArray, embedded: ByteArray, root: String, prior: Long, crashed: Long): Long
+    @JvmStatic external fun requiresUpdate(bootstrap: ByteArray, root: String): Boolean
     @JvmStatic external fun boot(handle: Long): Long
     @JvmStatic external fun files(handle: Long, names: String): Array<ByteArray?>?
     @JvmStatic external fun refuse(handle: Long)
@@ -52,7 +54,7 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) : Refuse
     val files = ReleaseFiles(app.assets).apply { update = work.submit(Callable { launch() }) }
     val windows = ReleaseWindows(files, ::drop)
 
-    /** Opens the store and selects a release. Any failure runs the embedded one. */
+    /** Opens the store and selects a release. */
     private fun launch(): Map<String, ByteArray?>? = try {
         val root = File(app.noBackupFilesDir, "exact-delivery")
         val bootstrap = asset("delivery.json")
@@ -88,6 +90,10 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) : Refuse
      * neither a first frame nor how the launch ended, so the launch counts against it.
      */
     private fun embedded(failure: Throwable): Map<String, ByteArray?>? {
+        val root = File(app.noBackupFilesDir, "exact-delivery")
+        if (runCatching { DeliveryNative.requiresUpdate(asset("delivery.json"), root.path) }.getOrDefault(false)) {
+            throw IllegalStateException("The embedded release cannot read the saved data", failure)
+        }
         Log.w(TAG, "Running the embedded release: ${failure.message}")
         boot = 0L
         runCatching { PriorExit.name(app, apk, boot) }
@@ -166,10 +172,27 @@ internal fun Context.releaseFiles(): ReleaseFiles = delivery.files
 
 internal fun ExactActivity.releaseShown() = delivery.shown()
 
-internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long {
-    followRefusals()
-    if (COLLECTION) return openRecords {
-        delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
+internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long = try {
+    openSelected(open)
+} catch (failure: java.util.concurrent.ExecutionException) {
+    Log.e("ExactDelivery", "Could not select a release", failure)
+    runOnUiThread {
+        if (!isFinishing && !isDestroyed) {
+            AlertDialog.Builder(this)
+                .setMessage("Update the app to open your saved data.")
+                .setPositiveButton(android.R.string.ok, null)
+                .setOnDismissListener { finish() }
+                .show()
+        }
     }
-    return delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
+    0L
 }
+
+private inline fun ExactActivity.openSelected(open: (ByteArray, String?) -> Long): Long {
+    followRefusals()
+    if (COLLECTION) return openRecords { openWindow(open) }
+    return openWindow(open)
+}
+
+private inline fun ExactActivity.openWindow(open: (ByteArray, String?) -> Long) =
+    delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }

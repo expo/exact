@@ -758,6 +758,7 @@ impl Delivery {
         });
         boot.stable = false;
         boot.next_activation()?;
+        self.remember_schema(&mut boot, schema_version);
         self.write_boot(&boot)
     }
 
@@ -804,6 +805,17 @@ impl Delivery {
         }
     }
 
+    /// A rollback can restore a reader that writes an earlier version. Carry
+    /// the migration across a change of selection until a launched receipt covers it.
+    pub(crate) fn remember_schema(&self, boot: &mut BootRecord, version: u32) {
+        if self.bundle.is_some() {
+            boot.saved_schema = (version > self.embedded.writes
+                && (boot.pending.is_none()
+                    || boot.active.is_none_or(|r| r.schema.writes < version)))
+            .then_some(version);
+        }
+    }
+
     pub(crate) fn check_binary(
         &self,
         lock: record::Lock,
@@ -813,22 +825,16 @@ impl Delivery {
         if before.binary == self.binary {
             return Ok((lock, before, BinarySelection::Current));
         }
-        let selected = before.active.is_some() || before.healthy.is_some();
-        let host = crate::feature_host(&self.envelope);
-        if !selected || host.is_some_and(|host| host.starts_embedded) {
-            let mut boot = BootRecord {
+        let schema = schema.unwrap_or_else(|| before.bundled_schema(self.embedded.writes));
+        let unreadable = Error::Schema("embedded bundle cannot read on-disk state");
+        let Some(active) = before.active else {
+            if !self.embedded.reads(schema) {
+                return Err(unreadable);
+            }
+            let boot = BootRecord {
                 binary: self.binary,
                 ..before
             };
-            if selected {
-                if schema.is_some_and(|schema| !self.embedded.reads(schema)) {
-                    return Err(Error::Schema("embedded bundle cannot read on-disk state"));
-                }
-                boot.active = None;
-                boot.healthy = None;
-                boot.stable = false;
-                boot.next_activation()?;
-            }
             return Ok((
                 lock,
                 boot,
@@ -836,38 +842,38 @@ impl Delivery {
                     _recovery_pin: None,
                 },
             ));
-        }
-        drop(lock);
-        let mut boot = before.clone();
-        let active_receipt = match boot.active.map(|release| self.release_receipt(release)) {
-            // Without its receipt nothing shows that this binary can run the release.
-            Some(Err(error)) if error.is_damage() => None,
-            receipt => receipt.transpose()?,
         };
-        let older = active_receipt
+        drop(lock);
+        let receipt = match self.release_receipt(active) {
+            Ok(receipt) => Some(receipt),
+            Err(error) if error.is_damage() => None,
+            Err(error) => return Err(error),
+        };
+        let older = receipt
             .as_ref()
-            .is_some_and(|receipt| receipt.runtime_abi > self.envelope.runtime_abi);
+            .is_some_and(|r| r.runtime_abi > self.envelope.runtime_abi);
+        let mut boot = before.clone();
         let mut recovery_pin = None;
-        if !older {
+        if self.embedded.reads(schema) {
+            boot.active = None;
+            boot.healthy = None;
+            boot.stable = false;
+            if !older {
+                boot.next_activation()?;
+            }
+        } else if older {
+            return Err(unreadable);
+        } else {
             boot.healthy = boot.healthy.filter(|healthy| {
                 self.release_receipt(*healthy)
                     .is_ok_and(|receipt| self.compatible(*healthy, &receipt, schema))
             });
-            if let Some(active) = boot.active {
-                if !active_receipt.is_some_and(|receipt| self.compatible(active, &receipt, schema))
-                {
-                    boot.active = boot.healthy.take().filter(|healthy| {
-                        recovery_pin = self.verify_recovery(*healthy).ok();
-                        recovery_pin.is_some()
-                    });
-                    if boot.active.is_none()
-                        && schema.is_some_and(|schema| !self.embedded.reads(schema))
-                    {
-                        return Err(Error::Schema("embedded bundle cannot read on-disk state"));
-                    }
-                    boot.stable = boot.active.is_some();
-                    boot.next_activation()?;
-                }
+            if !receipt.is_some_and(|r| self.compatible(active, &r, schema)) {
+                let healthy = boot.healthy.take().ok_or(unreadable)?;
+                recovery_pin = Some(self.verify_recovery(healthy)?);
+                boot.active = Some(healthy);
+                boot.stable = true;
+                boot.next_activation()?;
             }
         }
         let lock = self.transaction()?;
@@ -878,6 +884,7 @@ impl Delivery {
             return Ok((lock, before, BinarySelection::EmbeddedOnly));
         }
         boot.binary = self.binary;
+        self.remember_schema(&mut boot, schema);
         Ok((
             lock,
             boot,
@@ -949,12 +956,9 @@ impl Delivery {
             trust.root_version = self.bootstrap.root_version;
             trust.root_bytes.clone_from(&self.bootstrap.root_bytes);
         }
-        // A binary that starts with its embedded release can refuse the updates it replaces.
         // Without a digest, the floor refuses its own sequence too.
-        let host = crate::feature_host(&self.envelope);
         let floor = self.bootstrap.targets_seq_floor;
         let upgrade_targets = floor > 0
-            && host.is_some_and(|host| host.starts_embedded)
             && trust.targets_seq_floor <= floor
             && (trust.targets_seq_floor, trust.targets_sha256) != (floor, [0; 32]);
         if upgrade_targets {
@@ -1112,9 +1116,8 @@ impl Delivery {
         Ok(serde_json::from_slice(&bytes)?)
     }
 
-    fn compatible(&self, release: Release, receipt: &BundleManifest, schema: Option<u32>) -> bool {
-        schema.is_none_or(|schema| release.schema.reads(schema))
-            && check_needs(receipt, &self.envelope).is_ok()
+    fn compatible(&self, release: Release, receipt: &BundleManifest, schema: u32) -> bool {
+        release.schema.reads(schema) && check_needs(receipt, &self.envelope).is_ok()
     }
 
     fn release_receipt(&self, release: Release) -> Result<BundleManifest> {
@@ -1339,6 +1342,22 @@ impl Delivery {
 }
 
 // An empty directory must not shadow the original store and reset its trust floors.
+impl crate::DeliveryBootstrap {
+    /// Consult the durable launch record before falling back after a host error.
+    /// An update may have migrated app data beyond the embedded reader.
+    pub fn requires_update(&self, root: &Path) -> Result<bool> {
+        let owner = sha256_bytes(&serde_json::to_vec(&(&self.domain, &self.channel))?);
+        let name = format!("stream-{}", hex(owner));
+        let path = if has_stream_files(&Directory::open(root)?, &name)? {
+            root.join(name)
+        } else {
+            root.to_owned()
+        };
+        Ok(record::read_boot(&path, owner)?
+            .is_some_and(|boot| boot.bundled_schema(self.schema_version) > self.schema_version))
+    }
+}
+
 fn has_stream_files(root: &Directory, name: &str) -> Result<bool> {
     let Some(stream) = root.child(name)? else {
         return Ok(false);

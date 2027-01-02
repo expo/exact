@@ -443,6 +443,10 @@ func macOriginPlanPath() -> String? { Bundle.main.path(forResource: "origin", of
 "# },
             "    DeliveryHost.detach(from: app)\n  }\n"
         ];
+        delivery && !origin => [r#"  if DeliveryHost.requiresUpdate() {
+    app.refuseLaunch("Update the app to open your saved data.\n")
+  }
+"#];
         ibex => [r#"  if let url = Bundle.main.url(forResource: "app", withExtension: "ibc"),
     let bytes = try? Data(contentsOf: url, options: .mappedIfSafe) { app.pinBytecode(bytes) }
 "#];

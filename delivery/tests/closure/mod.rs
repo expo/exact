@@ -124,27 +124,42 @@ fn a_new_activation_gets_a_lease_while_an_old_process_is_alive() {
 
 #[test]
 fn a_damaged_fallback_does_not_block_binary_upgrade() {
-    for corrupt in [false, true] {
+    for damage in [
+        "missing",
+        "corrupt",
+        #[cfg(unix)]
+        "symlink",
+    ] {
         let mut fixture = Fixture::new();
         let mut store = fixture.open();
-        let signed = fixture.signed(1, &fixture.manifest(&[]));
-        let first = fixture.install(&mut store, 1, &[]);
+        let mut reader = fixture.manifest(&[]);
+        reader.schema.max_read = SCHEMA + 1;
+        let signed = fixture.signed(1, &reader);
+        let first = store.stage_update(signed.input(), SCHEMA).unwrap();
+        store.activate_at(first, SCHEMA, || Some(NOW)).unwrap();
         let attempt = boot(&mut store, first);
         store.mark_first_pixel(attempt, 0).unwrap();
         store.mark_healthy(attempt, 30_000).unwrap();
-        let active = fixture.install(&mut store, 2, &[("plan", b"active")]);
+        reader.schema.writes = SCHEMA + 1;
+        let active = store
+            .stage_update(fixture.signed(2, &reader).input(), SCHEMA)
+            .unwrap();
+        store.activate_at(active, SCHEMA, || Some(NOW)).unwrap();
         drop(store);
         let receipt = release(&fixture, &signed).join("envelope.json");
-        if corrupt {
-            let mut bytes = fs::read(&receipt).unwrap();
-            bytes[0] = b'[';
-            fs::write(&receipt, bytes).unwrap();
-        } else {
-            fs::remove_file(&receipt).unwrap();
+        match damage {
+            "corrupt" => fs::write(&receipt, b"[").unwrap(),
+            #[cfg(unix)]
+            "symlink" => {
+                let outside = fixture.dir.path().join("receipt");
+                fs::rename(&receipt, &outside).unwrap();
+                std::os::unix::fs::symlink(outside, receipt).unwrap();
+            }
+            _ => fs::remove_file(&receipt).unwrap(),
         }
         fixture.envelope.embedded_bundle_id = "next binary".into();
         let mut store = fixture.open();
-        let launch = store.begin_launch(SCHEMA);
+        let launch = store.begin_launch(SCHEMA + 1);
         assert_eq!(
             launch.as_ref().map(|launch| launch.active).ok(),
             Some(ActiveRelease::Staged(active)),
@@ -152,11 +167,11 @@ fn a_damaged_fallback_does_not_block_binary_upgrade() {
         );
         let attempt = launch.unwrap().boot_id.unwrap();
         store.mark_first_pixel(attempt, 20).unwrap();
-        assert_eq!(
-            store
-                .report_unhealthy(attempt, "rollback", SCHEMA, 21)
-                .unwrap(),
-            ActiveRelease::Embedded,
+        assert!(
+            matches!(
+                store.report_unhealthy(attempt, "rollback", SCHEMA + 1, 21),
+                Err(Error::Schema(_))
+            ),
             "damaged fallback must be ineligible for rollback"
         );
     }
@@ -184,8 +199,9 @@ fn a_damaged_file_does_not_stop_the_next_update() {
         };
         let bytes = fs::read(&path).unwrap();
         fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
-        // A new binary reads the receipt again.
-        fixture.envelope.embedded_bundle_id = "next binary".into();
+        if name == "envelope.json" {
+            fixture.envelope.embedded_bundle_id = "next binary".into();
+        }
         let mut store = fixture.open();
         let launch = store.begin_launch(SCHEMA).unwrap();
         let expected = match name {

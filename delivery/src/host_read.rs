@@ -42,7 +42,8 @@ impl HostSession {
             config.bootstrap.into_trust_state(),
             StoreScope::Bundled,
         )?;
-        let (lock, boot, binary) = store.check_binary(lock, before, Some(config.schema_version))?;
+        let schema = before.bundled_schema(config.schema_version);
+        let (lock, boot, binary) = store.check_binary(lock, before, Some(schema))?;
         let active = store.launch_selection(&boot, &binary);
         drop(lock);
         store.open_generation(active)?.asset_bytes(name)
