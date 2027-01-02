@@ -119,7 +119,6 @@ path = "tests/origin_plain.rs"
 name = "origin_session"
 path = "tests/origin_session.rs"
 
-# Each launches its own test binary with --exact carrier.
 [[test]]
 name = "secrets"
 path = "tests/secrets.rs"
