@@ -39,9 +39,19 @@ struct Check {
           lesson: tip.id, heading: tip.heading, detail: tip.detail,
           symbol: tip.symbol, done: done, primary: tip.primary, secondary: tip.secondary))
     }
+    show(lesson("complete"), done: true)
+    precondition(sizes == [.zero])
     let add = lesson("add")
     show(add)
     until { sizes.last?.width == 300 }
+    let original = widget.view.subviews.first!
+    let count = sizes.count
+    widget.update(
+      .init(
+        lesson: add.id, heading: "Updated", detail: nil, symbol: nil,
+        done: false, primary: nil, secondary: nil))
+    until { widget.view.subviews.first != nil && widget.view.subviews.first !== original }
+    precondition(!sizes.dropFirst(count).contains(.zero))
     show(add, done: true)
     until { !add.shouldDisplay }
     precondition(events.isEmpty && sizes.last == .zero)

@@ -1388,3 +1388,51 @@ fn only_a_tipped_control_selects_tipkit() {
         }
     }
 }
+
+#[test]
+fn reloadable_hosts_can_add_tipkit_after_launch() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        swift_hooks::SwiftHooks,
+        BuildAction,
+    };
+    let plan = contract::compile("component App:\n  view:\n    button \"Find\"\n").unwrap();
+    let mut resident = SwiftHooks::default();
+    resident.resident = true;
+    resident.select_plan_readers(&plan, &Selected::default(), false);
+    let mut dynamic = SwiftHooks::default();
+    let own = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+    dynamic.select_plan_readers(&plan, &own, false);
+    assert!(resident.tips && dynamic.tips);
+}
+
+#[test]
+fn tipkit_canvas_archive_matches_the_reader() {
+    use crate::build::{
+        canvas::{Configuration, Host},
+        ResidentKind,
+    };
+    let fixed = Host::Standalone {
+        declares_activities: false,
+        ibex_carrier: false,
+        app_code: false,
+        app_direct: false,
+        app_http: false,
+        app_upload: false,
+        app_download: false,
+        app_secrets: false,
+    };
+    for (attr, selected) in [("", false), (r#"tip="Find""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    button \"Find\" id=\"find\" {attr}\n"
+        ))
+        .unwrap();
+        for (host, expected) in [
+            (fixed, selected),
+            (Host::Resident(ResidentKind::Canvas), true),
+        ] {
+            let flags = Configuration::for_host(&plan, host).rust_flags(host, false);
+            assert_eq!(flags.contains("exact_tips"), expected);
+        }
+    }
+}

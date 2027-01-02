@@ -3,6 +3,11 @@ import TipKit
 import struct SwiftUI.Image
 import struct SwiftUI.Text
 
+@MainActor func closeTips(_ host: SessionView) {
+  guard #available(iOS 17, macOS 14, *) else { return }
+  TipPresenter.detach(from: host)
+}
+
 @MainActor func syncTips(_ host: SessionView, _ scene: Snapshot) {
   guard #available(iOS 17, macOS 14, *) else { return }
   TipPresenter.attached(to: host).update(scene)
@@ -20,24 +25,81 @@ private struct AnchorLesson: Tip, Equatable {
 }
 
 @available(iOS 17, macOS 14, *)
-@MainActor private final class TipPresenter {
+@MainActor private final class TipPresenter: NSObject {
   private static let token = NSObject()
   private weak var host: SessionView?
   private var offers: [UInt32: AnchorLesson] = [:]
   private var watchers: [UInt32: Task<Void, Never>] = [:]
   private var showing: UInt32?
   #if os(macOS)
-    private var panel: TipNSPopover?
+    private var panel: TipNSPopover? {
+      willSet {
+        if let panel {
+          NotificationCenter.default.removeObserver(
+            self, name: NSPopover.didCloseNotification, object: panel)
+        }
+      }
+    }
   #else
     private var panel: TipUIPopoverViewController?
   #endif
 
+  private var attachment: TipAttachment?
+  #if os(macOS)
+    @objc private func moved(_ notification: Notification) {
+      Task { @MainActor in present() }
+    }
+  #else
+    private var geometry: [NSKeyValueObservation] = []
+  #endif
+
+  private func awaitWindow(_ host: SessionView) {
+    guard attachment == nil else { return }
+    let probe = TipAttachment()
+    attachment = probe
+    probe.ready = { [weak self] in
+      Task { @MainActor in self?.present() }
+    }
+    host.addSubview(probe)
+  }
+
+  #if os(macOS)
+    @objc private func closed(_ notification: Notification) {
+      guard notification.object as? TipNSPopover === panel else { return }
+      userDismissed()
+    }
+  #endif
+
+  private func userDismissed() {
+    guard let node = showing else { return }
+    panel = nil
+    showing = nil
+    watchers.removeValue(forKey: node)?.cancel()
+    if let tip = offers.removeValue(forKey: node), tip.shouldDisplay {
+      tip.invalidate(reason: .tipClosed)
+    }
+    present()
+  }
+
+  private static func key() -> UnsafeRawPointer {
+    UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
+  }
+
+  static func detach(from host: SessionView) {
+    guard let presenter = objc_getAssociatedObject(host, key()) as? TipPresenter else { return }
+    presenter.host = nil
+    presenter.attachment?.removeFromSuperview()
+    for task in presenter.watchers.values { task.cancel() }
+    presenter.watchers.removeAll()
+    presenter.dismiss()
+    objc_setAssociatedObject(host, key(), nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
   static func attached(to host: SessionView) -> TipPresenter {
-    let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
-    if let current = objc_getAssociatedObject(host, key) as? TipPresenter { return current }
+    if let current = objc_getAssociatedObject(host, key()) as? TipPresenter { return current }
     let presenter = TipPresenter()
     presenter.host = host
-    objc_setAssociatedObject(host, key, presenter, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(host, key(), presenter, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     do {
       try Tips.configure()
     } catch {
@@ -60,10 +122,22 @@ private struct AnchorLesson: Tip, Equatable {
     }
     var next: [UInt32: AnchorLesson] = [:]
     for (node, row) in rows {
-      let parts = row.components(separatedBy: "\0")
-      guard parts.count == 5, !parts[1].isEmpty else { continue }
-      let tip = AnchorLesson(id: parts[1], heading: parts[2], detail: parts[3], symbol: parts[4])
-      if parts[0] == "1" {
+      var bytes = row.utf8.dropFirst()
+      func field() -> String? {
+        guard let colon = bytes.firstIndex(of: UInt8(ascii: ":")),
+          let length = Int(String(decoding: bytes[..<colon], as: UTF8.self)), length >= 0
+        else { return nil }
+        bytes = bytes[bytes.index(after: colon)...]
+        guard let end = bytes.index(bytes.startIndex, offsetBy: length, limitedBy: bytes.endIndex)
+        else { return nil }
+        defer { bytes = bytes[end...] }
+        return String(decoding: bytes[..<end], as: UTF8.self)
+      }
+      guard let id = field(), !id.isEmpty, let heading = field(), let detail = field()
+      else { continue }
+      let tip = AnchorLesson(
+        id: id, heading: heading, detail: detail, symbol: String(decoding: bytes, as: UTF8.self))
+      if row.utf8.first == UInt8(ascii: "1") {
         if tip.shouldDisplay || tip.status == .pending { tip.invalidate(reason: .actionPerformed) }
       } else if !tip.heading.isEmpty {
         next[node] = tip
@@ -88,25 +162,66 @@ private struct AnchorLesson: Tip, Equatable {
   }
 
   private func dismiss() {
-    #if os(macOS)
-      panel?.close()
-    #else
-      panel?.dismiss(animated: false)
-    #endif
+    let previous = panel
     panel = nil
     showing = nil
+    #if os(macOS)
+      previous?.close()
+    #else
+      previous?.dismiss(animated: false)
+    #endif
+  }
+
+  private func watch(_ anchor: TipView) {
+    var current: TipView? = anchor
+    while let view = current {
+      #if os(macOS)
+        for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
+          NotificationCenter.default.addObserver(
+            self, selector: #selector(moved), name: name, object: view)
+        }
+      #else
+        for key in [\UIView.bounds, \UIView.frame] {
+          geometry.append(
+            view.observe(key) { [weak self] _, _ in
+              Task { @MainActor in self?.present() }
+            })
+        }
+      #endif
+      current = view.superview
+    }
   }
 
   private func present() {
-    guard showing == nil, let host, let window = host.window else { return }
+    #if os(macOS)
+      for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
+        NotificationCenter.default.removeObserver(self, name: name, object: nil)
+      }
+    #else
+      geometry.removeAll()
+    #endif
+    guard showing == nil, let host else { return }
+    if host.window == nil && !offers.isEmpty {
+      awaitWindow(host)
+      return
+    }
+    attachment?.removeFromSuperview()
+    attachment = nil
+    guard let window = host.window else { return }
     for node in offers.keys.sorted() {
       guard let tip = offers[node], tip.shouldDisplay else { continue }
       #if os(macOS)
         guard
           let view = macToolbarAnchor(window.toolbar, node, requireEnabled: false)?.view
-            ?? host.views[node], view.window === window, !view.visibleRect.isEmpty
+            ?? host.views[node], view.window === window
         else { continue }
+        if view.bounds.isEmpty || view.visibleRect.isEmpty {
+          watch(view)
+          continue
+        }
         let popover = TipNSPopover(tip)
+        NotificationCenter.default.addObserver(
+          self, selector: #selector(closed), name: NSPopover.didCloseNotification, object: popover)
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
       #else
         var controller: UIViewController?
@@ -118,8 +233,14 @@ private struct AnchorLesson: Tip, Equatable {
           }
         #endif
         if source == nil, let view = host.views[node], view.window === window,
-          !view.isHidden, !view.bounds.isEmpty
+          !view.isHidden
         {
+          guard !view.bounds.isEmpty,
+            window.bounds.intersects(view.convert(view.bounds, to: window))
+          else {
+            watch(view)
+            continue
+          }
           source = view
           var current: UIResponder? = view
           while let responder = current {
@@ -134,6 +255,7 @@ private struct AnchorLesson: Tip, Equatable {
           continue
         }
         let popover = TipUIPopoverViewController(tip, sourceItem: source)
+        popover.popoverPresentationController?.delegate = self
         controller.present(popover, animated: true)
       #endif
       panel = popover
@@ -141,4 +263,32 @@ private struct AnchorLesson: Tip, Equatable {
       return
     }
   }
+}
+
+#if os(macOS)
+  private typealias TipView = NSView
+#else
+  private typealias TipView = UIView
+
+  @available(iOS 17, *)
+  extension TipPresenter: UIPopoverPresentationControllerDelegate {
+    func presentationControllerDidDismiss(_ controller: UIPresentationController) {
+      if controller.presentedViewController === panel { userDismissed() }
+    }
+  }
+#endif
+
+@MainActor private final class TipAttachment: TipView {
+  var ready: (() -> Void)?
+  #if os(macOS)
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window != nil { ready?() }
+    }
+  #else
+    override func didMoveToWindow() {
+      super.didMoveToWindow()
+      if window != nil { ready?() }
+    }
+  #endif
 }

@@ -7,7 +7,7 @@ final class TipSlot: NSView {
   private var width: NSLayoutConstraint?
 
   func show(_ lesson: Lesson, choose: @escaping @MainActor @Sendable (String) -> Void) {
-    guard tip == nil else { return }
+    tip?.removeFromSuperview()
     let child = TipNSView(lesson) { action in
       choose(action.id)
     }

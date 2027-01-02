@@ -52,5 +52,6 @@ paths = [
     "apps/apple-text",
     "apps/apple-alerts/inline-tip",
     "modules/packages/tips",
+    "apple/tips/Anchors.swift",
 ]
 reason = "Check link and share retirement and a language change with the AppKit engine. Run form_controls, the native windows and local modules serially. Check the mailbox worker, row reuse, key delivery and scroll samples against the web workload requirements."

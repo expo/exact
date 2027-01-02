@@ -205,16 +205,19 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .map(exact_schema::apple_symbol_name)
                     .unwrap_or("");
                 let done = carried_flag(PropId::TipDone);
+                let id = row
+                    .properties
+                    .owned(StringProperty::Id)
+                    .map_err(fault)?
+                    .unwrap_or_default();
+                let title = title.try_string().map_err(fault)?;
+                let message = field(PropId::TipMessage)?;
                 let lesson = format!(
-                    "{}\0{}\0{}\0{}\0{}",
+                    "{}{}:{id}{}:{title}{}:{message}{name}",
                     u8::from(done),
-                    row.properties
-                        .owned(StringProperty::Id)
-                        .map_err(fault)?
-                        .unwrap_or_default(),
-                    title.try_string().map_err(fault)?,
-                    field(PropId::TipMessage)?,
-                    name
+                    id.len(),
+                    title.len(),
+                    message.len()
                 );
                 insert(sides, exact_scene::TipAnchor::new(node), lesson);
             }

@@ -725,14 +725,14 @@ fn slider_limits_reject_nonfinite_endpoints() {
 #[test]
 fn tip_anchor_keeps_its_identity_through_completion() {
     let plan = contract::compile(
-        r#"component App:
+        &r#"component App:
   state done = false
   action learn:
     done = true
   view:
     column:
       button "Save" testId="save" id="save-file" tip="Keep a copy" tipMessage="Save here" tipImage="symbol:sf/star" tipDone=done press=learn
-"#,
+"#.replace("Save here", "Save\0here"),
     ).unwrap();
     let (mut engine, mut scene, nodes) = mount(plan, &["save"]);
     let node = nodes[0];
@@ -746,7 +746,7 @@ fn tip_anchor_keeps_its_identity_through_completion() {
         assert_eq!(
             lesson,
             &format!(
-                "{}\0save-file\0Keep a copy\0Save here\0star",
+                "{}9:save-file11:Keep a copy9:Save\0herestar",
                 u8::from(completed)
             )
         );

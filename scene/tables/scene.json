@@ -5906,7 +5906,7 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["lesson", "str", "Completion, ID, title, message and Apple symbol name separated by NUL."]
+        ["lesson", "str", "Completion (0 or 1), then ID, title and message each prefixed by the UTF-8 byte count and a colon, then the Apple symbol name."]
       ]
     }
   ],

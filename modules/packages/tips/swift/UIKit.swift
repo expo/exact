@@ -6,7 +6,7 @@ final class TipSlot: UIView {
   private var tip: TipUIView?
 
   func show(_ lesson: Lesson, choose: @escaping @MainActor @Sendable (String) -> Void) {
-    guard tip == nil else { return }
+    tip?.removeFromSuperview()
     let child = TipUIView(lesson) { action in
       choose(action.id)
     }

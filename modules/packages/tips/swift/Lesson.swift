@@ -45,20 +45,21 @@ final class InlineTip: ExactTips_InlineTip {
     let tip = Lesson(
       id: props.lesson, heading: props.heading, detail: props.detail ?? "",
       symbol: props.symbol ?? "", primary: props.primary ?? "", secondary: props.secondary ?? "")
-    if props.done == true {
-      destroy()
-      tip.invalidate(reason: .actionPerformed)
-      return
-    }
-    guard tip != lesson else { return }
-    destroy()
-    guard !tip.heading.isEmpty else { return }
-    lesson = tip
+    guard props.done == true || tip != lesson else { return }
+    observation?.cancel()
+    observation = nil
+    lesson = nil
     slot.measured = { [weak self] size in
       guard let self, lastSize != size else { return }
       lastSize = size
       events.intrinsicSize(size)
     }
+    guard props.done != true, !tip.heading.isEmpty else {
+      slot.clear()
+      if props.done == true { tip.invalidate(reason: .actionPerformed) }
+      return
+    }
+    lesson = tip
     observation = Task { [weak self] in
       for await status in tip.statusUpdates {
         guard !Task.isCancelled, let self else { return }
