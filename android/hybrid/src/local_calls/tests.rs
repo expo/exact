@@ -205,6 +205,68 @@ fn first_yield_reaches_a_dependent_resource_in_the_boot_turn() {
     shown(&session, "Echo: ready");
 }
 
+fn guarded_page(contract: &str) -> String {
+    contract
+        .replace("  home \"/\"", "  home \"/\"\n  room \"/room\":\n    when live else redirect login\n  login \"/login\"")
+        .replace("when false as", "when top(nav).name == \"login\" as")
+}
+
+enum ReplyFirst {
+    Sample,
+    Completion,
+}
+
+#[test]
+fn sibling_sample_dispatches_login_work_without_an_actor() {
+    without_actor(Some(ReplyFirst::Sample));
+}
+
+#[test]
+fn sibling_completion_dispatches_login_work_without_an_actor() {
+    without_actor(Some(ReplyFirst::Completion));
+}
+
+#[test]
+fn sibling_dispatch_after_take_delta_requests_another_frame() {
+    without_actor(None);
+}
+
+fn without_actor(reply: Option<ReplyFirst>) {
+    let contract = guarded_page(&PLAN.replace(
+        "component App:",
+        "routes nav:\n  home \"/\"\ncomponent App:",
+    ))
+    .replace("when live as", "when top(nav).name == \"home\" as");
+    let mut session = boot_page(&contract, RETURN, false);
+    let app = exact_core_engine::ExactApp::new(session.engine.shared_plan());
+    session.engine.attach_app(app.clone(), true, || {});
+    let old = reader(&mut session);
+    app.broadcast_fence(2, "/login".into());
+    if let Some(reply) = reply {
+        observe_reply(&mut session, old, reply);
+    } else {
+        let calls = session.take_local_calls();
+        assert!(calls.len() > revoked(old).len());
+        assert!(session.has_pending_revision());
+    }
+}
+
+fn observe_reply(session: &mut Session, old: u64, reply: ReplyFirst) {
+    let drain = match reply {
+        ReplyFirst::Sample => {
+            session.publish_local_sample(old, 1, &Value::from("late").to_bytes(), 3)
+                == Some(Verdict::Cancelled)
+        }
+        ReplyFirst::Completion => session.complete_local_call(old, None, 3),
+    };
+    assert_eq!(session.engine.url(), "/login");
+    assert!(
+        !session.local_calls.pending.is_empty(),
+        "login stream was not dispatched"
+    );
+    assert!(drain, "the host must draw the login screen");
+}
+
 const RETURN: &str = r#"async function collect() {
     for await (const value of samples()) return value;
 }"#;
@@ -341,6 +403,7 @@ mod actor_streams {
     enum Scenario {
         Collect,
         Window(u64),
+        Keep(u64),
         Logout,
         Hide,
         Break,
@@ -367,9 +430,14 @@ mod actor_streams {
             .join("tests/fixtures/native-calls-demo/app.contract");
         let dir;
         let (contract, path) = match scenario {
+            Scenario::Keep(_) => (
+                guarded_page(&contract)
+                    .replace("collect() when live", "collect()")
+                    .replace("when live else", "when item == \"ready\" else"),
+                path,
+            ),
             Scenario::Window(_) => (
-                contract
-                    .replace("  home \"/\"", "  home \"/\"\n  room \"/room\":\n    when live else redirect login\n  login \"/login\"")
+                guarded_page(&contract)
                     .replace("when live as", "when top(nav).name == \"home\" as")
                     .replace("reset(nav, path(\"home\"))", "reset(nav, path(\"login\"))"),
                 path,
@@ -463,7 +531,7 @@ export { count, collect,"#,
         let mut session = Session::boot_with_inputs(
             &plan.encode(),
             match scenario {
-                Scenario::Window(id) => id,
+                Scenario::Window(id) | Scenario::Keep(id) => id,
                 _ => 1,
             },
             Viewport {
@@ -516,41 +584,70 @@ export { count, collect,"#,
     }
 
     #[test]
-    fn sibling_sign_out_ends_the_client_before_the_next_call() {
-        for sample_first in [false, true] {
-            let (mut first, wake) = open(Scenario::Window(1));
-            let (mut second, _) = open(Scenario::Window(2));
-            let app = exact_core_engine::ExactApp::new(first.engine.shared_plan());
-            first.engine.attach_app(app.clone(), true, || {});
-            second.engine.attach_app(app, false, || {});
-            let old = reader(&mut first);
-            for n in 1..=2 {
-                press(&mut first);
-                wake(&mut first);
-                shown(&first, &format!("Saved: call {n}"));
-            }
+    fn guarded_reset_retries_the_initiators_admitted_reader() {
+        let (mut first, wake) = open(Scenario::Keep(1));
+        let (mut second, wake_other) = open(Scenario::Keep(2));
+        let app = exact_core_engine::ExactApp::new(first.engine.shared_plan());
+        first.engine.attach_app(app.clone(), true, || {});
+        second.engine.attach_app(app, false, || {});
+        let old = reader(&mut first);
+        let other = reader(&mut second);
+        second_button(&mut first);
+        assert!(second.wake_window(3));
+        for (session, old, wake) in [(&mut first, old, wake), (&mut second, other, wake_other)] {
+            assert!(session.data_actor.as_ref().unwrap().has_worker());
+            wake(session);
+            let frames = session.take_local_calls();
+            let row = frames.strip_prefix(revoked(old).as_slice()).unwrap();
+            assert_ne!(u64::from_le_bytes(row[4..12].try_into().unwrap()), old);
+        }
+    }
 
-            second_button(&mut second);
-            if sample_first {
-                assert_eq!(
-                    first.publish_local_sample(old, 1, &Value::from("late").to_bytes(), 3),
-                    None
-                );
-            } else {
-                assert!(first.wake_window(3));
-            }
-            assert_eq!(first.engine.url(), "/login");
-            assert!(!first.data_actor.as_ref().unwrap().has_worker());
-            assert_eq!(first.take_local_calls(), revoked(old));
-            assert_eq!(
-                first.publish_local_sample(old, 1, &Value::from("late").to_bytes(), 4),
-                None
-            );
-            first.take_and_acknowledge_delta();
+    #[test]
+    fn sibling_sign_out_ends_the_client_before_the_next_call() {
+        sign_out(None);
+    }
+
+    #[test]
+    fn sibling_sample_before_wake() {
+        sign_out(Some(ReplyFirst::Sample));
+    }
+
+    #[test]
+    fn sibling_completion_before_wake() {
+        sign_out(Some(ReplyFirst::Completion));
+    }
+
+    fn sign_out(reply: Option<ReplyFirst>) {
+        let (mut first, wake) = open(Scenario::Window(1));
+        let (mut second, _) = open(Scenario::Window(2));
+        let app = exact_core_engine::ExactApp::new(first.engine.shared_plan());
+        first.engine.attach_app(app.clone(), true, || {});
+        second.engine.attach_app(app, false, || {});
+        let old = reader(&mut first);
+        for n in 1..=2 {
             press(&mut first);
             wake(&mut first);
-            shown(&first, "Saved: call 1");
+            shown(&first, &format!("Saved: call {n}"));
         }
+
+        second_button(&mut second);
+        if let Some(reply) = reply {
+            observe_reply(&mut first, old, reply);
+        } else {
+            assert!(first.wake_window(3));
+        }
+        assert_eq!(first.engine.url(), "/login");
+        assert!(!first.data_actor.as_ref().unwrap().has_worker());
+        assert!(first.take_local_calls().starts_with(&revoked(old)));
+        assert_eq!(
+            first.publish_local_sample(old, 1, &Value::from("late").to_bytes(), 4),
+            None
+        );
+        first.take_and_acknowledge_delta();
+        press(&mut first);
+        wake(&mut first);
+        shown(&first, "Saved: call 1");
     }
 
     #[test]

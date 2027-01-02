@@ -604,7 +604,10 @@ impl Session {
 
     /// Pending local work, omitting calls whose owner retired before dispatch.
     pub fn take_local_calls(&mut self) -> Vec<u8> {
-        self.sync_window_login();
+        // Android already took the delta for this drain. Request the new screen too.
+        if self.sync_auth_fence() && self.in_flight_seq() == 0 {
+            self.need_whole_delta = true;
+        }
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
         let compiled_reqs = self.take_compiled_package_requests();
         let plan = self.engine.plan();
@@ -764,7 +767,7 @@ impl Session {
         bytes
     }
 
-    /// Return a verdict to drain only when the sample committed or a due timer ran.
+    /// Return a verdict when the sample, a timer or a sibling reset needs a drain.
     /// A refused sample leaves the expected sequence unchanged.
     #[cfg(feature = "app-modules")]
     pub fn publish_local_sample(
@@ -774,7 +777,9 @@ impl Session {
         bytes: &[u8],
         now_ms: u64,
     ) -> Option<Verdict> {
-        self.sync_window_login();
+        if self.sync_auth_fence_at(now_ms) {
+            return Some(Verdict::Cancelled);
+        }
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
         if let Some((alive, on_event)) = self.local_calls.compiled_subs.get(&id) {
             if !alive.load(std::sync::atomic::Ordering::Acquire) {
@@ -837,6 +842,9 @@ impl Session {
         bytes: Result<Vec<u8>, Option<&str>>,
         now_ms: u64,
     ) -> bool {
+        if self.sync_auth_fence_at(now_ms) {
+            return true;
+        }
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
         if let Some((alive, reply)) = self.local_calls.compiled_calls.remove(&id) {
             if !alive.load(std::sync::atomic::Ordering::Acquire) {
@@ -868,7 +876,6 @@ impl Session {
             }
             return true;
         }
-        self.sync_window_login();
         #[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
         if let Some(actor) = &mut self.data_actor {
             if actor.awaits(&self.engine, id) {

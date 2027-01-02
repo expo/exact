@@ -279,7 +279,7 @@ An Android actor can keep a client and await `exact:http` for a resource. It can
 
 To let `getCurrentPosition()` ask for location permission, call it from a mutation started by a press, [before the first `await`](#wait-for-a-promise). For `@exact/clipboard`, call `readText()` directly from a press in a Contract action. Use `writeText(text=value)` as a Contract statement. Neither clipboard operation is available to TypeScript on Android.
 
-On Android, both the client and an independent page function can [read a module stream](#wait-for-a-promise). Each loop asks for one value at a time. A full lossless queue makes the Rust sender wait while the client can still answer other calls. A navigation reset or a successful `exactSignOut` closes the client’s subscriptions. With `dataActor`, keep `exact:app` and `exact:table` out of `app.ts` and its imports.
+On Android, both the client and an independent page function can [read a module stream](#wait-for-a-promise). Each loop asks for one value at a time. A full lossless queue makes the Rust sender wait while the client can still answer other calls. A navigation reset or a successful `exactSignOut` closes the client’s subscriptions in that window. A [guarded reset](#keep-a-client-on-android) closes them in the other windows too. With `dataActor`, keep `exact:app` and `exact:table` out of `app.ts` and its imports.
 
 Add this field to `app.json` to keep one TypeScript client in memory between calls. List every Contract app source that uses the client. The list takes 1 to 256 distinct names. Export each one from `app.ts`.
 
@@ -409,7 +409,7 @@ In a function that `dataActor` does not name, `new WebSocket` throws a `Referenc
 
 **With a host login on iOS or macOS**, the host adds the bearer to the WebSocket handshake when the socket matches the issuer’s host, port and security scheme. For example, an issuer of `https://chat.example.com` matches `wss://chat.example.com`. Another granted origin gets no token. If a message echoes the bearer, the host disconnects before the script sees it. A refresh leaves open sockets alone. A new connection uses the current token. Signing in, signing out or switching accounts ends the actor and all its subscriptions.
 
-On Android, the host does not add a bearer to an actor’s WebSocket handshake, even at the issuer origin. A successful `exactSignOut()` ends the actor and its subscriptions. A cancelled sign-out leaves them running.
+On Android, the host does not add a bearer to an actor’s WebSocket handshake, even at the issuer origin. A successful `exactSignOut()` ends the actor and its subscriptions in that window. A cancelled sign-out leaves them running.
 
 To follow a conversation, add `"messages"` to `dataActor.sources` and add these two files. The source in `app.ts` sends the conversation name. The server sends the complete list as a JSON array of strings whenever it changes.
 
@@ -750,7 +750,7 @@ action leave:
   nav = reset(nav, path("login"))
 ```
 
-In an app with a route guard, the reset also ends the client in each other window. Late replies from the old client are discarded. The next call to a source in `dataActor.sources` starts a fresh client. Without a guard, the reset stays in the window that ran it.
+The window that resets navigation retries pending reads for resources that stay active. Without a route guard, only that window resets. If the app has a route guard, every other window ends its client and discards late replies. Its next call to a source in `dataActor.sources` starts a fresh client. Calling `exactSignOut()` alone leaves the other windows running.
 
 ### Keep a client on the web
 

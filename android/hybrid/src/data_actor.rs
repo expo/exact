@@ -301,6 +301,15 @@ impl Worker {
         }
     }
 
+    fn restart(&mut self, epoch: u64) -> bool {
+        self.epoch = epoch;
+        self.scope.end();
+        self.scope = Arc::default();
+        let (tx, rx) = mpsc::channel();
+        self.events = rx;
+        self.jobs.send(Job::Reset(self.scope.clone(), tx)).is_ok()
+    }
+
     fn new(engine: &CoreEngine) -> Self {
         let (jobs, asked) = mpsc::channel();
         let (answers, events) = mpsc::channel();
@@ -474,45 +483,31 @@ impl Actor {
 
     // An input or a module reply can observe the fence before the window wake.
     pub(crate) fn retire_old_login(&mut self, engine: &mut CoreEngine) -> bool {
-        if self
-            .worker
+        self.worker
             .as_ref()
             .is_some_and(|w| w.login != engine.seen_auth_epoch())
-        {
-            self.end(engine, "[js:retired]");
-            return true;
-        }
-        false
+            && self.reset(engine)
     }
 
     // Disconnect the old queue before retrying. A queued value cannot enter the new session.
     fn reset(&mut self, engine: &mut CoreEngine) -> bool {
-        if self.retire_old_login(engine) {
-            return true;
-        }
-        let Some(worker) = self
-            .worker
-            .as_mut()
-            .filter(|w| w.epoch != engine.navigation_epoch())
-        else {
+        let Some(worker) = self.worker.as_mut() else {
             return false;
         };
-        worker.epoch = engine.navigation_epoch();
-        worker.scope.end();
-        worker.scope = Arc::default();
-        let (tx, rx) = mpsc::channel();
-        worker.events = rx;
+        let login_changed = worker.login != engine.seen_auth_epoch();
+        let epoch = engine.navigation_epoch();
+        if !login_changed && worker.epoch == epoch {
+            return false;
+        }
         let pending = std::mem::take(&mut worker.pending);
         #[cfg(not(exact_no_actor_modules))]
         self.revoked
             .extend(std::mem::take(&mut worker.operations).into_keys());
-        if worker
-            .jobs
-            .send(Job::Reset(worker.scope.clone(), tx))
-            .is_err()
-        {
+        if login_changed || !worker.restart(epoch) {
             self.worker = None;
         }
+        // A sibling fence rotates reply authority. Only the initiating window
+        // can still have an admitted read that the route did not restart.
         for Pending { cap, .. } in pending.into_values() {
             if !engine.retry_actor_read(&cap) {
                 engine.deliver(&cap, failed("[js:retired]"));

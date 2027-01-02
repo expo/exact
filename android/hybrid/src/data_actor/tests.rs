@@ -119,6 +119,22 @@ fn failure_to_start_wakes_the_owner_of_a_boot_call() {
     assert!(session.data_actor.as_ref().unwrap().worker.is_none());
 }
 
+#[test]
+fn a_new_login_epoch_preserves_the_retry_of_an_admitted_read() {
+    let mut session = boot_fixture((reader_plan(), reader()));
+    let actor = session.data_actor.as_mut().unwrap();
+    let worker = actor.worker.as_mut().unwrap();
+    // Model a local guarded reset without letting the route restart this read first.
+    worker.login ^= 1;
+    worker.epoch ^= 1;
+    let pending = worker.pending.values().next().unwrap();
+    assert!(session.engine.accepts_reply(&pending.cap));
+    assert!(actor.reset(&mut session.engine));
+    session.pump_loader(1);
+    let actor = session.data_actor.as_ref().unwrap();
+    assert_eq!(actor.worker.as_ref().map(|w| w.pending.len()), Some(1));
+}
+
 fn intercept(disconnect: bool) {
     let mut session = boot_fixture((reader_plan(), reader()));
     let actor = session.data_actor.as_mut().unwrap();
