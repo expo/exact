@@ -120,7 +120,10 @@ pub(super) fn pan(client: &Client, step: &Step, node: u32) -> Result<Answer, Str
     match step {
         Step::Drag { dx, dy, .. } if plain(step) => {
             let by = [*dx, *dy];
-            call(client, Op::Input(Event::Drag { node, by }))
+            match call(client, Op::Input(Event::Drag { node, by }))? {
+                Answer::Verdict(Verdict::AppRefused) => Ok(Answer::TestPointerMount(None)),
+                answer => Ok(answer),
+            }
         }
         _ => Ok(Answer::TestPointerMount(None)),
     }
@@ -148,6 +151,15 @@ pub(super) fn onto(
     let absent = |why| Ok(Some(Unmeasured::Absent(why)));
     let times = [*press, *over, *hold];
     check_times(&times)?;
+    // Nothing may change before a drag that needs a host.
+    if !matches!(
+        call(client, Op::TestGrip(grip))?,
+        Answer::Verdict(Verdict::Accepted)
+    ) {
+        return Ok(Some(Unmeasured::Unknown(format!(
+            "drag of {target:?} to {to:?} needs a host, because {target:?} is no handle with `reorderFor`"
+        ))));
+    }
     wait(client, &times)?;
     let Some(onto) = find(client, to)? else {
         let hint = missing_hint(to, known_ids);
@@ -157,9 +169,6 @@ pub(super) fn onto(
     };
     match call(client, Op::Input(Event::Drop { grip, onto }))? {
         Answer::Verdict(Verdict::Accepted) => settle(client).map(|()| None),
-        Answer::Verdict(Verdict::AppRefused) => Ok(Some(Unmeasured::Unknown(format!(
-            "drag of {target:?} to {to:?} needs a host, because {target:?} is no handle with `reorderFor`"
-        )))),
         Answer::Verdict(Verdict::Dropped) => absent(format!(
             "dragging {target:?} to {to:?} moved no row: {target:?} must be an enabled handle with `reorderFor`, and {to:?} in another row of a list with `reorderdrop`"
         )),

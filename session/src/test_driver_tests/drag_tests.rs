@@ -14,7 +14,7 @@ const PAN: &str = r#"component App:
     column:
       text `${x} ${y}` testId="at"
       text rest testId="rest"
-      box width=40 height=40 pan=move panrelease=lift testId="corner"
+      box width=40 height=40 pan=move panrelease=lift touch-action="none" testId="corner"
       scroll height=100 width=100:
         box width=40 height=40 pan=move testId="in-scroll"
         box width=40 height=40 pan=move touch-action="none" testId="held"
@@ -27,10 +27,8 @@ fn a_drag_pans_an_element_and_lifts_at_rest() {
   tap "corner" drag 12 -3
   expect text "at" == "12 -3"
   expect text "rest" == "12 -3 at 0 0"
-  tap "held" drag 0 9
-  expect text "at" == "12 6"
-  tap "in-scroll" drag 5 0
-  expect text "at" == "17 6"
+  tap "held" drag 0 19
+  expect text "at" == "12 16"
 "#;
     let outcome = run_fixture(PAN, suite);
     assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
@@ -52,15 +50,18 @@ fn needs_host(source: &str, step: &str) {
 #[test]
 fn a_pan_that_a_host_must_judge_needs_one() {
     for step in [
-        "tap \"in-scroll\" drag 0 9",
-        "tap \"in-scroll\" drag 9 9",
+        "tap \"in-scroll\" drag 0 19",
         "tap \"corner\" drag 0 0",
+        "tap \"corner\" drag 3 0",
+        "tap \"corner\" drag 6 8",
         "tap \"corner\" drag 12 0 from 1 1",
         "tap \"corner\" drag 12 0 hold 200",
     ] {
         needs_host(PAN, step);
     }
 }
+
+const CLOSED: &str = " touch-action=\"none\"";
 
 /// The app of [`PAN`] with a box that pans, with these attributes and these lines after it.
 fn panel(attributes: &str, lines: &str) -> String {
@@ -74,23 +75,49 @@ fn a_pan_leaves_the_directions_of_touch_action_to_the_page() {
         format!("test \"pans\":\n  tap \"panel\" drag {by}\n  expect text \"at\" == \"{by}\"\n")
     };
     for (touch, pans, scrolls) in [
-        ("pan-y", "9 0", "0 9"),
-        ("pan-x", "0 9", "9 0"),
-        ("pan-left pan-y", "-9 0", "9 0"),
+        ("pan-y", "19 0", "0 19"),
+        ("pan-x", "0 19", "19 0"),
+        ("pan-left pan-y", "-19 0", "19 0"),
+        ("pan-x", "0 19", "19 19"),
     ] {
         let source = panel(&format!(" touch-action=\"{touch}\""), "");
         let outcome = run_fixture(&source, &suite(pans));
         assert_eq!(outcome.text, "1 tests, 0 failed", "{touch} {pans}");
         needs_host(&source, &format!("tap \"panel\" drag {scrolls}"));
     }
-    let scrolled = |touch: &str| {
-        let source = PAN.replace(
-            "touch-action=\"none\"",
-            &format!("touch-action=\"{touch}\""),
-        );
-        needs_host(&source, "tap \"held\" drag 0 9");
+    // A browser takes the drag even where nothing scrolls.
+    for touch in [
+        "",
+        " touch-action=\"auto\"",
+        " touch-action=\"manipulation\"",
+        " touch-action=(x < 1 ? \"pan-y\" : \"none\")",
+    ] {
+        needs_host(&panel(touch, ""), "tap \"panel\" drag 0 19");
+    }
+}
+
+#[test]
+fn a_pan_that_stops_its_own_element_needs_a_host() {
+    let with = |attribute: &str| {
+        PAN.replace(
+            "testId=\"corner\"",
+            &format!("{attribute} testId=\"corner\""),
+        )
     };
-    ["auto", "manipulation"].map(scrolled);
+    for stop in [
+        "disabled=(x > 0)",
+        "inert=(x > 0)",
+        "display=(x > 0 ? \"none\" : \"flex\")",
+    ] {
+        needs_host(&with(stop), "tap \"corner\" drag 19 0");
+    }
+    let unmounts = PAN.replace(
+        "      box width=40 height=40 pan=move panrelease=lift",
+        "      if x == 0:\n        box width=40 height=40 pan=move panrelease=lift",
+    );
+    let suite = "test \"gone\":\n  tap \"corner\" drag 19 0\n  expect text \"at\" == \"19 0\"\n  expect text \"rest\" == \"\"\n";
+    let outcome = run_fixture(&unmounts, suite);
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
 }
 
 #[test]
@@ -101,21 +128,21 @@ fn a_pan_whose_middle_something_else_takes_needs_a_host() {
         "-exact-pan-start=\"none\"",
         "touch-action=\"none\"",
     ] {
-        let source = panel("", &format!(":\n        {cover} {child}"));
-        needs_host(&source, "tap \"panel\" drag 9 0");
+        let source = panel(CLOSED, &format!(":\n        {cover} {child}"));
+        needs_host(&source, "tap \"panel\" drag 19 0");
     }
     let (top, _) = PAN.split_once("      box").unwrap();
     for view in [
-        format!("box width=80 height=80 position=\"relative\":\n        box width=80 height=80 pan=move testId=\"panel\"\n        {cover}"),
-        "box pan=move:\n        box width=80 height=80 pan=move testId=\"panel\"".into(),
-        "box width=80 height=20 overflow=\"hidden\":\n        box width=80 height=80 flex-shrink=0 pan=move testId=\"panel\"".into(),
+        format!("box width=80 height=80 position=\"relative\":\n        box width=80 height=80 pan=move{CLOSED} testId=\"panel\"\n        {cover}"),
+        format!("box pan=move:\n        box width=80 height=80 pan=move{CLOSED} testId=\"panel\""),
+        format!("box width=80 height=20 overflow=\"hidden\":\n        box width=80 height=80 flex-shrink=0 pan=move{CLOSED} testId=\"panel\""),
     ] {
-        needs_host(&format!("{top}      {view}\n"), "tap \"panel\" drag 9 0");
+        needs_host(&format!("{top}      {view}\n"), "tap \"panel\" drag 19 0");
     }
     // A plain child and one that the finger passes through leave the drag to the element.
     for child in ["", " pointer-events=\"none\" touch-action=\"none\""] {
-        let source = panel("", &format!(":\n        {cover}{child}"));
-        let suite = "test \"pans\":\n  tap \"panel\" drag 9 0\n  expect text \"at\" == \"9 0\"\n";
+        let source = panel(CLOSED, &format!(":\n        {cover}{child}"));
+        let suite = "test \"pans\":\n  tap \"panel\" drag 19 0\n  expect text \"at\" == \"19 0\"\n";
         assert_eq!(run_fixture(&source, suite).text, "1 tests, 0 failed");
     }
 }
@@ -223,6 +250,8 @@ fn a_drag_to_an_element_from_no_grip_needs_a_host() {
       box width=40 height=40 drop=take dropAccept="text/plain" testId="bin"
 "#;
     needs_host(source, "tap \"card\" drag to \"bin\"");
+    // A host could mount the place while it drags.
+    needs_host(source, "tap \"card\" drag to \"later\" press 100");
 }
 
 #[test]
@@ -254,6 +283,24 @@ fn the_times_of_a_drag_to_a_row_pass() {
 }
 
 #[test]
+fn a_grip_that_leaves_before_the_drop_fails_the_step() {
+    let app = list("virtualized=true height=300 estimated-item-height=44", PLAIN)
+        .replace("  view:\n", "  action tick:\n    rows = [\"a\", \"b\"]\n  task ticking mount:\n    every(100ms, tick)\n  view:\n");
+    let outcome = run_fixture(
+        &app,
+        "test \"gone\":\n  tap \"grip-c\" drag to \"row-a\" press 150\n",
+    );
+    let found = failures(&outcome);
+    assert!(
+        found[0]
+            .1
+            .first()
+            .is_some_and(|f| f.contains("moved no row")),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn a_drag_whose_action_is_refused_says_why() {
     let rows = list(
         "virtualized=true height=300 estimated-item-height=44",
@@ -270,7 +317,7 @@ fn a_drag_whose_action_is_refused_says_why() {
     for (source, step) in [
         (
             app(PAN, "    x = x + dx\n", "rest"),
-            "tap \"corner\" drag 9 0",
+            "tap \"corner\" drag 19 0",
         ),
         (
             app(

@@ -462,7 +462,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Whether a scroller has content to scroll to beside the axis `horizontal` along which it
     /// scrolls.
-    pub(super) fn test_scrolls_across(&self, node: u32, horizontal: bool) -> bool {
+    fn test_scrolls_across(&self, node: u32, horizontal: bool) -> bool {
         let Some((session, id)) = self.mounted_node(node) else {
             return false;
         };

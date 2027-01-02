@@ -13,12 +13,15 @@ use exact_core_plan::{
 use exact_plan::{EventKind, Value};
 use exact_scene::ReorderDropPayload;
 
+/// The farthest that a finger moves before some host starts a pan, in points: UIKit's distance,
+/// which is the longest.
+const SLOP: f64 = 10.;
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
-    /// Whether a finger on this element that moves `by` pans it on every host. The page can take
-    /// the directions that `touch-action` leaves it, and without one a box around the element that
-    /// scrolls the same way can.
+    /// Whether a finger on this element that moves `by` pans it on every host. A browser takes each
+    /// direction that `touch-action` does not close, even where nothing scrolls.
     pub fn test_pans(&self, node: u32, by: [f64; 2]) -> bool {
         let Some((session, id)) = self.mounted_node(node).filter(|_| self.authored_test()) else {
             return false;
@@ -43,11 +46,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // The bits of `open_pans`: a finger that moves left scrolls the page right. Either axis
         // can win a drag that moves as far along both.
         let [across, down] = by.map(f64::abs);
+        if across.hypot(down) <= SLOP {
+            return false;
+        }
         let mut ways = 0;
-        if across > 0. && across >= down {
+        if across >= down {
             ways |= if by[0] < 0. { 2 } else { 1 };
         }
-        if down > 0. && down >= across {
+        if down >= across {
             ways |= if by[1] < 0. { 8 } else { 4 };
         }
         const ALL: u32 = 15;
@@ -64,20 +70,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .map(open)
             .reduce(|a, b| a | b)
             .unwrap_or(ALL);
-        if page & ways == 0 {
-            return ways != 0;
-        }
-        let reader = session.reader();
-        let scrolls = |slot| {
-            reader.number(slot).is_some_and(|at| {
-                [(true, 3), (false, 12)].into_iter().any(|(x, axis)| {
-                    ways & axis != 0
-                        && (self.test_scroll_horizontal(at) == Some(x)
-                            || self.test_scrolls_across(at, !x))
-                })
-            })
-        };
-        page == ALL && reader.ancestor(id, scrolls).is_none()
+        page & ways == 0
     }
 
     /// Whether this node keeps a finger on it from a `pan` around it.
@@ -89,7 +82,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
-    /// The finger moves an element with `pan` and lifts at rest.
+    /// The finger moves an element with `pan` and lifts at rest. `AppRefused` says that the pan left
+    /// its element unable to take a finger, where hosts end the drag differently.
     pub(crate) fn authored_drag(
         &mut self,
         node: u32,
@@ -101,28 +95,33 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let (_, id) = self.mounted_node(node).expect("an element that pans");
         let moved = self.deliver_action_args(id, EventKind::Pan, &by.map(Value::Number), writes);
-        // The pan can unmount its element.
-        let lifted = self
+        // No lift reaches an element that the pan unmounted.
+        let Some((session, id)) = self
             .mounted_node(node)
-            .filter(|(session, id)| session.handler(*id, EventKind::Panrelease).is_some());
-        match lifted {
-            Some((_, id)) if moved == Verdict::Accepted => {
-                let still = [0.; 2].map(Value::Number);
-                self.deliver_action_args(id, EventKind::Panrelease, &still, writes)
-            }
-            _ => moved,
+            .filter(|_| moved == Verdict::Accepted)
+        else {
+            return moved;
+        };
+        let hears = |kind| session.handler(id, kind).is_some();
+        let lifts = hears(EventKind::Panrelease);
+        if (lifts || hears(EventKind::Pancancel)) && self.focusable_mount(id).is_none() {
+            return Verdict::AppRefused;
         }
+        if !lifts {
+            return moved;
+        }
+        let still = [0.; 2].map(Value::Number);
+        self.deliver_action_args(id, EventKind::Panrelease, &still, writes)
     }
 
-    /// A grip moves its row to the place of another. `AppRefused` says that no grip holds the
-    /// element, so that another kind of drag can start on it.
+    /// A grip moves its row to the place of another.
     pub(crate) fn authored_drop(
         &mut self,
         grip: u32,
         onto: u32,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        if !self.authored_test() || !self.in_grip(grip) {
+        if !self.authored_test() {
             return Verdict::AppRefused;
         }
         let drop = self.test_drop(grip, onto);
@@ -132,7 +131,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
-    fn in_grip(&self, node: u32) -> bool {
+    /// Whether a `reorderFor` handle, also a disabled one, holds this node. Another kind of drag can
+    /// start on anything else.
+    pub fn test_in_grip(&self, node: u32) -> bool {
         self.mounted_node(node).is_some_and(|(session, id)| {
             let reader = session.reader();
             let names = |slot| {
