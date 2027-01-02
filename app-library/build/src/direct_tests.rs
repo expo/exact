@@ -640,3 +640,42 @@ fn picture_decoders_are_private_to_each_library() {
         .functions
         .is_empty());
 }
+
+/// A file can call a source that only the app's entry declares.
+#[test]
+fn shapes_come_from_a_file_whose_component_calls_a_source_of_another_file() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
+    write(
+        "list.contract",
+        "type Row = { price: number }\ncomponent List:\n  resource list = desk.rows(\"a\")\n  view:\n    text \"x\"\n",
+    );
+    write(
+        "app.contract",
+        "use { List, Row } from \"./list.contract\"\ntype Rows = { items: Row[] }\napi desk:\n  url \"https://example.test\"\n  source rows(id: string) as shape Rows:\n    post \"/rows\"\ncomponent App:\n  view:\n    List()\n",
+    );
+    let shapes = contract_shapes(app.path()).unwrap();
+    assert!(shapes.tables.iter().any(|t| t.name == "Row"));
+}
+
+#[test]
+fn a_source_that_app_rs_has_but_does_not_export_is_named() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.rs",
+        "exact_app::export!(A: greeting);\nimpl A {\n    async fn greeting(&self) {}\n    async fn get_spot(&self) {}\n    // fn other(&self)\n}\n",
+    );
+    let sources = |name: &str| ["greeting".to_owned(), name.to_owned()];
+    let check = |name| crate::check_all_sources(app.path(), crate::Host::Hostless, &sources(name));
+    let why = check("getSpot").unwrap_err();
+    assert!(
+        why.contains("app.rs has `getSpot`") && why.contains("export!"),
+        "{why}"
+    );
+    assert!(check("other").is_ok());
+    write("app.ts", "export function hello() { return 1; }\n");
+    assert_eq!(check("getSpot").unwrap_err(), why);
+    write("app.ts", "export function getSpot() { return 1; }\n");
+    assert!(check("getSpot").is_ok());
+}

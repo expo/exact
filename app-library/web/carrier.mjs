@@ -564,6 +564,7 @@ export function start(module, services) {
       state.live = false;
       if (failed) ended = why;
       failed = true;
+      console.error(`exact: ${why}`);
       return why;
     };
 
