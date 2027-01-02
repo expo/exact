@@ -1,7 +1,7 @@
 //! The windows of a plan, with those over rows that the calls of a component supply.
 use super::{admit, pitch, visit_list, Window};
 use crate::plan::Plan;
-use exact_core_engine::{style_snapshot::SsrOccurrence, DevStyleSnapshot};
+use exact_core_engine::DevStyleSnapshot;
 use exact_kernel_style::NodeType;
 use exact_plan::{ArmsId, NodesId, NodesRow, RegionsRow};
 use std::collections::BTreeMap;
@@ -28,7 +28,6 @@ impl Window {
             measured: guess.measured,
             short: self.short && other.short,
             by_call: self.by_call || known.height() != guess.height(),
-            spaced_by_call: self.spaced_by_call || self.section_fields() != other.section_fields(),
             pins: self.pins || other.pins,
             glides: self.glides || other.glides,
             edge_margin: self.edge_margin || other.edge_margin,
@@ -59,15 +58,9 @@ impl Window {
         (!self.measured).then_some(self.pitch)
     }
 
-    /// What a call says about its own rows where another call supplies different ones.
-    pub fn call_fields(&self) -> Option<String> {
-        let pitch = self.height().filter(|_| self.by_call);
-        let pitch = pitch.map(|height| format!("pitch:{height}"));
-        let sections = self.section_fields();
-        let sections = (self.spaced_by_call && !sections.is_empty())
-            .then(|| format!("sections:{{{}}}", &sections[1..]));
-        let fields: Vec<_> = pitch.into_iter().chain(sections).collect();
-        (!fields.is_empty()).then(|| fields.join(","))
+    /// A fixed pitch belongs to the call if another call supplies different rows.
+    pub fn call_pitch(&self) -> Option<f64> {
+        self.height().filter(|_| self.by_call)
     }
 }
 
@@ -137,6 +130,11 @@ fn admit_fills(
         .iter()
         .map(|(_, region)| admit(plan, id, node, region))
         .collect::<Option<Vec<_>>>()?;
+    // Lowering shares a list only for calls whose sections have the same space between them.
+    let sections = |w: &Window| (w.section_spacing, w.section_gap.is_some());
+    if own.windows(2).any(|w| sections(&w[0]) != sections(&w[1])) {
+        return None;
+    }
     let window = own.iter().copied().reduce(|all, own| all.over(&own))?;
     if window.short {
         return None;
@@ -149,8 +147,6 @@ fn admit_fills(
             pitch: own.pitch,
             estimate: own.estimate,
             measured: own.measured,
-            section_spacing: own.section_spacing,
-            section_gap: own.section_gap,
             ..window
         };
         ((fill, id), own)
@@ -200,40 +196,17 @@ pub(crate) fn filled<'a>(plan: &'a Plan, arm: Option<ArmsId>) -> impl Iterator<I
     })
 }
 
-/// Whether a section of a list chooses the margin below it ([`super::SectionGap`]).
-pub(crate) fn closes_sections(plan: &Plan, list: NodesId) -> bool {
-    let fills = &all_windows(plan).fills;
-    let supplied = fills.iter().filter(|((_, id), _)| *id == list);
-    let windows = pitch(plan, list)
-        .into_iter()
-        .chain(supplied.map(|(_, &w)| w));
-    let mut gaps = windows.filter_map(|w| w.section_gap);
-    gaps.any(|gap| gap.following.is_none())
-}
-
 /// The window of the list at `view`, with the height and the rows that its call gives it.
 pub(crate) fn shown(plan: &Plan, runner: &DevStyleSnapshot, view: u32) -> Option<Window> {
     let list = runner.view_site(view)?;
     let window = pitch(plan, list)?;
     let supplied = || {
-        let fills = &all_windows(plan).fills;
-        if let Some(row) = runner.collection(view)?.rows.first() {
-            let arm = plan.node(runner.view_site(row.root)?).arm?;
-            let fill = plan.region(plan.arm(arm).region).arm?;
-            return fills.get(&(fill, list)).copied();
-        }
-        // An empty window has no row to identify the fill. Its list still belongs to a call.
-        runner.view_occurrences(view).rev().find_map(|step| {
-            let SsrOccurrence::Component(id) = step else {
-                return None;
-            };
-            let arm = plan.use_frame(id)?.slot_arm?;
-            fills.get(&(arm, list)).copied()
-        })
+        let row = runner.collection(view)?.rows.first()?;
+        let arm = plan.node(runner.view_site(row.root)?).arm?;
+        let fill = plan.region(plan.arm(arm).region).arm?;
+        all_windows(plan).fills.get(&(fill, list)).copied()
     };
-    let own = (window.by_call || window.spaced_by_call)
-        .then(supplied)
-        .flatten();
+    let own = window.by_call.then(supplied).flatten();
     let window = own.map_or(window, |own| own.keyed(plan, list));
     Some(window.of(runner.view_node(view)?))
 }
@@ -282,47 +255,6 @@ component Feed:
         let own = page.replacen("Feed()", "Other()", 1);
         let apart = format!("{own}component Feed:{feed}component Other:{feed}");
         [source, &apart].map(|source| component_page(MANIFEST, source))
-    }
-
-    #[test]
-    fn an_empty_window_has_its_own_section_spacing() {
-        let source = r#"component App:
-  state open = true
-  view:
-    column:
-      Feed():
-        for i in range(20) key=i:
-          section:
-            header:
-              if open:
-                text "Title"
-            text `Row ${i}`
-      Feed():
-        for i in range(0) key=i:
-          section:
-            header:
-              text "Title"
-            text `Row ${i}`
-component Feed:
-  slot
-  view:
-    list height=120 listStyle="inset-grouped" virtualized=true estimated-item-height=80:
-      children
-"#;
-        let mut raw = contract::compile(source).unwrap();
-        crate::grouped::neutral(&mut raw);
-        assert_eq!(raw.component_uses.len(), 2);
-        let plan = super::Plan::new(&raw);
-        let tree = plan.boot("/").unwrap();
-        assert_eq!(super::all_windows(&plan).fills.len(), 2);
-        let gaps = tree
-            .view_sites_all()
-            .into_iter()
-            .filter_map(|(view, _, _)| {
-                let window = super::shown(&plan, &tree, view)?;
-                Some((tree.collection(view)?.count, window.section_gap.is_some()))
-            });
-        assert_eq!(gaps.collect::<Vec<_>>(), [(20, true), (0, false)]);
     }
 
     /// Rows of 30 points take fixed places, and the others follow each other.

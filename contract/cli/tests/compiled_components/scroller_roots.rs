@@ -1115,6 +1115,74 @@ fn shared_boxes(source: &str) -> [usize; 2] {
     })
 }
 
+/// The web has one space between the sections of a shared window, and one id for a supplied header.
+#[test]
+fn a_web_list_shares_only_sections_with_the_same_fixed_labels() {
+    let window = "list height=90 listStyle=\"inset-grouped\" virtualized=true estimated-item-height=40:\n      children\n";
+    let fixed = window.replace(" virtualized=true estimated-item-height=40", "");
+    let twice = format!(
+        "column:\n      {}      {}",
+        fixed.replace("\n      ", "\n        "),
+        fixed.replace("\n      ", "\n        ")
+    );
+    let titled = "header:\n  text `Day ${n}`\ntext \"Row\"";
+    let chosen = "header:\n  if open:\n    text `Day ${n}`\ntext \"Row\"";
+    let named = "header id=\"title\":\n  text \"Day\"\ntext \"Row\"";
+    let closed = "header:\n  text `Day ${n}`\ntext \"Row\"\nfooter:\n  text \"End\"";
+    let bare = "text \"Row\"";
+    for (list, sections, guard, web) in [
+        (window, [titled, titled], "", 2),
+        (window, [closed, closed], "", 2),
+        (window, [bare, bare], "", 2),
+        (window, [titled, chosen], "", 0),
+        (window, [chosen, chosen], "", 0),
+        (window, [titled, bare], "", 0),
+        (window, [titled, closed], "", 0),
+        (window, [titled, named], "", 0),
+        (&fixed, [titled, chosen], "", 2),
+        (&fixed, [titled, named], "", 0),
+        (&fixed, [titled, titled], "for g in range(2) key=g:", 0),
+        (&twice, [titled, titled], "", 0),
+    ] {
+        let nest = |text: &str, by: usize| -> String {
+            text.lines()
+                .map(|line| format!("{:by$}{line}\n", ""))
+                .collect()
+        };
+        let calls: String = (sections.iter())
+            .map(|section| {
+                let fill = format!("for n in range(9) key=n:\n  section:\n{}", nest(section, 4));
+                format!("Box():\n{}", nest(&fill, 2))
+            })
+            .collect();
+        let calls = match guard {
+            "" => nest(&calls, 6),
+            _ => format!("      {guard}\n{}", nest(&calls, 8)),
+        };
+        let source = format!("component App:\n  state open = true\n  action flip:\n    open = !open\n  view:\n    column:\n      button \"Flip\" press=flip\n{calls}component Box:\n  slot\n  view:\n    {list}");
+        let shared = shared_boxes(&source);
+        assert_eq!(shared[1], web, "{source}");
+        // A native window in a loop stays there, and a fixed list does not read its place.
+        assert_eq!(shared[0], 2, "{source}");
+    }
+}
+
+/// Only a component that can hold the first scroller of a route reads whether the route has a
+/// grouped list.
+#[test]
+fn a_component_without_a_scroller_shares_beside_a_grouped_list() {
+    for (body, shared) in [
+        ("column class=Tall:\n      text name", 2),
+        ("column:\n      if name == \"a\":\n        column class=Tall:\n          text name\n      else:\n        text name", 2),
+        ("scroll height=40:\n      text name", 2),
+        ("column:\n      if name == \"a\":\n        scroll height=40:\n          text name\n      else:\n        text name", 0),
+        ("column:\n      if name == \"a\":\n        column class=Scrolls:\n          text name\n      else:\n        text name", 0),
+    ] {
+        let source = format!("routes nav:\n  home \"/\"\nstyle Tall:\n  height=40\nstyle Scrolls:\n  height=40\n  overflow-y=\"auto\"\ncomponent App:\n  view:\n    column navigationKey=`${{top(nav).id}}`:\n      Box(name=\"a\")\n      Box(name=\"b\")\n      list listStyle=\"inset-grouped\" height=90:\n        section:\n          text \"x\"\ncomponent Box(name: string):\n  view:\n    {body}\n");
+        assert_eq!(shared_boxes(&source), [shared; 2], "{source}");
+    }
+}
+
 /// A web page without routes keeps the sections of a copy as HTML, and no web list draws a swipe.
 #[test]
 fn a_grouped_list_shares_where_that_saves_bytes() {

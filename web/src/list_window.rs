@@ -15,7 +15,7 @@ mod lazy;
 pub(crate) use lazy::{lazy_parent, wire_recycling};
 mod fills;
 use fills::{all_windows, holders, row_windows, sole_region};
-pub(crate) use fills::{closes_sections, filled, loops, shown, Windows};
+pub(crate) use fills::{filled, loops, shown, Windows};
 mod runtime;
 pub(crate) use runtime::{runtime, Adoption, PREVIEW};
 
@@ -44,8 +44,6 @@ pub(crate) struct Window {
     pub measured: bool,
     /// Calls supply rows of different heights, so each call says how high its own are.
     by_call: bool,
-    /// Calls supply sections with different space between them, so each call says its own.
-    spaced_by_call: bool,
     /// The source writes the rows out, and the HTML holds them all without a window.
     short: bool,
     /// Each item is as long as the list's own box, along the axis that scrolls.
@@ -119,21 +117,6 @@ impl Window {
         list.is_some_and(|list| self.cold_count(list) == list.count)
     }
 
-    /// The space between the sections, each field after a comma.
-    fn section_fields(self) -> String {
-        let mut fields = String::new();
-        if let Some((top, inset)) = self.section_spacing {
-            fields.push_str(&format!(",sectionTop:{top},sectionInset:{inset}"));
-        }
-        if let Some(gap) = self.section_gap {
-            fields.push_str(&format!(",sectionGap:{},sectionBare:{}", gap.top, gap.bare));
-            if let Some(following) = gap.following {
-                fields.push_str(&format!(",sectionHeader:{following}"));
-            }
-        }
-        fields
-    }
-
     pub fn row_fields(self, plan: &Plan, scope: &crate::expr::Scope) -> Result<String, String> {
         let own = choose(self.by_call, "$s?.pitch||", "");
         let mut fields = if let Some(code) = self.estimate {
@@ -151,10 +134,14 @@ impl Window {
             Some(Widget::Grid) => fields.push_str(",windowWidget:'grid'"),
             None => (),
         }
-        if self.spaced_by_call {
-            fields.push_str(",...$s?.sections");
-        } else {
-            fields.push_str(&self.section_fields());
+        if let Some((top, inset)) = self.section_spacing {
+            fields.push_str(&format!(",sectionTop:{top},sectionInset:{inset}"));
+        }
+        if let Some(gap) = self.section_gap {
+            fields.push_str(&format!(",sectionGap:{},sectionBare:{}", gap.top, gap.bare));
+            if let Some(following) = gap.following {
+                fields.push_str(&format!(",sectionHeader:{following}"));
+            }
         }
         if let Some(code) = self.keep {
             fields.push_str(&format!(
@@ -635,7 +622,6 @@ fn admit(
         leftward,
         measured: fixed.is_none(),
         by_call: false,
-        spaced_by_call: false,
         short,
         share,
         snap,

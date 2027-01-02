@@ -434,7 +434,13 @@ fn grouped_list(
     // of several kilobytes. In a route both are a script, but rows of text alone are too short to
     // repay a body.
     let texts = |section: &Node| matches!(section, Node::Element { children, .. } if children.iter().all(whole_text));
-    web.is_none_or(|routed| routed != children.iter().all(texts)) && settled(c, children, 0)
+    // A header in a loop, or with an `id` of its author, keeps the id that it has in a copy.
+    let repeated = |n: &Node| matches!(n, Node::Each { body, .. } if Node::walk(body).any(|n| matches!(n, Node::Element { tag, .. } if tag == "header")));
+    web.is_none_or(|routed| {
+        routed != children.iter().all(texts)
+            && !Node::walk(children).any(repeated)
+            && !crate::components_slots::names_header(children)
+    }) && settled(c, children, 0)
 }
 
 /// Whether a row is a `text` with its words alone.

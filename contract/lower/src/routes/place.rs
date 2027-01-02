@@ -1,8 +1,13 @@
 //! Where a route may stand on the page, and which of its elements scrolls.
 
 use super::*;
+use crate::components_admit_sites::{holding, may_scroll};
 use contract_syntax::Component;
+use std::collections::BTreeSet;
 use std::rc::Rc;
+
+/// The rows of a style by its name.
+type Styles<'a> = dyn Fn(&str) -> Option<&'a [Attr]> + 'a;
 
 /// Where an element sits relative to a navigation root (LLP 1038 D6, LLP
 /// 1075.003 §3.7). Every host finds a root's routes among its own children
@@ -151,7 +156,7 @@ impl NavPlace {
         tag: &str,
         attrs: &[Attr],
         children: &[Node],
-        components: &[Component],
+        components: (&[Component], &Styles<'_>),
         span: Span,
     ) -> Option<Vec<Attr>> {
         let has = |name: &str| attrs.iter().any(|a| a.name == name);
@@ -797,22 +802,28 @@ fn still_on_y(tag: &str, attrs: &[Attr]) -> bool {
 /// name or id, a class or a computed row on a box that may scroll): the
 /// platform's default is then not supplied, as a doubt is never the author's
 /// loss.
-fn scrolls_a_grouped_list(
-    tag: &str,
-    attrs: &[Attr],
-    children: &[Node],
-    components: &[Component],
+fn scrolls_a_grouped_list<'n, 's: 'n>(
+    tag: &'n str,
+    attrs: &'n [Attr],
+    children: &'n [Node],
+    (components, style): (&'n [Component], &'n Styles<'s>),
 ) -> bool {
     /// What a shared body draws at its `children`, and what its caller draws at its own.
     struct Fill<'a>(&'a [Node], Supplied<'a>);
     type Supplied<'a> = Option<Rc<Fill<'a>>>;
     type El<'a> = (&'a str, &'a [Attr], &'a [Node], Supplied<'a>);
+    struct Calls<'a, 's> {
+        components: &'a [Component],
+        /// Those that hold a scroller.
+        scrolling: BTreeSet<&'a str>,
+        style: &'a Styles<'s>,
+    }
     // The elements `nodes` hold, through `if`, `for`, `match` and shared calls but not
-    // through an element, in order.
+    // through an element, in order. A call without a scroller cannot be the one that scrolls.
     fn level<'a>(
         nodes: &'a [Node],
         supplied: &Supplied<'a>,
-        components: &'a [Component],
+        calls: &Calls<'a, '_>,
         out: &mut Vec<El<'a>>,
     ) {
         for node in nodes {
@@ -824,24 +835,40 @@ fn scrolls_a_grouped_list(
                     ..
                 } => out.push((tag, attrs, children, supplied.clone())),
                 Node::Use { name, children, .. } => {
-                    if let Some(c) = components.iter().find(|c| c.name == *name) {
+                    let holds = |name: &String| calls.scrolling.contains(name.as_str());
+                    let called = calls.components.iter().find(|c| c.name == *name);
+                    let scrolls = holds(name)
+                        || Node::walk(children).any(|n| match n {
+                            Node::Use { name, .. } => holds(name),
+                            Node::Children { .. } => true,
+                            n => may_scroll(n, calls.style),
+                        });
+                    if let Some(c) = called.filter(|_| scrolls) {
                         let fill = Some(Rc::new(Fill(children, supplied.clone())));
-                        level(&c.view, &fill, components, out);
+                        level(&c.view, &fill, calls, out);
                     }
                 }
                 Node::Children { .. } => {
                     if let Some(fill) = supplied {
-                        level(fill.0, &fill.1, components, out);
+                        level(fill.0, &fill.1, calls, out);
                     }
                 }
                 node => {
                     for list in node.child_lists() {
-                        level(list, supplied, components, out);
+                        level(list, supplied, calls, out);
                     }
                 }
             }
         }
     }
+    let scrolling = holding(components, |c| {
+        Node::walk(&c.view).any(|n| may_scroll(n, style))
+    });
+    let calls = Calls {
+        components,
+        scrolling,
+        style,
+    };
     let grouped = |(tag, attrs, ..): &El| NavPlace::grouped_list(tag, attrs);
     let named = attrs.iter().rev().find(|a| a.name == "navigationScroll");
     let named = match named.map(|a| &a.value) {
@@ -854,9 +881,9 @@ fn scrolls_a_grouped_list(
         // Every element of the route: the carriers of the id must all be
         // grouped lists, and a computed id may name another.
         let (mut carriers, mut all, mut stack) = (Vec::new(), Vec::new(), Vec::new());
-        level(children, &None, components, &mut stack);
+        level(children, &None, &calls, &mut stack);
         while let Some(el) = stack.pop() {
-            level(el.2, &el.3, components, &mut stack);
+            level(el.2, &el.3, &calls, &mut stack);
             all.push(el);
         }
         for el in all {
@@ -880,7 +907,7 @@ fn scrolls_a_grouped_list(
         }
         let mut next = Vec::new();
         for el in &row {
-            level(el.2, &el.3, components, &mut next);
+            level(el.2, &el.3, &calls, &mut next);
         }
         if next.is_empty() {
             break;

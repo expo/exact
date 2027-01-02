@@ -5,9 +5,9 @@ use crate::components::{
     component_inputs, reads_outer, reads_own_resource, router_read, ContextKey, SiteContexts,
 };
 use crate::components_admit_sites::{
-    attr_is_literal, attrs_of, holding, keeps, mostly_repeats, places_scroller,
-    propagate_dimension_props, prune_elements, reads_rows, Selection, SiteFilter, UseContexts,
-    ID_REFS,
+    attr_is_literal, attrs_of, holding, is_grouped_list, keeps, mostly_repeats, places_scroller,
+    propagate_dimension_props, prune_elements, reads_rows, route_choices, scrollers, Selection,
+    SiteFilter, UseContexts, ID_REFS,
 };
 use crate::components_costs::detail;
 use crate::components_empty;
@@ -202,6 +202,8 @@ fn use_contexts<'a>(
     };
     let start = Place {
         plain: root_plain,
+        // The body of a component can be mounted by several calls.
+        repeated: root_plain,
         ..Place::default()
     };
     let mut stack: Vec<(&Node, Place, Vec<&str>)> = caller
@@ -271,7 +273,10 @@ fn use_contexts<'a>(
                     (None, Some("open-guard"))
                 } else if holds_page(children) {
                     (None, Some("page_scroll"))
-                } else if around.scrolled.reads_children(name, children, at.region) {
+                } else if around
+                    .scrolled
+                    .reads_children(name, children, (at.region, at.repeated))
+                {
                     (None, Some("scroller_reads_children"))
                 } else if sized_scroll {
                     (None, Some("sized_children_scroll"))
@@ -308,7 +313,12 @@ fn use_contexts<'a>(
             }
             Node::WithStyle { .. } => at.bad |= strict,
             Node::Element { children, .. } if children.is_empty() => continue,
-            Node::Element { tag, attrs, .. } => {
+            Node::Element {
+                tag,
+                attrs,
+                children,
+                ..
+            } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
                 let styled_list =
@@ -351,11 +361,16 @@ fn use_contexts<'a>(
                             && crate::class::classed(attrs, &file.styles).iter().any(pin);
                 }
                 at.route |= !around.route_choices.is_empty()
-                    && attrs.iter().any(|a| a.name == "navigationKey");
+                    && attrs.iter().any(|a| a.name == "navigationKey")
+                    && Node::walk(children).any(|n| {
+                        is_grouped_list(n)
+                            || matches!(n, Node::Use { name, .. } if around.grouped.contains(name.as_str()))
+                    });
                 at.scroller |= !around.scrollers.is_empty() && places_scroller(n, styles);
             }
             Node::When { .. } | Node::Each { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
                 at.region = true;
+                at.repeated |= matches!(n, Node::Each { .. });
             }
             _ => {}
         }
@@ -398,7 +413,10 @@ struct Place {
     /// Where an element around it changes how a scroller lowers.
     scroller: bool,
     route: bool,
+    /// Inside an `if`, `match` or `for`.
     region: bool,
+    /// Inside a `for` or a shared body.
+    repeated: bool,
 }
 
 /// The components that read more of their place than the others, also through a component that
@@ -412,7 +430,9 @@ struct Around<'a> {
     mounted: Option<BTreeMap<&'a str, Option<BTreeSet<String>>>>,
     /// Those with a `list` or a `scroll`.
     scrollers: BTreeSet<&'a str>,
+    /// Those whose first scroller depends on the call, where a route has a grouped list.
     route_choices: BTreeSet<&'a str>,
+    grouped: BTreeSet<&'a str>,
     /// Those with an `id`.
     ids: BTreeSet<&'a str>,
     /// Whether a paragraph can hold a shared call. The Android source host takes only the runs
@@ -454,7 +474,7 @@ impl<'a> Around<'a> {
             .map(|c| c.name.as_str())
             .collect();
         let ids = |c: &Component| Node::walk(&c.view).any(|n| attrs_of(n).any(|a| a.name == "id"));
-        let scrollers = crate::components_admit_sites::scrollers(components);
+        let scrollers = scrollers(components);
         let has_scroll = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "scroll");
         Self {
             mounted: web.unwrap_or(false).then(|| {
@@ -464,7 +484,8 @@ impl<'a> Around<'a> {
             tied: holding(components, |c| {
                 naming.contains(c.name.as_str()) || !naming.is_empty() && ids(c)
             }),
-            route_choices: crate::components_admit_sites::route_choices(components, &scrollers),
+            route_choices: route_choices(file),
+            grouped: holding(components, |c| Node::walk(&c.view).any(is_grouped_list)),
             scrollers,
             scrolled: Scrolled::new(file, web.is_none()),
             readouts: holding(components, crate::components_frames::has_status),
@@ -1062,8 +1083,7 @@ pub(crate) fn prepare_with_expanded_tier(
         };
         let mut chains = contract_syntax::inline::CallChainInterner::new();
         // An arm that left a body took its scrollers along.
-        let pruned = (!empty_guard_props.is_empty())
-            .then(|| crate::components_admit_sites::scrollers(&called));
+        let pruned = (!empty_guard_props.is_empty()).then(|| scrollers(&called));
         let scrollers = pruned.as_ref().unwrap_or(&around.scrollers);
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
         let mut contexts = use_contexts(

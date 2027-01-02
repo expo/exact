@@ -75,6 +75,8 @@ component Day(name: string, day: number, meals: string[]):
         text meal
       button press=look:
         text \`Seen \${name} \${day} \${seen}\`
+      footer:
+        text "Every day"
 component Group(id: string):
   state turns = 0
   action turn:
@@ -202,14 +204,14 @@ const windowSteps = [...steps.slice(0, -1),
   ['its first', scroll('days', 0)],
 ];
 
-async function compare(name, source, actions) {
+async function compare(name, source, actions, shares = true) {
   for (const mode of [[], ['--dev']]) {
     const sites = [['shared', source], ['copied', apart(source)]]
       .map(([form, source]) => publish(`sections-${form}-${name}`, source, ...mode).site);
     const seen = [];
     for (const [i, site] of sites.entries()) {
       const html = readFileSync(join(site, 'index.html'), 'utf8');
-      if (!mode.length && !i) expect(html).toMatch(/function _c\d/);
+      if (!mode.length && !i) expect(/function _c\d/.test(html)).toBe(shares);
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
         const {pathname} = new URL(request.url);
         return new Response(Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : 'index.html')));
@@ -253,11 +255,15 @@ for (const style of ['inset-grouped', 'grouped', 'plain']) {
     compare(style, page(style, meals('meals', 6) + optional('more', 8) + groups), steps), 120000);
 }
 for (const style of ['inset-grouped', 'plain', 'none']) {
-  const others = style === 'none' ? meals('more', 30) : optional('more', 30);
   test(`windowed sections of a ${style} list act as their copies`, () =>
-    compare(`${style}-window`, page(style, meals('meals', 30) + others + component('days', 30), 'virtualized=true estimated-item-height=160'),
+    compare(`${style}-window`, page(style, meals('meals', 30) + meals('more', 30) + component('days', 30), 'virtualized=true estimated-item-height=160'),
       windowSteps), 120000);
 }
+// Only one call chooses its headers. A shared window would measure both calls by the rule of one.
+test('chosen headers beside fixed ones act as their copies', () =>
+  compare('chosen', page('inset-grouped', meals('meals', 30) + optional('more', 30), 'virtualized=true estimated-item-height=160'),
+    [...steps.slice(0, 6), ['a row with the header', page => press(page, 'Pick meals 0')], ...steps.slice(6, -1)], false), 120000);
+
 for (const style of ['inset-grouped', 'grouped', 'plain']) {
   test(`a ${style} list with sections of its own in a route acts as its copies`, () =>
     compare(`${style}-own`, form(style), formSteps), 120000);
@@ -377,8 +383,10 @@ component App:
     }
   }
 }
-test('a repeated call names its own headers', () =>
-  labels('repeated', repeated, 1, ['Red', 'Blue', 'Green']), 30000);
+test('a repeated call names its own headers', async () => {
+  for (const calls of [repeated, repeated.replace('header:', 'header id="title":')])
+    await labels('repeated', calls, 1, ['Red', 'Blue', 'Green']);
+}, 30000);
 test('both lists that draw a fill name their own headers', () =>
   labels('twice', redBlue, 2, ['Red', 'Red', 'Blue', 'Blue']), 30000);
 test('stateless callers keep distinct names for the same loop keys', async () => {

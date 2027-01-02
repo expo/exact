@@ -227,27 +227,14 @@ fn header_id(plan: &Plan, id: usize) -> String {
     direct(plan, id, PropId::Id).map_or_else(|| format!("{HEADER}{id}"), str::to_owned)
 }
 
-/// A header site can repeat in a shared body, in the loop around a call or at several
-/// outlets of the same fill. The fill's own arm stops before all three.
+/// Whether each call of a shared component mounts this header again. The compiler copies the
+/// calls where a header of a shared body is in a loop or has an `id` of its author.
 pub(crate) fn by_call(plan: &Plan, site: usize) -> bool {
-    let mut arm = plan.node(NodesId(site as u32)).arm;
-    while let Some((outer, _)) = plan.arm_path(arm).last() {
-        if plan.component_defs.iter().any(|def| def.arm == outer) {
-            return true;
-        }
-        let Some(call) = plan.fill_call(outer) else {
-            return false;
-        };
-        arm = plan.caller_arm(call);
-        if plan.repeated(arm) || plan.keyed_fills().contains(&call.def) {
-            return true;
-        }
-    }
-    false
+    let arm = plan.node(NodesId(site as u32)).arm;
+    (plan.arm_path(arm).last())
+        .is_some_and(|(outer, _)| plan.component_defs.iter().any(|def| def.arm == outer))
 }
 
-/// A caller that writes a section outside its own list expands inline, so two such
-/// calls have distinct header sites. A list in a shared body uses the call's key.
 fn live_id(plan: &Plan, from: usize, id: usize) -> String {
     let name = header_id(plan, id);
     if by_call(plan, id) {
@@ -818,8 +805,10 @@ fn stylesheet(plan: &Plan, leaves_copies: bool, fold_borders: bool) -> String {
         crate::list_window::pitch(plan, NodesId(i as u32))
             .is_some_and(|w| w.section_spacing.is_some())
     });
-    let gaps =
-        included(plan).any(|(i, _)| crate::list_window::closes_sections(plan, NodesId(i as u32)));
+    let gaps = included(plan).any(|(i, _)| {
+        crate::list_window::pitch(plan, NodesId(i as u32))
+            .is_some_and(|w| w.section_gap.is_some_and(|gap| gap.following.is_none()))
+    });
     let cards_under = |list: &str| {
         if windowed {
             format!(":is({list},{list}>[data-k=window-rail]>[data-section-pos])>section>div")

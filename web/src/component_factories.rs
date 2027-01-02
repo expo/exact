@@ -831,10 +831,10 @@ pub(crate) fn emit_use_call(
                 // active so nested closures never accumulate across deep slot-wrapper chains.
                 let mut slot_body = emit_body(plan, slot_arm, census, scope, split)?;
                 let mut measured = false;
-                let mut fields = None;
+                let mut pitch = None;
                 for window in crate::list_window::filled(plan, Some(slot_arm)) {
                     census.list_windows.include(window);
-                    fields = fields.or_else(|| window.call_fields());
+                    pitch = pitch.or(window.call_pitch());
                     measured |= window.measured;
                 }
                 if measured {
@@ -863,8 +863,8 @@ pub(crate) fn emit_use_call(
                 } else {
                     format!("{param}=>{slot_body}")
                 };
-                match fields {
-                    Some(own) => format!("Object.assign({rows},{{{own}}})"),
+                match pitch {
+                    Some(height) => format!("Object.assign({rows},{{pitch:{height}}})"),
                     None => rows,
                 }
             }

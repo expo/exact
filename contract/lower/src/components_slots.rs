@@ -21,6 +21,8 @@ pub(crate) struct Scrolled<'a> {
     row_windows: BTreeSet<&'a str>,
     /// Native windows whose supplied sections or swipe rows must stay in the caller's region.
     regional: BTreeSet<&'a str>,
+    /// Those of `grouped` whose supplied sections the web cannot share ([`web_copies`]).
+    web_copies: BTreeSet<&'a str>,
     /// Those of `row_windows` whose list has a border.
     bordered: BTreeSet<&'a str>,
     /// Those whose caller or placement decides how to size a scroll in `children`.
@@ -93,6 +95,11 @@ impl<'a> Scrolled<'a> {
         } else {
             BTreeSet::new()
         };
+        let web_copies = if native || grouped.is_empty() {
+            BTreeSet::new()
+        } else {
+            web_copies(file, &grouped, &row_windows)
+        };
         Self {
             scrollers: around(|_, tag, _| is_scroller(tag)),
             lists: around(|_, tag, attrs| {
@@ -101,6 +108,7 @@ impl<'a> Scrolled<'a> {
             grouped,
             row_windows,
             regional,
+            web_copies,
             bordered: around(|_, tag, attrs| {
                 crate::collection::is_virtual_list(tag, attrs)
                     && attrs.iter().any(|a| property(a).starts_with("border"))
@@ -170,9 +178,21 @@ impl<'a> Scrolled<'a> {
     /// Specialize a bare list for sections. A swipe can be lowered once only if every place
     /// draws the row the same way. A web window cannot hold the scroll of a swipe, and differently
     /// positioned fills stay inline.
-    pub(crate) fn reads_children(&self, name: &str, children: &[Node], region: bool) -> bool {
-        // Updating the enclosing region can otherwise lose the owner of a window's rows.
-        if region && self.regional.contains(name) {
+    ///
+    /// `region` says whether an `if`, `match` or `for` holds the call, and `repeated` whether a loop
+    /// or a shared body can mount it more than once.
+    pub(crate) fn reads_children(
+        &self,
+        name: &str,
+        children: &[Node],
+        (region, repeated): (bool, bool),
+    ) -> bool {
+        // Updating the enclosing region can otherwise lose the owner of a window's rows. On the
+        // web the id of a supplied header does not say which mount of the call it is in.
+        if region && self.regional.contains(name)
+            || repeated && !self.native && self.in_sections(name)
+            || self.web_copies.contains(name)
+        {
             return true;
         }
         let positioned = |n: &Node| match n {
@@ -214,24 +234,109 @@ impl<'a> Scrolled<'a> {
 /// host can window. The calls share one list, so a row that a page has to build whole would make
 /// it build the rows of the other calls too. `bordered` says whether the list has a border.
 fn one_loop(children: &[Node], bordered: bool, file: &File) -> bool {
+    matches!(loop_row(children, file), Some(row @ Node::Element { tag, .. }) if flows(row, tag, bordered, file))
+}
+
+/// The root element of the rows that the one loop in `children` makes, also through a call.
+fn loop_row<'n>(children: &'n [Node], file: &'n File) -> Option<&'n Node> {
     let [Node::Each { body, .. }] = children else {
-        return false;
+        return None;
     };
     let mut row = body.as_slice();
     // A component that calls itself has no root element.
     for _ in 0..=file.components.len() {
         match row {
             [Node::Use { name, .. }] => {
-                let Some(called) = file.components.iter().find(|c| c.name == *name) else {
-                    return false;
-                };
-                row = &called.view;
+                row = &file.components.iter().find(|c| c.name == *name)?.view;
             }
-            [root @ Node::Element { tag, .. }] => return flows(root, tag, bordered, file),
-            _ => return false,
+            [root @ Node::Element { .. }] => return Some(root),
+            _ => return None,
         }
     }
-    false
+    None
+}
+
+fn is_label(n: &Node) -> bool {
+    is(n, "header") || is(n, "footer")
+}
+
+fn is(n: &Node, name: &str) -> bool {
+    matches!(n, Node::Element { tag, .. } if tag == name)
+}
+
+/// Whether a `header` in `nodes` has an `id` of its author, on itself or on its text.
+pub(crate) fn names_header(nodes: &[Node]) -> bool {
+    Node::walk(nodes).any(|n| {
+        is(n, "header")
+            && Node::walk(std::slice::from_ref(n)).any(|n| attrs_of(n).any(|a| a.name == "id"))
+    })
+}
+
+/// The components of `grouped` that a web build copies for each call. Their lists are drawn at
+/// several places, a supplied header has an `id`, or the sections of a window need different space.
+fn web_copies<'a>(
+    file: &'a File,
+    grouped: &BTreeSet<&'a str>,
+    windows: &BTreeSet<&'a str>,
+) -> BTreeSet<&'a str> {
+    let components = &file.components;
+    let named = holding(components, |c| names_header(&c.view));
+    let labelled = holding(components, |c| Node::walk(&c.view).any(is_label));
+    let mut copies = holding_slot_wrappers(components, |c| {
+        let slots = Node::walk(&c.view).filter(|n| matches!(n, Node::Children { .. }));
+        slots.count() > 1 && !contract_syntax::inline::switches_window_rows(c)
+            || Node::walk(&c.view).any(|n| matches!(n, Node::Each { body, .. } if draws(body)))
+    });
+    for &name in grouped {
+        let calls = || {
+            let nodes = components.iter().flat_map(|c| Node::walk(&c.view));
+            nodes.filter_map(move |n| match n {
+                Node::Use {
+                    name: called,
+                    children,
+                    ..
+                } if called == name => Some(children.as_slice()),
+                _ => None,
+            })
+        };
+        let has_id = |children: &[Node]| {
+            names_header(children)
+                || Node::walk(children)
+                    .any(|n| matches!(n, Node::Use { name, .. } if named.contains(name.as_str())))
+        };
+        let mut edges = calls().map(|children| fixed_labels(children, file, &labelled));
+        let first = edges.next().flatten();
+        if calls().any(has_id)
+            || windows.contains(name) && (first.is_none() || edges.any(|other| other != first))
+        {
+            copies.insert(name);
+        }
+    }
+    copies
+}
+
+/// Whether each section that `children` supply has a header and a footer. `None` if a condition
+/// decides it, or if the section or a label can have a margin of its own.
+fn fixed_labels(children: &[Node], file: &File, labelled: &BTreeSet<&str>) -> Option<[bool; 2]> {
+    let spaced =
+        |n: &Node| attrs_of(n).any(|a| a.name == "class" || property(a).starts_with("margin"));
+    let section = loop_row(children, file)?;
+    let Node::Element { children: rows, .. } = section else {
+        return None;
+    };
+    let fixed = |row: &Node| {
+        let mut nodes = Node::walk(std::slice::from_ref(row));
+        if is_label(row) {
+            nodes.all(|n| matches!(n, Node::Element { .. }) && !spaced(n))
+        } else {
+            !nodes.any(|n| {
+                is_label(n)
+                    || matches!(n, Node::Use { name, .. } if labelled.contains(name.as_str()))
+            })
+        }
+    };
+    (!spaced(section) && rows.iter().all(fixed))
+        .then(|| ["header", "footer"].map(|label| rows.iter().any(|row| is(row, label))))
 }
 
 /// Whether the root of a row is a box, a text, an image or a press target in normal flow, whose

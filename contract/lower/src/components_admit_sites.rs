@@ -3,7 +3,7 @@
 
 use crate::components::ContextKey;
 use crate::routes::NavPlace;
-use contract_syntax::{Attr, Component, Expr, Node, Span};
+use contract_syntax::{Attr, Component, Expr, File, Node, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) type UseEntry = (Span, u32, Option<ContextKey>, Option<&'static str>);
@@ -409,20 +409,45 @@ pub(crate) fn scrollers(components: &[Component]) -> BTreeSet<&str> {
     holding(components, |c| Node::walk(&c.view).any(scrolls))
 }
 
-/// A copy can discard an arm after substituting the caller's props. Keep that choice
-/// visible to the search for the first scroller, which sets the route's background.
-pub(crate) fn route_choices<'a>(
-    components: &'a [Component],
-    scrollers: &BTreeSet<&str>,
-) -> BTreeSet<&'a str> {
-    let grouped = |n: &Node| {
-        matches!(n, Node::Element { tag, attrs, .. }
-        if tag == "list" && NavPlace::grouped_list(tag, attrs))
+/// Whether `n` is a `list` with the style that sets the background of its route.
+pub(crate) fn is_grouped_list(n: &Node) -> bool {
+    matches!(n, Node::Element { tag, attrs, .. } if NavPlace::grouped_list(tag, attrs))
+}
+
+/// Whether `n` is a scroller, or a box that an `overflow` of its own or of its class can scroll.
+pub(crate) fn may_scroll<'s>(n: &Node, style: &dyn Fn(&str) -> Option<&'s [Attr]>) -> bool {
+    let overflow = |a: &Attr| a.name == "style" || a.name.contains("overflow");
+    let classed = |a: &Attr| {
+        a.name == "class"
+            && crate::class::rows(std::slice::from_ref(a), style, &[]).map_or(true, |class| {
+                class.is_some_and(|(_, rows)| rows.iter().any(overflow))
+            })
     };
-    if scrollers.is_empty() || !components.iter().any(|c| Node::walk(&c.view).any(grouped)) {
+    scrolls(n) || attrs_of(n).any(|a| overflow(a) || classed(a))
+}
+
+/// The components whose first scroller depends on the call. A copy can discard an arm after
+/// substituting the caller's props, so such a call stays inline in a route with a grouped list,
+/// which takes its background from the first scroller.
+pub(crate) fn route_choices(file: &File) -> BTreeSet<&str> {
+    let components = &file.components;
+    if file.routes.is_none()
+        || !components
+            .iter()
+            .any(|c| Node::walk(&c.view).any(is_grouped_list))
+    {
         return BTreeSet::new();
     }
-    holding(components, |c| !NavPlace::stable_scroller(&c.view))
+    let style = |name: &str| {
+        let found = file.styles.iter().find(|s| s.name == name)?;
+        Some(&found.attrs[..])
+    };
+    let scrolling = holding(components, |c| {
+        Node::walk(&c.view).any(|n| may_scroll(n, &style))
+    });
+    holding(components, |c| {
+        scrolling.contains(c.name.as_str()) && !NavPlace::stable_scroller(&c.view)
+    })
 }
 
 /// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, or
