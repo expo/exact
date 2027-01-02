@@ -20,6 +20,24 @@ impl<S: Shaper + 'static> Preparation<S> {
     }
 
     pub fn new(
+        items: Items,
+        styles: alloc::rc::Rc<Vec<TextStyle>>,
+        settings: Settings,
+        shaper: S,
+        basis: Option<LayoutUnit>,
+        calc: &CalcTable,
+        intrinsic: Option<Available>,
+        releases: exact_layout::FragmentArena,
+    ) -> Result<Self, LayoutRefusal> {
+        Self::with_line_feed(
+            None, items, styles, settings, shaper, basis, calc, intrinsic, releases,
+        )
+    }
+
+    /// A certified font shapes every isolated left-to-right line feed successfully
+    /// and without substitution. The guarantee must hold throughout preparation.
+    pub fn with_line_feed(
+        line_feed: Option<fn(FontId) -> bool>,
         mut items: Items,
         styles: alloc::rc::Rc<Vec<TextStyle>>,
         mut settings: Settings,
@@ -37,9 +55,17 @@ impl<S: Shaper + 'static> Preparation<S> {
                 charge!(work);
                 settings.admit_style(style, i == 0)?;
             }
-            let mut prepared =
-                Prepared::prepare_steps(&items, styles, settings, &mut shaper, None, false, work)
-                    .await?;
+            let mut prepared = Prepared::prepare_steps(
+                &items,
+                styles,
+                settings,
+                &mut shaper,
+                None,
+                false,
+                line_feed,
+                work,
+            )
+            .await?;
             drop(items);
             if let Some(offer) = intrinsic {
                 prepared.set_filter(if offer == Available::MinContent {
@@ -120,6 +146,7 @@ impl Prepared {
             shaper,
             seed,
             editable,
+            None,
             crate::work::Work::default(),
         ))
     }
@@ -131,6 +158,7 @@ impl Prepared {
         shaper: &mut dyn Shaper,
         seed: Option<(&bidi::Checkpoint, BreakState)>,
         editable: bool,
+        line_feed: Option<fn(FontId) -> bool>,
         mut work: crate::work::Work,
     ) -> Result<Self, LayoutRefusal> {
         let styles = &owned_styles[..];
@@ -341,6 +369,22 @@ impl Prepared {
         if let Some(states) = &mut break_states {
             states.shrink_to_fit();
         }
+        // Forced breaks discard their glyphs but their resolved font sets the
+        // line metrics. Both passes must agree about which replies to omit.
+        let empty = |run: &itemize::Run, span: &Range<usize>| {
+            if span.len() != 1 {
+                return false;
+            }
+            let cell = flow.cells[span.start];
+            cell.is_empty_inline()
+                || (cell.is_forced_break()
+                    && cell.ch() == '\n'
+                    && run.level.0 & 1 == 0
+                    && run.bytes.end <= u32::MAX as usize
+                    && run.font.size().is_finite()
+                    && run.font.size() >= 0.
+                    && line_feed.is_some_and(|check| check(run.font)))
+        };
         let mut tab_face = None;
         if scheduled && (itemization.runs.len() > 1 || !flow.space_or_hyphen_shapes.is_empty()) {
             if let Some(collector) = shaper.collector() {
@@ -348,7 +392,7 @@ impl Prepared {
                 for run in &itemization.runs {
                     charge!(work);
                     let span = flow.index(run.bytes.start)..flow.index(run.bytes.end);
-                    if span.len() == 1 && flow.cells[span.start].is_empty_inline() {
+                    if empty(run, &span) {
                         continue;
                     }
                     shaping::collect_request(
@@ -441,7 +485,7 @@ impl Prepared {
             let style = &styles[run.style];
             has_letter_spacing |= style.letter_spacing != LayoutUnit::ZERO;
             let span = flow.index(run.bytes.start)..flow.index(run.bytes.end);
-            let mut shaped = if span.len() == 1 && flow.cells[span.start].is_empty_inline() {
+            let mut shaped = if empty(run, &span) {
                 shaping::empty_run(run.font)
             } else {
                 accepted(

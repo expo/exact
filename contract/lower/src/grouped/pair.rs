@@ -4,7 +4,7 @@
 
 use super::cell::{own_layout, text_lines, texts};
 use super::value::{box_rows, cut, leave_room, takes_rest, written};
-use super::{count, hidden, n, s, ClassRows, SECONDARY};
+use super::{actions, count, hidden, n, s, ClassRows, SECONDARY};
 use contract_syntax::{Attr, Expr, Node, Span};
 
 /// Marks the box around a laid out pair.
@@ -57,12 +57,18 @@ fn place(row: &Node, class: ClassRows<'_>) -> Option<usize> {
         .flatten()
 }
 
-/// Whether a row ends in its pair, so that it has no accessory of its author's.
+/// Whether a row ends in its pair, so that it has no accessory of its author's, and only what
+/// an action cell takes stands before it.
 pub(super) fn ends(row: &Node, class: ClassRows<'_>) -> bool {
     let Node::Element { children, .. } = row else {
         return false;
     };
-    place(row, class).is_some_and(|at| children[at + 1..].iter().all(|c| hidden(c) || count::is(c)))
+    place(row, class).is_some_and(|at| {
+        children[..at]
+            .iter()
+            .all(|c| hidden(c) || actions::leading(class.cx, c))
+            && children[at + 1..].iter().all(|c| hidden(c) || count::is(c))
+    })
 }
 
 /// `row` with its pair laid out as a value cell, if it has one.

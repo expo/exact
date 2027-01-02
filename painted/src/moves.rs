@@ -9,13 +9,31 @@ pub fn stays(row: &Transform) -> bool {
 /// The boxes that are elsewhere than the layout puts them, and those with an animation. One with only a
 /// `transition` is in its place until it changes, and one with only an `-exact-exit-animation` until it leaves.
 pub fn movers(s: &Snapshot) -> impl Iterator<Item = u32> + '_ {
-    let rows = s.rows::<Transform>().values();
-    let elsewhere = rows.filter(|(row, _)| moved(row));
-    let animated = s.rows::<KeyframeAnim>().values();
-    let animated = animated.filter(|(row, _)| plays(row));
-    elsewhere
-        .map(|(row, _)| row.node)
-        .chain(animated.map(|(row, _)| row.node))
+    moving(s).map(|row| row.node).chain(animated(s))
+}
+
+fn animated(scene: &Snapshot) -> impl Iterator<Item = u32> + '_ {
+    scene
+        .rows::<KeyframeAnim>()
+        .values()
+        .filter_map(|(row, _)| plays(row).then_some(row.node))
+}
+
+fn moving(scene: &Snapshot) -> impl Iterator<Item = &Transform> {
+    scene
+        .rows::<Transform>()
+        .values()
+        .map(|(row, _)| row)
+        .filter(|row| moved(row))
+}
+
+/// A leaf of the group the page can draw together. A playing animation always needs a surface.
+pub fn page_group(scene: &Snapshot) -> Option<u32> {
+    if animated(scene).next().is_some() {
+        return None;
+    }
+    let translated = moving(scene).map(|row| scene.plain_offset(row).map(|_| row.node));
+    siblings(scene, translated)
 }
 
 /// Let the surrounding part paint many translated siblings in the scene's order.
@@ -25,14 +43,32 @@ pub fn together(
     host: exact_scene::Host,
     nodes: impl ExactSizeIterator<Item = u32>,
 ) -> bool {
-    use exact_scene::{flag, Authored, Effect, Gesture, Host, Kind, Label, Material};
-    if nodes.len() < 100 || !scene.rows::<Gesture>().is_empty() {
-        return false;
+    let translated = nodes.map(|node| {
+        let (row, _) = scene.row::<Transform>(node)?;
+        let plain = match host {
+            exact_scene::Host::Painted => scene.plain_offset(row).is_some(),
+            _ => scene.plain_leaf(node, host, [row.tx, row.ty]),
+        };
+        plain.then_some(node)
+    });
+    siblings(scene, translated).is_some()
+}
+
+fn siblings(scene: &Snapshot, mut nodes: impl Iterator<Item = Option<u32>>) -> Option<u32> {
+    use exact_scene::{flag, Authored, Effect, Gesture, Kind, Label, Material};
+    const MINIMUM: usize = 100;
+    if nodes.size_hint().1.is_some_and(|n| n < MINIMUM) || !scene.rows::<Gesture>().is_empty() {
+        return None;
     }
-    let mut nodes = nodes.peekable();
-    let Some(parent) = nodes.peek().and_then(|&node| scene.parent(node)) else {
-        return false;
-    };
+    let first = nodes.next().flatten()?;
+    let parent = scene.parent(first)?;
+    let mut count = 1;
+    for node in nodes {
+        if scene.parent(node?) != Some(parent) {
+            return None;
+        }
+        count += 1;
+    }
     let plain = |&node: &u32| {
         scene.item(node).is_some_and(|i| {
             i.children.is_empty()
@@ -44,17 +80,7 @@ pub fn together(
             && scene.row::<Material>(node).is_none()
             && scene.row::<Effect>(node).is_none()
     };
-    nodes.all(|node| {
-        scene.parent(node) == Some(parent)
-            && scene
-                .row::<Transform>(node)
-                .is_some_and(|(t, _)| match host {
-                    Host::Painted => scene.plain_translation(node, [t.tx, t.ty]),
-                    _ => scene.plain_leaf(node, host, [t.tx, t.ty]),
-                })
-    }) && scene
-        .item(parent)
-        .is_some_and(|p| p.children.iter().all(plain))
+    (count >= MINIMUM && scene.item(parent)?.children.iter().all(plain)).then_some(first)
 }
 
 /// Whether an animation moves a box while it is on the page.
