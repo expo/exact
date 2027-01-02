@@ -94,6 +94,7 @@ pub enum GestureCommitKind {
     /// Long-press recognizer commit (`longpress` from `long-press(...)`).
     LongPress,
     /// Travel since activation of the winning pan, including its last sample on cancellation.
+    #[cfg(any(not(exact_core_product), exact_pan_updates))]
     PanUpdate {
         /// Horizontal travel in logical pixels.
         dx: f64,
@@ -160,6 +161,7 @@ impl GestureCommitKind {
             Self::TransformRelease { .. } => COMMIT_WIRE_TRANSFORM_RELEASE,
             Self::DoubleTap { .. } => COMMIT_WIRE_DOUBLE_TAP,
             Self::LongPress => COMMIT_WIRE_LONG_PRESS,
+            #[cfg(any(not(exact_core_product), exact_pan_updates))]
             Self::PanUpdate { .. } => COMMIT_WIRE_PAN_UPDATE,
             Self::PanRelease { .. } => COMMIT_WIRE_PAN_RELEASE,
             Self::Pinch(pinch) if pinch.parts().1 => COMMIT_WIRE_PINCH_RELEASE,
@@ -195,6 +197,7 @@ impl GestureCommitKind {
                 let ([scale, x, y], _) = pinch.parts();
                 write!(out, "{scale},{x},{y}")
             }
+            #[cfg(any(not(exact_core_product), exact_pan_updates))]
             Self::PanUpdate {
                 dx,
                 dy,
@@ -227,13 +230,24 @@ impl GestureCommitKind {
         })
     }
 
+    /// A cancelled preview must survive removal of its recognizer.
+    pub fn cancels_pan(&self) -> bool {
+        match self {
+            #[cfg(any(not(exact_core_product), exact_pan_updates))]
+            Self::PanUpdate {
+                cancelled: true, ..
+            } => true,
+            _ => false,
+        }
+    }
+
     /// Returns `true` when all numeric values are finite and within domain (`height >= 0`, `scale > 0`).
     pub fn is_valid(&self) -> bool {
         match self {
             Self::SwipeRight | Self::SwipeLeft | Self::LongPress => true,
-            Self::DoubleTap { x, y } | Self::PanUpdate { dx: x, dy: y, .. } => {
-                (*x as f32).is_finite() && (*y as f32).is_finite()
-            }
+            Self::DoubleTap { x, y } => (*x as f32).is_finite() && (*y as f32).is_finite(),
+            #[cfg(any(not(exact_core_product), exact_pan_updates))]
+            Self::PanUpdate { dx, dy, .. } => (*dx as f32).is_finite() && (*dy as f32).is_finite(),
             Self::DetentRelease { target, velocity } => target.is_finite() && velocity.is_finite(),
             Self::PanRelease { vx, vy, dx, dy, .. } => {
                 [vx, vy, dx, dy].iter().all(|v| v.is_finite())
@@ -384,7 +398,7 @@ fn write_json_string(out: &mut impl fmt::Write, s: &str) -> fmt::Result {
     out.write_char('"')
 }
 
-#[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pinch)))]
+#[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pan_updates)))]
 pub(super) fn pan_update(
     clause: u32,
     ev: super::GestureEvent,
@@ -433,7 +447,7 @@ pub(super) fn apply_recognizer_event(
     let now_s = ev.time_s.max(engine.now());
     if ev.kind != GestureEventKind::Ended {
         if report.pan_updates {
-            #[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pinch)))]
+            #[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pan_updates)))]
             pan_update(clause, ev, out);
         }
         if report.release_only {

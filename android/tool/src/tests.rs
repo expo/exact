@@ -536,7 +536,9 @@ fn observing_a_pan_does_not_link_pinch_coordinates() {
         "../../../apple/tool/tests/gestures/photo-pan/app.contract"
     ))
     .unwrap();
-    assert!(exact_core_plan::pinches(&plan));
+    let flags = windows_host::Features::for_plan(&plan).link_flags;
+    assert!(!flags.contains(&"--cfg=exact_pinch"));
+    assert!(flags.contains(&"--cfg=exact_pan_updates"));
     let dir = tempfile::tempdir().unwrap();
     let root = workspace().unwrap().join(windows_host::KOTLIN);
     let sources = windows_host::Features::for_plan(&plan)

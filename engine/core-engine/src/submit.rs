@@ -53,7 +53,7 @@ pub(super) fn ends(kind: NativeEvent, _value: &str) -> bool {
     if kind == E::Key {
         return crate::carried::released_key(_value).is_some();
     }
-    #[cfg(any(not(exact_core_product), exact_pinch))]
+    #[cfg(any(not(exact_core_product), exact_pan_updates))]
     if kind == E::PanUpdate {
         return _value.ends_with(",1");
     }

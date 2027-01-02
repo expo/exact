@@ -243,6 +243,8 @@ fn gesture_timing_follows_the_current_style() -> Result<()> {
     );
     assert_eq!(samples["rotation"], serde_json::json!([1, 0]));
     assert_eq!(samples["ends"], "a150a100b100");
+    assert_eq!(samples["stranded"], 0);
+    assert_eq!(samples["midpointOfPinch"], "120,240/1");
     assert_eq!(samples["blocks"], true);
     let destinations = &samples["destinations"];
     for name in [

@@ -1472,6 +1472,8 @@ action track(dx: number, dy: number, clause: number, cancelled: bool):
 
 If the system interrupts the drag or a pinch takes over, the action runs once with `cancelled` true and the pan gets no release. On an ordinary lift, choose the final height in `panrelease`.
 
+Only a mounted element can hear cancellation. If an action removes the photo, clear the preview in that action too. When the photo also handles `pinch` or `pinchrelease`, those actions still receive the midpoint in viewport coordinates.
+
 ### Pinch a grid or a map
 
 On the web, Android, iOS and macOS, `gesture="pinch(...)"` with a `pinch` action lets two fingers change something that your app draws: the columns of a photo grid, or the scale of a map or a chart. `pinch` runs while the fingers move, at most once per frame. `pinchrelease` runs once at the end. In this grid, spreading the fingers makes the photos larger:

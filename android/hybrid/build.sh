@@ -422,6 +422,8 @@ if [ "$all_features$profile$has_tier2$drawn" = 1host-dev0 ]; then
         esac
     done
 fi
+has_pan_updates=$dev_host
+[ "$dev_host" = 1 ] || has_pan_updates=$(provider_flag pan_updates)
 has_screen_sample=$((has_screen_turn | has_large_text))
 . "$root/android/hybrid/sounds.sh"
 languages_source=clock/PreferredLanguagesStub.kt
@@ -655,6 +657,7 @@ for option in \
     "$has_scroll_drags:--cfg exact_scroll_drags" \
     "$has_tile_reorder:--cfg exact_tile_reorder" \
     "$has_snap_changes:--cfg exact_snap_changes" \
+    "$has_pan_updates:--cfg exact_pan_updates" \
     "$has_pinch:--cfg exact_pinch" \
     "$has_load_sizes:--cfg exact_load_sizes" \
     "$has_pointer_events:--cfg exact_pointer_events" \
@@ -1207,8 +1210,6 @@ fi
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
 widget_painters
-# The Rust recognizers share live reports. Only pinch handlers need page coordinates.
-[ "$profile" = host-dev ] || has_pinch=$(provider_flag pinch_handlers)
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 . "$root/android/hybrid/host-sources.sh"

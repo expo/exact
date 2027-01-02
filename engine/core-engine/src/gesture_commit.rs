@@ -180,7 +180,7 @@ fn parse_commit(
     let args = match kind {
         #[cfg(exact_host_appkit)]
         Wheel => vec![super::wheel::wheel_record(value)?],
-        #[cfg(any(not(exact_core_product), exact_pinch))]
+        #[cfg(any(not(exact_core_product), exact_pan_updates))]
         PanUpdate => {
             let nums = parse_n(value, 4)?;
             let [dx, dy, clause, cancelled] = nums[..] else {
@@ -860,8 +860,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::AppRefused;
         };
         let ends_contact = cfg!(any(not(exact_core_product), exact_pinch))
-            && (kind == NativeEvent::PinchRelease
-                || (kind == NativeEvent::PanUpdate && args.last() == Some(&Value::Bool(true))));
+            && kind == NativeEvent::PinchRelease
+            || cfg!(any(not(exact_core_product), exact_pan_updates))
+                && kind == NativeEvent::PanUpdate
+                && args.last() == Some(&Value::Bool(true));
         let slot = if ends_contact {
             self.admitted(target, kind, value, false)
         } else {

@@ -145,7 +145,8 @@ final class GestureSessionHost {
     if bridge.measuresPinch || bridge.registration.panUpdates {
       pinches.remove(bridge.nodeId)
       // Detach can itself cancel the contact. Post after the scene revision has finished.
-      for (node, wire, value) in gestureCommits() {
+      for (node, wire, payload) in gestureCommits() {
+        let value = viewportPayload(node, wire, payload, detaching: bridge)
         let id = UInt32(node)
         guard let generation = sessionView?.snapshot?.node(id)?.generation else { continue }
         DispatchQueue.main.async { [weak self] in
@@ -293,7 +294,27 @@ final class GestureSessionHost {
 
   func drainCommits() {
     guard raw != nil, onCommit != nil else { return }
-    for (node, wire, payload) in gestureCommits() { deliver(node, wire, payload) }
+    for (node, wire, payload) in gestureCommits() {
+      deliver(node, wire, viewportPayload(node, wire, payload))
+    }
+  }
+
+  private func viewportPayload(
+    _ node: UInt64, _ wire: UInt32, _ payload: String, detaching: ExactGestureBridge? = nil
+  ) -> String {
+    guard pinchesEnabled,
+      wire == SceneNativeEvent.pinch.rawValue || wire == SceneNativeEvent.pinchrelease.rawValue,
+      let bridge = node == detaching?.nodeId ? detaching : bridges[node],
+      bridge.registration.panUpdates, bridge.registration.photo,
+      let anchor = bridge.dragOriginCenter, let sessionView
+    else { return payload }
+    let fields = payload.split(separator: ",")
+    guard fields.count == 3, let x = Double(fields[1]), let y = Double(fields[2]) else {
+      return payload
+    }
+    let point = sessionView.convert(
+      CGPoint(x: x + anchor.x, y: y + anchor.y), from: bridge.view?.window)
+    return "\(fields[0]),\(point.x),\(point.y)"
   }
 
   private func deliver(_ node: UInt64, _ wire: UInt32, _ payload: String) {
@@ -418,7 +439,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   fileprivate var registration = ExactGestureRegistration()
   private var lastTime: Double = 0
   private var currentTy: Double = 0
-  private var dragOriginCenter: CGPoint?
+  fileprivate var dragOriginCenter: CGPoint?
   private weak var pressOrigin: UIView?
   private weak var handoffScroll: UIScrollView?
   private var handoffLastY: Double = 0
@@ -580,7 +601,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
 
   func close(returningTo host: SessionView? = nil, replacing: Bool = false) {
     clearFoldGestureDrag(hostSession, self)
-    (handoffScroll, dragOriginCenter) = (nil, nil)
+    handoffScroll = nil
     let id = UInt32(nodeId)
     // Style may have created or recycled the paint layer earlier in this revision.
     if targetDepth == 0, let owner = hostSession.sessionView, let view {
@@ -595,6 +616,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
     hostSession.releaseOuter(self)
     hostSession.releaseTouches(ownedBy: self, cancelAt: max(lastTime, CACurrentMediaTime()))
     hostSession.unregister(self, replacing: replacing)
+    dragOriginCenter = nil
   }
 
   struct Sample {
@@ -712,7 +734,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       }
       let winPt = touch.location(in: window)
       var rawPt = winPt
-      if registration.panUpdates && (registration.photo || !measuresPinch), let view = visual,
+      if registration.panUpdates && registration.photo && !registration.handoff, let view = visual,
         let parent = view.superview
       {
         // Freeze the untransformed center in window space before a sibling can move the parent.
@@ -724,7 +746,9 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
         }
       } else if measuresPinch {
         rawPt = touch.location(in: hostSession.sessionView)
-      } else if !registration.handoff, let view = visual, let parent = view.superview {
+      } else if !registration.panUpdates && !registration.handoff, let view = visual,
+        let parent = view.superview
+      {
         if phase == 0 && dragOriginCenter == nil { dragOriginCenter = view.center }
         let anchor = dragOriginCenter ?? view.center
         let p = touch.location(in: parent)
@@ -795,10 +819,8 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       applyState(nextState & 7, phase: phase)
     }
     guard let latestTime else { return }
-    if phase >= 2 && !hostSession.hasActiveTouches(for: self) {
-      dragOriginCenter = nil
-      if state == .possible { state = .failed }
-    }
+    let finished = phase >= 2 && !hostSession.hasActiveTouches(for: self)
+    if finished && state == .possible { state = .failed }
     if state != .possible && state != .failed {
       if phase >= 2 && UIAccessibility.isReduceMotionEnabled {
         hostSession.display(at: latestTime)
@@ -808,6 +830,7 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
       hostSession.drainHaptics()
     }
     hostSession.drainCommits()
+    if finished { dragOriginCenter = nil }
     hostSession.scheduleDeadline(now: latestTime)
   }
 
@@ -886,9 +909,12 @@ final class ExactGestureBridge: UIGestureRecognizer, UIGestureRecognizerDelegate
   }
   override func reset() {
     clearFoldGestureDrag(hostSession, self)
-    (pressOrigin, handoffScroll, dragOriginCenter) = (nil, nil, nil)
     hostSession.releaseOuter(self)
-    hostSession.releaseTouches(ownedBy: self, cancelAt: max(lastTime, CACurrentMediaTime()))
+    if hostSession.hasActiveTouches(for: self) {
+      hostSession.releaseTouches(ownedBy: self, cancelAt: max(lastTime, CACurrentMediaTime()))
+      hostSession.drainCommits()
+    }
+    (pressOrigin, handoffScroll, dragOriginCenter) = (nil, nil, nil)
     super.reset()
   }
 

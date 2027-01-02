@@ -180,13 +180,7 @@ impl AppleGestureSession {
         self.pending_commits.retain(|commit| {
             commit.node != node
                 || matches!(&commit.kind, GestureCommitKind::Pinch(p) if p.parts().1)
-                || matches!(
-                    commit.kind,
-                    GestureCommitKind::PanUpdate {
-                        cancelled: true,
-                        ..
-                    }
-                )
+                || commit.kind.cancels_pan()
         });
         self.pending_haptics.retain(|cue| cue.node != node);
         self.record_events(evs);

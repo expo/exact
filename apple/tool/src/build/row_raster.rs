@@ -275,7 +275,7 @@ impl SwiftHooks {
         sources.swift(true, "motion/GestureEvents");
         sources.swift(
             true,
-            if reloadable || exact_core_plan::pinch_handlers(plan) {
+            if reloadable || exact_core_plan::pinches(plan) {
                 "motion/PinchFrames"
             } else {
                 "motion/NoPinchFrames"
