@@ -442,10 +442,10 @@ impl Session {
 
     /// Closes open compiled libraries (stopping their requests and failing waiting calls) when
     /// an auth fence, navigation reset, or account change occurs.
-    pub(crate) fn sync_app_libraries_account(&mut self, fenced: bool) {
+    pub(crate) fn sync_app_libraries_account(&mut self, account_changed: bool) {
         let epoch = self.engine.navigation_epoch();
         let account = self.engine.account_seal();
-        let changed = fenced
+        let changed = account_changed
             || epoch != self.app_libraries.epoch
             || self.app_libraries.account.as_deref() != account;
         if !changed {
@@ -457,6 +457,8 @@ impl Session {
         {
             self.app_libraries.account_copies += 1;
         }
+        #[cfg(all(exact_local_calls, any(test, exact_app_packages)))]
+        self.retire_compiled_packages();
         if let State::Ready(libraries) = &mut self.app_libraries.state {
             libraries.reset("the account changed");
         }
@@ -565,7 +567,7 @@ impl Session {
         #[cfg(any(test, exact_app_streams))]
         for op in stream_ops {
             let fenced = self.engine.sync_auth_fence();
-            self.sync_app_libraries_account(fenced);
+            self.sync_app_libraries_account(false);
             if fenced {
                 progressed = true;
                 break;
@@ -643,7 +645,7 @@ impl Session {
         }
         for (cap, reply) in answers {
             let fenced = self.engine.sync_auth_fence();
-            self.sync_app_libraries_account(fenced);
+            self.sync_app_libraries_account(false);
             if !fenced {
                 let _ = self.engine.deliver(&cap, reply);
             }
@@ -730,8 +732,7 @@ impl Session {
     #[cfg(not(exact_local_calls))]
     pub(crate) fn pump_with_app_libraries(&mut self, now_ms: u64) {
         for _ in 0..16 {
-            let fenced = self.engine.sync_auth_fence();
-            self.sync_app_libraries_account(fenced);
+            self.engine.sync_auth_fence();
             let mut progressed = self.drain_app_libraries(false);
             let _ = self.loader.pump(
                 crate::core_engine::core(&mut self.engine),
@@ -741,7 +742,7 @@ impl Session {
             let calls = self.engine.released_calls();
             for call in calls {
                 if self.engine.sync_auth_fence() {
-                    self.sync_app_libraries_account(true);
+                    self.sync_app_libraries_account(false);
                     progressed = true;
                     break;
                 }
@@ -762,7 +763,7 @@ impl Session {
                     if !self.engine.sync_auth_fence() {
                         let _ = self.engine.deliver(&call.capability, reply);
                     } else {
-                        self.sync_app_libraries_account(true);
+                        self.sync_app_libraries_account(false);
                     }
                     progressed = true;
                 }

@@ -530,6 +530,7 @@ impl Session {
         let shown_identity = exact_engine_api::ShownInputs::shown_identity(core(&mut engine));
         #[cfg(all(exact_native, exact_dialogs))]
         let dialog_commands_enabled = engine.select_dialog_commands().unwrap_or(false);
+        #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
         let pumped_login = engine.seen_auth_epoch();
         #[cfg(any(not(exact_core_product), exact_clock, exact_wall_clock))]
         let deadline = {
@@ -609,7 +610,9 @@ impl Session {
             flight: FlightState::Idle,
             next_flight_seq: 0,
             need_whole_delta: false,
+            #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
             owes_drain: false,
+            #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
             pumped_login,
             take_failed: false,
             #[cfg(any(exact_back_fence, not(target_os = "android")))]

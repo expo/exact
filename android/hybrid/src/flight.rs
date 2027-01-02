@@ -365,6 +365,10 @@ impl Session {
             self.pending_theme_refresh = true;
         }
         self.flight = FlightState::Idle;
+        #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+        {
+            self.owes_drain = true;
+        }
         true
     }
 
@@ -512,7 +516,10 @@ impl Session {
                 }
             }
         }
-        self.owes_drain = false;
+        #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+        {
+            self.owes_drain = false;
+        }
         // The rows that show are known once the scene is laid out, and the page that
         // `scrollBy(x, y)` moves once the commands are drained.
         #[cfg(exact_android_diagnostics)]

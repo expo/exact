@@ -486,14 +486,6 @@ impl Actor {
         }
     }
 
-    // An input or a module reply can observe the fence before the window wake.
-    pub(crate) fn retire_old_login(&mut self, engine: &mut CoreEngine) -> bool {
-        self.worker
-            .as_ref()
-            .is_some_and(|w| w.login != engine.seen_auth_epoch())
-            && self.reset(engine)
-    }
-
     // Disconnect the old queue before retrying. A queued value cannot enter the new session.
     fn reset(&mut self, engine: &mut CoreEngine) -> bool {
         let Some(worker) = self.worker.as_mut() else {

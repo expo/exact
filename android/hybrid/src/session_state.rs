@@ -60,10 +60,12 @@ pub struct Session {
     pub(crate) flight: FlightState,
     pub(crate) next_flight_seq: u64,
     pub(crate) need_whole_delta: bool,
-    /// The screen of `pumped_login` has not been taken yet.
+    /// The host still owes a drain for this login. A data actor enables app-modules.
+    #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
     pub(crate) owes_drain: bool,
     /// The login whose work the loader last released. The engine can already be at a later one,
     /// because every entry into it applies the sign-out of another window.
+    #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
     pub(crate) pumped_login: u64,
     take_failed: bool,
     #[cfg(any(exact_back_fence, not(target_os = "android")))]

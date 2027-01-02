@@ -2,14 +2,10 @@ use super::*;
 use exact_core_engine::HttpOwner;
 
 impl Session {
-    /// Whether a login change reached the engine without a pump.
-    pub(crate) fn awaits_login_pump(&self) -> bool {
-        self.pumped_login != self.engine.seen_auth_epoch()
-    }
-
     pub(crate) fn pump_loader(&mut self, now_ms: u64) {
         // A login that changes during this pump counts as not pumped, and the wake pumps again.
-        if self.awaits_login_pump() {
+        #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+        if self.pumped_login != self.engine.seen_auth_epoch() {
             self.pumped_login = self.engine.seen_auth_epoch();
             self.owes_drain = true;
         }

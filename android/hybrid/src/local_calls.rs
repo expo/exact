@@ -382,17 +382,13 @@ impl Session {
     // consume the other carrier's replies in apps using both Kotlin and TypeScript.
     pub(crate) fn pump_with_local_calls(&mut self, now_ms: u64) {
         for _round in 0..16 {
-            let fenced = self.engine.sync_auth_fence();
+            self.engine.sync_auth_fence();
             #[cfg(feature = "data-actor")]
             if _round == 0 {
                 if let Some(actor) = &mut self.data_actor {
                     actor.drain(&mut self.engine, &mut self.local_calls);
                 }
             }
-            #[cfg(exact_app_library)]
-            self.sync_app_libraries_account(fenced);
-            #[cfg(not(exact_app_library))]
-            let _ = fenced;
             #[cfg(all(exact_app_http, feature = "ibex-carrier"))]
             let mut progressed = self.drain_app_http();
             #[cfg(not(all(exact_app_http, feature = "ibex-carrier")))]
@@ -598,11 +594,27 @@ impl Session {
         self.pump_loader(now_ms);
     }
 
+    // The library worker receives its reset asynchronously. Revoke its Kotlin tickets now,
+    // keeping the ids until the next drain can stop the corresponding Kotlin contexts.
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    pub(crate) fn retire_compiled_packages(&mut self) {
+        drop(self.take_compiled_package_requests());
+        for (alive, _) in self.local_calls.compiled_calls.values() {
+            alive.store(false, std::sync::atomic::Ordering::Release);
+        }
+        for (alive, _) in self.local_calls.compiled_subs.values() {
+            alive.store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+
     /// Pending local work, omitting calls whose owner retired before dispatch.
     pub fn take_local_calls(&mut self) -> Vec<u8> {
         self.engine.sync_auth_fence();
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
-        let compiled_reqs = self.take_compiled_package_requests();
+        let compiled_reqs = {
+            self.sync_app_libraries_account(false);
+            self.take_compiled_package_requests()
+        };
         let plan = self.engine.plan();
         let calls = &mut self.local_calls;
         let mut bytes = Vec::new();
@@ -770,9 +782,19 @@ impl Session {
         bytes: &[u8],
         now_ms: u64,
     ) -> Option<Verdict> {
-        if self.sync_auth_fence_at(now_ms) {
-            return Some(Verdict::Cancelled);
-        }
+        let drain = self.sync_auth_fence_at(now_ms);
+        self.publish_awaited_sample(id, sequence, bytes, now_ms)
+            .or(drain.then_some(Verdict::Cancelled))
+    }
+
+    #[cfg(feature = "app-modules")]
+    fn publish_awaited_sample(
+        &mut self,
+        id: u64,
+        sequence: u64,
+        bytes: &[u8],
+        now_ms: u64,
+    ) -> Option<Verdict> {
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
         if let Some((alive, on_event)) = self.local_calls.compiled_subs.get(&id) {
             if !alive.load(std::sync::atomic::Ordering::Acquire) {
@@ -804,6 +826,7 @@ impl Session {
         }
         #[cfg(feature = "ibex-carrier")]
         if let Kind::Reader(_) = kind {
+            self.engine.check_reply_admitted(cap).ok()?;
             let reply = sample_reply(bytes)?;
             *previous = sequence;
             return self
@@ -835,9 +858,16 @@ impl Session {
         bytes: Result<Vec<u8>, Option<&str>>,
         now_ms: u64,
     ) -> bool {
-        if self.sync_auth_fence_at(now_ms) {
-            return true;
-        }
+        let drain = self.sync_auth_fence_at(now_ms);
+        self.answer_awaited_call(id, bytes, now_ms) || drain
+    }
+
+    fn answer_awaited_call(
+        &mut self,
+        id: u64,
+        bytes: Result<Vec<u8>, Option<&str>>,
+        now_ms: u64,
+    ) -> bool {
         #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
         if let Some((alive, reply)) = self.local_calls.compiled_calls.remove(&id) {
             if !alive.load(std::sync::atomic::Ordering::Acquire) {
@@ -1083,7 +1113,7 @@ fn ask_clipboard(session: &mut Session) -> std::sync::Arc<std::sync::atomic::Ato
 
 #[cfg(all(test, exact_app_library, exact_app_packages))]
 #[test]
-fn compiled_package_calls_read_the_account_only_after_a_sign_out() {
+fn compiled_package_calls_reuse_the_account_until_sign_out() {
     use std::sync::atomic::Ordering;
     let mut session = clipboard_window();
     session.install_no_app_libraries(0);
@@ -1100,10 +1130,14 @@ fn compiled_package_calls_read_the_account_only_after_a_sign_out() {
     assert_eq!(session.app_libraries.account_copies, before);
 
     // Another call applies the sign-out, and the libraries still end before the next reply.
+    let answers = ask_clipboard(&mut session);
+    let calls = session.take_local_calls();
+    let id = u64::from_le_bytes(calls[4..12].try_into().unwrap());
     app.broadcast_fence(2, "/".into());
     session.take_window_intents();
-    session.complete_local_call(u64::MAX, None, 4);
-    assert!(session.app_libraries.account_copies > before);
+    assert!(session.complete_local_call(id, Some(vec![]), 4));
+    assert_eq!(answers.load(Ordering::Relaxed), 0);
+    assert_eq!(session.app_libraries.account_copies, before + 1);
 }
 
 #[cfg(all(test, exact_app_library, exact_app_packages))]

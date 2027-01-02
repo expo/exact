@@ -513,16 +513,10 @@ impl Session {
 
     /// Apply a sibling reset before taking replies and release work for the new screen.
     pub fn sync_auth_fence_at(&mut self, now_ms: u64) -> bool {
-        let changed = self.engine.sync_auth_fence() || self.awaits_login_pump();
-        #[cfg(all(feature = "data-actor", exact_local_calls))]
-        let changed = self
-            .data_actor
-            .as_mut()
-            .is_some_and(|actor| actor.retire_old_login(&mut self.engine))
-            || changed;
+        let changed = self.engine.sync_auth_fence();
+        #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+        let changed = changed || self.pumped_login != self.engine.seen_auth_epoch();
         if changed {
-            #[cfg(exact_app_library)]
-            self.sync_app_libraries_account(true);
             self.pump_loader(now_ms);
         }
         changed
@@ -530,8 +524,8 @@ impl Session {
 
     /// Take what the app's other windows did: a sign-out or a saved setting (`LLP 1172.009` E7),
     /// and the answers of the collection's store.
-    /// When this is true, the host drains the session. A sign-out keeps it true until a drain
-    /// took the new screen, whichever call applied the sign-out.
+    /// A window with links, modules or compiled libraries keeps asking for a drain until
+    /// the host takes the new screen, whichever call applied the sign-out.
     pub fn wake_window(&mut self, now_ms: u64) -> bool {
         let fenced = self.sync_auth_fence_at(now_ms);
         let adopted = self.engine.take_adopted_settings();
@@ -558,7 +552,9 @@ impl Session {
             self.pump_loader(now_ms);
             return true;
         }
-        fenced || adopted || answered || self.owes_drain || self.need_whole_delta
+        #[cfg(any(exact_hrefs, feature = "app-modules", exact_app_library))]
+        let fenced = fenced || self.owes_drain;
+        fenced || adopted || answered
     }
 
     /// Drain pending outbound multi-window intents (`Open` / `Close`).

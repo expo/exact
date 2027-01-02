@@ -211,6 +211,90 @@ fn guarded_page(contract: &str) -> String {
         .replace("when false as", "when top(nav).name == \"login\" as")
 }
 
+/// The mutation finishes inside the loader pump. Its continuation opens the login screen.
+fn reset_in_pump() -> (Session, u64, u64) {
+    let mut contract = guarded_page(
+        r#"use samples, read from "local/counter"
+routes nav:
+  home "/"
+component App:
+  state live = true
+  resource banner = samples() when false as shape string else empty()
+  mutation note as shape string
+  mutation ended as shape string then leave
+  action start:
+    send ended = copyText("done")
+  action leave:
+    live = false
+    nav = reset(nav, path("login"))
+    send note = read(label="new")
+  view:
+    column:
+      button "Sign out" press=start
+      if top(nav).name == "login":
+        text `Banner: ${banner}`
+        text `Note: ${note ?? ""}`
+"#,
+    );
+    if cfg!(exact_hrefs) {
+        contract.push_str(
+            r##"        link href="https://example.com/login" color="#000000":
+          text "Help"
+"##,
+        );
+    }
+    let mut session = boot_page(&contract, RETURN, false);
+    let app = exact_core_engine::ExactApp::new(session.engine.shared_plan());
+    session.engine.attach_app(app, true, || {});
+    press(&mut session);
+    assert_eq!(session.engine.url(), "/login");
+    session.take_and_acknowledge_delta().unwrap();
+    let tickets = frames(&mut session).into_iter().map(|id| id as u64);
+    let ticket = |stream| {
+        tickets
+            .clone()
+            .find(|id| session.local_calls.sequences.contains_key(id) == stream)
+            .unwrap()
+    };
+    let (read, samples) = (ticket(false), ticket(true));
+    (session, read, samples)
+}
+
+#[test]
+fn login_after_mutation_receives_its_first_completion() {
+    let (mut session, id, _) = reset_in_pump();
+    assert!(session.complete_local_call(id, Some(Value::from("new").to_bytes()), 3));
+    session.take_and_acknowledge_delta().unwrap();
+    shown(&session, "Note: new");
+}
+
+#[test]
+fn login_after_mutation_receives_its_first_sample() {
+    let (mut session, _, id) = reset_in_pump();
+    publish(&mut session, id);
+    session.take_and_acknowledge_delta().unwrap();
+    shown(&session, "Banner: first");
+}
+
+#[cfg(exact_hrefs)]
+#[test]
+fn login_after_mutation_opens_its_link_on_the_first_press() {
+    let (mut session, _, _) = reset_in_pump();
+    let scene = session.snapshot();
+    let link = scene
+        .all_reading_order()
+        .into_iter()
+        .find(|&id| scene.row::<exact_scene::Href>(id).is_some())
+        .unwrap();
+    let generation = scene.item(link).unwrap().node.generation;
+    assert_eq!(
+        session
+            .press_or_external_href(scene.header.revision, link, generation, 3)
+            .as_deref(),
+        Some("https://example.com/login")
+    );
+}
+
 enum ReplyFirst {
     Sample,
     Completion,
@@ -294,6 +378,7 @@ fn a_wake_owes_the_drain_until_the_login_screen_is_shown() {
     assert!(session.wake_window(3));
     session.take_delta().unwrap();
     assert!(session.rollback_failed_take());
+    assert!(session.owes_drain);
     wakes_to_the_login_screen(&mut session, vec![]);
 }
 

@@ -632,13 +632,16 @@ component Home
 
 component Login
   state ready = false
+  resource first = held(1) as shape number
   resource after = count(99) when ready as shape number
+  resource opened = release() when ready as shape bool
   action check
     ready = true
   view
     column
       button "Check" press=check testId="check"
       text `after=${after}`
+      text `first=${first}`
 "#;
         let plan = contract::compile(source).unwrap().encode();
         let app = exact_android::window::AndroidApp::from_bytes(&plan).unwrap();
@@ -719,7 +722,10 @@ component Login
         assert!(primary.press(primary_mirror.revision, sign_out, sign_out_gen, 10));
         assert_eq!(app.auth_epoch(), 1);
 
-        assert!(window.session.sync_auth_fence_at(20));
+        // Resizing pumps the loader before the sibling wake. The login screen
+        // starts a call that will finish only after the next press.
+        window.session.resize(vp, SafeAreaInsets::default(), 19);
+        assert!(window.session.wake_window(20));
         if let Some(delta) = window.session.take_and_acknowledge_delta() {
             window.mirror.apply(&delta);
         }
@@ -730,6 +736,7 @@ component Login
         // The library closed and reopened fresh: `count` starts from 1 again, not 3.
         window.press("check");
         window.wait_text("after=1");
+        window.wait_text("first=1");
     }
 
     #[test]
