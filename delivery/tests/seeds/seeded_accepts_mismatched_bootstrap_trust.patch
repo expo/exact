@@ -1,10 +1,10 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -196,7 +196,6 @@
-                 let boot = store.embedded_boot();
+@@ -197,7 +197,6 @@
                  if store.can_bootstrap()? {
                      match store.stored_trust()? {
--                        Some(trust) if trust != store.bootstrap => return Ok((store, lock, boot)),
-                         Some(_) => {}
-                         None => store.write_trust(&store.bootstrap)?,
+                         Some(trust) if trust == store.bootstrap => {}
+-                        Some(trust) if !store.replaces(&trust) => return Ok((store, lock, boot)),
+                         _ => store.write_trust(&store.bootstrap)?,
                      }
+                     store.write_boot(&boot)?;

@@ -874,3 +874,51 @@ fn a_recovery_after_a_stolen_key_survives_a_stop_after_each_write() {
     }
     assert!(stops >= 5, "only {stops} writes were interrupted");
 }
+
+#[test]
+fn a_full_disk_starts_the_healthy_update() {
+    // The launch writes the boot attempt and then the crash marker.
+    for allowed in 0..2 {
+        let fixture = Fixture::new();
+        let mut store = fixture.open();
+        let id = fixture.install(&mut store, 1, &[("plan", b"healthy")]);
+        healthy(&mut store, id);
+        drop(store);
+        let trust = fixture.bootstrap();
+        let config = crate::host::HostConfig {
+            store_root: fixture.dir.path().into(),
+            embedded_dir: fixture.embedded.directory.clone(),
+            envelope: fixture.envelope.clone(),
+            embedded_schema: fixture.embedded.schema,
+            embedded_assets: Default::default(),
+            bootstrap: crate::host::BootstrapTrust {
+                domain: trust.domain,
+                channel: trust.channel,
+                root_version: trust.root_version,
+                root_text: String::from_utf8(trust.root_bytes).unwrap(),
+                targets_seq_floor: 0,
+                time_floor: 0,
+            },
+            schema_version: SCHEMA,
+        };
+        record::WRITES_LEFT.set(Some(allowed));
+        let session = crate::host::HostSession::launch(config, PriorTermination::Unknown);
+        record::WRITES_LEFT.set(None);
+        assert_eq!(session.unwrap().active_release(), ActiveRelease::Staged(id));
+    }
+}
+
+#[test]
+fn an_unfinished_first_launch_leaves_the_next_binary_its_updates() {
+    for allowed in 0..2 {
+        let mut fixture = Fixture::new();
+        record::WRITES_LEFT.set(Some(allowed));
+        let first = fixture.try_open_at(fixture.dir.path());
+        record::WRITES_LEFT.set(None);
+        assert!(first.is_err());
+        fixture.root.version = 2;
+        let mut store = fixture.open();
+        let id = fixture.install(&mut store, 1, &[]);
+        assert_eq!(store.select_launch().unwrap(), ActiveRelease::Staged(id));
+    }
+}

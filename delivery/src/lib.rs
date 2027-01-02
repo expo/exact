@@ -272,6 +272,22 @@ pub enum Error {
     OversizedMetadata { bytes: usize, limit: usize },
 }
 
+impl Error {
+    fn is_full_disk(&self) -> bool {
+        use io::ErrorKind::{QuotaExceeded, StorageFull};
+        matches!(self, Self::Io(error) if matches!(error.kind(), StorageFull | QuotaExceeded))
+    }
+
+    /// Whether a file of the store is gone or holds something other than what was written.
+    fn is_damage(&self) -> bool {
+        match self {
+            Self::Json(_) | Self::CompatibilityReceipt | Self::StaleRelease => true,
+            Self::Io(error) => error.kind() == io::ErrorKind::UnexpectedEof,
+            _ => false,
+        }
+    }
+}
+
 /// Unified author-facing opt-in bootstrap configuration carried in `delivery.json`
 /// across Web, Apple, and Android builds (LLP 1172.014; LLP 1193 D1).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

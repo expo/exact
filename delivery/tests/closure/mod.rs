@@ -163,6 +163,42 @@ fn a_damaged_fallback_does_not_block_binary_upgrade() {
 }
 
 #[test]
+fn a_damaged_file_does_not_stop_the_next_update() {
+    for name in ["stage.json", "crash", "envelope.json", "quarantine-1.json"] {
+        let mut fixture = Fixture::new();
+        let mut store = fixture.open();
+        let signed = fixture.signed(1, &fixture.manifest(&[]));
+        let first = fixture.install(&mut store, 1, &[]);
+        let attempt = boot(&mut store, first);
+        store.crash_marker(attempt).unwrap();
+        if name == "quarantine-1.json" {
+            store.mark_first_pixel(attempt, 0).unwrap();
+            store
+                .report_unhealthy(attempt, "broken", SCHEMA, 1)
+                .unwrap();
+        }
+        drop(store);
+        let path = match name {
+            "envelope.json" => release(&fixture, &signed).join(name),
+            _ => fixture.dir.path().join(name),
+        };
+        let bytes = fs::read(&path).unwrap();
+        fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        // A new binary reads the receipt again.
+        fixture.envelope.embedded_bundle_id = "next binary".into();
+        let mut store = fixture.open();
+        let launch = store.begin_launch(SCHEMA).unwrap();
+        let expected = match name {
+            "stage.json" | "crash" => ActiveRelease::Staged(first),
+            _ => ActiveRelease::Embedded,
+        };
+        assert_eq!(launch.active, expected, "{name}");
+        let next = fixture.install(&mut store, 2, &[("plan", b"next")]);
+        assert_eq!(store.select_launch().unwrap(), ActiveRelease::Staged(next));
+    }
+}
+
+#[test]
 fn restaging_the_active_head_repairs_blobs_without_a_new_boot() {
     let fixture = Fixture::new();
     let mut store = fixture.open();
@@ -347,13 +383,9 @@ fn stored_receipt_reads_refuse_oversized_files() {
     drop(store);
 
     oversized(&release.join("envelope.json"));
-    let before = fixture.record();
     fixture.envelope.embedded_bundle_id = "next binary".into();
-    assert!(matches!(
-        fixture.open().begin_launch(SCHEMA),
-        Err(Error::CompatibilityReceipt)
-    ));
-    assert_eq!(fixture.record(), before);
+    let launch = fixture.open().begin_launch(SCHEMA).unwrap();
+    assert_eq!(launch.active, ActiveRelease::Embedded);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -589,10 +589,7 @@
+@@ -604,10 +604,7 @@
          {
              return Err(Error::StaleRelease);
          }

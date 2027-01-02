@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -470,7 +470,7 @@
+@@ -481,7 +481,7 @@
              self.check_migration(&before, id, schema, schema_version)?
          };
          let (_lock, boot, _) = self.lock_boot(Some(schema_version))?;

@@ -1467,15 +1467,11 @@ fn compact_receipt_remains_bound_to_the_activated_manifest() {
     store.activate_at(id, SCHEMA, || Some(NOW)).unwrap();
     drop(store);
 
-    let installed = fixture.record();
     fixture.envelope.embedded_bundle_id = "next binary".into();
     std::fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
-    assert!(
-        matches!(
-            fixture.open().begin_launch(SCHEMA),
-            Err(Error::CompatibilityReceipt)
-        ),
-        "binary upgrade must refuse a replaced compatibility receipt"
+    assert_eq!(
+        fixture.open().begin_launch(SCHEMA).unwrap().active,
+        ActiveRelease::Embedded,
+        "binary upgrade must leave a release whose compatibility receipt was replaced"
     );
-    assert_eq!(fixture.record(), installed);
 }

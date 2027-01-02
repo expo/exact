@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -385,7 +385,6 @@
+@@ -396,7 +396,6 @@
              let earlier = |(back, root): (usize, &&[u8])| {
                  exact_trust::parse_root(root).is_ok_and(|(_, root)| {
                      Some(root.version) == trust.root_version.checked_sub(back as u64 + 1)

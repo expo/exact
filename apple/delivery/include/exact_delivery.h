@@ -22,6 +22,8 @@ bool exact_delivery_mark_clean_exit(void *);
 void *exact_delivery_crash_marker_retain(void *);
 bool exact_delivery_crash_marker_mark(const void *, uint64_t);
 void exact_delivery_crash_marker_release(void *);
+// Call on the main thread. The marker may be released afterwards.
+void exact_delivery_catch_crashes(const void *);
 bool exact_delivery_suspend(void *);
 bool exact_delivery_resume(void *);
 bool exact_delivery_abandon(void *);

@@ -114,8 +114,18 @@ pub struct SignedUpdateBundle {
 /// lock and a writer holds that lock for its nine-byte write, so a descriptor is never closed
 /// while it is written; the last clone, not the session, closes it. A fault handler keeps its
 /// own clone until the handler is removed.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct CrashMarkerSlot(Arc<Mutex<Option<CrashMarker>>>);
+
+impl Default for CrashMarkerSlot {
+    fn default() -> Self {
+        let slot = Self(Arc::default());
+        // On Apple systems the first lock of a mutex allocates. In `mark` that would end a crash
+        // that holds the heap's lock before its handler is done.
+        slot.set(None);
+        slot
+    }
+}
 
 impl CrashMarkerSlot {
     /// Writes the armed marker without blocking or allocating. Returns `false` when no marker
@@ -225,7 +235,11 @@ impl HostSession {
         let generation = pinned.unwrap_or_else(|| store.open_generation(launch.active))?;
         let marker = CrashMarkerSlot::default();
         if let Some(id) = launch.boot_id {
-            marker.set(Some(store.crash_marker(id)?));
+            match store.crash_marker(id) {
+                // The attempt is on record. To fail now would count it as a crash.
+                Err(error) if error.is_full_disk() => {}
+                opened => marker.set(Some(opened?)),
+            }
         }
         Ok(Self {
             store,
