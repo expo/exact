@@ -104,6 +104,35 @@ fn a_window_that_closes_first_saves_nothing_more() {
 
 /// The next login can be there before a frame has shown that nobody is signed in, and the page of
 /// its engine can have the revision that the last one had.
+#[cfg(unix)]
+#[test]
+fn a_window_closes_while_it_still_writes_its_record() {
+    let root = tempfile::tempdir().unwrap();
+    let returns = open(root.path()).unwrap();
+    let mut record = returns.record(0, false, false);
+    record.save(1, Some("first".into()));
+    // Nobody reads the pipe yet, so the write waits.
+    let slow = root.path().join("app/windows/0.new");
+    let made = std::process::Command::new("mkfifo").arg(&slow).status();
+    assert!(made.unwrap().success());
+    let saving = std::thread::spawn(move || record.save(2, Some("second".into())));
+    let (send, closed) = std::sync::mpsc::channel();
+    let closing = std::thread::spawn(move || {
+        returns.forget(0);
+        let _ = send.send(());
+    });
+    let limit = std::time::Duration::from_secs(5);
+    let closed = closed.recv_timeout(limit);
+    let pipe = File::options().read(true).write(true).open(&slow);
+    closing.join().unwrap();
+    saving.join().unwrap();
+    assert!(
+        pipe.is_ok() && closed.is_ok(),
+        "the close waited for the write"
+    );
+    assert!(files(root.path()).is_empty());
+}
+
 #[test]
 fn the_end_of_a_login_forgets_every_window() {
     let root = tempfile::tempdir().unwrap();

@@ -178,11 +178,10 @@ fn remove(path: &Path) {
     }
 }
 
-fn replace(path: &Path, rooted: bool, record: &[u8]) -> io::Result<()> {
-    let next = path.with_extension("new");
+/// Write `record` beside the file that it is to replace.
+fn write(next: &Path, rooted: bool, record: &[u8]) -> io::Result<()> {
     let kind: &[u8] = if rooted { b"1" } else { b"0" };
-    fs::write(&next, [kind, record].concat())?;
-    fs::rename(next, path)
+    fs::write(next, [kind, record].concat())
 }
 
 impl Record {
@@ -217,16 +216,20 @@ impl Record {
     /// window, or when the states take more than they may.
     pub fn save(&mut self, revision: u64, record: Option<Vec<u8>>) {
         self.follow_login();
-        let closed = self.returns.closed.lock().unwrap();
-        if closed.contains(&self.place) {
-            return;
-        }
         if self.saved.as_ref().is_none_or(|(_, old)| *old != record) {
-            let kept = record.as_ref().is_some_and(|bytes| {
-                replace(&self.path, self.rooted, bytes)
-                    .inspect_err(|e| eprintln!("Could not save a window: {e}"))
-                    .is_ok()
+            let next = self.path.with_extension("new");
+            let failed = |e| eprintln!("Could not save a window: {e}");
+            let wrote = record.as_ref().is_some_and(|bytes| {
+                let wrote = write(&next, self.rooted, bytes);
+                wrote.map_err(failed).is_ok()
             });
+            // A window that closes waits for this lock on the thread of all windows, so the bytes
+            // are written before.
+            let closed = self.returns.closed.lock().unwrap();
+            if closed.contains(&self.place) {
+                return remove(&next);
+            }
+            let kept = wrote && fs::rename(&next, &self.path).map_err(failed).is_ok();
             // An older record could bring back what a sign-out has ended.
             if !kept {
                 remove(&self.path);
