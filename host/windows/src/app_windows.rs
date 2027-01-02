@@ -1,9 +1,12 @@
 //! The windows of one app (LLP 1271.005 D17). Each has threads, an engine and a page of its own.
 //! They share the app's sign-out and its saved settings, and the app ends with the last one.
 use crate::{Host, Sources};
-use display::host::{
-    siblings::{owns, WindowIntent},
-    ExactApp,
+use display::{
+    host::{
+        siblings::{owns, WindowIntent},
+        ExactApp,
+    },
+    returns::{Record, Returns},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -26,6 +29,8 @@ struct Entry {
     place: usize,
     /// The sign-out that the request for this window came after.
     epoch: u64,
+    /// What the last launch left for it, which goes before the address.
+    returns: bool,
     url: String,
     /// An address that this window was asked to show and has not taken yet. It can be the one that
     /// it shows already, because a window that closes first leaves it to a new one.
@@ -42,10 +47,13 @@ struct State {
     live: BTreeMap<u64, Entry>,
     /// The windows that have no thread yet.
     next: VecDeque<u64>,
+    /// The app ends with these windows, and they come back with it.
+    ends: bool,
 }
 
 struct Shared {
     app: Arc<ExactApp>,
+    returns: Option<Arc<Returns>>,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -59,25 +67,34 @@ pub fn uses(plan: &exact_plan::Plan) -> bool {
     exact_core_link::plan_opens_windows(plan, &["https://", "http://"])
 }
 
-/// Open the app at `url` and return when its last window has closed, with the result of the first
-/// one. `window` runs one window on a thread of its own, and drops the seat when its page has
-/// ended. `failed` hears why a later window ended early, while the others go on.
+/// Open the app at `url`, with every window that `returns` names, and return when the last window
+/// has closed, with the result of the first one. `window` runs one window on a thread of its own,
+/// and drops the seat when its page has ended. `failed` hears why a later window ended early,
+/// while the others go on.
 pub fn run(
     app: &Arc<ExactApp>,
     url: &str,
+    returns: Option<Arc<Returns>>,
     window: impl Fn(Seat) -> Result<(), String> + Sync,
     failed: impl Fn(String) + Sync,
 ) -> Result<(), String> {
     let windows = AppWindows(Arc::new(Shared {
         app: app.clone(),
+        returns,
         state: Mutex::default(),
         changed: Condvar::new(),
     }));
-    windows.add(
-        &mut windows.0.state.lock().unwrap(),
-        app.auth_epoch(),
-        url.into(),
-    );
+    let places = windows.0.returns.iter().flat_map(|r| r.places()).map(Some);
+    let places: Vec<_> = places.collect();
+    let places = if places.is_empty() {
+        vec![None]
+    } else {
+        places
+    };
+    for place in places {
+        let mut state = windows.0.state.lock().unwrap();
+        windows.add(&mut state, app.auth_epoch(), url.into(), place);
+    }
     let first = Mutex::new(Ok(()));
     thread::scope(|scope| {
         while let Some(seat) = windows.start() {
@@ -100,11 +117,13 @@ impl AppWindows {
         epoch == self.0.app.auth_epoch()
     }
 
-    fn add(&self, state: &mut State, epoch: u64, url: String) {
+    /// `place` is the one of a window that comes back.
+    fn add(&self, state: &mut State, epoch: u64, url: String, place: Option<usize>) {
         let taken: BTreeSet<_> = state.live.values().map(|entry| entry.place).collect();
         state.last += 1;
         let entry = Entry {
-            place: (0..).find(|place| !taken.contains(place)).unwrap(),
+            place: place.unwrap_or_else(|| (0..).find(|n| !taken.contains(n)).unwrap()),
+            returns: place.is_some(),
             epoch,
             url,
             asked: None,
@@ -113,6 +132,7 @@ impl AppWindows {
             reach: None,
         };
         state.live.insert(state.last, entry);
+        state.ends = false;
         state.next.push_back(state.last);
         self.0.changed.notify_all();
     }
@@ -133,6 +153,7 @@ impl AppWindows {
                     windows: self.clone(),
                     id,
                     place: entry.place,
+                    returns: entry.returns,
                     url: entry.url.clone(),
                 });
             }
@@ -163,12 +184,18 @@ impl AppWindows {
                 return;
             }
         }
-        self.add(state, epoch, url);
+        self.add(state, epoch, url, None);
+    }
+
+    /// The app ends with its open windows, and the next launch brings them back.
+    pub fn end(&self) {
+        self.0.state.lock().unwrap().ends = true;
     }
 
     /// Close every window of the app. A page can still decline for its own.
     pub fn close(&self) {
         let mut state = self.0.state.lock().unwrap();
+        state.ends = true;
         for id in std::mem::take(&mut state.next) {
             state.live.remove(&id);
         }
@@ -187,6 +214,7 @@ pub struct Seat {
     windows: AppWindows,
     id: u64,
     place: usize,
+    returns: bool,
     url: String,
 }
 
@@ -203,6 +231,19 @@ impl Seat {
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// What the window saves for the next launch, in an app with a `restore` state.
+    pub fn record(&self) -> Option<Record> {
+        let returns = self.windows.0.returns.as_ref()?;
+        Some(returns.record(self.place, self.returns, !self.first()))
+    }
+
+    /// Whether the window opens without the pages that its address would have below it. A window
+    /// that comes back is what it was.
+    pub fn rooted(&self) -> bool {
+        self.record()
+            .map_or(!self.first(), |record| record.rooted())
     }
 
     pub fn windows(&self) -> &AppWindows {
@@ -271,7 +312,12 @@ impl Drop for Seat {
         let mut state = windows.0.state.lock().unwrap();
         // An address that the closing window did not take still opens.
         if let Some((epoch, url)) = state.live.remove(&self.id).and_then(|entry| entry.asked) {
-            windows.add(&mut state, epoch, url);
+            windows.add(&mut state, epoch, url, None);
+        }
+        // Closing the last window ends the app, and then that window comes back.
+        let goes_on = !state.ends && !state.live.is_empty();
+        if let Some(returns) = windows.0.returns.as_ref().filter(|_| goes_on) {
+            returns.forget(self.place);
         }
         windows.0.changed.notify_all();
     }

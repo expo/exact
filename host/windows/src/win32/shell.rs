@@ -45,6 +45,9 @@ pub struct Shell {
     pub kind: WindowKind,
     /// Where the last place of a framed window is kept.
     pub place: Option<std::path::PathBuf>,
+    /// What the window comes back with, in an app with a `restore` state.
+    #[cfg(feature = "app-windows")]
+    pub record: Option<display::returns::Record>,
     /// Hide the window where another app's would close.
     #[cfg(feature = "resident")]
     pub keep: bool,

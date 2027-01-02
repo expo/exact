@@ -207,6 +207,7 @@ fn run_with<const MOTION: bool>(
     let transport = package_api::Transport::for_issuer(&record.auth.issuer)?;
     let pictures = super::pictures::fetches(&app, &plan);
     let namespace = record.namespace(&app.id, system, &path)?;
+    options = options.returning(&plan, || Ok(data_root()?.join("accounts").join(&namespace)));
     let Some(api::Payload::Account(record)) = app.payload.take() else {
         unreachable!()
     };

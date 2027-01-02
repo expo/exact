@@ -1,9 +1,10 @@
 //! Route committed window intents on the GTK thread, independently of paint receipts.
 use super::*;
+use crate::returns::Returns;
 use exact_engine_api::WindowIntent;
 use exact_plan::Plan;
 use futures_util::stream::FuturesUnordered;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -134,6 +135,8 @@ pub(super) struct Port {
     reported: u64,
     id: u64,
     url: String,
+    /// Whether the window opens without the pages that its address would have below it.
+    rooted: bool,
     /// The app has a `beforeunload` handler.
     asks: bool,
     /// The app closes this window, which then takes no address.
@@ -161,13 +164,14 @@ pub(super) fn start<'a>(
     let wake = port
         .and_then(|p| p.ticket.0.as_ref())
         .map(|w| (w.group.app.clone(), input.clone()));
+    let rooted = port.is_some_and(|p| p.rooted);
     (id, url, move |engine| {
         if let Some((app, input)) = wake {
             engine.attach_app(app, false, move || {
                 let _ = input.send(Action::Wake);
             });
         }
-        engine.set_rooted(id != 1);
+        engine.set_rooted(rooted);
         if let Some(focused) = focused {
             engine.set_window_focus(focused);
         }
@@ -190,6 +194,7 @@ impl Port {
             files: Arc::default(),
             reported: ticket.epoch(),
             ticket,
+            rooted: id != 1,
             id,
             url,
             asks: false,
@@ -261,6 +266,8 @@ pub(super) struct Member {
 }
 
 struct Entry {
+    /// The lowest number that no other open window had.
+    place: usize,
     /// A status item can bring the window back, so a close request hides it.
     kept: Rc<Cell<bool>>,
     ticket: Ticket,
@@ -276,12 +283,13 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(name: &str, port: Port) -> (Self, Member) {
+    fn new(name: &str, place: usize, port: Port) -> (Self, Member) {
         let window = new_window(name);
         let (input, events) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
         let kept = Rc::new(Cell::new(false));
         let entry = Self {
+            place,
             kept: kept.clone(),
             ticket: port.ticket.clone(),
             closing: closing.clone(),
@@ -367,7 +375,7 @@ fn request(
     launch.push((issued_epoch, url));
 }
 
-/// Forget a window that has closed. Returns the address that its page did not take.
+/// Take a window that has closed off the list. Returns the address that its page did not take.
 fn retire(id: u64, live: &mut BTreeMap<u64, Entry>) -> Option<Address> {
     live.remove(&id)?.asked.lock().unwrap().take()
 }
@@ -485,6 +493,7 @@ where
         spec.launches = entry.launches();
         spec.hidden = entry.at_login();
     }
+    let entry_asks = entry.explicit();
     let routes = if api::opens_windows(plan) {
         Some((exact_core_plan::ROUTES.launch)(plan, entry.url())?.0)
     } else {
@@ -513,7 +522,17 @@ where
         let mut live = BTreeMap::new();
         let mut next = 0;
         let mut launch = vec![(0, entry.url().to_owned())];
+        // The launch brings back every window that was open when the app ended. An address that it
+        // asks for goes before what the first one had.
+        let returns = (!dev).then(|| Returns::open(plan, || data_dir(app)));
+        let returns = returns.flatten();
+        let mut places: VecDeque<_> = returns.iter().flat_map(|r| r.places()).collect();
+        for _ in places.iter().skip(1) {
+            launch.push((0, LaunchUrl::default().url().to_owned()));
+        }
         let mut stopping = false;
+        // The person quits the app, which closes its windows and does not end them.
+        let mut quits = false;
         let mut status = Ok(());
         loop {
             for (epoch, url) in launch.drain(..) {
@@ -522,14 +541,25 @@ where
                 }
                 next += 1;
                 let id = next;
+                quits = false;
+                let returning = places.pop_front();
+                let place = returning.unwrap_or_else(|| {
+                    let taken = |n: &usize| live.values().any(|e: &Entry| e.place == *n);
+                    (0..).find(|n| !taken(n)).unwrap()
+                });
+                let returning = returning.is_some() && (id != 1 || !entry_asks);
+                let record = returns.as_ref();
+                let record = record.map(|r| r.record(place, returning, id != 1));
                 let ticket = group.as_ref();
                 let ticket = ticket.map(|g| g.ticket(id, epoch, updates.clone()));
                 let ticket = ticket.unwrap_or_default();
                 let (entry, member) = Entry::new(
                     &app.name,
+                    place,
                     Port {
                         files: files.clone(),
                         asks: api::before_unload(plan),
+                        rooted: record.as_ref().map_or(id != 1, |r| r.rooted()),
                         ..Port::new(app, (id, url), ticket, updates.clone())
                     },
                 );
@@ -555,6 +585,7 @@ where
                 if id == 1 {
                     options.tray = tray.take();
                 }
+                options.record = record;
                 options.motion::<MOTION>(plan);
                 let start = begin(&mut options, id, entry.input.clone(), entry.closing.clone());
                 live.insert(id, entry);
@@ -585,8 +616,14 @@ where
             };
             match event {
                 Some(Event::Retire(id)) => {
+                    let place = live[&id].place;
                     let asked = retire(id, &mut live);
                     launch.extend(asked.filter(|_| !stopping));
+                    // Closing the last window ends the app, and then that window comes back.
+                    let goes_on = !(live.is_empty() && launch.is_empty());
+                    if let Some(returns) = returns.as_ref().filter(|_| goes_on && !quits) {
+                        returns.forget(place);
+                    }
                 }
                 Some(Event::Reset(issuer, epoch)) if current(epoch) => {
                     for (&id, entry) in &live {
@@ -624,13 +661,14 @@ where
                 }
                 #[cfg(feature = "tray")]
                 Some(Event::Quit) => {
+                    quits = true;
                     for entry in live.values() {
                         entry.asked.lock().unwrap().take();
                         entry.quit();
                     }
                 }
                 Some(Event::Stop) => {
-                    stopping = true;
+                    (stopping, quits) = (true, true);
                     for entry in live.values() {
                         entry.close();
                     }

@@ -464,6 +464,8 @@ When you open a named window again, such as `target="compose"` or Settings, it r
 
 With [`host.macos.workspace`](platforms/macos.md#lay-out-a-window-with-panes-and-a-table), the main window and each named window also remember their own divider positions and table columns. For example, `link href="/library" target="reading"` opens a window whose pane widths are saved separately from the main window's. Shrinking the window leaves its preferred widths intact. An unnamed window starts with the main window’s pane widths and table visibility. It uses the default table columns and saves no changes.
 
+On Linux and Windows, a built app with `restore` state [opens every window that was open when it ended](data.md#keep-a-value-with-its-window), each with its own route and values. Without `restore` state it opens one window.
+
 A [route split](navigation.md#show-a-list-beside-its-detail) keeps its width only while the window is open.
 
 An iPad restores the screen each scene was showing. An app with an [account collection](#share-an-account-between-windows) does this only with `restore` state and only if the same account is still signed in.

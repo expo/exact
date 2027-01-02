@@ -129,8 +129,12 @@ impl Shared {
         attach(engine.engine_mut());
         let session = self.seat(id, engine)?;
         let entry = LaunchUrl::at(startup.asked.as_deref().unwrap_or(url));
-        let (size, seen) = (startup.size, startup.seen);
+        let (size, seen, asked) = (startup.size, startup.seen, startup.asked.is_some());
         (channels.entry, channels.seen) = (entry, seen);
+        // An address that another window asked for goes before what this one had.
+        if let Some(record) = channels.record.as_mut().filter(|_| asked) {
+            record.take();
+        }
         #[cfg(any(feature = "script", feature = "providers", feature = "app-code"))]
         let calls = calls
             .map(|open| open(session.engine.0.engine().plan(), channels.input.clone()))

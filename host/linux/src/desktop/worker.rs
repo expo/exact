@@ -167,6 +167,8 @@ use live::{limit_fills, next_ground, LiveRegions, ShownGround, MAX_MOVING};
 #[path = "../../tests/desktop/projection.rs"]
 pub(super) mod tests;
 
+mod returning;
+pub(super) use returning::Keeps;
 mod start;
 #[cfg(feature = "facts")]
 pub(super) use start::work_session;
@@ -200,6 +202,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(feature = "event-streams")]
             streams: _,
         settings,
+        mut record,
         entry: _,
         mut seen,
         input,
@@ -218,7 +221,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
 ) -> Result<(), String> {
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(port.as_ref());
-    let drain_on_close = drain_on_close || settings.as_ref().is_some_and(|s| s.has_settings());
+    let saves = settings.as_ref().is_some_and(|s| s.has_settings()) || record.is_some();
+    let drain_on_close = drain_on_close || saves;
     let read_only = settings.is_some_and(|s| !s.writable());
     let mut live = LiveRegions::default();
     #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
@@ -461,6 +465,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
+            }
+            if let Some(record) = &mut record {
+                returning::follow(host, record)?;
             }
             if MOTION && pending.is_none() && queued.is_empty() {
                 host.advance_height(clock())?;
@@ -1497,6 +1504,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         }
         break result;
     };
+    if let Some(record) = &mut record {
+        returning::end(&host, record);
+    }
     let finish = host.finish(
         &events,
         #[cfg(feature = "commands")]
