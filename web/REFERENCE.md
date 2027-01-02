@@ -189,6 +189,7 @@ The app and output paths must be UTF-8. The build refuses another path by name
 | `--out <dir>` | Required | Output directory. Must be new or written by an earlier build of the same app. |
 | `--dev` | Off (release by default) | Builds a development site and writes `provenance.json`. |
 | `--json` | Off | Prints the JSON operation envelope and measures each file's exact Brotli size in `result.files`. |
+| `--jobs <n>` | Automatic, up to 8 | Limits how many threads work at once. See [how many workers a build uses](../docs/site/pages/pitfalls.md). |
 | `--closure` | Off | With `--json`, adds `result.closure`, which says where the build settled each handler, binding, property, style, resource and slot: `build`, `markup` or `script`. |
 | `--map` | Requires `--json` | Includes private TypeScript source maps in `result.app_source_maps` without changing published files. |
 | `--previous <dir>` | None | Compares against an earlier build from the same app and toolchain revision, records changed inputs, and refuses to drop a URL that `pages=` listed before unless a literal route or a `redirect` covers it (`web.url-continuity`). |
@@ -410,6 +411,43 @@ The compressed size is that of Brotli at quality 5, as a server sends it that
 compresses each reply. With `--json`, the numbers are bytes in
 `result.largest_page`. Files that the page loads are not in them.
 
+### Edits that keep the open page
+
+`exact dev web` starts the saved build in the open document. The page keeps
+its address, state, focus, selection, scroll positions, typed text and open
+dialogs. This holds for
+
+- an edit of a function in `app.ts` or in a file that it imports. The page
+  loads the new module and asks every resource again. The last answers stay on
+  screen until the new ones arrive, and a late answer of the old module is
+  dropped. A resource with `pages` shows its loaded pages until the first one
+  has answered again, and then that one.
+- an edit of the view: text, style, an attribute, an element added or removed,
+  also in a route that the page shows.
+
+A state keeps its value if its name, its component and its type stay the same.
+The state of a row also needs the same key and a loop over the same list. A
+state that you renamed or gave another type starts over. So does one whose
+value you have not changed in the page, which lets an edited initial value
+show. A mutation that is waiting for its reply finishes first, for up to five
+seconds.
+
+Tasks, CSS animations, media and frames start again, and so does what a module
+drew itself. Nothing is stored for this: a reload by hand starts the app as it
+does without an edit.
+
+The page reloads, and the terminal says why, after
+
+- a change to a grant that a module of the page uses, a source module that
+  the page did not have, a `fetch` origin in `app.json` or the use of
+  WebAssembly
+- a change to the Content Security Policy, and after any edit of a page that
+  has one in development, such as a page with stateless packages
+- a change to a script in the document's head, or a page that starts from a
+  module script
+- a failed build and its repair, and `r` in the terminal
+- any edit of a page with a canvas world, or of a page of a release build.
+
 ### Preview the release build
 
 `exact dev web --release` serves the pages of a release build and reloads them
@@ -450,7 +488,8 @@ a plural rule runs the full build. So does an edit that affects shared
 strings, generated code, styles or assets, or a table that a module imports.
 A wording change to an unused message leaves the open page alone.
 Pages that keep separate copies of list rows, text nodes or hidden views
-reload on save. So do pages that deliver field edits on leaving a route.
+take the new build as [after any other edit](#edits-that-keep-the-open-page).
+So do pages that deliver field edits on leaving a route.
 Routes that select a language with `lang=` rebuild their documents. Use
 `exact check web` to check the whole app.
 

@@ -903,7 +903,12 @@ An iOS background handler can await an `async` operation from a `local/*` packag
 
 In `app.json`, set `"watch": {"source": "watch.contract", "component": "Workout"}`. Put
 `watch.contract` beside `app.contract` and declare `Workout` first. The watch app runs this
-Contract even with the iPhone out of reach. `app.ts` and network requests stay on the phone.
+Contract even with the iPhone out of reach. `app.ts` stays on the phone.
+
+The watch can answer calls and send HTTP requests itself. Write that code in
+[compiled app code](../../docs/site/pages/rust.md#widgets-and-apple-watch) such as `app.rs`, or
+in the `watchos.ts` file described below. To send requests from compiled code, add a `net.fetch`
+grant to `grants` in `app.json`. `watchos.ts` exports its own grants.
 
 By default, users can install the watch app on its own. If it needs the iPhone app to work,
 add `"independent": false` inside `watch`. This sets
@@ -1238,7 +1243,7 @@ The table lists declared capabilities, including ones a host refuses.
 | `background.sync` | `@exact/background` | `queryAvailability`, `registerSync`, `requestSync` and `unregisterSync` |
 | `background.transfer` | `@exact/background` | `enqueueTransfer` and the `transferProgress` stream (`enqueueTransfer` also needs a URL-origin grant) |
 | `clipboard.read` | `@exact/clipboard` | `readText`, [`readImage`](../../modules/PACKAGES.md#paste-a-picture) and [`hasProbableWebURL`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) |
-| `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeItems`, `writeUrl`, `writeImage`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (standalone iOS and macOS apps without collections, and on iOS without Canvas drawers or `worlds`) |
+| `clipboard.write` | `@exact/clipboard` | `writeText`, `writeHtml`, `writeItems`, `writeUrl`, `writeImage`, `writePng`, the built-in `copyText`, and the built-in [`copyImage`](../../modules/BUILTINS.md#copy-a-picture) (macOS apps without an account collection, and standalone iOS apps without collections, Canvas drawers or `worlds`) |
 | `device.age-range` | `@exact/age-range` | `requestPlayAgeSignals` on Android. `isEligibleForAgeFeatures`, `requiredRegulatoryFeatures` and `requestAgeRange` on iOS. The app ID needs [Declared Age Range](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.declared-age-range). |
 | `device.bluetooth` | `@exact/bluetooth` | `requestBluetooth`, `write`, and the `state`, `scan` and `notifications` streams on iOS and Android |
 | `device.calls-push` | `@exact/calls` | The `callEvents` stream on iOS, beside `device.calls` on the [call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios). The app ID needs Push Notifications. |
@@ -1288,7 +1293,11 @@ In a release APK with `dataActor`, every `net.websocket` grant in `app.ts`, used
 
 Apple releases require `wss://`. For Apple builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs `dataActor`. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
-On Linux, `dataActor` works beside a [collection that stays on the device](../../docs/site/pages/typescript.md#keep-a-client-on-linux). Test it with `exact test --target linux`. On macOS, each window of a device-local collection can keep a session actor. On iOS, a collection needs an [account app](../../docs/site/pages/sign-in.md#keep-records-per-account). An account actor runs in macOS and iOS builds. Test with `exact test --target ios` or `exact test --target macos`. The actor can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. Each window has its own actor and can read a reply in parts with `exact:fetch`. Sign-out retires every actor. The account actor cannot use `exactBodyFrom`, `exactBodyTo` or `local/storage`.
+On Linux, `dataActor` works beside a [collection that stays on the device](../../docs/site/pages/typescript.md#keep-a-client-on-linux). On macOS, each window of a device-local collection can keep a session actor. On iOS, a collection needs an [account app](../../docs/site/pages/sign-in.md#keep-records-per-account). An account actor runs in macOS and iOS builds.
+
+Run `exact test` without a target to test `dataActor` beside a device collection or an account collection. To check one host's limits, add `--target android`, `--target linux` or `--target macos` for a device collection, or `--target ios` or `--target macos` for an account collection.
+
+The actor of an iOS or macOS account app can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. Each window has its own actor and can read a reply in parts with `exact:fetch`. Sign-out retires every actor. The account actor cannot use `exactBodyFrom`, `exactBodyTo` or `local/storage`.
 
 By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. A build reads the grant lines without running the file, so write them as [strings it can join](../../docs/site/pages/typescript.md#what-a-function-can-use).
 

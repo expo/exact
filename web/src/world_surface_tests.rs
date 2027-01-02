@@ -79,6 +79,7 @@ fn build_design(
         previous: None,
         app_source_maps: false,
         surfaces: Some(compile),
+        jobs: None,
     };
     let built = publish(&options, &recording);
     if let Some(finding) = built.findings.into_iter().next() {

@@ -106,6 +106,7 @@ fn scan_summary_from(p: PreparedRef<'_>, start: usize, break_hint: usize) -> Sca
         next: p.first_break(start, break_hint),
         leading: p.leading(start),
         measuring: None,
+        until: usize::MAX,
         seen: [false; 2],
     };
     let mut last = None;

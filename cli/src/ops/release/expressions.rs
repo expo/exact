@@ -1,7 +1,7 @@
 //! Delivery preflight for one archived iOS executable (LLP 1172.014 E2, E7).
 use super::*;
 use exact_apple_tool::build::delivery::{BuildRecord, EXPRESSION_RECORD};
-use exact_delivery::prepare::{open_input, PlanCheck};
+use exact_delivery::prepare::{open_input, PlanCheck, PlanRefusal};
 use exact_delivery::{encode_hex, BOOTSTRAP_LIMIT};
 use exact_trust::sha256_bytes;
 use sha2::{Digest, Sha256};
@@ -78,6 +78,15 @@ impl Build {
             coverage: Cell::default(),
             notes: RefCell::default(),
         })
+    }
+
+    pub fn check_bootstrap(&self, digest: &str) -> Result<(), String> {
+        if self.record.bootstrap_sha256.as_deref() != Some(digest) {
+            return Err(
+                "iOS expressions and styles not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
+            );
+        }
+        Ok(())
     }
 
     pub fn check_source(&self, cwd: &Path) -> Result<Outcome, String> {
@@ -267,6 +276,20 @@ fn route_prefix(route: Option<&str>) -> String {
     route.map_or_else(String::new, |name| format!("route {name}: "))
 }
 
+#[cfg(unix)]
+impl exact_delivery::prepare::channel::ChannelBuild for Build {
+    fn confirm_links(&self) -> Result<(), String> {
+        let notes = self.notes.borrow();
+        if !notes.unknown_compiled.is_empty()
+            || !notes.unknown_http.is_empty()
+            || !notes.unrecorded.is_empty()
+        {
+            return Err("This iOS record cannot confirm all the links. Supply a current build record before a channel push.".into());
+        }
+        Ok(())
+    }
+}
+
 impl PlanCheck for Build {
     fn record_sha256(&self) -> [u8; 32] {
         self.digest
@@ -279,17 +302,28 @@ impl PlanCheck for Build {
         prior: &[u8],
         plan: (&str, &[u8]),
         script: Option<&[u8]>,
-    ) -> Result<(), String> {
+    ) -> Result<(), PlanRefusal> {
         let compared = self.verify_plan(route, bootstrap_sha256, prior, plan);
         let links = self.check_script_links(route, script);
-        let candidate = compared?;
-        links?;
+        let candidate = match (compared, links) {
+            // A fault of the update counts for every build. A gap holds only this one.
+            (Err(gap), Err(fault)) if gap.needs_binary && !fault.needs_binary => return Err(fault),
+            (compared, links) => {
+                let candidate = compared?;
+                links?;
+                candidate
+            }
+        };
         self.record.check_sources(&candidate, script)
     }
 }
 
 impl Build {
-    fn check_script_links(&self, route: Option<&str>, script: Option<&[u8]>) -> Result<(), String> {
+    fn check_script_links(
+        &self,
+        route: Option<&str>,
+        script: Option<&[u8]>,
+    ) -> Result<(), PlanRefusal> {
         if matches!(self.coverage.get(), Coverage::Unchecked) {
             return Ok(());
         }
@@ -304,8 +338,14 @@ impl Build {
         }
         if exact_apple_tool::build::app_http(script) {
             match self.record.app_http {
-                Some(false) => return Err("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts.".into()),
-                None => self.notes.borrow_mut().unknown_http.push(route.map(String::from)),
+                Some(false) => {
+                    return Err(PlanRefusal::binary("app.ibc needs exact:http (net.fetch). Ship an iOS build with the HTTP transport or remove the request from app.ts."));
+                }
+                None => self
+                    .notes
+                    .borrow_mut()
+                    .unknown_http
+                    .push(route.map(String::from)),
                 Some(true) => (),
             }
         }
@@ -318,15 +358,11 @@ impl Build {
         bootstrap_sha256: &str,
         prior: &[u8],
         (name, bytes): (&str, &[u8]),
-    ) -> Result<exact_plan::Plan, String> {
+    ) -> Result<exact_plan::Plan, PlanRefusal> {
         self.coverage.set(Coverage::Unchecked);
-        if self.record.bootstrap_sha256.as_deref() != Some(bootstrap_sha256) {
-            return Err(
-                "iOS expressions and styles not checked. Bootstrap digest mismatch. Use delivery.json from the selected build.".into(),
-            );
-        }
+        self.check_bootstrap(bootstrap_sha256)?;
         if name != self.record.plan_name() {
-            return Err(format!("The selected build does not open {name}. Check the update against the build that opens this plan."));
+            return Err(format!("The selected build does not open {name}. Check the update against the build that opens this plan.").into());
         }
         let plan = self.record.decode_update(bytes)?;
         if self.record.compiled_sources.is_none() && exact_core_plan::has_app_sources(&plan) {
@@ -408,11 +444,11 @@ impl Build {
             ));
         }
         if !gaps.is_empty() {
-            return Err(format!(
+            return Err(PlanRefusal::binary(format!(
                 "{}. Ship a new binary or revert the edit for executable {}.",
                 gaps.join(". "),
                 self.record.executable_sha256
-            ));
+            )));
         }
         Ok(plan)
     }
@@ -477,7 +513,8 @@ fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() 
                     .map(str::to_owned)
                     .unwrap_or_else(|| id.name().replace('_', "-"));
                 assert!(
-                    why.contains(&format!("View element 0, {property} at offset ")),
+                    why.reason
+                        .contains(&format!("View element 0, {property} at offset ")),
                     "{id:?}: {why}"
                 );
                 refused += 1;

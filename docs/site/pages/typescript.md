@@ -620,7 +620,7 @@ component App:
       button "Sign out" press=leave
 ```
 
-A new price can arrive while a row is saved, and the saved rows stay after a reset. Test such an app with `exact test --target linux`.
+A new price can arrive while a row is saved, and the saved rows stay after a reset. Run `exact test` to test such an app, or `exact test --target linux` to check Linux limits.
 
 A request can have a time limit beside the collection. Here `dataActor.sources` names `quote`, and the app saves each price that arrives within five seconds:
 
