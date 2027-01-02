@@ -1,0 +1,9 @@
+check = "cargo test --release -p exact-cli --test table -- --ignored --exact mobile::channels::ten_thousand_apps_share_a_channel --nocapture"
+
+gate = false
+daily = true
+platform = "linux"
+package = "exact-cli"
+paths = ["cli", "delivery", "trust"]
+
+reason = "Publish one update to 10,000 apps of a shared channel and read each app's signed update back."
