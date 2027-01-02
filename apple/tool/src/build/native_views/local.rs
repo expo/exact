@@ -31,6 +31,8 @@ pub(in crate::build) use editor::publish as publish_commands;
 #[path = "provider_inputs.rs"]
 mod provider_inputs;
 pub use provider_inputs::fixture;
+#[path = "frame_health.rs"]
+mod frame_health;
 
 #[path = "local_mac.rs"]
 mod mac;
@@ -1363,6 +1365,7 @@ impl Packages {
                 sdk.join("ExactSDK.swift"),
                 sdk.join("UnsafeInteger.swift"),
             ];
+            frame_health::sources(ctx.sdk_name, &mut runtime);
             // The published SDK must support later grants, independent of the
             // example app. Each service checks the current call and manifest.
             if self.has_module("ExactVision") {
@@ -1465,6 +1468,7 @@ impl Packages {
         {
             registry.push_str("@MainActor func prepareProviderPreview(_ host: AppModuleHost, _ context: ExactModuleContext, _ type: ExactModule.Type) { prepareRegisteredPreview(host, context, type) }\n");
         }
+        frame_health::mac_host(ctx.sdk_name, !self.providers.is_empty(), &mut registry);
         if self.has_module("ExactLoginItem") {
             registry.push_str(
                 r#"
