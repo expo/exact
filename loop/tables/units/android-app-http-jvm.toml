@@ -16,6 +16,7 @@ paths = [
     "android/hybrid/app/src/main/java/exact/android/appcode/LibraryHttpUrlPool.kt",
     "android/hybrid/app/src/main/java/exact/android/appcode/LibraryHttpEngine.kt",
     "android/hybrid/app/src/main/java/exact/android/appcode/LibraryTransferService.kt",
+    "android/hybrid/app/src/main/java/exact/android/SocketGrant.kt",
     "android/hybrid/app/src/main/java/exact/android/appcode/LibrarySockets.kt",
     "android/hybrid/app/src/main/java/exact/android/appcode/LibrarySocketsCodec.kt",
     "android/hybrid/app/src/main/java/exact/android/ibex/DataActor.kt",

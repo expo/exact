@@ -798,6 +798,11 @@ URL rewrite. A source with this header skips launch preloading. Give an
 event stream a separate source without a secret header, even when it reads
 the same URL.
 
+For an [Android session client](typescript.md#keep-a-client-on-android), grant
+the WebSocket origin in `app.ts`. Android sends the bearer with a secure
+WebSocket handshake at the issuer or resource origin. With only a socket
+grant, the login lasts for the activity.
+
 Wait for `exactAccount()` to return `account.state == "signed-in"` before
 starting a protected resource, as in the
 [profile example](../../@main/android/hybrid/tests/fixtures/account/app.contract).

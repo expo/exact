@@ -151,7 +151,30 @@ mod tests {
             r#"{"dataActor":{"scope":"session-reset","sources":["notes"]},"#,
             1,
         );
-        let login = app(&[("app.json", &account), ("app.ts", "")]);
+        let source = "type Account = { state: string }
+component App:
+  resource account = exactAccount() as shape Account
+  resource count = notes() as shape number else empty()
+  view:
+    column:
+      text account.state
+      text count.toString()
+";
+        let login = app(&[
+            ("app.json", &account),
+            ("app.ts", "export function notes() { return 1 }"),
+            ("app.contract", source),
+        ]);
+        let plan = contract::compile_path(&login.path().join("app.contract")).unwrap();
+        for (grant, sockets) in [(FETCH, false), (SOCKET, true)] {
+            let out = tempfile::tempdir().unwrap();
+            let staged = out.path().join("out");
+            crate::native_views::stage_hybrid(&plan, login.path(), &staged, Some(&module(grant)))
+                .unwrap();
+            let calls = std::fs::read_to_string(staged.join("calls.kt")).unwrap();
+            assert_eq!(calls.contains("override fun socketAuthorization"), sockets);
+            assert!(calls.contains(&format!("sockets = {sockets}")));
+        }
         for app in [code, login] {
             for dev in [true, false] {
                 assert_eq!(admit(app.path(), &module(SOCKET), dev), Ok(true));

@@ -84,7 +84,7 @@ internal class NioLibrarySocketsPool(
     private val connectTimeoutMs: Long = 30_000L,
     private val closeTimeoutMs: Long = 5_000L,
     private val messageLimit: Int = 64 shl 20,
-    private val actor: Boolean = false,
+    private val actor: ((String) -> SocketGrant?)? = null,
     private val proxySelectorProvider: () -> ProxySelector? = { ProxySelector.getDefault() },
 ) : LibrarySocketsPool {
     private val sslContext by lazy(sslContextProvider)
@@ -130,6 +130,7 @@ internal class NioLibrarySocketsPool(
             val url: String,
             val headers: List<Pair<String, String>>,
             val protocols: List<String>,
+            val grant: SocketGrant?,
         ) : Cmd()
         class Resolved(
             val id: Long,
@@ -138,6 +139,7 @@ internal class NioLibrarySocketsPool(
             val errorKind: Int,
             val errorMsg: String?,
         ) : Cmd()
+        class Refreshed(val id: Long) : Cmd()
         class TlsTasksDone(val id: Long, val error: Throwable?) : Cmd()
         class Send(val id: Long, val seq: Long, val kind: Int, val payload: ByteArray) : Cmd()
         class Read(val id: Long, val credits: Int) : Cmd()
@@ -162,6 +164,7 @@ internal class NioLibrarySocketsPool(
         val isTls: Boolean,
         val headers: List<Pair<String, String>>,
         val protocols: List<String>,
+        val grant: SocketGrant?,
         val clientKey: String,
         var connectDeadlineNs: Long,
     ) {
@@ -278,7 +281,7 @@ internal class NioLibrarySocketsPool(
             }
             return
         }
-        commands.offer(Cmd.Connect(id, parsed.first, parsed.second, parsed.third))
+        commands.offer(Cmd.Connect(id, parsed.first, parsed.second, parsed.third, actor?.invoke(parsed.first)))
         selector.wakeup()
     }
 
@@ -434,6 +437,12 @@ internal class NioLibrarySocketsPool(
                 is Cmd.Connect -> startConnect(cmd)
                 is Cmd.Resolved -> handleResolved(cmd)
                 is Cmd.TlsTasksDone -> handleTlsTasksDone(cmd)
+                is Cmd.Refreshed -> onSocket(cmd.id) {
+                    conns[cmd.id]?.let {
+                        queueHandshakeRequest(it, refreshed = true)
+                        updateInterestOps(it)
+                    }
+                }
                 is Cmd.Send -> onSocket(cmd.id) { handleSendCmd(cmd) }
                 is Cmd.Read -> onSocket(cmd.id) { handleReadCmd(cmd) }
                 is Cmd.Close -> onSocket(cmd.id) { handleCloseCmd(cmd) }
@@ -469,7 +478,7 @@ internal class NioLibrarySocketsPool(
             val clientKey = Base64.getEncoder().encodeToString(entropy)
             val deadlineNs = System.nanoTime() + connectTimeoutMs.coerceAtLeast(1L) * 1_000_000L
             val conn = Conn(
-                cmd.id, uri, host, port, isTls, cmd.headers, cmd.protocols, clientKey, deadlineNs,
+                cmd.id, uri, host, port, isTls, cmd.headers, cmd.protocols, cmd.grant, clientKey, deadlineNs,
             )
             conns[cmd.id] = conn
 
@@ -494,7 +503,7 @@ internal class NioLibrarySocketsPool(
                         }
                         commands.offer(Cmd.Resolved(cmd.id, listOf(resolvedProxy), resolvedProxy, 0, null))
                     } else {
-                        val ordered = if (ACTOR_SOCKETS && actor) {
+                        val ordered = if (ACTOR_SOCKETS && actor != null) {
                             actorAddresses(poolCtx, cmd.url, ::acquireRef, ::releaseRef)
                         } else {
                             interleaveHappyEyeballs(InetAddress.getAllByName(host)).map { InetSocketAddress(it, port) }
@@ -652,7 +661,16 @@ internal class NioLibrarySocketsPool(
         if (!conn.terminated) updateInterestOps(conn)
     }
 
-    private fun queueHandshakeRequest(conn: Conn) {
+    private fun queueHandshakeRequest(conn: Conn, refreshed: Boolean = false) {
+        val bearer = conn.grant?.header()
+        if (conn.grant != null && bearer == null) {
+            if (refreshed) throw IOException("Sign in again to open this WebSocket")
+            conn.grant.refresh {
+                commands.offer(Cmd.Refreshed(conn.id))
+                selector.wakeup()
+            }
+            return
+        }
         val defaultPort = if (conn.isTls) 443 else 80
         val hostHeader = if (conn.port == defaultPort) conn.authorityHost else "${conn.authorityHost}:${conn.port}"
         val rawPath = conn.uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
@@ -668,6 +686,7 @@ internal class NioLibrarySocketsPool(
         if (conn.protocols.isNotEmpty()) {
             sb.append("Sec-WebSocket-Protocol: ").append(conn.protocols.joinToString(", ")).append("\r\n")
         }
+        bearer?.let { sb.append("Authorization: ").append(it).append("\r\n") }
         for ((k, v) in conn.headers) {
             sb.append(k).append(": ").append(v).append("\r\n")
         }
@@ -1172,6 +1191,7 @@ internal class NioLibrarySocketsPool(
         }
         val head = String(conn.recvBuf, conn.recvStart, headerEnd - conn.recvStart, StandardCharsets.ISO_8859_1)
         conn.recvStart = headerEnd + 4
+        conn.grant?.checkEcho(head)
         when (val outcome = parseWsHandshakeResponse(head, conn.clientKey, conn.protocols)) {
             is WsHandshakeOutcome.Failed -> {
                 failConn(conn, outcome.errKind, outcome.httpStatus, outcome.message, outcome.encodedHeaders)
@@ -1292,6 +1312,7 @@ internal class NioLibrarySocketsPool(
                     return
                 } else if (!conn.closing) {
                     val kind = if (opcode == OP_TEXT) WS_TEXT else WS_BINARY
+                    conn.grant?.checkEcho(conn.recvBuf, offset, payloadSize)
                     conn.inbox.add(kind, conn.recvBuf, offset, payloadSize)
                 }
                 continue
@@ -1324,6 +1345,7 @@ internal class NioLibrarySocketsPool(
                     }
                     conn.peerClosed = true
                     conn.peerCloseCode = code
+                    conn.grant?.checkEcho(reason)
                     conn.peerCloseReason = reason
                     if (!conn.closeSent) {
                         conn.closeSent = true
@@ -1352,6 +1374,7 @@ internal class NioLibrarySocketsPool(
                         }
                         if (!conn.closing) {
                             val kind = if (startOp == OP_TEXT) WS_TEXT else WS_BINARY
+                            conn.grant?.checkEcho(full)
                             conn.inbox.add(kind, full)
                         }
                     }

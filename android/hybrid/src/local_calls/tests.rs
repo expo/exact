@@ -340,7 +340,7 @@ mod actor_streams {
 
     enum Scenario {
         Collect,
-        Logout,
+        Account(&'static str),
         Hide,
         Break,
         Immediate,
@@ -367,7 +367,7 @@ mod actor_streams {
         let dir;
         let (contract, path) = match scenario {
             Scenario::Hide => (contract.replace("press=resetClient", "press=stop"), path),
-            Scenario::Logout => {
+            Scenario::Account(operation) => {
                 dir = tempfile::tempdir().unwrap();
                 let root = dir.path();
                 let fixture = path.parent().unwrap();
@@ -388,7 +388,10 @@ mod actor_streams {
                             "mutation saved",
                             "mutation ended as shape Outcome\n  mutation saved",
                         )
-                        .replace("send saved = count()", "send ended = exactSignOut()"),
+                        .replace(
+                            "send saved = count()",
+                            &format!("send ended = {operation}()"),
+                        ),
                     root.join("app.contract"),
                 )
             }
@@ -505,20 +508,25 @@ export { count, collect,"#,
     }
 
     #[test]
-    fn sign_out_retires_the_reader_only_on_success() {
-        let (mut session, _) = open(Scenario::Logout);
-        let old = reader(&mut session);
-        for ok in [false, true] {
-            press(&mut session);
-            let bytes = session.take_local_calls();
-            let id = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
-            let mut result = Value::Bool(ok).to_bytes();
-            result.extend(Value::record(vec![]).to_bytes());
-            assert!(session.complete_local_call(id, Some(result), 3));
-            assert_eq!(
-                session.take_local_calls(),
-                if ok { revoked(old) } else { vec![] }
-            );
+    fn a_login_change_retires_the_reader_only_on_success() {
+        for operation in ["exactSignOut", "exactSignIn"] {
+            let (mut session, _) = open(Scenario::Account(operation));
+            let old = reader(&mut session);
+            for ok in [false, true] {
+                press(&mut session);
+                let bytes = session.take_local_calls();
+                let id = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+                let mut result = Value::Bool(ok).to_bytes();
+                result.extend(Value::record(vec![]).to_bytes());
+                assert!(
+                    session.complete_local_call(id, Some(result), 3),
+                    "{operation}, ok={ok}"
+                );
+                assert_eq!(
+                    session.take_local_calls(),
+                    if ok { revoked(old) } else { vec![] }
+                );
+            }
         }
     }
 

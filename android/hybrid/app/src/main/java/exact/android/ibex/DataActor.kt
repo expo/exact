@@ -15,16 +15,17 @@ internal object DataActorNative {
     @JvmStatic external fun addresses(poolCtx: Long, url: String): ByteArray
 }
 
-internal fun installActorSockets(handle: Long) = DataActorNative.install(handle, ActorSockets())
+internal fun installActorSockets(handle: Long, grant: (String) -> SocketGrant?) =
+    DataActorNative.install(handle, ActorSockets(grant))
 
 /** A proxy would look the name up again, so these connections use none. */
-private class ActorSockets : LibrarySocketsFactory() {
+private class ActorSockets(private val grant: (String) -> SocketGrant?) : LibrarySocketsFactory() {
     override fun open(poolCtx: Long): LibrarySocketsPool = NioLibrarySocketsPool(
         poolCtx,
         LibrarySocketsNative::onEvent,
         LibrarySocketsNative::release,
         messageLimit = 1 shl 20,
-        actor = true,
+        actor = grant,
         proxySelectorProvider = { null },
     )
 }

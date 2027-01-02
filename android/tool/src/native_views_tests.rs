@@ -478,9 +478,9 @@ fn account_plan_stages_a_browser_session_and_checks_the_provider() {
     std::fs::write(root.join("app.json"), actor).unwrap();
     let staged = dir.path().join("actor");
     stage_android_native_views(&plan, &root, &staged).unwrap();
-    assert!(std::fs::read_to_string(staged.join("calls.kt"))
-        .unwrap()
-        .contains(logout));
+    let actor_calls = std::fs::read_to_string(staged.join("calls.kt")).unwrap();
+    assert!(actor_calls.contains(logout));
+    assert!(actor_calls.contains(&logout.replace("exactSignOut", "exactSignIn")));
     let restores = source.replacen(
         "component App:\n",
         "component App:\n  state tab = 0 restore\n",

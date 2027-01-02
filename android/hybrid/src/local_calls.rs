@@ -14,8 +14,6 @@ enum Kind {
     Module,
     AccountRead,
     AccountChange,
-    #[cfg(feature = "data-actor")]
-    SignOut,
     #[cfg(feature = "ibex-carrier")]
     Reader(u64),
     #[cfg(feature = "ibex-carrier")]
@@ -247,8 +245,6 @@ impl LocalCalls {
         let id = self.queue(package, name, args, activation);
         let kind = match (package, name) {
             ("exact/account", "exactAccount") => Kind::AccountRead,
-            #[cfg(feature = "data-actor")]
-            ("exact/account", "exactSignOut") => Kind::SignOut,
             ("exact/account", _) => Kind::AccountChange,
             _ => Kind::Module,
         };
@@ -931,7 +927,7 @@ impl Session {
         let bytes = self.name_window_account(kind, bytes);
         // The account provider prefixes the app's chosen record with its own success bit.
         #[cfg(feature = "data-actor")]
-        let bytes = if kind == Kind::SignOut && self.data_actor.is_some() {
+        let bytes = if kind == Kind::AccountChange && self.data_actor.is_some() {
             bytes.and_then(|bytes| {
                 let [1, ok @ 0..=1, answer @ ..] = bytes.as_slice() else {
                     return Err(None);
@@ -986,8 +982,6 @@ impl Session {
         // Each reply can start a request in its own `then` action, even when
         // another sign-in or sign-out is already waiting.
         let changed = kind == Kind::AccountChange;
-        #[cfg(feature = "data-actor")]
-        let changed = changed || kind == Kind::SignOut;
         if changed && self.engine.account_seal().is_some() {
             self.engine.enable_accounts();
         }

@@ -85,8 +85,12 @@ the activity, so the session and its actor survive.
 Installed hosts, host packs, the Play profile and apps with signed updates
 refuse `dataActor`, because the APK binds the source names. An app with `rust.module`
 cannot have WebSockets or secrets in the actor. An app with host sign-in
-or compiled sources can. Android does not add a host login's bearer to
-the actor's WebSocket handshake. Only a grant for compiled code installs
+or compiled sources can. For a signed-in account, the actor's socket pool
+adds the bearer only to a secure handshake at the issuer or resource origin.
+Match `wss` to `https` with the same host and port. The account provider
+shares renewal with HTTP and checks the login again after TLS. The client
+refuses redirects and drops a reply that echoes the token before the actor
+sees it. Only a grant for compiled code installs
 the compiled socket factory. Each library opening gets its own pool with
 a 64 MiB message limit. Only the actor's pool uses the actor's address
 checks and 1 MiB message limit. Closing a connecting socket removes its
@@ -129,9 +133,9 @@ leaving, a loop closing or a realm ending retires that ticket. A pull carries
 the next promise on the same ticket and admits one sample. If the provider
 ends or fails between pulls, the next pull receives that outcome. When the
 last caller leaves, the worker rejects any pending pull so the loop can run
-its cleanup. The account provider reports sign-out success independently
-of the fields the app reads. A successful sign-out or a refused token refresh
-ends that window’s client without retrying its reads. A cancelled sign-out leaves it running.
+its cleanup. The account provider reports sign-in and sign-out success independently
+of the fields the app reads. A successful sign-in, a successful sign-out or a refused
+token refresh ends that window’s client without retrying its reads. Cancelling leaves it running.
 
 With `exact-ts-build` and its TypeScript tools installed, run the
 [Android session tests](../android/hybrid/tests/data_actor.rs), including the

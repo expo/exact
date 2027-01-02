@@ -23,3 +23,4 @@ internal inline fun ExactActivity.dispatchBearer(
     url: String,
     scheduleOnOwner: (() -> Unit) -> Unit,
 ) = false
+internal inline fun ExactActivity.socketGrant(url: String): SocketGrant? = null

@@ -45,6 +45,7 @@ interface ExactOperationEntry {
     }
 
     fun authorization(name: String, url: String): Bearer? = null
+    fun socketAuthorization(url: String): Bearer? = null
 
     /** A null entry runs on the worker and has no presenter. */
     fun presentation(packageId: String, operation: String): Set<String>?
@@ -137,6 +138,7 @@ internal class LocalCalls(context: Activity) {
     }
     private val entry by provider
     fun authorization(name: String, url: String) = entry.authorization(name, url)
+    fun socketAuthorization(url: String) = entry.socketAuthorization(url)
     private var published: CommandTargets = emptyMap()
     private val deferred = ArrayList<(CommandTargets?) -> Unit>()
 

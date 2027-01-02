@@ -140,7 +140,7 @@ private val denied = HttpReply(401, listOf("WWW-Authenticate" to "Bearer"), "exp
 
 suspend fun main() {
     val provider = ExactModuleContext()
-    fun window() = Account(provider, "issuer", "", "token", "profile", "", "", "", name, "$api/books") { _, result ->
+    fun window() = Account(provider, "https://login.test/tenant", "", "token", "profile", "", "", "", name, "$api/books") { _, result ->
         result.code.toByteArray()
     }
     var account = window()
@@ -172,6 +172,16 @@ suspend fun main() {
     request("unconfirmed token", false)
     provider.subject = "reader"
     check(signIn() == "signed_in")
+    val host = ExactActivity(account, "")
+    val issuer = "wss://LOGIN.test:443/todos"
+    val feed = "wss://example.org/todos"
+    val lease = checkNotNull(host.socketGrant(issuer))
+    check(lease.value() == "Bearer demo")
+    check(host.socketGrant(feed)?.value() == "Bearer demo")
+    for (other in listOf("wss://login.test:444", "wss://login.test.other", "ws://login.test",
+        "wss://example.org:444", "wss://example.org@other.test", "wss://other.test@login.test")) {
+        check(host.socketGrant(other) == null) { "socket origin" }
+    }
     request("literal placeholder", false, value = "Bearer {secret:$name}")
     request("substitution", true)
     request("stale seal", false, value = "Bearer \u0001old\u0001")
@@ -185,7 +195,9 @@ suspend fun main() {
     check(signIn() == "signed_in")
     check(account.reply(provider, "exactSignOut").decodeToString() == "signed_out")
     request("signed out", false)
+    check(host.socketGrant(issuer) == null && host.socketGrant(feed) == null)
     check(signIn() == "signed_in")
+    check(lease.value() == null)
     request("uppercase scheme", true, url = "HTTPS://EXAMPLE.ORG:443/me")
     val headers = listOf("Authorization" to "\u0000$name")
     fun issue(method: String = "GET", reject: Boolean = true, settings: Boolean = false) = ExactActivity(account, "").also {
@@ -203,7 +215,7 @@ suspend fun main() {
     provider.refresh = "first"
     check(signIn() == "signed_in") { "invalidated key" }
     check(provider.sealed != null && !provider.sealed!!.decodeToString().contains("reader"))
-    val other = Account(provider, "issuer", "", "token", "profile", "other", "", "", name, "$api/books") { _, result ->
+    val other = Account(provider, "https://login.test/tenant", "", "token", "profile", "other", "", "", name, "$api/books") { _, result ->
         result.state.toByteArray()
     }
     check(other.reply(provider, "exactAccount").decodeToString() == "signed-out") { "provider binding" }
@@ -241,9 +253,14 @@ suspend fun main() {
         release.get(10, TimeUnit.SECONDS)
     }
     fun pending() = issue(reject = false)
-    val group = List(3) { pending() }
+    val socket = checkNotNull(ExactActivity(account, "").socketGrant(feed))
+    check(socket.value() == null)
+    val renewedSocket = CompletableFuture<String?>()
+    socket.refresh { renewedSocket.complete(socket.value()) }
     entered.get(10, TimeUnit.SECONDS)
+    val group = List(3) { pending() }
     release.complete(Unit)
+    check(renewedSocket.get(10, TimeUnit.SECONDS) == "Bearer next")
     for (host in group) {
         host.dispatched.get(10, TimeUnit.SECONDS)
         check(host.sent.size == 1) { "shared renewal" }

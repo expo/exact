@@ -399,7 +399,7 @@ pub fn stage_android_native_views(
 }
 
 /// Return the API used to admit providers so the remaining build steps use the same minimum.
-/// `module` is the bytecode of `app.ts`, unless the APK permits all plain HTTP.
+/// `module` is the bytecode of `app.ts`.
 pub fn stage_hybrid(
     plan: &exact_plan::Plan,
     app: &Path,
@@ -535,7 +535,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     let dir = tmp.path();
     let account = if has_account {
         sources += 1;
-        account::stage(&root, plan, dir, &mut calls, &mut presentations)?
+        account::stage(&root, plan, module, dir, &mut calls, &mut presentations)?
     } else {
         String::new()
     };

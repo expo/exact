@@ -63,3 +63,19 @@ internal fun ExactActivity.dispatchBearer(
     }
     return true
 }
+
+internal fun ExactActivity.socketGrant(url: String): SocketGrant? {
+    val grant = localCalls?.socketAuthorization(url) ?: return null
+    val handle = sessionHandle
+    return SocketGrant(grant::value) { ready ->
+        grant.refresh { signedOut ->
+            if (signedOut) owner.execute {
+                if (handle != 0L && sessionHandle == handle) {
+                    localCalls?.notifySignedOut(handle, nowMs())
+                    drainOwner()
+                }
+            }
+            ready()
+        }
+    }
+}

@@ -26,17 +26,17 @@ internal class Login(
 ) {
     fun value(now: Long) = if (bearer == null || now >= expires) null else "Bearer $bearer"
 
-    fun allows(resource: String, destination: String): Boolean {
-        fun origin(url: String): Pair<String, Int>? {
+    fun allows(resource: String, destination: String, scheme: String = "https"): Boolean {
+        fun origin(url: String, expected: String): Pair<String, Int>? {
             val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { return null }
-            if (!uri.scheme.equals("https", true) || uri.rawUserInfo != null) return null
+            if (!uri.scheme.equals(expected, true) || uri.rawUserInfo != null) return null
             val host = uri.host ?: return null
             val port = if (uri.port == -1) 443 else uri.port
             if (port !in 1..65535) return null
             return host.lowercase() to port
         }
-        val allowed = origin(resource) ?: return false
-        return allowed == origin(destination)
+        val allowed = origin(resource, "https") ?: return false
+        return allowed == origin(destination, scheme)
     }
 }
 
@@ -50,6 +50,7 @@ internal class Account(
     private val scope: String,
     private val secret: String,
     private val resource: String,
+    private val sockets: Boolean = false,
     private val encode: (String, ResultFields) -> ByteArray,
 ) {
     internal class ResultFields(val subject: String, val code: String) {
@@ -79,6 +80,17 @@ internal class Account(
     @Synchronized fun authorization(name: String, destination: String): ExactOperationEntry.Bearer? {
         if (name != secret) return null
         if (!login.allows(resource, destination)) return null
+        return grant()
+    }
+
+    @Synchronized fun socketAuthorization(url: String): ExactOperationEntry.Bearer? {
+        if (login.subject.isEmpty()) return null
+        val audience = resourceIndicator().orEmpty()
+        if (!login.allows(issuer, url, "wss") && !login.allows(audience, url, "wss")) return null
+        return grant()
+    }
+
+    private fun grant(): ExactOperationEntry.Bearer {
         // A late 401 can reuse a concurrent refresh, but never a different sign-in.
         val epoch = generation
         return object : ExactOperationEntry.Bearer {
@@ -180,8 +192,10 @@ internal class Account(
         return encode(operation, ResultFields(login.subject, code))
     }
 
+    private fun resourceIndicator() = Uri.parse(authorization).getQueryParameter("resource")
+
     private fun tokenForm(form: MutableMap<String, String>): String {
-        Uri.parse(authorization).getQueryParameter("resource")?.let { form["resource"] = it }
+        resourceIndicator()?.let { form["resource"] = it }
         return form.entries.joinToString("&") { it.key + "=" + URLEncoder.encode(it.value, "UTF-8") }
     }
 
@@ -243,7 +257,8 @@ internal class Account(
             val subject = identity(response, read(userInfo, null, bearer))
             require(previous == null || previous.subject == subject)
             val refresh = (response.opt("refresh_token") as? String)?.takeIf { it.isNotBlank() }
-            if (resource.isEmpty()) Login(subject) else Login(subject, bearer, expires, refresh ?: previous?.refresh)
+            if (resource.isEmpty() && !sockets) Login(subject)
+            else Login(subject, bearer, expires, refresh ?: previous?.refresh)
         } catch (_: IOException) {
             throw UserInfoFailure("userinfo_unavailable")
         } catch (_: Exception) {

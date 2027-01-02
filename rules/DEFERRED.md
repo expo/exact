@@ -278,7 +278,8 @@ than the beta still needs that reason answered.
   Android APKs built from source.
   The owner released WebSockets and secrets protected by Android Keystore
   under the same waiver, including beside host sign-in and compiled app
-  code. A release APK with both grants, host sign-in and an `app.rs`
+  code. This includes the login bearer on secure actor handshakes at the
+  issuer or resource origin. A release APK with both grants, host sign-in and an `app.rs`
   source ran on an Android 10 emulator. Release APKs require secure
   WebSockets. A release for Android still requires qualification on a
   physical phone.

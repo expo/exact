@@ -296,7 +296,7 @@ open class ExactActivity : IconActivity() {
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 // The requests start the worker, which then needs its sockets.
-                if (ACTOR_SOCKETS) installActorSockets(h)
+                if (ACTOR_SOCKETS) installActorSockets(h, ::socketGrant)
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
                 if (LIBRARY_HTTP) installLibraryHttp(h, applicationContext)
                 if (LIBRARY_SOCKETS) installLibrarySockets(h)

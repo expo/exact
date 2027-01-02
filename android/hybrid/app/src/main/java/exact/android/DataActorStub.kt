@@ -5,7 +5,7 @@ import java.net.InetSocketAddress
 
 internal const val ACTOR_SOCKETS = false
 
-internal inline fun installActorSockets(handle: Long) {}
+internal inline fun installActorSockets(handle: Long, noinline grant: (String) -> SocketGrant?) {}
 
 internal inline fun actorAddresses(
     poolCtx: Long,

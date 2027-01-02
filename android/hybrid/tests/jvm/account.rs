@@ -44,6 +44,7 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
         include_str!("AccountTest.kt")
     )
     .replace("internal fun ExactActivity.sendHttp", "private fun ExactActivity.sendHttp")
+    .replace("internal fun ExactActivity.socketGrant", "private fun ExactActivity.socketGrant")
     .replace("private fun checked(", "fun checked(")
     .replace("internal class Account(", "private class Account(val provider: ExactModuleContext,")
     .replace("android.os.SystemClock.elapsedRealtime()", "provider.now")
@@ -54,6 +55,11 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
             "settings first",
             " && priority == HTTP_PRIORITY_HIGH",
             " && false",
+        ),
+        (
+            "socket origin",
+            r#"if (!login.allows(issuer, url, "wss") && !login.allows(audience, url, "wss")) return null"#,
+            "",
         ),
         ("substitution", "key to bearer", "key to value"),
         (
@@ -132,6 +138,7 @@ fn only_the_confirmed_bearer_reaches_its_origin() {
     compile
         .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
         .arg(std::env::join_paths([&stdlib, &sdk]).unwrap())
+        .arg(host.join("SocketGrant.kt"))
         .arg(host.join("HttpTransport.kt"))
         .arg(host.join("PlatformHttpEngineBackend.kt"))
         .arg(host.join("ExactPreloadCache.kt"))

@@ -67,6 +67,7 @@ object LibraryHttpRepairTest {
             "item18_ws_close_handshake_drains_5_msgs" to ::testItem18WsCloseHandshake,
             "item19_ws_50_messages_and_close_20ms_reader" to ::testItem19Ws50MessagesAndClose,
             "ws_reset_during_send" to ::testResetDuringSend,
+            "actor_handshake" to ::testActorHandshake,
             "ws_message_limit" to ::testWsMessageLimit,
             "ws_host_and_port" to ::testWsHostAndPort,
             "http_keeps_port_zero" to ::testHttpKeepsPortZero,
@@ -502,6 +503,30 @@ object LibraryHttpRepairTest {
         }
     }
 
+    private fun testActorHandshake() = ServerSocket(0, 1, loopback).use { server ->
+        server.soTimeout = 5000
+        val expired = listOf(null, "Bearer private").iterator()
+        val factory = installActorSockets(1) { SocketGrant(expired::next) { ready -> ready() } }
+        val pool = factory.open(server.localPort.toLong())
+        try {
+            pool.connect(1, encodeWsSpec("ws://127.0.0.1:1/"))
+            pool.read(1, 1)
+            server.accept().use { socket ->
+                socket.soTimeout = 5000
+                val request = readReq(BufferedInputStream(socket.getInputStream()))!!
+                check(request.headers.single { it.first.equals("authorization", true) }.second == "Bearer private")
+                upgrade(request, socket.getOutputStream())
+                check(ActorPeer.events.poll(5, TimeUnit.SECONDS)?.kind == 1)
+                writeWsFrame(socket.getOutputStream(), 2, "echo private".toByteArray())
+                val event = checkNotNull(ActorPeer.events.poll(5, TimeUnit.SECONDS))
+                check(event.kind == 4 && event.argInt == 1006 && !String(event.d1).contains("private"))
+            }
+        } finally {
+            pool.close()
+            check(ActorPeer.released.tryAcquire(5, TimeUnit.SECONDS))
+        }
+    }
+
     private fun testWsMessageLimit() {
         val limit = 1 shl 20
         val half = ByteArray(600 * 1024)
@@ -535,7 +560,7 @@ object LibraryHttpRepairTest {
             }
             val actor = messageLimit == limit
             val peer = if (actor) ActorPeer else SocketPeer()
-            val factory = if (actor) installActorSockets(1) else LibrarySocketsFactory(peer::onEvent, peer::release)
+            val factory = if (actor) installActorSockets(1) { null } else LibrarySocketsFactory(peer::onEvent, peer::release)
             val events = peer.events
             val pool = factory.open(server.localPort.toLong())
             try {

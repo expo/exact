@@ -3,15 +3,24 @@ use super::*;
 pub(super) fn stage(
     app: &Path,
     plan: &exact_plan::Plan,
+    module: Option<&[u8]>,
     dir: &Path,
     calls: &mut String,
     presentations: &mut String,
 ) -> Result<String> {
     let auth = crate::account_provider(app)?;
+    let manifest = contract::Manifest::read(app)?;
+    let actor = !manifest.data_actor().is_empty();
+    let sockets = match module {
+        Some(bytes) if actor => !exact_js_ibex::socket_grants(bytes)
+            .map_err(|e| e.to_string())?
+            .is_empty(),
+        _ => false,
+    };
     let resource = if exact_core_plan::secret_header_names(plan).is_empty() {
         String::new()
     } else {
-        contract::Manifest::read(app)?.android_bearer_origin()?
+        manifest.android_bearer_origin()?
     };
     let config = [
         auth.issuer,
@@ -52,8 +61,7 @@ pub(super) fn stage(
         // The session saves the window's `restore` values for this subject (`local_calls.rs`).
         let prefix = if name == "exactAccount" && plan.has_restoration_state() {
             "                out.text(result.subject)\n"
-        } else if name == "exactSignOut" && !contract::Manifest::read(app)?.data_actor().is_empty()
-        {
+        } else if actor && matches!(name, "exactSignIn" | "exactSignOut") {
             "                out.boolean(result.ok)\n"
         } else {
             ""
@@ -63,5 +71,10 @@ pub(super) fn stage(
             fields.len
         ));
     }
-    Ok(format!("    override fun authorization(name: String, url: String) = account.authorization(name, url)\n    private val account = Account({config}) {{ name, result ->\n        val out = Answer()\n        when (name) {{\n{branches}            else -> error(\"Unknown account operation\")\n        }}\n        out.finish()\n    }}\n"))
+    let socket = if sockets {
+        "    override fun socketAuthorization(url: String) = account.socketAuthorization(url)\n"
+    } else {
+        ""
+    };
+    Ok(format!("{socket}    override fun authorization(name: String, url: String) = account.authorization(name, url)\n    private val account = Account({config}, sockets = {sockets}) {{ name, result ->\n        val out = Answer()\n        when (name) {{\n{branches}            else -> error(\"Unknown account operation\")\n        }}\n        out.finish()\n    }}\n"))
 }
