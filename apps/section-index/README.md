@@ -7,4 +7,6 @@ give the magnifier a stable destination.
 
 Drag along the trailing edge or adjust “Section index” with VoiceOver.
 The list reserves 24 points for the index on iPhone and iPad. In a route,
-put the list directly below the header to keep the collapsing title.
+put the list directly below the header. For a collapsing title, set
+`navigationScroll="words"` on the route or use `viewport-fit="cover"`
+on the navigation root.

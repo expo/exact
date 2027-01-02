@@ -93,7 +93,10 @@ you want in the index. On iPhone and iPad, drag along the trailing edge
 or adjust “Section index” with VoiceOver. The list reserves 24 points for
 the index. Android, macOS, web, Linux and Windows show the list without it.
 
-Keep the list directly below the route header so the large title can collapse.
+Keep the list directly below the route header. With `viewport-fit="cover"`
+on the navigation root, iOS follows the list to collapse the large title.
+Otherwise, give the list an `id` and set `navigationScroll` to that id on
+the route’s outer element.
 For a virtualized list, loop over the groups that still have matches. Each
 key identifies a section even before its rows mount. If the first group holds
 a search field, use an empty label for it and add `searchSectionIndex=true`

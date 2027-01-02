@@ -418,7 +418,11 @@ fn section_index_keeps_the_route_list_under_its_header() {
   section sectionIndexLabel="A"
     text "Apple""#,
     );
-    assert_eq!(refused(&app, Some("ios")), []);
+    let large = app.replace("aria-level=2", "aria-level=1").replace(
+        "main navigationKey",
+        r#"main viewport-fit="cover" navigationKey"#,
+    );
+    assert_eq!(refused(&large, Some("ios")), []);
 }
 
 #[test]
