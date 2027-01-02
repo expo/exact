@@ -1,4 +1,19 @@
 extension Observe {
+  func testPhotoPan() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let result = app.staticTexts["result"]
+    XCTAssertTrue(result.waitForExistence(timeout: 10), app.debugDescription)
+    let start = CGPoint(x: 100, y: 400)
+    let end = CGPoint(x: 220, y: 240)
+    for (turn, label) in [(CGPoint(x: 220, y: 400), "Still"), (CGPoint(x: 100, y: 240), "Tracked")]
+    {
+      try touches([[(start, 0), (turn, 0.3), (end, 0.6), (end, 0.8)]])
+      XCTAssertTrue(result.wait(for: \.label, toEqual: label, timeout: 5), app.debugDescription)
+    }
+  }
+
   func testDirections() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

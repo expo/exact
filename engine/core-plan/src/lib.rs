@@ -1149,6 +1149,7 @@ impl Links {
                 .or_else(|| metadata((uikit || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk)) && key == "handlers.event.selectionchange"))
                 .or_else(|| metadata((uikit || host == AdmissionHost::Gtk) && key == "command.removeAllRanges"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.scrolldragstart" | "handlers.event.scrolldragend" | "handlers.event.scrollsnapchange")))
+                .or_else(|| metadata((uikit || host == AdmissionHost::AndroidCanvas) && key == "handlers.event.panupdate"))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.pinch" | "handlers.event.pinchrelease")))
                 .or_else(|| metadata((apple || host == AdmissionHost::AndroidCanvas) && matches!(key, "handlers.event.compositionstart" | "handlers.event.compositionend")))
                 .or_else(|| metadata(apple && key == support::TAB_PRESENTATION))

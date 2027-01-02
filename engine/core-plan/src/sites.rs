@@ -1346,12 +1346,15 @@ pub fn load_sizes(p: &Plan) -> bool {
     p.nodes.iter().any(|n| takes_load_size(p, &n))
 }
 
-/// Whether an action hears a pinch.
+/// Whether an action needs live recognizer samples.
 pub fn pinches(p: &Plan) -> bool {
     use exact_plan::EventKind::{Pinch, Pinchrelease};
-    p.handlers
-        .iter()
-        .any(|h| matches!(h.event, Pinch | Pinchrelease))
+    p.handlers.iter().any(|h| {
+        matches!(
+            h.event,
+            Pinch | Pinchrelease | exact_plan::EventKind::Panupdate
+        )
+    })
 }
 
 /// Whether an `aria-keyshortcuts` can hold a string that `names` accepts. A computed one can be

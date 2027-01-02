@@ -20,6 +20,12 @@ fn list_menu_targets_the_held_row_or_its_selection() -> Result<()> {
 }
 
 #[test]
+#[ignore = "drags a photo on an owned simulator"]
+fn winning_pan_moves_the_sheet_before_release() -> Result<()> {
+    drag_test("gestures/photo-pan", "photo-pan", "testPhotoPan")
+}
+
+#[test]
 #[ignore = "pinches a grid and scrolls it on an owned simulator"]
 fn pinch_grid() -> Result<()> {
     drag_test("gestures/d2-pinch-rest", "d2-pinch-rest", "testPinchGrid")

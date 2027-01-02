@@ -651,6 +651,14 @@ fn check_handler(
                 span,
             );
         }
+        if attr == "panupdate" && params[given..] != [Ty::Number, Ty::Number, Ty::Number, Ty::Bool]
+        {
+            return err(
+                "analyze-handler-type",
+                "`panupdate` supplies dx, dy and clause as numbers, then cancelled as a bool",
+                span,
+            );
+        }
         if matches!(
             attr,
             "pan"

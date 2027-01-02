@@ -32,7 +32,11 @@ struct App {
 
 impl App {
     fn open() -> Self {
-        let plan = contract::compile(GRID).unwrap();
+        Self::mount(GRID, "grid")
+    }
+
+    fn mount(source: &str, target: &str) -> Self {
+        let plan = contract::compile(source).unwrap();
         let mut session = Session::boot(
             &plan.encode(),
             1,
@@ -48,7 +52,7 @@ impl App {
             scene,
             grid: (0, 0),
         };
-        app.grid = app.node("grid");
+        app.grid = app.node(target);
         app
     }
 
@@ -109,5 +113,55 @@ fn a_pinch_ends_after_the_app_covers_the_grid_or_takes_its_gesture() {
         app.press(control);
         assert!(app.hear(RELEASE, "1,130,270"), "{control}");
         assert_eq!(app.log(), "2 at 130,270;end 1 at 130,270;", "{control}");
+    }
+}
+
+#[test]
+fn winning_pan_resizes_the_sibling_until_cancel_or_release() {
+    let mut app = App::mount(
+        include_str!("../../../../apple/tool/tests/gestures/photo-pan/app.contract"),
+        "photo",
+    );
+    let photo = app.grid.0;
+    let sheet = app.node("sheet").0;
+    let height = |app: &App, id| app.scene.nodes[&id].frame[3];
+    let full = height(&app, photo);
+    let mut gestures = exact_android::gestures::HybridGestureSession::new(8.);
+    let (_, spec) = app
+        .session
+        .snapshot()
+        .row::<exact_scene::Gesture>(photo)
+        .unwrap();
+    assert_ne!(gestures.register_dsl(photo.into(), &spec), 0);
+    let mut time = 0.;
+    for (phase, x, y, panel) in [
+        (0, 100., 300., 0.),
+        (1, 140., 300., 0.),
+        (1, 200., 180., 0.),
+        (2, 200., 180., 0.),
+        (0, 100., 300., 0.),
+        (1, 100., 260., 0.),
+        (1, 100., 220., 40.),
+        (1, 200., 180., 80.),
+        (3, 200., 180., 0.),
+        (0, 100., 300., 0.),
+        (1, 100., 260., 0.),
+        (1, 200., 180., 80.),
+        (2, 200., 180., 240.),
+    ] {
+        time += 0.02;
+        gestures.step_pointer(1, phase, x, y, time, 100., 100., &[photo.into()]);
+        for commit in gestures.take_commits() {
+            let wire = commit.wire_id();
+            let value = commit.format_payload();
+            assert!(
+                app.session
+                    .native_event(app.scene.revision, photo, app.grid.1, wire, value, 1),
+                "{commit:?}"
+            );
+            app.show();
+        }
+        assert_eq!(height(&app, sheet), panel, "{time}");
+        assert_eq!(height(&app, photo), full - panel, "{time}");
     }
 }

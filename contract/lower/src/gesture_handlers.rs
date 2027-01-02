@@ -246,6 +246,13 @@ impl Lowerer<'_> {
                 "pan(...)",
                 &mut self.errors,
             );
+            check_pair(
+                has(EventKind::Panupdate),
+                pan_rec,
+                "panupdate",
+                "pan(...)",
+                &mut self.errors,
+            );
             for (event, attr) in [
                 (EventKind::Pinch, "pinch"),
                 (EventKind::Pinchrelease, "pinchrelease"),

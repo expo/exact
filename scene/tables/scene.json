@@ -7217,6 +7217,10 @@
     [
       "zoom-end",
       83
+    ],
+    [
+      "pan-update",
+      84
     ]
   ],
   "geometry_events": [

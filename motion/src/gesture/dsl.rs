@@ -57,6 +57,10 @@ pub enum DslRelation {
     },
 }
 
+/// The compiler appends this to a literal gesture with a `panupdate` listener.
+/// It takes no clause index and adds no recognizer.
+pub const PAN_UPDATES: &str = ";panupdate";
+
 /// Validated output of [`parse_gesture_dsl`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct GestureDsl {
@@ -64,6 +68,8 @@ pub struct GestureDsl {
     pub clauses: Vec<GestureClause>,
     /// Validated combinator relations referencing `clauses` by 0-based index.
     pub relations: Vec<DslRelation>,
+    /// Report the winning pan while the contact is down.
+    pub pan_updates: bool,
 }
 
 impl GestureDsl {
@@ -142,6 +148,8 @@ pub(super) fn parse_clauses<'a>(
     default: SwipeHaptic,
 ) -> Result<GestureDsl, GestureError> {
     let trimmed = input.trim();
+    let observed = trimmed.strip_suffix(PAN_UPDATES);
+    let trimmed = observed.unwrap_or(trimmed);
     if trimmed.is_empty() {
         return Err(GestureError::InvalidSpec(
             "gesture declaration must not be empty",
@@ -230,7 +238,11 @@ pub(super) fn parse_clauses<'a>(
             GestureClause::Recognizer { spec, .. } => spec.validate()?,
         }
     }
-    Ok(GestureDsl { clauses, relations })
+    Ok(GestureDsl {
+        clauses,
+        relations,
+        pan_updates: observed.is_some(),
+    })
 }
 
 pub(super) fn add_relations(

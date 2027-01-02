@@ -248,7 +248,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 native_kind(kind)
             }
             #[cfg(any(not(exact_core_product), exact_pinch))]
-            E::PinchRelease => native_kind(kind),
+            E::PinchRelease | E::PanUpdate => native_kind(kind),
             // Sound goes on behind a modal.
             #[cfg(any(not(exact_core_product), exact_audio_reports))]
             E::Waiting

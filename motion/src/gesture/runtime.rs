@@ -80,9 +80,8 @@ enum RegisteredProgram {
         id: ProgramId,
         gesture_id: GestureId,
         node: u64,
-        clause: u32,
+        report: super::commit::RecognizerReport,
         active: Option<HoldStart>,
-        release_only: bool,
     },
 }
 
@@ -265,9 +264,12 @@ impl GestureRuntime {
                             id: pid,
                             gesture_id: gid,
                             node,
-                            clause: i as u32,
                             active: None,
-                            release_only,
+                            report: super::commit::RecognizerReport {
+                                clause: i as u32,
+                                release_only,
+                                pan_updates: parsed.pan_updates,
+                            },
                         },
                     );
                     pid
@@ -687,13 +689,8 @@ impl GestureRuntime {
                 out,
             ),
             RegisteredProgram::Recognizer {
-                release_only: true, ..
-            } if ev.kind != GestureEventKind::Ended => Ok(()),
-            RegisteredProgram::Recognizer {
-                id, clause, active, ..
-            } => {
-                super::commit::apply_recognizer_event(*id, *clause, active, ev, now_s, engine, out)
-            }
+                id, report, active, ..
+            } => super::commit::apply_recognizer_event(*id, report, active, ev, engine, out),
         }
     }
 }

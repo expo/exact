@@ -91,6 +91,17 @@ pub enum GestureCommitKind {
     },
     /// Long-press recognizer commit (`longpress` from `long-press(...)`).
     LongPress,
+    /// Travel since activation of the winning pan, including its last sample on cancellation.
+    PanUpdate {
+        /// Horizontal travel in logical pixels.
+        dx: f64,
+        /// Vertical travel in logical pixels.
+        dy: f64,
+        /// Index in the gesture declaration.
+        clause: u32,
+        /// The contact was taken away.
+        cancelled: bool,
+    },
     /// Standalone or sequenced pan recognizer release (`panrelease(vx, vy, PanEvent)`).
     PanRelease {
         /// Release X velocity in logical px/s.
@@ -147,6 +158,7 @@ impl GestureCommitKind {
             Self::TransformRelease { .. } => COMMIT_WIRE_TRANSFORM_RELEASE,
             Self::DoubleTap { .. } => COMMIT_WIRE_DOUBLE_TAP,
             Self::LongPress => COMMIT_WIRE_LONG_PRESS,
+            Self::PanUpdate { .. } => 84,
             Self::PanRelease { .. } => COMMIT_WIRE_PAN_RELEASE,
             Self::Pinch(pinch) if pinch.parts().1 => COMMIT_WIRE_PINCH_RELEASE,
             Self::Pinch(_) => COMMIT_WIRE_PINCH,
@@ -181,6 +193,12 @@ impl GestureCommitKind {
                 let ([scale, x, y], _) = pinch.parts();
                 write!(out, "{scale},{x},{y}")
             }
+            Self::PanUpdate {
+                dx,
+                dy,
+                clause,
+                cancelled,
+            } => write!(out, "{dx},{dy},{clause},{}", u8::from(*cancelled)),
             Self::PanRelease {
                 vx,
                 vy,
@@ -211,7 +229,9 @@ impl GestureCommitKind {
     pub fn is_valid(&self) -> bool {
         match self {
             Self::SwipeRight | Self::SwipeLeft | Self::LongPress => true,
-            Self::DoubleTap { x, y } => (*x as f32).is_finite() && (*y as f32).is_finite(),
+            Self::DoubleTap { x, y } | Self::PanUpdate { dx: x, dy: y, .. } => {
+                (*x as f32).is_finite() && (*y as f32).is_finite()
+            }
             Self::DetentRelease { target, velocity } => target.is_finite() && velocity.is_finite(),
             Self::PanRelease { vx, vy, dx, dy, .. } => {
                 [vx, vy, dx, dy].iter().all(|v| v.is_finite())
@@ -362,20 +382,58 @@ fn write_json_string(out: &mut impl fmt::Write, s: &str) -> fmt::Result {
     out.write_char('"')
 }
 
+#[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pinch)))]
+fn pan_update(clause: u32, ev: super::GestureEvent, out: &mut Vec<super::GestureProgramEvent>) {
+    if let super::GesturePayload::Pan {
+        translation: [dx, dy],
+        ..
+    } = ev.payload
+    {
+        let cancelled = ev.kind == super::GestureEventKind::Cancelled;
+        let kind = GestureCommitKind::PanUpdate {
+            dx,
+            dy,
+            clause,
+            cancelled,
+        };
+        out.push(super::GestureProgramEvent::Commit(GestureCommit {
+            node: ev.node,
+            kind,
+        }));
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct RecognizerReport {
+    pub clause: u32,
+    pub release_only: bool,
+    pub pan_updates: bool,
+}
+
 /// Drives a standalone or compound recognizer clause (`tap(taps=2)`, `long-press`, `pan`,
 /// `sequence(long-press, pan)`) against `engine` and emits typed [`GestureCommit`] events.
-pub(crate) fn apply_recognizer_event(
+pub(super) fn apply_recognizer_event(
     pid: super::ProgramId,
-    clause: u32,
+    report: &RecognizerReport,
     active: &mut Option<crate::HoldStart>,
     ev: super::GestureEvent,
-    now_s: f64,
     engine: &mut crate::Engine,
     out: &mut Vec<super::GestureProgramEvent>,
 ) -> Result<(), super::GestureError> {
     use super::{GestureEventKind, GesturePayload, GestureProgramEvent, HapticCue, HapticKind};
     use crate::{Change, HoldEnd, Property, Value};
 
+    let clause = report.clause;
+    let now_s = ev.time_s.max(engine.now());
+    if ev.kind != GestureEventKind::Ended {
+        if report.pan_updates {
+            #[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pinch)))]
+            pan_update(clause, ev, out);
+        }
+        if report.release_only {
+            return Ok(());
+        }
+    }
     let node = ev.node;
     let moved = |caught: Value, by: [f64; 2]| Value {
         x: caught.x + by[0],

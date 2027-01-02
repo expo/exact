@@ -180,6 +180,26 @@ fn parse_commit(
     let args = match kind {
         #[cfg(exact_host_appkit)]
         Wheel => vec![super::wheel::wheel_record(value)?],
+        #[cfg(any(not(exact_core_product), exact_pinch))]
+        PanUpdate => {
+            let nums = parse_n(value, 4)?;
+            let [dx, dy, clause, cancelled] = nums[..] else {
+                return None;
+            };
+            if !pixel(dx)
+                || !pixel(dy)
+                || clause != clause as u32 as f64
+                || !matches!(cancelled, 0. | 1.)
+            {
+                return None;
+            }
+            vec![
+                Value::Number(dx),
+                Value::Number(dy),
+                Value::Number(clause),
+                Value::Bool(cancelled == 1.),
+            ]
+        }
         SwipeRight | SwipeLeft | DoubleTap | LongPress | PanCancel | Contextmenu
             if value.is_empty() =>
         {
@@ -839,9 +859,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }) else {
             return Verdict::AppRefused;
         };
-        let ends_pinch =
-            cfg!(any(not(exact_core_product), exact_pinch)) && kind == NativeEvent::PinchRelease;
-        let slot = if ends_pinch {
+        let ends_contact = cfg!(any(not(exact_core_product), exact_pinch))
+            && (kind == NativeEvent::PinchRelease
+                || (kind == NativeEvent::PanUpdate && args.last() == Some(&Value::Bool(true))));
+        let slot = if ends_contact {
             self.navigable(target, kind)
         } else {
             self.live_native_slot(target, true)

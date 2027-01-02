@@ -122,6 +122,7 @@ pub fn is_gesture_commit(event: exact_plan::EventKind) -> bool {
             | EventKind::Pancancel
             | EventKind::Pinch
             | EventKind::Pinchrelease
+            | EventKind::Panupdate
             | EventKind::Panrelease
             | EventKind::Reorderdrop
     )

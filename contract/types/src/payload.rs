@@ -112,6 +112,7 @@ handlers! {
     "pan",
     // A pan that began ended (LLP 1057 §10.6 phase 2): release velocity.
     "panrelease",
+    "panupdate",
     "pancancel",
     // Two fingers, or a trackpad, moved in a pinch, and it ended.
     "pinch",
@@ -244,7 +245,7 @@ pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusiv
     }
     let payload = match attr {
         "pinch" | "pinchrelease" | "zoomend" => 3,
-        "transformgeometry" => 4,
+        "panupdate" | "transformgeometry" => 4,
         "transformrelease" => 6,
         "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease" | "reorderdrop"
         | "resize" => 2,
@@ -359,6 +360,11 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("scroll", _) => numbers(&["scrollLeft", "scrollTop"]),
         ("resize", _) => numbers(&["width", "height"]),
         ("pan", _) => numbers(&["dx", "dy"]),
+        ("panupdate", _) => {
+            let mut args: Vec<_> = numbers(&["dx", "dy", "clause"]);
+            args.push(("cancelled", "bool", "whether the pan lost the contact"));
+            args
+        }
         ("panrelease", _) => numbers(&["vx", "vy"]),
         ("zoomend", _) => numbers(&["scale", "centerX", "centerY"]),
         ("pinch" | "pinchrelease", _) => numbers(&["scale", "x", "y"]),

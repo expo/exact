@@ -593,6 +593,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "pan" => Handler("pan"),
         "pancancel" => Handler("pancancel"),
         "panrelease" => Handler("panrelease"),
+        "panupdate" => Handler("panupdate"),
         "pinch" => Handler("pinch"),
         "pinchrelease" => Handler("pinchrelease"),
         "navigate" => Handler("navigate"),
