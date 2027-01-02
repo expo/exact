@@ -1420,7 +1420,7 @@ component Deck(name: string):
 
 With a draft in Birds, picking Trees leaves Birds selected and asks before replacing it. **Keep Editing** leaves the text and history alone. **Discard** opens Trees once. Back asks the same question when it would remove the editor. Resizing the window preserves the visit and asks nothing.
 
-Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request.
+Keep the navigation action simple. The router remembers the move and rolls back other writes in that action. For a **Save** button that also closes the editor, see [Save and close a sheet without a discard question](#save-and-close-a-sheet-without-a-discard-question). A second selection cannot change the destination while the question is open. A forced reset, such as signing out, clears the request.
 
 On the web, the question also covers the browser's own Back and Forward. The browser moves before it tells the page, so the address changes for a moment and then returns. The history keeps every entry, and after **Discard** the draft does not come back with Forward. A browser without the [Navigation API](https://developer.mozilla.org/en-US/docs/Web/API/Navigation_API) loses the entries after the page that the person chose. Reloading, closing the tab or following a link to another site shows the browser's own question instead, in its own words. A browser asks it only if the person has used the page. An app that uses `-exact-confirm-leave` sends its whole navigation script with the first page.
 
@@ -1657,7 +1657,7 @@ component Editor:
 
 A task moves without asking. Include every edited field in `dirty` and restore them all on Cancel.
 
-For a [server write](contract.md#send-a-mutation), set `visit` when you submit. In the mutation's `then` action, update the saved values on success. Only then, if the draft still matches what you sent, raise `request`. Don't call `closeIfSaved` there: it would record whichever page is on top when the reply arrives.
+For a [server write](contract.md#send-a-mutation), set `visit` when you submit. In the mutation's `then` action, copy what you sent to the saved values and raise `request`. If the person has typed more since, the draft is still dirty and the sheet stays open. Don't call `closeIfSaved` there: it would record whichever page is on top when the reply arrives.
 
 Save the example as `app.contract` and this test as `app.test.contract`, then run `exact test`. `clock settle` runs the task.
 
