@@ -28,21 +28,26 @@ pub(crate) fn mentions_accent(text: &str) -> bool {
     text.contains("AccentColor")
 }
 
+fn local(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.kind == BindingKind::Style && b.id == StyleId::AccentColor as u16)
+}
+
 /// Publish the accent variables for a design accent, or when a role or
 /// preferred alert button reads a local `accent-color`.
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    let sets = |b: BindingsRow| b.kind == BindingKind::Style && b.id == StyleId::AccentColor as u16;
     value(plan).is_some()
-        || plan.bindings.iter().any(sets)
+        || local(plan)
             && (plan.strings.iter().any(mentions_accent)
-                || crate::press_keys::ALERT_DEFAULT.selected(plan))
+                || crate::press_keys::ALERT_DEFAULT.emitted(plan, plan.facts.tx_split))
 }
 
 /// The document's rules, empty for a design without an accent whose app publishes none of its own.
 /// A link keeps the page's accent where an `accent-color` replaces it for the controls.
 pub(crate) fn sheet(plan: &Plan, census: &Census) -> Result<Accent, String> {
     let Some(accent) = value(plan) else {
-        if !enabled(plan) {
+        if !local(plan) || !plan.strings.iter().any(mentions_accent) {
             return Ok(Accent::default());
         }
         let root = match &census.fragment {

@@ -19,6 +19,7 @@ component App:
   state who = "Robin"
   state cancels = 0
   state draft = ""
+  state suppress = false
   action abandon:
     cancels = cancels + 1
   action rename:
@@ -69,18 +70,54 @@ component App:
         input aria-label="Query" submit=abandon
         button "Find" -exact-return-presses="default" press=rename commandfor="search" command="close"
         button "Cancel" commandfor="search" command="close"
+      button "Busy" commandfor="busy" command="show-modal"
+      dialog id="busy" role="alertdialog" aria-label="Save changes?":
+        text "Waiting for a connection."
+        button "Cancel" commandfor="busy" command="close"
+        button "Save" disabled=true -exact-return-presses="default" press=rename commandfor="busy" command="close"
+      button "Suppress" commandfor="suppress" command="show-modal"
+      dialog id="suppress" role="alertdialog" aria-label="Rename?":
+        text "The link will change."
+        input type="checkbox" bind=suppress aria-label="Do not ask again"
+        button "Cancel" commandfor="suppress" command="close"
+        button "Rename" -exact-return-presses="default" press=rename commandfor="suppress" command="close"
 `;
 
 const dir = mkdtempSync(join(tmpdir(), 'exact-alert-'));
 let server;
+function publish(name, code, userInterfaceStyle) {
+  writeFileSync(join(dir, 'app.json'), JSON.stringify({
+    app: {id: 'dev.exact.test.alert', name: 'Alert'}, host: {web: {}}, userInterfaceStyle,
+  }));
+  writeFileSync(join(dir, 'app.contract'), code);
+  const args = ['--static-web', 'build', dir, '--out', join(dir, name)];
+  if (name === 'site--dev') args.push('--dev');
+  const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), ...args], {cwd: root});
+  expect(built.exitCode, built.stdout.toString()).toBe(0);
+}
 beforeAll(() => {
-  writeFileSync(join(dir, 'app.json'), '{"app":{"id":"dev.exact.test.alert","name":"Alert"},"host":{"web":{}}}');
-  writeFileSync(join(dir, 'app.contract'), source);
-  for (const mode of ['', '--dev']) {
-    const args = ['--static-web', 'build', dir, '--out', join(dir, 'site' + mode), ...mode ? [mode] : []];
-    const built = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), ...args], {cwd: root});
-    expect(built.exitCode, built.stdout.toString()).toBe(0);
-  }
+  publish('site', source);
+  publish('site--dev', source);
+  const confirm = `    column:
+      button "Open" commandfor="ask" command="show-modal"
+      dialog id="ask" role="alertdialog" aria-label="Delete?":
+        text "This cannot be undone."
+        button "Cancel" commandfor="ask" command="close"
+        button "Delete" destructive=true press=remove commandfor="ask" command="close"
+`;
+  const app = `component App:
+  state deleted = false
+  action remove:
+    deleted = true
+`;
+  publish('fixed', app + '  view:\n' + confirm, 'light');
+  const siblings = confirm.replace('column:', 'column color-scheme="dark":')
+    + confirm.replaceAll('ask', 'other').replace('Open', 'Alternate');
+  publish('parent', app + '  view:\n    column:\n' + siblings.replace(/^ /gm, '   '));
+  publish('choice', app + `  action dark:
+    setScheme("dark")
+  view:
+` + confirm + '      button "Dark" press=dark\n');
   server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: async request => {
     const {pathname} = new URL(request.url);
     const file = Bun.file(join(dir, pathname.endsWith('/') ? pathname + 'index.html' : pathname));
@@ -163,11 +200,53 @@ test('a screen reader hears the question as the name of the alert and not again 
 }, 30000);
 
 for (const engine of engines) {
+  test(`${engine}: a disabled default leaves Return to the focused button`, async () => {
+    const page = await (await suiteBrowser(engine)).newPage();
+    await page.goto(`http://127.0.0.1:${server.port}/site/`);
+    await page.getByRole('button', {name: 'Busy'}).click();
+    const cancel = page.getByRole('button', {name: 'Cancel'});
+    expect(await page.locator('#busy').evaluate(d => d === document.activeElement)).toBe(true);
+    await page.keyboard.press('Enter');
+    expect(await cancel.isVisible()).toBe(true);
+    await cancel.focus();
+    await page.keyboard.press('Enter');
+    expect(await cancel.isVisible()).toBe(false);
+    await page.close();
+  });
+
+  test(`${engine}: a suppression checkbox leaves focus and Return on the default`, async () => {
+    const page = await (await suiteBrowser(engine)).newPage();
+    await page.goto(`http://127.0.0.1:${server.port}/site/`);
+    await page.getByRole('button', {name: 'Suppress'}).click();
+    expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Rename');
+    await page.keyboard.press('Enter');
+    expect(await page.getByTestId('who').textContent()).toBe('Sam');
+    await page.close();
+  });
+
+  test(`${engine}: the card and destructive ink follow the app over the system`, async () => {
+    const page = await (await suiteBrowser(engine)).newPage();
+    const schemes = {};
+    for (const [site, system] of [['fixed', 'dark'], ['choice', 'light'], ['parent', 'light']]) {
+      await page.emulateMedia({colorScheme: system});
+      await page.goto(`http://127.0.0.1:${server.port}/${site}/`);
+      if (site === 'choice') await page.getByRole('button', {name: 'Dark'}).click();
+      await page.getByRole('button', {name: 'Open'}).click();
+      schemes[site] = await page.locator('dialog, [data-destructive]').evaluateAll(
+        nodes => nodes.map(node => getComputedStyle(node).colorScheme));
+    }
+    expect(schemes).toEqual({
+      fixed: ['light', 'light'], choice: ['dark', 'dark'], parent: ['dark', 'dark', 'light dark', 'light dark'],
+    });
+    await page.close();
+  });
+
   test(`${engine}: a three-action alert stacks full-width targets and keeps destructive text legible`, async () => {
     const page = await (await suiteBrowser(engine)).newPage({viewport: {width: 320, height: 568}});
     await page.goto(`http://127.0.0.1:${server.port}/site/`);
     await page.getByRole('button', {name: 'Delete…'}).click();
     const dialog = page.getByRole('alertdialog', {name: 'Delete Folder'});
+    expect(await page.locator('body').evaluate(b => getComputedStyle(b).colorScheme)).toBe('normal');
     for (const colorScheme of ['light', 'dark']) {
       await page.emulateMedia({colorScheme});
       const result = await dialog.evaluate(d => {

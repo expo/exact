@@ -40,7 +40,7 @@ impl SourceMap {
             {
                 span = at;
             }
-            r#"On the web, `-exact-return-presses="default"` needs a button in a `dialog role="alertdialog"`. Remove it or move the button into an alert."#.into()
+            r#"On the web, `-exact-return-presses="default"` needs a button in a `dialog role="alertdialog"`. Remove the attribute from a header or popover, or use a dialog for the alert."#.into()
         } else {
             format!(
                 r#"`{target}` does not support `-exact-return-presses="default"`. Remove it or use an explicit confirmation control."#

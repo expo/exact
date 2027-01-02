@@ -96,11 +96,13 @@ impl BoxScript {
     pub(crate) fn wanted(&self, plan: &Plan, page: &Page, census: &crate::census::Census) -> bool {
         let live = !page.activation.is_empty();
         let shared = plan.facts.tx_split || census.shared_region_url;
-        let later = || {
-            (self.sites(plan).iter())
-                .any(|&id| shared || crate::regions::emitted_node(plan, &plan.node(NodesId(id))))
-        };
-        page.html.contains(self.attribute) || live && later()
+        page.html.contains(self.attribute) || live && self.emitted(plan, shared)
+    }
+
+    pub(crate) fn emitted(&self, plan: &Plan, shared: bool) -> bool {
+        self.sites(plan)
+            .iter()
+            .any(|&id| shared || crate::regions::emitted_node(plan, &plan.node(NodesId(id))))
     }
 }
 

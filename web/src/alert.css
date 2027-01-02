@@ -15,7 +15,7 @@
 }
 /* Confirmation */
 @scope (dialog[role=alertdialog][closedby=closerequest]) to (dialog){
-:where(:scope:not([class],[style*=":"])){width:min(21.25rem,90%);color-scheme:light dark;background:Canvas;color:CanvasText;overflow-wrap:anywhere}
+:where(:scope:not([class],[style*=":"])){width:min(21.25rem,90%);background:Canvas;color:CanvasText;overflow-wrap:anywhere}
 @container style(--exact-alert:1){
 :where(button){flex:none;width:100%;min-height:max(44px,2.75rem);margin-top:0;background:color-mix(in srgb,currentColor 7%,transparent)}
 :where(button:enabled:hover){background:color-mix(in srgb,currentColor 12%,transparent)}

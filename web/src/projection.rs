@@ -126,6 +126,8 @@ pub(crate) struct Page {
     pub(crate) sides: styles::Sides,
     pub media_styles: bool,
     pub destructive_ink: props::destructive::Ink,
+    pub(crate) confirmation: bool,
+    pub(crate) inherited_alert: bool,
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
     /// A page that no other covers has a Markdown text or field that the reader in the browser
@@ -380,6 +382,13 @@ pub(crate) fn project_plan<'p>(
     plan.facts.transactional.take();
     census.local_turn |= plan.facts.local_turn();
     let live = live || plan.facts.local_turn();
+    if !live
+        && plan.router.is_some()
+        && plan.facts.route_arms.is_none()
+        && crate::press_keys::ALERT_DEFAULT.selected(&plan)
+    {
+        plan.facts.route_arms = Some(crate::regions::selection(&plan, runner)).into();
+    }
     if live {
         crate::commands::prove_row_ids(&plan);
     }

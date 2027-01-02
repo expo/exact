@@ -491,7 +491,9 @@ component Notes:
 
 On the web, the alert shows its `aria-label` above the message unless you give it a heading. Write the question once in `aria-label`. The alert follows the light or dark theme and stacks its buttons in the order you wrote them. Each button is at least 44 CSS pixels tall. Use `destructive=true` for an action such as Delete. It gets a red label and a tinted background. You can style individual buttons or the `::backdrop`. Styling the `dialog` itself gives you control of the whole layout.
 
-On iOS, macOS and the web, put `-exact-return-presses="default"` on one alert button to give it Return. A disabled default leaves the alert open. On the web, a prompt keeps focus in its field and Return presses the default unless you gave the field a `submit` action. If you move focus to a button, Return presses that button. Escape still cancels.
+On iOS, macOS and the web, put `-exact-return-presses="default"` on one alert button to give it Return. A disabled default leaves the alert open. Escape still cancels.
+
+On the web, the default needs a `dialog role="alertdialog"`. A popover on another element cannot take a default. A prompt keeps focus in its field and Return presses the default unless the field has a `submit` action. If you move focus to a button, Return presses that button.
 
 Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
 
