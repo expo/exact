@@ -501,6 +501,9 @@ pub(super) fn link_menu() -> Probe {
     scene.hidden = [12]
     check(firstAction().title == "Day trip" && firstAction().subtitle == nil, "hidden column title")
     scene.hidden = []
+    scene.verticalCaption = false
+    check(menuCaptionColumn(scene, 5, hidden: { _ in false }) == nil,
+          "a horizontal box became a caption column")
     scene.captionColumn = false
     let horizontal = firstAction()
     check(horizontal.title == "Lake Day trip" && horizontal.subtitle == nil,

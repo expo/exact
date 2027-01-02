@@ -55,6 +55,8 @@ fn menu_caption_column_has_one_or_two_texts_and_one_optional_image() {
     }
     for invalid in [
         source.replace("column gap", "row gap"),
+        source.replace("column gap", r#"column role="group" gap"#),
+        source.replace("column gap", r#"column role="separator" gap"#),
         format!("{source}{image}"),
         format!("{source}            text \"Third\"\n"),
         format!("{source}          text \"Outside\"\n"),

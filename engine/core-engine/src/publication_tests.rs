@@ -261,7 +261,7 @@ fn a_closed_menu_publishes_the_caption_axis_separately_from_its_button() {
       column id="folders" role="menu" popover="auto":
         button press=turn popovertarget="folders" popovertargetaction="hide" display="flex":
           image "symbol:archive" aria-hidden=true
-          column testId="caption" flex-direction=(stacked ? "column" : "row"):
+          column testId="caption" width=180 height=60 flex-direction=(stacked ? "column" : "row"):
             text "Archive"
             text "Folder"
 "#,

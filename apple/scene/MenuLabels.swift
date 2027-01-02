@@ -6,10 +6,11 @@ func menuCaptionColumn(_ scene: Snapshot, _ button: UInt32, hidden: (UInt32) -> 
   var image = false
   for id in scene.children(button) where !hidden(id) {
     switch scene.node(id)?.kind {
-    case SceneKind.image.rawValue where !image:
+    case let kind? where !image && isImageSceneKind(kind):
       image = true
     case SceneKind.box.rawValue where column == nil:
-      guard let authored: ExactSceneAuthored = scene.row(id, .authored),
+      guard scene.role(id) == .none,
+        let authored: ExactSceneAuthored = scene.row(id, .authored),
         authored.state & ExactSceneAuthored.vertical != 0
       else { return nil }
       column = id

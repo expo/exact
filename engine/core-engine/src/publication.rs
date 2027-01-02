@@ -1302,10 +1302,10 @@ impl<const SELECT: u32> Sites<SELECT> {
             })
         {
             state.0 &= !exact_scene::state::VERTICAL;
-            if computed_style.as_deref().is_some_and(|s| {
-                s.display.blockified() == Display::Flex
-                    && s.flex_direction == exact_core::style_ir::FlexDirection::Column
-            }) {
+            if computed_style
+                .as_deref()
+                .is_some_and(|s| s.is_flex_column())
+            {
                 state.0 |= exact_scene::state::VERTICAL;
             }
         }

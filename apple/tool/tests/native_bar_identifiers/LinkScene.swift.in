@@ -101,6 +101,7 @@ final class Snapshot {
     return id == 2 || id == 4 ? .menu : .none
   }
   var captionColumn = false
+  var verticalCaption = true
   func node(_ id: UInt32) -> ExactSceneNode? {
     if id == 40 || id == 41 { return nil }
     let inert = id == 9 && previewInert || id == 2 && menuInert || id == 20 && sectionInert
@@ -182,7 +183,7 @@ final class Snapshot {
         preferred: id == 9 && preview ? 1 : 0) as? T
     case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
     case .authored:
-      if id == 25 { return ExactSceneAuthored(state: ExactSceneAuthored.vertical) as? T }
+      if id == 25 { return ExactSceneAuthored(state: verticalCaption ? ExactSceneAuthored.vertical : 0) as? T }
       if id == 14 && symbolHidden { return ExactSceneAuthored(state: SceneState.hidden) as? T }
       if horizontal && palette && id == 20 && !hidden.contains(id) { return ExactSceneAuthored(state: SceneState.horizontalGroup) as? T }
       if palette && id == (center ? 8 : 5) { return ExactSceneAuthored(state: SceneState.checked) as? T }
