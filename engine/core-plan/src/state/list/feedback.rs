@@ -117,6 +117,12 @@ impl<'a> WindowReader<'a> {
             .map(|(list, _)| u32::try_from(list.len()).unwrap_or(u32::MAX))
     }
 
+    #[cfg(exact_choice_keys)]
+    pub(crate) fn indexes_items(self, id: SlotId) -> bool {
+        self.get(id)
+            .is_some_and(|(list, _)| !list.sections.grouped())
+    }
+
     pub(crate) fn generation(self, core: &CoreSession, id: SlotId) -> Option<u32> {
         match self {
             Self::Single(_, list, _) => list.mounts.live.get(&id).copied(),

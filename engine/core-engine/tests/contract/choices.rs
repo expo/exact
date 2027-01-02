@@ -410,18 +410,23 @@ fn window_keys_match_the_browser() {
             present(&mut engine, &mut scene);
             text_row(&scene, fields[2]);
         } else if engine.group_rows(owner).is_none() {
-            let stops: Vec<_> = scene
-                .item(owner)
-                .unwrap()
-                .children
-                .iter()
-                .copied()
-                .filter(|&id| scene.role(id) == Some(Role::Treeitem))
-                .collect();
+            // The host then reads only the mounted items.
+            let window = scene.row::<exact_scene::Authored>(owner).unwrap().0.value & 2;
+            assert_eq!(window, 0, "{line}");
+            let inside = |&id: &u32| match scene.role(id) {
+                Some(Role::Treeitem) => scene.parent(id) == Some(owner),
+                Some(Role::Option) => {
+                    core::iter::successors(Some(id), |&id| scene.parent(id)).any(|id| id == owner)
+                }
+                _ => false,
+            };
+            let stops: Vec<_> = scene.reading_order().into_iter().filter(inside).collect();
             let Choice::Focus(next) = choice_key(&scene, owner, &stops, at, key, false) else {
                 panic!("{line}");
             };
             at = next;
+        } else if key == "q" {
+            at = move_window(&mut engine, &mut scene, at, "type q");
         } else if key == "ze" {
             at = move_window(&mut engine, &mut scene, at, "type z");
             assert_eq!(scene.name(at).as_deref(), Some("Zoom"));
@@ -442,10 +447,6 @@ fn window_keys_match_the_browser() {
         assert_eq!(scene.name(at).as_deref(), Some(expected), "{line}");
         assert!(scene.reading_order().len() < 500);
     }
-    let last = move_window(&mut engine, &mut scene, at, "End");
-    assert_eq!(scene.name(last).as_deref(), Some("Tab499"));
-    let first = move_window(&mut engine, &mut scene, last, "Home");
-    assert_eq!(scene.name(first).as_deref(), Some("Tab0"));
 }
 
 #[cfg(all(exact_native, exact_choice_keys))]
@@ -482,11 +483,14 @@ fn a_horizontal_tab_list_follows_the_writing_direction() {
     assert_eq!(choose("ArrowDown"), Choice::Ignore);
     assert_eq!(choose("ArrowLeft"), Choice::Focus(tabs[1]));
     assert_eq!(choose("ArrowRight"), Choice::Focus(tabs[0]));
-    let last = move_window(&mut engine, &mut scene, tabs[0], "Previous");
-    assert_eq!(scene.name(last).as_deref(), Some("Tab499"));
+    let mut at = tabs[0];
+    for (key, expected) in [("Previous", "Tab499"), ("Home", "Tab0"), ("End", "Tab499")] {
+        at = move_window(&mut engine, &mut scene, at, key);
+        assert_eq!(scene.name(at).as_deref(), Some(expected), "{key}");
+    }
 }
 
-#[cfg(exact_choice_keys)]
+#[cfg(all(exact_choice_keys, not(exact_android_canvas)))]
 #[test]
 fn only_keyboard_groups_publish_choice_references() {
     use exact_scene::ComboReference;
@@ -515,4 +519,83 @@ fn only_keyboard_groups_publish_choice_references() {
         .collect();
     ids.sort_unstable();
     assert_eq!(ids, ["sections", "towns"]);
+}
+
+#[cfg(all(exact_native, exact_choice_keys, not(exact_android_canvas)))]
+fn named(scene: &Snapshot, name: &str) -> Option<u32> {
+    let mut order = scene.reading_order().into_iter();
+    order.find(|&id| {
+        matches!(
+            scene.role(id),
+            Some(exact_scene::Role::Option | exact_scene::Role::Treeitem)
+        ) && scene.name(id).as_deref() == Some(name)
+    })
+}
+
+#[cfg(all(exact_native, exact_choice_keys, not(exact_android_canvas)))]
+#[test]
+fn an_opening_arrow_skips_the_children_of_an_unavailable_child() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column role="tree":
+      button "Folder" role="treeitem" aria-expanded=true height=32
+      list virtualized=true role="group" height=96 estimated-item-height=32:
+        for n in range(300) key=n:
+          column:
+            button `Part${n}` role="treeitem" aria-expanded=true disabled=(n < 200) height=32
+            text "Pages"
+            column role="group":
+              button `Page${n}` role="treeitem" height=32
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let folder = named(&scene, "Folder").unwrap();
+    let down = move_window(&mut engine, &mut scene, folder, "Next");
+    assert_eq!(scene.name(down).as_deref(), Some("Page0"));
+    let child = move_window(&mut engine, &mut scene, folder, "Child");
+    assert_eq!(scene.name(child).as_deref(), Some("Part200"));
+}
+
+#[cfg(exact_choice_keys)]
+#[test]
+fn only_lists_in_keyboard_groups_publish_direction_and_window() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      column role="listbox":
+        button "Town" role="option"
+      list virtualized=true direction="rtl" height=96 estimated-item-height=32:
+        for n in range(100) key=n:
+          button n.toString() height=32
+      column role="tree":
+        list virtualized=true role="group" direction="rtl" height=96 estimated-item-height=32:
+          for n in range(100) key=n:
+            button n.toString() role="treeitem" height=32
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let lists: Vec<_> = scene
+        .reading_order()
+        .into_iter()
+        .filter(|&id| {
+            scene.item(id).unwrap().node.kind == exact_scene::Kind::Scroll as u32
+                && scene.item(id).unwrap().children.len() > 1
+        })
+        .map(|id| {
+            scene
+                .row::<exact_scene::Authored>(id)
+                .map_or(0, |(a, _)| a.value)
+        })
+        .collect();
+    assert_eq!(lists, [0, if cfg!(exact_android_canvas) { 0 } else { 3 }]);
 }

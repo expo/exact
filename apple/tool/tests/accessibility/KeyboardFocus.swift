@@ -2,7 +2,7 @@ import UIKit
 
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
-    if step == 43 {
+    if step == 44 {
       guard let titles = MainActor.assumeIsolated({ OpenMenu.of(host)?.items.map(\.title) })
       else { return poll() }
       if titles != ["Add"] { failures.append("Expected the Add menu") }
@@ -723,8 +723,15 @@ extension AccessibilityChecks {
         failures.append("Focus selected Zebra")
       }
       press("Zebra", key: " ")
-    default:
+    case 42:
       guard scene.all.contains(where: { scene.text($0) == "File 402" }) else { return poll() }
+      guard focus("Move 0") else {
+        failures.append("Could not focus the controlled menu item")
+        return finish()
+      }
+      press("Keep")
+    default:
+      expect("Move 1")
       if control("Child")?.focusGroupIdentifier?.hasPrefix("exact.") != true
         || !individualStop("Tea")
       {

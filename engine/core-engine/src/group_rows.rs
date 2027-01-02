@@ -40,6 +40,8 @@ pub enum Reach {
     First,
     Last,
     Next,
+    /// The first item after the focused branch that no other item holds.
+    Child,
     Previous,
     /// The next item whose label starts with what a person typed. A single letter starts after the
     /// focused item.
@@ -56,6 +58,17 @@ enum Spot {
     Rows(usize, usize),
     /// One of the items of such a row, if the row had the focus.
     Item(usize, usize),
+}
+
+/// Whether the keys of a listbox or a tree reach a list in it.
+#[cfg(all(exact_choice_keys, not(exact_android_canvas)))]
+pub(super) fn in_choices(reader: &ReaderProjection, list: SlotId) -> bool {
+    let owner = reader.ancestor(list, |id| {
+        id != list && reader.get(id).is_some_and(|row| boundary(&row.properties))
+    });
+    owner.and_then(|id| reader.get(id)).is_some_and(|row| {
+        row.properties.has_role_token("listbox") || row.properties.has_role_token("tree")
+    })
 }
 
 fn boundary(row: &Properties) -> bool {
@@ -227,7 +240,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 order.rotate_left(at?);
                 (true, "")
             }
-            Reach::Next => {
+            Reach::Next | Reach::Child => {
                 order.drain(..=at?);
                 (false, "")
             }
@@ -240,6 +253,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 order.rotate_left(at? + single);
                 (false, text.as_str())
             }
+        };
+        let fits = |item: &exact_core_plan::RowItem| {
+            starts(&item.label, typed) && !(item.nested && matches!(reach, Reach::Child))
         };
         enum Destination {
             Mounted(u32),
@@ -255,7 +271,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Spot::Rows(start, end) => {
                 let in_row = |row| {
                     let items = session.row_items(list, row, role)?;
-                    let mut items = items.iter().filter(|item| starts(&item.label, typed));
+                    let mut items = items.iter().filter(|item| fits(item));
                     let item = if backward {
                         items.next_back()
                     } else {
@@ -271,7 +287,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             Spot::Item(row, item) => {
                 let items = session.row_items(list, row, role)?;
-                let item = items.get(item).filter(|item| starts(&item.label, typed))?;
+                let item = items.get(item).filter(|item| fits(item))?;
                 Some(Destination::InRow(row, item.at))
             }
         };
@@ -312,7 +328,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             _ if typing => Reach::Typed(key.to_owned()),
             "Home" => Reach::First,
             "End" => Reach::Last,
-            "Next" | "Child" => Reach::Next,
+            "Next" => Reach::Next,
+            "Child" => Reach::Child,
             "Previous" => Reach::Previous,
             _ => return None,
         };

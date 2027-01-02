@@ -1245,19 +1245,17 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(exact_choice_keys)]
         let window = SELECT & exact_core_plan::WINDOWS != 0
             && kind == Kind::Scroll
-            && matches!(
-                exact_scene::Role::of(role),
+            && match exact_scene::Role::of(role) {
+                Some(exact_scene::Role::Listbox | exact_scene::Role::Tree) => true,
+                #[cfg(not(exact_android_canvas))]
+                Some(exact_scene::Role::Menu | exact_scene::Role::Tablist) => true,
+                #[cfg(not(exact_android_canvas))]
                 Some(
-                    exact_scene::Role::Listbox
-                        | exact_scene::Role::Tree
-                        | exact_scene::Role::Menu
-                        | exact_scene::Role::Tablist
-                        | exact_scene::Role::Group
-                        | exact_scene::Role::List
-                        | exact_scene::Role::None
-                )
-            )
-            && core.list_total_count(row.id).is_some();
+                    exact_scene::Role::Group | exact_scene::Role::List | exact_scene::Role::None,
+                ) => crate::group_rows::in_choices(&core.reader(), row.id),
+                _ => false,
+            }
+            && core.list_indexes_items(row.id);
         #[cfg(not(exact_choice_keys))]
         let window = false;
         #[cfg(exact_choice_keys)]

@@ -25,8 +25,13 @@ ArrowDown Action0
 End Action499
 ArrowUp Action497
 Enter Action497 Run497
+q Quit
 Focus Tab0
 ArrowUp Tab499
 ArrowDown Tab0
 ArrowDown Tab1
 Space Tab1 Page1
+Focus Country0
+End Country3
+ArrowUp Country2
+Home Country0

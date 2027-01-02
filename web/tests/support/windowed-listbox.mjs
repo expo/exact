@@ -58,7 +58,8 @@ export function registerWindowedChoices(published) {
       let picked = 'None';
       for (const line of windowKeys('txt').trim().split('\n')) {
         const [key, label, selection] = line.split(' ');
-        if (key === 'Focus') await page.getByText(label, {exact:true}).first().evaluate(n => n.closest('button').focus());
+        // On the web, a letter moves no focus in a menu.
+        if (key === 'Focus' || key === 'q') await page.getByText(label, {exact:true}).first().evaluate(n => n.closest('button').focus());
         else if (key === 'ze') await page.keyboard.type(key);
         else await page.keyboard.press(key);
         expect(await page.locator(':focus').textContent(), line).toBe(label);

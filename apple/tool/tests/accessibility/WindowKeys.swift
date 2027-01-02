@@ -45,8 +45,8 @@ extension AccessibilityChecks {
         failures.append("Could not focus \(fields[1])")
         return finish()
       }
-    case "ze":
-      for text in ["z", "e"] {
+    case "ze", "q":
+      for text in fields[0].map(String.init) {
         let press = GridPress()
         press.letter = Letter()
         press.letter?.text = text

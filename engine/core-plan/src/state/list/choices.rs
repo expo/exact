@@ -12,6 +12,8 @@ use exact_plan::EventKind;
 pub struct RowItem {
     /// Its place among the items of the row, with those that do not take the focus.
     pub at: usize,
+    /// Whether another item of the row holds it, as a branch holds its children.
+    pub nested: bool,
     pub label: String,
 }
 
@@ -105,6 +107,13 @@ impl Reader<'_> {
         }
     }
 
+    fn member(&self, role: &str) -> bool {
+        has_role_token(role, self.role)
+            || self.role == "menuitem"
+                && (has_role_token(role, "menuitemcheckbox")
+                    || has_role_token(role, "menuitemradio"))
+    }
+
     /// Fields, selects and sliders keep their own keys, so they are no items.
     fn focusable(&self, node: &Node<Value>) -> bool {
         let Some(row) = self.plan.nodes.get(node.declaration as usize) else {
@@ -126,7 +135,7 @@ impl Reader<'_> {
             || handlers.any(|h| self.plan.handler(h).event == EventKind::Press)
     }
 
-    fn read(&mut self, node: &Node<Value>, off: bool, visible: bool) {
+    fn read(&mut self, node: &Node<Value>, off: bool, visible: bool, nested: bool) {
         let role = string(node, Field::Role).unwrap_or("");
         let dialog = string(node, Field::String(StringProperty::SemanticTag)) == Some("dialog");
         if dialog || BOUNDARIES.iter().any(|word| has_role_token(role, word)) {
@@ -134,23 +143,31 @@ impl Reader<'_> {
         }
         let off = off || undisplayed(node) || on(node, &OFF);
         let visible = visibility(node).unwrap_or(visible);
-        if has_role_token(role, self.role)
-            || self.role == "menuitem"
-                && (has_role_token(role, "menuitemcheckbox")
-                    || has_role_token(role, "menuitemradio"))
-        {
+        let item = self.member(role);
+        if item {
             if !off && visible && self.focusable(node) {
                 let mut name = Name::default();
                 self.name(node, false, &mut name);
                 self.found.push(RowItem {
                     at: self.count,
+                    nested,
                     label: name.text,
                 });
             }
             self.count += 1;
         }
+        // The relationship that `exact_scene::choices::branch` reads from mounted items.
+        let (mut branch, mut open) = (false, false);
         for child in &node.children {
-            self.read(child, off, visible);
+            let role = string(child, Field::Role).unwrap_or("");
+            let held = branch && has_role_token(role, "group");
+            self.read(child, off, visible, nested || item || held);
+            if self.member(role) {
+                open = on(child, &[PropId::AccessibilityExpanded]);
+                branch = true;
+            } else {
+                branch = open;
+            }
         }
     }
 }
@@ -178,7 +195,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             count: 0,
             found: Vec::new(),
         };
-        reader.read(&self.evaluate_row(list, row)?.node, false, true);
+        reader.read(&self.evaluate_row(list, row)?.node, false, true, false);
         Some(reader.found)
     }
 }

@@ -28,7 +28,7 @@ extension ExactMacAppDelegate {
       "ArrowUp": ("\u{f700}", 126), "ArrowDown": ("\u{f701}", 125),
       "ArrowRight": ("\u{f703}", 124),
       "Home": ("\u{f729}", 115), "End": ("\u{f72b}", 119),
-      "Enter": ("\r", 36), "Space": (" ", 49), "z": ("z", 6), "e": ("e", 14),
+      "Enter": ("\r", 36), "Space": (" ", 49), "z": ("z", 6), "e": ("e", 14), "q": ("q", 12),
     ]
     var picked = "None"
     for step in windowKeys.split(separator: "\n") {
