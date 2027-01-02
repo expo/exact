@@ -61,11 +61,13 @@ data class ImageDemandSpec(
  */
 class ImageStore(
     context: Context,
-    private val assets: AssetManager,
+    assets: AssetManager,
     private val transport: HttpTransport,
     private val address: (String) -> String,
     private val onBatchReady: () -> Unit,
 ) : ImageSizeHost() {
+    private val files = context.pictureFiles(assets)
+
     // The uniform renderer needs room for more: [isUnscaled] keeps more pixels, and each takes 4 bytes, not 2.
     private val maxRamBytes = (if (UNIFORM) 2 else 1) * (Runtime.getRuntime().maxMemory() / 8L)
         .coerceIn(12L * 1024L * 1024L, 32L * 1024L * 1024L)
@@ -262,6 +264,8 @@ class ImageStore(
         expected = ArrayList()
         enqueueLookup(HTTP_PRIORITY_HIGH) {
             for (key in diskCache.first()) synchronized(expecting) {
+                // A window that has yet to open can still refuse the selected release.
+                if (SIGNED_PICTURES && bundledAssetPath(key.url) != null) return@synchronized
                 (expected ?: return@enqueueLookup).add(key)
                 requestIfNeeded(key, HTTP_PRIORITY_HIGH, null, expects = true)
             }
@@ -284,7 +288,7 @@ class ImageStore(
         // By their boxes one as large as the screen has room, and two have not.
         var left = maxRamBytes / 2
         first = specs.filter { it.away == 0f && it.widthPx > 0 && it.heightPx > 0 && it.fit and FIT_MASK != FIT_NONE }
-            .filter { it.url.startsWith("http") || bundledAssetPath(it.url) != null }
+            .filter { it.url.startsWith("http") || !SIGNED_PICTURES && bundledAssetPath(it.url) != null }
             .distinctBy(::keyOf)
             .take(MOST_EXPECTED)
             .takeWhile {
@@ -946,7 +950,7 @@ class ImageStore(
         }
 
         fun source(): ImageDecoder.Source? = when {
-            asset != null -> ImageDecoder.createSource(assets, asset)
+            asset != null -> files.pictureSource(asset)
             bytes != null -> ImageDecoder.createSource(ByteBuffer.wrap(bytes))
             // The decoder reads the file itself. An array for each would fill the heap while a long page is scrolled.
             kept != null -> ImageDecoder.createSource {

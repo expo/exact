@@ -150,15 +150,17 @@ fn transactional_fact(plan: &Plan) -> bool {
         || sources::shares_answers(plan) && plan.resources.iter().any(|r| !r.gate.is_empty())
         || !sources::failures(plan).current.is_empty()
         || sources::failures(plan).message
-        || plan
-            .resources
-            .iter()
-            .any(|r| sources::graphql(plan).any(|name| name == plan.str(r.source)))
+        || {
+            let posts: std::collections::BTreeSet<_> = sources::graphql(plan).collect();
+            (plan.resources.iter()).any(|r| posts.contains(plan.str(r.source)))
+        }
         || plan
             .slots
             .iter()
             .enumerate()
-            .any(|(id, s)| s.owner.is_some() && plan.delayed_slot(id))
+            .filter(|(_, slot)| slot.owner.is_some())
+            // The resource script has one variable for a slot, not one for each row.
+            .any(|(id, _)| plan.delayed_slot(id) || !crate::bindings::only_starts(plan, id as u32))
         || plan.view_handlers().any(|h| {
             use exact_plan::EventKind::{Navigate, Reachend};
             matches!(h.event, Reachend | Navigate)
@@ -403,7 +405,7 @@ impl<'a> NodeContext<'a> {
         if pressable {
             attrs.push("type:\"button\"".into());
             let reset = props::pressable_reset(plan, id);
-            base.push_str(if implied {
+            base.push_str(if implied && !reset.is_empty() {
                 reset.strip_suffix("color:inherit;").unwrap()
             } else {
                 &reset

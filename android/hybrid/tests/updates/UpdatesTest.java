@@ -147,7 +147,13 @@ public final class UpdatesTest {
     private static void anOpenWindowKeepsItsRelease() {
         List<String> dropped = new ArrayList<>();
         ReleaseWindows windows = windows(dropped);
+        ReleasePictures pictures = new ReleasePictures(windows.getFiles(), new AssetManager(), name ->
+                name.equals("assets/mark.png") || name.equals("ExactImages/mark.svg.png") ? "blue".getBytes() : null);
+        check(new String(pictures.picture("ExactImages/mark.svg.png")).equals("blue"), "the baked drawing");
+        check(new String(pictures.picture("app_assets/mark.png")).equals("blue"), "the selected picture");
+        check(pictures.picture("app_assets/other.png") == null, "an omitted picture uses the APK");
         long first = windows.open((files, start) -> plan(files).equals("new plan") ? 0L : 7L);
+        check(pictures.picture("app_assets/mark.png") == null, "rollback restores the APK picture");
         check(first == 7 && dropped.size() == 1, "a refused update gives way to the release before");
 
         dropped.clear();
