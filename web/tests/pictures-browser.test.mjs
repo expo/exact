@@ -72,7 +72,7 @@ async function visit(reply,body,address=url,window=browser){
       return image;
     };
   });
-  await page.route(/photos\.example/,route=>{
+  if(reply)await page.route(/photos\.example/,route=>{
     const request=route.request();
     if(request.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
     const id=Number(request.url().split('/').at(-2)),token=request.headers().authorization;
@@ -291,12 +291,24 @@ test('a page that keeps pictures asks once for each of 500, across rows, visits 
 },240000);
 
 test('kept pictures belong to their account, and signing out removes them',async()=>{
-  await keeping(()=>picture,async(page,asked)=>{
+  // Intercepting requests disables the browser's HTTP cache. Let it see a fresh reply without Vary.
+  const asked=[];
+  const photos=Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){
+    if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
+    asked.push(request.headers.get('Authorization'));
+    return new Response(png,{headers:{...picture.headers,'Cache-Control':'private, max-age=3600'}});
+  }});
+  servers.push(photos);
+  const site=variant('accounts',{...kept,
+    'app.contract':text=>kept['app.contract'](text).replace('http://photos.example',photos.url.origin),
+  });
+  await visit(null,async page=>{
     await settled(page,0);
     await keptCount(page,13);
+    expect(asked).toEqual(Array(13).fill('Bearer one'));
     await press(page,'other');
     await keptCount(page,26);
-    expect(asked.length).toBe(26);
+    expect(asked.slice(13)).toEqual(Array(13).fill('Bearer two'));
     await press(page,'first');
     await settled(page,0);
     await press(page,'next');
@@ -312,7 +324,7 @@ test('kept pictures belong to their account, and signing out removes them',async
     await press(page,'first');
     await settled(page,0);
     expect(asked.length).toBe(43);
-  });
+  },site.url);
 },120000);
 
 test('a row that comes back before its picture is saved needs no request',()=>keeping(()=>picture,async(page,asked)=>{
