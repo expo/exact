@@ -20,6 +20,7 @@ notebook-write-stamps = ["projected-order"]
 timer = []
 # The build selects this for an app whose plan sends HTTP requests.
 requests = ["dep:exact-loader"]
+served-timeout = ["requests", "timer"]
 header-secrets = ["requests", "dep:exact-apple-keychain", "exact-engine-origin/local-headers"]
 
 [target.'cfg(target_os = "macos")'.dependencies]

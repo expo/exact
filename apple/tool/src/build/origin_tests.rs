@@ -33,6 +33,7 @@ const SERVED: &str = r#"type Product = {
 }
 source products() -> Product[]:
   url "https://products.example/items"
+  timeout 1500
 collection items: Product key id from products():
   order (id)
 component App:
@@ -522,8 +523,10 @@ fn a_served_collection_selects_the_carrier() {
     .unwrap();
 
     assert!(transport::should_link(true, false, &plan));
-    let ((_, registry), _) =
-        crate::selection::swift_origin_registry(&selected.unwrap().envelope).unwrap();
+    let selected = selected.unwrap();
+    let features = selected.archive.collection.features();
+    assert!(features.contains(&"served-timeout"));
+    let ((_, registry), _) = crate::selection::swift_origin_registry(&selected.envelope).unwrap();
     assert!(registry.contains("exact_origin_links_requests(links)"));
 }
 
@@ -822,6 +825,7 @@ fn the_apple_origin_selection_is_the_one_the_native_hosts_emit() -> Result<()> {
         let emitted = exact_core_link::emit_collection(&compiled.plan);
         let expected = match apple {
             OriginCollection::Flat => "exact_engine_origin::CollectionLinks::FLAT",
+            OriginCollection::TimedSource => panic!("this fixture has no source"),
             OriginCollection::Projected => {
                 "exact_engine_origin::CollectionLinks::FLAT.with_projected_order()"
             }

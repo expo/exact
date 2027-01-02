@@ -414,6 +414,7 @@ fn carrier_probe(data_only: bool) {
     listener.set_nonblocking(true).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_server = Arc::clone(&stop);
+    let observed = dir.clone();
     let server = std::thread::spawn(move || {
         let mut held = Vec::new();
         while !stop_server.load(Ordering::Relaxed) {
@@ -429,6 +430,11 @@ fn carrier_probe(data_only: bool) {
                         );
                         let _ = stream.flush();
                     } else {
+                        for path in ["slow", "items"] {
+                            if req.starts_with(&format!("GET /close/{path} ")) {
+                                fs::write(observed.join(path), []).unwrap();
+                            }
+                        }
                         held.push(stream);
                     }
                 }
@@ -582,20 +588,32 @@ do {{
     check(probe_poll_on_freed() == 0, "polled freed session: \(probe_poll_on_freed())")
 }}
 
-// 2. close() suppresses in-flight delivery even when seed == "late".
-probe_reset()
-do {{
+// 2. Both hosts close the carrier before freeing the view. The served request
+// has the same lifetime as an ordinary request, even with a late callback.
+for (path, limit) in [("slow", UInt32(0)), ("items", 1500)] {{
+    probe_reset()
     let c = URLCarrier(session: session, queue: .main, changed: {{}})
     c.seed = "late"
-    probe_enqueue_request(7, "http://127.0.0.1:{port}/slow")
+    probe_limit(limit)
+    probe_enqueue_request(7, "http://127.0.0.1:{port}/close/\(path)")
     c.pump()
-    spin(0.06)
+    let until = Date().addingTimeInterval(5)
+    while !FileManager.default.fileExists(atPath: path) && Date() < until {{
+        CFRunLoopRunInMode(.defaultMode, 0.01, true)
+    }}
+    check(FileManager.default.fileExists(atPath: path), "server never received \(path)")
+    let tasks = Mirror(reflecting: c).descendant("tasks") as! [UInt64: URLSessionDataTask]
+    let task = tasks[7]!
     c.close()
     probe_mark_freed(true)
-    spin(0.2)
+    while probe_release_count() == 0 && Date() < until {{
+        CFRunLoopRunInMode(.defaultMode, 0.01, true)
+    }}
+    check((task.error as? URLError)?.code == .cancelled, "close left \(path) running")
     check(probe_deliver_on_freed() == 0, "delivered to freed session under seed=late")
     check(probe_release_count() == 1, "expected 1 release after close, got \(probe_release_count())")
 }}
+probe_limit(0)
 
 // 3. Uppercase HTTP scheme is accepted and calls changed().
 probe_reset()
@@ -797,7 +815,7 @@ print("CARRIER PROBE OK")
     )
     .unwrap();
 
-    let output = Command::new(&bin).output().unwrap();
+    let output = Command::new(&bin).current_dir(&dir).output().unwrap();
     stop.store(true, Ordering::Relaxed);
     let _ = server.join();
     let _ = fs::remove_dir_all(&dir);

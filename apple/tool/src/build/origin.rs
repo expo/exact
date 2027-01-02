@@ -264,7 +264,6 @@ pub(super) fn select_collection(
     if !origin.account_sources {
         super::app_bytecode::admit_origin(&plan.0, &plan.1)?;
     }
-    reject_if!(plan.0.app_id.is_empty() => refusal(source, origin.range, crate::selection::COLLECTION_ID.into()));
     Ok((plan, origin))
 }
 
@@ -357,6 +356,7 @@ impl Origin {
             }
             (ORIGIN | SERVED, Target::Standalone(app_dir, compile_only)) => {
                 let plan = compiled.plan.plan();
+                reject_if!(plan.app_id.is_empty() => refusal(source, range, crate::selection::COLLECTION_ID.into()));
                 crate::selection::check_served(
                     &compiled,
                     super::publication::supports_multiple_scenes(plan),

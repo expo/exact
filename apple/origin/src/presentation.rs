@@ -150,6 +150,8 @@ impl Presentation {
         #[cfg(any(test, feature = "timer"))]
         if let Some((zero, Some(offset))) = opened {
             self.clock.base = zero - offset;
+            #[cfg(any(feature = "served-timeout", all(test, feature = "requests")))]
+            self.arm_served();
             #[cfg(test)]
             if self.clock.seed == Some(Seed::IgnoredOffset) {
                 self.clock.base = zero;
@@ -240,6 +242,10 @@ impl Presentation {
     /// preserving the first refusal while finishing eligible firings through `elapsed`.
     #[cfg(any(test, feature = "timer"))]
     fn clock_to(&mut self, elapsed: f64) -> bool {
+        #[cfg(any(feature = "served-timeout", all(test, feature = "requests")))]
+        if !self.expire_served(elapsed) {
+            return false;
+        }
         let engine = &self.started.engine.0;
         let due = engine
             .is_open()
@@ -762,19 +768,25 @@ entry!(exact_origin_view_clock_origin(view) -> f64 { view.clock.base });
 
 #[cfg(any(test, feature = "timer"))]
 entry!(exact_origin_view_deadline(s, now: f64, at: *mut f64, leeway: *mut f64) -> bool {
-    let Some((due, tolerance)) = s
-        .started
-        .engine
-        .0
-        .is_open()
-        .then(|| s.started.engine.0.timer_deadline())
-        .flatten()
-    else {
+    let engine = &s.started.engine.0;
+    if !engine.is_open() {
+        return false;
+    }
+    let next = engine.timer_deadline();
+    #[cfg(any(feature = "served-timeout", all(test, feature = "requests")))]
+    if let Some(due) = s.served_deadline().filter(|at| next.is_none_or(|(other, _)| *at <= other)) {
+        (*at, *leeway) = (s.clock.base + due, 0.);
+        return true;
+    }
+    let Some((due, tolerance)) = next else {
         return false;
     };
     let when = s.clock.base + due;
     let wait = (when - now).max(0.);
-    (*at, *leeway) = (when, tolerance.max(wait / 10.));
+    let slack = tolerance.max(wait / 10.);
+    #[cfg(any(feature = "served-timeout", all(test, feature = "requests")))]
+    let slack = s.served_deadline().map_or(slack, |limit| slack.min(limit - due));
+    (*at, *leeway) = (when, slack);
     true
 });
 
@@ -902,8 +914,6 @@ entry!(exact_origin_view_image_sizes(
 /// The applier owns the session, transfers it once and performs no further calls.
 #[no_mangle]
 pub(super) unsafe extern "C" fn exact_origin_view_free(raw: *mut c_void) {
-    #[cfg(feature = "requests")]
-    (*raw.cast::<Presentation>()).close_requests();
     drop(Box::from_raw(raw.cast::<Presentation>()));
 }
 

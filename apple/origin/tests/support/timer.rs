@@ -1257,7 +1257,7 @@ component Home:
 
 #[cfg(all(feature = "requests", not(feature = "windows")))]
 #[test]
-fn served_rows_survive_restart_refusal_and_cancellation() {
+fn served_rows_survive_restart_refusal_and_timeout() {
     use super::requests::{exact_carrier_deliver, exact_carrier_poll};
     use exact_apple_session::CarrierRequest;
     use exact_engine_api::{Reply, Work};
@@ -1293,25 +1293,39 @@ component App:
           row height=48:
             text item.title
 "#;
+    let default = clock_fixture(&source.replace("  timeout 60000\n", ""));
     let long = clock_fixture(source);
-    let short = clock_fixture(&source.replace("60000", "1500"));
-    let mut carrier = Carrier::default();
+    let short_source = source.replace("60000", "1500");
+    let short = clock_fixture(&short_source);
+    let with_timer = clock_fixture(&short_source.replace(
+        "  view:",
+        r#"  state fired = false
+  action tick
+    fired = true
+  task wait when !fired key=fired
+    after(1490, tick)
+  view:"#,
+    ));
     let directory = tempfile::tempdir().unwrap();
     let good = r#"[{"id":1,"title":"Tea"}]"#;
-    for (id, (status, body)) in [
-        (200, good),
-        (200, "{}"),
-        (200, ""),
-        (206, "[]"),
-        (200, "[]"),
+    let late = r#"[{"id":2,"title":"Coffee"}]"#;
+    for (id, (app, limit, status, body)) in [
+        (&default, 0, 200, good),
+        (&long, 60000, 200, "{}"),
+        (&with_timer, 1500, 200, late),
+        (&short, 1500, 206, "[]"),
+        (&short, 1500, 200, late),
+        (&short, 1500, 200, "[]"),
     ]
     .into_iter()
     .enumerate()
     {
-        let app = if id == 0 { &long } else { &short };
+        let mut carrier = Carrier::default();
         let (raw, wakes) = mount_in(app, directory.path(), id as u64 + 1);
+        host_clock!(now, 50_000., 50_000.);
         unsafe {
-            assert!(exact_origin_view_open(raw, b"/".as_ptr(), 1));
+            assert!(exact_origin_view_live_clock(raw, now));
+            open(raw, false);
             let wait = || {
                 wakes.recv_timeout(Duration::from_secs(10)).unwrap();
                 (*raw.cast::<Presentation>()).pump();
@@ -1338,45 +1352,67 @@ component App:
             assert_eq!(carrier.sent.len(), 1);
             let request = carrier.sent.pop().unwrap();
             assert_eq!(request.1.url, "https://products.example/items");
-            if body.is_empty() {
-                (*raw.cast::<Presentation>()).close_requests();
+            assert_eq!(carrier.limits, [limit]);
+            let due = (limit != 0).then_some(50_000. + f64::from(limit));
+            if id == 2 {
+                // Coalescing the earlier timer must not defer cancellation.
+                let (at, leeway) = deadline(raw, now()).unwrap();
+                assert_eq!(at, 51_490.);
+                assert!(at + leeway <= 51_500., "{at} + {leeway}");
+                assert!(exact_origin_view_wake(raw, at));
+            }
+            assert_eq!(deadline(raw, now()).map(|d| d.0), due);
+            if body == late {
+                assert!(exact_origin_view_wake(raw, 51_499.));
+                assert_eq!(deadline(raw, now()).map(|d| d.0), due);
+                if id == 2 {
+                    assert!(exact_origin_view_wake(raw, 51_500.));
+                    exact_carrier_poll(raw, context, start, abort);
+                    assert_eq!(carrier.aborted, [request.1.capability.info().ticket]);
+                }
+                // The reply can get to the main queue before the wake.
+                set_host!(53_000.);
+            }
+            let reply = Reply::Response {
+                status,
+                headers: vec![],
+                body: body.as_bytes().to_vec(),
+            };
+            let mut len = 0;
+            let verdict = exact_carrier_deliver(
+                raw,
+                ptr::from_ref(&*request).cast(),
+                Box::into_raw(Box::new(reply)).cast(),
+                &mut len,
+            );
+            assert_eq!(deadline(raw, now()), None);
+            if body == late {
+                assert_eq!(slice::from_raw_parts(verdict, len), b"Cancelled");
                 exact_carrier_poll(raw, context, start, abort);
                 assert_eq!(carrier.aborted, [request.1.capability.info().ticket]);
             } else {
-                let reply = Reply::Response {
-                    status,
-                    headers: vec![],
-                    body: body.as_bytes().to_vec(),
-                };
-                let mut len = 0;
-                exact_carrier_deliver(
-                    raw,
-                    ptr::from_ref(&*request).cast(),
-                    Box::into_raw(Box::new(reply)).cast(),
-                    &mut len,
-                );
-                if status == 206 || body == "{}" {
-                    // failed(items) tests for a populated failure slot.
-                    while !matches!(
-                        slot(raw, "#collection:failure:items"),
-                        Some(Value::Option(Some(_)))
-                    ) {
-                        wait();
-                    }
-                    assert!(tea_saved());
-                } else if body == good {
-                    while !tea_saved() {
-                        wait();
-                    }
-                } else {
-                    while !matches!(slot(raw,"items"), Some(Value::List(rows)) if rows.is_empty()) {
-                        wait();
-                    }
+                assert!(carrier.aborted.is_empty());
+            }
+            if status == 206 || body == "{}" || body == late {
+                let failure = || slot(raw, "#collection:failure:items");
+                while !matches!(failure(), Some(Value::Option(Some(_)))) {
+                    wait();
+                }
+                if body == late {
+                    assert!(matches!(failure(), Some(Value::Option(Some(record)))
+                        if matches!(&*record, Value::Record(fields) if fields[0].as_str() == Some("timeout"))));
+                }
+                assert!(tea_saved());
+            } else if body == good {
+                while !tea_saved() {
+                    wait();
+                }
+            } else {
+                while !matches!(slot(raw,"items"), Some(Value::List(rows)) if rows.is_empty()) {
+                    wait();
                 }
             }
             exact_origin_view_free(raw);
         }
     }
-    assert_eq!(carrier.limits, [60000, 1500, 1500, 1500, 1500]);
-    assert_eq!(carrier.aborted.len(), 1);
 }

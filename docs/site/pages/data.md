@@ -412,6 +412,7 @@ In a standalone iOS or macOS app with one window, use `from` for a read-only cop
 type Product = { id: number, title: string }
 source products() -> Product[]:
   url "https://products.example/items"
+  timeout 1500
 collection items: Product key id from products():
   order (id)
 component App:
@@ -422,7 +423,9 @@ component App:
           text item.title
 ```
 
-The app reads saved rows and asks for a fresh list each time it opens. A valid reply replaces the whole list, including when the array is empty. If the device is offline, the server returns HTTP 204, 205 or 206, or the reply fails validation, the saved rows stay in place. Use `failed(items)` to show that the refresh failed. Use one key, order by that key and return all rows in one reply with fields named as declared. Leave out sign-in, kept mutations and field mappings. On macOS, use a device-local `origin` collection if your app needs signed updates through `delivery.json`.
+The app reads saved rows and asks for a fresh list each time it opens. A valid reply replaces the whole list, including when the array is empty. Here `timeout 1500` cancels the request after 1.5 seconds and the app ignores a late reply. Omit that line to use the host’s default. The saved rows stay in place if the request times out, the device is offline, the server returns HTTP 204, 205 or 206, or the reply fails validation. Use `failed(items)` to show that the refresh failed.
+
+Use one key, order by that key and return all rows in one reply with fields named as declared. Leave out sign-in, kept mutations and field mappings. On iOS and macOS, use a device-local `origin` collection if your app needs signed updates through `delivery.json`.
 
 ### Change records
 

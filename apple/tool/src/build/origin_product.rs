@@ -751,6 +751,7 @@ pub(super) fn archive_directory(
 ) -> PathBuf {
     let name = match collection {
         OriginCollection::Flat => "rust-origin",
+        OriginCollection::TimedSource => "rust-origin-served",
         OriginCollection::Projected => "rust-origin-projected",
         OriginCollection::Notebook => "rust-origin-notebook",
     };

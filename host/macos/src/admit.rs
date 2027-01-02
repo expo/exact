@@ -118,17 +118,15 @@ pub(crate) fn collection_product(
         "Remove beforeunload and cancelClose() from the macOS collection. They require a standalone app.");
     let Some(account) = account_origin::select(dir, collection)? else {
         let name = &collection.declaration().name;
+        reject_if!(plan.app_id.is_empty() => selection::COLLECTION_ID.into());
         if collection.declaration().served.is_some() {
             let config = MacosAppConfig::load(dir)?;
             let selected =
                 crate::select::select_host(plan, &config, false, crate::select::Session::Origin);
             selection::check_served(compiled, selected.shared_app, "macos")?;
-            reject_if!(contract::delivery_file(dir).exists() =>
-                "Remove delivery.json or use a device-local `origin` collection for signed Mac updates.");
         }
         reject_if!(exact_core_plan::native_tables::plan_uses_named_windows(plan) =>
             r#"The local macOS collection `{name}` supports unnamed windows. Use target="_blank" or openWindow without a name."#);
-        reject_if!(plan.app_id.is_empty() => selection::COLLECTION_ID.into());
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)
             .map(|_| None)
             .map_err(|failure| format!("On macOS, {}", failure.message()));

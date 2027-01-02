@@ -833,9 +833,8 @@ component Rooms:
 }
 
 #[test]
-fn served_collection_refuses_signed_mac_updates_before_linking() {
+fn served_collection_refuses_signed_updates_before_linking() {
     let mut boot = mobile::linux_bootstrap(&mut mobile::common::Fixture::new());
-    boot["target"] = "macos-arm64".into();
     let source = br#"type Product = { id: number }
 source products() -> Product[]:
   url "https://products.example/items"
@@ -848,24 +847,31 @@ component App:
         row height=48:
           text item.id
 "#;
-    let (out, _) = run(
-        "exact check macos",
-        &[
-            ("app.contract", source),
-            (
-                "app.json",
-                br#"{"app":{"id":"org.example.shop","name":"Shop"}}"#,
-            ),
-            ("delivery.json", boot.to_string().as_bytes()),
-        ],
-    );
-    assert!(
-        out.exit_code != 0
-            && out
-                .findings
-                .iter()
-                .any(|f| f.message.contains("Remove delivery.json")),
-        "{:?}",
-        out.findings
-    );
+    for (host, command) in [
+        ("macos", "exact check macos"),
+        ("ios", "exact check ios"),
+        ("ios", "exact build ios --sdk simulator"),
+    ] {
+        boot["target"] = format!("{host}-arm64").into();
+        let (out, _) = run(
+            command,
+            &[
+                ("app.contract", source),
+                (
+                    "app.json",
+                    br#"{"app":{"id":"org.example.shop","name":"Shop"}}"#,
+                ),
+                ("delivery.json", boot.to_string().as_bytes()),
+            ],
+        );
+        assert!(
+            out.exit_code != 0
+                && out
+                    .findings
+                    .iter()
+                    .any(|f| f.message.contains("Remove delivery.json")),
+            "{command}: {:?}",
+            out.findings
+        );
+    }
 }

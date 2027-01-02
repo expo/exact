@@ -448,6 +448,8 @@ fn served_collection_admission() {
             fs::remove_file(app.join("app.json")).unwrap();
             check("identity", "Set `app.id` in app.json");
         }
+        fs::write(&path, header(r#""Authorization" "example""#)).unwrap();
+        check("identity before source", "Set `app.id` in app.json");
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

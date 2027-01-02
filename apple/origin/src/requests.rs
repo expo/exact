@@ -6,7 +6,16 @@ use exact_engine_api::{Reply, Work};
 use exact_engine_origin::Capability;
 use exact_loader::{faults::Faults, Exchange, Loader};
 
+#[cfg(any(test, feature = "served-timeout"))]
+struct ServedDeadline {
+    source: exact_engine_origin::SourceCapability,
+    limit: u32,
+    at: f64,
+}
+
 pub(super) struct Requests {
+    #[cfg(any(test, feature = "served-timeout"))]
+    served: Option<ServedDeadline>,
     loader: Loader<Capability>,
     /// What the loader started and aborted since the last poll.
     wire: Faults,
@@ -18,6 +27,8 @@ pub(super) struct Requests {
 impl Default for Requests {
     fn default() -> Self {
         Self {
+            #[cfg(any(test, feature = "served-timeout"))]
+            served: None,
             loader: Loader::new(BODY_CEILING),
             wire: Faults::default(),
             kept: Vec::new(),
@@ -51,11 +62,39 @@ impl Requests {
     }
 }
 
+#[cfg(any(test, feature = "served-timeout"))]
 impl Presentation {
-    pub(super) fn close_requests(&mut self) {
-        self.started.engine.0.close_served();
+    pub(super) fn arm_served(&mut self) {
+        let engine = &self.started.engine.0;
+        self.requests.served =
+            engine
+                .timed_served_request()
+                .map(|(source, limit)| ServedDeadline {
+                    source,
+                    limit,
+                    at: engine.now_ms() + f64::from(limit),
+                });
     }
 
+    pub(super) fn served_deadline(&self) -> Option<f64> {
+        self.requests.served.as_ref().map(|d| d.at)
+    }
+
+    pub(super) fn expire_served(&mut self, now: f64) -> bool {
+        let Some(due) = self.requests.served.take_if(|d| now >= d.at) else {
+            return true;
+        };
+        let ran = self.verdict(
+            "time out the collection request",
+            |engine| engine.time_out_served(&due.source),
+            &[Verdict::Accepted],
+        );
+        self.prune();
+        ran
+    }
+}
+
+impl Presentation {
     /// A reply or a cached answer can write rows, which the collection then owes its store.
     fn requested<T>(&mut self, run: impl FnOnce(&mut Requests, &mut ViewEngine) -> T) -> T {
         let result = run(&mut self.requests, &mut self.started.engine.0);
@@ -95,8 +134,9 @@ entry!(exact_carrier_poll(s, context: *mut c_void, start: Start, abort: Abort) -
                 asker.picture.clone(),
                 s.started.engine.0.engine().request_limit(asker),
             ),
-            Some(Capability::Source(source)) => (None, s.started.engine.0.served_request_limit(source)),
-            None => (None, None),
+            #[cfg(any(test, feature = "served-timeout"))]
+            Some(Capability::Source(_)) => (None, s.requests.served.as_ref().map(|d| d.limit)),
+            _ => (None, None),
         };
         let request = Box::new(CarrierRequest(picture, work));
         start(context, Box::into_raw(request).cast(), limit.unwrap_or(0));
@@ -107,6 +147,14 @@ entry!(exact_carrier_poll(s, context: *mut c_void, start: Start, abort: Abort) -
 entry!(exact_carrier_deliver(s, request: *const c_void, reply: *mut c_void, len: *mut usize) -> *const u8 {
     let request = &*request.cast::<CarrierRequest<Work<Exchange>>>();
     let reply = *Box::from_raw(reply.cast::<Reply>());
+    #[cfg(any(test, feature = "served-timeout"))]
+    if matches!(s.requests.loader.asker(&request.1.capability), Some(Capability::Source(_))) {
+        // A reply can reach the main queue ahead of an overdue wake.
+        if let Some(now) = s.arrival() {
+            s.expire_served(now);
+        }
+        s.requests.served = None;
+    }
     let verdict = s.requested(|requests, engine| requests.deliver(engine, &request.1.capability, reply));
     s.output = format!("{verdict:?}").into_bytes();
     *len = s.output.len();

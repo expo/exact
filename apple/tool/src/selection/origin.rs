@@ -9,6 +9,8 @@ use exact_plan::collection::CollectionPlan;
 pub(crate) enum OriginCollection {
     /// Ascending primary key: the flat reader and entries.
     Flat,
+    /// A flat collection whose source declares a request deadline.
+    TimedSource,
     /// A declared order: the projected fold, window checks and store entries.
     Projected,
     /// The projected entries and Notebook's selected write entry.
@@ -103,6 +105,12 @@ impl OriginCollection {
             Self::Notebook
         } else if opened.declaration().projected_order().is_some() {
             Self::Projected
+        } else if opened.declaration().served.as_ref().is_some_and(|served| {
+            let plan = opened.plan();
+            plan.request_timeout(plan.fetches[served.source.0 as usize].source)
+                .is_some()
+        }) {
+            Self::TimedSource
         } else {
             Self::Flat
         }
@@ -111,7 +119,7 @@ impl OriginCollection {
     /// The generated registry calls the constructor exported only by its archive.
     pub(crate) fn constructor(self) -> &'static str {
         match self {
-            Self::Flat => "exact_origin_links_create_flat",
+            Self::Flat | Self::TimedSource => "exact_origin_links_create_flat",
             Self::Projected => "exact_origin_links_create_projected",
             Self::Notebook => "exact_origin_links_create_notebook",
         }
@@ -120,7 +128,7 @@ impl OriginCollection {
     /// Refuse, by the collection's name, a plan whose declaration these entries do not carry.
     pub(crate) fn check(self, opened: CollectionPlan) -> Result<Self> {
         let links = match self {
-            Self::Flat => CollectionLinks::FLAT,
+            Self::Flat | Self::TimedSource => CollectionLinks::FLAT,
             Self::Projected => CollectionLinks::FLAT.with_projected_order(),
             Self::Notebook => CollectionLinks::NOTEBOOK,
         };
@@ -134,6 +142,7 @@ impl OriginCollection {
     pub(crate) fn features(self) -> &'static [&'static str] {
         match self {
             Self::Flat => &[],
+            Self::TimedSource => &["--features", "served-timeout"],
             Self::Projected => &["--features", "projected-order"],
             Self::Notebook => &["--features", "notebook-write-stamps"],
         }
@@ -175,6 +184,10 @@ pub fn check_served(
         || declaration.has_mapped_fields()
     {
         return Err(format!("For the served collection `{name}`, return one list with the declared field names, use one key and order by that key. Remove field mappings and paging."));
+    }
+    if contract::delivery_file(compiled.map.compiled_app_root()).exists() {
+        let platform = if host == "macos" { "Mac" } else { "iOS" };
+        return Err(format!("Remove delivery.json or use a device-local `origin` collection for signed {platform} updates."));
     }
     CollectionLinks::FLAT.check_served(opened)
 }
