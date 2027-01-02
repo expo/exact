@@ -1171,7 +1171,7 @@ pub(super) fn item_widths(
         });
     } else if s.leaf_sizing.is_replaced() {
         let src = tree.leaf_source(node).flatten()?;
-        let width = natural_image_width(s, src.as_ref(), calc)? + edges;
+        let width = natural_image_width(s, src.as_ref(), None, calc)? + edges;
         MinMaxSizes {
             min_content: min,
             max_content: width,

@@ -128,7 +128,7 @@ struct Staged {
 }
 
 const FACTS: &str =
-    "cleartext=0\nopen-url=0\nlive-updates=0\ndrawn=\nimages=1\nvideo=0\nmaterial-sp=14,16\n";
+    "cleartext=0\nopen-url=0\nlive-updates=0\ndrawn=\nimages=1\npictures=1\nvideo=0\nmaterial-sp=14,16\n";
 
 impl Staged {
     fn new() -> Self {
@@ -224,6 +224,7 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
         format!("host.android.v1.manifest:{}", short(b"manifest")),
         "host.android.v1.material-sp:14,16".into(),
         format!("host.android.v1.modules:{}", short(calls.as_bytes())),
+        "host.android.v1.pictures".into(),
         format!("host.android.v1.plan:{}", digest(b"plan")),
         format!("host.android.v1.plan:app.collection#{}", digest(b"records")),
         format!("host.android.v1.plan:app.ibc#{}", digest(b"code")),
@@ -234,6 +235,24 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
         ),
     ];
     assert_eq!(linked, expected.iter().collect::<Vec<_>>());
+}
+
+#[test]
+fn a_poster_links_a_reader_without_changing_the_image_node_fact() {
+    let staged = Staged::new();
+    for (source, reader) in [("MapLayers.kt", "maps"), ("WriteImage.kt", "clipboard")] {
+        std::fs::write(staged.dir.path().join("modules").join(source), b"module").unwrap();
+        staged
+            .stage(&FACTS.replace("images=1", "images=0\nvideo-poster=1"))
+            .unwrap();
+        let (app, _) =
+            exact_delivery::DeliveryBootstrap::parse_for_launch(&staged.read("delivery.json"))
+                .unwrap();
+        let linked = &app.linked_capabilities;
+        assert!(!linked.contains("host.android.v1.images"));
+        assert!(linked.contains(exact_delivery::ANDROID_PICTURES));
+        assert!(linked.contains(&format!("host.android.v1.apk-pictures:{reader}")));
+    }
 }
 
 #[test]
