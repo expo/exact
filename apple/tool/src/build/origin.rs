@@ -36,6 +36,7 @@ pub(super) struct Origin {
     pub(super) account_modal_panels: bool,
     pub(super) account_clipboard: bool,
     pub(super) account_files: bool,
+    pub(super) account_module_streams: bool,
     /// The app can open a second window, so its scenes share one origin (LLP 1172.009.001).
     pub(super) account_windows: bool,
     pub(super) account_streams: String,
@@ -216,14 +217,11 @@ pub(super) fn select_collection(
         return Err(refusal(source, origin.range, format!("{why} {remedy}")));
     }
     if let Some(account) = account {
-        if let Some(row) = super::native_views::local::calls(&plan.0).find(|row| row.live) {
-            return Err(refusal(source, origin.range, format!(
-                "An iOS account collection cannot read the stream `{}` from `{}`. Use a device collection or remove the stream.",
-                plan.0.str(row.declared), plan.0.str(row.package)
-            )));
-        }
         origin.account = Some(account.record);
-        if !incoming && super::native_views::local::has_calls(&plan.0) {
+        let calls = || super::native_views::local::calls(&plan.0);
+        origin.account_module_streams = calls().any(|row| row.live);
+        if !incoming && calls().any(|row| plan.0.str(row.package) == "local/storage") {
+            reject_if!(origin.account_module_streams => refusal(source, origin.range.clone(), "In an iOS account collection, use either local/storage from app.ts or Swift streams.".into()));
             check_files(&plan.0, plan.1.compiled_app_root())
                 .map_err(|why| refusal(source, origin.range.clone(), why))?;
             origin.account_files = true;
@@ -375,6 +373,7 @@ impl Origin {
                             actor_http: false,
                             account_secrets: false,
                             account_files: false,
+                            account_module_streams: false,
                             account_windows: false,
                             account_streams: String::new(),
                             account_gestures: false,
