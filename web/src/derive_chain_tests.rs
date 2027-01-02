@@ -286,7 +286,8 @@ fn shared_tabs_have_two_colours() {
 /// Publishes the pages that `web/tests/baked-guards-browser.test.mjs` opens.
 pub(crate) fn publish_conditions(root: &std::path::Path) {
     for count in [4, 40, 400] {
-        let (_temp, mut request) = fixture(&tabs(count));
+        let source = tabs(count).replace("selected ?", "mayAct && selected ?");
+        let (_temp, mut request) = fixture(&source);
         request.development = false;
         request.out = root.join("tabs").join(count.to_string());
         let built = on_the_program_stack(|| crate::build(&request));

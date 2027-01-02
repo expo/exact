@@ -137,6 +137,7 @@ pub(crate) struct Scope {
     pub(crate) reply_slot: Option<u32>,
     pub(crate) qualified_keys: bool,
     pub alternatives: bool,
+    in_guard: bool,
     pub(crate) lazy_conditions: bool,
     pub(crate) string_choices: bool,
     pub(crate) validate_only: bool,

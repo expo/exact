@@ -995,17 +995,15 @@ pub(super) fn inline_derive(
     }
     let mut owner = scope.owner(plan, d.owner)?;
     let functions = scope.guard_functions();
-    // A Boolean can only select a style. Its dependencies need runtime code,
-    // never the cross product of their possible strings.
-    if functions.is_some() && plan.type_(d.ty).kind == exact_plan::TypeKind::Bool {
-        owner.string_choices = false;
-    }
+    owner.in_guard |= scope.component_def.is_some()
+        && scope.string_choices
+        && plan.type_(d.ty).kind == TypeKind::Bool;
     let key = (
         id,
         owner.shift(),
         *traps,
         Helper::ListSteps.needed(plan),
-        owner.string_choices,
+        owner.in_guard,
     );
     if let Some(inline) = &scope.inline {
         if let Some((value, may_trap)) = inline.values.borrow().get(&key) {
@@ -1039,7 +1037,7 @@ pub(super) fn inline_derive(
         value.const_literal = false;
     }
     if let Some(functions) =
-        functions.filter(|_| !owner.string_choices && value.js.len() > super::scope::NAMED)
+        functions.filter(|_| owner.in_guard && value.js.len() > super::scope::NAMED)
     {
         value = value.guard_call(functions);
     }

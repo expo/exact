@@ -90,8 +90,9 @@ impl Entry {
         let name = format!("$guard{}", js.len());
         js.push_str(&format!("const {name}=()=>{};", self.js));
         Entry {
-            option: self.option,
-            ..entry(format!("{name}()"), false)
+            js: format!("{name}()"),
+            const_literal: false,
+            ..self
         }
     }
 
@@ -751,6 +752,10 @@ fn reads<'a>(plan: &'a Plan<'_>, code: Code) -> impl Iterator<Item = u32> + 'a {
 pub(crate) fn alternative_path(plan: &Plan, code: Code, message: &str) -> Option<String> {
     let suffix = alternatives::EXHAUSTED.strip_prefix("this expression")?;
     let target = message.strip_suffix(suffix)?;
+    // Only name_reads combines names, and all of them are direct reads.
+    if target.contains(" with ") {
+        return Some(target.to_owned());
+    }
     let mut parents = HashMap::new();
     let mut queue = std::collections::VecDeque::from([(code, None)]);
     while let Some((body, parent)) = queue.pop_front() {
@@ -1082,7 +1087,10 @@ pub(crate) fn finite_lower(
         }
     }
 
-    let shared = scope.component_def.is_some() && scope.string_choices;
+    let shared = scope.component_def.is_some()
+        && scope.string_choices
+        && !scope.validate_only
+        && !scope.unprinted;
     let mut scope = scope.clone().probe();
     #[cfg(test)]
     let use_lazy = !plan.facts.inline_finite_conditions_seed.get();
