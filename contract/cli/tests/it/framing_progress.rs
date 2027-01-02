@@ -304,35 +304,45 @@ fn a_stopped_compile_keeps_the_records_before_it() {
 }
 
 /// The refusal needs neither the copies past the look ahead nor the checks after it. An error
-/// found before the limit is still reported.
+/// found before the limit is still reported, and a request in the children changes nothing.
 #[test]
 fn a_page_far_past_the_copy_limit_is_refused_after_one_expansion() {
-    let leaf = "text(\"secret words\")";
-    let pad = "  ".repeat(3 + 14);
-    let wide = format!("column:\n{}", format!("{pad}  {leaf}\n").repeat(8));
-    let source = page(14).replace(leaf, wide.trim_end()).replacen(
-        "    column:\n",
-        "    column:\n      Missing()\n",
-        1,
-    );
-    let refused = check(&source, Some("progress"));
-    assert!(!refused.status.success());
-    let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
-    let errors = answer["diagnostics"].as_array().unwrap();
-    let ids: Vec<_> = errors.iter().map(|e| e["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["syntax-unknown-component", "syntax-inline-copies"]);
-    let line = source.lines().position(|l| l == format!("{pad}column:"));
-    assert_eq!(errors[1]["line"], line.unwrap() + 1);
-    let message = errors[1]["message"].as_str().unwrap();
-    assert!(message.contains("several places: `Wrap`."), "{message}");
+    for child in ["text \"child\"", "Ask()"] {
+        let leaf = "text(\"secret words\")";
+        let pad = "  ".repeat(3 + 14);
+        let wide = format!(
+            "column:\n{pad}  {child}\n{}",
+            format!("{pad}  {leaf}\n").repeat(8)
+        );
+        let source = page(14).replace(leaf, wide.trim_end()).replacen(
+            "    column:\n",
+            "    column:\n      Missing()\n",
+            1,
+        ) + "type Name = { name: string }
+component Ask:
+  resource page = load() as shape Name
+  view:
+    text page.name
+";
+        let refused = check(&source, Some("progress"));
+        assert!(!refused.status.success());
+        let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        let errors = answer["diagnostics"].as_array().unwrap();
+        let ids: Vec<_> = errors.iter().map(|e| e["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["syntax-unknown-component", "syntax-inline-copies"]);
+        let line = source.lines().position(|l| l == format!("{pad}column:"));
+        assert_eq!(errors[1]["line"], line.unwrap() + 1);
+        let message = errors[1]["message"].as_str().unwrap();
+        assert!(message.contains("several places: `Wrap`."), "{message}");
 
-    let (records, _) = split(&refused);
-    let expansions: Vec<&Value> = records.iter().filter(|r| r["sites"].is_u64()).collect();
-    let ended = expansions.iter().filter(|r| !r["expanded"].is_null());
-    assert_eq!(ended.count(), 1, "{records:?}");
-    assert!(expansions
-        .iter()
-        .all(|r| r["sites"].as_u64() <= Some(8_192)));
+        let (records, _) = split(&refused);
+        let expansions: Vec<&Value> = records.iter().filter(|r| r["sites"].is_u64()).collect();
+        let ended = expansions.iter().filter(|r| !r["expanded"].is_null());
+        assert_eq!(ended.count(), 1, "{records:?}");
+        assert!(expansions
+            .iter()
+            .all(|r| r["sites"].as_u64() <= Some(8_192)));
+    }
 }
 
 /// An app that passes through every phase of the compiler. Its arm for another platform makes a
@@ -750,7 +760,8 @@ component Outer(show: bool):
     assert_eq!(branch["line"], 15);
     assert_eq!(branch["callers"], 5);
     assert_eq!(branch["settled"], 4);
-    assert_eq!(branch["kept"], 5);
+    // The settled calls share one copy of their text. Only the live one can show either place.
+    assert_eq!(branch["kept"], 1);
     assert!(branch["hint"].as_str().unwrap().contains("two components"));
     assert_eq!(output.stdout, check(source, None).stdout);
 }
@@ -988,7 +999,7 @@ fn settled_layouts_expand_only_the_chosen_outlet() {
     }
     let (first, answer) = run(&layouts(53, 18, 2));
     assert_eq!(first["sites"], 1036);
-    assert_eq!(first["held"], 654);
+    assert_eq!(first["held"], 646);
     let branches = first["branches"].as_array().unwrap();
     assert_eq!(branches.len(), 1);
     assert_eq!(branches[0]["name"], "Tabs");
@@ -1002,6 +1013,127 @@ fn settled_layouts_expand_only_the_chosen_outlet() {
         .map(|d| &d["id"])
         .collect();
     assert_eq!(ids, ["lower-width-padding", "lower-flex-on-block"]);
+}
+
+/// 53 calls of a tab layout around a button that holds `label`. The last two read the layout from
+/// state.
+fn buttons(call: &str, label: &str) -> String {
+    let mut source = String::from(
+        r#"component App:
+  state n = 0
+  state selected = "a"
+  action tap:
+    n = n + 1
+  view:
+    column:
+      text n.toString()
+"#,
+    );
+    for i in 0..53 {
+        let mode = [r#""a""#, r#""b""#, r#""c""#, r#""d""#][i % 4];
+        let mode = if i < 51 { mode } else { "selected" };
+        let call = call.replace("MODE", mode);
+        source += &format!("      {call}:\n        button press=tap:\n          {label}\n");
+    }
+    source
+        + r#"style Box0:
+  padding=4
+style Box1:
+  padding=8
+style Box2:
+  padding=12
+style Box3:
+  padding=16
+component Wrap(mode: string):
+  slot
+  view:
+    if mode == "a":
+      view class=Box0:
+        children
+    elif mode == "b":
+      view class=Box1:
+        children
+    elif mode == "c":
+      view class=Box2:
+        children
+    else:
+      view class=Box3:
+        children
+component Pass(mode: string):
+  slot
+  view:
+    Wrap(mode=mode):
+      children
+component Label:
+  view:
+    text "Label"
+component Title(of: string):
+  derive shown = of + "!"
+  view:
+    text shown
+component Switch:
+  state on = true
+  view:
+    text (on ? "on" : "off")
+component Asks:
+  resource badge = load() as shape Badge
+  view:
+    text badge.name
+component Sends:
+  mutation saved as shape Badge
+  action save:
+    send saved = load()
+  view:
+    text (pending(saved) ? "Saving" : "Save")
+component Ticks:
+  state n = 0
+  action add:
+    n = n + 1
+  task count mount:
+    every(1000, add)
+  view:
+    text n.toString()
+component Named:
+  derive target = localId("label")
+  view:
+    text "Label" id=target
+type Badge = {
+  name: string,
+}
+"#
+}
+
+/// A component in the children costs what its view costs written there, in a wrapper that forwards
+/// them too. So does one that asks, sends, runs a task or names an element.
+#[test]
+fn settled_layouts_expand_a_component_in_their_children_once() {
+    let first = |call: &str, label: &str| {
+        let output = check(&buttons(call, label), Some("progress"));
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let first = records.into_iter().find(|r| r["expanded"] == "App");
+        let first = first.unwrap();
+        let [wrap] = &first["branches"].as_array().unwrap()[..] else {
+            panic!("{first}");
+        };
+        let counts = ["callers", "settled", "kept"].map(|count| wrap[count].as_u64().unwrap());
+        assert_eq!(counts, [53, 51, 2], "{call} {label}: {first}");
+        ["sites", "held"].map(|count| first[count].as_u64().unwrap())
+    };
+    for call in ["Wrap(mode=MODE)", "Pass(mode=MODE)"] {
+        for label in [
+            r#"text "Label""#,
+            "Label()",
+            r#"Title(of="Label")"#,
+            "Switch()",
+            "Asks()",
+            "Sends()",
+            "Ticks()",
+            "Named()",
+        ] {
+            assert_eq!(first(call, label), [797, 479], "{call} {label}");
+        }
+    }
 }
 
 /// One card is too few calls for a shared definition. The page is then lowered from the nodes
@@ -1044,6 +1176,20 @@ fn checking_a_settled_layout_agrees_with_publication() {
             _ => ("compact=true", "compact=false"),
         };
         source = source.replace(change.0, change.1);
+        for text in ["Tab", "Card"] {
+            for i in 0..4 {
+                let label = [
+                    format!(r#"text "{text} {i}""#),
+                    "Label()".into(),
+                    format!(r#"Title(of="{text} {i}")"#),
+                    "Switch()".into(),
+                    ["Sends()", "Named()"][next(2)].into(),
+                    "Tabs(variant=\"full\", compact=false):\n            Label()".into(),
+                ];
+                source = source.replace(&format!(r#"text "{text} {i}""#), &label[next(6)]);
+            }
+        }
+        source += &buttons("", "")[buttons("", "").find("component Label").unwrap()..];
         let file = contract_syntax::parse(&source).unwrap();
         let compile = |shared| {
             let checked = if shared {

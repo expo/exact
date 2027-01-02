@@ -23,12 +23,19 @@ use std::{
 pub const REQUIRED_KOTLIN_NATIVE_VERSION: &str = "2.5.0";
 
 const KN_MAC_ARCHIVE: &str = "kotlin-native-prebuilt-macos-aarch64-2.5.0.tar.gz";
-const KN_MAC_SHA256: &str = "70c5e9fd67b3f687ab9f176842b353972cbd675945cf2ed4a1f298c21112d19";
+const KN_MAC_SHA256: &str = "70c5e9fd067b3f687ab9f176842b353972cbd675945cf2ed4a1f298c21112d19";
 const KN_LINUX_X64_ARCHIVE: &str = "kotlin-native-prebuilt-linux-x86_64-2.5.0.tar.gz";
 const KN_LINUX_X64_SHA256: &str =
     "1f45603592211f0bd5c23d31f9846625de4bc16a68c7c50011e2e1a82782c253";
 const KN_WIN_X64_ARCHIVE: &str = "kotlin-native-prebuilt-windows-x86_64-2.5.0.zip";
 const KN_WIN_X64_SHA256: &str = "d1634541e7ec7f11db597f89c63f5cd7ef06a530626a58c41536bc18a2dfc7af";
+
+// A person compares the download with these. A SHA-256 has 64 hexadecimal digits.
+const _: () = {
+    assert!(KN_MAC_SHA256.len() == 64);
+    assert!(KN_LINUX_X64_SHA256.len() == 64);
+    assert!(KN_WIN_X64_SHA256.len() == 64);
+};
 
 pub(crate) struct KotlinNativeTools {
     pub(crate) home: PathBuf,
@@ -719,22 +726,10 @@ pub(crate) fn render_kotlin_native_generated(
     plans: &ContractPlans,
     target: &str,
 ) -> Result<(String, String, crate::ir::AppIr), String> {
-    let kt_path = app.join(Language::Kotlin.file_name());
-    let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
-    let mut decl = crate::direct_kotlin::parse_kotlin_export_header(&text)?;
+    let (decl, combined) = kotlin::kotlin_exports(app, target)?;
     let shapes = crate::direct::contract_shapes(app)?;
-    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
-    let sources = kotlin::collect_kotlin_sources(app, &kt_path, &cfg)?;
-    let mut combined = text;
-    for extra in sources.iter().skip(1) {
-        if let Ok(s) = fs::read_to_string(extra) {
-            combined.push('\n');
-            combined.push_str(&s);
-        }
-    }
-    crate::direct_kotlin::detect_kotlin_stream_sources(&combined, &mut decl);
     let direct_surface = crate::direct_kotlin::inspect_kotlin_direct(&combined, &decl, &shapes)?;
-    let decl = decl.for_entry(&kt_path);
+    let decl = decl.for_entry(&crate::entry_path(app, crate::Language::Kotlin));
     let app_ir = crate::ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_kotlin::render_kotlin_types(&app_ir, false);
     let entry_kt = codegen_kotlin_native::render_kotlin_native_entry_kt(&app_ir);

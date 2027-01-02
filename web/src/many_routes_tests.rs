@@ -69,6 +69,41 @@ fn a_page_visits_each_arm_as_often_however_long_the_chain_of_routes_is() {
     }
 }
 
+/// The nodes, action bodies and records that a build reads, for each route, for what every page
+/// asks about the app. With `apart`, each page finds the answers for itself. The pages have
+/// buttons and no live data: a document that reads its own data has a plan of its own (`page_data`).
+fn shared_visits(routes: usize, apart: bool) -> usize {
+    let source = site(routes, true)
+        .replace(
+            "  resource latest = posts() as shape Post[] else empty()\n",
+            "",
+        )
+        .replace(
+            "          for p in latest key=p.id:\n            text p.title\n",
+            "",
+        );
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let mut census = crate::census::Census::default();
+    let work = std::rc::Rc::get_mut(&mut census.publication_work).unwrap();
+    work.available_threads = Some(1);
+    work.rebuild_view_index = apart;
+    crate::prepare_recorded(&request, &mut census).unwrap();
+    census.publication_work.shared_visits.get() / routes
+}
+
+#[test]
+fn the_pages_of_an_app_share_what_they_ask_about_all_of_it() {
+    let [few, many] = [12, 36].map(|routes| shared_visits(routes, false));
+    assert!(
+        few > 0 && many <= few + few / 4,
+        "{few} visits for each route, then {many}"
+    );
+    // Without the shared answers the visits grow with the square of the app.
+    let [few, many] = [12, 36].map(|routes| shared_visits(routes, true));
+    assert!(many > 2 * few, "{few} visits for each route, then {many}");
+}
+
 /// A chain of two routes, then `last`.
 fn ending(last: &str) -> String {
     format!(
@@ -122,7 +157,7 @@ fn a_view_that_no_route_shows_is_left_out() {
 
 /// The build does not evaluate these conditions for each route.
 #[test]
-fn a_view_that_a_route_might_show_is_refused_at_its_line() {
+fn a_view_that_a_route_might_show_is_refused_at_its_condition() {
     for test in [
         "top(nav).name.length > 20",
         "[\"x\", \"y\"].includes(top(nav).name)",
@@ -133,10 +168,12 @@ fn a_view_that_a_route_might_show_is_refused_at_its_line() {
         let (_temp, envelope) = built(&source);
         let finding = &envelope.findings[0];
         assert!(
-            finding.message.contains("whether a route shows this view"),
+            finding
+                .message
+                .contains(&format!("which routes show the view under `if {test}`")),
             "{finding:?}"
         );
-        let line = source.lines().position(|line| line.contains("Missing $"));
+        let line = source.lines().position(|line| line.contains(test));
         let range = finding.range.as_ref().unwrap();
         assert_eq!(range.line as usize, line.unwrap() + 1, "{finding:?}");
     }
@@ -361,5 +398,18 @@ component App:
         let found = crate::build(&request).findings;
         assert_eq!(found.len(), 1, "{media}: {found:?}");
         assert!(found[0].message.contains("\"missing\""), "{found:?}");
+    }
+}
+
+#[test]
+fn checking_each_reply_reads_the_navigation_bindings_once() {
+    let raw = contract::compile(&site(3, true)).unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let visits = &plan.facts.publication_work.shared_visits;
+    for _ in 0..3 {
+        let page = plan.selection();
+        assert!(!crate::routes::split::selected(&page));
+        assert!(!crate::route_window::has_link_window(&page));
+        assert_eq!(visits.get(), 2 * plan.bindings.len());
     }
 }

@@ -119,9 +119,16 @@ fn cxx_compiler(
 /// Renders `exact_types.hpp` for `app.cpp` from `plans` without invoking `clang++`, used by build
 /// and cache-key calculation on Web and hostless tests.
 pub fn cpp_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    let cpp_path = crate::entry_path(app, Language::Cpp);
-    let text = fs::read_to_string(&cpp_path).map_err(|e| format!("{}: {e}", cpp_path.display()))?;
-    let decl = direct_cpp::parse_cpp_export_header(&text)?.for_entry(&cpp_path);
+    cpp_types_for(app, plans, "wasm32-unknown-unknown")
+}
+
+pub(crate) fn cpp_types_for(
+    app: &Path,
+    plans: &ContractPlans,
+    target: &str,
+) -> Result<String, String> {
+    let decl =
+        direct_cpp::cpp_exports(app, target)?.for_entry(&crate::entry_path(app, Language::Cpp));
     let direct_surface = direct::inspect_lang(app, Language::Cpp)?;
     codegen_cpp::generate_cpp_types(plans, &decl, &direct_surface)
 }
@@ -193,7 +200,7 @@ impl Package<'_> {
         })?;
         let types_dir = out_dir.join("include");
         fs::create_dir_all(&types_dir).map_err(|e| format!("{}: {e}", types_dir.display()))?;
-        let header = cpp_types_source(self.app, plans)?;
+        let header = cpp_types_for(self.app, plans, self.target)?;
         let header = if symbol == crate::Language::Cpp.entry_symbol() {
             header
         } else {

@@ -82,7 +82,7 @@ impl Table {
         let streams = if self.event_resources.is_empty() && !map.imports_module_stream() {
             Default::default()
         } else {
-            map.compiled_streams()?
+            map.compiled_streams(&exact_library_build::host_target())?
         };
         for name in &self.event_resources {
             if let Some((_, row)) =

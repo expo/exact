@@ -19,7 +19,9 @@ pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
 pub(super) use input::End;
 use input::Visits;
-pub(super) use input::{watch_parent, Action, Around, Interactions, Jump, Port, Receipt, Target};
+pub(super) use input::{
+    watch_parent, Action, Around, Found, Interactions, Jump, Port, Receipt, Target,
+};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};
@@ -109,6 +111,8 @@ pub(super) struct Control {
     pub hidden: bool,
     /// A button with `aria-actions`.
     pub acts: bool,
+    /// A link whose page the person can open in another window.
+    pub apart: bool,
     pub parent: Option<Target>,
     pub group: bool,
     pub passive: bool,
@@ -356,6 +360,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             #[cfg(feature = "web-links")]
             host.take_links().into_iter().for_each(&open_web);
             if host.take_close() {
+                #[cfg(feature = "commands")]
+                if let Some(port) = &mut port {
+                    port.leave();
+                }
                 let _ = frames.unbounded_send(Ok(Frame {
                     closes: true,
                     ..Default::default()
@@ -713,12 +721,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         exact_core_plan::visibility::outlasts_hidden(surface.engine.plan())
                     });
                 let observed = watch.hears(surface.engine);
-                let (has_details, has_actions, has_active) = *detailed.get_or_insert_with(|| {
-                    let plan = surface.engine.plan();
-                    use exact_core_plan::{access_actions, access_details, active_descendants};
-                    let active = active_descendants(plan);
-                    (access_details(plan), access_actions(plan), active)
-                });
+                let (has_details, has_actions, has_active, apart) =
+                    *detailed.get_or_insert_with(|| {
+                        let plan = surface.engine.plan();
+                        use exact_core_plan::{access_actions, access_details, active_descendants};
+                        let active = active_descendants(plan);
+                        let apart = cfg!(feature = "commands") && api::opens_windows(plan);
+                        (access_details(plan), access_actions(plan), active, apart)
+                    });
                 let mut fills = Vec::new();
                 let (staged, controls, mut dialog) = project::<MOTION>(
                     &mut fills,
@@ -751,6 +761,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         observed,
                         nests,
                         acts: has_actions,
+                        apart,
                         drawings,
                         photos,
                         #[cfg(feature = "videos")]
@@ -1060,8 +1071,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 #[cfg(feature = "commands")]
-                Action::Open(..) => {
-                    host.input(action)?;
+                Action::Open(at, ref url) => {
+                    if port.as_ref().is_none_or(|port| port.take(at, url)) {
+                        host.input(action)?;
+                    }
                     continue;
                 }
                 #[cfg(feature = "tray")]
@@ -1294,7 +1307,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scroll(t, _) | Action::Hover(t, ..) | Action::Reach(t, ..) if live(*t) => {}
+                Action::Scroll(t, _)
+                | Action::Hover(t, ..)
+                | Action::Reach(t, ..)
+                | Action::Enter(t, _)
+                    if live(*t) => {}
                 Action::Hover(t, None, _) if ends(*t) => {}
                 #[cfg(feature = "context-menus")]
                 Action::Context(t, ..) if live(*t) => {}
@@ -1336,7 +1353,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         // The field can become secure while GTK waits for a frame.
                         Some((id, _)) if companion.node(*id).is_some_and(|m| m.secure) => {
                             if let Action::Key(.., answer) = action {
-                                let _ = answer.send(false);
+                                let _ = answer.send(keydown::Answer::Goes);
                             }
                             continue;
                         }
@@ -1369,6 +1386,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
+                #[cfg(feature = "commands")]
+                Action::Apart(t) if input::takes_press(&surface, *t, shown(*t)) => {}
                 Action::Choice(t, ..) if live(*t) => changed = true,
                 Action::Spin(t, to) if live(*t) => {
                     input::spin(host, *t, *to)?;

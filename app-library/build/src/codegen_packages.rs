@@ -158,6 +158,7 @@ pub(crate) fn used_packages(
     for (pkg, _) in package_refs(&crate::code_text::library_code(
         &app.join(language.file_name()),
         language,
+        "",
     )) {
         used.insert(pkg);
     }
@@ -182,7 +183,7 @@ pub fn scan_compiled_package_refs(
 
 pub(crate) fn package_refs(code: &[CodeText]) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for CodeText { language, text } in code {
+    for CodeText { language, text, .. } in code {
         match language {
             Language::Rust => scan_rust_exact_packages(text, &mut out),
             Language::C | Language::Cpp => {

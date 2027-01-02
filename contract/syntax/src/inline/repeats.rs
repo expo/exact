@@ -4,8 +4,12 @@
 //! first only in what stands around it. When that says nothing to the fill, the later draw holds
 //! the lists of nodes of the first ([`crate::Nodes`]), with its names, tags and instances. Two
 //! draws that one instance can show at the same time are never one, because a check can compare
-//! the states of both. Lowering needs an instance for each place. It expands such a page again
+//! the states of both. A later draw can be deeper, as in the arms of an `elif`, if the fill also
+//! fits there. Lowering needs an instance for each place. It expands such a page again
 //! ([`Expanded::repeats`]).
+//!
+//! In an expansion for the checks, a fill can also declare requests and tasks or take private IDs
+//! ([`work`]).
 
 use super::owned::{framed_row, keyed_mount};
 use super::{arms::Places, Ctx, Expanded, Gate, Owner};
@@ -14,9 +18,16 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
+use work::{Lengths, Work};
+
+pub(super) mod work;
 
 /// The draws of one call's fill, by the slot's name.
-pub(super) type Draws = RefCell<BTreeMap<Option<String>, Rc<Drawn>>>;
+pub(super) type Draws = RefCell<BTreeMap<Option<String>, Vec<Rc<Drawn>>>>;
+
+/// The most draws of a fill that a later place is compared with. Arms with a link, a box and a
+/// list around the fill need one each.
+const DRAWS: usize = 4;
 
 /// What an expansion reads of the place where it draws a fill.
 #[derive(PartialEq)]
@@ -29,9 +40,9 @@ pub(super) struct Place {
     asks: Option<Owner>,
 }
 
-/// What the work that a place can refuse or move has added so far.
+/// How much an expansion has of what a place can refuse or move.
 #[derive(PartialEq)]
-struct Work([usize; 9]);
+struct Placed([usize; 8]);
 
 /// The first draw of a fill.
 pub(super) struct Drawn {
@@ -39,9 +50,15 @@ pub(super) struct Drawn {
     /// The paths of the places that hold these nodes. Each two [`exclude`] each other.
     paths: RefCell<Vec<Path>>,
     depth: (u32, usize),
+    /// [`Ctx::deepest`] in this draw.
+    deepest: (u32, usize),
+    /// [`Drawing::reads_parent`].
+    reads_parent: bool,
     nodes: Vec<Node>,
     tags: u32,
-    names: u32,
+    /// How many numbers of names came before this draw, whose own are `names` more.
+    pub(super) named_from: u32,
+    pub(super) names: u32,
     sites: usize,
     /// The instances that this draw made.
     pub(super) instances: Range<usize>,
@@ -58,6 +75,7 @@ pub(super) struct Drawn {
     pub(super) scopes: BTreeSet<(u32, Span)>,
     /// [`Drawing::stands`].
     pub(super) stands: BTreeSet<(Span, Span)>,
+    pub(super) work: Option<Box<Work>>,
 }
 
 /// A draw that later ones can repeat.
@@ -66,7 +84,12 @@ pub(super) struct Drawing {
     pub(super) owner: Owner,
     /// Whether `owner` also owns a state that this draw declares.
     pub(super) states: bool,
-    work: Work,
+    /// Whether a wrapper in this draw depends on the element around it.
+    pub(super) reads_parent: bool,
+    /// [`Ctx::deepest`] before this draw.
+    deepest: (u32, usize),
+    placed: Placed,
+    work: Lengths,
     tags: u32,
     names: u32,
     sites: usize,
@@ -88,20 +111,24 @@ pub(super) struct Drawing {
 /// The arms around a place, each with whether it is one of an `if` or a `match`.
 type Path = Vec<(Owner, bool)>;
 
+/// How many arms are around both places.
+fn common(first: &Path, path: &Path) -> usize {
+    let around = first.iter().zip(path).take_while(|(a, b)| a.0 == b.0);
+    around.count()
+}
+
 /// Whether two places are in different arms of one region, with no list between it and them.
-/// What a fill declares then stands in the same rows at both. In a list, two rows can show both
-/// places, so that region must also be the one that owns what the fill declares.
-fn exclude(a: &Path, b: &Path) -> bool {
-    let common = a.iter().zip(b).take_while(|(a, b)| a.0 == b.0).count();
-    let in_list = a[..common].iter().any(|&(_, chosen)| !chosen);
-    let (a, b) = (&a[common..], &b[common..]);
+/// What a fill declares then stands in the same rows at both.
+fn exclude(first: &Path, path: &Path) -> bool {
+    let common = common(first, path);
+    let (a, b) = (&first[common..], &path[common..]);
     let (Some((Owner::Arm { tag, .. }, _)), Some((Owner::Arm { tag: other, .. }, _))) =
         (a.first(), b.first())
     else {
         return false;
     };
-    let direct = a.len() == 1 && b.len() == 1;
-    tag == other && (direct || !in_list && a.iter().chain(b).all(|&(_, chosen)| chosen))
+    let chosen = a.iter().chain(b).all(|&(_, chosen)| chosen);
+    tag == other && (a.len() == 1 && b.len() == 1 || chosen)
 }
 
 /// Count a draw in the draws around it. It is a copy in a repeated one, unless its own scope
@@ -175,40 +202,117 @@ impl Ctx<'_> {
         arms.map(|(&arm, gate)| (arm, chosen(gate))).collect()
     }
 
-    fn work(&self) -> Work {
+    /// Two rows can show both places. Give what the first declares to the region around
+    /// both that tells their rows apart, once the second has taken its nodes.
+    fn own_between(&mut self, drawn: &Drawn, at: usize) {
+        let first = &drawn.paths.borrow()[0];
+        let between = first[at].0;
+        let deeper = &first[at + 1..];
+        let owns = |owner: &Owner| deeper.iter().any(|(arm, _)| arm == owner);
+        let made = |at: u32| drawn.instances.contains(&(at as usize));
+        let states =
+            (self.extra_states).partition_point(|&(.., at)| (at as usize) < drawn.instances.start);
+        for (_, owner, _) in (self.extra_states[states..].iter_mut())
+            .take_while(|(.., at)| made(*at))
+            .filter(|(_, owner, _)| owns(owner))
+        {
+            *owner = between;
+        }
+        if drawn.work.is_some() {
+            let requests = self.requests.values_mut();
+            for (owner, _) in requests.filter(|(owner, at)| made(*at) && owns(owner)) {
+                *owner = between;
+            }
+        }
+        if let (true, Owner::Arm { tag, .. }) = (drawn.states, between) {
+            self.shared.regions.insert(tag);
+        }
+    }
+
+    /// The calls and sites around the deepest node of `drawn` if it is drawn here, or `None` if
+    /// that passes a limit on nesting.
+    fn deepest_of(&self, drawn: &Drawn) -> Option<(u32, usize)> {
+        let calls = drawn.deepest.0 - drawn.depth.0 + self.depth;
+        let sites = drawn.deepest.1 - drawn.depth.1 + self.site_depth;
+        (calls <= super::MAX_CALL_DEPTH && sites <= super::MAX_SITE_DEPTH).then_some((calls, sites))
+    }
+
+    /// Note a node below so many calls and sites, which count the node if it is a site.
+    pub(super) fn reach_depth(&mut self, (calls, sites): (u32, usize)) {
+        let (most_calls, most_sites) = self.deepest;
+        self.deepest = (most_calls.max(calls), most_sites.max(sites));
+    }
+
+    /// Note that what is expanded here depends on the element around it.
+    pub(super) fn read_parent(&mut self) {
+        for draw in &mut self.drawing {
+            draw.reads_parent = true;
+        }
+    }
+
+    fn placed(&self) -> Placed {
         let writes = if self.mode.places() == Places::Sources {
             self.extra_states.len() + self.extra_actions.len()
         } else {
             0
         };
-        Work([
-            self.lifted_work() + writes,
-            self.requests.len(),
-            self.framed_tasks.len(),
-            self.framed_task_calls.len(),
+        Placed([
+            self.visits.len() + writes,
+            self.visit_tasks.len(),
             self.task_frames.len(),
             self.errors.len(),
+            self.refused,
             self.missing_injects.len(),
             self.shown.len(),
             self.bodies.len(),
         ])
     }
 
-    /// Draw a fill as `drawn` did, unless this place differs for it.
+    /// Draw a fill as one of `draws` did, unless this place differs for it.
     #[inline(never)]
-    pub(super) fn repeat(&mut self, drawn: &Drawn, out: &mut Vec<Node>) -> bool {
-        if self.place() != drawn.place {
+    pub(super) fn repeat(
+        &mut self,
+        draws: &Draws,
+        slot: &Option<String>,
+        out: &mut Vec<Node>,
+    ) -> bool {
+        let draws = draws.borrow();
+        let mut draws = draws.get(slot).into_iter().flatten();
+        draws.any(|drawn| self.repeat_draw(drawn, out))
+    }
+
+    fn repeat_draw(&mut self, drawn: &Drawn, out: &mut Vec<Node>) -> bool {
+        let mut place = self.place();
+        if !drawn.reads_parent {
+            place.wrapper_parent = drawn.place.wrapper_parent;
+        }
+        if place != drawn.place {
             return false;
         }
         let path = self.path_of_arms();
-        if !drawn.paths.borrow().iter().all(|p| exclude(p, &path)) {
+        let paths = drawn.paths.borrow();
+        if !paths.iter().all(|p| exclude(p, &path)) {
+            return false;
+        }
+        let first = &paths[0];
+        let at = common(first, &path);
+        let move_owner = first.len() > at + 1 && first[..at].iter().any(|&(_, chosen)| !chosen);
+        drop(paths);
+        // An earlier draw can own part of the fill. Its owner must stay where it is.
+        if (move_owner && drawn.times.len() != drawn.instances.len())
+            || !self.works_alike(drawn, at)
+        {
             return false;
         }
         let Some(held) = self.hold(drawn, &drawn.copies, &[], out) else {
             return false;
         };
         if held {
+            if move_owner {
+                self.own_between(drawn, at);
+            }
             drawn.paths.borrow_mut().push(path);
+            self.hold_work(drawn);
             self.times.resize(self.instances.len(), 1);
             for &(at, more) in &drawn.times {
                 self.times[at] += more;
@@ -236,14 +340,18 @@ impl Ctx<'_> {
         scopes: &[(u32, Span)],
         out: &mut Vec<Node>,
     ) -> Option<bool> {
-        let deeper = self.depth > drawn.depth.0 || self.site_depth > drawn.depth.1;
-        if deeper || self.copies.passes(copies) {
+        let deepest = self.deepest_of(drawn)?;
+        if self.copies.passes(copies) {
             return None;
         }
         let ahead = self.sites <= super::ahead::LOOK_AHEAD
             && self.sites + drawn.sites > super::ahead::LOOK_AHEAD;
         if ahead && self.look_ahead() {
             return Some(false);
+        }
+        self.reach_depth(deepest);
+        if drawn.reads_parent {
+            self.read_parent();
         }
         if let Some(branches) = &drawn.branches {
             for (&key, branch) in branches.iter() {
@@ -277,11 +385,15 @@ impl Ctx<'_> {
 
     #[inline(never)]
     pub(super) fn begin_draw(&mut self) {
+        let here = (self.depth, self.site_depth);
         let drawing = Drawing {
+            reads_parent: false,
+            deepest: std::mem::replace(&mut self.deepest, here),
             place: self.place(),
             owner: self.owner(),
             states: false,
-            work: self.work(),
+            placed: self.placed(),
+            work: self.lengths(),
             tags: self.next_tag,
             names: *self.counter,
             sites: self.sites,
@@ -296,11 +408,24 @@ impl Ctx<'_> {
         self.drawing.push(drawing);
     }
 
+    /// Leave out the draws that began since `before` of them had.
+    pub(super) fn drop_draws(&mut self, before: usize) {
+        for draw in self.drawing.split_off(before) {
+            self.reach_depth(draw.deepest);
+        }
+    }
+
     /// The draw that [`Self::begin_draw`] began, if another place can repeat it.
     #[inline(never)]
     pub(super) fn end_draw(&mut self, nodes: &[Node]) -> Option<Rc<Drawn>> {
         let draw = self.drawing.pop().expect("a draw began");
-        if self.copies.over || draw.work != self.work() {
+        let deepest = self.deepest;
+        self.reach_depth(draw.deepest);
+        if self.copies.over || draw.placed != self.placed() {
+            return None;
+        }
+        let work = self.work_since(draw.work);
+        if work.is_some() && !self.shares_work() {
             return None;
         }
         self.times.resize(self.instances.len(), 1);
@@ -310,8 +435,11 @@ impl Ctx<'_> {
             place: draw.place,
             paths: RefCell::new(vec![self.path_of_arms()]),
             depth: (self.depth, self.site_depth),
+            deepest,
+            reads_parent: draw.reads_parent,
             nodes: nodes.to_vec(),
             tags: self.next_tag - draw.tags,
+            named_from: draw.names,
             names: *self.counter - draw.names,
             sites: self.sites - draw.sites,
             instances,
@@ -322,7 +450,18 @@ impl Ctx<'_> {
             branches: draw.branches,
             scopes: draw.scopes,
             stands: draw.stands,
+            work,
         }))
+    }
+
+    /// Keep `drawn` for the later places of its slot.
+    pub(super) fn keep_draw(draws: &Draws, slot: Option<String>, drawn: Rc<Drawn>) {
+        let mut draws = draws.borrow_mut();
+        let kept = draws.entry(slot).or_default();
+        if kept.len() == DRAWS {
+            kept.remove(0);
+        }
+        kept.push(drawn);
     }
 }
 

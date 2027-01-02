@@ -145,41 +145,15 @@ struct Rust<'a> {
 
 impl<'ast> Visit<'ast> for Rust<'_> {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        let path = item.attrs.iter().find_map(|attr| {
-            if !attr.path().is_ident("path") {
-                return None;
-            }
-            let syn::Expr::Lit(value) = &attr.meta.require_name_value().ok()?.value else {
-                return None;
-            };
-            let syn::Lit::Str(name) = &value.lit else {
-                return None;
-            };
-            Some(self.paths.join(name.value()))
-        });
-        let dir = self
-            .modules
-            .join(item.ident.to_string().trim_start_matches("r#"));
-        if item.content.is_some() {
-            let dir = path.unwrap_or(dir);
+        let (file, dir) = crate::rust_streams::module_paths(item, &self.modules, &self.paths);
+        if let Some(file) = file {
+            self.pending.push((file, dir));
+        } else if item.content.is_some() {
             let modules = std::mem::replace(&mut self.modules, dir.clone());
             let paths = std::mem::replace(&mut self.paths, dir);
             syn::visit::visit_item_mod(self, item);
             self.modules = modules;
             self.paths = paths;
-        } else if let Some(file) = path {
-            let parent = file.parent().unwrap().to_owned();
-            self.pending.push((file, parent));
-        } else {
-            let file = dir.with_extension("rs");
-            self.pending.push((
-                if file.exists() {
-                    file
-                } else {
-                    dir.join("mod.rs")
-                },
-                dir,
-            ));
         }
     }
 

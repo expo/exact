@@ -150,12 +150,16 @@ pub struct Archive {
     pub action_calls: bool,
     /// A bottom bar reserves space on a named scroller.
     pub bottom_bar: bool,
+    /// A guarded reset can revoke pending mutations in other windows.
+    pub fenced_sends: bool,
+    /// Place inline flex containers alongside other boxes on a line.
+    pub inline_flex: bool,
     /// Read bodies that share a shape.
     pub code_shapes: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 34] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 36] {
         [
             (&mut self.resource_pages, "+resource-pages"),
             (&mut self.defaults, "+defaults"),
@@ -191,6 +195,8 @@ impl Archive {
             (&mut self.skipped_lists, "+skipped-lists"),
             (&mut self.code_shapes, "+code-shapes"),
             (&mut self.pointer_capture, "+pointer-capture"),
+            (&mut self.fenced_sends, "+fenced-sends"),
+            (&mut self.inline_flex, "+inline-flex"),
         ]
     }
 
@@ -236,6 +242,8 @@ impl Archive {
             DIALS => self.dials,
             ACTION_CALLS => self.action_calls,
             BOTTOM_BAR => self.bottom_bar,
+            FENCED_SENDS => self.fenced_sends,
+            INLINE_FLEX => self.inline_flex,
             SKIPPED_LISTS => self.skipped_lists,
             RESOURCE_PAGES => self.resource_pages,
             CODE_SHAPES => self.code_shapes,
@@ -322,6 +330,9 @@ pub const GRID_ROWS: &str = "// grid row templates\n";
 
 /// Fixed products only need the `order` cascade when a box declares one.
 pub const ITEM_ORDER: &str = "// flex and grid item order\n";
+
+/// An inline flex container participates in its parent's line.
+pub const INLINE_FLEX: &str = "// inline flex boxes\n";
 
 /// Fixed products only need `safe` and `unsafe` alignment when a style can have it.
 pub const SAFE_ALIGNMENT: &str = "// safe alignment\n";
@@ -429,6 +440,9 @@ pub const DIALS: &str = "// dials\n";
 
 /// Root values carried in window restoration records.
 pub const RESTORATION_STATE: &str = "// restoration state\n";
+
+/// A guarded app with mutations can have sends waiting in another window.
+pub const FENCED_SENDS: &str = "// fenced sends\n";
 
 /// Fixed products decode kept operations only when their plan declares them.
 pub const KEPT_MUTATIONS: &str = "// kept mutations\n";

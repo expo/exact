@@ -26,11 +26,13 @@ mod handlers;
 mod routing;
 mod timers;
 mod tree;
+mod view;
 pub(crate) use constant_derives::ConstantDerives;
 pub(crate) use handlers::{omit_inert, visit_actions};
 pub(crate) use routing::{RouteArms, RouterCache};
 pub(crate) use timers::Timers;
 pub(crate) use tree::Place;
+pub(crate) use view::{Analysis, ViewIndex};
 
 /// Hash a declared type independently of its plan table indices.
 pub(crate) fn type_key<T: serde::Serialize>(
@@ -223,77 +225,12 @@ struct Places {
     addresses: Mutex<HashMap<String, Result<String, String>>>,
 }
 
-#[derive(Default)]
-pub(crate) struct Analysis {
-    pub(crate) decoded: crate::active::Decoded,
-    places: Arc<Places>,
-    style_reached: ReachCache,
-    style_writes: OnceLock<Arc<NumberChecks>>,
-    pub(crate) finite_writes: NumberChecks,
-}
-
-impl Analysis {
-    /// Reuse the program's analysis without carrying over any helper selections.
-    pub(crate) fn isolated(self: &Arc<Self>) -> Facts {
-        Facts {
-            view: Arc::new(ViewIndex {
-                analysis: self.clone(),
-                ..ViewIndex::default()
-            }),
-            ..Facts::default()
-        }
-    }
-}
-
-impl ViewIndex {
-    /// The index of a page's own plan (`page_data`).
-    pub(crate) fn of_page(&self) -> Arc<Self> {
-        Arc::new(Self {
-            analysis: Arc::new(Analysis {
-                places: self.analysis.places.clone(),
-                ..Analysis::default()
-            }),
-            ..Self::default()
-        })
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct ViewIndex {
-    pub(crate) analysis: Arc<Analysis>,
-    pub(crate) asset_sources: OnceLock<crate::assets::SourceIndex>,
-    pub(crate) url_prelude: [OnceLock<String>; 2],
-    pub(crate) has_navigate_handler: OnceLock<bool>,
-    pub(crate) has_href: OnceLock<bool>,
-    pub(crate) pane_presentations: OnceLock<Box<[(usize, Code)]>>,
-    pub(crate) split_ranges_only: OnceLock<bool>,
-    pub(crate) opens_unmatched: OnceLock<bool>,
-    pub(crate) route_hash: OnceLock<String>,
-    pub(crate) unowned_scope: OnceLock<String>,
-    pub(crate) native_route: OnceLock<crate::native_route::Invariants>,
-    pub(crate) failures: OnceLock<crate::resource::sources::Failures>,
-    pub(crate) changing_regions: OnceLock<bool>,
-    pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
-    pub(crate) fns: OnceLock<crate::expr::fns::Bodies>,
-    pub(crate) every_page_lists: OnceLock<bool>,
-    /// What each page reaches when none has a validator of its own.
-    pub(crate) reached: OnceLock<Arc<crate::active::Reached>>,
-    session_fieldset: OnceLock<bool>,
-    /// Whether the window scrolls a page of the app, and whether one has a header.
-    pub(crate) page_scroll: OnceLock<(bool, bool)>,
-    scroll_sites: OnceLock<ScrollSites>,
-    pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
-    baked_arms: OnceLock<BTreeMap<exact_plan::RegionsId, usize>>,
-    pub(crate) row_labels: OnceLock<BTreeMap<NodesId, crate::resource::range_rows::ButtonLabel>>,
-}
-
 pub(crate) type ReachCache = Arc<OnceLock<Arc<crate::active::Reached>>>;
 pub(crate) type NumberChecks = OnceLock<Option<HashSet<crate::visit_writes::finite_writes::Site>>>;
 
 #[derive(Default)]
 pub(crate) struct Facts {
     pub(crate) anchor_rows: OnceCell<Option<BTreeSet<ArmsId>>>,
-    pub(crate) fixed_ancestors: OnceCell<BTreeSet<NodesId>>,
     pub(crate) replies: crate::live_replies::Replies,
     pub(crate) early_input: OnceCell<Arc<crate::control::admission::Admission>>,
     pub(crate) early_presses: OnceCell<crate::control::large_presses::Presses>,
@@ -321,7 +258,6 @@ pub(crate) struct Facts {
     pub(crate) custom_properties: OnceCell<bool>,
     pub(crate) split_custom_writer: OnceCell<bool>,
     pub(crate) slider_css: OnceCell<String>,
-    pub(crate) dims_alike: OnceCell<bool>,
     pub(crate) materials: RefCell<BTreeSet<String>>,
     pub(crate) dialog_row_ids: RefCell<BTreeMap<usize, String>>,
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
@@ -346,6 +282,8 @@ pub(crate) struct Facts {
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
     pub(crate) list_maximum: Cell<bool>,
+    /// The records that one reader of the script reads for every answer, and the checks they require.
+    pub(crate) shared_readers: RefCell<BTreeMap<u32, crate::resource::sources::Reader>>,
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
@@ -403,6 +341,7 @@ pub(crate) struct Facts {
     /// The constant lists that a page prints once and names, each at its place.
     pub(crate) shared_lists: OnceCell<Vec<crate::expr::fns::ConstantList>>,
     pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
+    pub(crate) component_derives: crate::expr::component_derives::Facts,
     pub(crate) action_functions: RefCell<BTreeMap<u32, String>>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
@@ -724,35 +663,6 @@ pub(crate) struct ScrollSites {
 }
 
 impl<'p> Plan<'p> {
-    /// Projection and the live patch use the same sites as route capture.
-    pub(crate) fn scroll_sites(&self) -> &ScrollSites {
-        self.facts.view.scroll_sites.get_or_init(|| {
-            let mut sites = ScrollSites::default();
-            for (site, node) in self.view_nodes() {
-                if crate::route_scroll::is_scroller(self, site, &node) {
-                    match crate::projection::props::direct(self, site, PropId::ScrollRestoration) {
-                        Some("manual") => sites.manual.push(site),
-                        _ => sites.automatic.push(site),
-                    }
-                }
-            }
-            sites
-        })
-    }
-
-    /// Whether a route session reads marks on the scroll boxes. A long selector tests each
-    /// mounted element against the sites of every page.
-    pub(crate) fn needs_scroll_marks(&self, development: bool) -> bool {
-        crate::routes::activated(self, development)
-            && !crate::routes::standalone(self)
-            && self.scroll_sites().automatic.len() >= 8
-    }
-
-    pub(crate) fn marked_scroller(&self, site: usize) -> bool {
-        self.facts.route_options.mark_scrollers
-            && self.scroll_sites().automatic.binary_search(&site).is_ok()
-    }
-
     pub(crate) fn route_entry_type(&self) -> Option<TypesId> {
         self.types
             .iter()
